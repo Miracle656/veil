@@ -62,6 +62,8 @@ function blendNet(): Network {
 export const DEFAULT_BLEND_MAINNET_POOL_ID =
   'CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD';
 
+export const BLEND_FIXED_V2_MAINNET_POOL_ID = DEFAULT_BLEND_MAINNET_POOL_ID;
+
 const DEFAULT_POOL_IDS: Record<'mainnet' | 'testnet', string> = {
   mainnet: DEFAULT_BLEND_MAINNET_POOL_ID,
   testnet: '',
