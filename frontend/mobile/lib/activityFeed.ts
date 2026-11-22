@@ -4,6 +4,7 @@ import { AppState, type NativeEventSubscription } from 'react-native';
 import { assetCodeForContractId } from './assets';
 import { getNetwork } from './network';
 import { routedWraithUrl } from './wraithBase';
+import { isDustAmount } from './dust';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -18,6 +19,8 @@ export interface TxRecord {
   memo?: string;
   /** SAC contract id the indexer reported, kept so an unregistered token stays identifiable. */
   contractId?: string;
+  /** True when the raw amount is too small to display at 4-decimal precision. */
+  isDust?: boolean;
   // swap-specific
   destAmount?: string;
   destAsset?: string;
@@ -154,6 +157,7 @@ export function wraithTransferToTxRecord(
     timestamp,
     hash: t.txHash,
     ...(t.contractId ? { contractId: t.contractId } : {}),
+    isDust: isDustAmount(safeAmount),
   };
 }
 
