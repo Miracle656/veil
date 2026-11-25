@@ -1,5 +1,4 @@
 import {
-    Keypair,
     TransactionBuilder,
     BASE_FEE,
     Operation,
@@ -12,7 +11,6 @@ import {
     resolveSigner,
     signWith,
     type ResolvedSigner,
-    type SignerInput,
     type TransactionSigner,
 } from './signer';
 
@@ -25,9 +23,7 @@ export type EscrowConfig = {
 
 export type CreateEscrowOptions = {
     /** Signs the escrow-creating transaction; the secret stays with the caller. */
-    sender?: TransactionSigner;
-    /** @deprecated Use `sender`. A Keypair puts a secret in the calling process. */
-    senderKeypair?: Keypair;
+    sender: TransactionSigner;
     recipientAddress: string;
     amount: string;
     asset: Asset;
@@ -44,18 +40,14 @@ export type EscrowResult = {
 
 export type ClaimOptions = {
     /** Signs the claim transaction; the secret stays with the caller. */
-    claimant?: TransactionSigner;
-    /** @deprecated Use `claimant`. A Keypair puts a secret in the calling process. */
-    claimantKeypair?: Keypair;
+    claimant: TransactionSigner;
     balanceId: string;
     config: EscrowConfig;
 };
 
 export type ReclaimOptions = {
     /** Signs the reclaim transaction; the secret stays with the caller. */
-    sender?: TransactionSigner;
-    /** @deprecated Use `sender`. A Keypair puts a secret in the calling process. */
-    senderKeypair?: Keypair;
+    sender: TransactionSigner;
     balanceId: string;
     config: EscrowConfig;
 };
@@ -113,12 +105,6 @@ export type FeeBumpedClaimResult = {
     feePayer: string;
 };
 
-function pickSigner(callback: TransactionSigner | undefined, legacy: Keypair | undefined, name: string): SignerInput {
-    const chosen = callback ?? legacy;
-    if (!chosen) throw new Error(`A ${name} signer is required.`);
-    return chosen;
-}
-
 export function buildClaimLink(balanceId: string): string {
     return `https://${APP_HOST}/claim/${balanceId}`;
 }
@@ -157,7 +143,7 @@ export function buildEscrowClaimants(
  */
 export async function createEscrow(options: CreateEscrowOptions): Promise<EscrowResult> {
     const { recipientAddress, amount, asset, claimDeadlineSeconds, config } = options;
-    const signer = resolveSigner(pickSigner(options.sender, options.senderKeypair, 'sender'));
+    const signer = resolveSigner(options.sender);
     const server = new Horizon.Server(config.horizonUrl);
 
     const account = await server.loadAccount(signer.publicKey);
@@ -326,7 +312,7 @@ async function createClaimantAccount(
  */
 export async function claimEscrow(options: ClaimOptions): Promise<{ txHash: string }> {
     const { balanceId, config } = options;
-    const signer = resolveSigner(pickSigner(options.claimant, options.claimantKeypair, 'claimant'));
+    const signer = resolveSigner(options.claimant);
     const server = new Horizon.Server(config.horizonUrl);
 
     const account = await server.loadAccount(signer.publicKey);
@@ -353,7 +339,7 @@ export async function claimEscrow(options: ClaimOptions): Promise<{ txHash: stri
  */
 export async function reclaimEscrow(options: ReclaimOptions): Promise<{ txHash: string }> {
     const { balanceId, config } = options;
-    const signer = resolveSigner(pickSigner(options.sender, options.senderKeypair, 'sender'));
+    const signer = resolveSigner(options.sender);
     const server = new Horizon.Server(config.horizonUrl);
 
     const account = await server.loadAccount(signer.publicKey);
