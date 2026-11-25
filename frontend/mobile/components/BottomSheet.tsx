@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Modal, Pressable, StyleSheet, View } from 'react-native';
 
 import { useTheme } from '../hooks/useTheme';
+import { useReduceMotion } from '../hooks/useReduceMotion';
 
 /**
  * A panel that rises from the bottom edge, with the backdrop fading behind it.
@@ -32,6 +33,7 @@ export function BottomSheet({
   closeLabel?: string;
 }) {
   const { colors, isDark } = useTheme();
+  const reduceMotion = useReduceMotion();
   const [mounted, setMounted] = useState(visible);
   const anim = useRef(new Animated.Value(0)).current;
 
@@ -61,6 +63,7 @@ export function BottomSheet({
   // Far enough to clear a tall sheet, so the panel is fully off-screen at rest
   // rather than peeking during the first frame.
   const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [560, 0] });
+  const panelMotionStyle = reduceMotion ? { opacity: anim } : { transform: [{ translateY }] };
 
   return (
     <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
@@ -80,8 +83,8 @@ export function BottomSheet({
             {
               backgroundColor: isDark ? colors.surfaceRaised : '#FFFFFF',
               borderColor: colors.border,
-              transform: [{ translateY }],
             },
+            panelMotionStyle,
           ]}
         >
           <View style={[styles.grabber, { backgroundColor: colors.border }]} />
