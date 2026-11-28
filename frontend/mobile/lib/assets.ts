@@ -145,10 +145,6 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
   CETES: {
     code: 'CETES',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'Etherfuse CETES',
-  CETES: {
-    code: 'CETES',
-    issuer: ETHERFUSE_MAINNET_ISSUER,
     name: 'Mexican Treasury Certificates',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
@@ -160,7 +156,6 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
   USTRY: {
     code: 'USTRY',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'Etherfuse USTRY',
     name: 'US Treasury Notes',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
@@ -172,7 +167,6 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
   TESOURO: {
     code: 'TESOURO',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'Etherfuse TESOURO',
     name: 'Brazilian Treasury',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
