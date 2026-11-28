@@ -115,6 +115,7 @@ export default function BettingScreen() {
 
   const loadRate = useCallback(async () => {
     if (mainnetOnly) return;
+    setRate(null);
     setRateState('loading');
     try {
       setRate(await getOnrampRate(coin));
@@ -164,9 +165,15 @@ export default function BettingScreen() {
   // and both rates, shown before the passkey prompt.
   const { decision: funding, choose: chooseFunding } = useBillFunding(ngn, true);
   useEffect(() => {
-    if (funding.coin && funding.coin !== coin) setCoin(funding.coin);
+    // Only on the form step: on confirm the quoted rate belongs to the
+    // current coin, and swapping it would pay the old coin's figure.
+    if (step === 'form' && funding.coin && funding.coin !== coin) {
+      setRate(null);
+      setRateState('loading');
+      setCoin(funding.coin);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [funding.coin]);
+  }, [funding.coin, step]);
 
   useEffect(() => {
     if (step !== 'confirm' || cost <= 0) return;
@@ -414,10 +421,10 @@ export default function BettingScreen() {
 
             <Pressable
               onPress={() => void continueFromForm()}
-              disabled={accountId.length < 3 || ngn <= 0 || rateState !== 'ready' || lookupLoading}
+              disabled={accountId.length < 3 || ngn <= 0 || rateState !== 'ready' || funding.status === 'neither' || lookupLoading}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                (accountId.length < 3 || ngn <= 0 || rateState !== 'ready' || lookupLoading) && styles.disabled,
+                (accountId.length < 3 || ngn <= 0 || rateState !== 'ready' || funding.status === 'neither' || lookupLoading) && styles.disabled,
                 pressed && styles.pressed,
               ]}
             >

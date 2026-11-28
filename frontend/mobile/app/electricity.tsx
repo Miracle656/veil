@@ -190,6 +190,7 @@ export default function ElectricityScreen() {
   // Fetch exchange rate per coin
   const loadRate = useCallback(async () => {
     if (mainnetOnly) return;
+    setRate(null);
     setRateState('loading');
     try {
       setRate(await getOnrampRate(coin));
@@ -281,9 +282,15 @@ export default function ElectricityScreen() {
   // and both rates, shown before the passkey prompt.
   const { decision: funding, choose: chooseFunding } = useBillFunding(ngn, true);
   useEffect(() => {
-    if (funding.coin && funding.coin !== coin) setCoin(funding.coin);
+    // Only on the form step: on confirm the quoted rate belongs to the
+    // current coin, and swapping it would pay the old coin's figure.
+    if (step === 'form' && funding.coin && funding.coin !== coin) {
+      setRate(null);
+      setRateState('loading');
+      setCoin(funding.coin);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [funding.coin]);
+  }, [funding.coin, step]);
 
   // Preview platform fee on confirm step before passkey prompt
   useEffect(() => {
@@ -753,13 +760,13 @@ export default function ElectricityScreen() {
                 disabled={
                   verificationState !== 'verified' ||
                   ngn <= 0 ||
-                  rateState !== 'ready'
+                  rateState !== 'ready' || funding.status === 'neither'
                 }
                 style={({ pressed }) => [
                   styles.primaryBtn,
                   (verificationState !== 'verified' ||
                     ngn <= 0 ||
-                    rateState !== 'ready') &&
+                    rateState !== 'ready' || funding.status === 'neither') &&
                     styles.disabled,
                   pressed && styles.pressed,
                 ]}

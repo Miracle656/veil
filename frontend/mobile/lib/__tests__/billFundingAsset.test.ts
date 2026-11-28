@@ -74,3 +74,10 @@ describe('funding choice persistence', () => {
     expect(await loadFundingChoice()).toBe('xlm');
   });
 });
+
+describe('unreadable balance', () => {
+  it('is unknown, not neither, so the toggle stays usable', () => {
+    const d = decideFundingAsset({ costs: { xlm: 10, usdc: 5 }, holdings: null, preferred: null });
+    expect(d.status).toBe('unknown');
+  });
+});

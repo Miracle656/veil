@@ -218,6 +218,7 @@ export default function AirtimeScreen() {
 
   const loadRate = useCallback(async () => {
     if (mainnetOnly) return;
+    setRate(null);
     setRateState('loading');
     try {
       // Per coin: the two are different prices, so switching the toggle has to
@@ -279,9 +280,15 @@ export default function AirtimeScreen() {
   // and both rates, shown before the passkey prompt.
   const { decision: funding, choose: chooseFunding } = useBillFunding(ngn, true);
   useEffect(() => {
-    if (funding.coin && funding.coin !== coin) setCoin(funding.coin);
+    // Only on the form step: on confirm the quoted rate belongs to the
+    // current coin, and swapping it would pay the old coin's figure.
+    if (step === 'form' && funding.coin && funding.coin !== coin) {
+      setRate(null);
+      setRateState('loading');
+      setCoin(funding.coin);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [funding.coin]);
+  }, [funding.coin, step]);
 
   // Only on the confirm step: it reads two balances, and doing that on every
   // keystroke of the amount field would be a request per digit.
@@ -617,10 +624,10 @@ export default function AirtimeScreen() {
             <Pressable
               testID="airtime-continue-btn"
               onPress={() => void continueFromForm()}
-              disabled={!phone.trim() || ngn <= 0 || rateState !== 'ready'}
+              disabled={!phone.trim() || ngn <= 0 || rateState !== 'ready' || funding.status === 'neither'}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                (!phone.trim() || ngn <= 0 || rateState !== 'ready') && styles.disabled,
+                (!phone.trim() || ngn <= 0 || rateState !== 'ready' || funding.status === 'neither') && styles.disabled,
                 pressed && styles.pressed,
               ]}
             >
