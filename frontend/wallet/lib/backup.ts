@@ -12,8 +12,9 @@
  *             signer (the on-chain `add_signer` call is left to the caller).
  *
  * No private key material is ever read into a backup — the SDK guards against it.
- * Ephemeral stealth spending keys (veil_stealth_pending_sweeps) and one-time
- * keys are strictly device-local and explicitly excluded from backup envelopes.
+ * The stealth sweep queue (veil_stealth_pending_sweeps) is explicitly excluded:
+ * it holds no key, only public data, and every one-time key is re-derived from
+ * the passkey plus the sender's ephemeral key (see lib/privacy/stealth.ts).
  */
 
 import {

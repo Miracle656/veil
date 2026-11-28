@@ -1,57 +1,131 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
-import { Shield, Clock, AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ChevronUp } from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Shield, Clock, ChevronDown, ChevronUp, Copy, RotateCcw } from 'lucide-react'
 
+import { isPrivacyEnabled } from '@/lib/privacy/config'
 import {
   type PendingStealthSweep,
-  getPendingStealthSweeps,
   executeStealthSweep,
+  getMyStealthMetaAddress,
+  getPendingStealthSweeps,
   getStealthLinkageDisclosure,
+  ingestStealthPayment,
+  runDueStealthSweeps,
 } from '@/lib/privacy/stealthSweep'
 
 export interface StealthSweepCardProps {
   onSweepComplete?: (sweepId: string, txHash: string) => void
 }
 
-export function StealthSweepCard({ onSweepComplete }: StealthSweepCardProps) {
+const TICK_MS = 15_000
+
+const muted = 'rgba(246,247,248,0.5)'
+const dim = 'rgba(246,247,248,0.4)'
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  background: 'rgba(0,0,0,0.25)',
+  border: '1px solid rgba(246,247,248,0.12)',
+  borderRadius: 8,
+  padding: '0.5rem 0.625rem',
+  color: 'var(--off-white, #f6f7f8)',
+  fontSize: '0.75rem',
+  fontFamily: 'monospace',
+  boxSizing: 'border-box',
+}
+
+/**
+ * Stealth receipts: the meta-address to share, an import for a received
+ * payment, and the queue of decorrelated sweeps into this wallet. Renders
+ * nothing unless the privacy preview is enabled (never on mainnet).
+ */
+export function StealthSweepCard(props: StealthSweepCardProps) {
+  if (!isPrivacyEnabled()) return null
+  return <StealthSweepCardInner {...props} />
+}
+
+function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
   const [sweeps, setSweeps] = useState<PendingStealthSweep[]>([])
-  const [isExecuting, setIsExecuting] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [disclosureOpen, setDisclosureOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [metaAddress, setMetaAddress] = useState<string | null>(null)
+  const [ephemeralKey, setEphemeralKey] = useState('')
+  const [assetCode, setAssetCode] = useState('XLM')
+  const [assetIssuer, setAssetIssuer] = useState('')
   const [now, setNow] = useState(Date.now())
+  const onCompleteRef = useRef(onSweepComplete)
+  onCompleteRef.current = onSweepComplete
 
-  useEffect(() => {
+  const refresh = useCallback(() => {
+    setNow(Date.now())
     setSweeps(getPendingStealthSweeps())
-    const interval = setInterval(() => {
-      setNow(Date.now())
-      setSweeps(getPendingStealthSweeps())
-    }, 5000)
-    return () => clearInterval(interval)
   }, [])
 
-  const disclosure = getStealthLinkageDisclosure()
-  const activeSweeps = sweeps.filter((s) => s.status === 'pending' || s.status === 'executing')
-
-  if (activeSweeps.length === 0) {
-    return null
-  }
-
-  async function handleForceSweep(sweepId: string) {
-    try {
-      setIsExecuting(sweepId)
-      setErrorMessage(null)
-      const result = await executeStealthSweep(sweepId, { force: true })
-      setSweeps(getPendingStealthSweeps())
-      if (onSweepComplete) {
-        onSweepComplete(sweepId, result.txHash)
+  // Executor: runs every sweep whose delay has elapsed, and resolves any
+  // submitted sweep still awaiting confirmation, while the wallet is unlocked.
+  useEffect(() => {
+    let cancelled = false
+    let running = false
+    const tick = async () => {
+      refresh()
+      if (running) return
+      running = true
+      try {
+        setMetaAddress(getMyStealthMetaAddress())
+        const results = await runDueStealthSweeps()
+        for (const r of results) if (r.txHash) onCompleteRef.current?.(r.id, r.txHash)
+      } finally {
+        running = false
+        if (!cancelled) refresh()
       }
+    }
+    void tick()
+    const interval = setInterval(() => void tick(), TICK_MS)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [refresh])
+
+  async function handleSweep(sweepId: string, force: boolean) {
+    setBusy(sweepId)
+    setErrorMessage(null)
+    try {
+      const result = await executeStealthSweep(sweepId, { force })
+      onSweepComplete?.(sweepId, result.txHash)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
-      setIsExecuting(null)
+      setBusy(null)
+      refresh()
     }
   }
+
+  async function handleImport(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy('import')
+    setErrorMessage(null)
+    try {
+      const code = assetCode.trim() || 'XLM'
+      const issuer = assetIssuer.trim()
+      await ingestStealthPayment({
+        ephemeralPublicKey: ephemeralKey.trim(),
+        asset: issuer ? { code, issuer } : { code },
+      })
+      setEphemeralKey('')
+      setImportOpen(false)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(null)
+      refresh()
+    }
+  }
+
+  const disclosure = getStealthLinkageDisclosure()
+  const visible = sweeps.filter((s) => s.status !== 'completed')
 
   return (
     <div
@@ -66,11 +140,11 @@ export function StealthSweepCard({ onSweepComplete }: StealthSweepCardProps) {
         color: 'var(--off-white, #f6f7f8)',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.875rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.875rem', gap: '0.5rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
           <Shield size={18} color="var(--gold, #c5a059)" />
           <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, letterSpacing: '0.02em' }}>
-            Pending Stealth Receipts ({activeSweeps.length})
+            Stealth receipts{visible.length > 0 ? ` (${visible.length})` : ''}
           </h3>
         </div>
         <button
@@ -80,7 +154,7 @@ export function StealthSweepCard({ onSweepComplete }: StealthSweepCardProps) {
           style={{
             background: 'none',
             border: 'none',
-            color: 'var(--color-muted, rgba(246,247,248,0.5))',
+            color: muted,
             cursor: 'pointer',
             fontSize: '0.75rem',
             display: 'flex',
@@ -94,7 +168,6 @@ export function StealthSweepCard({ onSweepComplete }: StealthSweepCardProps) {
         </button>
       </div>
 
-      {/* Honest Linkage & Threat Model Disclosure */}
       {disclosureOpen && (
         <div
           style={{
@@ -107,40 +180,56 @@ export function StealthSweepCard({ onSweepComplete }: StealthSweepCardProps) {
             lineHeight: 1.5,
           }}
         >
-          <p style={{ margin: '0 0 0.5rem', color: 'rgba(246, 247, 248, 0.85)' }}>
-            {disclosure.summary}
-          </p>
-
+          <p style={{ margin: '0 0 0.5rem', color: 'rgba(246, 247, 248, 0.85)' }}>{disclosure.summary}</p>
           <div style={{ marginBottom: '0.625rem' }}>
-            <strong style={{ color: '#34d399', display: 'block', marginBottom: '0.25rem' }}>
-              What is hidden:
-            </strong>
+            <strong style={{ color: '#34d399', display: 'block', marginBottom: '0.25rem' }}>What is hidden:</strong>
             <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'rgba(246, 247, 248, 0.75)' }}>
-              {disclosure.hiddenGuarantees.map((item, idx) => (
-                <li key={idx}>{item}</li>
+              {disclosure.hiddenGuarantees.map((item) => (
+                <li key={item}>{item}</li>
               ))}
             </ul>
           </div>
-
           <div style={{ marginBottom: '0.625rem' }}>
             <strong style={{ color: '#f87171', display: 'block', marginBottom: '0.25rem' }}>
               What an observer can still correlate:
             </strong>
             <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'rgba(246, 247, 248, 0.75)' }}>
-              {disclosure.observableLinkage.map((item, idx) => (
-                <li key={idx}>{item}</li>
+              {disclosure.observableLinkage.map((item) => (
+                <li key={item}>{item}</li>
               ))}
             </ul>
           </div>
-
           <p style={{ margin: 0, fontStyle: 'italic', color: 'var(--gold, #c5a059)', fontSize: '0.75rem' }}>
             {disclosure.recommendation}
           </p>
         </div>
       )}
 
+      {/* Meta-address to share with senders */}
+      <div style={{ fontSize: '0.75rem', marginBottom: '0.875rem' }}>
+        <div style={{ color: dim, marginBottom: '0.25rem' }}>Your stealth meta-address</div>
+        {metaAddress ? (
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start' }}>
+            <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem', flex: 1 }}>{metaAddress}</code>
+            <button
+              type="button"
+              aria-label="Copy stealth meta-address"
+              onClick={() => void navigator.clipboard?.writeText(metaAddress)}
+              style={{ background: 'none', border: 'none', color: muted, cursor: 'pointer', padding: 0 }}
+            >
+              <Copy size={14} />
+            </button>
+          </div>
+        ) : (
+          <div style={{ color: muted }}>
+            Unlock your wallet with a passkey that supports PRF to receive stealth payments.
+          </div>
+        )}
+      </div>
+
       {errorMessage && (
         <div
+          role="alert"
           style={{
             background: 'rgba(239, 68, 68, 0.1)',
             border: '1px solid rgba(239, 68, 68, 0.3)',
@@ -149,97 +238,204 @@ export function StealthSweepCard({ onSweepComplete }: StealthSweepCardProps) {
             marginBottom: '0.875rem',
             fontSize: '0.8125rem',
             color: '#f87171',
+            wordBreak: 'break-word',
           }}
         >
           {errorMessage}
         </div>
       )}
 
-      {/* Sweep Items */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {activeSweeps.map((sweep) => {
-          const remainingSeconds = Math.max(0, Math.ceil((sweep.scheduledExecutionTime - now) / 1000))
-          const remainingMinutes = Math.ceil(remainingSeconds / 60)
-          const isReady = remainingSeconds === 0
-          const executingThis = isExecuting === sweep.id
+        {visible.map((sweep) => (
+          <SweepRow
+            key={sweep.id}
+            sweep={sweep}
+            now={now}
+            busy={busy === sweep.id}
+            onSweep={(force) => void handleSweep(sweep.id, force)}
+          />
+        ))}
+      </div>
 
-          return (
-            <div
-              key={sweep.id}
-              style={{
-                background: 'rgba(246, 247, 248, 0.03)',
-                border: '1px solid rgba(246, 247, 248, 0.08)',
-                borderRadius: 10,
-                padding: '0.875rem',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
-                <div>
-                  <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--off-white)' }}>
-                    +{sweep.amount} {sweep.asset.code}
-                  </span>
-                  <div style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)', marginTop: '0.125rem' }}>
-                    Received at one-time stealth address
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.375rem',
-                    fontSize: '0.75rem',
-                    color: isReady ? 'var(--teal, #2dd4bf)' : 'var(--gold, #c5a059)',
-                    background: isReady ? 'rgba(45, 212, 191, 0.1)' : 'rgba(197, 160, 89, 0.1)',
-                    padding: '0.25rem 0.5rem',
-                    borderRadius: 6,
-                  }}
-                >
-                  <Clock size={12} />
-                  <span>
-                    {isReady ? 'Ready to sweep' : `Delay: ~${remainingMinutes} min remaining`}
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ fontSize: '0.75rem', color: 'rgba(246, 247, 248, 0.6)', marginBottom: '0.75rem' }}>
-                <div style={{ marginBottom: '0.25rem' }}>
-                  <span style={{ color: 'rgba(246,247,248,0.4)' }}>One-time address: </span>
-                  <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>
-                    {sweep.oneTimePublicKey}
-                  </code>
-                </div>
-                <div>
-                  <span style={{ color: 'rgba(246,247,248,0.4)' }}>Destination wallet: </span>
-                  <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>
-                    {sweep.destinationContractAddress}
-                  </code>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', lineHeight: 1.4, maxWidth: '65%' }}>
-                  Decorrelation delay separates receipt from sweep to avoid timing analysis.
-                </p>
-
-                <button
-                  type="button"
-                  onClick={() => handleForceSweep(sweep.id)}
-                  disabled={executingThis}
-                  className="btn-secondary"
-                  style={{
-                    fontSize: '0.75rem',
-                    padding: '0.375rem 0.75rem',
-                    width: 'auto',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {executingThis ? 'Sweeping' : 'Sweep now'}
-                </button>
-              </div>
+      {/* Import a received payment */}
+      <div style={{ marginTop: visible.length > 0 ? '0.875rem' : 0 }}>
+        {importOpen ? (
+          <form onSubmit={handleImport} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <label style={{ fontSize: '0.75rem', color: dim }}>
+              Ephemeral key from the sender (64 hex characters)
+              <input
+                value={ephemeralKey}
+                onChange={(e) => setEphemeralKey(e.target.value)}
+                required
+                spellCheck={false}
+                autoComplete="off"
+                style={{ ...inputStyle, marginTop: '0.25rem' }}
+              />
+            </label>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <label style={{ fontSize: '0.75rem', color: dim, flex: '0 0 30%' }}>
+                Asset
+                <input
+                  value={assetCode}
+                  onChange={(e) => setAssetCode(e.target.value)}
+                  spellCheck={false}
+                  style={{ ...inputStyle, marginTop: '0.25rem' }}
+                />
+              </label>
+              <label style={{ fontSize: '0.75rem', color: dim, flex: 1 }}>
+                Issuer (required unless XLM)
+                <input
+                  value={assetIssuer}
+                  onChange={(e) => setAssetIssuer(e.target.value)}
+                  spellCheck={false}
+                  autoComplete="off"
+                  style={{ ...inputStyle, marginTop: '0.25rem' }}
+                />
+              </label>
             </div>
-          )
-        })}
+            <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+              <button type="button" className="btn-secondary" style={{ width: 'auto', fontSize: '0.75rem' }} onClick={() => setImportOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn-secondary"
+                disabled={busy === 'import' || !metaAddress}
+                style={{ width: 'auto', fontSize: '0.75rem' }}
+              >
+                {busy === 'import' ? 'Checking' : 'Add payment'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setImportOpen(true)}
+            disabled={!metaAddress}
+            style={{ width: 'auto', fontSize: '0.75rem', padding: '0.375rem 0.75rem' }}
+          >
+            Add a received stealth payment
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function SweepRow({
+  sweep,
+  now,
+  busy,
+  onSweep,
+}: {
+  sweep: PendingStealthSweep
+  now: number
+  busy: boolean
+  onSweep: (force: boolean) => void
+}) {
+  const remainingSeconds = Math.max(0, Math.ceil((sweep.scheduledExecutionTime - now) / 1000))
+  const waiting = sweep.status === 'pending' && remainingSeconds > 0
+  const label =
+    sweep.status === 'failed'
+      ? 'Sweep failed'
+      : sweep.status === 'submitted'
+        ? 'Waiting for confirmation'
+        : waiting
+          ? `Sweeps in ~${Math.ceil(remainingSeconds / 60)} min`
+          : 'Sweeping when unlocked'
+  const tone = sweep.status === 'failed' ? '#f87171' : waiting ? 'var(--gold, #c5a059)' : 'var(--teal, #2dd4bf)'
+
+  return (
+    <div
+      style={{
+        background: 'rgba(246, 247, 248, 0.03)',
+        border: '1px solid rgba(246, 247, 248, 0.08)',
+        borderRadius: 10,
+        padding: '0.875rem',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem', gap: '0.5rem' }}>
+        <div>
+          <span style={{ fontSize: '1rem', fontWeight: 600 }}>
+            +{sweep.amount} {sweep.asset.code}
+          </span>
+          <div style={{ fontSize: '0.75rem', color: muted, marginTop: '0.125rem' }}>
+            Received at a one-time stealth address
+          </div>
+        </div>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.375rem',
+            fontSize: '0.75rem',
+            color: tone,
+            padding: '0.25rem 0.5rem',
+            borderRadius: 6,
+            border: '1px solid currentColor',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <Clock size={12} />
+          <span>{label}</span>
+        </div>
+      </div>
+
+      <div style={{ fontSize: '0.75rem', color: 'rgba(246, 247, 248, 0.6)', marginBottom: '0.75rem' }}>
+        <div style={{ marginBottom: '0.25rem' }}>
+          <span style={{ color: dim }}>One-time address: </span>
+          <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>{sweep.oneTimePublicKey}</code>
+        </div>
+        <div style={{ marginBottom: '0.25rem' }}>
+          <span style={{ color: dim }}>Into your wallet: </span>
+          <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>{sweep.destinationContractAddress}</code>
+        </div>
+        {sweep.asset.issuer && (
+          <div style={{ marginBottom: '0.25rem' }}>
+            <span style={{ color: dim }}>Issuer: </span>
+            <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>{sweep.asset.issuer}</code>
+          </div>
+        )}
+        {sweep.txHash && (
+          <div style={{ marginBottom: '0.25rem' }}>
+            <span style={{ color: dim }}>Transaction: </span>
+            <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>{sweep.txHash}</code>
+          </div>
+        )}
+        {sweep.status === 'failed' && sweep.error && (
+          <div style={{ color: '#f87171', marginTop: '0.375rem', wordBreak: 'break-word' }}>{sweep.error}</div>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+        <p style={{ margin: 0, fontSize: '0.75rem', color: dim, lineHeight: 1.4 }}>
+          {waiting
+            ? 'Sweeping now skips the delay, so the payment and the sweep can be matched by time.'
+            : 'The fee and the account reserve stay at the one-time address.'}
+        </p>
+        {sweep.status === 'failed' ? (
+          <button
+            type="button"
+            onClick={() => onSweep(true)}
+            disabled={busy}
+            className="btn-secondary"
+            style={{ fontSize: '0.75rem', padding: '0.375rem 0.75rem', width: 'auto', whiteSpace: 'nowrap', display: 'flex', gap: '0.25rem', alignItems: 'center' }}
+          >
+            <RotateCcw size={12} />
+            {busy ? 'Retrying' : 'Retry'}
+          </button>
+        ) : sweep.status === 'pending' ? (
+          <button
+            type="button"
+            onClick={() => onSweep(true)}
+            disabled={busy}
+            className="btn-secondary"
+            style={{ fontSize: '0.75rem', padding: '0.375rem 0.75rem', width: 'auto', whiteSpace: 'nowrap' }}
+          >
+            {busy ? 'Sweeping' : 'Sweep now'}
+          </button>
+        ) : null}
       </div>
     </div>
   )

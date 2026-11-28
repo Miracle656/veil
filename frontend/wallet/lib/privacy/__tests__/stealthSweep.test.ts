@@ -1,33 +1,37 @@
 import { webcrypto } from 'crypto'
 import { TextEncoder, TextDecoder } from 'util'
 
-Object.defineProperty(globalThis, 'crypto', {
-  value: webcrypto,
-  configurable: true,
-  writable: true,
-})
+Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
-import { Keypair } from '@stellar/stellar-sdk'
+import { Address, Asset, Keypair, scValToNative, type Transaction } from '@stellar/stellar-sdk'
 
 import {
-  calculateRandomDelay,
-  getPendingStealthSweeps,
-  savePendingStealthSweeps,
-  scheduleStealthSweep,
-  purgeEphemeralSecret,
-  removePendingStealthSweep,
-  executeStealthSweep,
-  getStealthLinkageDisclosure,
+  BASE_RESERVE_STROOPS,
   STEALTH_PENDING_SWEEPS_STORAGE_KEY,
+  __resetStealthSweepState,
+  calculateRandomDelay,
+  executeStealthSweep,
+  getPendingStealthSweeps,
+  getStealthLinkageDisclosure,
+  ingestStealthPayment,
+  parseAmountToStroops,
+  removePendingStealthSweep,
+  runDueStealthSweeps,
+  scheduleStealthSweep,
 } from '../stealthSweep'
-import { collectWalletMetadata } from '../../backup'
+import { deriveStealthMetaKeys, deriveStealthPayment, stealthMetaAddress } from '../stealth'
 
-// Full 56-character test identifiers — no shortened addresses
-const VALID_ONE_TIME_PUBLIC_KEY = 'GDZX4M24GBL77E6V7TFFWJ6W6O6Q2UPL2H6XGY3BGYUDF63L45WGFK4W'
-const VALID_DESTINATION_CONTRACT = 'CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA'
+// Full 56-character identifiers — no shortened addresses.
+const OWN_WALLET = 'CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA'
+const OTHER_CONTRACT = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
+const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+const PASSPHRASE = 'Test SDF Network ; September 2015'
+const INCLUSION_FEE = 100
+const RESOURCE_FEE = 50_000
 
 const mockStorage: Record<string, string> = {}
+let mockPrivacyEnabled = true
 
 jest.mock('../../walletStorage', () => ({
   walletLocal: {
@@ -41,283 +45,376 @@ jest.mock('../../walletStorage', () => ({
   },
 }))
 
+jest.mock('../config', () => ({ isPrivacyEnabled: () => mockPrivacyEnabled }))
+jest.mock('../../fees', () => ({ inclusionFee: () => '100' }))
+jest.mock('../../feePayer', () => ({ getFeePayerMode: () => null, peekFeePayerKeypair: () => null }))
 jest.mock('../../network', () => ({
   getNetwork: () => ({
     name: 'testnet',
     networkPassphrase: 'Test SDF Network ; September 2015',
     rpcUrl: 'https://soroban-testnet.stellar.org',
-    factoryContractId: 'CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA',
+    horizonUrl: 'https://horizon-testnet.stellar.org',
   }),
-  getNativeAssetContractId: () => 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
 }))
 
-const mockGetAccount = jest.fn()
+const mockLoadAccount = jest.fn()
 const mockSimulateTransaction = jest.fn()
 const mockSendTransaction = jest.fn()
-const mockAssembleTransaction = jest.fn()
+const mockGetTransaction = jest.fn()
 
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return {
     ...actual,
+    Horizon: {
+      ...actual.Horizon,
+      Server: jest.fn().mockImplementation(() => ({ loadAccount: mockLoadAccount })),
+    },
     rpc: {
       ...actual.rpc,
       Server: jest.fn().mockImplementation(() => ({
-        getAccount: mockGetAccount,
         simulateTransaction: mockSimulateTransaction,
         sendTransaction: mockSendTransaction,
+        getTransaction: mockGetTransaction,
       })),
-      assembleTransaction: jest.fn().mockImplementation((...args) => mockAssembleTransaction(...args)),
+      // Stand-in for assembly: same transaction, fee raised by the resource fee.
+      assembleTransaction: jest.fn().mockImplementation((tx: Transaction) => ({
+        build: () =>
+          actual.TransactionBuilder.cloneFrom(tx, { fee: String(Number(tx.fee) + RESOURCE_FEE) }).build(),
+      })),
       Api: {
         ...actual.rpc.Api,
-        isSimulationError: jest.fn().mockImplementation((sim: any) => Boolean(sim && sim.error)),
+        isSimulationError: (sim: { error?: string }) => Boolean(sim && sim.error),
       },
     },
   }
 })
 
-describe('stealthSweep manager', () => {
-  let oneTimeKp: Keypair
+const metaKeys = deriveStealthMetaKeys(new Uint8Array(64).map((_, i) => i + 3))
+const otherKeys = deriveStealthMetaKeys(new Uint8Array(64).map((_, i) => 250 - i))
 
-  beforeEach(() => {
-    jest.clearAllMocks()
-    for (const key of Object.keys(mockStorage)) {
-      delete mockStorage[key]
+function newPayment() {
+  return deriveStealthPayment(stealthMetaAddress(metaKeys))
+}
+
+function horizonAccount(opts: { xlm: string; usdc?: string; subentries?: number }) {
+  const balances: Array<Record<string, string>> = [{ asset_type: 'native', balance: opts.xlm, selling_liabilities: '0' }]
+  if (opts.usdc !== undefined) {
+    balances.unshift({
+      asset_type: 'credit_alphanum4',
+      asset_code: 'USDC',
+      asset_issuer: USDC_ISSUER,
+      balance: opts.usdc,
+      selling_liabilities: '0',
+    })
+  }
+  return { balances, subentry_count: opts.subentries ?? 0, num_sponsoring: 0, num_sponsored: 0, sequence: '1000' }
+}
+
+const SUCCESS = { status: 'SUCCESS' }
+const NOT_FOUND = { status: 'NOT_FOUND' }
+const FAILED = { status: 'FAILED' }
+
+/** A clock the sweep's polling advances instead of really sleeping. */
+function fakeClock() {
+  let t = Date.now()
+  return {
+    now: () => t,
+    sleep: async (ms: number) => {
+      t += ms
+    },
+  }
+}
+
+function transferAmount(tx: Transaction): bigint {
+  const op = tx.operations[0] as unknown as { func: { invokeContract(): { args(): unknown[] } } }
+  return scValToNative(op.func.invokeContract().args()[2] as never) as bigint
+}
+
+function queue(paymentOverrides: Partial<Parameters<typeof scheduleStealthSweep>[0]> = {}) {
+  const payment = newPayment()
+  return scheduleStealthSweep({
+    oneTimePublicKey: payment.oneTimePublicKey,
+    ephemeralPublicKey: payment.ephemeralPublicKey,
+    destinationContractAddress: OWN_WALLET,
+    amount: '10',
+    ...paymentOverrides,
+  })
+}
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  for (const key of Object.keys(mockStorage)) delete mockStorage[key]
+  mockStorage.invisible_wallet_address = OWN_WALLET
+  mockPrivacyEnabled = true
+  __resetStealthSweepState()
+  mockSimulateTransaction.mockResolvedValue({ minResourceFee: String(RESOURCE_FEE) })
+  mockLoadAccount.mockResolvedValue(horizonAccount({ xlm: '10.0000000' }))
+})
+
+describe('randomness and amounts', () => {
+  it('draws the delay from crypto.getRandomValues within bounds', () => {
+    const spy = jest.spyOn(globalThis.crypto, 'getRandomValues')
+    for (let i = 0; i < 50; i++) {
+      const d = calculateRandomDelay(100, 200)
+      expect(d).toBeGreaterThanOrEqual(100)
+      expect(d).toBeLessThanOrEqual(200)
     }
-    oneTimeKp = Keypair.random()
+    expect(spy).toHaveBeenCalled()
+    expect(calculateRandomDelay(500, 500)).toBe(500)
+    expect(calculateRandomDelay(300, 100)).toBe(300)
+    spy.mockRestore()
   })
 
-  describe('calculateRandomDelay', () => {
-    it('returns a delay within bounds', () => {
-      for (let i = 0; i < 20; i++) {
-        const delay = calculateRandomDelay(100, 200)
-        expect(delay).toBeGreaterThanOrEqual(100)
-        expect(delay).toBeLessThanOrEqual(200)
-      }
-    })
+  it('parses amounts exactly, without floating point', () => {
+    expect(parseAmountToStroops('0.1')).toBe(BigInt(1_000_000))
+    expect(parseAmountToStroops('123.4567891')).toBe(BigInt(1_234_567_891))
+    expect(() => parseAmountToStroops('1.12345678')).toThrow()
+    expect(() => parseAmountToStroops('-1')).toThrow()
+  })
+})
 
-    it('handles identical min and max', () => {
-      expect(calculateRandomDelay(500, 500)).toBe(500)
-    })
-
-    it('handles zero or inverted bounds safely', () => {
-      const delay = calculateRandomDelay(300, 100)
-      expect(delay).toBe(300)
-    })
+describe('scheduleStealthSweep', () => {
+  it('stores only public data and a random id', () => {
+    const record = queue()
+    const raw = mockStorage[STEALTH_PENDING_SWEEPS_STORAGE_KEY]
+    expect(record.id).toMatch(/^stealth_sweep_[0-9a-f]{32}$/)
+    expect(record.status).toBe('pending')
+    expect(record.delaySeconds).toBeGreaterThanOrEqual(900)
+    expect(record.delaySeconds).toBeLessThanOrEqual(2700)
+    expect(raw).not.toMatch(/secret|scalar/i)
+    expect(Object.keys(record)).not.toContain('oneTimeSecret')
   })
 
-  describe('scheduleStealthSweep', () => {
-    it('validates one-time public key and destination contract address', () => {
-      expect(() =>
-        scheduleStealthSweep({
-          oneTimePublicKey: 'INVALID_PUBLIC_KEY',
-          oneTimeSecret: oneTimeKp.secret(),
-          destinationContractAddress: VALID_DESTINATION_CONTRACT,
-          amount: '10.5',
-        }),
-      ).toThrow(/Invalid one-time stealth public key/)
-
-      expect(() =>
-        scheduleStealthSweep({
-          oneTimePublicKey: oneTimeKp.publicKey(),
-          oneTimeSecret: oneTimeKp.secret(),
-          destinationContractAddress: 'INVALID_CONTRACT',
-          amount: '10.5',
-        }),
-      ).toThrow(/Destination must be a valid 56-character Soroban contract address/)
-    })
-
-    it('creates and persists a pending sweep record with randomized delay', () => {
-      const baseTime = 1700000000000
-      const sweep = scheduleStealthSweep({
-        oneTimePublicKey: oneTimeKp.publicKey(),
-        oneTimeSecret: oneTimeKp.secret(),
-        destinationContractAddress: VALID_DESTINATION_CONTRACT,
-        amount: '25.0',
-        minDelaySeconds: 60,
-        maxDelaySeconds: 120,
-        now: baseTime,
-      })
-
-      expect(sweep.id).toMatch(/^stealth_sweep_/)
-      expect(sweep.oneTimePublicKey).toBe(oneTimeKp.publicKey())
-      expect(sweep.oneTimeSecret).toBe(oneTimeKp.secret())
-      expect(sweep.destinationContractAddress).toBe(VALID_DESTINATION_CONTRACT)
-      expect(sweep.amount).toBe('25.0')
-      expect(sweep.status).toBe('pending')
-      expect(sweep.createdAt).toBe(baseTime)
-      expect(sweep.delaySeconds).toBeGreaterThanOrEqual(60)
-      expect(sweep.delaySeconds).toBeLessThanOrEqual(120)
-      expect(sweep.scheduledExecutionTime).toBe(baseTime + sweep.delaySeconds * 1000)
-
-      const stored = getPendingStealthSweeps()
-      expect(stored).toHaveLength(1)
-      expect(stored[0].id).toBe(sweep.id)
-    })
+  it('refuses when the privacy preview is off (always the case on mainnet)', () => {
+    mockPrivacyEnabled = false
+    expect(() => queue()).toThrow('not enabled')
   })
 
-  describe('purgeEphemeralSecret and removal', () => {
-    it('purges ephemeral secret while preserving receipt metadata', () => {
-      const sweep = scheduleStealthSweep({
-        oneTimePublicKey: oneTimeKp.publicKey(),
-        oneTimeSecret: oneTimeKp.secret(),
-        destinationContractAddress: VALID_DESTINATION_CONTRACT,
-        amount: '15.0',
-      })
-
-      expect(getPendingStealthSweeps()[0].oneTimeSecret).toBe(oneTimeKp.secret())
-
-      purgeEphemeralSecret(sweep.id)
-
-      const updated = getPendingStealthSweeps()[0]
-      expect(updated.oneTimeSecret).toBe('')
-      expect(updated.id).toBe(sweep.id)
-      expect(updated.amount).toBe('15.0')
-    })
-
-    it('removes pending sweep entry', () => {
-      const sweep = scheduleStealthSweep({
-        oneTimePublicKey: oneTimeKp.publicKey(),
-        oneTimeSecret: oneTimeKp.secret(),
-        destinationContractAddress: VALID_DESTINATION_CONTRACT,
-        amount: '5.0',
-      })
-
-      expect(getPendingStealthSweeps()).toHaveLength(1)
-      removePendingStealthSweep(sweep.id)
-      expect(getPendingStealthSweeps()).toHaveLength(0)
-    })
+  it('refuses a destination that is not this device’s wallet', () => {
+    expect(() => queue({ destinationContractAddress: OTHER_CONTRACT })).toThrow('is not this device')
+    delete mockStorage.invisible_wallet_address
+    expect(() => queue()).toThrow('is not this device')
   })
 
-  describe('executeStealthSweep', () => {
-    it('throws when sweep is not found', async () => {
-      await expect(executeStealthSweep('nonexistent_id')).rejects.toThrow(/Stealth sweep not found/)
-    })
-
-    it('enforces delay unless force override is passed', async () => {
-      const futureTime = Date.now() + 500000
-      const sweep = scheduleStealthSweep({
-        oneTimePublicKey: oneTimeKp.publicKey(),
-        oneTimeSecret: oneTimeKp.secret(),
-        destinationContractAddress: VALID_DESTINATION_CONTRACT,
-        amount: '10.0',
-        minDelaySeconds: 500,
-        maxDelaySeconds: 1000,
-      })
-
-      await expect(executeStealthSweep(sweep.id, { force: false })).rejects.toThrow(
-        /Sweep is delayed for decorrelation/,
-      )
-    })
-
-    it('executes sweep with force override and purges one-time secret on completion', async () => {
-      const sweep = scheduleStealthSweep({
-        oneTimePublicKey: oneTimeKp.publicKey(),
-        oneTimeSecret: oneTimeKp.secret(),
-        destinationContractAddress: VALID_DESTINATION_CONTRACT,
-        amount: '12.34',
-        minDelaySeconds: 900,
-        maxDelaySeconds: 1800,
-      })
-
-      mockGetAccount.mockResolvedValue({
-        accountId: () => oneTimeKp.publicKey(),
-        sequenceNumber: () => '100',
-        incrementSequenceNumber: () => '101',
-      })
-
-      mockSimulateTransaction.mockResolvedValue({
-        minResourceFee: '100',
-        transactionData: { build: () => ({}) },
-      })
-
-      const mockAssembled = {
-        sign: jest.fn(),
-      }
-      mockAssembleTransaction.mockReturnValue({
-        build: () => mockAssembled,
-      })
-
-      mockSendTransaction.mockResolvedValue({
-        status: 'PENDING',
-        hash: '8f27ab9635f11cb208e8b9cd7469a91176b5c3b9b00cb3e20ecf9c2d15d65824',
-      })
-
-      const result = await executeStealthSweep(sweep.id, { force: true })
-
-      expect(result.txHash).toBe('8f27ab9635f11cb208e8b9cd7469a91176b5c3b9b00cb3e20ecf9c2d15d65824')
-
-      const stored = getPendingStealthSweeps()[0]
-      expect(stored.status).toBe('completed')
-      expect(stored.txHash).toBe('8f27ab9635f11cb208e8b9cd7469a91176b5c3b9b00cb3e20ecf9c2d15d65824')
-      expect(stored.oneTimeSecret).toBe('') // Purged!
-    })
-
-    it('records failure and marks status failed on submission error', async () => {
-      const sweep = scheduleStealthSweep({
-        oneTimePublicKey: oneTimeKp.publicKey(),
-        oneTimeSecret: oneTimeKp.secret(),
-        destinationContractAddress: VALID_DESTINATION_CONTRACT,
-        amount: '8.0',
-      })
-
-      mockGetAccount.mockRejectedValue(new Error('Network connection timeout'))
-
-      await expect(executeStealthSweep(sweep.id, { force: true })).rejects.toThrow(
-        /Network connection timeout/,
-      )
-
-      const stored = getPendingStealthSweeps()[0]
-      expect(stored.status).toBe('failed')
-      expect(stored.error).toContain('Network connection timeout')
-    })
+  it('requires the issuer for every asset except XLM', () => {
+    expect(() => queue({ asset: { code: 'USDC' } })).toThrow('needs its issuer')
+    expect(() => queue({ asset: { code: 'USDC', issuer: 'GNOTANISSUER' } })).toThrow('Invalid issuer')
+    expect(queue({ asset: { code: 'USDC', issuer: USDC_ISSUER } }).asset).toEqual({ code: 'USDC', issuer: USDC_ISSUER })
+    expect(queue({ asset: { code: 'xlm' } }).asset).toEqual({ code: 'XLM' })
   })
 
-  describe('honest linkage disclosure', () => {
-    it('returns explicit lists of hidden guarantees and observable linkages', () => {
-      const disclosure = getStealthLinkageDisclosure()
+  it('does not queue the same payment twice', () => {
+    const payment = newPayment()
+    const opts = {
+      oneTimePublicKey: payment.oneTimePublicKey,
+      ephemeralPublicKey: payment.ephemeralPublicKey,
+      destinationContractAddress: OWN_WALLET,
+      amount: '10',
+    }
+    expect(scheduleStealthSweep(opts).id).toBe(scheduleStealthSweep(opts).id)
+    expect(getPendingStealthSweeps()).toHaveLength(1)
+  })
+})
 
-      expect(disclosure.title).toContain('Private Receipt')
-      expect(disclosure.summary).toBeDefined()
+describe('ingestStealthPayment', () => {
+  it('turns a received payment into a queued sweep into this wallet', async () => {
+    const payment = newPayment()
+    mockLoadAccount.mockResolvedValue(horizonAccount({ xlm: '25.5000000' }))
 
-      // Verifies hidden guarantees
-      expect(disclosure.hiddenGuarantees.length).toBeGreaterThan(0)
-      expect(disclosure.hiddenGuarantees.some((g) => g.toLowerCase().includes('sender'))).toBe(true)
-      expect(disclosure.hiddenGuarantees.some((g) => g.toLowerCase().includes('delay') || g.toLowerCase().includes('timestamp'))).toBe(true)
+    const record = await ingestStealthPayment({ ephemeralPublicKey: payment.ephemeralPublicKey, metaKeys })
 
-      // Verifies honest disclosure of observer correlation
-      expect(disclosure.observableLinkage.length).toBeGreaterThan(0)
-      expect(disclosure.observableLinkage.some((l) => l.toLowerCase().includes('public stellar blockchain ledger') || l.toLowerCase().includes('ledger'))).toBe(true)
-      expect(disclosure.observableLinkage.some((l) => l.toLowerCase().includes('graph') || l.toLowerCase().includes('address'))).toBe(true)
-
-      // Verifies shielded pool recommendation
-      expect(disclosure.recommendation).toContain('Shielded Pool')
-    })
+    expect(mockLoadAccount).toHaveBeenCalledWith(payment.oneTimePublicKey)
+    expect(record.oneTimePublicKey).toBe(payment.oneTimePublicKey)
+    expect(record.destinationContractAddress).toBe(OWN_WALLET)
+    // Spendable above the 1 XLM base reserve.
+    expect(record.amount).toBe('24.5')
   })
 
-  describe('cloud backup isolation', () => {
-    it('never leaks ephemeral stealth secrets into wallet backup metadata', () => {
-      mockStorage['invisible_wallet_address'] = VALID_DESTINATION_CONTRACT
-      mockStorage['invisible_wallet_public_key'] = '04' + 'ab'.repeat(64)
+  it('reports a missing payment with the full one-time address', async () => {
+    const payment = newPayment()
+    mockLoadAccount.mockRejectedValue({ response: { status: 404 } })
+    await expect(
+      ingestStealthPayment({ ephemeralPublicKey: payment.ephemeralPublicKey, metaKeys }),
+    ).rejects.toThrow(payment.oneTimePublicKey)
+    expect(getPendingStealthSweeps()).toHaveLength(0)
+  })
 
-      const secretSeed = oneTimeKp.secret()
-      scheduleStealthSweep({
-        oneTimePublicKey: oneTimeKp.publicKey(),
-        oneTimeSecret: secretSeed,
-        destinationContractAddress: VALID_DESTINATION_CONTRACT,
-        amount: '100.0',
-      })
+  it('needs unlocked keys', async () => {
+    await expect(ingestStealthPayment({ ephemeralPublicKey: newPayment().ephemeralPublicKey })).rejects.toThrow(
+      'Unlock your wallet',
+    )
+  })
+})
 
-      // Ensure storage has the pending sweep
-      expect(mockStorage[STEALTH_PENDING_SWEEPS_STORAGE_KEY]).toContain(secretSeed)
+describe('executeStealthSweep', () => {
+  it('honours the delay unless forced', async () => {
+    const record = queue()
+    await expect(executeStealthSweep(record.id, { metaKeys })).rejects.toThrow('delayed for decorrelation')
+    expect(mockSendTransaction).not.toHaveBeenCalled()
+  })
 
-      // Metadata collected for cloud backup must NOT include the stealth key
-      const metadata = collectWalletMetadata()
-      const json = JSON.stringify(metadata)
+  it('completes only after getTransaction reports SUCCESS, leaving reserve and fee behind', async () => {
+    const record = queue()
+    const clock = fakeClock()
+    mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'ignored' })
+    mockGetTransaction.mockResolvedValueOnce(NOT_FOUND).mockResolvedValueOnce(NOT_FOUND).mockResolvedValue(SUCCESS)
 
-      expect(json).not.toContain(secretSeed)
-      expect(json).not.toContain(STEALTH_PENDING_SWEEPS_STORAGE_KEY)
-      expect(json).not.toContain(oneTimeKp.publicKey())
-    })
+    const { txHash } = await executeStealthSweep(record.id, { metaKeys, force: true, ...clock })
+
+    const sent: Transaction = mockSendTransaction.mock.calls[0][0]
+    expect(txHash).toBe(sent.hash().toString('hex'))
+    expect(mockGetTransaction).toHaveBeenCalledWith(txHash)
+    expect(sent.source).toBe(record.oneTimePublicKey)
+    expect(sent.signatures).toHaveLength(1)
+    expect(Keypair.fromPublicKey(record.oneTimePublicKey).verify(sent.hash(), sent.signatures[0].signature())).toBe(true)
+
+    const balance = parseAmountToStroops('10')
+    const expected = balance - BigInt(2) * BASE_RESERVE_STROOPS - BigInt(INCLUSION_FEE + RESOURCE_FEE)
+    expect(transferAmount(sent)).toBe(expected)
+    expect(transferAmount(sent) + BigInt(sent.fee)).toBeLessThanOrEqual(balance - BigInt(2) * BASE_RESERVE_STROOPS)
+
+    const stored = getPendingStealthSweeps()[0]
+    expect(stored.status).toBe('completed')
+    expect(stored.txHash).toBe(txHash)
+  })
+
+  it('treats DUPLICATE as unconfirmed and keeps waiting for SUCCESS', async () => {
+    const record = queue()
+    mockSendTransaction.mockResolvedValue({ status: 'DUPLICATE', hash: 'x' })
+    mockGetTransaction.mockResolvedValueOnce(NOT_FOUND).mockResolvedValue(SUCCESS)
+    await executeStealthSweep(record.id, { metaKeys, force: true, ...fakeClock() })
+    expect(getPendingStealthSweeps()[0].status).toBe('completed')
+  })
+
+  it('marks TRY_AGAIN_LATER as failed, never completed', async () => {
+    const record = queue()
+    mockSendTransaction.mockResolvedValue({ status: 'TRY_AGAIN_LATER', hash: 'x' })
+    await expect(executeStealthSweep(record.id, { metaKeys, force: true, ...fakeClock() })).rejects.toThrow('busy')
+    const stored = getPendingStealthSweeps()[0]
+    expect(stored.status).toBe('failed')
+    expect(stored.txHash).toBeUndefined()
+    expect(mockGetTransaction).not.toHaveBeenCalled()
+  })
+
+  it('keeps an on-chain failure visible and retryable', async () => {
+    const record = queue()
+    mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'x' })
+    mockGetTransaction.mockResolvedValue(FAILED)
+
+    await expect(executeStealthSweep(record.id, { metaKeys, force: true, ...fakeClock() })).rejects.toThrow(
+      'failed on chain',
+    )
+    expect(getPendingStealthSweeps()[0]).toMatchObject({ status: 'failed', attempts: 1 })
+
+    mockGetTransaction.mockReset().mockResolvedValue(SUCCESS)
+    await executeStealthSweep(record.id, { metaKeys, ...fakeClock() })
+    expect(getPendingStealthSweeps()[0]).toMatchObject({ status: 'completed', attempts: 2 })
+    expect(mockSendTransaction).toHaveBeenCalledTimes(2)
+  })
+
+  it('on a retry, resolves an unconfirmed earlier transaction before resending', async () => {
+    const record = queue()
+    const clock = fakeClock()
+    mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'x' })
+    mockGetTransaction.mockResolvedValue(NOT_FOUND)
+
+    await expect(executeStealthSweep(record.id, { metaKeys, force: true, ...clock })).rejects.toThrow(
+      'not confirmed',
+    )
+    const failed = getPendingStealthSweeps()[0]
+    expect(failed.status).toBe('failed')
+    expect(failed.txHash).toBeDefined()
+
+    // It landed after all: the retry finds it and does not send again.
+    mockGetTransaction.mockReset().mockResolvedValue(SUCCESS)
+    const { txHash } = await executeStealthSweep(record.id, { metaKeys, ...clock })
+    expect(txHash).toBe(failed.txHash)
+    expect(mockSendTransaction).toHaveBeenCalledTimes(1)
+    expect(getPendingStealthSweeps()[0].status).toBe('completed')
+  })
+
+  it('refuses to sweep a payment these keys do not control', async () => {
+    const record = queue()
+    await expect(executeStealthSweep(record.id, { metaKeys: otherKeys, force: true })).rejects.toThrow(
+      'do not control',
+    )
+    expect(getPendingStealthSweeps()[0].status).toBe('failed')
+    expect(mockSendTransaction).not.toHaveBeenCalled()
+  })
+
+  it('re-checks the destination at sweep time', async () => {
+    const record = queue()
+    mockStorage.invisible_wallet_address = OTHER_CONTRACT
+    await expect(executeStealthSweep(record.id, { metaKeys, force: true })).rejects.toThrow('is not this device')
+    expect(mockSendTransaction).not.toHaveBeenCalled()
+  })
+
+  it('sweeps an issued asset with its own contract and pays the fee in XLM', async () => {
+    const record = queue({ asset: { code: 'USDC', issuer: USDC_ISSUER } })
+    mockLoadAccount.mockResolvedValue(horizonAccount({ xlm: '3', usdc: '42.5', subentries: 1 }))
+    mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'x' })
+    mockGetTransaction.mockResolvedValue(SUCCESS)
+
+    await executeStealthSweep(record.id, { metaKeys, force: true, ...fakeClock() })
+
+    const sent: Transaction = mockSendTransaction.mock.calls[0][0]
+    const op = sent.operations[0] as unknown as { func: { invokeContract(): { contractAddress(): never } } }
+    expect(Address.fromScAddress(op.func.invokeContract().contractAddress()).toString()).toBe(
+      new Asset('USDC', USDC_ISSUER).contractId(PASSPHRASE),
+    )
+    expect(transferAmount(sent)).toBe(parseAmountToStroops('42.5'))
+  })
+
+  it('fails clearly when an XLM payment cannot cover reserve and fee', async () => {
+    const record = queue()
+    mockLoadAccount.mockResolvedValue(horizonAccount({ xlm: '1.0000100' }))
+    await expect(executeStealthSweep(record.id, { metaKeys, force: true })).rejects.toThrow('too small')
+    expect(getPendingStealthSweeps()[0].status).toBe('failed')
+  })
+
+  it('will not remove a sweep awaiting confirmation', () => {
+    const record = queue()
+    mockStorage[STEALTH_PENDING_SWEEPS_STORAGE_KEY] = JSON.stringify([{ ...record, status: 'submitted', txHash: 'ab' }])
+    expect(() => removePendingStealthSweep(record.id)).toThrow('waiting for confirmation')
+  })
+})
+
+describe('runDueStealthSweeps', () => {
+  it('sweeps only what is due, without being asked', async () => {
+    const due = queue()
+    const notDue = queue()
+    mockStorage[STEALTH_PENDING_SWEEPS_STORAGE_KEY] = JSON.stringify([
+      { ...due, scheduledExecutionTime: Date.now() - 1000 },
+      { ...notDue, scheduledExecutionTime: Date.now() + 60 * 60 * 1000 },
+    ])
+    mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'x' })
+    mockGetTransaction.mockResolvedValue(SUCCESS)
+
+    const results = await runDueStealthSweeps({ metaKeys, ...fakeClock() })
+
+    expect(results.map((r) => r.id)).toEqual([due.id])
+    const byId = Object.fromEntries(getPendingStealthSweeps().map((s) => [s.id, s.status]))
+    expect(byId[due.id]).toBe('completed')
+    expect(byId[notDue.id]).toBe('pending')
+  })
+
+  it('does nothing when the preview is off or the wallet is locked', async () => {
+    const record = queue()
+    mockStorage[STEALTH_PENDING_SWEEPS_STORAGE_KEY] = JSON.stringify([{ ...record, scheduledExecutionTime: 0 }])
+    expect(await runDueStealthSweeps()).toEqual([]) // locked: no keys
+    mockPrivacyEnabled = false
+    expect(await runDueStealthSweeps({ metaKeys })).toEqual([])
+    await expect(executeStealthSweep(record.id, { metaKeys, force: true })).rejects.toThrow('not enabled')
+    expect(mockSendTransaction).not.toHaveBeenCalled()
+  })
+})
+
+describe('getStealthLinkageDisclosure', () => {
+  it('says what an observer can still correlate', () => {
+    const d = getStealthLinkageDisclosure()
+    expect(d.observableLinkage.join(' ')).toMatch(/one-time address to your wallet/)
+    expect(d.observableLinkage.join(' ')).toMatch(/Sweep now/)
+    expect(d.recommendation).toMatch(/shielded pool/)
   })
 })

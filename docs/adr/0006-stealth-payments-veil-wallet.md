@@ -1,128 +1,105 @@
-# ADR 0006 — Stealth Payments to Veil Wallets: Decorrelated Sweep and Linkage Architecture
+# ADR 0006 — Stealth Payments to Veil Wallets: Decorrelated Sweep and Linkage
 
 | Field     | Value                      |
 |-----------|----------------------------|
-| Status    | Accepted                   |
-| Date      | 2026-11-25                 |
+| Status    | Proposed                   |
+| Date      | 2026-11-28                 |
 | Deciders  | Veil core team             |
+| Issue     | #1323                      |
 
 ---
 
 ## Context
 
-On Stellar, stealth addressing and smart contract wallets live in two entirely different cryptographic domains:
+Stealth addressing and a Veil wallet live in different cryptographic domains.
 
-1. **Stealth Addressing (Ed25519 Scalar Arithmetic)**:
-   A stealth payment derives a one-time public key using Ed25519 curve point operations:
+1. **Stealth addressing is ed25519 scalar arithmetic.** The sender derives a one-time public key
    $$P = S + \text{scalar}(H(r \cdot V)) \cdot G$$
-   The corresponding spending key is:
-   $$p = s + \text{scalar}(H(r \cdot V)) \pmod L$$
-   The resulting address is a classic Stellar account address starting with `G` (a 56-character Ed25519 public key, such as `GDZX4M24GBL77E6V7TFFWJ6W6O6Q2UPL2H6XGY3BGYUDF63L45WGFK4W`).
+   and the recipient's spending key for it is
+   $$p = s + \text{scalar}(H(v \cdot R)) \pmod L$$
+   The result is a classic Stellar account, a 56-character G-address such as `GDZX4M24GBL77E6V7TFFWJ6W6O6Q2UPL2H6XGY3BGYUDF63L45WGFK4W`.
 
-2. **Veil Smart Wallet (Soroban Smart Contract)**:
-   A Veil wallet is not an Ed25519 keypair. It is a Soroban smart contract at a contract address starting with `C` (a 56-character contract ID, such as `CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA`). Its address is deterministically calculated by the wallet factory from the user's WebAuthn P-256 (secp256r1) passkey and salt. Authorization is enforced through the contract's `__check_auth` entrypoint verifying ECDSA P-256 signatures over transaction authentication envelopes.
+2. **A Veil wallet is a Soroban contract.** It lives at a C-address such as `CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA`, its address is a function of the factory and the passkey's P-256 public key, and it is authorised through `__check_auth`. There is no ed25519 scalar to add to.
 
-Because an Ed25519 scalar cannot be added to a Soroban contract address or to a secp256r1 passkey public key, **a stealth payment cannot land directly in a Veil wallet**. It necessarily lands at an ephemeral Ed25519 one-time address (either as a direct payment or as a CAP-23 claimable balance).
-
-To make these funds spendable by the user's Veil wallet through standard passkey authentication, the funds must move into the contract address. However, moving the funds creates an on-chain trace. If a payment arrives at a one-time address at 14:02:00 and is swept into the user's contract address at 14:02:05, any observer watching the public ledger can correlate the two events with near-certainty through temporal linkage.
+So **a stealth payment cannot land in a Veil wallet directly.** It lands at a one-time G-address, and something has to move it in. That move is where the privacy goes: receive at 14:02 and sweep at 14:02, and an observer has joined the two with a timestamp.
 
 ---
 
-## Architectural Options Evaluated
+## Options
 
-Three distinct architectural paths were evaluated to bridge funds from ephemeral stealth addresses into Veil wallets:
+### 1. Sweep immediately and accept the timing link — rejected
+Fast, but the sweep lands in the same or the next ledger as the payment. Any indexer links the payment to the wallet. A feature that says "private" and does this is worse than none, because users act on the promise.
 
-### Option 1: Immediate Sweep into the Contract Address
-- **Description**: As soon as a stealth payment is detected or claimed at the one-time address, the wallet client immediately constructs, signs, and submits a transaction transferring the full balance into the user's contract address.
-- **Evaluation**:
-  - *Usability*: Fast; funds appear in the user's contract within seconds.
-  - *Privacy*: Catastrophic failure of privacy. Immediate temporal correlation allows any passive observer or indexer to link the stealth payment directly to the recipient's main contract address ($G_{\text{stealth}} \to C_{\text{veil}}$ in the same or adjacent ledger close). A feature promising privacy while linking the payment five seconds later betrays user expectations.
-- **Verdict**: **Rejected**.
+### 2. Hold at the one-time address and spend from there — rejected
+The wallet would track a growing set of one-time ed25519 keys, outside the passkey, outside the contract's signer rotation, limits and guardians. Each one-time account also locks at least 1 XLM of base reserve (more with trustlines), and spending an arbitrary amount means combining many accounts.
 
-### Option 2: Hold at the One-Time Address and Spend Directly (UTXO-Style Account Splitting)
-- **Description**: The wallet does not sweep funds to the contract address. Instead, the client retains the one-time private key $p$ indefinitely. When the user spends funds, the wallet constructs transactions spending directly from the accumulated pool of one-time classic accounts.
-- **Evaluation**:
-  - *Dual Custody Violation*: Veil's core security model is smart contract account abstraction governed by hardware WebAuthn passkeys (`__check_auth`), multi-signer rotation, daily spending limits, and emergency guardians. Bypassing the contract forces the wallet into a hybrid model where raw Ed25519 private keys exist in client software storage with neither passkey protection nor contract guardrails.
-  - *Exorbitant Classic Reserve Overhead*: On Stellar Classic, an account requires a minimum base reserve of 2 × 0.5 = 1.0 XLM, plus 0.5 XLM for each trustline (e.g. USDC). Retaining 10 separate stealth payments across 10 distinct classic accounts locks up to 15.0 XLM in non-spendable network reserves alone.
-  - *Backup & Synchronization Hazards*: Veil's cloud backup protocol (`@veil/backup`) guarantees zero-private-key metadata backups (address, public keys, signer set, and settings). Storing an ever-expanding collection of ephemeral Ed25519 private keys either breaks the zero-private-key cloud backup invariant or leaves stealth funds unrecoverable across devices.
-  - *Balance Fragmentation*: Spending arbitrary amounts requires complex multi-account transaction aggregation and higher fee multipliers.
-- **Verdict**: **Rejected**.
-
-### Option 3: Decorrelated Sweep with Randomized Delay and User Agency (Chosen Architecture)
-- **Description**:
-  1. When a stealth payment arrives at or is claimed by the one-time address, it is queued in local storage (`veil_stealth_pending_sweeps`) with a randomized delay window:
-     $$\Delta t \in [t_{\text{min}}, t_{\text{max}}] \quad (\text{default: } 15 \text{ to } 45 \text{ minutes})$$
-     On Stellar, where ledgers close every ~5 seconds, a 15–45 minute window spans approximately 180 to 540 distinct ledgers and decouples the receipt from the sweep.
-  2. The ephemeral private key $p$ is stored in namespaced local storage (`walletLocal`) strictly for the duration of the delay.
-  3. The ephemeral key is **explicitly excluded** from cloud backups (`backup.ts`), preserving the zero-private-key backup invariant.
-  4. The client provides an immediate "Sweep now" control in the user interface, giving users full agency to prioritize instant liquidity over temporal privacy when desired.
-  5. When the delay elapses (or when manually triggered), the sweep transaction transfers funds from the one-time address into the contract address.
-  6. Upon confirmed transaction inclusion on-chain, the ephemeral private key $p$ is permanently purged from local storage.
-  7. Once funds reach the contract address, they are immediately spendable by the user's Veil wallet through standard passkey authorization.
-- **Verdict**: **Accepted**.
+### 3. Sweep, but decorrelate with a random delay — chosen
+The payment is queued and swept into the user's own wallet after a delay drawn uniformly from 15 to 45 minutes (≈180 to ≈540 ledgers), using `crypto.getRandomValues`. The user can skip the delay ("Sweep now"); the card says that this re-creates the timing link.
 
 ---
 
-## Linkage & Threat Model: What an Observer Learns
+## How it works
 
-Veil must be uncompromisingly honest with users about what this mechanism achieves and what remains observable on the public ledger.
+Code: `frontend/wallet/lib/privacy/stealth.ts` (cryptography), `frontend/wallet/lib/privacy/stealthSweep.ts` (queue and sweep), `frontend/wallet/components/StealthSweepCard.tsx` (UI).
+
+**Keys.** The spend and view scalars `s`, `v` are derived from the same passkey-bound signature as the SPP privacy keys (`keys.ts`), under the domains `veil-stealth/spend-key/v1` and `veil-stealth/view-key/v1`. They are recomputed when needed and never stored. A wallet whose spend key is not PRF-derived (legacy or random) gets no stealth keys.
+
+**Receiving.** The card shows the meta-address `veilstealth1:<S><V>`. The sender derives `P` and publishes the ephemeral key `R`. The user pastes `R` into "Add a received stealth payment". The wallet recomputes `P`, checks on Horizon that the asset is actually held there, and queues the sweep. Any asset other than XLM must name its issuer.
+
+**Sweeping.** When the delay has passed and the wallet is unlocked, the card's executor sweeps without being asked. It recomputes `p` from the passkey and `R`, and checks that `p·G` is the queued address. It then builds a SAC `transfer` from the one-time account into the user's wallet, with the one-time account as the transaction source. `p` has no ed25519 seed behind it, so `Keypair.fromSecret` cannot hold it. The transaction is signed with the scalar directly, as a standard ed25519 signature, and `Transaction.addSignature` checks that signature against `P` before anything is sent.
+
+**Destination.** The destination must be `invisible_wallet_address`, the wallet on this device. This is checked when the payment is queued and again when it is swept.
+
+**Amounts.** XLM sweeps move the balance minus the account's minimum balance (base reserve × (2 + subentries + sponsoring − sponsored)), minus selling liabilities, minus the transaction's maximum fee. That way the full-balance sweep cannot fail for lack of either. An issued asset moves its whole balance, and its fee must be covered by XLM above the reserve.
+
+**Confirmation.** A sweep is `completed` only after `getTransaction` reports `SUCCESS`.
+- The hash is recorded before sending. If the tab closes, the next run resolves that hash first.
+- `PENDING` and `DUPLICATE` are polled.
+- `TRY_AGAIN_LATER` and `ERROR` were never accepted, so they are marked `failed`.
+- A transaction that has not appeared by its 60-second expiry, plus a margin, can no longer apply. It is marked `failed`.
+- On retry, the wallet looks up the earlier hash before it builds a new transaction, so a late success is never sent twice.
+- Failed sweeps stay on the card with the reason and a Retry button.
+
+**Gating.** The card, the executor and every entry point require `isPrivacyEnabled()`. That is off unless the build flag is set, and always off on mainnet.
+
+---
+
+## Storage and backup
+
+The queue (`veil_stealth_pending_sweeps`, namespaced per network) holds **public data only**: the one-time address, the ephemeral key `R`, the destination, the asset and the amount. No one-time key is ever written anywhere.
+
+The queue is **explicitly excluded** from the backup (`collectWalletMetadata` in `frontend/wallet/lib/backup.ts`, with a test). It contains nothing secret, and nothing that cannot be rebuilt: if site data is cleared, the payment is still recoverable from the passkey plus `R`, which the sender holds. This meets the issue's requirement that a retained key be "covered by the existing backup path or explicitly excluded". No key is retained at all.
+
+---
+
+## What an observer learns
 
 ```
-Sender ─────────(Stealth Payment)─────────► One-Time Address (Classic Account)
-                                                   │
-                                                   │ [Randomized Delay: 15–45 min]
-                                                   ▼
-Veil Smart Wallet ◄─────(Sweep Transfer)─────── One-Time Address (Classic Account)
-(Contract Account)
+Sender ──(payment)──► one-time G-address ──(15–45 min later)──► user's Veil wallet (C-address)
 ```
 
-### 1. What is Hidden / Broken
-- **Sender Unlinkability**: The sender cannot identify the recipient's identity or contract address. The sender only interacted with the recipient's public stealth meta-address and published an ephemeral public key or announcement.
-- **Temporal Correlation Decoupling**: An observer cannot correlate the sender's payment to the recipient's wallet balance by matching transaction timestamps or ledger sequence numbers. The sweep occurs hundreds of ledgers later with randomized jitter.
+**Hidden**
+- The sender does not learn which wallet received the payment. They only saw the meta-address.
+- The sweep is not adjacent to the payment in time, so timestamps alone do not join them.
 
-### 2. What an Observer Can Still Correlate
-- **On-Chain Graph Edge ($G_{\text{stealth}} \to C_{\text{veil}}$)**: Because the Stellar ledger is public, any party inspecting the sweep transaction on a block explorer will observe funds transferring from the one-time address directly into the contract address. If the one-time address only ever received that single payment, graph-analysis heuristics can link the source payment to the destination contract address.
-- **Value Matching**: Unless combined with value batching or split sweeps, the swept amount closely matches the incoming payment amount (minus Stellar network transaction fees).
+**Still correlatable**
+- The sweep is a public transfer from the one-time address to the wallet. That one-time address received only this payment, so following the transfer links the payment to the wallet.
+- The swept amount is close to the amount paid (minus reserve and fee).
+- "Sweep now" removes the delay, and with it the timing protection.
 
-### 3. Composition with Shielded Pools
-To achieve full unlinkability where even the on-chain graph edge is destroyed, the funds from the one-time address must be deposited into the Stellar Private Payments (SPP) shielded pool rather than swept directly into the contract address. In Veil's privacy architecture, stealth addressing protects counterparty identity at receipt, while the shielded pool protects transaction amounts and asset graph linkages.
+To break the on-chain link as well, the funds should go into the SPP shielded pool instead of straight into the wallet.
 
----
-
-## One-Time Key Storage and Cloud Backup Policy
-
-1. **Storage Location**: Ephemeral one-time keys are stored in namespaced local web storage (`walletLocal` / `localStorage`) under the key `veil_stealth_pending_sweeps`.
-2. **Key Lifecycle**:
-   - Created/derived upon scanning incoming stealth payment or claimable balance.
-   - Retained only until the sweep transaction confirms on-chain.
-   - Cleared and zeroed immediately upon confirmation.
-3. **Explicit Exclusion from Cloud Backups**:
-   - Veil's backup engine (`collectWalletMetadata` in `frontend/wallet/lib/backup.ts`) strictly reads public identifiers (`invisible_wallet_address`, `invisible_wallet_public_key`, signer list, settings).
-   - Ephemeral keys under `veil_stealth_pending_sweeps` are explicitly barred from serialization into `WalletBackupMetadata`.
-   - Even if an encrypted backup is uploaded to cloud storage during the delay window, no ephemeral private keys are included in the backup envelope.
+The card shows this text under "What observers see" (`getStealthLinkageDisclosure`).
 
 ---
 
-## User-Facing Disclosure Specification
+## Reference identifiers
 
-Every user interface surface presenting pending stealth payments or sweeps must display unambiguous copy disclosing the privacy boundary:
+All identifiers are full 56-character values.
 
-> **"Private Receipt (Stealth Transfer)**
-> Your sender cannot see which wallet received these funds. To prevent outside observers from linking this payment to your wallet using timestamps, your wallet delays moving funds into your main wallet contract address.
->
-> **What observers can see:** Once swept, anyone looking at the public Stellar blockchain ledger can see a transfer from the one-time stealth address to your wallet contract address. To break the ledger link entirely, deposit these funds into the Shielded Pool."
+- Mainnet native asset contract: `CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA`
+- Testnet native asset contract: `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
+- Mainnet passkey factory: `CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK`
+- Testnet passkey factory: `CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA`
 
----
-
-## Reference Mainnet and Testnet Identifiers
-
-All addresses in this specification and the implementation are full 56-character Stellar identifiers without abbreviation:
-
-- Mainnet Native Asset Contract:
-  `CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2SLH3KUY3NO`
-- Testnet Native Asset Contract:
-  `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
-- Mainnet Passkey Factory Contract:
-  `CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK`
-- Testnet Passkey Factory Contract:
-  `CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA`
+The sweep code does not use these constants. It derives each asset's contract id from the active network passphrase (`Asset.contractId`).

@@ -106,9 +106,6 @@ export default function PrivacySettingsPage() {
           amounts stripped out. You can opt out at any time.
         </p>
 
-        {/* Stealth Payments: Pending Sweeps & Honest Linkage Disclosure */}
-        <StealthSweepCard />
-
         {isPrivacyEnabled() && (
           <>
             {/* Private Payments (SPP) section. Flag-gated and testnet-only like
@@ -179,6 +176,10 @@ export default function PrivacySettingsPage() {
               </div>
               <ArrowRight size={18} color="var(--teal)" />
             </button>
+
+            {/* Stealth receipts: decorrelated sweeps into this wallet. Same flag and
+                testnet-only gate as the rest of this section. */}
+            <StealthSweepCard />
           </>
         )}
       </div>
