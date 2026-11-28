@@ -2,10 +2,6 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  PoolContractV2,
-  BackstopContractV2,
-} from '../../frontend/mobile/node_modules/@blend-capital/blend-sdk/dist/cjs/index.js'
 
 const repoRoot = process.cwd()
 
@@ -65,48 +61,16 @@ describe('Issue #1296 Restaking Decision & Contract Verification', () => {
     )
   })
 
-  test('Blend PoolContractV2 spec verifies non-transferability of bTokens', () => {
-    const funcs = PoolContractV2.spec.funcs().map((f) => f.name().toString())
+  // The Blend contract checks (PoolContractV2 has no token interface; the
+  // backstop lifecycle builds valid operations) live in
+  // frontend/wallet/lib/__tests__/backstopSpike.test.ts. They need
+  // @blend-capital/blend-sdk, which the wallet installs and this root
+  // scripts suite does not, so this file checks only the decision doc.
 
-    assert(!funcs.includes('transfer'), 'Pool must not have transfer')
-    assert(!funcs.includes('transfer_from'), 'Pool must not have transfer_from')
-    assert(!funcs.includes('approve'), 'Pool must not have approve')
-    assert(!funcs.includes('balance'), 'Pool must not have balance')
-
-    // Accounting methods exist
-    assert(funcs.includes('get_positions'), 'Pool must have get_positions')
-    assert(funcs.includes('submit'), 'Pool must have submit')
-  })
-
-  test('BackstopContractV2 produces valid transaction operations for restaking lifecycle', () => {
-    const backstop = new BackstopContractV2(
-      'CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7'
-    )
-    const args = {
-      from: 'GAX2VVWVHU5YQY5J3NJBXKHI3FFKZN54BE6GRJCWSIKSBZTQWJJNJMPC',
-      pool_address: 'CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD',
-      amount: 1_000_000n,
-    }
-
-    const depositOp = backstop.deposit(args)
-    assert.equal(typeof depositOp, 'string')
-    assert(depositOp.length > 0)
-
-    const queueOp = backstop.queueWithdrawal(args)
-    assert.equal(typeof queueOp, 'string')
-    assert(queueOp.length > 0)
-
-    const dequeueOp = backstop.dequeueWithdrawal(args)
-    assert.equal(typeof dequeueOp, 'string')
-    assert(dequeueOp.length > 0)
-
-    const withdrawOp = backstop.withdraw(args)
-    assert.equal(typeof withdrawOp, 'string')
-    assert(withdrawOp.length > 0)
-  })
-
-  test('Backstop unbonding queue enforces exactly 17 days', () => {
+  test('the decision doc states the 17-day unbonding queue in seconds', () => {
     const unbondingSeconds = 17 * 24 * 60 * 60
     assert.equal(unbondingSeconds, 1_468_800)
+    const content = readFileSync(join(repoRoot, 'docs', 'RESTAKING_DECISION.md'), 'utf8')
+    assert(content.includes('1,468,800 seconds'), 'Doc must state the 17-day queue as 1,468,800 seconds')
   })
 })
