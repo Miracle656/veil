@@ -412,6 +412,11 @@ function redactBankAccountNumbers(text: string): string {
 
 // ── Core agent loop ──────────────────────────────────────────────────────────
 
+/** What the user reads beside a screen button: what the screen does, and that the button opens it. */
+export function screenSentence(intent: ScreenIntent): string {
+  return `${SCREENS[intent.screen].does} Use the button below to open ${intent.title}.`
+}
+
 export interface AgentResult {
   response: string
   pendingTxXdr?: string
@@ -888,6 +893,23 @@ export async function runAgent(
       content = redactSensitive(content)
       results.push({ id: call.id, content })
     }
+    // A screen was all that was asked for, and the button is ready. Going back
+    // to the model for a closing sentence is a second paid, slow round that can
+    // only restate what the screen does, so the sentence is written here from
+    // the screen's own description. It also cannot claim "I've opened it",
+    // which the model sometimes did: the assistant opens nothing.
+    if (
+      turn.toolCalls.length === 1 &&
+      turn.toolCalls[0].name === 'open_screen' &&
+      screenIntent &&
+      !swapIntent &&
+      !investIntent &&
+      !cashOutIntent &&
+      !pendingTxXdr
+    ) {
+      return { response: screenSentence(screenIntent), screenIntent }
+    }
+
     session.addToolResults(results)
     try {
       turn = await session.next()
