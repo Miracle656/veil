@@ -337,7 +337,7 @@ export async function lookupNameMetaAddress(
   const meta = await reader(parsed.name)
   if (!meta) return null
   return {
-    stellar_address: \`\${parsed.name}*\${parsed.domain}\`,
+    stellar_address: `${parsed.name}*${parsed.domain}`,
     spend_key: meta.spend_key,
     view_key: meta.view_key,
   }
