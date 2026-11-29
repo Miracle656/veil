@@ -8,7 +8,10 @@ import degit from 'degit';
 import prompts from 'prompts';
 
 const require = createRequire(import.meta.url);
-const { version } = require('../package.json') as { version: string };
+const { name: packageName, version } = require('../package.json') as {
+  name: string;
+  version: string;
+};
 
 const DEFAULT_REPO = 'Miracle656/veil';
 
@@ -76,6 +79,23 @@ function parseArgs(argv: string[]) {
   return { name: positionals[0], template };
 }
 
+function formatCloneError(err: unknown, repo: string, ref: string): Error {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? (err as { code?: unknown }).code
+      : undefined;
+  const message = err instanceof Error ? err.message : String(err);
+
+  if (code === 'MISSING_REF') {
+    return new Error(
+      `Template tag "${ref}" does not exist in ${repo}. Check that this version has been released (or set VEIL_TEMPLATE_REF to override).`,
+      { cause: err },
+    );
+  }
+
+  return new Error(`Failed to fetch template from ${repo}#${ref}: ${message}`, { cause: err });
+}
+
 export interface ScaffoldOptions {
   name?: string;
   skipInstall?: boolean;
@@ -96,7 +116,7 @@ export async function scaffold(
   }
 
   const overrideRef = process.env.VEIL_TEMPLATE_REF;
-  const ref = overrideRef || `v${version}`;
+  const ref = overrideRef || `${packageName}@${version}`;
   if (overrideRef) {
     console.warn(`[create-veil-app] using ref override: ${ref}`);
   }
@@ -108,11 +128,7 @@ export async function scaffold(
     console.log('Fetching the Veil SDK...');
     await degit(`${repo}/sdk#${ref}`, { force: true }).clone(path.join(targetDir, 'sdk'));
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message.includes('could not find commit hash') || message.includes('No commits')) {
-      throw new Error(`Template tag ${ref} does not exist in ${repo}. Check that this version has been released.`);
-    }
-    throw err;
+    throw formatCloneError(err, repo, ref);
   }
 
   // Templates reference the SDK from the monorepo (file:../../sdk); once

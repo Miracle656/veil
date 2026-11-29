@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import degit from 'degit';
 import prompts from 'prompts';
 const require = createRequire(import.meta.url);
-const { version } = require('../package.json');
+const { name: packageName, version } = require('../package.json');
 const DEFAULT_REPO = 'Miracle656/veil';
 const TEMPLATES = {
     next: { label: 'Next.js', dir: 'examples/nextjs' },
@@ -71,6 +71,16 @@ function parseArgs(argv) {
     }
     return { name: positionals[0], template };
 }
+function formatCloneError(err, repo, ref) {
+    const code = typeof err === 'object' && err !== null && 'code' in err
+        ? err.code
+        : undefined;
+    const message = err instanceof Error ? err.message : String(err);
+    if (code === 'MISSING_REF') {
+        return new Error(`Template tag "${ref}" does not exist in ${repo}. Check that this version has been released (or set VEIL_TEMPLATE_REF to override).`, { cause: err });
+    }
+    return new Error(`Failed to fetch template from ${repo}#${ref}: ${message}`, { cause: err });
+}
 export async function scaffold(template, targetDir, options = {}) {
     const { dir, label } = TEMPLATES[template];
     const name = options.name ?? path.basename(targetDir);
@@ -80,7 +90,7 @@ export async function scaffold(template, targetDir, options = {}) {
         console.warn(`[create-veil-app] using repo override: ${repo}`);
     }
     const overrideRef = process.env.VEIL_TEMPLATE_REF;
-    const ref = overrideRef || `v${version}`;
+    const ref = overrideRef || `${packageName}@${version}`;
     if (overrideRef) {
         console.warn(`[create-veil-app] using ref override: ${ref}`);
     }
@@ -91,11 +101,7 @@ export async function scaffold(template, targetDir, options = {}) {
         await degit(`${repo}/sdk#${ref}`, { force: true }).clone(path.join(targetDir, 'sdk'));
     }
     catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (message.includes('could not find commit hash') || message.includes('No commits')) {
-            throw new Error(`Template tag ${ref} does not exist in ${repo}. Check that this version has been released.`);
-        }
-        throw err;
+        throw formatCloneError(err, repo, ref);
     }
     // Templates reference the SDK from the monorepo (file:../../sdk); once
     // scaffolded standalone the SDK lives at ./sdk instead.

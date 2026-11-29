@@ -7,7 +7,10 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { version } = require('../package.json') as { version: string };
+const { name: packageName, version } = require('../package.json') as {
+  name: string;
+  version: string;
+};
 
 type DegitCall = { src: string; dest: string; opts: Record<string, unknown> };
 const degitCalls: DegitCall[] = [];
@@ -52,14 +55,14 @@ describe('create-veil-app', () => {
     console.warn = originalWarn;
   });
 
-  test('default path uses a tag ref derived from package version', async () => {
+  test('default path uses the changesets tag ref derived from package name and version', async () => {
     delete process.env.VEIL_TEMPLATE_REF;
     const targetDir = path.join(os.tmpdir(), 'test-veil-default');
 
     await scaffold('next', targetDir, { skipInstall: true });
 
     assert.equal(degitCalls.length, 2);
-    const expectedRef = `v${version}`;
+    const expectedRef = `${packageName}@${version}`;
     assert.equal(degitCalls[0].src, `Miracle656/veil/examples/nextjs#${expectedRef}`);
     assert.equal(degitCalls[1].src, `Miracle656/veil/sdk#${expectedRef}`);
     assert(!degitCalls[0].src.endsWith('#main'));
@@ -79,20 +82,43 @@ describe('create-veil-app', () => {
     assert(warnCalls[0].includes('my-custom-ref'));
   });
 
-  test('missing tag produces a readable error', async () => {
+  test('missing tag (MISSING_REF code) produces a readable error regardless of degit wording', async () => {
     delete process.env.VEIL_TEMPLATE_REF;
     const targetDir = path.join(os.tmpdir(), 'test-veil-missing');
-    cloneError = new Error('could not find commit hash for tag v0.1.0\n    at degit.clone (degit/internal.js:42)');
+    const err = new Error('upstream ref lookup returned empty') as Error & { code?: string };
+    err.code = 'MISSING_REF';
+    cloneError = err;
 
+    const expectedRef = `${packageName}@${version}`;
     await assert.rejects(
       async () => {
         await scaffold('next', targetDir, { skipInstall: true });
       },
-      (err: Error) => {
-        assert(err.message.includes('does not exist'));
-        assert(err.message.includes(`v${version}`));
-        assert(!err.message.includes('could not find commit hash'));
-        assert(!err.message.includes('degit/internal.js'));
+      (thrown: Error) => {
+        assert(thrown.message.includes('does not exist'));
+        assert(thrown.message.includes(expectedRef));
+        assert(!thrown.message.includes('upstream ref lookup returned empty'));
+        assert.equal(thrown.cause, err);
+        return true;
+      }
+    );
+  });
+
+  test('non-MISSING_REF degit errors are wrapped cleanly instead of leaking raw degit output', async () => {
+    delete process.env.VEIL_TEMPLATE_REF;
+    const targetDir = path.join(os.tmpdir(), 'test-veil-fetch-error');
+    const err = new Error('could not fetch remote https://github.com/Miracle656/veil') as Error & { code?: string };
+    err.code = 'COULD_NOT_FETCH';
+    cloneError = err;
+
+    const expectedRef = `${packageName}@${version}`;
+    await assert.rejects(
+      async () => {
+        await scaffold('next', targetDir, { skipInstall: true });
+      },
+      (thrown: Error) => {
+        assert(thrown.message.startsWith(`Failed to fetch template from Miracle656/veil#${expectedRef}:`));
+        assert.equal(thrown.cause, err);
         return true;
       }
     );
@@ -104,7 +130,7 @@ describe('create-veil-app', () => {
 
     await scaffold('next', targetDir, { skipInstall: true });
 
-    const expectedRef = `v${version}`;
+    const expectedRef = `${packageName}@${version}`;
     assert.equal(degitCalls.length, 2);
     assert.equal(degitCalls[0].src, `custom-org/veil-fork/examples/nextjs#${expectedRef}`);
     assert.equal(degitCalls[1].src, `custom-org/veil-fork/sdk#${expectedRef}`);
