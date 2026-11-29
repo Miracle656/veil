@@ -36,6 +36,7 @@ import {
   FEE_UNAVAILABLE_SENTENCE,
   IMPERMANENT_LOSS_SENTENCE,
   LIQUIDITY_SLIPPAGE_OPTIONS,
+  SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE,
   addLiquiditySlippageBreach,
   buildAddLiquidityXdr,
   buildRemoveLiquidityXdr,
@@ -44,6 +45,7 @@ import {
   getSoroswapLiquidityPool,
   getSoroswapPositions,
   heldStroops,
+  isSoroswapLiquidityEnabled,
   liquidityBalanceIssue,
   lpForPercent,
   nativeXlmDepositIssue,
@@ -65,6 +67,13 @@ import {
 
 const network = getNetwork()
 const DESTINATIONS = swapDestinations(network.name)
+/**
+ * The same gate the builders enforce, resolved once per build. Off by default,
+ * and off on mainnet without the separate mainnet opt-in (see
+ * `isSoroswapLiquidityEnabled`). When off this page renders a notice and mounts
+ * nothing else: no pool/position requests, no wallet unlock prompt.
+ */
+const LIQUIDITY_ENABLED = isSoroswapLiquidityEnabled(network.name)
 const Server = Horizon.Server
 
 type Mode = 'add' | 'remove'
@@ -146,7 +155,31 @@ function errorMessage(err: unknown): string {
   return String(err)
 }
 
+/**
+ * Flag-off screen. Kept outside the real page so the disabled state never
+ * mounts a hook — and therefore never starts an effect or a request.
+ */
 export default function SoroswapLiquidityPage() {
+  if (!LIQUIDITY_ENABLED) {
+    return (
+      <div className="wallet-shell">
+        <main className="wallet-main wallet-main--wide">
+          <div style={{ marginBottom: '1.5rem' }}>
+            <PageHeader eyebrow="Pools" title="Soroswap liquidity" />
+          </div>
+          <Card>
+            <p className="text-[13px] text-[rgba(246,247,248,0.5)]">
+              {SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE}
+            </p>
+          </Card>
+        </main>
+      </div>
+    )
+  }
+  return <SoroswapLiquidityScreen />
+}
+
+function SoroswapLiquidityScreen() {
   const router = useRouter()
   useInactivityLock()
   const server = useMemo(() => new Server(network.horizonUrl), [])
@@ -168,6 +201,8 @@ export default function SoroswapLiquidityPage() {
 
   const [poolState, setPoolState] = useState<PoolState>({ status: 'idle' })
   const [position, setPosition] = useState<LpPosition | null>(null)
+  /** Set only when the positions request failed; distinct from holding none. */
+  const [positionsError, setPositionsError] = useState<string | null>(null)
   const [lpSupply, setLpSupply] = useState<bigint | null>(null)
 
   const [amountA, setAmountA] = useState('')
@@ -247,6 +282,7 @@ export default function SoroswapLiquidityPage() {
     let cancelled = false
     setPosition(null)
     setLpSupply(null)
+    setPositionsError(null)
     setReviewedAdd(null)
     setReviewedRemove(null)
     setErrorMsg(null)
@@ -276,18 +312,25 @@ export default function SoroswapLiquidityPage() {
 
       let found: LpPosition | null = null
       let supply: bigint | null = lookup.pool.lpSupply
+      let positionsFailure: string | null = null
       if (signerAddress) {
         const positions = await getSoroswapPositions(signerAddress)
         if (cancelled) return
-        found =
-          positions.find((p) => p.poolAddress === lookup.pool.address) ??
-          positions.find(
-            (p) =>
-              (p.tokenA === route.tokenIn && p.tokenB === route.tokenOut) ||
-              (p.tokenA === route.tokenOut && p.tokenB === route.tokenIn),
-          ) ??
-          null
-        supply = supply ?? found?.totalSupply ?? null
+        if (positions.ok) {
+          found =
+            positions.positions.find((p) => p.poolAddress === lookup.pool.address) ??
+            positions.positions.find(
+              (p) =>
+                (p.tokenA === route.tokenIn && p.tokenB === route.tokenOut) ||
+                (p.tokenA === route.tokenOut && p.tokenB === route.tokenIn),
+            ) ??
+            null
+          supply = supply ?? found?.totalSupply ?? null
+        } else {
+          // A failed lookup is not an empty position: show it as a failure with
+          // a retry instead of telling the user they hold no LP tokens.
+          positionsFailure = positions.reason
+        }
         if (!supply) {
           supply = await readLpTotalSupply({
             poolAddress: lookup.pool.address,
@@ -298,6 +341,7 @@ export default function SoroswapLiquidityPage() {
         }
       }
       if (cancelled) return
+      setPositionsError(positionsFailure)
       setPosition(found)
       setLpSupply(supply)
       setPoolState({ status: 'ready', pool: lookup.pool })
@@ -336,7 +380,10 @@ export default function SoroswapLiquidityPage() {
       labelB: pair.labelB,
       balances,
       requiredA: addResult?.ok ? addResult.quote.amountA : undefined,
-      requiredB: addResult?.ok ? addResult.quote.amountB : undefined,
+      // The deposit may spend up to the slippage maximum of the second asset,
+      // so the reserve check must cover maxB — the same bound the guard
+      // enforces on the signed transaction — not just the fresh quote.
+      requiredB: addResult?.ok ? addResult.quote.maxB : undefined,
     })
   }, [addResult, balances, pair])
 
@@ -356,7 +403,8 @@ export default function SoroswapLiquidityPage() {
    */
   const xlmDepositNote = useMemo(() => {
     if (mode !== 'add' || !nativeXlmSide || !addResult?.ok) return null
-    const xlmAmount = nativeXlmSide === 'a' ? addResult.quote.amountA : addResult.quote.amountB
+    // The same bound the guard enforces: A exactly, B up to its slippage max.
+    const xlmAmount = nativeXlmSide === 'a' ? addResult.quote.amountA : addResult.quote.maxB
     return nativeXlmDepositIssue({
       xlmAmount,
       capacity: xlmCapacity({
@@ -401,8 +449,9 @@ export default function SoroswapLiquidityPage() {
       if (!lookup.ok) throw new Error(lookup.reason)
 
       const positions = await getSoroswapPositions(signerPubKey)
+      if (!positions.ok) throw new Error(positions.reason)
       const freshPosition =
-        positions.find((p) => p.poolAddress === lookup.pool.address) ?? null
+        positions.positions.find((p) => p.poolAddress === lookup.pool.address) ?? null
       let freshSupply = lookup.pool.lpSupply ?? freshPosition?.totalSupply ?? null
       if (!freshSupply) {
         freshSupply = await readLpTotalSupply({
@@ -457,7 +506,10 @@ export default function SoroswapLiquidityPage() {
             return
           }
           const account = await server.loadAccount(signerPubKey)
-          const xlmAmount = nativeXlmSide === 'a' ? fresh.quote.amountA : fresh.quote.amountB
+          // The maximum this transaction can take — B is bounded by the
+          // reviewed slippage maximum, which is what the guard enforces — not
+          // the fresh quote, which can be lower.
+          const xlmAmount = nativeXlmSide === 'a' ? reviewedAdd.amountA : reviewedAdd.maxB
           const reserveIssue = nativeXlmDepositIssue({
             xlmAmount,
             capacity: xlmCapacity({
@@ -866,10 +918,17 @@ export default function SoroswapLiquidityPage() {
                       <div className="flex justify-between items-center mb-3">
                         <SectionLabel tone="dim">Withdraw</SectionLabel>
                         <span className="font-mono text-[12px] text-[rgba(246,247,248,0.35)]">
-                          LP held: {formatStroops(userLp)}
+                          LP held: {positionsError ? '—' : formatStroops(userLp)}
                         </span>
                       </div>
-                      {userLp <= 0n ? (
+                      {positionsError ? (
+                        <div className="flex flex-col gap-2">
+                          <p className="text-[13px] text-teal">{positionsError}</p>
+                          <button className="btn-ghost" onClick={refresh}>
+                            Retry
+                          </button>
+                        </div>
+                      ) : userLp <= 0n ? (
                         <p className="text-[13px] text-[rgba(246,247,248,0.5)]">
                           This account holds no LP tokens in this pool. Add liquidity first.
                         </p>
@@ -985,7 +1044,15 @@ export default function SoroswapLiquidityPage() {
                   />
                   <Row
                     label="Your pool share"
-                    value={userLp > 0n && lpSupply ? percent(Number(userLp) / Number(lpSupply)) : lpSupply ? '0.0000%' : '—'}
+                    value={
+                      positionsError
+                        ? '—'
+                        : userLp > 0n && lpSupply
+                          ? percent(Number(userLp) / Number(lpSupply))
+                          : lpSupply
+                            ? '0.0000%'
+                            : '—'
+                    }
                   />
                   <Row
                     label="LP minted (est.)"

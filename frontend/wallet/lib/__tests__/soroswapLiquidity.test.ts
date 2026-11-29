@@ -13,9 +13,11 @@ Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import { Account, Address, BASE_FEE, Keypair, Networks, Operation, StrKey, TransactionBuilder, nativeToScVal } from '@stellar/stellar-sdk'
 import { SupportedProtocols } from '@soroswap/sdk'
-import { getSoroswapClient } from '@/lib/soroswap'
+import { getSoroswapClient, getSoroswapNetwork } from '@/lib/soroswap'
 import {
   FEE_UNAVAILABLE_SENTENCE,
+  POSITIONS_UNAVAILABLE_MESSAGE,
+  SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE,
   SOROSWAP_ROUTER_IDS,
   addLiquiditySlippageBreach,
   baseReserveStroops,
@@ -24,7 +26,9 @@ import {
   formatNetworkFee,
   formatStroops,
   getSoroswapLiquidityPool,
+  getSoroswapPositions,
   heldStroops,
+  isSoroswapLiquidityEnabled,
   liquidityBalanceIssue,
   lpForPercent,
   nativeXlmDepositIssue,
@@ -82,6 +86,7 @@ function liquidityXdr(params: {
   minA: bigint
   minB: bigint
   tokenA?: string
+  tokenB?: string
   contract?: string
   amountA?: bigint
   amountB?: bigint
@@ -90,7 +95,7 @@ function liquidityXdr(params: {
   const account = new Account(Keypair.random().publicKey(), '0')
   const tokens = [
     new Address(params.tokenA ?? TOKEN_A).toScVal(),
-    new Address(TOKEN_B).toScVal(),
+    new Address(params.tokenB ?? TOKEN_B).toScVal(),
   ]
   const tail = [
     nativeToScVal(params.minA, { type: 'i128' }),
@@ -249,6 +254,26 @@ describe('one-sided balance is explained early', () => {
     )
   })
 
+  it('checks the reserve against maxB, so a deposit the fresh amount would allow is refused', () => {
+    const result = quoteAddLiquidity(pool(), 100_0000000n, 50, 0n, null)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const held = balances([
+      ['XLM', null, '100'],
+      ['USDC', USDC.issuer, '50.1'],
+    ])
+    const base = { pairA: XLM, pairB: USDC, labelA: 'XLM', labelB: 'USDC', balances: held }
+
+    // The fresh amount (50 USDC) fits the balance…
+    expect(
+      liquidityBalanceIssue({ ...base, requiredA: result.quote.amountA, requiredB: result.quote.amountB }),
+    ).toBeNull()
+    // …but the 50.25 USDC the transaction may spend at 0.5% slippage does not.
+    expect(liquidityBalanceIssue({ ...base, requiredA: result.quote.amountA, requiredB: result.quote.maxB })).toBe(
+      "This deposit needs 50.25 USDC at the pool's ratio, but you hold 50.1 USDC. Lower the XLM amount or add USDC first.",
+    )
+  })
+
   it('is silent when both sides cover the quote', () => {
     expect(
       liquidityBalanceIssue({
@@ -354,6 +379,15 @@ describe('remove liquidity quote', () => {
 })
 
 describe('building the transactions', () => {
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_SOROSWAP_LIQUIDITY_ENABLED = 'true'
+  })
+
+  afterEach(() => {
+    delete process.env.NEXT_PUBLIC_SOROSWAP_LIQUIDITY_ENABLED
+    delete process.env.NEXT_PUBLIC_SOROSWAP_LIQUIDITY_MAINNET
+  })
+
   it('builds an add with exactly the reviewed amounts and returns the XDR', async () => {
     client.addLiquidity.mockResolvedValue({
       xdr: 'ADD_XDR',
@@ -495,6 +529,60 @@ describe('the transaction is checked against the reviewed quote before signing',
     expect(verify(xdr)).toMatch(/below the/)
   })
 
+  it('accepts the reviewed pair when the router names it in the other order', () => {
+    const xdr = liquidityXdr({
+      fn: 'add_liquidity',
+      tokenA: TOKEN_B,
+      tokenB: TOKEN_A,
+      amountA: expected.amountB,
+      amountB: expected.amountA,
+      to,
+      minA: expected.minAmountB,
+      minB: expected.minAmountA,
+    })
+    expect(verify(xdr)).toBeNull()
+  })
+
+  it('refuses a swapped call whose minimum on the right asset is too low', () => {
+    const xdr = liquidityXdr({
+      fn: 'add_liquidity',
+      tokenA: TOKEN_B,
+      tokenB: TOKEN_A,
+      amountA: expected.amountB,
+      amountB: expected.amountA,
+      to,
+      minA: expected.minAmountB,
+      minB: expected.minAmountA - 1n,
+    })
+    expect(verify(xdr)).toMatch(/below the/)
+  })
+
+  it('refuses a swapped call that asks for more of an asset than reviewed', () => {
+    const xdr = liquidityXdr({
+      fn: 'add_liquidity',
+      tokenA: TOKEN_B,
+      tokenB: TOKEN_A,
+      amountA: expected.amountB,
+      amountB: expected.amountA + 1n,
+      to,
+      minA: expected.minAmountB,
+      minB: expected.minAmountA,
+    })
+    expect(verify(xdr)).toMatch(/more than the/)
+  })
+
+  it('refuses a different pair even in swapped order', () => {
+    const xdr = liquidityXdr({
+      fn: 'add_liquidity',
+      tokenA: TOKEN_B,
+      tokenB: randomContract(),
+      to,
+      minA: expected.minAmountB,
+      minB: expected.minAmountA,
+    })
+    expect(verify(xdr)).toMatch(/different assets/)
+  })
+
   it('accepts a removal whose minimums cover the reviewed quote', () => {
     const removal = {
       action: 'remove_liquidity' as const,
@@ -513,6 +601,137 @@ describe('the transaction is checked against the reviewed quote before signing',
       minB: removal.minAmountB,
     })
     expect(verify(xdr, removal)).toBeNull()
+  })
+})
+
+describe('the liquidity feature flag', () => {
+  const FLAG = 'NEXT_PUBLIC_SOROSWAP_LIQUIDITY_ENABLED'
+  const MAINNET_FLAG = 'NEXT_PUBLIC_SOROSWAP_LIQUIDITY_MAINNET'
+
+  afterEach(() => {
+    delete process.env[FLAG]
+    delete process.env[MAINNET_FLAG]
+    ;(getSoroswapNetwork as jest.Mock).mockReturnValue('testnet')
+  })
+
+  it('is off by default on every network', () => {
+    expect(isSoroswapLiquidityEnabled('testnet')).toBe(false)
+    expect(isSoroswapLiquidityEnabled('mainnet')).toBe(false)
+  })
+
+  it('is enabled on testnet only by the exact string "true"', () => {
+    process.env[FLAG] = '1'
+    expect(isSoroswapLiquidityEnabled('testnet')).toBe(false)
+    process.env[FLAG] = 'true'
+    expect(isSoroswapLiquidityEnabled('testnet')).toBe(true)
+  })
+
+  it('stays refused on mainnet until the separate mainnet opt-in is set', () => {
+    process.env[FLAG] = 'true'
+    expect(isSoroswapLiquidityEnabled('mainnet')).toBe(false)
+    process.env[MAINNET_FLAG] = 'true'
+    expect(isSoroswapLiquidityEnabled('mainnet')).toBe(true)
+  })
+
+  it('blocks both builders when the flag is off', async () => {
+    expect(
+      await buildAddLiquidityXdr({
+        tokenA: TOKEN_A,
+        tokenB: TOKEN_B,
+        amountA: 1n,
+        amountB: 1n,
+        to: 'GTEST',
+        slippageBps: 50,
+      }),
+    ).toEqual({ ok: false, reason: SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE })
+    expect(
+      await buildRemoveLiquidityXdr({
+        tokenA: TOKEN_A,
+        tokenB: TOKEN_B,
+        liquidity: 1n,
+        amountA: 1n,
+        amountB: 1n,
+        to: 'GTEST',
+        slippageBps: 50,
+      }),
+    ).toEqual({ ok: false, reason: SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE })
+    expect(client.addLiquidity).not.toHaveBeenCalled()
+    expect(client.removeLiquidity).not.toHaveBeenCalled()
+  })
+
+  it('blocks the builders on mainnet with only the master switch on', async () => {
+    process.env[FLAG] = 'true'
+    ;(getSoroswapNetwork as jest.Mock).mockReturnValue('mainnet')
+    expect(
+      await buildAddLiquidityXdr({
+        tokenA: TOKEN_A,
+        tokenB: TOKEN_B,
+        amountA: 1n,
+        amountB: 1n,
+        to: 'GTEST',
+        slippageBps: 50,
+      }),
+    ).toEqual({ ok: false, reason: SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE })
+    expect(client.addLiquidity).not.toHaveBeenCalled()
+  })
+
+  it('allows the builders on mainnet when both flags are set', async () => {
+    process.env[FLAG] = 'true'
+    process.env[MAINNET_FLAG] = 'true'
+    ;(getSoroswapNetwork as jest.Mock).mockReturnValue('mainnet')
+    client.addLiquidity.mockResolvedValue({ xdr: 'ADD_XDR' })
+    expect(
+      await buildAddLiquidityXdr({
+        tokenA: TOKEN_A,
+        tokenB: TOKEN_B,
+        amountA: 1n,
+        amountB: 1n,
+        to: 'GTEST',
+        slippageBps: 50,
+      }),
+    ).toMatchObject({ ok: true })
+    expect(client.addLiquidity).toHaveBeenCalledWith(expect.anything(), 'mainnet')
+  })
+})
+
+describe('positions', () => {
+  const account = () => Keypair.random().publicKey()
+
+  it('reports a failed call as a failure, not as holding nothing', async () => {
+    client.getUserPositions.mockRejectedValue(new Error('HTTP 502'))
+    expect(await getSoroswapPositions(account())).toEqual({
+      ok: false,
+      reason: POSITIONS_UNAVAILABLE_MESSAGE,
+    })
+  })
+
+  it('reports a real empty result as an ok, empty list', async () => {
+    client.getUserPositions.mockResolvedValue([])
+    expect(await getSoroswapPositions(account())).toEqual({ ok: true, positions: [] })
+  })
+
+  it('returns the parsed positions when the call succeeds', async () => {
+    client.getUserPositions.mockResolvedValue([
+      {
+        poolInfo: {
+          address: POOL_ADDRESS,
+          tokenA: { address: TOKEN_A },
+          tokenB: { address: TOKEN_B },
+          totalSupply: '2000',
+        },
+        userPosition: '250',
+      },
+    ])
+    const result = await getSoroswapPositions(account())
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.positions).toHaveLength(1)
+    expect(result.positions[0]).toMatchObject({ poolAddress: POOL_ADDRESS, userLp: 250n })
+  })
+
+  it('is a failure when this build has no Soroswap client', async () => {
+    ;(getSoroswapClient as jest.Mock).mockReturnValue(null)
+    expect(await getSoroswapPositions(account())).toMatchObject({ ok: false })
   })
 })
 
@@ -724,6 +943,19 @@ describe('keeping the XLM reserve', () => {
   it('accepts a deposit that leaves the reserve and the fee behind', () => {
     const capacity = xlmCapacity({ balance: 100_000_000n, subentries: 0, fee: 10_000n })
     expect(nativeXlmDepositIssue({ xlmAmount: 89_990_000n, capacity })).toBeNull()
+  })
+
+  it('refuses an XLM deposit the fresh amount fits but maxB does not', () => {
+    const result = quoteAddLiquidity(pool(), 100_0000000n, 50, 0n, null)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    // 51.1 XLM leaves 50.1 spendable: enough for the fresh 50 XLM quote, not
+    // for the 50.25 maxB.
+    const capacity = xlmCapacity({ balance: 51_1000000n, subentries: 0, fee: 0n })
+    expect(nativeXlmDepositIssue({ xlmAmount: result.quote.amountB, capacity })).toBeNull()
+    expect(nativeXlmDepositIssue({ xlmAmount: result.quote.maxB, capacity })).toMatch(
+      /cannot take the whole XLM balance/,
+    )
   })
 
   it('refuses a deposit that would take the whole XLM balance', () => {

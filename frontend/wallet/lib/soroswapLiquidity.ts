@@ -28,6 +28,7 @@ import {
 } from '@stellar/stellar-sdk'
 import {
   SoroswapSDK,
+  SupportedNetworks,
   SupportedProtocols,
   type AddLiquidityRequest,
   type RemoveLiquidityRequest,
@@ -45,6 +46,31 @@ export const LIQUIDITY_SLIPPAGE_OPTIONS = [
 ] as const
 
 const BPS = 10_000
+
+export const SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE = 'Soroswap liquidity is not available yet'
+
+/**
+ * #1308 review gate. Liquidity has never been run on chain, so it is OFF
+ * unless a build opts in — only the exact string "true" enables it:
+ *
+ *   NEXT_PUBLIC_SOROSWAP_LIQUIDITY_ENABLED=true  — master switch (default off)
+ *   NEXT_PUBLIC_SOROSWAP_LIQUIDITY_MAINNET=true  — separate opt-in, mainnet only
+ *
+ * Mainnet stays refused even with the master switch on unless the second flag
+ * is also set. `NEXT_PUBLIC_` is spelled out literally below because Next.js
+ * only inlines the literal member expression. Callers (the page and the
+ * builders) must both ask this, so a direct URL or a direct build cannot
+ * bypass the gate.
+ */
+export function isSoroswapLiquidityEnabled(
+  network: 'testnet' | 'mainnet' = getSoroswapNetwork() === SupportedNetworks.MAINNET
+    ? 'mainnet'
+    : 'testnet',
+): boolean {
+  if (process.env.NEXT_PUBLIC_SOROSWAP_LIQUIDITY_ENABLED !== 'true') return false
+  if (network === 'mainnet') return process.env.NEXT_PUBLIC_SOROSWAP_LIQUIDITY_MAINNET === 'true'
+  return true
+}
 
 export const IMPERMANENT_LOSS_SENTENCE =
   'Impermanent loss: if the price of the two assets moves after you deposit, ' +
@@ -218,16 +244,35 @@ export function parseSoroswapPosition(raw: unknown): LpPosition | null {
   }
 }
 
-export async function getSoroswapPositions(address: string): Promise<LpPosition[]> {
+export const POSITIONS_UNAVAILABLE_MESSAGE = "Couldn't load your liquidity positions"
+
+/**
+ * A positions call either produced a list or it failed. The two are never the
+ * same answer: an empty list means the account really holds no LP tokens, while
+ * a failure means nothing is known and the page must not say "holds none".
+ */
+export type PositionsResult =
+  | { ok: true; positions: LpPosition[] }
+  | { ok: false; reason: string }
+
+export async function getSoroswapPositions(address: string): Promise<PositionsResult> {
   const client = getSoroswapClient()
-  if (!client) return []
+  if (!client) {
+    return {
+      ok: false,
+      reason: 'Soroswap liquidity is not configured in this build (no API key).',
+    }
+  }
   try {
     const raw = await client.getUserPositions(address, getSoroswapNetwork())
-    if (!Array.isArray(raw)) return []
-    return raw.map(parseSoroswapPosition).filter((p): p is LpPosition => p !== null)
+    if (!Array.isArray(raw)) return { ok: false, reason: POSITIONS_UNAVAILABLE_MESSAGE }
+    return {
+      ok: true,
+      positions: raw.map(parseSoroswapPosition).filter((p): p is LpPosition => p !== null),
+    }
   } catch (err) {
     console.warn('[soroswap-liquidity] getUserPositions failed:', err)
-    return []
+    return { ok: false, reason: POSITIONS_UNAVAILABLE_MESSAGE }
   }
 }
 
@@ -750,6 +795,12 @@ function intArg(value: unknown): bigint | null {
  * user's own account, take no more than the reviewed amounts, and hold
  * minimums no lower than the review step showed.
  *
+ * The router is free to name the reviewed pair in either order. When the call's
+ * tokens are swapped, its desired amounts and minimums are mapped back onto the
+ * reviewed assets before they are compared, so a correctly built transaction is
+ * not refused for argument order alone while every check still applies to the
+ * right asset.
+ *
  * Returns null when the transaction passes, or a user-facing reason when it
  * must not be signed.
  */
@@ -812,7 +863,9 @@ export function verifyLiquidityTransaction(params: {
 
   const tokenA = addressArg(args[0])
   const tokenB = addressArg(args[1])
-  if (tokenA !== expected.tokenA || tokenB !== expected.tokenB) {
+  const directOrder = tokenA === expected.tokenA && tokenB === expected.tokenB
+  const swappedOrder = tokenA === expected.tokenB && tokenB === expected.tokenA
+  if (!directOrder && !swappedOrder) {
     return 'Soroswap built the liquidity call for different assets than the pair you reviewed. Nothing was signed.'
   }
 
@@ -821,8 +874,10 @@ export function verifyLiquidityTransaction(params: {
     return `Soroswap built the liquidity call for ${to ?? 'an unreadable account'} instead of your account. Nothing was signed.`
   }
 
-  const minA = intArg(args[layout.minA])
-  const minB = intArg(args[layout.minB])
+  // Addressed by the asset each argument is for, not by position, so a swapped
+  // call is checked against the same numbers the review showed.
+  const minA = intArg(args[swappedOrder ? layout.minB : layout.minA])
+  const minB = intArg(args[swappedOrder ? layout.minA : layout.minB])
   if (minA === null || minB === null) {
     return 'Soroswap returned a liquidity call whose minimums could not be read. Nothing was signed.'
   }
@@ -835,8 +890,9 @@ export function verifyLiquidityTransaction(params: {
   }
 
   if (expected.action === 'add_liquidity') {
-    const desiredA = intArg(args[LIQUIDITY_ARG_LAYOUT.add_liquidity.desiredA])
-    const desiredB = intArg(args[LIQUIDITY_ARG_LAYOUT.add_liquidity.desiredB])
+    const layoutAdd = LIQUIDITY_ARG_LAYOUT.add_liquidity
+    const desiredA = intArg(args[swappedOrder ? layoutAdd.desiredB : layoutAdd.desiredA])
+    const desiredB = intArg(args[swappedOrder ? layoutAdd.desiredA : layoutAdd.desiredB])
     if (desiredA === null || desiredB === null) {
       return 'Soroswap returned a liquidity call whose amounts could not be read. Nothing was signed.'
     }
@@ -886,6 +942,9 @@ export async function buildAddLiquidityXdr(params: {
   to: string
   slippageBps: number
 }): Promise<BuildLiquidityResult> {
+  if (!isSoroswapLiquidityEnabled()) {
+    return { ok: false, reason: SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE }
+  }
   const client = getSoroswapClient()
   if (!client) {
     return { ok: false, reason: 'Soroswap liquidity is not configured in this build (no API key).' }
@@ -919,6 +978,9 @@ export async function buildRemoveLiquidityXdr(params: {
   to: string
   slippageBps: number
 }): Promise<BuildLiquidityResult> {
+  if (!isSoroswapLiquidityEnabled()) {
+    return { ok: false, reason: SOROSWAP_LIQUIDITY_UNAVAILABLE_MESSAGE }
+  }
   const client = getSoroswapClient()
   if (!client) {
     return { ok: false, reason: 'Soroswap liquidity is not configured in this build (no API key).' }
