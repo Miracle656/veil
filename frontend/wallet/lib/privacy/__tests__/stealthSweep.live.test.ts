@@ -181,7 +181,10 @@ async function walletXlm(server: SorobanRpc.Server, source: Keypair, wallet: str
           txHash = result.txHash
           break
         }
-        if (result?.error) throw new Error(result.error)
+        // A network blip leaves the sweep pending and the next tick retries it,
+        // as in the app; anything else is a real failure.
+        if (result?.error && !result.error.startsWith('Could not reach the network')) throw new Error(result.error)
+        if (result?.error) console.log(`   tick: ${result.error} (retrying)`)
         await new Promise((r) => setTimeout(r, 15_000))
       }
     }

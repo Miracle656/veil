@@ -422,6 +422,24 @@ describe('executeStealthSweep', () => {
     }
   })
 
+  it('a network blip before sending leaves the sweep pending for the next tick', async () => {
+    const due = { ...queue(), scheduledExecutionTime: Date.now() - 1000 }
+    mockStorage[STEALTH_PENDING_SWEEPS_STORAGE_KEY] = JSON.stringify([due])
+    mockLoadAccount.mockRejectedValueOnce(new Error('getaddrinfo EAI_AGAIN horizon-testnet.stellar.org'))
+
+    const [first] = await runDueStealthSweeps({ metaKeys, ...fakeClock() })
+    expect(first.error).toMatch('Could not reach the network')
+    expect(getPendingStealthSweeps()[0]).toMatchObject({ status: 'pending', attempts: 0 })
+    expect(mockSendTransaction).not.toHaveBeenCalled()
+
+    // Next tick: the executor picks it up again by itself, no Retry needed.
+    mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'x' })
+    mockGetTransaction.mockResolvedValue(SUCCESS)
+    const [second] = await runDueStealthSweeps({ metaKeys, ...fakeClock() })
+    expect(second.txHash).toBeDefined()
+    expect(getPendingStealthSweeps()[0]).toMatchObject({ status: 'completed', attempts: 1 })
+  })
+
   it('fails clearly when an XLM payment cannot cover reserve and fee', async () => {
     const record = queue()
     mockLoadAccount.mockResolvedValue(horizonAccount({ xlm: '1.0000100' }))

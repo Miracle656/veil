@@ -707,7 +707,16 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
     // fails here rather than on chain.
     tx.addSignature(oneTime.publicKey, Buffer.from(signature).toString('base64'))
   } catch (err) {
-    return settle(err instanceof Error ? err.message : String(err))
+    const message = err instanceof Error ? err.message : String(err)
+    if (!(err instanceof StealthSweepError)) {
+      // A network or RPC read failed before anything was sent (a DNS blip, a
+      // timeout). Nothing is wrong with the sweep, so it stays in its current
+      // state for the executor's next tick instead of parking as `failed`
+      // behind a manual retry. The attempt is not counted.
+      updateSweep(sweepId, { attempts: sweep.attempts - 1, error: message })
+      throw new StealthSweepError(`Could not reach the network: ${message}`)
+    }
+    return settle(message)
   }
 
   const txHash = tx.hash().toString('hex')
