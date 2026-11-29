@@ -15,7 +15,8 @@
  */
 
 import { Buffer } from 'buffer';
-import { computeWalletAddress } from '@veil/sdk';
+import { Keypair } from '@stellar/stellar-sdk';
+import { computeWalletAddress, createKeypairSigner, type TransactionSigner } from '@veil/sdk';
 
 import { getFeePayerAddress } from './activity';
 import { isWalletDeployed } from './contractSpend';
@@ -23,8 +24,11 @@ import { getNetwork } from './network';
 import { readBreadcrumbs } from './walletBreadcrumbs';
 import { getPasskeyPublicKey, getSignerSecret, setPasskeyPublicKey } from './walletStore';
 
-/** The SDK deploy, as the wallet provider exposes it. */
-export type DeployFn = (signerSecret: string, publicKeyBytes?: Uint8Array) => Promise<unknown>;
+/**
+ * The SDK deploy, as the wallet provider exposes it. Since #1312 it takes a
+ * TransactionSigner: the SDK refuses a secret string.
+ */
+export type DeployFn = (signer: TransactionSigner, publicKeyBytes?: Uint8Array) => Promise<unknown>;
 
 function hexKey(hex: string | null): Uint8Array | null {
   if (!hex || !/^[0-9a-fA-F]{130}$/.test(hex)) return null;
@@ -75,5 +79,5 @@ export async function deployWalletIfNeeded(deploy: DeployFn, walletAddress: stri
     );
   }
 
-  await deploy(secret, publicKey);
+  await deploy(createKeypairSigner(Keypair.fromSecret(secret)), publicKey);
 }

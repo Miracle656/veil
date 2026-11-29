@@ -93,9 +93,7 @@ type WalletConfig = {
   autoReplayOnReconnect?: boolean         // Auto-replay offline outbox on browser 'online' event (default: true)
   attestationPolicy?: AttestationPolicy   // Optional WebAuthn attestation verifier run during register()
   requireAttestation?: boolean            // Abort register() if attestationPolicy is set but raw attestation is unavailable (default: false)
-  sponsorSigner?: TransactionSigner       // Optional fee-bump sponsor signer
-  /** @deprecated Use sponsorSigner instead. */
-  sponsorSecret?: string                  // Deprecated: raw sponsor secret key
+  sponsorSigner?: TransactionSigner       // Optional fee-bump sponsor signer (sponsorSecret was removed in 1.0)
   feeBumpBaseFee?: string                 // Base fee for outer fee-bump transaction (default: BASE_FEE)
 }
 ```
@@ -161,7 +159,7 @@ Starters: [`examples/vue/`](https://github.com/Miracle656/veil/tree/main/example
 
 ## Actions
 
-Every method that submits a transaction accepts a `SignerInput` (`TransactionSigner` recommended; passing a `Keypair` or secret string is deprecated so secrets stay off the browser).
+Every method that submits a transaction takes a `TransactionSigner` (`SignerInput` is now an alias for it). Since 1.0, passing a `Keypair` or a secret string throws `Expected a TransactionSigner ...` before anything is submitted. If you already hold a `Keypair` on a server, in tests or in a script, wrap it with `createKeypairSigner(keypair)`. See `docs/MIGRATION_V1_SIGNERS.md`.
 
 ### `register(username?, options?)`
 

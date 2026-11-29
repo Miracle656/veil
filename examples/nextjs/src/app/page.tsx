@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Keypair, Horizon } from '@stellar/stellar-sdk'
-import { useInvisibleWallet } from 'invisible-wallet-sdk'
+import { createKeypairSigner, useInvisibleWallet } from 'invisible-wallet-sdk'
 import { walletConfig, network } from '@/lib/network'
 
 type Step = 'idle' | 'registering' | 'funding' | 'deploying' | 'done' | 'error'
@@ -50,7 +50,7 @@ export default function HomePage() {
 
       // ── 3. Deploy the wallet contract via the factory ────────────────────
       setStep('deploying')
-      const { walletAddress } = await wallet.deploy(feePayer.secret())
+      const { walletAddress } = await wallet.deploy(createKeypairSigner(feePayer))
       localStorage.setItem('invisible_wallet_address', walletAddress)
 
       setStep('done')

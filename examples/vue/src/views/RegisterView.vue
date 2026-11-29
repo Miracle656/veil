@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { appConfig } from '../lib/config'
 import { ensureFundedFeePayer } from '../lib/feePayer'
+import { createKeypairSigner } from 'invisible-wallet-sdk'
 import { wallet } from '../lib/wallet'
 
 const emit = defineEmits<{ done: [] }>()
@@ -42,7 +43,7 @@ async function handleRegister() {
 
     // 3. Deploy the wallet contract through the factory.
     step.value = 'deploying'
-    await deploy(feePayer.secret(), publicKeyBytes)
+    await deploy(createKeypairSigner(feePayer), publicKeyBytes)
 
     emit('done')
   } catch (err) {

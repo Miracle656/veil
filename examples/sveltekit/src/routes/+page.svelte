@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { Keypair, Horizon } from '@stellar/stellar-sdk';
+  import { createKeypairSigner } from 'invisible-wallet-sdk';
   import { wallet } from '$lib/wallet';
   import { friendbotUrl, horizonUrl } from '$lib/network';
 
@@ -56,7 +57,7 @@
 
       // 3. Deploy the wallet contract through the factory.
       step = 'deploying';
-      await wallet.deploy(feePayer.secret());
+      await wallet.deploy(createKeypairSigner(feePayer));
 
       step = 'done';
       goto('/dashboard');

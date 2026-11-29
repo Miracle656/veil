@@ -21,6 +21,21 @@ In **v1.0.0**, the deprecated secret-bearing shapes (`Keypair` and `string`) hav
 | Escrow Reclaim | `ReclaimOptions.senderKeypair?: Keypair` | `ReclaimOptions.sender: TransactionSigner` |
 | Keypair in Memory | Directly passed to SDK | Wrap with `createKeypairSigner(keypair)` |
 
+### `sender` and `claimant` are now required
+
+In v0.x the escrow options had two optional fields each (`sender` / `senderKeypair`, `claimant` / `claimantKeypair`), and the SDK checked at run time that one was given. Now there is one field and it is **required**: `CreateEscrowOptions.sender`, `ClaimOptions.claimant` and `ReclaimOptions.sender` are all `TransactionSigner`, not optional.
+
+### What happens to code that still uses the old shape
+
+TypeScript flags every case below at compile time. Plain JavaScript, or code that casts past the types, gets the following at run time:
+
+| Old code | v1.0.0 behaviour |
+|---|---|
+| A secret string passed to any signing method (`deploy(secret)`, `sendPayment(secret, ...)`, ...) | Throws `Expected a TransactionSigner ({ publicKey, signTransaction })...` before anything is built or submitted. The SDK raises a `TypeError`. Some wallet methods (`deploy`, for one) rethrow it as a plain `Error` with the same message, so match on the message, not the class |
+| A `Keypair` passed to any signing method | Throws the same error |
+| `createEscrow` / `reclaimEscrow` with `senderKeypair` and no `sender`, or `claimEscrow` with `claimantKeypair` and no `claimant` | Throws the same error (a `TypeError`): the old field is ignored, so the signer is `undefined` |
+| `WalletConfig.sponsorSecret` | **Does not throw. It is ignored**, so transactions go out unsponsored and the fee payer pays its own fees. Search your config for `sponsorSecret` and replace it with `sponsorSigner`. |
+
 ---
 
 ## Migration Examples

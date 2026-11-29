@@ -105,7 +105,9 @@
     </div>
 
     <script type="module">
+        import { Keypair } from '@stellar/stellar-sdk';
         import { createInvisibleWallet } from '../../sdk/dist/vanilla.js';
+        import { createKeypairSigner } from '../../sdk/dist/index.js';
 
         // Initialize wallet with testnet config
         const wallet = createInvisibleWallet({
@@ -178,7 +180,8 @@
                 deployBtn.disabled = true;
                 updateStatus(deployStatus, 'Deploying wallet contract...', 'info');
                 
-                const result = await wallet.deploy(secret);
+                // The SDK takes a TransactionSigner, not a secret string (#1312).
+                const result = await wallet.deploy(createKeypairSigner(Keypair.fromSecret(secret)));
                 
                 updateStatus(deployStatus, 
                     `✅ ${result.alreadyDeployed ? 'Wallet already deployed' : 'Wallet deployed successfully'}!<br>

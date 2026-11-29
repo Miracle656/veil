@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { setupCapacitorShim } from './shim';
 import { Keypair } from '@stellar/stellar-sdk';
-import { createInvisibleWallet } from '@veil/invisible-wallet-sdk';
+import { createInvisibleWallet, createKeypairSigner } from '@veil/invisible-wallet-sdk';
 
 export default function App() {
   const [isShimmed, setIsShimmed] = useState(false);
@@ -56,7 +56,7 @@ export default function App() {
       addLog(`Funding mock fee-payer: ${dummyFeePayer.publicKey()}`);
       
       // Perform deployment
-      const dep = await wallet.deploy(dummyFeePayer, publicKeyBytes!);
+      const dep = await wallet.deploy(createKeypairSigner(dummyFeePayer), publicKeyBytes!);
       addLog(`Deployment successful! Contract deployed: ${dep.walletAddress}`);
       setStep('payment');
     } catch (e: any) {

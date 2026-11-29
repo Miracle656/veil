@@ -25,11 +25,15 @@ jest.mock('../network', () => ({
 }));
 jest.mock('@veil/sdk', () => ({
   computeWalletAddress: (...a: unknown[]) => mockComputeWalletAddress(...a),
+  createKeypairSigner: (kp: { publicKey(): string }) => ({ publicKey: kp.publicKey(), signTransaction: jest.fn() }),
 }));
+
+import { Keypair } from '@stellar/stellar-sdk';
 
 import { deployWalletIfNeeded, resolveWalletPublicKey } from '../deployWallet';
 
 const WALLET = 'CABCH3GZPGJOOZXPLN4EBXTLZSV6BUGFBXIKMNO2VJIPZ7ERENL7PCJ7';
+const SPENDING = Keypair.random();
 const KEY = new Uint8Array(65).fill(7);
 KEY[0] = 0x04;
 const KEY_HEX = Buffer.from(KEY).toString('hex');
@@ -93,9 +97,9 @@ describe('deployWalletIfNeeded', () => {
     expect(deploy).not.toHaveBeenCalled();
   });
 
-  it('deploys with the spending key and the resolved public key', async () => {
+  it('deploys with a signer for the spending key (never the secret) and the resolved public key', async () => {
     mockIsWalletDeployed.mockResolvedValue(false);
-    mockGetSignerSecret.mockResolvedValue('SSECRET');
+    mockGetSignerSecret.mockResolvedValue(SPENDING.secret());
     mockGetPasskeyPublicKey.mockResolvedValue(null);
     mockGetFeePayerAddress.mockResolvedValue('GSPENDING');
     mockReadBreadcrumbs.mockResolvedValue({ walletAddress: WALLET, publicKeyBytes: KEY, hasLegacyWalletEntry: false });
@@ -103,7 +107,14 @@ describe('deployWalletIfNeeded', () => {
 
     await deployWalletIfNeeded(deploy, WALLET);
 
-    expect(deploy).toHaveBeenCalledWith('SSECRET', KEY);
+    expect(deploy).toHaveBeenCalledTimes(1);
+    const [signer, publicKey] = deploy.mock.calls[0];
+    // #1312: the SDK throws on a secret string, so deploy must get a TransactionSigner.
+    expect(typeof signer).toBe('object');
+    expect(signer.publicKey).toBe(SPENDING.publicKey());
+    expect(typeof signer.signTransaction).toBe('function');
+    expect(JSON.stringify(signer)).not.toContain(SPENDING.secret());
+    expect(publicKey).toBe(KEY);
   });
 
   it('refuses, and says the funds are safe, when no matching key can be found', async () => {
