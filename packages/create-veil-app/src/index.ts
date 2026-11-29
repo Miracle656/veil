@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import degit from 'degit';
 import prompts from 'prompts';
 
 const require = createRequire(import.meta.url);
 const { version } = require('../package.json') as { version: string };
 
-const REPO = process.env.VEIL_TEMPLATE_REPO ?? 'Miracle656/veil';
+const DEFAULT_REPO = 'Miracle656/veil';
 
 const TEMPLATES = {
   next: { label: 'Next.js', dir: 'examples/nextjs' },
@@ -88,6 +89,12 @@ export async function scaffold(
   const { dir, label } = TEMPLATES[template];
   const name = options.name ?? path.basename(targetDir);
 
+  const overrideRepo = process.env.VEIL_TEMPLATE_REPO;
+  const repo = overrideRepo || DEFAULT_REPO;
+  if (overrideRepo) {
+    console.warn(`[create-veil-app] using repo override: ${repo}`);
+  }
+
   const overrideRef = process.env.VEIL_TEMPLATE_REF;
   const ref = overrideRef || `v${version}`;
   if (overrideRef) {
@@ -96,14 +103,14 @@ export async function scaffold(
 
   console.log(`\nScaffolding ${label} app in ./${name}...\n`);
   try {
-    await degit(`${REPO}/${dir}#${ref}`, { force: true }).clone(targetDir);
+    await degit(`${repo}/${dir}#${ref}`, { force: true }).clone(targetDir);
 
     console.log('Fetching the Veil SDK...');
-    await degit(`${REPO}/sdk#${ref}`, { force: true }).clone(path.join(targetDir, 'sdk'));
+    await degit(`${repo}/sdk#${ref}`, { force: true }).clone(path.join(targetDir, 'sdk'));
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     if (message.includes('could not find commit hash') || message.includes('No commits')) {
-      throw new Error(`Template tag ${ref} does not exist in ${REPO}. Check that this version has been released.`);
+      throw new Error(`Template tag ${ref} does not exist in ${repo}. Check that this version has been released.`);
     }
     throw err;
   }
@@ -166,7 +173,7 @@ export async function main() {
     process.exit(1);
   }
 
-  await scaffold(template, targetDir, { name, skipInstall: process.env.NODE_ENV === 'test' });
+  await scaffold(template, targetDir, { name });
 
   console.log(`\nDone! Next steps:\n`);
   console.log(`  cd ${name}`);
@@ -174,7 +181,17 @@ export async function main() {
   console.log(`\nSee ${name}/README.md for environment variables (factory address, RPC URL, etc.).\n`);
 }
 
-if (process.env.NODE_ENV !== 'test') {
+function isCliEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return fs.realpathSync(entry) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(entry) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isCliEntryPoint()) {
   main().catch(err => {
     console.error(err instanceof Error ? err.message : err);
     process.exit(1);

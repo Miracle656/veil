@@ -1,9 +1,10 @@
-process.env.NODE_ENV = 'test';
 import { test, describe, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { version } = require('../package.json') as { version: string };
@@ -39,6 +40,7 @@ describe('create-veil-app', () => {
     cloneError = null;
     warnCalls = [];
     delete process.env.VEIL_TEMPLATE_REF;
+    delete process.env.VEIL_TEMPLATE_REPO;
     console.warn = (...args: unknown[]) => {
       warnCalls.push(args.map(String).join(' '));
     };
@@ -46,6 +48,7 @@ describe('create-veil-app', () => {
 
   afterEach(() => {
     delete process.env.VEIL_TEMPLATE_REF;
+    delete process.env.VEIL_TEMPLATE_REPO;
     console.warn = originalWarn;
   });
 
@@ -95,12 +98,43 @@ describe('create-veil-app', () => {
     );
   });
 
+  test('VEIL_TEMPLATE_REPO override warns loudly and is used when set', async () => {
+    process.env.VEIL_TEMPLATE_REPO = 'custom-org/veil-fork';
+    const targetDir = path.join(os.tmpdir(), 'test-veil-repo-override');
+
+    await scaffold('next', targetDir, { skipInstall: true });
+
+    const expectedRef = `v${version}`;
+    assert.equal(degitCalls.length, 2);
+    assert.equal(degitCalls[0].src, `custom-org/veil-fork/examples/nextjs#${expectedRef}`);
+    assert.equal(degitCalls[1].src, `custom-org/veil-fork/sdk#${expectedRef}`);
+    assert.equal(warnCalls.length, 1);
+    assert(warnCalls[0].includes('custom-org/veil-fork'));
+  });
+
   test('no override prints nothing', async () => {
     delete process.env.VEIL_TEMPLATE_REF;
+    delete process.env.VEIL_TEMPLATE_REPO;
     const targetDir = path.join(os.tmpdir(), 'test-veil-no-warn');
 
     await scaffold('next', targetDir, { skipInstall: true });
 
     assert.equal(warnCalls.length, 0);
+  });
+
+  test('CLI still executes main() when NODE_ENV=test', () => {
+    const cliPath = fileURLToPath(new URL('./index.ts', import.meta.url));
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', cliPath, '.'],
+      {
+        cwd: path.dirname(cliPath),
+        env: { ...process.env, NODE_ENV: 'test' },
+        encoding: 'utf8',
+      }
+    );
+
+    assert.equal(result.status, 1);
+    assert(result.stderr.includes('already exists and is not empty'));
   });
 });
