@@ -14,6 +14,7 @@ import {
   createSenderClaimLink,
   estimateClaimLinkCost,
   hasSmartWalletFundedConfirmation,
+  inspectUnreleasedClaimReserve,
   loadSenderClaimLinksOnChain,
   markSenderLinkReclaimed,
   markSmartWalletFundedConfirmation,
@@ -482,6 +483,232 @@ describe('createSenderClaimLink — idempotency, zero AsyncStorage secret, and e
       txHash: 'tx_merge_retry_ok',
     });
     expect(submitSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('marks sweep recovery of an empty sponsored one-time account as reserveOnlyRecovery instead of 0.0000000 XLM claimed', async () => {
+    const ephemeral = Keypair.random();
+
+    // Tx 1 already landed before a submit timeout -> claimable balance is 404,
+    // history shows ephemeral claimed it, and ephemeral exists with 0 XLM sponsored by RECIPIENT.
+    jest.spyOn(Horizon.Server.prototype, 'claimableBalances').mockReturnValueOnce({
+      claimableBalance: () => ({
+        call: async () => {
+          const err = new Error('Not Found') as Error & { response?: { status: number } };
+          err.name = 'NotFoundError';
+          err.response = { status: 404 };
+          throw err;
+        },
+      }),
+    } as unknown as ReturnType<Horizon.Server['claimableBalances']>);
+
+    jest.spyOn(Horizon.Server.prototype, 'operations').mockReturnValueOnce({
+      forClaimableBalance: () => ({
+        order: () => ({
+          limit: () => ({
+            call: async () => ({
+              records: [
+                { type: 'claim_claimable_balance', claimant: ephemeral.publicKey() },
+                { type: 'create_claimable_balance', sponsor: SENDER.publicKey() },
+              ],
+            }),
+          }),
+        }),
+      }),
+    } as unknown as ReturnType<Horizon.Server['operations']>);
+
+    jest.spyOn(Horizon.Server.prototype, 'loadAccount').mockImplementation(async (pubKey: string) => {
+      if (pubKey === ephemeral.publicKey()) {
+        const ephAcct = new Account(pubKey, '1') as unknown as Horizon.AccountResponse;
+        (ephAcct as unknown as { sponsor: string; balances: unknown[] }).sponsor =
+          RECIPIENT.publicKey();
+        (ephAcct as unknown as { balances: unknown[] }).balances = [
+          { asset_type: 'native', balance: '0.0000000' },
+        ];
+        return ephAcct;
+      }
+      const recAcct = new Account(pubKey, '700') as unknown as Horizon.AccountResponse;
+      (recAcct as unknown as { balances: unknown[] }).balances = [
+        { asset_type: 'native', balance: '20.0000000', selling_liabilities: '0.0000000' },
+      ];
+      return recAcct;
+    });
+
+    jest.spyOn(Horizon.Server.prototype, 'submitTransaction').mockResolvedValueOnce({
+      hash: 'tx_merge_only_hash',
+    } as unknown as Horizon.HorizonApi.SubmitTransactionResponse);
+
+    const outcome = await claimLinkWithSpendingAccount({
+      signer: makeSigner(RECIPIENT),
+      balanceId: BALANCE_ID,
+      ephemeralSecret: ephemeral.secret(),
+      linkNetwork: 'testnet',
+    });
+
+    expect(outcome).toEqual({
+      status: 'claimed',
+      txHash: '',
+      mergeTxHash: 'tx_merge_only_hash',
+      reserveReleased: true,
+      reserveReleaseTxHash: 'tx_merge_only_hash',
+      reserveOnlyRecovery: true,
+      amount: '',
+      assetCode: '',
+      assetIssuer: null,
+    });
+  });
+
+  it('preserves positive issued asset amount during sweep when Horizon lists 0.0000000 native last', async () => {
+    const ephemeral = Keypair.random();
+
+    jest.spyOn(Horizon.Server.prototype, 'claimableBalances').mockReturnValueOnce({
+      claimableBalance: () => ({
+        call: async () => {
+          const err = new Error('Not Found') as Error & { response?: { status: number } };
+          err.name = 'NotFoundError';
+          err.response = { status: 404 };
+          throw err;
+        },
+      }),
+    } as unknown as ReturnType<Horizon.Server['claimableBalances']>);
+
+    jest.spyOn(Horizon.Server.prototype, 'operations').mockReturnValueOnce({
+      forClaimableBalance: () => ({
+        order: () => ({
+          limit: () => ({
+            call: async () => ({
+              records: [
+                { type: 'claim_claimable_balance', claimant: ephemeral.publicKey() },
+                { type: 'create_claimable_balance', sponsor: SENDER.publicKey() },
+              ],
+            }),
+          }),
+        }),
+      }),
+    } as unknown as ReturnType<Horizon.Server['operations']>);
+
+    jest.spyOn(Horizon.Server.prototype, 'loadAccount').mockImplementation(async (pubKey: string) => {
+      if (pubKey === ephemeral.publicKey()) {
+        const ephAcct = new Account(pubKey, '1') as unknown as Horizon.AccountResponse;
+        (ephAcct as unknown as { sponsor: string; balances: unknown[] }).sponsor =
+          RECIPIENT.publicKey();
+        (ephAcct as unknown as { balances: unknown[] }).balances = [
+          {
+            asset_type: 'credit_alphanum4',
+            asset_code: 'USDC',
+            asset_issuer: USDC_ISSUER,
+            balance: '25.0000000',
+          },
+          { asset_type: 'native', balance: '0.0000000' },
+        ];
+        return ephAcct;
+      }
+      const recAcct = new Account(pubKey, '701') as unknown as Horizon.AccountResponse;
+      (recAcct as unknown as { balances: unknown[] }).balances = [
+        { asset_type: 'native', balance: '20.0000000', selling_liabilities: '0.0000000' },
+      ];
+      return recAcct;
+    });
+
+    jest.spyOn(Horizon.Server.prototype, 'submitTransaction').mockResolvedValueOnce({
+      hash: 'tx_sweep_usdc_hash',
+    } as unknown as Horizon.HorizonApi.SubmitTransactionResponse);
+
+    const outcome = await claimLinkWithSpendingAccount({
+      signer: makeSigner(RECIPIENT),
+      balanceId: BALANCE_ID,
+      ephemeralSecret: ephemeral.secret(),
+      linkNetwork: 'testnet',
+    });
+
+    expect(outcome).toEqual({
+      status: 'claimed',
+      txHash: 'tx_sweep_usdc_hash',
+      mergeTxHash: 'tx_sweep_usdc_hash',
+      reserveReleased: true,
+      reserveReleaseTxHash: 'tx_sweep_usdc_hash',
+      amount: '25.0000000',
+      assetCode: 'USDC',
+      assetIssuer: USDC_ISSUER,
+    });
+  });
+
+  it('inspectUnreleasedClaimReserve identifies sponsored ephemeral accounts vs merged, foreign-sponsored, or network failure', async () => {
+    const ephemeral = Keypair.random();
+    const otherWallet = Keypair.random();
+
+    const loadSpy = jest.spyOn(Horizon.Server.prototype, 'loadAccount');
+
+    // 1. Sponsored by this wallet with 0 XLM -> reserve_release_pending
+    loadSpy.mockImplementationOnce(async (pubKey: string) => {
+      const acct = new Account(pubKey, '1') as unknown as Horizon.AccountResponse;
+      (acct as unknown as { sponsor: string; balances: unknown[] }).sponsor =
+        RECIPIENT.publicKey();
+      (acct as unknown as { balances: unknown[] }).balances = [
+        { asset_type: 'native', balance: '0.0000000' },
+      ];
+      return acct;
+    });
+    const pending = await inspectUnreleasedClaimReserve({
+      ephemeralSecret: ephemeral.secret(),
+      spendingPublicKey: RECIPIENT.publicKey(),
+    });
+    expect(pending).toEqual({
+      status: 'reserve_release_pending',
+      ephemeralPublicKey: ephemeral.publicKey(),
+      sponsor: RECIPIENT.publicKey(),
+      hasRemainingBalance: false,
+    });
+
+    // 2. Sponsored by a different wallet -> none
+    loadSpy.mockImplementationOnce(async (pubKey: string) => {
+      const acct = new Account(pubKey, '1') as unknown as Horizon.AccountResponse;
+      (acct as unknown as { sponsor: string; balances: unknown[] }).sponsor =
+        otherWallet.publicKey();
+      (acct as unknown as { balances: unknown[] }).balances = [
+        { asset_type: 'native', balance: '0.0000000' },
+      ];
+      return acct;
+    });
+    expect(
+      await inspectUnreleasedClaimReserve({
+        ephemeralSecret: ephemeral.secret(),
+        spendingPublicKey: RECIPIENT.publicKey(),
+      }),
+    ).toEqual({ status: 'none' });
+
+    // 3. Already merged (404) -> none
+    loadSpy.mockImplementationOnce(async () => {
+      const err = new Error('Not Found') as Error & { response?: { status: number } };
+      err.name = 'NotFoundError';
+      err.response = { status: 404 };
+      throw err;
+    });
+    expect(
+      await inspectUnreleasedClaimReserve({
+        ephemeralSecret: ephemeral.secret(),
+        spendingPublicKey: RECIPIENT.publicKey(),
+      }),
+    ).toEqual({ status: 'none' });
+
+    // 4. Horizon timeout/5xx -> lookup_failed
+    loadSpy.mockRejectedValueOnce(new Error('Horizon 504 timeout'));
+    expect(
+      await inspectUnreleasedClaimReserve({
+        ephemeralSecret: ephemeral.secret(),
+        spendingPublicKey: RECIPIENT.publicKey(),
+      }),
+    ).toEqual({
+      status: 'lookup_failed',
+      error: 'Horizon 504 timeout',
+    });
+
+    // 5. Invalid secret -> none without hitting Horizon
+    expect(
+      await inspectUnreleasedClaimReserve({
+        ephemeralSecret: 'not-a-secret',
+        spendingPublicKey: RECIPIENT.publicKey(),
+      }),
+    ).toEqual({ status: 'none' });
   });
 });
 

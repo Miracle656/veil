@@ -10,6 +10,7 @@ const mockRecipient = Keypair.random();
 const mockInspect = jest.fn();
 const mockClaimWithSpending = jest.fn();
 const mockRetryReleaseReserve = jest.fn();
+const mockInspectUnreleasedReserve = jest.fn();
 const mockHasUsableWallet = jest.fn(async () => true);
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -43,7 +44,21 @@ jest.mock('../hooks/useTheme', () => ({
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
 jest.mock('../components/FlowHeader', () => ({ FlowHeader: () => null }));
-jest.mock('../components/SuccessAnimation', () => ({ SuccessAnimation: () => null }));
+jest.mock('../components/SuccessAnimation', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const React = require('react');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Text, View } = require('react-native');
+  return {
+    SuccessAnimation: ({ title, subtitle }: { title: string; subtitle?: string }) =>
+      React.createElement(
+        View,
+        { testID: 'success-animation' },
+        React.createElement(Text, { testID: 'success-title' }, title),
+        subtitle ? React.createElement(Text, { testID: 'success-subtitle' }, subtitle) : null,
+      ),
+  };
+});
 jest.mock('../components/TokenIcon', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const React = require('react');
@@ -75,6 +90,7 @@ jest.mock('../lib/sendClaimLink', () => {
   return {
     ...actual,
     claimLinkWithSpendingAccount: (...args: unknown[]) => mockClaimWithSpending(...args),
+    inspectUnreleasedClaimReserve: (...args: unknown[]) => mockInspectUnreleasedReserve(...args),
     retryReleaseClaimReserve: (...args: unknown[]) => mockRetryReleaseReserve(...args),
   };
 });
@@ -112,6 +128,7 @@ describe('ClaimScreen — mobile universal-link claim path (#1285)', () => {
     clearClaimLinkSecret();
     mockSearchParams = { id: 'cb_mobile_1', network: 'testnet', note: 'Lunch split' };
     mockHasUsableWallet.mockResolvedValue(true);
+    mockInspectUnreleasedReserve.mockResolvedValue({ status: 'none' });
   });
 
   it('reads verified amount/sender from Horizon, shows icon for registered USDC, and claims with in-memory #s= secret', async () => {
@@ -299,5 +316,191 @@ describe('ClaimScreen — mobile universal-link claim path (#1285)', () => {
       /Could not read this claim link/i,
     );
     expect(root.findAllByProps({ testID: 'claim-verified-amount' })).toHaveLength(0);
+  });
+
+  it('keeps the bearer secret in memory when Done is pressed while the 1 XLM reserve is still held', async () => {
+    resolveDeepLink(
+      `https://app.useveilapp.xyz/claim/cb_mobile_1?network=testnet#s=${mockEphemeral.secret()}`,
+    );
+    mockInspect.mockResolvedValue({
+      balanceId: 'cb_mobile_1',
+      state: 'active',
+      amount: '10',
+      assetCode: 'XLM',
+      assetIssuer: null,
+      sponsor: mockSender.publicKey(),
+      claimantAddresses: [mockEphemeral.publicKey()],
+      expiresAt: 1_900_000_000,
+      expiryLabel: 'Claim within 7d',
+      message: 'Ready to claim.',
+    });
+    mockClaimWithSpending.mockResolvedValue({
+      status: 'claimed',
+      txHash: 'c'.repeat(64),
+      mergeTxHash: null,
+      reserveReleased: false,
+      reserveReleaseError: 'Horizon timeout on accountMerge',
+      amount: '10',
+      assetCode: 'XLM',
+      assetIssuer: null,
+    });
+
+    const root = await renderScreen();
+    await renderer.act(async () => {
+      await (root.findByProps({ testID: 'claim-submit' }).props.onPress as () => Promise<void>)();
+    });
+
+    expect(text(root.findByProps({ testID: 'success-title' }))).toBe(
+      'Funds delivered — reserve still held',
+    );
+    expect(peekClaimLinkSecret('cb_mobile_1')).toBe(mockEphemeral.secret());
+
+    // Pressing Done while the reserve is unreleased must NOT clear the secret.
+    await renderer.act(async () => {
+      (root.findByProps({ testID: 'claim-done-dismiss' }).props.onPress as () => void)();
+    });
+
+    expect(peekClaimLinkSecret('cb_mobile_1')).toBe(mockEphemeral.secret());
+    expect(mockReplace).toHaveBeenCalledWith('/dashboard');
+  });
+
+  it('offers "Release reserve" when a link is reopened with #s= and the one-time account is still sponsored by this wallet', async () => {
+    resolveDeepLink(
+      `https://app.useveilapp.xyz/claim/cb_mobile_1?network=testnet#s=${mockEphemeral.secret()}`,
+    );
+    mockInspect.mockResolvedValue({
+      balanceId: 'cb_mobile_1',
+      state: 'claimed_by_other',
+      amount: null,
+      assetCode: null,
+      assetIssuer: null,
+      sponsor: mockSender.publicKey(),
+      claimantAddresses: [],
+      expiresAt: null,
+      expiryLabel: null,
+      message: 'This link has already been claimed.',
+    });
+    mockInspectUnreleasedReserve.mockResolvedValue({
+      status: 'reserve_release_pending',
+      ephemeralPublicKey: mockEphemeral.publicKey(),
+      sponsor: mockRecipient.publicKey(),
+      hasRemainingBalance: false,
+    });
+    const mergeHash = 'e'.repeat(64);
+    mockRetryReleaseReserve.mockResolvedValue({
+      released: true,
+      txHash: mergeHash,
+    });
+
+    const root = await renderScreen();
+
+    expect(mockInspectUnreleasedReserve).toHaveBeenCalledWith({
+      ephemeralSecret: mockEphemeral.secret(),
+      spendingPublicKey: mockRecipient.publicKey(),
+    });
+    expect(root.findAllByProps({ testID: 'claim-consumed-card' })).toHaveLength(0);
+    expect(
+      root.findAllByProps({ testID: 'claim-reserve-release-pending-card' }).length,
+    ).toBeGreaterThan(0);
+    expect(text(root.findByProps({ testID: 'claim-release-reserve' }))).toBe('Release reserve');
+
+    // Closing before releasing must preserve the secret.
+    await renderer.act(async () => {
+      (root.findByProps({ testID: 'claim-leave' }).props.onPress as () => void)();
+    });
+    expect(peekClaimLinkSecret('cb_mobile_1')).toBe(mockEphemeral.secret());
+
+    // Pressing "Release reserve" releases the reserve, clears the secret, and shows accurate wording.
+    await renderer.act(async () => {
+      await (
+        root.findByProps({ testID: 'claim-release-reserve' }).props.onPress as () => Promise<void>
+      )();
+    });
+
+    expect(mockRetryReleaseReserve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ephemeralSecret: mockEphemeral.secret(),
+      }),
+    );
+    expect(peekClaimLinkSecret('cb_mobile_1')).toBeNull();
+    expect(text(root.findByProps({ testID: 'success-title' }))).toBe('Reserve released');
+    expect(text(root.findByProps({ testID: 'success-subtitle' }))).toMatch(
+      /already delivered in the earlier transaction/i,
+    );
+    expect(text(root.findByProps({ testID: 'success-subtitle' }))).not.toContain('0.0000000');
+    expect(text(root.findByProps({ testID: 'claim-tx-hash-label' }))).toBe(
+      'Reserve release transaction hash',
+    );
+    expect(text(root.findByProps({ testID: 'claim-tx-hash' }))).toBe(mergeHash);
+  });
+
+  it('still renders the claimed_by_other card when the one-time account is already merged or sponsored by another wallet', async () => {
+    resolveDeepLink(
+      `https://app.useveilapp.xyz/claim/cb_mobile_1?network=testnet#s=${mockEphemeral.secret()}`,
+    );
+    mockInspect.mockResolvedValue({
+      balanceId: 'cb_mobile_1',
+      state: 'claimed_by_other',
+      amount: null,
+      assetCode: null,
+      assetIssuer: null,
+      sponsor: mockSender.publicKey(),
+      claimantAddresses: [],
+      expiresAt: null,
+      expiryLabel: null,
+      message: 'This link has already been claimed.',
+    });
+    mockInspectUnreleasedReserve.mockResolvedValue({ status: 'none' });
+
+    const root = await renderScreen();
+
+    expect(root.findAllByProps({ testID: 'claim-reserve-release-pending-card' })).toHaveLength(0);
+    expect(root.findAllByProps({ testID: 'claim-consumed-card' }).length).toBeGreaterThan(0);
+    expect(text(root.findByProps({ testID: 'claim-consumed-message' }))).toBe(
+      'This link has already been claimed.',
+    );
+  });
+
+  it('renders reserve-only sweep recovery wording instead of "0.0000000 XLM" claimed', async () => {
+    resolveDeepLink(
+      `https://app.useveilapp.xyz/claim/cb_mobile_1?network=testnet#s=${mockEphemeral.secret()}`,
+    );
+    mockInspect.mockResolvedValue({
+      balanceId: 'cb_mobile_1',
+      state: 'active',
+      amount: '15',
+      assetCode: 'XLM',
+      assetIssuer: null,
+      sponsor: mockSender.publicKey(),
+      claimantAddresses: [mockEphemeral.publicKey()],
+      expiresAt: 1_900_000_000,
+      expiryLabel: 'Claim within 7d',
+      message: 'Ready to claim.',
+    });
+    const mergeHash = 'f'.repeat(64);
+    mockClaimWithSpending.mockResolvedValue({
+      status: 'claimed',
+      txHash: '',
+      mergeTxHash: mergeHash,
+      reserveReleased: true,
+      reserveReleaseTxHash: mergeHash,
+      reserveOnlyRecovery: true,
+      amount: '',
+      assetCode: '',
+      assetIssuer: null,
+    });
+
+    const root = await renderScreen();
+    await renderer.act(async () => {
+      await (root.findByProps({ testID: 'claim-submit' }).props.onPress as () => Promise<void>)();
+    });
+
+    expect(text(root.findByProps({ testID: 'success-title' }))).toBe('Reserve released');
+    expect(text(root.findByProps({ testID: 'success-subtitle' }))).not.toContain('0.0000000');
+    expect(text(root.findByProps({ testID: 'claim-tx-hash-label' }))).toBe(
+      'Reserve release transaction hash',
+    );
+    expect(text(root.findByProps({ testID: 'claim-tx-hash' }))).toBe(mergeHash);
+    expect(peekClaimLinkSecret('cb_mobile_1')).toBeNull();
   });
 });

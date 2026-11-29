@@ -32,6 +32,7 @@ import { requirePasskey } from '../lib/passkey';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import {
   claimLinkWithSpendingAccount,
+  inspectUnreleasedClaimReserve,
   parseClaimLinkNetwork,
   retryReleaseClaimReserve,
   validateClaimLinkNote,
@@ -74,6 +75,12 @@ export default function ClaimScreen() {
 
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [pendingReserveRelease, setPendingReserveRelease] = useState<{
+    ephemeralPublicKey: string;
+    sponsor: string;
+    hasRemainingBalance: boolean;
+  } | null>(null);
+  const [pendingReserveError, setPendingReserveError] = useState<string | null>(null);
   const [claimedResult, setClaimedResult] = useState<{
     txHash: string;
     amount: string;
@@ -81,6 +88,7 @@ export default function ClaimScreen() {
     reserveReleased: boolean;
     reserveReleaseTxHash?: string;
     reserveReleaseError?: string;
+    reserveOnlyRecovery?: boolean;
   } | null>(null);
   const [retryingReserve, setRetryingReserve] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
@@ -100,11 +108,15 @@ export default function ClaimScreen() {
     if (!balanceId) {
       setLoading(false);
       setInspection(null);
+      setPendingReserveRelease(null);
+      setPendingReserveError(null);
       setLoadError('This claim link is incomplete — no claimable balance ID was found.');
       return;
     }
     setLoading(true);
     setLoadError(null);
+    setPendingReserveRelease(null);
+    setPendingReserveError(null);
     try {
       const net = getNetwork();
       setActiveNetName(net.name);
@@ -123,9 +135,36 @@ export default function ClaimScreen() {
         hasUsableWallet().catch(() => false),
         resolveSecret(),
       ]);
-      setInspection(inspected);
       setWalletReady(usable);
       setEphemeralSecret(secret);
+
+      if (inspected.state === 'claimed_by_other' && usable && secret) {
+        const signer = await requireSigner().catch(() => null);
+        if (signer?.publicKey) {
+          const reserveCheck = await inspectUnreleasedClaimReserve({
+            ephemeralSecret: secret,
+            spendingPublicKey: signer.publicKey,
+          });
+          if (reserveCheck.status === 'reserve_release_pending') {
+            setPendingReserveRelease({
+              ephemeralPublicKey: reserveCheck.ephemeralPublicKey,
+              sponsor: reserveCheck.sponsor,
+              hasRemainingBalance: reserveCheck.hasRemainingBalance,
+            });
+            setInspection(inspected);
+            return;
+          }
+          if (reserveCheck.status === 'lookup_failed') {
+            setInspection(null);
+            setLoadError(
+              `Could not check whether the 1 XLM sponsor reserve is still held (${reserveCheck.error}). Check your connection and try again.`,
+            );
+            return;
+          }
+        }
+      }
+
+      setInspection(inspected);
     } catch (err) {
       setInspection(null);
       setLoadError(
@@ -140,14 +179,22 @@ export default function ClaimScreen() {
     void loadOnChainState();
   }, [loadOnChainState]);
 
+  const shouldRetainSecretOnDismiss =
+    Boolean(claimedResult && !claimedResult.reserveReleased) ||
+    pendingReserveRelease !== null ||
+    loadError !== null ||
+    inspection?.state === 'status_unknown';
+
   const handleDismiss = useCallback(() => {
-    if (balanceId) clearClaimLinkSecret(balanceId);
+    if (balanceId && !shouldRetainSecretOnDismiss) {
+      clearClaimLinkSecret(balanceId);
+    }
     if (router.canGoBack()) {
       router.back();
     } else {
       router.replace((walletReady ? '/dashboard' : '/welcome') as never);
     }
-  }, [balanceId, router, walletReady]);
+  }, [balanceId, router, shouldRetainSecretOnDismiss, walletReady]);
 
   const handleSwitchNetwork = useCallback(async () => {
     if (!linkNetwork) return;
@@ -197,6 +244,7 @@ export default function ClaimScreen() {
         reserveReleased: res.reserveReleased,
         reserveReleaseTxHash: res.reserveReleaseTxHash,
         reserveReleaseError: res.reserveReleaseError,
+        reserveOnlyRecovery: res.reserveOnlyRecovery,
       });
     } catch (err) {
       if (isPasskeyCancellation(err)) return;
@@ -270,6 +318,89 @@ export default function ClaimScreen() {
     }
   }, [balanceId, claimedResult, ephemeralSecret, resolveSecret, retryingReserve]);
 
+  const handleReleasePendingReserve = useCallback(async () => {
+    if (!pendingReserveRelease || retryingReserve) return;
+    const secret = ephemeralSecret ?? (await resolveSecret());
+    if (!secret) {
+      setPendingReserveError(
+        'The link bearer secret is no longer in memory. Reopen the original claim link to release the 1 XLM reserve.',
+      );
+      return;
+    }
+
+    setRetryingReserve(true);
+    setPendingReserveError(null);
+    try {
+      await requirePasskey();
+      const signer = await requireSigner();
+      if (pendingReserveRelease.hasRemainingBalance && balanceId) {
+        const swept = await claimLinkWithSpendingAccount({
+          signer,
+          balanceId,
+          ephemeralSecret: secret,
+          linkNetwork,
+        });
+        if (swept.status === 'already_claimed') {
+          clearClaimLinkSecret(balanceId);
+          setEphemeralSecret(null);
+          setPendingReserveRelease(null);
+          await loadOnChainState();
+          return;
+        }
+        if (swept.reserveReleased) {
+          clearClaimLinkSecret(balanceId);
+          setEphemeralSecret(null);
+          setPendingReserveRelease(null);
+        } else {
+          setEphemeralSecret(secret);
+        }
+        setClaimedResult({
+          txHash: swept.txHash,
+          amount: swept.amount,
+          assetCode: swept.assetCode,
+          reserveReleased: swept.reserveReleased,
+          reserveReleaseTxHash: swept.reserveReleaseTxHash,
+          reserveReleaseError: swept.reserveReleaseError,
+          reserveOnlyRecovery: swept.reserveOnlyRecovery,
+        });
+        return;
+      }
+
+      const outcome = await retryReleaseClaimReserve({
+        signer,
+        ephemeralSecret: secret,
+      });
+      if (outcome.released) {
+        if (balanceId) clearClaimLinkSecret(balanceId);
+        setEphemeralSecret(null);
+        setPendingReserveRelease(null);
+        setClaimedResult({
+          txHash: '',
+          amount: '',
+          assetCode: '',
+          reserveReleased: true,
+          reserveReleaseTxHash: outcome.txHash ?? undefined,
+          reserveOnlyRecovery: true,
+        });
+      } else {
+        setPendingReserveError(outcome.error);
+      }
+    } catch (err) {
+      if (isPasskeyCancellation(err)) return;
+      setPendingReserveError(errorMessage(err));
+    } finally {
+      setRetryingReserve(false);
+    }
+  }, [
+    balanceId,
+    ephemeralSecret,
+    linkNetwork,
+    loadOnChainState,
+    pendingReserveRelease,
+    resolveSecret,
+    retryingReserve,
+  ]);
+
   const assetVerification = useMemo(() => {
     if (!inspection?.assetCode) {
       return { verified: false, issuerName: null as string | null };
@@ -288,19 +419,25 @@ export default function ClaimScreen() {
   }, [activeNetName, inspection?.assetCode, inspection?.assetIssuer]);
 
   if (claimedResult) {
+    const isReserveOnly = Boolean(claimedResult.reserveOnlyRecovery);
+    const displayHash = isReserveOnly
+      ? (claimedResult.reserveReleaseTxHash ?? '')
+      : claimedResult.txHash;
+    const headerTitle = isReserveOnly ? 'Reserve released' : 'Claimed';
+    const successTitle = isReserveOnly
+      ? 'Reserve released'
+      : claimedResult.reserveReleased
+        ? 'Funds claimed'
+        : 'Funds delivered — reserve still held';
+    const successSubtitle = isReserveOnly
+      ? 'Your funds were already delivered in the earlier transaction.'
+      : `${claimedResult.amount} ${claimedResult.assetCode} added to your Spending account`;
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'bottom']} testID="claim-screen">
         <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-          <FlowHeader title="Claimed" onBack={handleDismiss} />
+          <FlowHeader title={headerTitle} onBack={handleDismiss} />
           <View style={styles.doneWrap}>
-            <SuccessAnimation
-              title={
-                claimedResult.reserveReleased
-                  ? 'Funds claimed'
-                  : 'Funds delivered — reserve still held'
-              }
-              subtitle={`${claimedResult.amount} ${claimedResult.assetCode} added to your Spending account`}
-            />
+            <SuccessAnimation title={successTitle} subtitle={successSubtitle} />
             {!claimedResult.reserveReleased ? (
               <View
                 style={[styles.card, styles.reserveWarningCard]}
@@ -343,26 +480,34 @@ export default function ClaimScreen() {
                 Temporary 1 XLM sponsor reserve released back to your Spending account.
               </Text>
             )}
-            <View style={[styles.card, styles.hashCard]}>
-              <Text style={styles.detailLabel}>Transaction hash</Text>
-              <Text style={styles.hash} selectable testID="claim-tx-hash">
-                {claimedResult.txHash}
-              </Text>
-              <Pressable
-                testID="claim-copy-tx-hash"
-                accessibilityRole="button"
-                onPress={async () => {
-                  await Clipboard.setStringAsync(claimedResult.txHash);
-                  setCopiedHash(true);
-                  setTimeout(() => setCopiedHash(false), 4000);
-                }}
-                style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-              >
-                <Text style={styles.secondaryBtnText}>
-                  {copiedHash ? 'Copied hash' : 'Copy transaction hash'}
+            {displayHash ? (
+              <View style={[styles.card, styles.hashCard]}>
+                <Text style={styles.detailLabel} testID="claim-tx-hash-label">
+                  {isReserveOnly ? 'Reserve release transaction hash' : 'Transaction hash'}
                 </Text>
-              </Pressable>
-            </View>
+                <Text style={styles.hash} selectable testID="claim-tx-hash">
+                  {displayHash}
+                </Text>
+                <Pressable
+                  testID="claim-copy-tx-hash"
+                  accessibilityRole="button"
+                  onPress={async () => {
+                    await Clipboard.setStringAsync(displayHash);
+                    setCopiedHash(true);
+                    setTimeout(() => setCopiedHash(false), 4000);
+                  }}
+                  style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {copiedHash
+                      ? 'Copied hash'
+                      : isReserveOnly
+                        ? 'Copy reserve release hash'
+                        : 'Copy transaction hash'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
             <Pressable
               testID="claim-done-dismiss"
               accessibilityRole="button"
@@ -419,6 +564,55 @@ export default function ClaimScreen() {
               style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
             >
               <Text style={styles.secondaryBtnText}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : pendingReserveRelease ? (
+          <View
+            style={[styles.card, styles.reserveWarningCard]}
+            testID="claim-reserve-release-pending-card"
+          >
+            <Text style={styles.reserveWarningTitle}>
+              1 XLM sponsor reserve still held
+            </Text>
+            <Text style={styles.reserveWarningText}>
+              This link’s funds were already delivered, but the temporary 1 XLM sponsor reserve on
+              the one-time claim account is still held by your wallet. Release it to return the 1
+              XLM to your Spending account.
+            </Text>
+            {pendingReserveError ? (
+              <Text style={styles.errorText} testID="claim-pending-reserve-error">
+                {pendingReserveError}
+              </Text>
+            ) : null}
+            <Pressable
+              testID="claim-release-reserve"
+              accessibilityRole="button"
+              disabled={retryingReserve}
+              onPress={() => void handleReleasePendingReserve()}
+              style={({ pressed }) => [
+                styles.cta,
+                styles.fullWidthCta,
+                retryingReserve && styles.disabled,
+                pressed && styles.pressed,
+              ]}
+            >
+              {retryingReserve ? (
+                <ActivityIndicator color={colors.onAccent} />
+              ) : (
+                <Text style={styles.ctaText}>Release reserve</Text>
+              )}
+            </Pressable>
+            <Pressable
+              testID="claim-leave"
+              accessibilityRole="button"
+              onPress={handleDismiss}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                styles.fullWidthCta,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.secondaryBtnText}>Close</Text>
             </Pressable>
           </View>
         ) : isNonClaimableState && inspection ? (
