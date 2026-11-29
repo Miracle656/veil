@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
+import { useReduceMotion } from '../hooks/useReduceMotion';
 
 export type StackAnimation = 'slide_from_right' | 'fade';
 export type TabAnimation = 'fade' | 'none';
@@ -45,39 +44,5 @@ export function getTransitions(reduceMotion: boolean): ScreenTransitions {
  * transitions for all four navigators.
  */
 export function useTransitions(): ScreenTransitions {
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-
-    if (typeof AccessibilityInfo?.isReduceMotionEnabled === 'function') {
-      Promise.resolve(AccessibilityInfo.isReduceMotionEnabled())
-        .then((enabled) => {
-          if (active) setReduceMotion(Boolean(enabled));
-        })
-        .catch(() => undefined);
-    }
-
-    let subscription: { remove?: () => void } | undefined;
-    if (typeof AccessibilityInfo?.addEventListener === 'function') {
-      try {
-        subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
-          if (active) setReduceMotion(Boolean(enabled));
-        });
-      } catch {
-        // Unsupported on web or stubbed runtimes.
-      }
-    }
-
-    return () => {
-      active = false;
-      try {
-        subscription?.remove?.();
-      } catch {
-        // Ignore cleanup errors.
-      }
-    };
-  }, []);
-
-  return getTransitions(reduceMotion);
+  return getTransitions(useReduceMotion());
 }
