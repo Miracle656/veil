@@ -13,11 +13,12 @@
  *               where h = H(r·V) mod L
  *   recipient   h = H(v·R) mod L, one-time scalar p = s + h mod L, p·G == P
  *
- * The meta scalars are derived from the same passkey-bound signature as the
- * SPP privacy keys (`keys.ts`), under their own domain separators. Nothing is
- * persisted: the one-time scalar is recomputed from the passkey and the public
- * ephemeral key `R` each time it is needed, so clearing site data never strands
- * a payment — re-importing `R` recovers it.
+ * The meta scalars are derived from the same signature as the SPP privacy keys
+ * (`keys.ts`), made by the spending-account key, under their own domain
+ * separators. No scalar is persisted: the one-time scalar is recomputed from
+ * that key and the public ephemeral key `R` each time it is needed. `R` is not
+ * on chain, so if the stored copy is lost before the sweep, recovering the
+ * payment needs `R` from the sender again.
  *
  * `p` is a bare scalar with no ed25519 seed behind it, so `Keypair.fromSecret`
  * cannot represent it. {@link signWithStealthScalar} signs with the scalar

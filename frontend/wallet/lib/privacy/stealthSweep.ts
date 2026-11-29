@@ -5,25 +5,36 @@
  * module queues it, waits a randomised delay so the sweep is not joined to the
  * receipt by timestamp, then moves it into the user's own wallet contract.
  *
- * Safety properties, each one a review finding on the first version of this:
+ * Receive-only: nothing in Veil pays a meta-address yet (`deriveStealthPayment`
+ * is the sender's half, used by tests and the testnet script only).
+ *
+ * Safety properties, each one a review finding on an earlier version of this:
  *
  *  - **No secret is stored.** A queued sweep holds only public data: the
  *    one-time address and the ephemeral key R the sender published. The
- *    one-time scalar is re-derived from the passkey at sweep time, so clearing
- *    site data, or losing the queue, never strands money: re-importing R from
- *    the sender recovers the payment. The queue is explicitly excluded from
- *    backups because there is nothing secret or irreplaceable in it.
+ *    one-time scalar is re-derived at sweep time from the spending-account key
+ *    (see `getStealthMetaKeys`). R itself exists only here and with the sender:
+ *    it is not on chain and not in the backup, so if site data is cleared
+ *    before the sweep, the payment is recoverable only by getting R from the
+ *    sender again.
  *  - **Done means confirmed.** A sweep is `completed` only after
- *    `getTransaction` reports SUCCESS. PENDING / DUPLICATE are polled; a
- *    transaction not seen by its expiry is rebuilt; failures stay visible with
- *    a retry.
+ *    `getTransaction` reports SUCCESS, and `completed` is final: no later
+ *    attempt, in this tab or another, can overwrite it. PENDING / DUPLICATE
+ *    are polled; a transaction not seen by its expiry is rebuilt, but every
+ *    earlier hash is checked again before a failure is recorded; failures stay
+ *    visible with a retry.
+ *  - **One sweep at a time per payment, across tabs** (Web Locks where the
+ *    browser has them, an in-memory guard otherwise).
+ *  - **XLM only.** An issued asset would need a trustline on the one-time
+ *    account before the sender could pay it, and nothing creates one, so
+ *    issued assets are refused when queued rather than accepted and stranded.
  *  - **Testnet-only, behind the privacy flag.** Every entry point refuses when
  *    `isPrivacyEnabled()` is false, which is always the case on mainnet.
  *  - **Destination is the user's own wallet**, checked when queued and again
  *    when swept.
- *  - **Issued assets must name their issuer**; only a bare `XLM` is native.
- *  - **XLM sweeps leave the fee and the account reserve behind**, so sweeping
- *    the full balance cannot fail for lack of either.
+ *  - **Sweeps leave the fee and the account reserve behind** (at least 1 XLM
+ *    stays at every one-time address), so sweeping the full balance cannot
+ *    fail for lack of either.
  *  - **Randomness comes from `crypto.getRandomValues`.**
  */
 
@@ -95,8 +106,14 @@ export interface PendingStealthSweep {
   scheduledExecutionTime: number
   delaySeconds: number
   status: StealthSweepStatus
-  /** Hash of the latest submitted sweep transaction. */
+  /** Hash of the latest submitted sweep transaction (of the confirmed one, once completed). */
   txHash?: string
+  /**
+   * Every transaction submitted for this payment, with the amount it moves. One
+   * that went unconfirmed can still turn out to have landed (a lagging RPC, or
+   * another tab), so all of them are checked before a failure is recorded.
+   */
+  submissions?: Array<{ hash: string; amount: string }>
   /** When the latest submitted transaction stops being valid (ms). */
   txExpiresAt?: number
   /** Amount actually moved, in decimal units, once confirmed. */
@@ -168,25 +185,21 @@ function assertOwnWallet(destination: string): void {
   }
 }
 
+/**
+ * Only native XLM. A sender cannot pay an issued asset (USDC, ...) to a fresh
+ * one-time address: the account needs a trustline first, which only the
+ * recipient could sign, after the account exists. Nothing does that yet, so
+ * an issued asset is refused here instead of being queued and never sweepable.
+ */
 export function normalizeStealthAsset(asset: StealthAsset = { code: 'XLM' }): StealthAsset {
   const code = asset.code?.trim()
   if (!code) throw new StealthSweepError('Asset code is required.')
-  if (!asset.issuer) {
-    if (code.toUpperCase() !== 'XLM') {
-      throw new StealthSweepError(`Asset ${code} needs its issuer; only XLM is native.`)
-    }
-    return { code: 'XLM' }
+  if (asset.issuer || code.toUpperCase() !== 'XLM') {
+    throw new StealthSweepError(
+      `Only XLM can be received this way for now. ${code} would need a trustline on the one-time address, which nothing creates yet.`,
+    )
   }
-  if (!StrKey.isValidEd25519PublicKey(asset.issuer)) {
-    throw new StealthSweepError(`Invalid issuer for ${code}: ${asset.issuer}`)
-  }
-  // Validates the code's length and charset.
-  new Asset(code, asset.issuer)
-  return { code, issuer: asset.issuer }
-}
-
-function toSdkAsset(asset: StealthAsset): Asset {
-  return asset.issuer ? new Asset(asset.code, asset.issuer) : Asset.native()
+  return { code: 'XLM' }
 }
 
 // ── Amounts ─────────────────────────────────────────────────────────────────
@@ -261,16 +274,21 @@ export function savePendingStealthSweeps(sweeps: PendingStealthSweep[]): void {
   walletLocal.setItem(STEALTH_PENDING_SWEEPS_STORAGE_KEY, JSON.stringify(sweeps))
 }
 
+/**
+ * Re-read the list and patch one record. `completed` is final: once a sweep is
+ * confirmed, no later patch (another tab, a stale attempt) can change it.
+ */
 function updateSweep(id: string, patch: Partial<PendingStealthSweep>): PendingStealthSweep {
   const sweeps = getPendingStealthSweeps()
   const idx = sweeps.findIndex((s) => s.id === id)
   if (idx < 0) throw new StealthSweepError(`Stealth sweep not found: ${id}`)
+  if (sweeps[idx].status === 'completed') return sweeps[idx]
   sweeps[idx] = { ...sweeps[idx], ...patch }
   savePendingStealthSweeps(sweeps)
   return sweeps[idx]
 }
 
-/** Remove a record. Refused while a submitted transaction is unresolved. */
+/** Remove a record (also how a completed one is dismissed). Refused while a submitted transaction is unresolved. */
 export function removePendingStealthSweep(sweepId: string): void {
   const sweeps = getPendingStealthSweeps()
   const target = sweeps.find((s) => s.id === sweepId)
@@ -335,6 +353,12 @@ export function scheduleStealthSweep(options: ScheduleSweepOptions): PendingStea
 /**
  * The stealth meta keys for the unlocked wallet, or null when the wallet is
  * locked or its spend key is not passkey-bound. Never prompts.
+ *
+ * They are derived from a signature by the spending-account (fee-payer) key.
+ * That key comes from the passkey (PRF), but while the wallet is unlocked its
+ * seed sits in this tab's sessionStorage (`feePayer.ts`), so anything that can
+ * read that storage can derive these keys and spend unswept payments. That is
+ * the same exposure the spending account itself has.
  */
 export function getStealthMetaKeys(): StealthMetaKeys | null {
   const mode = getFeePayerMode()
@@ -485,7 +509,7 @@ async function buildSweepTransaction(params: {
   networkPassphrase: string
 }): Promise<Transaction> {
   const { rpc, sweep, sequence, amount, networkPassphrase } = params
-  const sac = new Contract(toSdkAsset(sweep.asset).contractId(networkPassphrase))
+  const sac = new Contract(Asset.native().contractId(networkPassphrase))
   const tx = new TransactionBuilder(new Account(sweep.oneTimePublicKey, sequence), {
     fee: inclusionFee(),
     networkPassphrase,
@@ -509,9 +533,8 @@ async function buildSweepTransaction(params: {
 }
 
 /**
- * Build a sweep that fits the account: for XLM the amount is what remains after
- * the reserve and the transaction's maximum fee; for an issued asset the whole
- * balance moves and the fee must be covered by the account's spare XLM.
+ * Build a sweep that fits the account: the amount is what remains after the
+ * reserve and the transaction's maximum fee, which come out of the same XLM.
  */
 async function buildFittingSweep(
   rpc: SorobanRpc.Server,
@@ -521,17 +544,11 @@ async function buildFittingSweep(
 ): Promise<{ tx: Transaction; amount: bigint }> {
   const base = { rpc, sweep, sequence: balances.sequence, networkPassphrase }
   if (sweep.asset.issuer) {
-    if (balances.asset <= BigInt(0)) throw new StealthSweepError(`Nothing left to sweep at ${sweep.oneTimePublicKey}.`)
-    const tx = await buildSweepTransaction({ ...base, amount: balances.asset })
-    if (BigInt(tx.fee) > balances.nativeSpendable) {
-      throw new StealthSweepError(
-        `The one-time account needs ${formatStroops(BigInt(tx.fee))} XLM above its reserve to pay the fee.`,
-      )
-    }
-    return { tx, amount: balances.asset }
+    // Never queued since issued assets are refused; a hand-edited record lands here.
+    throw new StealthSweepError(`Only XLM can be swept; ${sweep.asset.code} is not supported.`)
   }
 
-  // Native: the fee comes out of the same balance. Iterate until it is stable.
+  // The fee comes out of the same balance. Iterate until it is stable.
   let fee = BigInt(0)
   for (let i = 0; i < 3; i++) {
     const amount = balances.nativeSpendable - fee
@@ -547,6 +564,48 @@ async function buildFittingSweep(
 }
 
 /**
+ * Run `fn` holding the sweep's lock: an in-memory guard for this tab, and a Web
+ * Lock (shared by every tab of this origin) where the browser has them. Without
+ * the cross-tab lock, two tabs could build competing sweeps of the same payment;
+ * the loser would then find the balance gone and report a failure for a payment
+ * that was in fact swept.
+ */
+async function withSweepLock<T>(sweepId: string, fn: () => Promise<T>): Promise<T> {
+  if (inFlight.has(sweepId)) throw new StealthSweepError('This sweep is already running.')
+  inFlight.add(sweepId)
+  try {
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+    if (!locks?.request) return await fn()
+    let ran = false
+    const result = await locks.request(`veil-stealth-sweep:${sweepId}`, { ifAvailable: true }, async (lock) => {
+      if (!lock) return undefined
+      ran = true
+      return fn()
+    })
+    if (!ran) throw new StealthSweepError('This sweep is already running in another tab.')
+    return result as T
+  } finally {
+    inFlight.delete(sweepId)
+  }
+}
+
+/** The first earlier submission of this sweep that landed, if any. */
+async function findLandedSubmission(
+  rpc: SorobanRpc.Server,
+  sweepId: string,
+): Promise<{ hash: string; amount: string } | null> {
+  const record = getPendingStealthSweeps().find((s) => s.id === sweepId)
+  for (const submission of record?.submissions ?? []) {
+    try {
+      if ((await lookupTransaction(rpc, submission.hash)).state === 'success') return submission
+    } catch {
+      // An unreachable RPC proves nothing either way; the next attempt checks again.
+    }
+  }
+  return null
+}
+
+/**
  * Sweep one queued payment into the user's wallet. Resolves only once the
  * transaction is confirmed SUCCESS; otherwise the record is left `failed` (with
  * the reason, retryable) or `submitted` (still awaiting confirmation).
@@ -556,13 +615,7 @@ export async function executeStealthSweep(
   options: ExecuteSweepOptions = {},
 ): Promise<{ txHash: string }> {
   assertStealthEnabled()
-  if (inFlight.has(sweepId)) throw new StealthSweepError('This sweep is already running.')
-  inFlight.add(sweepId)
-  try {
-    return await runSweep(sweepId, options)
-  } finally {
-    inFlight.delete(sweepId)
-  }
+  return withSweepLock(sweepId, () => runSweep(sweepId, options))
 }
 
 async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<{ txHash: string }> {
@@ -573,6 +626,7 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
     sleep: options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))),
   }
 
+  // Read inside the lock: another tab may have finished it meanwhile.
   let sweep = getPendingStealthSweeps().find((s) => s.id === sweepId)
   if (!sweep) throw new StealthSweepError(`Stealth sweep not found: ${sweepId}`)
   if (sweep.status === 'completed') return { txHash: sweep.txHash ?? '' }
@@ -581,21 +635,39 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
   const networkPassphrase = options.networkPassphrase ?? network.networkPassphrase
   const rpc = new SorobanRpc.Server(options.rpcUrl ?? network.rpcUrl)
 
+  const complete = (submission: { hash: string; amount: string }) => {
+    updateSweep(sweepId, {
+      status: 'completed',
+      txHash: submission.hash,
+      txExpiresAt: undefined,
+      sweptAmount: submission.amount,
+      error: undefined,
+    })
+    return { txHash: submission.hash }
+  }
+
+  /**
+   * Record a failure, unless an earlier submission turns out to have landed:
+   * then the payment was swept and the sweep is completed instead. A sweep that
+   * finds the balance gone, or its sequence number used, is usually this case.
+   */
+  const settle = async (message: string, patch: Partial<PendingStealthSweep> = {}): Promise<{ txHash: string }> => {
+    const landed = await findLandedSubmission(rpc, sweepId)
+    if (landed) return complete(landed)
+    updateSweep(sweepId, { status: 'failed', error: message, ...patch })
+    throw new StealthSweepError(message)
+  }
+
   // A transaction from an earlier attempt may still land: resolve it first.
   // Any earlier attempt means the delay was already honoured or waived.
   const resumed = !!sweep.txHash || sweep.attempts > 0
   if (sweep.txHash) {
+    const pending = sweep.submissions?.find((s) => s.hash === sweep!.txHash) ?? { hash: sweep.txHash, amount: sweep.amount }
     const prior = await lookupTransaction(rpc, sweep.txHash)
-    if (prior.state === 'success') {
-      updateSweep(sweepId, { status: 'completed', error: undefined })
-      return { txHash: sweep.txHash }
-    }
+    if (prior.state === 'success') return complete(pending)
     if (prior.state === 'not_found' && sweep.txExpiresAt && now() < sweep.txExpiresAt + 15_000) {
       const settled = await waitForConfirmation(rpc, sweep.txHash, sweep.txExpiresAt, pollOpts)
-      if (settled.state === 'success') {
-        updateSweep(sweepId, { status: 'completed', error: undefined })
-        return { txHash: sweep.txHash }
-      }
+      if (settled.state === 'success') return complete(pending)
     }
     // FAILED, or expired unseen: it can never apply now, so a fresh build is safe.
     sweep = updateSweep(sweepId, { txHash: undefined, txExpiresAt: undefined })
@@ -606,11 +678,6 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
     throw new StealthSweepError(
       `Sweep is delayed for decorrelation. Scheduled in ${remaining} seconds. Pass force: true to sweep immediately.`,
     )
-  }
-
-  const fail = (message: string): never => {
-    updateSweep(sweepId, { status: 'failed', error: message })
-    throw new StealthSweepError(message)
   }
 
   sweep = updateSweep(sweepId, { attempts: sweep.attempts + 1, error: undefined })
@@ -640,15 +707,21 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
     // fails here rather than on chain.
     tx.addSignature(oneTime.publicKey, Buffer.from(signature).toString('base64'))
   } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err))
+    return settle(err instanceof Error ? err.message : String(err))
   }
 
   const txHash = tx.hash().toString('hex')
   const maxTime = Number(tx.timeBounds?.maxTime ?? 0) * 1000
   const txExpiresAt = maxTime > 0 ? maxTime : now() + SWEEP_TX_TIMEOUT_SECONDS * 1000
+  const submission = { hash: txHash, amount: formatStroops(amount) }
 
   // Record the hash before sending, so a closed tab still resolves it next time.
-  updateSweep(sweepId, { status: 'submitted', txHash, txExpiresAt })
+  updateSweep(sweepId, {
+    status: 'submitted',
+    txHash,
+    txExpiresAt,
+    submissions: [...(sweep.submissions ?? []), submission],
+  })
 
   let send: SorobanRpc.Api.SendTransactionResponse
   try {
@@ -662,29 +735,29 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
   }
 
   if (send.status === 'ERROR' || send.status === 'TRY_AGAIN_LATER') {
-    // Not accepted into the queue; nothing can land.
+    // Not accepted into the queue, so this one can never land: forget it. An
+    // ERROR such as a used sequence number can mean an earlier one did.
     const reason =
       send.status === 'ERROR'
         ? `Transaction rejected: ${send.errorResult?.result().switch().name ?? 'unknown error'}`
         : 'The network is busy. Try again shortly.'
-    updateSweep(sweepId, { status: 'failed', error: reason, txHash: undefined, txExpiresAt: undefined })
-    throw new StealthSweepError(reason)
+    updateSweep(sweepId, { submissions: sweep.submissions ?? [] })
+    return settle(reason, { txHash: undefined, txExpiresAt: undefined })
   }
 
   // PENDING or DUPLICATE: neither is confirmation. Wait for the ledger.
   const result = await waitForConfirmation(rpc, txHash, txExpiresAt, pollOpts)
-  if (result.state === 'success') {
-    updateSweep(sweepId, { status: 'completed', sweptAmount: formatStroops(amount), error: undefined })
-    return { txHash }
-  }
+  if (result.state === 'success') return complete(submission)
   if (result.state === 'failed') {
     const reason = `Transaction failed on chain${result.detail ? `: ${result.detail}` : ''}.`
-    updateSweep(sweepId, { status: 'failed', error: reason, txHash: undefined, txExpiresAt: undefined })
-    throw new StealthSweepError(reason)
+    return settle(reason, { txHash: undefined, txExpiresAt: undefined })
   }
-  const reason = 'The sweep was not confirmed before it expired. Retry to check and resend.'
-  updateSweep(sweepId, { status: 'failed', error: reason })
-  throw new StealthSweepError(reason)
+  // Keep the hash: the next attempt looks it up again before building anew.
+  updateSweep(sweepId, {
+    status: 'failed',
+    error: 'The sweep was not confirmed before it expired. Retry to check and resend.',
+  })
+  throw new StealthSweepError('The sweep was not confirmed before it expired. Retry to check and resend.')
 }
 
 /**
@@ -728,15 +801,17 @@ export function getStealthLinkageDisclosure(): StealthLinkageDisclosure {
   return {
     title: 'Private Receipt (Stealth Transfer)',
     summary:
-      'A stealth payment hides your wallet from the sender by paying a one-time Stellar address only your passkey can spend from. Your Veil wallet is a smart contract, so the payment has to be moved (swept) into it before you can spend it.',
+      'Receive only: Veil cannot send to a stealth meta-address yet. A sender who has your meta-address pays a fresh one-time Stellar address instead of your wallet. Your Veil wallet is a smart contract, so the payment has to be moved (swept) into it before you can spend it.',
     hiddenGuarantees: [
-      'The sender cannot see which wallet received these funds; they only used your public stealth meta-address.',
-      'Your wallet waits a random 15 to 45 minutes before sweeping, so the sweep cannot be matched to the payment by its timestamp alone.',
+      'Until the sweep, nobody, the sender included, can tell from the chain which wallet the one-time address belongs to.',
+      'Your meta-address does not contain your wallet address, so sharing it does not reveal your wallet or its balance.',
     ],
     observableLinkage: [
-      'The sweep itself is public: anyone can see a transfer from the one-time address to your wallet address.',
-      'Because the one-time address only received this payment, following that transfer links the payment to your wallet, and the swept amount is close to the amount paid.',
+      'The sweep is a public transfer from the one-time address to your wallet. Once it lands, anyone who looks at the one-time address, the sender included, can see your wallet.',
+      'The amount is not split or varied: your wallet receives the payment minus the 1 XLM reserve left at the one-time address and the network fee.',
+      'The only decorrelation is timing. The sweep waits a random 15 to 45 minutes after you add the payment, and it only runs while Veil is open and unlocked, so its real time also follows when you are online.',
       'Choosing "Sweep now" skips the delay, so the receipt and the sweep can be matched by time as well.',
+      'The keys for one-time addresses come from your spending-account key. That key is derived from your passkey, but while the wallet is unlocked it is held in this tab’s session storage, and anything that can read it could also spend payments that have not been swept yet.',
     ],
     recommendation:
       'To break the on-chain link as well, deposit the funds into the Stellar Private Payments (SPP) shielded pool instead.',

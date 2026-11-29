@@ -12,9 +12,11 @@
  *             signer (the on-chain `add_signer` call is left to the caller).
  *
  * No private key material is ever read into a backup — the SDK guards against it.
- * The stealth sweep queue (veil_stealth_pending_sweeps) is explicitly excluded:
- * it holds no key, only public data, and every one-time key is re-derived from
- * the passkey plus the sender's ephemeral key (see lib/privacy/stealth.ts).
+ * The stealth sweep queue (veil_stealth_pending_sweeps) is explicitly excluded.
+ * It holds no key, only public data: each one-time key is re-derived from the
+ * spending-account key plus the sender's ephemeral key R. But R is not on chain,
+ * so a payment not yet swept when site data is cleared needs R from the sender
+ * again. Backing R up needs a field in the SDK's backup format; see ADR 0006.
  */
 
 import {

@@ -12,6 +12,7 @@ import {
   __resetStealthSweepState,
   calculateRandomDelay,
   executeStealthSweep,
+  formatStroops,
   getPendingStealthSweeps,
   getStealthLinkageDisclosure,
   ingestStealthPayment,
@@ -197,11 +198,12 @@ describe('scheduleStealthSweep', () => {
     expect(() => queue()).toThrow('is not this device')
   })
 
-  it('requires the issuer for every asset except XLM', () => {
-    expect(() => queue({ asset: { code: 'USDC' } })).toThrow('needs its issuer')
-    expect(() => queue({ asset: { code: 'USDC', issuer: 'GNOTANISSUER' } })).toThrow('Invalid issuer')
-    expect(queue({ asset: { code: 'USDC', issuer: USDC_ISSUER } }).asset).toEqual({ code: 'USDC', issuer: USDC_ISSUER })
+  it('accepts only XLM: an issued asset would need a trustline nothing creates', () => {
+    expect(() => queue({ asset: { code: 'USDC' } })).toThrow('Only XLM')
+    expect(() => queue({ asset: { code: 'USDC', issuer: USDC_ISSUER } })).toThrow('trustline')
+    expect(() => queue({ asset: { code: 'XLM', issuer: USDC_ISSUER } })).toThrow('Only XLM')
     expect(queue({ asset: { code: 'xlm' } }).asset).toEqual({ code: 'XLM' })
+    expect(getPendingStealthSweeps()).toHaveLength(1)
   })
 
   it('does not queue the same payment twice', () => {
@@ -350,9 +352,8 @@ describe('executeStealthSweep', () => {
     expect(mockSendTransaction).not.toHaveBeenCalled()
   })
 
-  it('sweeps an issued asset with its own contract and pays the fee in XLM', async () => {
-    const record = queue({ asset: { code: 'USDC', issuer: USDC_ISSUER } })
-    mockLoadAccount.mockResolvedValue(horizonAccount({ xlm: '3', usdc: '42.5', subentries: 1 }))
+  it('sweeps through the native asset contract', async () => {
+    const record = queue()
     mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'x' })
     mockGetTransaction.mockResolvedValue(SUCCESS)
 
@@ -361,9 +362,64 @@ describe('executeStealthSweep', () => {
     const sent: Transaction = mockSendTransaction.mock.calls[0][0]
     const op = sent.operations[0] as unknown as { func: { invokeContract(): { contractAddress(): never } } }
     expect(Address.fromScAddress(op.func.invokeContract().contractAddress()).toString()).toBe(
-      new Asset('USDC', USDC_ISSUER).contractId(PASSPHRASE),
+      Asset.native().contractId(PASSPHRASE),
     )
-    expect(transferAmount(sent)).toBe(parseAmountToStroops('42.5'))
+    expect(getPendingStealthSweeps()[0].sweptAmount).toBe(
+      formatStroops(transferAmount(sent)),
+    )
+  })
+
+  it('a lagging RPC cannot turn a landed sweep into a failure', async () => {
+    const record = queue()
+    const clock = fakeClock()
+    mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'x' })
+    mockGetTransaction.mockResolvedValue(NOT_FOUND)
+    await expect(executeStealthSweep(record.id, { metaKeys, force: true, ...clock })).rejects.toThrow('not confirmed')
+    const first: Transaction = mockSendTransaction.mock.calls[0][0]
+    const firstHash = first.hash().toString('hex')
+
+    // Retry: the RPC still has not seen it, but the balance is already gone,
+    // because it did land. The check before recording a failure finds it.
+    mockGetTransaction.mockReset().mockResolvedValueOnce(NOT_FOUND).mockResolvedValue(SUCCESS)
+    mockLoadAccount.mockResolvedValue(horizonAccount({ xlm: '1.0000000' }))
+    const { txHash } = await executeStealthSweep(record.id, { metaKeys, ...clock })
+
+    expect(txHash).toBe(firstHash)
+    const stored = getPendingStealthSweeps()[0]
+    expect(stored).toMatchObject({ status: 'completed', txHash: firstHash, sweptAmount: formatStroops(transferAmount(first)) })
+    expect(stored.error).toBeUndefined()
+    expect(mockSendTransaction).toHaveBeenCalledTimes(1)
+  })
+
+  it('completed is final: another tab finishing first is never overwritten', async () => {
+    const record = queue()
+    const clock = fakeClock()
+    mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'x' })
+    mockGetTransaction.mockResolvedValue(NOT_FOUND)
+    // While this tab polls, another tab records the sweep as completed.
+    const sleep = async (ms: number) => {
+      await clock.sleep(ms)
+      const others = JSON.parse(mockStorage[STEALTH_PENDING_SWEEPS_STORAGE_KEY])
+      others[0] = { ...others[0], status: 'completed', txHash: 'ab'.repeat(32), sweptAmount: '7' }
+      mockStorage[STEALTH_PENDING_SWEEPS_STORAGE_KEY] = JSON.stringify(others)
+    }
+
+    await expect(executeStealthSweep(record.id, { metaKeys, force: true, now: clock.now, sleep })).rejects.toThrow()
+    expect(getPendingStealthSweeps()[0]).toMatchObject({ status: 'completed', txHash: 'ab'.repeat(32), sweptAmount: '7' })
+  })
+
+  it('refuses to run while another tab holds the sweep lock', async () => {
+    const record = queue()
+    const request = jest.fn(async (_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => cb(null))
+    Object.defineProperty(globalThis.navigator, 'locks', { value: { request }, configurable: true })
+    try {
+      await expect(executeStealthSweep(record.id, { metaKeys, force: true })).rejects.toThrow('another tab')
+      expect(request).toHaveBeenCalledWith(`veil-stealth-sweep:${record.id}`, { ifAvailable: true }, expect.any(Function))
+      expect(mockSendTransaction).not.toHaveBeenCalled()
+      expect(getPendingStealthSweeps()[0].status).toBe('pending')
+    } finally {
+      delete (globalThis.navigator as unknown as { locks?: unknown }).locks
+    }
   })
 
   it('fails clearly when an XLM payment cannot cover reserve and fee', async () => {
@@ -413,6 +469,12 @@ describe('runDueStealthSweeps', () => {
 describe('getStealthLinkageDisclosure', () => {
   it('says what an observer can still correlate', () => {
     const d = getStealthLinkageDisclosure()
+    expect(d.summary).toMatch(/Receive only/)
+    // The sender learns the wallet once the sweep lands; nothing may claim otherwise.
+    expect(d.hiddenGuarantees.join(' ')).not.toMatch(/sender cannot/i)
+    expect(d.observableLinkage.join(' ')).toMatch(/sender included, can see your wallet/)
+    expect(d.observableLinkage.join(' ')).toMatch(/session storage/)
+    expect(JSON.stringify(d)).not.toMatch(/only your passkey/i)
     expect(d.observableLinkage.join(' ')).toMatch(/one-time address to your wallet/)
     expect(d.observableLinkage.join(' ')).toMatch(/Sweep now/)
     expect(d.recommendation).toMatch(/shielded pool/)

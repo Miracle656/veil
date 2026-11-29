@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Shield, Clock, ChevronDown, ChevronUp, Copy, RotateCcw } from 'lucide-react'
+import { Shield, Clock, ChevronDown, ChevronUp, Copy, RotateCcw, Check, X } from 'lucide-react'
 
 import { isPrivacyEnabled } from '@/lib/privacy/config'
 import {
@@ -11,6 +11,7 @@ import {
   getPendingStealthSweeps,
   getStealthLinkageDisclosure,
   ingestStealthPayment,
+  removePendingStealthSweep,
   runDueStealthSweeps,
 } from '@/lib/privacy/stealthSweep'
 
@@ -35,9 +36,9 @@ const inputStyle: React.CSSProperties = {
 }
 
 /**
- * Stealth receipts: the meta-address to share, an import for a received
- * payment, and the queue of decorrelated sweeps into this wallet. Renders
- * nothing unless the privacy preview is enabled (never on mainnet).
+ * Stealth receipts (receive only): the meta-address to share, an import for a
+ * received XLM payment, and the queue of delayed sweeps into this wallet.
+ * Renders nothing unless the privacy preview is enabled (never on mainnet).
  */
 export function StealthSweepCard(props: StealthSweepCardProps) {
   if (!isPrivacyEnabled()) return null
@@ -52,8 +53,6 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
   const [importOpen, setImportOpen] = useState(false)
   const [metaAddress, setMetaAddress] = useState<string | null>(null)
   const [ephemeralKey, setEphemeralKey] = useState('')
-  const [assetCode, setAssetCode] = useState('XLM')
-  const [assetIssuer, setAssetIssuer] = useState('')
   const [now, setNow] = useState(Date.now())
   const onCompleteRef = useRef(onSweepComplete)
   onCompleteRef.current = onSweepComplete
@@ -103,17 +102,21 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
     }
   }
 
+  function handleDismiss(sweepId: string) {
+    try {
+      removePendingStealthSweep(sweepId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    }
+    refresh()
+  }
+
   async function handleImport(e: React.FormEvent) {
     e.preventDefault()
     setBusy('import')
     setErrorMessage(null)
     try {
-      const code = assetCode.trim() || 'XLM'
-      const issuer = assetIssuer.trim()
-      await ingestStealthPayment({
-        ephemeralPublicKey: ephemeralKey.trim(),
-        asset: issuer ? { code, issuer } : { code },
-      })
+      await ingestStealthPayment({ ephemeralPublicKey: ephemeralKey.trim() })
       setEphemeralKey('')
       setImportOpen(false)
     } catch (err) {
@@ -125,7 +128,9 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
   }
 
   const disclosure = getStealthLinkageDisclosure()
-  const visible = sweeps.filter((s) => s.status !== 'completed')
+  // Completed rows stay (with their hash) until dismissed.
+  const visible = sweeps
+  const open = sweeps.filter((s) => s.status !== 'completed')
 
   return (
     <div
@@ -144,7 +149,7 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
           <Shield size={18} color="var(--gold, #c5a059)" />
           <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, letterSpacing: '0.02em' }}>
-            Stealth receipts{visible.length > 0 ? ` (${visible.length})` : ''}
+            Stealth receipts{open.length > 0 ? ` (${open.length})` : ''}
           </h3>
         </div>
         <button
@@ -205,6 +210,11 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
         </div>
       )}
 
+      <p style={{ margin: '0 0 0.875rem', fontSize: '0.75rem', color: muted, lineHeight: 1.5 }}>
+        Receive only, XLM only. Veil cannot pay a stealth meta-address yet, so the sender needs their own tool to
+        derive the one-time address and give you its key.
+      </p>
+
       {/* Meta-address to share with senders */}
       <div style={{ fontSize: '0.75rem', marginBottom: '0.875rem' }}>
         <div style={{ color: dim, marginBottom: '0.25rem' }}>Your stealth meta-address</div>
@@ -253,6 +263,7 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
             now={now}
             busy={busy === sweep.id}
             onSweep={(force) => void handleSweep(sweep.id, force)}
+            onDismiss={() => handleDismiss(sweep.id)}
           />
         ))}
       </div>
@@ -272,27 +283,10 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
                 style={{ ...inputStyle, marginTop: '0.25rem' }}
               />
             </label>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <label style={{ fontSize: '0.75rem', color: dim, flex: '0 0 30%' }}>
-                Asset
-                <input
-                  value={assetCode}
-                  onChange={(e) => setAssetCode(e.target.value)}
-                  spellCheck={false}
-                  style={{ ...inputStyle, marginTop: '0.25rem' }}
-                />
-              </label>
-              <label style={{ fontSize: '0.75rem', color: dim, flex: 1 }}>
-                Issuer (required unless XLM)
-                <input
-                  value={assetIssuer}
-                  onChange={(e) => setAssetIssuer(e.target.value)}
-                  spellCheck={false}
-                  autoComplete="off"
-                  style={{ ...inputStyle, marginTop: '0.25rem' }}
-                />
-              </label>
-            </div>
+            <p style={{ margin: 0, fontSize: '0.75rem', color: dim, lineHeight: 1.4 }}>
+              Keep this key until the payment is swept. It is stored only in this browser, not on chain and not in
+              your backup: if site data is cleared first, you will need it from the sender again.
+            </p>
             <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
               <button type="button" className="btn-secondary" style={{ width: 'auto', fontSize: '0.75rem' }} onClick={() => setImportOpen(false)}>
                 Cancel
@@ -328,23 +322,27 @@ function SweepRow({
   now,
   busy,
   onSweep,
+  onDismiss,
 }: {
   sweep: PendingStealthSweep
   now: number
   busy: boolean
   onSweep: (force: boolean) => void
+  onDismiss: () => void
 }) {
+  const done = sweep.status === 'completed'
   const remainingSeconds = Math.max(0, Math.ceil((sweep.scheduledExecutionTime - now) / 1000))
   const waiting = sweep.status === 'pending' && remainingSeconds > 0
-  const label =
-    sweep.status === 'failed'
+  const label = done
+    ? 'Swept'
+    : sweep.status === 'failed'
       ? 'Sweep failed'
       : sweep.status === 'submitted'
         ? 'Waiting for confirmation'
         : waiting
           ? `Sweeps in ~${Math.ceil(remainingSeconds / 60)} min`
           : 'Sweeping when unlocked'
-  const tone = sweep.status === 'failed' ? '#f87171' : waiting ? 'var(--gold, #c5a059)' : 'var(--teal, #2dd4bf)'
+  const tone = done ? '#34d399' : sweep.status === 'failed' ? '#f87171' : waiting ? 'var(--gold, #c5a059)' : 'var(--teal, #2dd4bf)'
 
   return (
     <div
@@ -358,10 +356,12 @@ function SweepRow({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem', gap: '0.5rem' }}>
         <div>
           <span style={{ fontSize: '1rem', fontWeight: 600 }}>
-            +{sweep.amount} {sweep.asset.code}
+            +{done && sweep.sweptAmount ? sweep.sweptAmount : sweep.amount} {sweep.asset.code}
           </span>
           <div style={{ fontSize: '0.75rem', color: muted, marginTop: '0.125rem' }}>
-            Received at a one-time stealth address
+            {done
+              ? 'Moved into your wallet (after the reserve and fee)'
+              : 'At a one-time stealth address, above its 1 XLM reserve'}
           </div>
         </div>
         <div
@@ -377,7 +377,7 @@ function SweepRow({
             whiteSpace: 'nowrap',
           }}
         >
-          <Clock size={12} />
+          {done ? <Check size={12} /> : <Clock size={12} />}
           <span>{label}</span>
         </div>
       </div>
@@ -397,9 +397,15 @@ function SweepRow({
             <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>{sweep.asset.issuer}</code>
           </div>
         )}
+        {!done && (
+          <div style={{ marginBottom: '0.25rem' }}>
+            <span style={{ color: dim }}>Sender's key: </span>
+            <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>{sweep.ephemeralPublicKey}</code>
+          </div>
+        )}
         {sweep.txHash && (
           <div style={{ marginBottom: '0.25rem' }}>
-            <span style={{ color: dim }}>Transaction: </span>
+            <span style={{ color: dim }}>{done ? 'Sweep transaction: ' : 'Transaction: '}</span>
             <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>{sweep.txHash}</code>
           </div>
         )}
@@ -410,9 +416,11 @@ function SweepRow({
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
         <p style={{ margin: 0, fontSize: '0.75rem', color: dim, lineHeight: 1.4 }}>
-          {waiting
-            ? 'Sweeping now skips the delay, so the payment and the sweep can be matched by time.'
-            : 'The fee and the account reserve stay at the one-time address.'}
+          {done
+            ? 'The 1 XLM reserve stays at the one-time address.'
+            : waiting
+              ? 'Sweeping now skips the delay, so the payment and the sweep can be matched by time.'
+              : 'The fee and the account reserve stay at the one-time address.'}
         </p>
         {sweep.status === 'failed' ? (
           <button
@@ -434,6 +442,17 @@ function SweepRow({
             style={{ fontSize: '0.75rem', padding: '0.375rem 0.75rem', width: 'auto', whiteSpace: 'nowrap' }}
           >
             {busy ? 'Sweeping' : 'Sweep now'}
+          </button>
+        ) : done ? (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss swept payment"
+            className="btn-secondary"
+            style={{ fontSize: '0.75rem', padding: '0.375rem 0.75rem', width: 'auto', whiteSpace: 'nowrap', display: 'flex', gap: '0.25rem', alignItems: 'center' }}
+          >
+            <X size={12} />
+            Dismiss
           </button>
         ) : null}
       </div>

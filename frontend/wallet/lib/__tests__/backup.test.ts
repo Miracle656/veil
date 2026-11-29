@@ -133,7 +133,7 @@ describe('collectWalletMetadata', () => {
       JSON.stringify([
         {
           id: 'stealth_sweep_test_1',
-          oneTimePublicKey: 'GDZX4M24GBL77E6V7TFFWJ6W6O6Q2UPL2H6XGY3BGYUDF63L45WGFK4W',
+          oneTimePublicKey: 'GDHK5B2U4AAJIEEVI273UXKXP2TVHILIGY6EOZFU24ILVLJZ26QNBSR6',
           ephemeralPublicKey: ephemeralKey,
           destinationContractAddress: 'CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA',
           amount: '10',
