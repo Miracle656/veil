@@ -28,8 +28,8 @@ Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: tr
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 import { Keypair, StrKey } from '@stellar/stellar-sdk'
 
-// The Jest tsconfig compiles JSX with the classic runtime, so React has to be
-// in scope here even though the component does not reference it.
+// Imported by name so this file compiles under either JSX runtime: the wallet's
+// tsconfig uses the automatic one, and the component does not reference React.
 import React from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -38,7 +38,10 @@ const testContractId = (label: string) =>
   StrKey.encodeContract(createHash('sha256').update(label).digest())
 const BACKSTOP = testContractId('veil-test-backstop-contract')
 const POOL = testContractId('veil-test-blend-pool-contract')
-const TEST_KEYPAIR = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 11))
+// Generated per run, not derived from a stored seed: the signer secret exists
+// only in memory, so there is no key material in the repo for a scanner to
+// flag and none to reuse against a real account.
+const TEST_KEYPAIR = Keypair.random()
 const USER = TEST_KEYPAIR.publicKey()
 const TEST_SECRET = TEST_KEYPAIR.secret()
 
@@ -121,6 +124,7 @@ jest.mock('@/lib/backstopFeature', () => ({
 
 const mockLoadPositions = jest.fn()
 const mockLoadQueueLock = jest.fn()
+const mockLoadPoolStatus = jest.fn()
 const mockPreflight = jest.fn()
 const mockDeposit = jest.fn().mockResolvedValue('deposit-xdr')
 const mockQueue = jest.fn().mockResolvedValue('queue-xdr')
@@ -139,7 +143,8 @@ jest.mock('@/lib/backstop', () => ({
     return StrKey.encodeContract(createHash('sha256').update('veil-test-backstop-contract').digest())
   },
   loadBackstopPositions: (...args: unknown[]) => mockLoadPositions(...args),
-  loadBackstopQueueLockSeconds: (...args: unknown[]) => mockLoadQueueLock(...args),
+  loadBackstopQueueLock: (...args: unknown[]) => mockLoadQueueLock(...args),
+  loadBackstopPoolStatus: (...args: unknown[]) => mockLoadPoolStatus(...args),
   runBackstopPreflight: (...args: unknown[]) => mockPreflight(...args),
   buildBackstopDepositXdr: (...args: unknown[]) => mockDeposit(...args),
   buildBackstopQueueWithdrawalXdr: (...args: unknown[]) => mockQueue(...args),
@@ -161,7 +166,8 @@ beforeEach(() => {
   mockStore.set('veil_signer_secret', TEST_SECRET)
   mockStore.set('veil_signer_public_key', USER)
   mockLoadPositions.mockResolvedValue({ positions: [POSITION], failedPoolIds: [] })
-  mockLoadQueueLock.mockResolvedValue(LOCK_SECONDS)
+  mockLoadQueueLock.mockResolvedValue({ seconds: LOCK_SECONDS, assumed: false })
+  mockLoadPoolStatus.mockResolvedValue(0)
   mockPreflight.mockResolvedValue({
     ok: true,
     problems: [],
@@ -253,7 +259,7 @@ describe('position display', () => {
   })
 
   it('does not pay a contract round trip for the queue lock until a queue starts', async () => {
-    mockLoadQueueLock.mockResolvedValue(3 * 24 * 60 * 60)
+    mockLoadQueueLock.mockResolvedValue({ seconds: 3 * 24 * 60 * 60, assumed: false })
     const user = userEvent.setup()
     await renderPage()
 
@@ -270,6 +276,61 @@ describe('position display', () => {
     // And what it renders is the contract's lock, not the 17-day fallback.
     await waitFor(() =>
       expect(screen.getByText(/stay in the backstop for 3 days/i)).toBeTruthy(),
+    )
+  })
+
+  it('marks the lock as assumed when the contract did not return one', async () => {
+    // This is what the screen gets when simulating queue_withdrawal(…, 0) is
+    // rejected: Blend's constant, not a number the contract reported. Printing
+    // it bare would present an assumed unlock date as a read one.
+    mockLoadQueueLock.mockResolvedValue({ seconds: LOCK_SECONDS, assumed: true })
+    const user = userEvent.setup()
+    await renderPage()
+
+    await user.click(screen.getByRole('button', { name: 'Queue withdrawal' }))
+    await waitFor(() =>
+      expect(screen.getAllByText(/17 days \(assumed\)/).length).toBeGreaterThan(0),
+    )
+    expect(
+      screen.getAllByText(/queue lock could not be read from the contract.*assumed value/i).length,
+    ).toBeGreaterThan(0)
+  })
+})
+
+describe('the pool status', () => {
+  it('says when the pool has paused borrowing, and keeps Deposit open', async () => {
+    mockLoadPoolStatus.mockResolvedValue(2)
+    await renderPage()
+
+    expect(await screen.findByText('Borrowing paused')).toBeTruthy()
+    expect(screen.getByTestId('pool-status-notice').textContent).toMatch(/still deposit and withdraw/i)
+    // On ice blocks borrowing, not supplying: the status is said, not hidden.
+    expect((screen.getByRole('button', { name: 'Deposit' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    )
+  })
+
+  it('closes Deposit when the pool is frozen', async () => {
+    mockLoadPoolStatus.mockResolvedValue(4)
+    await renderPage()
+
+    expect(await screen.findByText('Deposits closed')).toBeTruthy()
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Deposit' }) as HTMLButtonElement).disabled,
+      ).toBe(true),
+    )
+  })
+
+  it('says the status could not be read rather than implying an active pool', async () => {
+    mockLoadPoolStatus.mockResolvedValue(null)
+    await renderPage()
+
+    expect(await screen.findByText('Status unknown')).toBeTruthy()
+    expect(screen.getByTestId('pool-status-notice').textContent).toMatch(/could not read/i)
+    // An unreadable status is not a known-bad one, so it does not block.
+    expect((screen.getByRole('button', { name: 'Deposit' }) as HTMLButtonElement).disabled).toBe(
+      false,
     )
   })
 })
@@ -291,6 +352,10 @@ describe('the confirm step', () => {
     // yet: a deposit cannot be withdrawn until it is queued and the lock runs.
     expect(screen.getByText('Unlocks')).toBeTruthy()
     expect(screen.getByText(/only after you queue it and its lock passes/i)).toBeTruthy()
+    // The whole pool id, not "Pool CAJJZS…": this row is checked against the
+    // pool the depositor meant, and a shortened id cannot be checked.
+    expect(screen.getByText(POOL)).toBeTruthy()
+    expect(screen.queryByText(`Pool ${POOL.slice(0, 6)}…`)).toBeNull()
     expect(mockDeposit).not.toHaveBeenCalled()
     expect(mockSignAndSubmit).not.toHaveBeenCalled()
 

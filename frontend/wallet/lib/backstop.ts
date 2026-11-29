@@ -15,6 +15,7 @@ import {
   BackstopPoolUser,
   BackstopPoolUserEst,
   BackstopPoolV2,
+  PoolMetadata,
   type Network,
 } from '@blend-capital/blend-sdk'
 
@@ -238,10 +239,42 @@ export async function readTokenBalance(params: {
   return typeof value === 'bigint' ? value : BigInt(value)
 }
 
-const lockSecondsCache = new Map<string, number>()
+/**
+ * The Blend pool's own status number (0 active … 6 setup), or `null` when it
+ * could not be read.
+ *
+ * The backstop accepts deposits into a pool that may be on ice or frozen, and
+ * a screen that offers Deposit without saying so is hiding a fact about risk.
+ * What each number blocks is `lib/blendStatus.ts`; this only does the read.
+ */
+export async function loadBackstopPoolStatus(params: { poolId: string }): Promise<number | null> {
+  const poolId = requireAddress(params.poolId, 'Pool')
+  try {
+    const metadata = await PoolMetadata.load(blendNetwork(), poolId)
+    return typeof metadata.status === 'number' && Number.isInteger(metadata.status)
+      ? metadata.status
+      : null
+  } catch (err) {
+    console.warn(`[backstop] could not read the status of pool ${poolId}:`, err)
+    return null
+  }
+}
+
+export interface BackstopQueueLock {
+  /** The queue lock in seconds. */
+  seconds: number
+  /**
+   * True when `seconds` is {@link FALLBACK_QUEUE_LOCK_SECONDS} rather than a
+   * number read from the contract. The screen must say so: an assumed value
+   * shown as if it had been read is a wrong unlock date.
+   */
+  assumed: boolean
+}
+
+const queueLockCache = new Map<string, BackstopQueueLock>()
 
 /**
- * The queue lock length, in seconds, read from the deployed backstop.
+ * The queue lock length, read from the deployed backstop.
  *
  * The contract has no getter for `Q4W_LOCK_TIME`, so the authoritative source
  * is the expiry it stamps on a new queue entry: `queue_withdrawal(…, 0)` is
@@ -250,22 +283,24 @@ const lockSecondsCache = new Map<string, number>()
  * and appends an entry with `now + Q4W_LOCK_TIME`.
  *
  * Falls back to {@link FALLBACK_QUEUE_LOCK_SECONDS} only when that read cannot
- * be made (RPC down, queue already at `MAX_Q4W_SIZE`, a non-Blend pool). An
- * operator override is honoured first, per network build.
+ * be made (RPC down, queue already at `MAX_Q4W_SIZE`, a non-Blend pool), and
+ * says so with `assumed: true` so the screen can label it. An operator override
+ * is honoured first, per network build, and is not a fallback.
  */
-export async function loadBackstopQueueLockSeconds(params: {
+export async function loadBackstopQueueLock(params: {
   backstopId?: string
   poolId: string
   sourceAddress: string
-}): Promise<number> {
+}): Promise<BackstopQueueLock> {
   const backstopId = requireAddress(params.backstopId ?? configuredBackstopId(), 'Backstop')
-  const cached = lockSecondsCache.get(backstopId)
+  const cached = queueLockCache.get(backstopId)
   if (cached) return cached
 
   const configured = Number(process.env.NEXT_PUBLIC_BLEND_BACKSTOP_Q4W_LOCK_SECONDS)
   if (Number.isFinite(configured) && configured > 0) {
-    lockSecondsCache.set(backstopId, configured)
-    return configured
+    const lock = { seconds: configured, assumed: false }
+    queueLockCache.set(backstopId, lock)
+    return lock
   }
 
   try {
@@ -288,14 +323,26 @@ export async function loadBackstopQueueLockSeconds(params: {
     // difference is the lock; rounded to the minute to absorb clock skew.
     const seconds = Math.round((exp - Date.now() / 1_000) / 60) * 60
     if (Number.isFinite(seconds) && seconds >= 60 && seconds <= 90 * 86_400) {
-      lockSecondsCache.set(backstopId, seconds)
-      return seconds
+      const lock = { seconds, assumed: false }
+      queueLockCache.set(backstopId, lock)
+      return lock
     }
   } catch (err) {
     console.warn('[backstop] could not read the queue lock from the contract:', err)
   }
 
-  return FALLBACK_QUEUE_LOCK_SECONDS
+  // The fallback is marked, not hidden: the caller has to be able to say that
+  // this number was assumed rather than read.
+  return { seconds: FALLBACK_QUEUE_LOCK_SECONDS, assumed: true }
+}
+
+/** {@link loadBackstopQueueLock} seconds only, for callers that do not label it. */
+export async function loadBackstopQueueLockSeconds(params: {
+  backstopId?: string
+  poolId: string
+  sourceAddress: string
+}): Promise<number> {
+  return (await loadBackstopQueueLock(params)).seconds
 }
 
 /**

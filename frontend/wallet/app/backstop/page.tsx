@@ -26,7 +26,13 @@
  *
  * Opening the screen is a ledger read plus nothing else: the queue lock is a
  * second contract call and is only made once the user starts a queue, so a
- * deposit-only visit never pays for it.
+ * deposit-only visit never pays for it. When that read fails and the screen
+ * falls back to Blend's constant, the duration is labelled "assumed" rather
+ * than shown as if the contract had returned it.
+ *
+ * A third read is the pool's own status. A pool on ice or frozen is still a
+ * pool the backstop contract accepts deposits into, so the status is surfaced
+ * before Deposit and a frozen pool closes the button — see `lib/blendStatus.ts`.
  *
  * No issuer `stellar.toml` read happens here: BLND and USDC marks are the
  * wallet's own, so the CSP never has to be widened for this screen.
@@ -34,6 +40,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Keypair } from '@stellar/stellar-sdk'
 
+import { PoolStatusNotice } from '@/components/PoolStatusNotice'
 import {
   Card,
   DisplayNumber,
@@ -52,10 +59,12 @@ import {
   buildBackstopQueueWithdrawalXdr,
   buildBackstopWithdrawXdr,
   configuredBackstopId,
+  loadBackstopPoolStatus,
   loadBackstopPositions,
-  loadBackstopQueueLockSeconds,
+  loadBackstopQueueLock,
   runBackstopPreflight,
   type BackstopPosition,
+  type BackstopQueueLock,
 } from '@/lib/backstop'
 import {
   FALLBACK_QUEUE_LOCK_SECONDS,
@@ -65,6 +74,7 @@ import {
   stroopsToShares,
 } from '@/lib/backstopAmounts'
 import { isBackstopEnabled } from '@/lib/backstopFeature'
+import { poolStatusInfo } from '@/lib/blendStatus'
 import { configuredPoolIds } from '@/lib/blend'
 import { getNetwork } from '@/lib/network'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
@@ -187,11 +197,14 @@ export default function BackstopPage() {
   // Null until the contract has been read. The fallback belongs to a failed
   // read, not to the first paint: a duration the screen has not been told is
   // not printed as if it had been.
-  const [queueLockSeconds, setQueueLockSeconds] = useState<number | null>(null)
+  const [queueLock, setQueueLock] = useState<BackstopQueueLock | null>(null)
   // The lock is a contract read, so it is not paid for on arrival: it is
   // fetched the first time a queue amount is about to be shown as a date.
-  const queueLockRef = useRef<number | null>(null)
-  const queueLockRequestRef = useRef<Promise<number> | null>(null)
+  const queueLockRef = useRef<BackstopQueueLock | null>(null)
+  const queueLockRequestRef = useRef<Promise<BackstopQueueLock> | null>(null)
+  // `undefined` until the pool's status has been read, `null` when the read
+  // failed. The notice is shown for both a named state and an unknown one.
+  const [poolStatus, setPoolStatus] = useState<number | null | undefined>(undefined)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<string | null>(null)
@@ -231,21 +244,22 @@ export default function BackstopPage() {
    * in-flight promise is shared, so warming it from the form and then awaiting
    * it on Review is a single request.
    */
-  const resolveQueueLock = useCallback((address: string): Promise<number> => {
+  const resolveQueueLock = useCallback((address: string): Promise<BackstopQueueLock> => {
     if (queueLockRef.current !== null) return Promise.resolve(queueLockRef.current)
     if (queueLockRequestRef.current) return queueLockRequestRef.current
 
-    const request = loadBackstopQueueLockSeconds({
+    const request = loadBackstopQueueLock({
       backstopId: BACKSTOP_ID,
       poolId: CONFIGURED_POOLS[0],
       sourceAddress: address,
     })
-      // The module already falls back when the read fails; this guards against
-      // an unexpected throw so a queue can still be reviewed and signed.
-      .catch(() => FALLBACK_QUEUE_LOCK_SECONDS)
+      // The module marks its own fallback; this guards against an unexpected
+      // throw so a queue can still be reviewed and signed, and marks that
+      // duration assumed for the same reason.
+      .catch(() => ({ seconds: FALLBACK_QUEUE_LOCK_SECONDS, assumed: true }))
       .then((lock) => {
         queueLockRef.current = lock
-        setQueueLockSeconds(lock)
+        setQueueLock(lock)
         return lock
       })
     queueLockRequestRef.current = request
@@ -273,6 +287,25 @@ export default function BackstopPage() {
     setAccountAddress(resolved)
     void load(resolved)
   }, [load, backstopAvailable])
+
+  // The pool's status is its own read, not part of the position: a pool can
+  // report a status even when the position read failed, and a frozen pool has
+  // to close Deposit before the position is even consulted.
+  useEffect(() => {
+    if (!backstopAvailable || !poolId) return
+    let cancelled = false
+    setPoolStatus(undefined)
+    void loadBackstopPoolStatus({ poolId })
+      .then((status) => {
+        if (!cancelled) setPoolStatus(status)
+      })
+      .catch(() => {
+        if (!cancelled) setPoolStatus(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [poolId, backstopAvailable])
 
   // The queue countdown is a date, not a subscription: tick once a minute.
   useEffect(() => {
@@ -320,7 +353,17 @@ export default function BackstopPage() {
   const position = positions.find((entry) => entry.poolId === poolId) ?? null
 
   /** "17 days", or null until the lock has actually been read. */
-  const lockDuration = queueLockSeconds === null ? null : formatLockDuration(queueLockSeconds)
+  const lockDuration = queueLock === null ? null : formatLockDuration(queueLock.seconds)
+  /**
+   * The duration as the screen quotes it. When the contract did not return its
+   * own lock, the fallback is marked `(assumed)` instead of being printed as a
+   * number that was read.
+   */
+  const lockText =
+    lockDuration === null ? null : `${lockDuration}${queueLock?.assumed ? ' (assumed)' : ''}`
+  // Not read yet is not the same as known-bad: an in-flight or unreadable
+  // status never blocks, only a state the contract itself would refuse does.
+  const depositsAllowed = poolStatus === undefined ? true : poolStatusInfo(poolStatus).canSupply
 
   function signerSecret(): string {
     const secret =
@@ -406,7 +449,7 @@ export default function BackstopPage() {
     // has to be resolved before the date is shown — never after.
     const unlockAt =
       kind === 'queue' && accountAddress
-        ? Math.floor(Date.now() / 1000) + (await resolveQueueLock(accountAddress))
+        ? Math.floor(Date.now() / 1000) + (await resolveQueueLock(accountAddress)).seconds
         : undefined
     setReview({ kind, amount, unlockAt })
     setStep('review')
@@ -421,7 +464,7 @@ export default function BackstopPage() {
   const cancelAmount = parseAmount('cancel')
   const withdrawAmount = parseAmount('withdraw')
 
-  const canDeposit = depositAmount > 0n && !loading && loadError === null
+  const canDeposit = depositAmount > 0n && !loading && loadError === null && depositsAllowed
   const canQueue = hasPosition && queueAmount > 0n && queueAmount <= (position?.shares ?? 0n)
   // The cancel limit is what is queued — not the un-queued balance. Cancelling
   // more than queued is not a bigger cancel, it is a transaction the contract
@@ -519,7 +562,8 @@ export default function BackstopPage() {
         <ReviewScreen
           action={review}
           position={position}
-          queueLockSeconds={queueLockSeconds}
+          queueLock={queueLock}
+          poolStatus={poolStatus}
           preflight={preflight}
           onBack={() => setStep(ACTION_COPY[review.kind].formStep)}
           onConfirm={() => void sign(review)}
@@ -535,9 +579,15 @@ export default function BackstopPage() {
               token for BLND and USDC, and in return you earn emissions and a share of the interest
               the pool charges borrowers. If a borrower&apos;s debt cannot be liquidated, the shortfall
               is taken from this deposit before anyone else&apos;s. Withdrawing is not instant: you
-              queue it, wait out {lockDuration ? `the ${lockDuration} lock` : 'the queue lock'},
-              then withdraw.
+              queue it, wait {lockText ?? 'out the queue lock'}, then withdraw.
             </p>
+            {queueLock?.assumed && (
+              <p style={{ fontSize: '12px', lineHeight: 1.55, color: 'rgba(246,160,160,0.9)', marginTop: '12px' }}>
+                Blend&apos;s queue lock could not be read from the contract, so the{' '}
+                {formatLockDuration(queueLock.seconds)} shown here is an assumed value. Treat the
+                unlock date as approximate.
+              </p>
+            )}
             {!hasPosition && !loadError && (
               <p style={{ fontSize: '13px', lineHeight: 1.6, color: 'rgba(246,247,248,0.45)', marginTop: '12px' }}>
                 You have no backstop position in this pool yet, so nothing of yours is at risk here.
@@ -545,6 +595,12 @@ export default function BackstopPage() {
               </p>
             )}
           </Card>
+
+          {poolStatus !== undefined && (
+            <div style={{ marginTop: '18px' }}>
+              <PoolStatusNotice status={poolStatus} />
+            </div>
+          )}
 
           {loadError && (
             <Card className="mt-5">
@@ -566,8 +622,12 @@ export default function BackstopPage() {
                   type="button"
                   className={id === poolId ? 'vw-chip vw-chip--active' : 'vw-chip'}
                   aria-pressed={id === poolId}
+                  aria-label={`Pool ${id}`}
+                  title={id}
                   onClick={() => setPoolId(id)}
                 >
+                  {/* Short on a chip, but the whole id is the label and the
+                      tooltip: this is a selector, not the review step. */}
                   Pool {id.slice(0, 6)}…
                 </button>
               ))}
@@ -655,7 +715,7 @@ export default function BackstopPage() {
               <p style={{ fontSize: '13px', lineHeight: 1.6, color: 'rgba(246,247,248,0.45)', marginTop: '12px' }}>
                 Queued shares keep backing the pool and stop earning emissions until you either
                 cancel the queue or withdraw once{' '}
-                {lockDuration ? `the ${lockDuration} lock` : 'the queue lock'} expires.
+                {lockText ? `${lockText} have passed` : 'the queue lock has passed'}.
               </p>
             )}
           </Card>
@@ -665,7 +725,7 @@ export default function BackstopPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '20px' }}>
               <PrimaryAction
                 onClick={() => { setAmount('deposit', ''); setStep('deposit-form') }}
-                disabled={loading || loadError !== null}
+                disabled={loading || loadError !== null || !depositsAllowed}
               >
                 Deposit
               </PrimaryAction>
@@ -704,13 +764,19 @@ export default function BackstopPage() {
               />
               <Mono>Amount is in BLND:USDC LP tokens</Mono>
               <p style={{ fontSize: '12px', color: 'rgba(246,247,248,0.4)', marginTop: '10px', lineHeight: 1.55 }}>
-                You need BLND:USDC pool tokens to backstop with — they are the LP tokens of the
-                Blend BLND:USDC pool, and you get them by supplying BLND and USDC to that pool in{' '}
-                <a href="/earn" style={{ color: 'var(--teal)', textDecoration: 'underline' }}>
-                  Earn
+                You need BLND:USDC pool tokens to backstop with. They are the 80:20 BLND:USDC
+                shares minted by Blend&apos;s Comet pool — not the lending positions Veil&apos;s{' '}
+                Earn page opens. They are minted in the{' '}
+                <a
+                  href="https://mainnet.blend.capital/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: 'var(--teal)', textDecoration: 'underline' }}
+                >
+                  Blend app
                 </a>
                 . The deposit earns emissions from the moment it confirms, and cannot be withdrawn
-                without the {lockDuration ? `${lockDuration} queue` : 'queue'}.
+                until you queue it and wait {lockText ?? 'out its lock'}.
               </p>
               {loadError && (
                 <p style={{ fontSize: '12px', color: 'rgba(246,247,248,0.6)', marginTop: '10px', lineHeight: 1.55 }}>
@@ -755,7 +821,7 @@ export default function BackstopPage() {
               />
               <Mono>Amount is in shares · {position ? stroopsToShares(position.shares) : '0'} available</Mono>
               <p style={{ fontSize: '12px', color: 'rgba(246,247,248,0.4)', marginTop: '10px', lineHeight: 1.55 }}>
-                Queued shares stay in the backstop for {lockDuration ?? 'the queue lock'} and stop
+                Queued shares stay in the backstop for {lockText ?? 'the queue lock'} and stop
                 earning emissions for that time. You can cancel the queue before you withdraw.
               </p>
               <div style={{ display: 'flex', gap: '10px', marginTop: '16px', flexWrap: 'wrap' }}>
@@ -791,9 +857,8 @@ export default function BackstopPage() {
                 />
                 <Mono>Amount is in shares</Mono>
                 <p style={{ fontSize: '12px', color: 'rgba(246,247,248,0.4)', marginTop: '10px', lineHeight: 1.55 }}>
-                  Withdraw releases shares whose{' '}
-                  {lockDuration ? `${lockDuration} lock` : 'queue lock'} has expired. It cannot
-                  touch shares that are still locked.
+                  Withdraw releases shares once their lock has expired —{' '}
+                  {lockText ?? 'the queue lock'} — and cannot touch shares that are still locked.
                 </p>
                 <div style={{ display: 'flex', gap: '10px', marginTop: '16px', flexWrap: 'wrap' }}>
                   <PrimaryAction
@@ -868,24 +933,32 @@ export default function BackstopPage() {
 function ReviewScreen({
   action,
   position,
-  queueLockSeconds,
+  queueLock,
+  poolStatus,
   preflight,
   onBack,
   onConfirm,
 }: {
   action: ReviewAction
   position: BackstopPosition | null
-  queueLockSeconds: number | null
+  queueLock: BackstopQueueLock | null
+  poolStatus: number | null | undefined
   preflight: PreflightState
   onBack: () => void
   onConfirm: () => void
 }) {
   const copy = ACTION_COPY[action.kind]
   const amount = stroopsToShares(action.amount)
+  const lockDuration = queueLock === null ? null : formatLockDuration(queueLock.seconds)
 
   return (
     <Card className="mt-5">
       <SectionLabel>Review {copy.title.toLowerCase()}</SectionLabel>
+      {action.kind === 'deposit' && poolStatus !== undefined && (
+        <div style={{ marginTop: '14px' }}>
+          <PoolStatusNotice status={poolStatus} />
+        </div>
+      )}
       <div style={{ marginTop: '14px' }}>
         <ListRow>
           <span style={{ fontSize: '13px', color: 'rgba(246,247,248,0.6)' }}>Amount</span>
@@ -901,9 +974,10 @@ function ReviewScreen({
             <span style={{ fontSize: '13px', color: 'rgba(246,247,248,0.6)' }}>Unlocks</span>
             <span style={{ textAlign: 'right' }}>
               <Mono>{formatUnlockDate(action.unlockAt)}</Mono>
-              {queueLockSeconds !== null && (
+              {lockDuration !== null && (
                 <span style={{ display: 'block', fontSize: '12px', color: 'rgba(246,247,248,0.4)' }}>
-                  in {formatLockDuration(queueLockSeconds)}
+                  in {lockDuration}
+                  {queueLock?.assumed ? ' (assumed)' : ''}
                 </span>
               )}
             </span>
@@ -931,8 +1005,8 @@ function ReviewScreen({
           <ListRow>
             <span style={{ fontSize: '13px', color: 'rgba(246,247,248,0.6)' }}>Unlocks</span>
             <Mono>
-              {queueLockSeconds !== null
-                ? `only after you queue it and the ${formatLockDuration(queueLockSeconds)} lock passes`
+              {lockDuration !== null
+                ? `only after you queue it and wait ${lockDuration}${queueLock?.assumed ? ' (assumed)' : ''}`
                 : 'only after you queue it and its lock passes'}
             </Mono>
           </ListRow>
@@ -940,7 +1014,13 @@ function ReviewScreen({
 
         <ListRow last>
           <span style={{ fontSize: '13px', color: 'rgba(246,247,248,0.6)' }}>Pool</span>
-          <Mono>{position ? `Pool ${position.poolId.slice(0, 6)}…` : 'this pool'}</Mono>
+          {/* The whole id, wrapped rather than shortened: this is the row someone
+              checks against the pool they meant before a first-loss deposit. */}
+          <Mono>
+            <span style={{ display: 'block', textAlign: 'right', wordBreak: 'break-all' }}>
+              {position ? position.poolId : 'this pool'}
+            </span>
+          </Mono>
         </ListRow>
       </div>
 

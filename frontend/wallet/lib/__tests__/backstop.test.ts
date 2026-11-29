@@ -75,6 +75,7 @@ jest.mock('@blend-capital/blend-sdk', () => {
     BackstopPoolUser: { load: jest.fn() },
     BackstopPoolUserEst: { build: jest.fn() },
     BackstopConfig: { load: jest.fn() },
+    PoolMetadata: { load: jest.fn() },
     BackstopContractV2: jest.fn().mockImplementation(() => ({
       queueWithdrawal: () =>
         new stellar.Contract(backstop).call('queue_withdrawal').toXDR('base64'),
@@ -100,14 +101,17 @@ import {
   BackstopPoolUser,
   BackstopPoolUserEst,
   BackstopPoolV2,
+  PoolMetadata,
 } from '@blend-capital/blend-sdk'
 
 import {
   FALLBACK_QUEUE_LOCK_SECONDS,
   configuredBackstopId,
   formatLockDuration,
+  loadBackstopPoolStatus,
   loadBackstopPosition,
   loadBackstopPositions,
+  loadBackstopQueueLock,
   loadBackstopQueueLockSeconds,
   runBackstopPreflight,
   stroopsToShares,
@@ -422,6 +426,70 @@ describe('loadBackstopQueueLockSeconds', () => {
 
     expect(seconds).toBe(3 * 24 * 60 * 60)
     expect(mockSimulate).not.toHaveBeenCalled()
+  })
+})
+
+describe('loadBackstopQueueLock', () => {
+  // A distinct backstop id per case: the module caches by contract, and the
+  // cache is what makes a second queue free.
+  const READ = testContractId('veil-test-lock-read-backstop')
+  const ASSUMED = testContractId('veil-test-lock-assumed-backstop')
+
+  function q4wRetval(exp: number): xdr.ScVal {
+    return xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('amount'), val: i128(0n) }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol('exp'),
+        val: xdr.ScVal.scvU64(xdr.Uint64.fromString(String(exp))),
+      }),
+    ])
+  }
+
+  it('does not mark a lock the contract reported as assumed', async () => {
+    const exp = Math.floor(Date.now() / 1_000) + 6 * 24 * 60 * 60
+    mockSimulate.mockResolvedValue(simulationSuccess({ retval: q4wRetval(exp) }))
+
+    const lock = await loadBackstopQueueLock({
+      backstopId: READ,
+      poolId: POOL,
+      sourceAddress: USER,
+    })
+
+    expect(lock).toEqual({ seconds: 6 * 24 * 60 * 60, assumed: false })
+  })
+
+  it('marks the constant as assumed when the read is rejected, instead of hiding it', async () => {
+    mockSimulate.mockResolvedValue({ _parsed: true, error: 'host invocation failed' })
+
+    const lock = await loadBackstopQueueLock({
+      backstopId: ASSUMED,
+      poolId: POOL,
+      sourceAddress: USER,
+    })
+
+    expect(lock).toEqual({ seconds: FALLBACK_QUEUE_LOCK_SECONDS, assumed: true })
+  })
+})
+
+describe('loadBackstopPoolStatus', () => {
+  it('returns the pool contract\'s own status number', async () => {
+    ;(PoolMetadata.load as jest.Mock).mockResolvedValue({ status: 2 })
+
+    await expect(loadBackstopPoolStatus({ poolId: POOL })).resolves.toBe(2)
+    expect(PoolMetadata.load).toHaveBeenCalledWith(
+      expect.objectContaining({ rpc: 'https://rpc.invalid' }),
+      POOL,
+    )
+  })
+
+  it('returns null when the pool does not report one, or the read fails', async () => {
+    // A missing/non-integer status is "unknown", not "active": the screen has
+    // to say it could not read the pool rather than imply it is healthy.
+    ;(PoolMetadata.load as jest.Mock).mockResolvedValue({ status: 'active' })
+    await expect(loadBackstopPoolStatus({ poolId: POOL })).resolves.toBeNull()
+
+    ;(PoolMetadata.load as jest.Mock).mockRejectedValue(new Error('rpc down'))
+    await expect(loadBackstopPoolStatus({ poolId: POOL })).resolves.toBeNull()
   })
 })
 
