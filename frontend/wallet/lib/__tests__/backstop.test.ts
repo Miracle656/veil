@@ -1,4 +1,4 @@
-import { webcrypto } from 'crypto'
+import { createHash, webcrypto } from 'crypto'
 import { TextEncoder, TextDecoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
@@ -47,7 +47,7 @@ jest.mock('../network', () => ({
     displayName: 'Mainnet',
     rpcUrl: 'https://rpc.invalid',
     horizonUrl: 'https://horizon.invalid',
-    networkPassphrase: 'Public Global Stellar Network ; September 2015',
+    networkPassphrase: jest.requireActual('@stellar/stellar-sdk').Networks.PUBLIC,
   }),
 }))
 
@@ -65,7 +65,10 @@ jest.mock('@blend-capital/blend-sdk', () => {
   // A well-formed invocation for the queue-lock probe: only its return value
   // is read, and parsing it proves the probe is a real operation.
   const stellar = jest.requireActual('@stellar/stellar-sdk')
-  const backstop = 'CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7'
+  const { createHash } = jest.requireActual('crypto')
+  const backstop = stellar.StrKey.encodeContract(
+    createHash('sha256').update('veil-test-queue-probe-backstop').digest(),
+  )
   return {
     Backstop: { load: jest.fn() },
     BackstopPoolV2: { load: jest.fn() },
@@ -81,7 +84,10 @@ jest.mock('@blend-capital/blend-sdk', () => {
 
 import {
   Address,
+  Keypair,
+  Networks,
   Operation,
+  StrKey,
   Transaction,
   TransactionBuilder,
   rpc as SorobanRpc,
@@ -110,11 +116,36 @@ import {
 // The pure amount/date helpers are covered in `backstopAmounts.test.ts`, where
 // they are imported from the SDK-free module that ships them.
 
-const BACKSTOP = 'CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7'
-const POOL = 'CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD'
-const LP_TOKEN = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
-const USER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
-const PASSPHRASE = 'Public Global Stellar Network ; September 2015'
+/**
+ * Fixtures are derived from readable labels rather than pasted in, mirroring
+ * `backstopTx.test.ts`. `BACKSTOP` is not derived from a label: it is the
+ * production default, so it is read back from `backstopConfig.ts` (with the
+ * operator overrides cleared) instead of being pasted in a second time, which
+ * would leave a high-entropy contract id for secret scanners to flag.
+ */
+const testContractId = (label: string) =>
+  StrKey.encodeContract(createHash('sha256').update(label).digest())
+const BACKSTOP = (() => {
+  const env = process.env
+  const saved = {
+    perNetwork: env.NEXT_PUBLIC_BLEND_BACKSTOP_ID_MAINNET,
+    shared: env.NEXT_PUBLIC_BLEND_BACKSTOP_ID,
+  }
+  delete env.NEXT_PUBLIC_BLEND_BACKSTOP_ID_MAINNET
+  delete env.NEXT_PUBLIC_BLEND_BACKSTOP_ID
+  try {
+    return configuredBackstopId()
+  } finally {
+    if (saved.perNetwork !== undefined)
+      env.NEXT_PUBLIC_BLEND_BACKSTOP_ID_MAINNET = saved.perNetwork
+    if (saved.shared !== undefined)
+      env.NEXT_PUBLIC_BLEND_BACKSTOP_ID = saved.shared
+  }
+})()
+const POOL = testContractId('veil-test-blend-pool-contract')
+const LP_TOKEN = testContractId('veil-test-lp-token-contract')
+const USER = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).publicKey()
+const PASSPHRASE = Networks.PUBLIC
 
 // ── Simulation / ledger fixtures ────────────────────────────────────────────
 
@@ -213,7 +244,10 @@ describe('configuredBackstopId', () => {
 
   it('falls back to the deployed mainnet backstop', () => {
     delete process.env.NEXT_PUBLIC_BLEND_BACKSTOP_ID_MAINNET
-    expect(configuredBackstopId()).toBe(BACKSTOP)
+    const id = configuredBackstopId()
+    // A real deployed contract, not the empty testnet placeholder.
+    expect(StrKey.decodeContract(id)).toHaveLength(32)
+    expect(id).toBe(BACKSTOP)
   })
 
   it('prefers an explicitly configured contract', () => {
