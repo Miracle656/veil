@@ -257,4 +257,180 @@ describe('ClaimLinkPage — web /claim/[id] route', () => {
     expect(screen.getByRole('button', { name: 'Create wallet' })).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Recover existing wallet' })).not.toBeNull()
   })
+
+  it('recovers cleanly on reload or after Go to dashboard when reserve_release_pending is returned, and strips #s= once released', async () => {
+    walletLocal.setItem('invisible_wallet_address', 'C_TEST_WALLET')
+    ;(inspectWebClaimLink as jest.Mock).mockResolvedValueOnce({
+      status: 'claimable',
+      balanceId: BALANCE_ID,
+      amount: '25',
+      assetCode: 'XLM',
+      assetIssuer: null,
+      sponsor: SENDER.publicKey(),
+      claimantAddresses: [EPHEMERAL.publicKey()],
+      expiresAt: 1_900_000_000,
+      expired: false,
+      expiryLabel: 'Claim within 7d',
+      isVerifiedAsset: true,
+      verifiedAssetName: 'Stellar Lumens',
+      verifiedIssuerName: 'Stellar',
+    })
+    ;(claimWebLink as jest.Mock).mockResolvedValueOnce({
+      status: 'claimed',
+      txHash: 'a'.repeat(64),
+      mergeTxHash: null,
+      reserveReleased: false,
+      reserveReleaseError: 'Horizon 504 on accountMerge',
+      amount: '25',
+      assetCode: 'XLM',
+      assetIssuer: null,
+      destination: FEE_PAYER.publicKey(),
+    })
+
+    const user = userEvent.setup()
+    const { unmount } = render(<ClaimLinkPage />)
+
+    await screen.findByTestId('web-claim-amount')
+    await user.click(screen.getByTestId('web-claim-submit'))
+    await screen.findByTestId('web-claim-reserve-warning')
+
+    // Navigating away via "Go to dashboard" leaves `#s=` intact so reopening/reloading resumes cleanly.
+    await user.click(screen.getByRole('button', { name: 'Go to dashboard' }))
+    expect(mockPush).toHaveBeenCalledWith('/dashboard')
+    expect(window.location.hash).toContain(encodeURIComponent(EPHEMERAL.secret()))
+    unmount()
+
+    // Simulate reload / reopening the link with `#s=` still present.
+    const releaseTxHash = 'c'.repeat(64)
+    ;(inspectWebClaimLink as jest.Mock).mockResolvedValueOnce({
+      status: 'reserve_release_pending',
+      balanceId: BALANCE_ID,
+      ephemeralPublicKey: EPHEMERAL.publicKey(),
+      sponsorPublicKey: FEE_PAYER.publicKey(),
+      message:
+        'This link’s funds were already delivered to your Spending account, but the temporary 1 XLM sponsor reserve is still held on the one-time account.',
+    })
+    ;(retryWebReserveRelease as jest.Mock)
+      .mockResolvedValueOnce({
+        released: false,
+        error: 'Temporary Horizon timeout',
+      })
+      .mockResolvedValueOnce({
+        released: true,
+        txHash: releaseTxHash,
+      })
+
+    const { container } = render(<ClaimLinkPage />)
+
+    // Must render resumable release UI, NOT Close-only consumed screen.
+    expect(await screen.findByTestId('web-claim-reserve-pending')).not.toBeNull()
+    expect(screen.queryByTestId('web-claim-consumed')).toBeNull()
+    expect(inspectWebClaimLink).toHaveBeenLastCalledWith(BALANCE_ID, {
+      linkNetwork: 'testnet',
+      ephemeralSecret: EPHEMERAL.secret(),
+      spendingPublicKey: FEE_PAYER.publicKey(),
+    })
+
+    // First click fails -> error shown, `#s=` preserved.
+    await user.click(screen.getByTestId('web-claim-release-reserve'))
+    expect((await screen.findByTestId('web-claim-reserve-error')).textContent).toContain(
+      'Temporary Horizon timeout',
+    )
+    expect(window.location.hash).toContain(encodeURIComponent(EPHEMERAL.secret()))
+
+    // Second click succeeds -> reserve released wording (never "0.0000000 XLM"), full hash, `#s=` stripped.
+    await user.click(screen.getByTestId('web-claim-release-reserve'))
+    expect((await screen.findByTestId('web-claim-reserve-released')).textContent).toContain(
+      '1 XLM sponsor reserve released',
+    )
+    expect(screen.getByTestId('web-claim-tx-hash').textContent).toContain(releaseTxHash)
+    expect(container.textContent).toContain('1 XLM reserve released')
+    expect(container.textContent).not.toContain('0.0000000 XLM')
+    expect(window.location.hash).toBe('')
+  })
+
+  it('uses stored veil_signer_public_key on locked reload to offer Unlock & release 1 XLM reserve', async () => {
+    walletLocal.setItem('invisible_wallet_address', 'C_TEST_WALLET')
+    walletLocal.setItem('veil_signer_public_key', FEE_PAYER.publicKey())
+    ;(peekFeePayerKeypair as jest.Mock).mockReturnValue(null)
+    ;(ensureFeePayer as jest.Mock)
+      .mockResolvedValueOnce(null) // passive mount check
+      .mockResolvedValueOnce(FEE_PAYER) // interactive unlock on button click
+    ;(inspectWebClaimLink as jest.Mock).mockResolvedValueOnce({
+      status: 'reserve_release_pending',
+      balanceId: BALANCE_ID,
+      ephemeralPublicKey: EPHEMERAL.publicKey(),
+      sponsorPublicKey: FEE_PAYER.publicKey(),
+      message:
+        'This link’s funds were already delivered to your Spending account, but the temporary 1 XLM sponsor reserve is still held on the one-time account.',
+    })
+    ;(retryWebReserveRelease as jest.Mock).mockResolvedValueOnce({
+      released: true,
+      txHash: 'd'.repeat(64),
+    })
+
+    const user = userEvent.setup()
+    render(<ClaimLinkPage />)
+
+    const releaseBtn = await screen.findByTestId('web-claim-release-reserve')
+    expect(releaseBtn.textContent).toContain('Unlock & release 1 XLM reserve')
+    expect(inspectWebClaimLink).toHaveBeenCalledWith(BALANCE_ID, {
+      linkNetwork: 'testnet',
+      ephemeralSecret: EPHEMERAL.secret(),
+      spendingPublicKey: FEE_PAYER.publicKey(),
+    })
+
+    await user.click(releaseBtn)
+    expect(retryWebReserveRelease).toHaveBeenCalledWith({ ephemeralSecret: EPHEMERAL.secret() })
+    expect(await screen.findByTestId('web-claim-reserve-released')).not.toBeNull()
+    expect(window.location.hash).toBe('')
+  })
+
+  it('offers passkey unlock check when locked without cached public key and keeps Close-only consumed otherwise', async () => {
+    // 1. Locked wallet without cached public key + pendingReserveSponsor hint -> unlock check resolves to reserve_release_pending.
+    walletLocal.setItem('invisible_wallet_address', 'C_TEST_WALLET')
+    ;(peekFeePayerKeypair as jest.Mock).mockReturnValue(null)
+    ;(ensureFeePayer as jest.Mock)
+      .mockResolvedValueOnce(null) // passive mount check
+      .mockResolvedValueOnce(FEE_PAYER) // interactive unlock check
+    ;(inspectWebClaimLink as jest.Mock)
+      .mockResolvedValueOnce({
+        status: 'consumed',
+        balanceId: BALANCE_ID,
+        reclaimedBySender: false,
+        message: 'This link has already been claimed.',
+        pendingReserveSponsor: FEE_PAYER.publicKey(),
+      })
+      .mockResolvedValueOnce({
+        status: 'reserve_release_pending',
+        balanceId: BALANCE_ID,
+        ephemeralPublicKey: EPHEMERAL.publicKey(),
+        sponsorPublicKey: FEE_PAYER.publicKey(),
+        message:
+          'This link’s funds were already delivered to your Spending account, but the temporary 1 XLM sponsor reserve is still held on the one-time account.',
+      })
+
+    const user = userEvent.setup()
+    const { unmount } = render(<ClaimLinkPage />)
+
+    const checkBtn = await screen.findByTestId('web-claim-check-reserve')
+    await user.click(checkBtn)
+    expect(await screen.findByTestId('web-claim-reserve-pending')).not.toBeNull()
+    unmount()
+
+    // 2. Plain consumed (already merged / different sponsor / missing #s=) -> Close-only card.
+    ;(peekFeePayerKeypair as jest.Mock).mockReturnValue(FEE_PAYER)
+    ;(inspectWebClaimLink as jest.Mock).mockResolvedValueOnce({
+      status: 'consumed',
+      balanceId: BALANCE_ID,
+      reclaimedBySender: false,
+      message: 'This link has already been claimed.',
+    })
+    render(<ClaimLinkPage />)
+
+    expect(await screen.findByTestId('web-claim-consumed')).not.toBeNull()
+    expect(screen.queryByTestId('web-claim-release-reserve')).toBeNull()
+    expect(screen.queryByTestId('web-claim-check-reserve')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Close' })).not.toBeNull()
+  })
 })

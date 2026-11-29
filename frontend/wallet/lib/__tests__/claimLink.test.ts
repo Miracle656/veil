@@ -478,4 +478,183 @@ describe('inspectWebClaimLink and claimWebLink — single-tx claims, retry sweep
     })
     expect(submitSpy).toHaveBeenCalledTimes(3)
   })
+
+  it('inspects an open 0-XLM one-time account sponsored by this Spending account as reserve_release_pending and finishes release cleanly', async () => {
+    jest.spyOn(Horizon.Server.prototype, 'claimableBalances').mockReturnValue({
+      claimableBalance: () => ({
+        call: async () => {
+          throw make404()
+        },
+      }),
+    } as unknown as ReturnType<Horizon.Server['claimableBalances']>)
+
+    jest.spyOn(Horizon.Server.prototype, 'operations').mockReturnValue({
+      forClaimableBalance: () => ({
+        order: () => ({
+          limit: () => ({
+            call: async () => ({
+              records: [
+                { type: 'claim_claimable_balance', claimant: EPHEMERAL.publicKey() },
+                { type: 'create_claimable_balance', source_account: SENDER.publicKey() },
+              ],
+            }),
+          }),
+        }),
+      }),
+    } as unknown as ReturnType<Horizon.Server['operations']>)
+
+    jest.spyOn(Horizon.Server.prototype, 'loadAccount').mockImplementation(async (pub: string) => {
+      if (pub === EPHEMERAL.publicKey()) {
+        const ephAcct = new Account(EPHEMERAL.publicKey(), '12') as unknown as Horizon.AccountResponse
+        ;(ephAcct as unknown as { balances: unknown[]; sponsor: string }).balances = [
+          { asset_type: 'native', balance: '0.0000000', selling_liabilities: '0.0000000' },
+        ]
+        ;(ephAcct as unknown as { sponsor: string }).sponsor = FEE_PAYER.publicKey()
+        return ephAcct
+      }
+      const payerAcct = new Account(FEE_PAYER.publicKey(), '901') as unknown as Horizon.AccountResponse
+      ;(payerAcct as unknown as { balances: unknown[]; subentry_count: number }).balances = [
+        { asset_type: 'native', balance: '25.0000000', selling_liabilities: '0.0000000' },
+      ]
+      ;(payerAcct as unknown as { subentry_count: number }).subentry_count = 0
+      return payerAcct
+    })
+
+    const inspected = await inspectWebClaimLink(BALANCE_ID, {
+      ephemeralSecret: EPHEMERAL.secret(),
+      spendingPublicKey: FEE_PAYER.publicKey(),
+      nowUnix: NOW_UNIX,
+    })
+    expect(inspected).toEqual({
+      status: 'reserve_release_pending',
+      balanceId: BALANCE_ID,
+      ephemeralPublicKey: EPHEMERAL.publicKey(),
+      sponsorPublicKey: FEE_PAYER.publicKey(),
+      message: expect.stringMatching(/1 XLM/i),
+    })
+
+    // Also resolves via active session keypair when spendingPublicKey is omitted.
+    const inspectedViaSession = await inspectWebClaimLink(BALANCE_ID, {
+      ephemeralSecret: EPHEMERAL.secret(),
+      nowUnix: NOW_UNIX,
+    })
+    expect(inspectedViaSession.status).toBe('reserve_release_pending')
+
+    // Calling claimWebLink on the same state merges cleanly and flags reserveReleaseOnly
+    // rather than reporting "0.0000000 XLM" swept.
+    let mergeXdr = ''
+    jest.spyOn(Horizon.Server.prototype, 'submitTransaction').mockImplementationOnce(async (tx) => {
+      mergeXdr = tx.toXDR()
+      return { hash: 'tx_reserve_release_only' } as unknown as Horizon.HorizonApi.SubmitTransactionResponse
+    })
+    const released = await claimWebLink({
+      balanceId: BALANCE_ID,
+      ephemeralSecret: EPHEMERAL.secret(),
+      linkNetwork: 'testnet',
+    })
+    const parsed = TransactionBuilder.fromXDR(mergeXdr, Networks.TESTNET)
+    expect(parsed.operations.map((o) => o.type)).toEqual(['accountMerge'])
+    expect(released).toEqual({
+      status: 'claimed',
+      txHash: 'tx_reserve_release_only',
+      mergeTxHash: 'tx_reserve_release_only',
+      reserveReleased: true,
+      reserveReleaseTxHash: 'tx_reserve_release_only',
+      reserveReleaseOnly: true,
+      amount: '0',
+      assetCode: 'XLM',
+      assetIssuer: null,
+      destination: FEE_PAYER.publicKey(),
+    })
+  })
+
+  it('keeps consumed status when the one-time account is 404, sponsored by another wallet, or #s= is absent/invalid', async () => {
+    const OTHER_SPONSOR = Keypair.random().publicKey()
+    jest.spyOn(Horizon.Server.prototype, 'claimableBalances').mockReturnValue({
+      claimableBalance: () => ({
+        call: async () => {
+          throw make404()
+        },
+      }),
+    } as unknown as ReturnType<Horizon.Server['claimableBalances']>)
+
+    jest.spyOn(Horizon.Server.prototype, 'operations').mockReturnValue({
+      forClaimableBalance: () => ({
+        order: () => ({
+          limit: () => ({
+            call: async () => ({
+              records: [
+                { type: 'claim_claimable_balance', claimant: EPHEMERAL.publicKey() },
+                { type: 'create_claimable_balance', source_account: SENDER.publicKey() },
+              ],
+            }),
+          }),
+        }),
+      }),
+    } as unknown as ReturnType<Horizon.Server['operations']>)
+
+    // 1. One-time account already merged (404) -> consumed.
+    const loadSpy = jest.spyOn(Horizon.Server.prototype, 'loadAccount').mockRejectedValueOnce(make404())
+    const alreadyMerged = await inspectWebClaimLink(BALANCE_ID, {
+      ephemeralSecret: EPHEMERAL.secret(),
+      spendingPublicKey: FEE_PAYER.publicKey(),
+      nowUnix: NOW_UNIX,
+    })
+    expect(alreadyMerged).toEqual({
+      status: 'consumed',
+      balanceId: BALANCE_ID,
+      reclaimedBySender: false,
+      message: ALREADY_CLAIMED_WEB_MESSAGE,
+    })
+
+    // 2. One-time account exists but is sponsored by a different Spending account -> consumed.
+    const otherAcct = new Account(EPHEMERAL.publicKey(), '12') as unknown as Horizon.AccountResponse
+    ;(otherAcct as unknown as { balances: unknown[]; sponsor: string }).balances = [
+      { asset_type: 'native', balance: '0.0000000', selling_liabilities: '0.0000000' },
+    ]
+    ;(otherAcct as unknown as { sponsor: string }).sponsor = OTHER_SPONSOR
+    loadSpy.mockResolvedValueOnce(otherAcct)
+
+    const differentSponsor = await inspectWebClaimLink(BALANCE_ID, {
+      ephemeralSecret: EPHEMERAL.secret(),
+      spendingPublicKey: FEE_PAYER.publicKey(),
+      nowUnix: NOW_UNIX,
+    })
+    expect(differentSponsor).toEqual({
+      status: 'consumed',
+      balanceId: BALANCE_ID,
+      reclaimedBySender: false,
+      message: ALREADY_CLAIMED_WEB_MESSAGE,
+    })
+
+    // 3. Missing or invalid `#s=` -> consumed without loading one-time account.
+    const invalidSecret = await inspectWebClaimLink(BALANCE_ID, {
+      ephemeralSecret: 'not-a-valid-secret',
+      spendingPublicKey: FEE_PAYER.publicKey(),
+      nowUnix: NOW_UNIX,
+    })
+    expect(invalidSecret).toEqual({
+      status: 'consumed',
+      balanceId: BALANCE_ID,
+      reclaimedBySender: false,
+      message: ALREADY_CLAIMED_WEB_MESSAGE,
+    })
+
+    // 4. Locked wallet with unknown Spending public key -> consumed with pendingReserveSponsor hint,
+    // never reserve_release_pending before ownership is verified.
+    mockPeekFeePayer.mockReturnValueOnce(null)
+    loadSpy.mockResolvedValueOnce(otherAcct)
+    const unknownSpending = await inspectWebClaimLink(BALANCE_ID, {
+      ephemeralSecret: EPHEMERAL.secret(),
+      spendingPublicKey: null,
+      nowUnix: NOW_UNIX,
+    })
+    expect(unknownSpending).toEqual({
+      status: 'consumed',
+      balanceId: BALANCE_ID,
+      reclaimedBySender: false,
+      message: ALREADY_CLAIMED_WEB_MESSAGE,
+      pendingReserveSponsor: OTHER_SPONSOR,
+    })
+  })
 })

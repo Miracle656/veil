@@ -56,10 +56,23 @@ export type WebClaimLinkInspection =
       strandedSweepOnly?: boolean
     } & WebClaimAssetVerification)
   | {
+      status: 'reserve_release_pending'
+      balanceId: string
+      ephemeralPublicKey: string
+      sponsorPublicKey: string
+      message: string
+    }
+  | {
       status: 'consumed'
       balanceId: string
       reclaimedBySender: boolean
       message: string
+      /**
+       * Present only when the one-time account still exists with a sponsor,
+       * `#s=` matches the claiming account, and no Spending public key was
+       * available on load to verify ownership yet.
+       */
+      pendingReserveSponsor?: string
     }
   | {
       status: 'not_found'
@@ -89,6 +102,8 @@ export type WebClaimExecutionResult =
       reserveReleased: boolean
       reserveReleaseTxHash?: string
       reserveReleaseError?: string
+      /** True when Tx 1 had already delivered all funds and this run only merged the 0-XLM account to release the sponsor reserve. */
+      reserveReleaseOnly?: boolean
       amount: string
       assetCode: string
       assetIssuer: string | null
@@ -300,6 +315,11 @@ function networkDisplayLabel(net: VeilNetworkName): string {
   return net === 'mainnet' ? 'Stellar Mainnet' : 'Stellar Testnet'
 }
 
+function getAccountSponsor(account: Horizon.AccountResponse): string | null {
+  const raw = (account as unknown as { sponsor?: unknown }).sponsor
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null
+}
+
 function summarizeStrandedEphemeral(
   account: Horizon.AccountResponse,
 ): { amount: string; assetCode: string; assetIssuer: string | null } | null {
@@ -333,9 +353,12 @@ function summarizeStrandedEphemeral(
  * Read a claimable balance directly from Horizon:
  *  - checks `linkNetwork` against the active network before querying Horizon;
  *  - verifies the asset issuer against `ASSET_REGISTRY`;
- *  - if the balance is gone (`404`), checks history first and only treats a
- *    funded one-time account as sweepable when `claim_claimable_balance`
- *    history shows it claimed this balance;
+ *  - if the balance is gone (`404`), checks history first:
+ *    - treats a funded one-time account as sweepable when `claim_claimable_balance`
+ *      history shows it claimed this balance;
+ *    - treats a `0-XLM` one-time account that still exists and is sponsored by
+ *      this Spending account as `reserve_release_pending` so reload/reopen can
+ *      resume Tx 2 (`accountMerge`) instead of dead-ending on `consumed`;
  *  - reports `"already claimed"` ONLY when a `claim_claimable_balance`
  *    operation is present in Horizon history.
  */
@@ -345,6 +368,7 @@ export async function inspectWebClaimLink(
     nowUnix?: number
     linkNetwork?: VeilNetworkName | null
     ephemeralSecret?: string | null
+    spendingPublicKey?: string | null
   } = {},
 ): Promise<WebClaimLinkInspection> {
   const cleanId = balanceId.trim()
@@ -423,10 +447,16 @@ export async function inspectWebClaimLink(
       }
     }
 
-    // If an earlier two-step attempt claimed this exact balance into the
-    // link's one-time account and failed before sweeping, let a retry finish
-    // sweeping those funds instead of stranding them behind "already claimed".
+    // If an earlier attempt claimed this exact balance into the link's one-time
+    // account and failed before sweeping or before Tx 2 (`accountMerge`)
+    // released the 1 XLM sponsor reserve, inspect the one-time account so a
+    // reload or reopen can resume cleanly instead of dead-ending on "consumed".
     const cleanSecret = opts.ephemeralSecret?.trim() || ''
+    const resolvedSpendingPublicKey =
+      opts.spendingPublicKey !== undefined
+        ? opts.spendingPublicKey?.trim() || null
+        : peekFeePayerKeypair()?.publicKey() ?? null
+
     if (cleanSecret && StrKey.isValidEd25519SecretSeed(cleanSecret)) {
       const ephPub = Keypair.fromSecret(cleanSecret).publicKey()
       if (history.claimant === ephPub) {
@@ -452,6 +482,26 @@ export async function inspectWebClaimLink(
               expiryLabel: 'Claimed into one-time link account · tap below to sweep into your Spending account',
               strandedSweepOnly: true,
               ...verification,
+            }
+          }
+          const ephSponsor = getAccountSponsor(ephAcct)
+          if (ephSponsor && resolvedSpendingPublicKey && ephSponsor === resolvedSpendingPublicKey) {
+            return {
+              status: 'reserve_release_pending',
+              balanceId: cleanId,
+              ephemeralPublicKey: ephPub,
+              sponsorPublicKey: ephSponsor,
+              message:
+                'This link’s funds were already delivered to your Spending account, but the temporary 1 XLM sponsor reserve is still held on the one-time account.',
+            }
+          }
+          if (ephSponsor && !resolvedSpendingPublicKey) {
+            return {
+              status: 'consumed',
+              balanceId: cleanId,
+              reclaimedBySender: false,
+              message: ALREADY_CLAIMED_WEB_MESSAGE,
+              pendingReserveSponsor: ephSponsor,
             }
           }
         } catch (acctErr) {
@@ -535,8 +585,7 @@ function hasSweepingWorkForPayer(
   payerPublicKey: string,
 ): boolean {
   if (summarizeStrandedEphemeral(ephemeralAccount) !== null) return true
-  const sponsor = (ephemeralAccount as unknown as { sponsor?: string }).sponsor
-  return sponsor === payerPublicKey
+  return getAccountSponsor(ephemeralAccount) === payerPublicKey
 }
 
 async function sweepFundedWebEphemeralAccount(params: {
@@ -616,6 +665,7 @@ async function sweepFundedWebEphemeralAccount(params: {
   sweepTx.sign(feePayer)
   sweepTx.sign(ephemeralKeypair)
   const res = await server.submitTransaction(sweepTx)
+  const isReserveReleaseOnly = summarizeStrandedEphemeral(ephemeralAccount) === null
 
   return {
     status: 'claimed',
@@ -623,9 +673,10 @@ async function sweepFundedWebEphemeralAccount(params: {
     mergeTxHash: res.hash,
     reserveReleased: true,
     reserveReleaseTxHash: res.hash,
-    amount: sweptAmount,
-    assetCode: sweptAssetCode,
-    assetIssuer: sweptAssetIssuer,
+    ...(isReserveReleaseOnly ? { reserveReleaseOnly: true } : {}),
+    amount: isReserveReleaseOnly ? '0' : sweptAmount,
+    assetCode: isReserveReleaseOnly ? 'XLM' : sweptAssetCode,
+    assetIssuer: isReserveReleaseOnly ? null : sweptAssetIssuer,
     destination,
   }
 }
@@ -761,6 +812,7 @@ export async function claimWebLink(params: {
   const inspection = await inspectWebClaimLink(params.balanceId, {
     linkNetwork: params.linkNetwork ?? null,
     ephemeralSecret: cleanSecret,
+    spendingPublicKey: feePayer.publicKey(),
   })
   if (
     inspection.status === 'network_mismatch' ||
@@ -797,7 +849,11 @@ export async function claimWebLink(params: {
     }
   }
 
-  if (inspection.status === 'consumed' || inspection.strandedSweepOnly) {
+  if (
+    inspection.status === 'consumed' ||
+    inspection.status === 'reserve_release_pending' ||
+    inspection.strandedSweepOnly
+  ) {
     if (ephemeralAccount && hasSweepingWorkForPayer(ephemeralAccount, destination)) {
       return sweepFundedWebEphemeralAccount({
         server,
