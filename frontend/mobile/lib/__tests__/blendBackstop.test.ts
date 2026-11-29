@@ -1,9 +1,10 @@
 /**
- * Blend backstop withdrawal queue unit tests.
+ * Blend backstop withdrawal queue presentation unit tests.
  *
  * Covers the queued state, the matured state, cancellation state transitions,
- * absolute date formatting (never day counts), exit-terms copy, SDK loading,
- * and maturity notification scheduling / cancellation.
+ * absolute date formatting (never day counts), version-accurate queue lengths
+ * (V2 = 17 days, V1 = 21 days), contract-driven maturity timestamps (`Q4W.exp`),
+ * exit-terms copy, and maturity notification scheduling / cancellation.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -11,15 +12,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   applyWithdrawalCancellation,
   BACKSTOP_CANCEL_COPY,
-  BACKSTOP_EXIT_TERMS,
-  BACKSTOP_QUEUE_DAYS,
-  BACKSTOP_QUEUE_SECONDS,
   BACKSTOP_QUEUED_FACTS,
-  computeMaturityTimestamp,
+  backstopExitTerms,
   formatAvailableDate,
   formatMaturedDate,
   getQueueStatus,
+  loadBackstopPools,
   loadBackstopPositions,
+  queueDaysForVersion,
   type BackstopPosition,
 } from '../blendBackstop';
 import {
@@ -27,22 +27,6 @@ import {
   cancelBackstopMaturityNotification,
   scheduleBackstopMaturityNotification,
 } from '../notifications';
-
-jest.mock('@stellar/stellar-sdk', () => ({
-  Networks: {
-    TESTNET: 'Test SDF Network ; September 2015',
-    PUBLIC: 'Public Global Stellar Network ; September 2015',
-  },
-  Account: class {},
-  BASE_FEE: '100',
-  TransactionBuilder: class {},
-  xdr: { Operation: { fromXDR: () => ({}) } },
-  rpc: {
-    Server: class {},
-    Api: { isSimulationError: () => false },
-    assembleTransaction: () => ({}),
-  },
-}));
 
 const mockMetaLoad = jest.fn();
 const mockBackstopPoolV2Load = jest.fn();
@@ -54,8 +38,6 @@ jest.mock('@blend-capital/blend-sdk', () => ({
   BackstopPoolV2: { load: (...args: unknown[]) => mockBackstopPoolV2Load(...args) },
   BackstopPoolV1: { load: (...args: unknown[]) => mockBackstopPoolV1Load(...args) },
   BackstopPoolUser: { load: (...args: unknown[]) => mockBackstopUserLoad(...args) },
-  BackstopContractV1: class {},
-  BackstopContractV2: class {},
 }));
 
 const mockScheduleNotification = jest.fn();
@@ -71,6 +53,7 @@ jest.mock('expo-notifications', () => ({
 
 const NOV_2_2026 = Math.floor(Date.UTC(2026, 10, 2, 12, 0, 0) / 1_000);
 const NOV_19_2026 = Math.floor(Date.UTC(2026, 10, 19, 12, 0, 0) / 1_000);
+const NOV_23_2026 = Math.floor(Date.UTC(2026, 10, 23, 12, 0, 0) / 1_000);
 const DEC_20_2026 = Math.floor(Date.UTC(2026, 11, 20, 12, 0, 0) / 1_000);
 const JAN_6_2027 = Math.floor(Date.UTC(2027, 0, 6, 12, 0, 0) / 1_000);
 
@@ -95,10 +78,9 @@ describe('blendBackstop', () => {
   });
 
   describe('queue timing and absolute date formatting', () => {
-    it('computes maturity exactly 17 days after queuing', () => {
-      expect(BACKSTOP_QUEUE_DAYS).toBe(17);
-      expect(BACKSTOP_QUEUE_SECONDS).toBe(17 * 86_400);
-      expect(computeMaturityTimestamp(NOV_2_2026)).toBe(NOV_19_2026);
+    it('maps each backstop contract version to its protocol queue length', () => {
+      expect(queueDaysForVersion('V2')).toBe(17);
+      expect(queueDaysForVersion('V1')).toBe(21);
     });
 
     it('formats a queued withdrawal as an absolute date, never a day count', () => {
@@ -125,13 +107,18 @@ describe('blendBackstop', () => {
   });
 
   describe('exit terms and queued copy', () => {
-    it('states the 17-day protocol rule and bad-debt reason without calling it locked savings', () => {
-      const combined = `${BACKSTOP_EXIT_TERMS.heading} ${BACKSTOP_EXIT_TERMS.summary} ${BACKSTOP_EXIT_TERMS.queueDetail}`;
+    it('states the protocol queue length and bad-debt reason without calling it locked savings', () => {
+      const v2Terms = backstopExitTerms(17);
+      const combined = `${v2Terms.heading} ${v2Terms.summary} ${v2Terms.queueDetail}`;
       expect(combined).toContain('17 days');
       expect(combined).toContain('Blend protocol');
       expect(combined).toContain('not a Veil policy');
       expect(combined.toLowerCase()).toContain('bad debt');
       expect(combined.toLowerCase()).not.toContain('locked savings');
+
+      const v1Terms = backstopExitTerms(21);
+      expect(v1Terms.heading).toContain('21-day');
+      expect(v1Terms.summary).toContain('21 days');
     });
 
     it('states both emissions-stopped and pool-interest-continues facts', () => {
@@ -152,6 +139,8 @@ describe('blendBackstop', () => {
       poolId: 'CPOOL1',
       poolName: 'Fixed',
       backstopId: 'CBACKSTOP1',
+      version: 'V2',
+      queueDays: 17,
       shares: '100000000',
       tokens: '120000000',
       unlockedShares: '0',
@@ -181,8 +170,8 @@ describe('blendBackstop', () => {
     });
   });
 
-  describe('loadBackstopPositions', () => {
-    it('loads active shares, queued entries, and matured unlocked entries', async () => {
+  describe('loadBackstopPools and loadBackstopPositions', () => {
+    it('reports V2 (17 days) and reads Q4W.exp maturity directly from the contract', async () => {
       process.env.EXPO_PUBLIC_BLEND_POOL_IDS = 'CPOOL1';
       mockMetaLoad.mockResolvedValue({ name: 'Fixed', backstop: 'CBACKSTOP1' });
       mockBackstopPoolV2Load.mockResolvedValue({
@@ -199,6 +188,8 @@ describe('blendBackstop', () => {
       const positions = await loadBackstopPositions('GUSER', NOV_2_2026);
 
       expect(positions).toHaveLength(1);
+      expect(positions[0].version).toBe('V2');
+      expect(positions[0].queueDays).toBe(17);
       expect(positions[0].shares).toBe('100');
       expect(positions[0].tokens).toBe('200');
       expect(positions[0].unlockedShares).toBe('40');
@@ -206,6 +197,40 @@ describe('blendBackstop', () => {
       expect(getQueueStatus(positions[0].queuedWithdrawals[0], NOV_2_2026)).toBe('matured');
       expect(getQueueStatus(positions[0].queuedWithdrawals[1], NOV_2_2026)).toBe('queued');
       expect(positions[0].queuedWithdrawals[1].availableAt).toBe(NOV_19_2026);
+    });
+
+    it('reports V1 (21 days) when falling back to a V1 backstop contract', async () => {
+      process.env.EXPO_PUBLIC_BLEND_POOL_IDS = 'CPOOL1';
+      mockMetaLoad.mockResolvedValue({ name: 'Legacy', backstop: 'CBACKSTOPV1' });
+      mockBackstopPoolV2Load.mockRejectedValue(new Error('not a v2 backstop'));
+      mockBackstopPoolV1Load.mockResolvedValue({
+        sharesToBackstopTokens: (shares: bigint) => shares,
+      });
+      mockBackstopUserLoad.mockResolvedValue({
+        balance: {
+          shares: 100n,
+          unlockedQ4W: 0n,
+          q4w: [{ amount: 25n, exp: BigInt(NOV_23_2026) }],
+        },
+      });
+
+      const [pools, positions] = await Promise.all([
+        loadBackstopPools(),
+        loadBackstopPositions('GUSER', NOV_2_2026),
+      ]);
+
+      expect(pools).toEqual([
+        {
+          poolId: 'CPOOL1',
+          poolName: 'Legacy',
+          backstopId: 'CBACKSTOPV1',
+          version: 'V1',
+          queueDays: 21,
+        },
+      ]);
+      expect(positions[0].version).toBe('V1');
+      expect(positions[0].queueDays).toBe(21);
+      expect(positions[0].queuedWithdrawals[0].availableAt).toBe(NOV_23_2026);
     });
 
     it('returns an empty list when backstop loading fails', async () => {
@@ -217,7 +242,7 @@ describe('blendBackstop', () => {
   });
 
   describe('maturity notifications', () => {
-    it('schedules a maturity notification at the exact availableAt timestamp and routes to Earn', async () => {
+    it('schedules a maturity notification at the exact contract availableAt timestamp and routes to Earn', async () => {
       mockScheduleNotification.mockResolvedValue('notif-123');
 
       const id = await scheduleBackstopMaturityNotification({

@@ -4,8 +4,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../hooks/useTheme';
 import {
   BACKSTOP_CANCEL_COPY,
-  BACKSTOP_EXIT_TERMS,
   BACKSTOP_QUEUED_FACTS,
+  backstopExitTerms,
   formatAvailableDate,
   formatMaturedDate,
   getQueueStatus,
@@ -23,28 +23,34 @@ function formatLpAmount(stroops: string): string {
   return value.toLocaleString('en-US', { maximumFractionDigits: 4 });
 }
 
+export interface BackstopExitTermsProps {
+  /** Queue length in days read from the loaded backstop contract (e.g. 17 for V2, 21 for V1). */
+  queueDays: number;
+}
+
 /**
  * Exit terms stated before a user confirms a Blend backstop deposit.
  *
- * Kept distinct from vault timelock / savings copy: this 17-day queue is
+ * Kept distinct from vault timelock / savings copy: this withdrawal queue is
  * imposed by the Blend protocol because backstop capital may be used to absorb
  * bad debt in the pool, not a lock the user chose for discipline.
  */
-export function BackstopExitTerms() {
+export function BackstopExitTerms({ queueDays }: BackstopExitTermsProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const terms = useMemo(() => backstopExitTerms(queueDays), [queueDays]);
 
   return (
     <Card style={styles.termsCard}>
       <View testID="backstop-exit-terms" style={styles.termsInner}>
         <Text testID="backstop-exit-terms-heading" style={[typography.accent, styles.termsLabel]}>
-          {BACKSTOP_EXIT_TERMS.heading}
+          {terms.heading}
         </Text>
         <Text testID="backstop-exit-terms-summary" style={styles.termsBody}>
-          {BACKSTOP_EXIT_TERMS.summary}
+          {terms.summary}
         </Text>
         <Text testID="backstop-exit-terms-detail" style={styles.termsMuted}>
-          {BACKSTOP_EXIT_TERMS.queueDetail}
+          {terms.queueDetail}
         </Text>
       </View>
     </Card>
@@ -63,9 +69,10 @@ export interface BackstopWithdrawalCardProps {
 /**
  * Renders a queued or matured Blend backstop withdrawal.
  *
- * - While queued: displays the absolute availability date (never a day count),
- *   the two plain-language facts (emissions stopped, pool interest continues),
- *   and a single obvious, reversible-sounding cancel action.
+ * - While queued: displays the absolute availability date from `Q4W.exp`
+ *   (never a day count), the two plain-language facts (emissions stopped,
+ *   pool interest continues), and a single obvious, reversible-sounding
+ *   cancel action.
  * - Once matured: displays the matured status and date, and makes claiming
  *   (`withdraw()`) the primary action while still allowing the user to put
  *   the shares back into the backstop.
@@ -104,7 +111,7 @@ export function BackstopWithdrawalCard({
           </Text>
 
           <Text style={styles.muted}>
-            Your 17-day queue is complete. Withdraw now or put it back in the backstop so you stop missing emissions.
+            Your withdrawal queue is complete. Withdraw now or put it back in the backstop so you stop missing emissions.
           </Text>
 
           <Button

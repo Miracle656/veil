@@ -2,7 +2,8 @@
  * Component tests for the Blend backstop withdrawal queue presentation.
  *
  * Verifies:
- *  - Pre-deposit exit terms state the 17-day protocol rule before confirmation
+ *  - Pre-deposit exit terms state the protocol queue length read from the
+ *    backstop (17 days for V2, 21 days for V1) before confirmation
  *  - Queued state shows an absolute date (not a day count), emissions-stopped
  *    and pool-interest-continues facts, and a one-action reversible cancel
  *  - Matured state shows ready status, absolute date, Withdraw CTA, and
@@ -49,15 +50,17 @@ const SAMPLE_WITHDRAWAL: BackstopQueuedWithdrawal = {
 jest.setTimeout(60_000);
 
 describe('BackstopExitTerms', () => {
-  it('states the 17-day protocol queue and bad-debt purpose before deposit confirmation', async () => {
+  it('states the 17-day protocol queue and bad-debt purpose for a V2 backstop', async () => {
     let tree!: ReturnType<Renderer['create']>;
     await renderer.act(() => {
-      tree = renderer.create(<BackstopExitTerms />);
+      tree = renderer.create(<BackstopExitTerms queueDays={17} />);
     });
 
+    const heading = text(tree.root.findByProps({ testID: 'backstop-exit-terms-heading' }));
     const summary = text(tree.root.findByProps({ testID: 'backstop-exit-terms-summary' }));
     const detail = text(tree.root.findByProps({ testID: 'backstop-exit-terms-detail' }));
 
+    expect(heading).toContain('17-day');
     expect(summary).toContain('17 days');
     expect(summary).toContain('Blend protocol');
     expect(summary).toContain('not a Veil policy');
@@ -65,6 +68,16 @@ describe('BackstopExitTerms', () => {
     expect(summary.toLowerCase()).not.toContain('locked savings');
     expect(detail.toLowerCase()).toContain('emissions stop');
     expect(detail.toLowerCase()).toContain('pool interest continues');
+  });
+
+  it('reflects the 21-day queue length when rendered for a V1 backstop', async () => {
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(() => {
+      tree = renderer.create(<BackstopExitTerms queueDays={21} />);
+    });
+
+    expect(text(tree.root.findByProps({ testID: 'backstop-exit-terms-heading' }))).toContain('21-day');
+    expect(text(tree.root.findByProps({ testID: 'backstop-exit-terms-summary' }))).toContain('21 days');
   });
 });
 

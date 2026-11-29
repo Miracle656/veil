@@ -99,7 +99,7 @@ export async function configureNotificationChannel(): Promise<void> {
 
   await Notifications.setNotificationChannelAsync('backstop', {
     name: 'Backstop withdrawals',
-    description: 'Alerts when a 17-day Blend backstop withdrawal matures',
+    description: 'Alerts when a Blend backstop withdrawal queue matures',
     importance: Notifications.AndroidImportance.HIGH,
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
     sound: null,
@@ -261,8 +261,8 @@ function backstopNotificationStorageKey(poolId: string, availableAt: number): st
 }
 
 /**
- * Schedule a local notification for the moment a 17-day Blend backstop
- * withdrawal queue matures.
+ * Schedule a local notification for the moment a Blend backstop withdrawal
+ * queue matures, using the contract's `availableAt` (`Q4W.exp`) unix timestamp.
  *
  * Leaving a matured withdrawal unclaimed costs the user real missed emissions,
  * so this schedules a one-shot alert at `availableAt` (unix seconds) that opens
