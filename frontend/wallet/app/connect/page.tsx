@@ -11,7 +11,9 @@
  * Three requests exist:
  *   connect — share this wallet's address with the app
  *   pay     — hand a payment to the normal Send screen, already filled in
+ *   invoke  — approve one call to one of the app's own contracts
  *   fund    — open "Buy with naira"
+ *   cashout — open the person's own "Cash out" to their bank
  *
  * A user with no wallet in this browser is sent to create one (or to unlock),
  * and components/ConnectResume.tsx brings them back here afterwards.
@@ -20,8 +22,10 @@
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 
+import { ConnectInvoke } from '@/components/ConnectInvoke'
 import {
   getConnectApp,
+  isAllowedContract,
   isAllowedOrigin,
   parseConnectRequest,
   readyMessage,
@@ -176,6 +180,13 @@ function Connect() {
     router.push('/buy-ngn')
   }, [pending, router])
 
+  const cashOut = useCallback(() => {
+    if (!pending) return
+    answer(pending, { ok: true, type: 'cashout' })
+    clearPending()
+    router.push('/cashout')
+  }, [pending, router])
+
   // ── What to show ──────────────────────────────────────────────────────────
 
   if (finished) return <Shell><Title>{finished}</Title></Shell>
@@ -237,6 +248,38 @@ function Connect() {
     )
   }
 
+  if (request.type === 'invoke') {
+    // Asked for here, with the network the wallet is on right now: the list is
+    // per network, and a stored request may be read back on another one.
+    if (!isAllowedContract(app, getNetworkName(), request.contract)) {
+      return (
+        <Shell>
+          <Title>This request cannot be used.</Title>
+          <p style={{ opacity: 0.8 }}>
+            {app.name} is not set up to use this contract with Veil on this network.
+          </p>
+          <Mono>{request.contract}</Mono>
+          <button className="btn-ghost" onClick={cancel}>Close</button>
+        </Shell>
+      )
+    }
+    return (
+      <Shell>
+        <ConnectInvoke
+          app={app}
+          request={request}
+          wallet={address}
+          onCancel={cancel}
+          onDone={(result) => {
+            const delivered = answer(pending, result)
+            clearPending()
+            close(delivered ? 'Done. Taking you back.' : `Done. ${app.name} is no longer open, so go back to it and check there.`)
+          }}
+        />
+      </Shell>
+    )
+  }
+
   if (request.type === 'fund') {
     return (
       <Shell>
@@ -245,6 +288,19 @@ function Connect() {
           Pay naira by bank transfer and it arrives in your wallet as XLM. You can swap it to USDC in Veil.
         </p>
         <button className="btn-gold" onClick={addMoney}>Buy with naira</button>
+        <button className="btn-ghost" onClick={cancel}>Cancel</button>
+      </Shell>
+    )
+  }
+
+  if (request.type === 'cashout') {
+    return (
+      <Shell>
+        <Title>Cash out to your bank</Title>
+        <p style={{ opacity: 0.8 }}>
+          Send USDC from your Veil wallet to your own bank account as naira. You choose the amount and the bank here in Veil. {app.name} does not see your bank details.
+        </p>
+        <button className="btn-gold" onClick={cashOut}>Cash out</button>
         <button className="btn-ghost" onClick={cancel}>Cancel</button>
       </Shell>
     )

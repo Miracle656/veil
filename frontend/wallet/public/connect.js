@@ -5,6 +5,7 @@
  *   const veil = VeilConnect.init({ app: 'your-app-id' })
  *   const { address } = await veil.connect()
  *   const { hash, reference } = await veil.pay({ to, amount: '20', asset: 'USDC', reference: 'order-123' })
+ *   const { hash, result } = await veil.invoke({ contract, method, args: [{ type: 'address', value: address }] })
  *   await veil.addMoney()
  *
  * Call these from a click or tap. Browsers block a window that opens any
@@ -90,7 +91,13 @@
       connect: function () {
         return open(appId, { type: 'connect' })
       },
-      /** Resolves with { hash, reference, network }. Verify the hash on your server. */
+      /**
+       * Resolves with { hash, reference, network, from, memo }. Verify the hash
+       * on your server. `from` is the G… address the money left, which is not
+       * the C… address connect() gives you. `memo` is the text memo written on
+       * the payment: your reference when it is 28 characters or fewer, else
+       * null (no memo is written).
+       */
       pay: function (payment) {
         payment = payment || {}
         return open(appId, {
@@ -101,9 +108,49 @@
           reference: payment.reference,
         })
       },
+      /**
+       * Asks the person to approve one call to one of YOUR contracts. The
+       * contract must be registered for your app id.
+       *
+       *   veil.invoke({
+       *     contract: 'C…',
+       *     method: 'join_challenge',
+       *     args: [
+       *       { type: 'address', value: address },
+       *       { type: 'u32', value: 7 },
+       *       { type: 'i128', value: '50000000' },   // 5 USDC, in stroops
+       *     ],
+       *   })
+       *
+       * Argument types: address, bool, u32, i32, u64, i64, u128, i128, string,
+       * symbol, bytes (hex). Pass large numbers as strings.
+       *
+       * Resolves with { hash, network, contract, method, signer, from, result }.
+       * `signer` is the C… wallet that approved. `from` is the G… account that
+       * carried the transaction. `result` is the contract's return value as
+       * base64 XDR (an ScVal), or null. Verify the hash on your server.
+       */
+      invoke: function (call) {
+        call = call || {}
+        var args = []
+        var given = call.args || []
+        for (var i = 0; i < given.length; i++) {
+          var a = given[i] || {}
+          args.push({ type: a.type, value: a.value === undefined || a.value === null ? a.value : String(a.value) })
+        }
+        return open(appId, { type: 'invoke', contract: call.contract, method: call.method, args: args })
+      },
       /** Opens "Buy with naira" in Veil. Resolves once the user is on their way. */
       addMoney: function () {
         return open(appId, { type: 'fund' })
+      },
+      /**
+       * Opens "Cash out" in Veil, where the person sends their own USDC to
+       * their own bank account as naira. Resolves once they are on their way.
+       * You do not pass an amount or a bank: the person chooses both in Veil.
+       */
+      cashOut: function () {
+        return open(appId, { type: 'cashout' })
       },
     }
   }
