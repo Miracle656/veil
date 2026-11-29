@@ -152,6 +152,12 @@ export type RecipientClaimResult =
       reserveReleased: boolean;
       reserveReleaseTxHash?: string;
       reserveReleaseError?: string;
+      /**
+       * True when the claimed funds were already delivered in an earlier
+       * transaction (e.g. after a Tx 1 submit timeout) and this transaction
+       * only merged the empty one-time account to release the 1 XLM reserve.
+       */
+      reserveOnlyRecovery?: boolean;
       amount: string;
       assetCode: string;
       assetIssuer: string | null;
@@ -159,6 +165,21 @@ export type RecipientClaimResult =
   | {
       status: 'already_claimed';
       message: string;
+    };
+
+export type UnreleasedReserveInspection =
+  | {
+      status: 'reserve_release_pending';
+      ephemeralPublicKey: string;
+      sponsor: string;
+      hasRemainingBalance: boolean;
+    }
+  | {
+      status: 'none';
+    }
+  | {
+      status: 'lookup_failed';
+      error: string;
     };
 
 export type ReserveReleaseRetryResult =
@@ -801,16 +822,21 @@ async function sweepFundedEphemeralIntoRecipient(params: {
   let sweptAssetCode = 'XLM';
   let sweptAssetIssuer: string | null = null;
   let sweptAmount = '0';
+  let nativeSweptAmount: string | null = null;
+  let sweptPositiveBalance = false;
 
   for (const b of ephBalances) {
     if (b.asset_type === 'native') {
-      sweptAmount = b.balance ?? '0';
+      if (Number(b.balance ?? '0') > 0) {
+        nativeSweptAmount = b.balance ?? '0';
+      }
       continue;
     }
     if (!b.asset_code || !b.asset_issuer) continue;
     const creditAsset = new Asset(b.asset_code, b.asset_issuer);
     const hasCredit = Number(b.balance ?? '0') > 0;
     if (hasCredit) {
+      sweptPositiveBalance = true;
       sweptAssetCode = b.asset_code;
       sweptAssetIssuer = b.asset_issuer;
       sweptAmount = b.balance ?? '0';
@@ -838,6 +864,13 @@ async function sweepFundedEphemeralIntoRecipient(params: {
     );
   }
 
+  if (!sweptPositiveBalance && nativeSweptAmount !== null) {
+    sweptPositiveBalance = true;
+    sweptAssetCode = 'XLM';
+    sweptAssetIssuer = null;
+    sweptAmount = nativeSweptAmount;
+  }
+
   builder.addOperation(
     Operation.accountMerge({
       destination: signer.publicKey,
@@ -850,6 +883,20 @@ async function sweepFundedEphemeralIntoRecipient(params: {
   tx.sign(ephemeralKeypair);
   const res = await server.submitTransaction(tx);
 
+  if (!sweptPositiveBalance) {
+    return {
+      status: 'claimed',
+      txHash: '',
+      mergeTxHash: res.hash,
+      reserveReleased: true,
+      reserveReleaseTxHash: res.hash,
+      reserveOnlyRecovery: true,
+      amount: '',
+      assetCode: '',
+      assetIssuer: null,
+    };
+  }
+
   return {
     status: 'claimed',
     txHash: res.hash,
@@ -859,6 +906,56 @@ async function sweepFundedEphemeralIntoRecipient(params: {
     amount: sweptAmount,
     assetCode: sweptAssetCode,
     assetIssuer: sweptAssetIssuer,
+  };
+}
+
+/**
+ * Inspect whether the one-time claimant account derived from `#s=` still
+ * exists on Horizon and is sponsored by `spendingPublicKey`.
+ *
+ * When Tx 1 already delivered the claimed funds (so the claimable balance
+ * inspects as `claimed_by_other`) but Tx 2 (`accountMerge`) has not yet
+ * released the 1 XLM sponsor reserve, reopening the link uses this check to
+ * offer "Release reserve" instead of a dead "already claimed" card.
+ */
+export async function inspectUnreleasedClaimReserve(params: {
+  ephemeralSecret: string;
+  spendingPublicKey: string;
+}): Promise<UnreleasedReserveInspection> {
+  const cleanSecret = params.ephemeralSecret.trim();
+  const spendingPub = params.spendingPublicKey.trim();
+  if (
+    !StrKey.isValidEd25519SecretSeed(cleanSecret) ||
+    !StrKey.isValidEd25519PublicKey(spendingPub)
+  ) {
+    return { status: 'none' };
+  }
+  const ephPub = Keypair.fromSecret(cleanSecret).publicKey();
+  const net = getNetwork();
+  const server = new Horizon.Server(net.horizonUrl);
+
+  let ephemeralAccount: Horizon.AccountResponse;
+  try {
+    ephemeralAccount = await server.loadAccount(ephPub);
+  } catch (err) {
+    if (isNotFoundError(err)) {
+      return { status: 'none' };
+    }
+    return { status: 'lookup_failed', error: formatReserveReleaseError(err) };
+  }
+
+  const sponsor = (ephemeralAccount as unknown as { sponsor?: string }).sponsor;
+  if (sponsor !== spendingPub) {
+    return { status: 'none' };
+  }
+
+  const ephBalances = (ephemeralAccount.balances ?? []) as BalanceEntryLike[];
+  const hasRemainingBalance = ephBalances.some((b) => Number(b.balance ?? '0') > 0);
+  return {
+    status: 'reserve_release_pending',
+    ephemeralPublicKey: ephPub,
+    sponsor,
+    hasRemainingBalance,
   };
 }
 
