@@ -123,6 +123,7 @@
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && tsc -p tsconfig.esm.json && node scripts/flatten-dist.js",
     "test": "jest",
+    "test:network": "jest --config jest.network.config.cjs --runInBand",
     "test:vitest": "vitest run --coverage",
     "size": "npm run build && size-limit",
     "test:surface": "jest api-surface.test.ts",
@@ -212,7 +213,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.3.4",
-    "@vitest/coverage-v8": "^1.3.0",
+    "@vitest/coverage-v8": "^5.1.1",
     "@angular/compiler": "^18.0.0",
     "@angular/core": "^18.0.0",
     "esbuild": "0.28.1",
@@ -231,8 +232,8 @@
     "ts-jest": "^29.2.0",
     "tsd": "^0.33.0",
     "typescript": "^6.0.3",
-    "vite": "^5.4.11",
-    "vitest": "^1.3.0",
+    "vite": "^6.4.6",
+    "vitest": "^5.1.1",
     "vue": "^3.5.0"
   },
   "jest": {
@@ -269,7 +270,11 @@
           "experimentalDecorators": true
         }
       }
-    }
+    },
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/tests/network/"
+    ]
   },
   "size-limit": [
     {

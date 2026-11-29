@@ -191,6 +191,15 @@ export default function AssistantAllowancePage() {
           </p>
         </div>
 
+        <button
+          className="card"
+          onClick={() => router.push('/pay-per-use')}
+          style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }}
+        >
+          <p style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.25rem' }}>Pay per use →</p>
+          <p style={small}>Pay a web address a small amount each time you use it, instead of a subscription.</p>
+        </button>
+
         {notice && (
           <div className="card" role={notice.ok ? 'status' : 'alert'} style={{ borderColor: notice.ok ? 'rgba(253,218,36,0.35)' : 'rgba(220,38,38,0.5)' }}>
             <p style={{ fontSize: '0.875rem', lineHeight: 1.5 }}>{notice.text}</p>

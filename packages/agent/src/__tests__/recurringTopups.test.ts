@@ -20,7 +20,7 @@ import {
   type WraithBillClient,
 } from '../recurring/index.js'
 import { runAgent } from '../agent.js'
-import { createAgentServer } from '../server.js'
+import { handleChat } from '../handler.js'
 import type { LlmProvider, LlmTurn } from '../llm.js'
 
 // Full Stellar addresses and contract IDs (never shortened).
@@ -621,106 +621,48 @@ describe('recurring top-up plans: lifecycle, idempotency, allowance caps, and pr
     expect(cancelRes.cancelTopupIntent).toEqual({ planId: saved.id })
   })
 
-  it('exposes HTTP endpoints on the agent server to create, list, run, view full-hash activity, and cancel plans', async () => {
+  it('passes listRecurringPlans through handleChat for the serverless /api/agent route', async () => {
     const store = new InMemoryPlanStore()
     const { client: wraith } = makeWraithMock()
     const { payer } = makePayerMock()
     const clock = Date.parse('2026-11-19T10:00:00.000Z')
     const runner = new RecurringTopupRunner({ store, wraith, payer, now: () => clock, logger: {} })
 
-    const server = createAgentServer({
-      port: 0,
-      autoListen: true,
-      accessToken: 'test-token',
-      recurringRunner: runner,
-      llmProvider: scriptedLlm([{ text: 'ok', toolCalls: [] }]),
+    const created = await runner.createPlan({
+      walletAddress: WALLET_CONTRACT,
+      refundAddress: REFUND_ACCOUNT,
+      spenderAddress: SPENDER_ACCOUNT,
+      tokenContractId: USDC_SAC_CONTRACT,
+      customerRef: CUSTOMER_REF,
+      category: 'airtime',
+      provider: 'MTN',
+      phoneNumber: PHONE_RAW,
+      amountNgn: 500,
+      coin: 'usdc',
+      frequency: 'weekly',
+      totalPeriods: 2,
+      startAt: new Date(clock).toISOString(),
     })
 
-    try {
-      const addr = server.httpServer.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      const base = `http://127.0.0.1:${port}`
+    const llm = scriptedLlm([
+      { text: '', toolCalls: [{ id: 'call_h1', name: 'list_recurring_topups', input: {} }] },
+      { text: `You have 1 active plan (${created.id}).`, toolCalls: [] },
+    ])
 
-      // Reject NIN over HTTP
-      const ninRes = await fetch(`${base}/recurring-topups`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          walletAddress: WALLET_CONTRACT,
-          refundAddress: REFUND_ACCOUNT,
-          spenderAddress: SPENDER_ACCOUNT,
-          tokenContractId: USDC_SAC_CONTRACT,
-          customerRef: CUSTOMER_REF,
-          category: 'airtime',
-          provider: 'MTN',
-          phoneNumber: PHONE_RAW,
-          amountNgn: 500,
-          frequency: 'weekly',
-          totalPeriods: 2,
-          nin: '12345678901',
-        }),
-      })
-      expect(ninRes.status).toBe(400)
+    const res = await handleChat(
+      {
+        message: 'Show my recurring top-up plans',
+        walletAddress: WALLET_CONTRACT,
+        feePayerAddress: REFUND_ACCOUNT,
+        history: [],
+      },
+      llm,
+      { listRecurringPlans: (addr) => runner.listPlans(addr) },
+    )
 
-      // Create plan
-      const createRes = await fetch(`${base}/recurring-topups`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          walletAddress: WALLET_CONTRACT,
-          refundAddress: REFUND_ACCOUNT,
-          spenderAddress: SPENDER_ACCOUNT,
-          tokenContractId: USDC_SAC_CONTRACT,
-          customerRef: CUSTOMER_REF,
-          category: 'airtime',
-          provider: 'MTN',
-          phoneNumber: PHONE_RAW,
-          amountNgn: 500,
-          coin: 'usdc',
-          frequency: 'weekly',
-          totalPeriods: 2,
-          startAt: new Date(clock).toISOString(),
-        }),
-      })
-      expect(createRes.status).toBe(201)
-      const createdBody = (await createRes.json()) as { plan: { id: string; maskedPhone: string } }
-      expect(createdBody.plan.maskedPhone).toBe('*******4567')
-
-      // Trigger due tick (requires token when accessToken is configured)
-      const unauthorizedTick = await fetch(`${base}/recurring-topups/tick`, { method: 'POST' })
-      expect(unauthorizedTick.status).toBe(403)
-
-      const tickRes = await fetch(`${base}/recurring-topups/tick`, {
-        method: 'POST',
-        headers: { 'x-agent-token': 'test-token' },
-      })
-      expect(tickRes.status).toBe(200)
-      const tickBody = (await tickRes.json()) as { outcomes: Array<{ txHash?: string }> }
-      expect(tickBody.outcomes[0].txHash).toBe(FULL_TX_HASH_1)
-
-      // Activity returns full 64-char tx hash
-      const actRes = await fetch(
-        `${base}/recurring-topups/activity?walletAddress=${encodeURIComponent(WALLET_CONTRACT)}`,
-      )
-      expect(actRes.status).toBe(200)
-      const actBody = (await actRes.json()) as { activity: Array<{ txHash: string }> }
-      expect(actBody.activity).toHaveLength(1)
-      expect(actBody.activity[0].txHash).toBe(FULL_TX_HASH_1)
-
-      // Cancel plan
-      const cancelRes = await fetch(
-        `${base}/recurring-topups/${encodeURIComponent(createdBody.plan.id)}/cancel`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ walletAddress: WALLET_CONTRACT }),
-        },
-      )
-      expect(cancelRes.status).toBe(200)
-      const cancelBody = (await cancelRes.json()) as { plan: { status: string } }
-      expect(cancelBody.plan.status).toBe('cancelled')
-    } finally {
-      await server.close()
-    }
+    expect(llm.toolResults[0][0].content).toContain(created.id)
+    expect(llm.toolResults[0][0].content).toContain('*******4567')
+    expect(llm.toolResults[0][0].content).not.toContain(PHONE_RAW)
+    expect(res.response).toContain(created.id)
   })
 })

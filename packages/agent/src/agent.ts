@@ -19,6 +19,21 @@ import {
   reviewProposedTransaction,
   type ProposalReview,
 } from './txReview.js'
+import {
+  assertNoNin,
+  maskPhoneNumber,
+  MAX_AMOUNT_NGN,
+  MAX_TOTAL_PERIODS,
+  MIN_AMOUNT_NGN,
+  normalizeNigerianPhone,
+  type CancelTopupIntent,
+  type NairaCoin,
+  type PublicRecurringTopupPlan,
+  type RecurringTopupIntent,
+  type TopupCategory,
+  type TopupFrequency,
+  type TopupProvider,
+} from './recurring/index.js'
 
 // ── Agent configuration ──────────────────────────────────────────────────────
 
@@ -464,6 +479,11 @@ function redactBankAccountNumbers(text: string): string {
 
 // ── Core agent loop ──────────────────────────────────────────────────────────
 
+/** What the user reads beside a screen button: what the screen does, and that the button opens it. */
+export function screenSentence(intent: ScreenIntent): string {
+  return `${SCREENS[intent.screen].does} Use the button below to open ${intent.title}.`
+}
+
 export interface AgentResult {
   response: string
   pendingTxXdr?: string
@@ -482,6 +502,10 @@ export interface AgentResult {
   cashOutIntent?: CashOutIntent
   /** A wallet screen to offer the user a button to. Nothing is done for them. */
   screenIntent?: ScreenIntent
+  /** A repeating airtime/data top-up plan awaiting one-time user confirmation. */
+  recurringTopupIntent?: RecurringTopupIntent
+  /** A request to cancel an existing repeating top-up plan. */
+  cancelTopupIntent?: CancelTopupIntent
 }
 
 export interface SwapIntent {
@@ -533,6 +557,8 @@ export async function runAgent(
   let swapIntent: SwapIntent | undefined
   let investIntent: InvestIntent | undefined
   let screenIntent: ScreenIntent | undefined
+  let recurringTopupIntent: RecurringTopupIntent | undefined
+  let cancelTopupIntent: CancelTopupIntent | undefined
   let unavailablePrice: { assetA: string; assetB: string } | undefined
   const unavailablePriceResponse = () =>
     unavailablePrice
@@ -1004,6 +1030,8 @@ export async function runAgent(
         investIntent,
         cashOutIntent,
         screenIntent,
+        recurringTopupIntent,
+        cancelTopupIntent,
       }
     }
 
@@ -1020,6 +1048,23 @@ export async function runAgent(
       content = redactSensitive(content)
       results.push({ id: call.id, content })
     }
+    // A screen was all that was asked for, and the button is ready. Going back
+    // to the model for a closing sentence is a second paid, slow round that can
+    // only restate what the screen does, so the sentence is written here from
+    // the screen's own description. It also cannot claim "I've opened it",
+    // which the model sometimes did: the assistant opens nothing.
+    if (
+      turn.toolCalls.length === 1 &&
+      turn.toolCalls[0].name === 'open_screen' &&
+      screenIntent &&
+      !swapIntent &&
+      !investIntent &&
+      !cashOutIntent &&
+      !pendingTxXdr
+    ) {
+      return { response: screenSentence(screenIntent), screenIntent }
+    }
+
     session.addToolResults(results)
     try {
       turn = await session.next()
@@ -1028,14 +1073,24 @@ export async function runAgent(
       // report, and so does a price lookup that failed. Either beats re-throwing.
       const settled = cashOutResponse() ?? unavailablePriceResponse()
       if (settled) {
-        return { response: settled, pendingTxXdr, pendingTxSummary, swapIntent, investIntent, cashOutIntent, screenIntent }
+        return {
+          response: settled,
+          pendingTxXdr,
+          pendingTxSummary,
+          swapIntent,
+          investIntent,
+          cashOutIntent,
+          screenIntent,
+          recurringTopupIntent,
+          cancelTopupIntent,
+        }
       }
       // The work is done — a swap or invest to open or a payment to approve — and only the
       // model's closing sentence failed. Hand the user the result rather than an
       // error that throws it away.
-      if (swapIntent || investIntent || pendingTxXdr || screenIntent) {
+      if (swapIntent || investIntent || pendingTxXdr || screenIntent || recurringTopupIntent || cancelTopupIntent) {
         return {
-          response: screenIntent && !swapIntent && !investIntent && !pendingTxXdr
+          response: screenIntent && !swapIntent && !investIntent && !pendingTxXdr && !recurringTopupIntent && !cancelTopupIntent
             ? `You can do that on the ${screenIntent.title} screen.`
             : swapIntent
             ? 'Your swap is ready in the Swap screen.'
@@ -1052,6 +1107,8 @@ export async function runAgent(
           investIntent,
           cashOutIntent,
           screenIntent,
+          recurringTopupIntent,
+          cancelTopupIntent,
         }
       }
       throw err
@@ -1060,7 +1117,17 @@ export async function runAgent(
 
   const response =
     cashOutResponse() ?? unavailablePriceResponse() ?? redactBankAccountNumbers(turn.text)
-  return { response, pendingTxXdr, pendingTxSummary, swapIntent, investIntent, cashOutIntent, screenIntent }
+  return {
+    response,
+    pendingTxXdr,
+    pendingTxSummary,
+    swapIntent,
+    investIntent,
+    cashOutIntent,
+    screenIntent,
+    recurringTopupIntent,
+    cancelTopupIntent,
+  }
 }
 
 // ── createVeilAgent — library-friendly wrapper ───────────────────────────────
