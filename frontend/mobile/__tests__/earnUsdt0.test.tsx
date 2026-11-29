@@ -123,7 +123,7 @@ describe('EarnRoute USDT0 unavailable path', () => {
     mockLoadBlendPositions.mockResolvedValue([]);
   });
 
-  it('shows USDT0 as unavailable on mainnet with issuer, reason, and holding statement', async () => {
+  it('shows USDT0 as unavailable on mainnet with full 56-char issuer, reason, and holding statement', async () => {
     let tree!: ReturnType<Renderer['create']>;
     await renderer.act(async () => {
       tree = renderer.create(React.createElement(EarnRoute));
@@ -135,11 +135,47 @@ describe('EarnRoute USDT0 unavailable path', () => {
     const card = tree.root.findByProps({ testID: 'earn-unavailable-USDT0' });
     const content = collectText(card);
 
-    expect(content).toContain('USDT0 · Tether (GATI…HN6Q)');
+    expect(content).toContain(`USDT0 · Tether (${USDT0_MAINNET_ISSUER})`);
+    expect(content).not.toContain('GATI…HN6Q');
     expect(content).toContain('Earning not available for this asset yet');
     expect(content).toContain('Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet yet.');
     expect(content).toContain('Your USDT0 stays in your wallet as USDT0');
     expect(card.children).toBeDefined();
+  });
+
+  it('does not show the USDT0 unavailable card while pools are still loading', async () => {
+    let resolvePools!: (value: unknown[]) => void;
+    mockLoadBlendPools.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePools = resolve;
+      })
+    );
+
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      tree = renderer.create(React.createElement(EarnRoute));
+    });
+
+    expect(tree.root.findAllByProps({ testID: 'earn-unavailable-USDT0' })).toHaveLength(0);
+
+    await renderer.act(async () => {
+      resolvePools([]);
+      await Promise.resolve();
+    });
+  });
+
+  it('does not show the USDT0 unavailable card when pools fail to load', async () => {
+    mockLoadBlendPools.mockResolvedValue([]);
+
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      tree = renderer.create(React.createElement(EarnRoute));
+    });
+    await renderer.act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(tree.root.findAllByProps({ testID: 'earn-unavailable-USDT0' })).toHaveLength(0);
   });
 
   it('hides the USDT0 unavailable card on testnet', async () => {
@@ -157,7 +193,7 @@ describe('EarnRoute USDT0 unavailable path', () => {
     expect(tree.root.findAllByProps({ testID: 'earn-unavailable-USDT0' })).toHaveLength(0);
   });
 
-  it('shows unavailable notice when deep-linked with pinned Tether USDT0 issuer', async () => {
+  it('shows unavailable notice with full 56-char issuer when deep-linked with pinned Tether USDT0 issuer', async () => {
     mockParams = {
       asset: 'USDT0',
       issuer: USDT0_MAINNET_ISSUER,
@@ -175,14 +211,16 @@ describe('EarnRoute USDT0 unavailable path', () => {
     const notice = tree.root.findByProps({ testID: 'earn-param-notice' });
     const content = collectText(notice);
     expect(content).toContain('Earning not available');
-    expect(content).toContain('GATI…HN6Q');
+    expect(content).toContain(USDT0_MAINNET_ISSUER);
+    expect(content).not.toContain('GATI…HN6Q');
     expect(content).toContain('stays in your wallet as USDT0');
   });
 
-  it('warns and refuses when deep-linked with an impostor USDT0 issuer', async () => {
+  it('warns and refuses with both full 56-char issuers when deep-linked with an impostor USDT0 issuer', async () => {
+    const impostorIssuer = 'GC35JBERU4SFTDVOF32A2SIJN5FHSLSZFZSGP6VVFWCZNDVGJFLQBANK';
     mockParams = {
       asset: 'USDT0',
-      issuer: 'GC35JBERU4SFTDVOF32A2SIJN5FHSLSZFZSGP6VVFWCZNDVGJFLQBANK',
+      issuer: impostorIssuer,
       amount: '25',
     };
 
@@ -197,7 +235,9 @@ describe('EarnRoute USDT0 unavailable path', () => {
     const notice = tree.root.findByProps({ testID: 'earn-param-notice' });
     const content = collectText(notice);
     expect(content).toContain('Unregistered issuer');
-    expect(content).toContain('GATI…HN6Q');
+    expect(content).toContain(impostorIssuer);
+    expect(content).toContain(USDT0_MAINNET_ISSUER);
+    expect(content).not.toContain('GATI…HN6Q');
   });
 
   it('states what the user will actually hold on the USDC deposit form', async () => {

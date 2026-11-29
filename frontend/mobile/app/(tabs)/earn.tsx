@@ -348,7 +348,9 @@ export default function EarnRoute() {
                 <View testID="earn-param-notice">
                   <Card style={styles.disclosureCard}>
                     <Text style={[typography.accent, styles.disclosureLabel]}>Asset unavailable</Text>
-                    <Text style={styles.disclosureText}>{paramNotice}</Text>
+                    <Text style={styles.disclosureText} selectable>
+                      {paramNotice}
+                    </Text>
                   </Card>
                 </View>
               ) : null}
@@ -445,14 +447,16 @@ export default function EarnRoute() {
                 )}
               </View>
 
-              {unavailableAssets.length > 0 ? (
+              {!loadingPools && pools.length > 0 && unavailableAssets.length > 0 ? (
                 <View style={styles.section} testID="earn-unavailable-section">
                   <Text style={[typography.accent, styles.sectionLabel]}>Not available yet</Text>
                   {unavailableAssets.map((asset) => (
                     <View key={asset.assetId} testID={`earn-unavailable-${asset.code}`}>
                       <Card style={styles.card}>
                         <View style={styles.rowBetween}>
-                          <Text style={styles.assetCode}>{asset.label}</Text>
+                          <Text style={[styles.assetCode, styles.unavailableLabel]} selectable>
+                            {asset.label}
+                          </Text>
                           <Text style={[typography.accent, styles.unavailableBadge]}>Unavailable</Text>
                         </View>
                         <Text style={styles.unavailableStatus}>{asset.status}</Text>
@@ -607,6 +611,7 @@ const createStyles = (colors: ThemeColors) =>
     cardTitle: { color: colors.textStrong, fontSize: 20, lineHeight: 26 },
     badge: { color: colors.accent, fontSize: 11 },
     unavailableBadge: { color: colors.textMuted, fontSize: 11 },
+    unavailableLabel: { flex: 1 },
     unavailableStatus: { fontFamily: fontFamily.bodySemiBold, fontSize: 14, color: colors.textStrong },
     rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     reserveRow: {

@@ -93,12 +93,17 @@ describe('USDT0 Earn availability and issuer pinning', () => {
         code: 'USDT0',
         issuer: USDT0_MAINNET_ISSUER,
         issuerName: 'Tether',
-        label: 'USDT0 · Tether (GATI…HN6Q)',
+        label: `USDT0 · Tether (${USDT0_MAINNET_ISSUER})`,
         assetId: new Asset('USDT0', USDT0_MAINNET_ISSUER).contractId(Networks.PUBLIC),
         status: 'Earning not available for this asset yet',
       });
+      expect(items[0].label).not.toContain('…');
       expect(items[0].reason).toContain('Blend Fixed V2');
       expect(items[0].holdingStatement).toContain('stays in your wallet as USDT0');
+    });
+
+    it('returns nothing when no pools have loaded', () => {
+      expect(unavailableEarnAssets('mainnet', Networks.PUBLIC, [])).toEqual([]);
     });
 
     it('does not show USDT0 on testnet', () => {
@@ -149,23 +154,26 @@ describe('USDT0 Earn availability and issuer pinning', () => {
   });
 
   describe('checkEarnAssetParam', () => {
-    it('returns unavailable with holding statement for pinned USDT0 on mainnet', () => {
+    it('returns unavailable with full 56-char issuer and holding statement for pinned USDT0 on mainnet', () => {
       const result = checkEarnAssetParam('USDT0', USDT0_MAINNET_ISSUER, 'mainnet');
       expect(result.kind).toBe('unavailable');
       if (result.kind === 'unavailable') {
         expect(result.message).toContain('Earning not available');
-        expect(result.message).toContain('GATI…HN6Q');
+        expect(result.message).toContain(USDT0_MAINNET_ISSUER);
+        expect(result.message).not.toContain('…');
         expect(result.message).toContain('stays in your wallet as USDT0');
       }
     });
 
-    it('refuses every impostor USDT0 issuer as unregistered', () => {
+    it('refuses every impostor USDT0 issuer as unregistered, showing both full 56-char issuers', () => {
       for (const impostor of IMPOSTOR_USDT0_ISSUERS) {
         const result = checkEarnAssetParam('USDT0', impostor, 'mainnet');
         expect(result.kind).toBe('unregistered-issuer');
         if (result.kind === 'unregistered-issuer') {
           expect(result.message).toContain('Unregistered issuer');
-          expect(result.message).toContain('GATI…HN6Q');
+          expect(result.message).toContain(impostor);
+          expect(result.message).toContain(USDT0_MAINNET_ISSUER);
+          expect(result.message).not.toContain('…');
         }
       }
     });

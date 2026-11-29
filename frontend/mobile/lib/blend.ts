@@ -122,10 +122,6 @@ export function earnAssetFor(assetId: string): EarnAsset | null {
   return null;
 }
 
-function shortIssuer(issuer: string): string {
-  return `${issuer.slice(0, 4)}…${issuer.slice(-4)}`;
-}
-
 /**
  * Derive Tether's pinned USDT0 Soroban SAC contract id from its code and issuer
  * on mainnet (never pasted as a literal). Returns null on testnet, where Tether's
@@ -187,6 +183,8 @@ export function unavailableEarnAssets(
   networkPassphrase: string,
   pools: BlendPool[]
 ): UnavailableEarnAsset[] {
+  if (pools.length === 0) return [];
+
   const usdt0AssetId = usdt0SacContractId(networkName, networkPassphrase);
   if (!usdt0AssetId) return [];
 
@@ -200,7 +198,7 @@ export function unavailableEarnAssets(
       code: 'USDT0',
       issuer: USDT0_MAINNET_ISSUER,
       issuerName: 'Tether',
-      label: `USDT0 · Tether (${shortIssuer(USDT0_MAINNET_ISSUER)})`,
+      label: `USDT0 · Tether (${USDT0_MAINNET_ISSUER})`,
       assetId: usdt0AssetId,
       status: 'Earning not available for this asset yet',
       reason: 'Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet yet.',
@@ -248,7 +246,7 @@ export function checkEarnAssetParam(
     return {
       kind: 'unavailable',
       message:
-        `Earning not available for USDT0 · Tether (${shortIssuer(USDT0_MAINNET_ISSUER)}) yet. ` +
+        `Earning not available for USDT0 · Tether (${USDT0_MAINNET_ISSUER}) yet. ` +
         'Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet yet. ' +
         'Your USDT0 stays in your wallet as USDT0.',
     };
@@ -257,8 +255,8 @@ export function checkEarnAssetParam(
   return {
     kind: 'unregistered-issuer',
     message:
-      `Unregistered issuer (${shortIssuer(trimmedIssuer)}) for USDT0. ` +
-      `This is not Tether's USDT0 (${shortIssuer(USDT0_MAINNET_ISSUER)}), so it cannot be used in Earn.`,
+      `Unregistered issuer (${trimmedIssuer}) for USDT0. ` +
+      `This is not Tether's USDT0 (${USDT0_MAINNET_ISSUER}), so it cannot be used in Earn.`,
   };
 }
 
