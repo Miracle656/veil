@@ -10,6 +10,11 @@
   "type": "commonjs",
   "main": "dist/index.js",
   "module": "dist/esm/index.js",
+  "sideEffects": [
+    "./dist/angular/**/*.js",
+    "./dist/esm/angular/**/*.js",
+    "./src/angular/**/*.ts"
+  ],
   "react-native": "src/index.ts",
   "types": "dist/index.d.ts",
   "exports": {
@@ -118,10 +123,12 @@
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && tsc -p tsconfig.esm.json && node scripts/flatten-dist.js",
     "test": "jest",
+    "test:network": "jest --config jest.network.config.cjs --runInBand",
     "test:vitest": "vitest run --coverage",
     "size": "npm run build && size-limit",
     "test:surface": "jest api-surface.test.ts",
     "verify:exports": "npm run build && node scripts/verify-exports.js",
+    "test:tree-shaking": "npm run build && node scripts/verify-tree-shaking.js",
     "stryker": "stryker run",
     "storybook": "storybook dev -p 6006 -c react/.storybook",
     "build-storybook": "storybook build -c react/.storybook -o react/storybook-static",
@@ -161,6 +168,12 @@
     "@angular/core": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0"
   },
   "peerDependenciesMeta": {
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
     "react-dom": {
       "optional": true
     },
@@ -203,6 +216,7 @@
     "@vitest/coverage-v8": "^5.1.1",
     "@angular/compiler": "^18.0.0",
     "@angular/core": "^18.0.0",
+    "esbuild": "0.28.1",
     "fast-check": "^4.8.0",
     "jest": "^29.7.0",
     "jest-environment-jsdom": "^30.4.1",
@@ -210,7 +224,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "rxjs": "^7.8.0",
-    "zone.js": "~0.14.10",
+    "zone.js": "~0.16.3",
     "size-limit": "^12.1.0",
     "solid-js": "^1.8.0",
     "storybook": "^8.6.0",
@@ -256,18 +270,27 @@
           "experimentalDecorators": true
         }
       }
-    }
+    },
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/tests/network/"
+    ]
   },
   "size-limit": [
     {
       "name": "main (React hook + utils)",
       "path": "dist/index.js",
-      "limit": "240 KB"
+      "limit": "235 KB"
     },
     {
       "name": "vanilla",
       "path": "dist/vanilla.js",
       "limit": "225 KB"
+    },
+    {
+      "name": "single function (bufferToHex, browser ESM)",
+      "path": "size/single-function.mjs",
+      "limit": "1 KB"
     }
   ],
   "tsd": {
