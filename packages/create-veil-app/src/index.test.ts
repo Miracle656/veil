@@ -27,9 +27,6 @@ const degitHandler = (src: string, opts: Record<string, unknown>) => ({
 
 mock.module('degit', {
   defaultExport: degitHandler,
-  namedExports: {
-    default: degitHandler,
-  },
 });
 
 const { scaffold } = await import('./index.js');
