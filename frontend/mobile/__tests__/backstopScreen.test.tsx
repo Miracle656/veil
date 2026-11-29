@@ -199,12 +199,14 @@ it('stops at a confirm step before cancelling a queued withdrawal', async () => 
     queued: [{ shares: (40n * E7).toString(), lpTokens: '1', expiresAt: 1_900_000_000 }],
   };
   mockOverview.mockResolvedValue({ pools: [pool], positions: [queued], failedPoolIds: [] });
+  mockQueueLength.mockResolvedValue({ expiresAt: 0, seconds: 17 * 86400 });
   const root = await render();
 
   await press(root, 'Cancel queued withdrawal');
 
   expect(mockCalls).toEqual([]);
   expect(text(root.findByProps({ testID: 'backstop-confirm-amount' }))).toContain('40 shares');
+  expect(text(root.findByProps({ testID: 'backstop-confirm-queue' }))).toContain('17 days');
 });
 
 it('checks the fee-payer before asking for the passkey', async () => {

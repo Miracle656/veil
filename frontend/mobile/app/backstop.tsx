@@ -262,7 +262,6 @@ export default function BackstopRoute() {
     if (!accountAddress) return;
     setPending({ action: next, pool, shares, queueSeconds: null, expiresAt, failed: false });
     setStep('confirm');
-    if (next === 'cancel') return;
     try {
       const { seconds } = await loadBackstopQueueLength({
         backstopId: pool.backstopId,
@@ -270,9 +269,9 @@ export default function BackstopRoute() {
         userAddress: accountAddress,
         amount: shares,
       });
-      setPending((p) => (p && p.action === 'queue' ? { ...p, queueSeconds: seconds } : p));
+      setPending((p) => (p ? { ...p, queueSeconds: seconds } : p));
     } catch {
-      setPending((p) => (p && p.action === 'queue' ? { ...p, failed: true } : p));
+      setPending((p) => (p ? { ...p, failed: true } : p));
     }
   }
 
@@ -522,7 +521,7 @@ export default function BackstopRoute() {
               <View style={styles.rowBetween}>
                 <Text style={styles.muted}>{pending.pool.poolName} pool</Text>
                 <Text style={styles.value} testID="backstop-confirm-amount">
-                  {mask(formatAmount(units(pending.shares)))} shares
+                  {formatAmount(units(pending.shares))} shares
                 </Text>
               </View>
               {pending.action === 'queue' ? (
@@ -543,7 +542,13 @@ export default function BackstopRoute() {
                 <Text style={styles.muted} testID="backstop-confirm-queue">
                   These shares go back to your active position
                   {pending.expiresAt ? ` instead of becoming withdrawable on ${formatWhen(pending.expiresAt)}` : ''}.
-                  Queuing again later starts a new wait from zero.
+                  Queuing again later starts a new wait from zero
+                  {pending.queueSeconds !== null
+                    ? `, and that wait is ${formatDuration(pending.queueSeconds)}`
+                    : pending.failed
+                      ? ' (the length of that wait could not be read from the backstop)'
+                      : ' (reading the length of that wait…)'}
+                  .
                 </Text>
               )}
               <Button
