@@ -39,19 +39,20 @@ const config = {
     '^@veil/sep7$':     '<rootDir>/../../sdk/src/sep7',
     '^@veil/prf$':      '<rootDir>/../../sdk/src/crypto/prf',
     '^@veil/agent-review$': '<rootDir>/../mobile/lib/agentMessages',
+    // The agent's auth surface. The page imports only the purpose-bound
+    // message bytes (agentLogin.ts — dependency-free) — not the full
+    // agent-core barrel, which would pull the whole agent pipeline into the
+    // client bundle. agentLogin's `.js`-style sibling imports are mapped below.
+    '^@veil/agent-core$': '<rootDir>/../../packages/agent/src/handler',
+    '^@veil/agent-auth$': '<rootDir>/../../packages/agent/src/auth',
+    '^@veil/agent-login$': '<rootDir>/../../packages/agent/src/agentLogin',
+    // The agent sources import each other with explicit `.js` extensions
+    // (Node ESM style); the agent package's own jest config maps those, and
+    // so does this one for anything the wallet imports from there.
+    '^(\\.{1,2}/.*)\\.js$': '$1',
     // The ONE dApp allow-list — mobile's module, imported by the web wallet
     // (see dappParity.test.ts, which pins this mapping to the real file).
     '^@veil/dapps$':    '<rootDir>/../mobile/lib/dappAllowlist',
-    // Stub ESM-only packages used by nested @blend-capital dependencies
-    '^uint8array-extras$': '<rootDir>/lib/__mocks__/uint8array-extras.js',
-    '^@noble/ed25519$':    '<rootDir>/lib/__mocks__/@noble/ed25519.js',
-    // Pin @noble/hashes to top-level CJS copy so nested @blend-capital dependencies resolve to CommonJS
-    '^@noble/hashes/(.*)$': '<rootDir>/node_modules/@noble/hashes/$1',
-    '^@noble/hashes$':      '<rootDir>/node_modules/@noble/hashes',
-    // Redirect @blend-capital/blend-sdk's nested stellar-sdk to the wallet's top-level
-    // stellar-sdk so nested ESM-only dependencies do not break Jest CommonJS resolution.
-    '^@blend-capital/blend-sdk/node_modules/@stellar/stellar-sdk$': '<rootDir>/node_modules/@stellar/stellar-sdk',
-    '^@blend-capital/blend-sdk/node_modules/@stellar/stellar-sdk/(.*)$': '<rootDir>/node_modules/@stellar/stellar-sdk/$1',
   },
   setupFilesAfterEnv: [],
   collectCoverageFrom: [
