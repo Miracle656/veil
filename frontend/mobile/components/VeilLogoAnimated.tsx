@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 
+import { useReduceMotion } from '../hooks/useReduceMotion';
+
 /**
  * The Drape mark, forming.
  *
@@ -40,11 +42,17 @@ export function VeilLogoAnimated({
   color?: string;
   cycle?: number;
 }) {
+  const reduceMotion = useReduceMotion();
   const scale = size / GRID;
   // One driver per bar, so each can carry its own delay.
   const progress = useRef(BARS.map(() => new Animated.Value(0))).current;
 
   useEffect(() => {
+    if (reduceMotion) {
+      progress.forEach((value) => value.setValue(1));
+      return;
+    }
+
     progress.forEach((value) => value.setValue(0));
     const animation = Animated.stagger(
       STAGGER_MS,
@@ -61,7 +69,7 @@ export function VeilLogoAnimated({
     );
     animation.start();
     return () => animation.stop();
-  }, [cycle, progress]);
+  }, [cycle, progress, reduceMotion]);
 
   return (
     <View style={{ width: size, height: size }}>
