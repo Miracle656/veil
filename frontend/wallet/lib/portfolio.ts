@@ -313,7 +313,9 @@ export function buildPortfolio(
 
   // ── Compute totals ────────────────────────────────────────────────────────
   const pricedLines = lines.filter((l) => l.valueUsd !== null)
-  const pricedLp    = lpPositions.filter((p) => p.valueUsd !== null)
+  // Unverified LP legs are never counted in headline USD totals, even if a
+  // caller constructed an LpPosition with a non-null valueUsd.
+  const pricedLp    = lpPositions.filter((p) => !p.hasUnverifiedLeg && p.valueUsd !== null)
   const lpUsd       = pricedLp.length > 0
     ? pricedLp.reduce((sum, p) => sum + (p.valueUsd as number), 0)
     : null

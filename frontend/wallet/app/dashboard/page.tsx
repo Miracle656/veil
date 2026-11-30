@@ -100,6 +100,7 @@ function DashboardPageContent() {
   const [blendPositions, setBlendPositions]   = useState<BlendPosition[]>([])
   const [lpBalances, setLpBalances]           = useState<HorizonBalanceEntry[]>([])
   const [lpPoolsById, setLpPoolsById]         = useState<Record<string, HorizonLiquidityPoolRecord | null>>({})
+  const lpFetchGenRef                         = useRef(0)
   const [isFunding, setIsFunding]         = useState(false)
   const [fundingError, setFundingError]   = useState<string | null>(null)
   const [copied, setCopied]               = useState(false)
@@ -209,7 +210,7 @@ function DashboardPageContent() {
   }, [prices])
 
   const lpPositions = useMemo(
-    () => resolveLpPositions(lpBalances, lpPoolsById, prices),
+    () => resolveLpPositions(lpBalances, lpPoolsById, prices, getNetworkName()),
     [lpBalances, lpPoolsById, prices],
   )
 
@@ -317,19 +318,43 @@ function DashboardPageContent() {
           .filter(b => b.asset_type !== 'native' && parseFloat(b.balance) > 0)
           .map(b => ({ code: b.asset_code as string, issuer: b.asset_issuer ?? null, balance: b.balance }))
 
-        // Resolve held AMM LP positions against Horizon pool records in parallel.
+        // Resolve held AMM LP positions in the background (with a per-pool
+        // timeout) so a slow Horizon never stalls transaction history or the
+        // rest of the dashboard. Only update lpBalances when held LP shares
+        // actually change so users with no LP shares never re-trigger pricing.
         const heldShares = parseLpShares(rawBalances)
-        setLpBalances(rawBalances)
+        const nextLpEntries: HorizonBalanceEntry[] = heldShares.map((s) => ({
+          asset_type: 'liquidity_pool_shares',
+          liquidity_pool_id: s.poolId,
+          balance: s.shares,
+        }))
+        setLpBalances((prev) => {
+          if (
+            prev.length === nextLpEntries.length &&
+            prev.every(
+              (item, idx) =>
+                item.liquidity_pool_id === nextLpEntries[idx].liquidity_pool_id &&
+                item.balance === nextLpEntries[idx].balance,
+            )
+          ) {
+            return prev
+          }
+          return nextLpEntries
+        })
+
+        const gen = ++lpFetchGenRef.current
         if (heldShares.length > 0) {
-          const poolEntries = await Promise.all(
+          void Promise.all(
             heldShares.map(async (share) => [
               share.poolId,
               await fetchHorizonLiquidityPool(network.horizonUrl, share.poolId),
             ] as const),
-          )
-          setLpPoolsById(Object.fromEntries(poolEntries))
+          ).then((poolEntries) => {
+            if (lpFetchGenRef.current !== gen) return
+            setLpPoolsById(Object.fromEntries(poolEntries))
+          })
         } else {
-          setLpPoolsById({})
+          setLpPoolsById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
         }
 
         // Transaction history. Operations, not payments: the payments feed
@@ -532,14 +557,30 @@ function DashboardPageContent() {
   // Fetch live USDC prices from Lens after balances and LP positions load.
   // Runs in the background — does not block balance rendering and does not
   // interact with the inactivity lock (no user-activity signals are emitted).
-  const lpPriceTargets = useMemo(
-    () => collectLpPriceTargets(resolveLpPositions(lpBalances, lpPoolsById)),
-    [lpBalances, lpPoolsById],
-  )
+  // Keyed on a stable string so users with unchanged/empty LP targets never
+  // re-trigger price fetches.
+  const lpPriceTargetKey = useMemo(() => {
+    const targets = collectLpPriceTargets(
+      resolveLpPositions(lpBalances, lpPoolsById, {}, getNetworkName()),
+    )
+    return targets
+      .map((t) => (t.issuer ? `${t.code}:${t.issuer}` : t.code))
+      .sort()
+      .join(',')
+  }, [lpBalances, lpPoolsById])
+
   useEffect(() => {
+    const lpTargets = lpPriceTargetKey
+      ? lpPriceTargetKey.split(',').map((entry) => {
+          const sep = entry.indexOf(':')
+          return sep === -1
+            ? { code: entry, issuer: null }
+            : { code: entry.slice(0, sep), issuer: entry.slice(sep + 1) }
+        })
+      : []
     const targets = [
       ...assets.map(a => ({ code: a.code, issuer: a.issuer })),
-      ...lpPriceTargets,
+      ...lpTargets,
     ]
     if (targets.length === 0) return
     let cancelled = false
@@ -555,7 +596,7 @@ function DashboardPageContent() {
       }
     })
     return () => { cancelled = true }
-  }, [assets, lpPriceTargets])
+  }, [assets, lpPriceTargetKey])
 
   // Load Blend lending positions whenever the wallet address is known.
   // Best-effort: an empty array is a valid portfolio state (no positions).

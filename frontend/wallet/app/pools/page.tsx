@@ -124,6 +124,10 @@ function shortHash(hash: string): string {
   return hash.length > 18 ? `${hash.slice(0, 8)}...${hash.slice(-8)}` : hash
 }
 
+function canonicalAssetKey(meta: StellarAssetInfo): string {
+  return meta.code === 'XLM' ? 'XLM' : `${meta.code}:${meta.issuer}`
+}
+
 function isNativeAsset(meta: StellarAssetInfo): boolean {
   return meta.code === 'XLM'
 }
@@ -196,8 +200,8 @@ export default function PoolsPage() {
   const [txHash, setTxHash] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>('deposit')
-  const [depositAmountA, setDepositAmountA] = useState('')
-  const [withdrawShares, setWithdrawShares] = useState('')
+  const [depositAmountA, setDepositAmountA] = useState('1')
+  const [withdrawShares, setWithdrawShares] = useState('0')
 
   const { code: currencyCode, rate: fxRate } = useCurrency()
   useEffect(() => { hydrateCurrency() }, [])
@@ -205,7 +209,7 @@ export default function PoolsPage() {
   const server = useMemo(() => new Server(network.horizonUrl), [])
 
   const lpPositions = useMemo(
-    () => resolveLpPositions(accountBalances as HorizonBalanceEntry[], poolRecordsById, prices),
+    () => resolveLpPositions(accountBalances as HorizonBalanceEntry[], poolRecordsById, prices, network.name),
     [accountBalances, poolRecordsById, prices],
   )
 
@@ -314,7 +318,7 @@ export default function PoolsPage() {
   }, [server])
 
   const lpPriceTargets = useMemo(
-    () => collectLpPriceTargets(resolveLpPositions(accountBalances as HorizonBalanceEntry[], poolRecordsById)),
+    () => collectLpPriceTargets(resolveLpPositions(accountBalances as HorizonBalanceEntry[], poolRecordsById, {}, network.name)),
     [accountBalances, poolRecordsById],
   )
 
@@ -689,6 +693,9 @@ export default function PoolsPage() {
                   <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.4rem' }}>
                     {selectedPool.reserves[0].meta.code} / {selectedPool.reserves[1].meta.code}
                   </h2>
+                  <p style={{ fontSize: '0.7rem', fontFamily: 'Inconsolata, monospace', color: 'rgba(246,247,248,0.48)', marginTop: '0.3rem', wordBreak: 'break-all' }}>
+                    {canonicalAssetKey(selectedPool.reserves[0].meta)} / {canonicalAssetKey(selectedPool.reserves[1].meta)}
+                  </p>
                   <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.42)', marginTop: '0.35rem' }}>
                     Pool ID {shortHash(selectedPool.id)}
                   </p>
@@ -880,12 +887,35 @@ export default function PoolsPage() {
                       }}>
                         LP Position
                       </span>
+                      {pos.hasUnverifiedLeg && (
+                        <span style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 700,
+                          letterSpacing: '0.08em',
+                          textTransform: 'uppercase',
+                          color: 'rgba(212,175,55,0.85)',
+                          border: '1px solid rgba(212,175,55,0.35)',
+                          borderRadius: '4px',
+                          padding: '1px 6px',
+                        }}>
+                          Unverified
+                        </span>
+                      )}
                     </div>
                     <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.95rem', fontWeight: 600 }}>
-                      {pos.valueUsd !== null ? formatFiat(pos.valueUsd, currencyCode, fxRate) : '—'}
+                      {!pos.hasUnverifiedLeg && pos.valueUsd !== null ? formatFiat(pos.valueUsd, currencyCode, fxRate) : '—'}
                     </span>
                   </div>
                   <Row label="Underlying value" value={formatUnderlyingValue(pos)} />
+                  {pos.underlying
+                    ?.filter((leg) => leg.verification === 'unverified')
+                    .map((leg) => (
+                      <Row
+                        key={leg.priceKey}
+                        label={`${leg.code} issuer (unverified)`}
+                        value={leg.issuer ?? 'unknown'}
+                      />
+                    ))}
                   <Row label="Share of pool" value={formatPoolSharePct(pos.shareOfPool)} />
                   <Row label="LP shares" value={formatAmount(pos.shares)} />
                   <Row label="Pool ID" value={shortPoolId(pos.poolId)} />

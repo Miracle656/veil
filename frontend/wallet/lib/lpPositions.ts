@@ -7,11 +7,15 @@
  * a two-asset pool, NEVER plain asset balances — and must never be summed into
  * a plain asset balance.
  *
- * This module must stay IMPORT-FREE: it is mirrored byte-for-byte in
- * `frontend/mobile/lib/lpPositions.ts` and verified by parity tests on both
- * clients so mobile and web always report the exact same positions and values
- * for the same wallet.
+ * Every underlying leg is issuer-checked against the verified asset registry
+ * (`verifiedAsset`). An impostor token sharing a code like "USDC" is marked
+ * `unverified`, displays its issuer, and is kept out of headline USD totals.
  */
+
+import { verifiedAsset } from './assets'
+
+/** Default timeout for individual Horizon `/liquidity_pools/{id}` lookups. */
+export const DEFAULT_POOL_FETCH_TIMEOUT_MS = 8_000
 
 // ── Horizon wire shapes ───────────────────────────────────────────────────────
 
@@ -51,15 +55,27 @@ export interface RawLpShare {
   shares: string
 }
 
+export type LpAssetVerification = 'native' | 'verified' | 'unverified'
+
 /** One underlying asset leg of a resolved LP position. */
 export interface LpUnderlyingAsset {
   code: string
   issuer: string | null
   /** Canonical price-map key: `"XLM"` for native, `"CODE:ISSUER"` for issued assets. */
   priceKey: string
+  /**
+   * Issuer-checked verification status from `verifiedAsset`:
+   * - `'native'`     — XLM
+   * - `'verified'`   — exact code + issuer in the verified asset registry
+   * - `'unverified'` — anything else (including code-colliding impostors)
+   */
+  verification: LpAssetVerification
   /** User's pro-rata amount of this underlying asset, to 7 decimal places. */
   amount: string
-  /** USD value of this leg when a valid price was provided, otherwise null. */
+  /**
+   * USD value of this leg when verified/native and a valid price was provided;
+   * always `null` for unverified legs so they never enter headline totals.
+   */
   valueUsd: number | null
 }
 
@@ -77,14 +93,22 @@ export interface LpPosition {
   shareOfPool: number | null
   /** Pool swap fee in basis points (e.g. 30 = 0.30%), or null when unavailable. */
   feeBp: number | null
-  /** Display pair label (e.g. `"XLM / USDC"`), or `"Unknown pair"` when unresolved. */
+  /**
+   * Display pair label. Verified/native legs use their code (`"XLM / USDC"`);
+   * unverified legs include their issuer so impostors cannot impersonate a
+   * verified asset (`"XLM / USDC (unverified · GCOU…0000)"`).
+   * `"Unknown pair"` when unresolved.
+   */
   pair: string
+  /** True when either underlying leg is unverified by issuer. */
+  hasUnverifiedLeg: boolean
   /** Pro-rata underlying reserves for both legs, or null for unknown pairs. */
   underlying: [LpUnderlyingAsset, LpUnderlyingAsset] | null
   /**
-   * Combined USD value of both underlying legs when BOTH legs are priced;
-   * null when either leg is unpriced or the pair is unknown. Never fabricates
-   * a partial USD total as if it were the full position value.
+   * Combined USD value of both underlying legs when BOTH legs are verified (or
+   * native) and priced; `null` when either leg is unverified, unpriced, or the
+   * pair is unknown. Never fabricates a partial USD total or counts unverified
+   * legs in the headline total.
    */
   valueUsd: number | null
   /** `'known'` when pool reserves resolved cleanly; `'unknown_pair'` otherwise. */
@@ -166,6 +190,32 @@ export function parsePoolReserveAsset(
   return { code, issuer, priceKey: `${code}:${issuer}` }
 }
 
+/** Classify a pool leg's verification status using the verified asset registry. */
+export function verifyLpAsset(
+  code: string,
+  issuer: string | null,
+  network: 'mainnet' | 'testnet' = 'mainnet',
+): LpAssetVerification {
+  if (issuer === null && code.toUpperCase() === 'XLM') return 'native'
+  return verifiedAsset(code, issuer, network) ? 'verified' : 'unverified'
+}
+
+/** Shorten an issuer G-address for compact unverified leg labels. */
+export function shortIssuer(issuer: string | null): string {
+  if (!issuer) return 'unknown'
+  return issuer.length > 10 ? `${issuer.slice(0, 4)}…${issuer.slice(-4)}` : issuer
+}
+
+/** Format a single leg label: bare code when verified/native, code + issuer when unverified. */
+export function formatLpLegLabel(
+  leg: Pick<LpUnderlyingAsset, 'code' | 'issuer' | 'verification'>,
+): string {
+  if (leg.verification === 'native' || leg.verification === 'verified') {
+    return leg.code
+  }
+  return `${leg.code} (unverified · ${shortIssuer(leg.issuer)})`
+}
+
 function validPrice(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 }
@@ -178,6 +228,7 @@ function unknownPairPosition(share: RawLpShare): LpPosition {
     shareOfPool: null,
     feeBp: null,
     pair: 'Unknown pair',
+    hasUnverifiedLeg: false,
     underlying: null,
     valueUsd: null,
     status: 'unknown_pair',
@@ -196,6 +247,7 @@ export function resolveLpPosition(
   share: RawLpShare,
   pool: HorizonLiquidityPoolRecord | null | undefined,
   prices: Record<string, number | null> = {},
+  network: 'mainnet' | 'testnet' = 'mainnet',
 ): LpPosition {
   const sharesNum = Number(share.shares)
   if (!Number.isFinite(sharesNum) || sharesNum <= 0) {
@@ -231,11 +283,36 @@ export function resolveLpPosition(
   const underlyingANum = shareOfPool * reserveANum
   const underlyingBNum = shareOfPool * reserveBNum
 
-  const priceA = validPrice(prices[assetA.priceKey])
-  const priceB = validPrice(prices[assetB.priceKey])
+  const verificationA = verifyLpAsset(assetA.code, assetA.issuer, network)
+  const verificationB = verifyLpAsset(assetB.code, assetB.issuer, network)
+  const hasUnverifiedLeg = verificationA === 'unverified' || verificationB === 'unverified'
+
+  // Unverified legs are never valued into USD totals.
+  const priceA = verificationA === 'unverified' ? null : validPrice(prices[assetA.priceKey])
+  const priceB = verificationB === 'unverified' ? null : validPrice(prices[assetB.priceKey])
   const valueUsdA = priceA !== null ? underlyingANum * priceA : null
   const valueUsdB = priceB !== null ? underlyingBNum * priceB : null
-  const valueUsd = valueUsdA !== null && valueUsdB !== null ? valueUsdA + valueUsdB : null
+  const valueUsd =
+    !hasUnverifiedLeg && valueUsdA !== null && valueUsdB !== null
+      ? valueUsdA + valueUsdB
+      : null
+
+  const legA: LpUnderlyingAsset = {
+    code: assetA.code,
+    issuer: assetA.issuer,
+    priceKey: assetA.priceKey,
+    verification: verificationA,
+    amount: underlyingANum.toFixed(7),
+    valueUsd: valueUsdA,
+  }
+  const legB: LpUnderlyingAsset = {
+    code: assetB.code,
+    issuer: assetB.issuer,
+    priceKey: assetB.priceKey,
+    verification: verificationB,
+    amount: underlyingBNum.toFixed(7),
+    valueUsd: valueUsdB,
+  }
 
   return {
     poolId: share.poolId,
@@ -243,23 +320,9 @@ export function resolveLpPosition(
     totalShares: pool.total_shares,
     shareOfPool,
     feeBp: typeof pool.fee_bp === 'number' && Number.isFinite(pool.fee_bp) ? pool.fee_bp : null,
-    pair: `${assetA.code} / ${assetB.code}`,
-    underlying: [
-      {
-        code: assetA.code,
-        issuer: assetA.issuer,
-        priceKey: assetA.priceKey,
-        amount: underlyingANum.toFixed(7),
-        valueUsd: valueUsdA,
-      },
-      {
-        code: assetB.code,
-        issuer: assetB.issuer,
-        priceKey: assetB.priceKey,
-        amount: underlyingBNum.toFixed(7),
-        valueUsd: valueUsdB,
-      },
-    ],
+    pair: `${formatLpLegLabel(legA)} / ${formatLpLegLabel(legB)}`,
+    hasUnverifiedLeg,
+    underlying: [legA, legB],
     valueUsd,
     status: 'known',
   }
@@ -278,10 +341,11 @@ export function resolveLpPositions(
   balances: HorizonBalanceEntry[],
   poolsById: Record<string, HorizonLiquidityPoolRecord | null | undefined>,
   prices: Record<string, number | null> = {},
+  network: 'mainnet' | 'testnet' = 'mainnet',
 ): LpPosition[] {
   const shares = parseLpShares(balances)
   const resolved = shares.map((share) =>
-    resolveLpPosition(share, poolsById[share.poolId], prices),
+    resolveLpPosition(share, poolsById[share.poolId], prices, network),
   )
 
   resolved.sort((a, b) => {
@@ -301,17 +365,28 @@ export function resolveLpPositions(
 }
 
 /**
- * Fetch a single Horizon liquidity pool record by ID. Returns `null` on 404 or
- * any network/parse error so the caller degrades gracefully to `unknown_pair`.
+ * Fetch a single Horizon liquidity pool record by ID with a bounded timeout.
+ * Returns `null` on 404, timeout, or any network/parse error so the caller
+ * degrades gracefully to `unknown_pair` without stalling the UI.
  */
 export async function fetchHorizonLiquidityPool(
   horizonUrl: string,
   poolId: string,
   fetchFn: typeof fetch = fetch,
+  timeoutMs: number = DEFAULT_POOL_FETCH_TIMEOUT_MS,
 ): Promise<HorizonLiquidityPoolRecord | null> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timer =
+    controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null
+
   try {
     const base = horizonUrl.replace(/\/+$/, '')
-    const res = await fetchFn(`${base}/liquidity_pools/${encodeURIComponent(poolId)}`)
+    const url = `${base}/liquidity_pools/${encodeURIComponent(poolId)}`
+    const res = controller
+      ? await fetchFn(url, { signal: controller.signal })
+      : await fetchFn(url)
     if (!res.ok) return null
     const record = (await res.json()) as HorizonLiquidityPoolRecord
     if (!record || typeof record.id !== 'string' || !Array.isArray(record.reserves)) {
@@ -320,6 +395,8 @@ export async function fetchHorizonLiquidityPool(
     return record
   } catch {
     return null
+  } finally {
+    if (timer !== null) clearTimeout(timer)
   }
 }
 
@@ -333,6 +410,7 @@ export async function loadLpPositions(
   fetchPool: (poolId: string) => Promise<HorizonLiquidityPoolRecord | null>,
   prices: Record<string, number | null> = {},
   knownPools: Record<string, HorizonLiquidityPoolRecord> = {},
+  network: 'mainnet' | 'testnet' = 'mainnet',
 ): Promise<LpPosition[]> {
   const shares = parseLpShares(balances)
   if (shares.length === 0) return []
@@ -352,20 +430,23 @@ export async function loadLpPositions(
     }),
   )
 
-  return resolveLpPositions(balances, poolsById, prices)
+  return resolveLpPositions(balances, poolsById, prices, network)
 }
 
 /**
- * Collect unique underlying `{ code, issuer }` pairs from resolved LP positions
- * so callers can request USD prices for assets the user only holds inside pools.
+ * Collect unique verified/native underlying `{ code, issuer }` pairs from
+ * resolved LP positions so callers can request USD prices for assets the user
+ * only holds inside pools. Unverified legs are skipped because they are never
+ * included in headline totals.
  */
 export function collectLpPriceTargets(
   positions: LpPosition[],
 ): Array<{ code: string; issuer: string | null }> {
   const seen = new Map<string, { code: string; issuer: string | null }>()
   for (const pos of positions) {
-    if (!pos.underlying) continue
+    if (!pos.underlying || pos.hasUnverifiedLeg) continue
     for (const leg of pos.underlying) {
+      if (leg.verification === 'unverified') continue
       if (!seen.has(leg.priceKey)) {
         seen.set(leg.priceKey, { code: leg.code, issuer: leg.issuer })
       }
@@ -398,7 +479,7 @@ export function formatPoolSharePct(shareOfPool: number | null): string {
 export function formatUnderlyingValue(position: LpPosition, maxFractionDigits = 4): string {
   if (!position.underlying) return 'Underlying pair unavailable'
   const [a, b] = position.underlying
-  return `${formatLpAmount(a.amount, maxFractionDigits)} ${a.code} + ${formatLpAmount(b.amount, maxFractionDigits)} ${b.code}`
+  return `${formatLpAmount(a.amount, maxFractionDigits)} ${formatLpLegLabel(a)} + ${formatLpAmount(b.amount, maxFractionDigits)} ${formatLpLegLabel(b)}`
 }
 
 /** Shorten a 64-char Horizon liquidity pool ID for compact UI labels. */

@@ -331,16 +331,22 @@ function LpPositionRow({
   fxRate: number
   last: boolean
 }) {
-  const fiatLabel = position.valueUsd !== null
+  const fiatLabel = !position.hasUnverifiedLeg && position.valueUsd !== null
     ? formatFiat(position.valueUsd, currencyCode, fxRate)
     : '—'
 
   const warningLabel =
     position.status === 'unknown_pair'
       ? 'Unknown pair'
-      : position.valueUsd === null
-        ? 'Price unavailable'
-        : null
+      : position.hasUnverifiedLeg
+        ? 'Unverified asset — excluded from total'
+        : position.valueUsd === null
+          ? 'Price unavailable'
+          : null
+
+  const unverifiedLegs = position.underlying
+    ? position.underlying.filter((leg) => leg.verification === 'unverified')
+    : []
 
   return (
     <div style={{ paddingBottom: last ? 0 : undefined }}>
@@ -366,10 +372,37 @@ function LpPositionRow({
               >
                 LP Position
               </span>
+              {position.hasUnverifiedLeg && (
+                <span
+                  title="At least one leg of this pool is not in the verified asset registry — excluded from the headline total"
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                    color: 'rgba(212,175,55,0.75)',
+                    border: '1px solid rgba(212,175,55,0.3)',
+                    borderRadius: '4px',
+                    padding: '1px 5px',
+                    marginLeft: '6px',
+                    verticalAlign: '2px',
+                  }}
+                >
+                  Unverified
+                </span>
+              )}
             </span>
             <span className="vw-meta">
               {hideAmounts ? '••••' : formatUnderlyingValue(position)}
             </span>
+            {unverifiedLegs.map((leg) => (
+              <span
+                key={leg.priceKey}
+                style={{ fontSize: '10px', fontFamily: 'Inconsolata, monospace', color: 'rgba(212,175,55,0.75)', wordBreak: 'break-all' }}
+              >
+                {leg.code} issuer: {leg.issuer ?? 'unknown'}
+              </span>
+            ))}
             <span style={{ fontSize: '11px', color: 'rgba(246,247,248,0.4)' }}>
               {hideAmounts
                 ? '••••'
@@ -473,7 +506,7 @@ export function PortfolioSummary({
   const { lines, lpPositions = [], totalUsd, cashUsd, lendingUsd, investUsd, lpUsd = null, pricedAt } = portfolio
   const unpricedCount =
     lines.filter((l) => l.valueUsd === null).length +
-    lpPositions.filter((p) => p.valueUsd === null).length
+    lpPositions.filter((p) => p.hasUnverifiedLeg || p.valueUsd === null).length
 
   if (lines.length === 0 && lpPositions.length === 0) {
     return (
