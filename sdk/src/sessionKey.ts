@@ -408,6 +408,9 @@ export async function readSessionKeyNetworkLimits(server: rpc.Server): Promise<S
     if (settings.entries.length !== 1) throw new SessionKeyError('The network did not return its state archival settings.');
     return {
         ledgerTime: BigInt(closeTime),
-        maxEntryTtl: xdr.expectUnionVariant(settings.entries[0].val, 'configSetting').configSetting.stateArchivalSettings.maxEntryTtl,
+        maxEntryTtl: xdr.expectUnionVariant(
+            xdr.expectUnionVariant(settings.entries[0].val, 'configSetting').configSetting,
+            'configSettingStateArchival',
+        ).stateArchivalSettings.maxEntryTtl,
     };
 }
