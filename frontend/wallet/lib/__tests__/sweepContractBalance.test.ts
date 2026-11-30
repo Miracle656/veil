@@ -19,6 +19,7 @@ Object.defineProperty(global, 'crypto', {
 })
 
 import { sweepContractBalance } from '../sweepContractBalance'
+import { TX_WAIT_POLLS } from '../walletInvoke'
 import { Keypair, Account, Networks } from '@stellar/stellar-sdk'
 
 // ── Module mock ───────────────────────────────────────────────────────────────
@@ -356,7 +357,8 @@ describe('sweepContractBalance', () => {
     // Advance one retry wait at a time until the sweep settles (rejects after
     // its max attempts), rather than a fixed count that can under-fire under
     // CI load. Bounded by the poll's own attempt cap.
-    for (let i = 0; i < 60 && !settled; i++) {
+    // The cap comes from the wait itself, so this cannot fall behind it again.
+    for (let i = 0; i < TX_WAIT_POLLS + 20 && !settled; i++) {
       await jest.advanceTimersByTimeAsync(1000)
     }
 
