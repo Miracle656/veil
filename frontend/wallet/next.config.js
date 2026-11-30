@@ -66,6 +66,13 @@ const nextConfig = {
     ];
   },
   webpack: (config) => {
+    // Sources shared from sibling workspaces resolve dependencies from their own
+    // directories, not from frontend/wallet/node_modules. Pin the wallet-side
+    // Stellar SDK explicitly so those imports use the same SDK 14 API as this app.
+    config.resolve.alias = {
+      ...(config.resolve.alias || {}),
+      "@stellar/stellar-sdk": path.join(__dirname, "node_modules/@stellar/stellar-sdk"),
+    };
     // The SDK is built in its own workspace before Next compiles the wallet.
     // Leaving normal issuer-relative resolution intact lets SDK output use its
     // own Stellar SDK 17 dependency while wallet code uses its compatible SDK 14.
