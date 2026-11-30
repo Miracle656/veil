@@ -41,6 +41,30 @@ import type { WebAuthnSignature } from '@veil/sdk'
 import { inclusionFee } from './fees'
 import { walletContractErrorMessage } from './walletContractError'
 
+/**
+ * How long a transaction built here stays valid, in seconds.
+ *
+ * It was 30. On a phone with a slow connection, reading the account,
+ * simulating, a fingerprint prompt and sending can use most of that, and the
+ * transaction then expires before a ledger takes it. A real name purchase
+ * failed that way on 2026-11-30. Ninety seconds leaves room, and an expired
+ * transaction still cannot be replayed later.
+ */
+export const TX_VALID_SECONDS = 90
+
+/**
+ * How many times to ask whether the transaction landed, a second apart.
+ *
+ * Longer than the transaction is valid, on purpose: once this runs out the
+ * transaction can no longer be accepted, so "not seen" means "did not happen"
+ * and not "might still happen".
+ */
+export const TX_WAIT_POLLS = TX_VALID_SECONDS + 15
+
+/** Said when the wait runs out. It used to say only "timed out, check status manually". */
+export const TX_NOT_SEEN_MESSAGE =
+  'This did not go through in time, and it can no longer go through. Check your balance, then try again.'
+
 /** Signs a 32-byte payload with the wallet's passkey, or null if cancelled. */
 export type AuthEntrySigner = (payload: Uint8Array) => Promise<WebAuthnSignature | null>
 
@@ -64,7 +88,7 @@ export async function getWalletNonce(
       networkPassphrase,
     })
       .addOperation(new Contract(contractAddress).call('get_nonce'))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
     const sim = await rpc.simulateTransaction(probeTx)
     if (SorobanRpc.Api.isSimulationError(sim)) return null
@@ -200,7 +224,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
     networkPassphrase,
   })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   // 3. Recording-mode simulation discovers the auth entries.
@@ -287,7 +311,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
         source: ihfOp.source,
       }),
     )
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const sim2 = await rpc.simulateTransaction(signedTx)
@@ -317,7 +341,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
     )
   }
 
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < TX_WAIT_POLLS; i++) {
     const result = await rpc.getTransaction(sendResult.hash)
     if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
@@ -328,7 +352,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
     await new Promise((r) => setTimeout(r, 1_000))
   }
 
-  throw new Error('Transaction timed out — check status manually')
+  throw new Error(TX_NOT_SEEN_MESSAGE)
 }
 
 /**
@@ -363,7 +387,7 @@ export async function invokeAsFeePayer(params: {
     networkPassphrase,
   })
     .addOperation(new Contract(contractId).call(method, ...args))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const sim = await rpc.simulateTransaction(tx)
@@ -381,7 +405,7 @@ export async function invokeAsFeePayer(params: {
     )
   }
 
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < TX_WAIT_POLLS; i++) {
     const result = await rpc.getTransaction(sendResult.hash)
     if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
@@ -392,5 +416,5 @@ export async function invokeAsFeePayer(params: {
     await new Promise((r) => setTimeout(r, 1_000))
   }
 
-  throw new Error('Transaction timed out — check status manually')
+  throw new Error(TX_NOT_SEEN_MESSAGE)
 }
