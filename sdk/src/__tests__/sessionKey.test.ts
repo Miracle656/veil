@@ -81,15 +81,15 @@ const SPEC_TO_SCVAL: Record<string, string> = {
 }
 
 function assertMatchesDeployedSpec(method: string, args: xdr.ScVal[], expectedNames: string[]) {
-  const fn = specEntry(method).functionV0()
-  const inputs = fn.inputs()
-  expect(inputs.map((i) => i.name().toString())).toEqual(expectedNames)
+  const fn = xdr.expectUnionVariant(specEntry(method), 'scSpecEntryFunctionV0').functionV0
+  const inputs = fn.inputs
+  expect(inputs.map((i) => i.name.toString())).toEqual(expectedNames)
   expect(args).toHaveLength(inputs.length)
   inputs.forEach((input, i) => {
-    const type = input.type()
-    expect(args[i].switch().name).toBe(SPEC_TO_SCVAL[type.switch().name])
-    if (type.switch().name === 'scSpecTypeBytesN') {
-      expect(args[i].bytes()).toHaveLength(type.bytesN().n())
+    const type = input.type
+    expect(args[i].type).toBe(SPEC_TO_SCVAL[type.type])
+    if (type.type === 'scSpecTypeBytesN') {
+      expect(xdr.expectUnionVariant(args[i], 'scvBytes').bytes.toBytes()).toHaveLength(type.bytesN.n)
     }
   })
 }
@@ -123,14 +123,14 @@ describe('deployed interface', () => {
   })
 
   it('the stored record has exactly the deployed SessionKeyAcl fields', () => {
-    const fields = specEntry('SessionKeyAcl').udtStructV0().fields().map((f) => f.name().toString())
+    const fields = xdr.expectUnionVariant(specEntry('SessionKeyAcl'), 'scSpecEntryUdtStructV0').udtStructV0.fields.map((f) => f.name.toString())
     expect(fields.sort()).toEqual(['amount_cap', 'expiry', 'pubkey', 'selector', 'spent', 'target_contract'])
   })
 
   it('NonceMismatch is error 16 on the deployed wallet', () => {
-    const cases = specEntry('WalletError').udtErrorEnumV0().cases()
-    const nonce = cases.find((c) => c.name().toString() === 'NonceMismatch')
-    expect(nonce?.value()).toBe(16)
+    const cases = xdr.expectUnionVariant(specEntry('WalletError'), 'scSpecEntryUdtErrorEnumV0').udtErrorEnumV0.cases
+    const nonce = cases.find((c) => c.name.toString() === 'NonceMismatch')
+    expect(nonce?.value).toBe(16)
   })
 })
 
@@ -139,10 +139,10 @@ describe('buildRegisterSessionKeyCall', () => {
     const call = buildRegisterSessionKeyCall(WALLET, grant(), LIMITS)
     expect(call.contractId).toBe(WALLET)
     const [pubkey, keyId, target, selector, cap, expiry] = call.args
-    expect(Buffer.from(pubkey.bytes())).toEqual(Buffer.from(SESSION.rawPublicKey()))
-    expect(Buffer.from(keyId.bytes())).toEqual(Buffer.from(KEY_ID))
+    expect(Buffer.from(xdr.expectUnionVariant(pubkey, 'scvBytes').bytes.toBytes())).toEqual(Buffer.from(SESSION.rawPublicKey()))
+    expect(Buffer.from(xdr.expectUnionVariant(keyId, 'scvBytes').bytes.toBytes())).toEqual(Buffer.from(KEY_ID))
     expect(Address.fromScVal(target).toString()).toBe(TOKEN)
-    expect(selector.sym().toString()).toBe('transfer')
+    expect(xdr.expectUnionVariant(selector, 'scvSymbol').sym.toString()).toBe('transfer')
     expect(scValToNative(cap)).toBe(5_000_000n)
     expect(scValToNative(expiry)).toBe(LIMITS.ledgerTime + 3600n)
   })
@@ -154,9 +154,9 @@ describe('buildRegisterSessionKeyCall', () => {
       .setTimeout(30)
       .build()
     const [invoked] = hostFunctionCalls(tx)
-    expect(Address.fromScAddress(invoked.contractAddress()).toString()).toBe(WALLET)
-    expect(invoked.functionName().toString()).toBe('register_session_key')
-    expect(invoked.args().map((a) => a.toXDR('base64'))).toEqual(call.args.map((a) => a.toXDR('base64')))
+    expect(Address.fromScAddress(invoked.contractAddress).toString()).toBe(WALLET)
+    expect(invoked.functionName.toString()).toBe('register_session_key')
+    expect(invoked.args.map((a) => a.toXDR('base64'))).toEqual(call.args.map((a) => a.toXDR('base64')))
   })
 
   it.each([
@@ -209,7 +209,7 @@ describe('buildRevokeSessionKeyCall', () => {
     const call = buildRevokeSessionKeyCall(WALLET, KEY_ID)
     expect(call.contractId).toBe(WALLET)
     expect(call.args).toHaveLength(1)
-    expect(Buffer.from(call.args[0].bytes())).toEqual(Buffer.from(KEY_ID))
+    expect(Buffer.from(xdr.expectUnionVariant(call.args[0], 'scvBytes').bytes.toBytes())).toEqual(Buffer.from(KEY_ID))
   })
 
   it('refuses a key id that is not 32 bytes', () => {
@@ -255,30 +255,30 @@ describe('signAuthEntryWithSessionKey', () => {
 
   it('produces [key_id, ed25519 signature over the auth payload, wallet nonce]', () => {
     const { signature, entry } = signAuthEntryWithSessionKey(authEntry(transferCall()), options)
-    const items = signature.vec()!
+    const items = xdr.expectUnionVariant(signature, 'scvVec').vec!
     expect(items).toHaveLength(SESSION_KEY_SIGNATURE_VECTOR_LENGTH)
-    expect(items[0].switch().name).toBe('scvBytes')
-    expect(Buffer.from(items[0].bytes())).toEqual(Buffer.from(KEY_ID))
-    expect(items[1].switch().name).toBe('scvBytes')
-    expect(items[1].bytes()).toHaveLength(64)
-    expect(items[2].switch().name).toBe('scvU64')
+    expect(items[0].type).toBe('scvBytes')
+    expect(Buffer.from(xdr.expectUnionVariant(items[0], 'scvBytes').bytes.toBytes())).toEqual(Buffer.from(KEY_ID))
+    expect(items[1].type).toBe('scvBytes')
+    expect(xdr.expectUnionVariant(items[1], 'scvBytes').bytes.toBytes()).toHaveLength(64)
+    expect(items[2].type).toBe('scvU64')
     expect(scValToNative(items[2])).toBe(3n)
 
-    const cred = entry.credentials().address()
-    expect(cred.signatureExpirationLedger()).toBe(1234)
-    expect(cred.signature().toXDR('base64')).toBe(signature.toXDR('base64'))
+    const cred = xdr.expectUnionVariant(entry.credentials, 'sorobanCredentialsAddress').address
+    expect(cred.signatureExpirationLedger).toBe(1234)
+    expect(cred.signature.toXDR('base64')).toBe(signature.toXDR('base64'))
 
     const payload = hash(
       xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
         new xdr.HashIdPreimageSorobanAuthorization({
           networkId: hash(Buffer.from(NETWORK)),
-          nonce: cred.nonce(),
-          invocation: entry.rootInvocation(),
+          nonce: cred.nonce,
+          invocation: entry.rootInvocation,
           signatureExpirationLedger: 1234,
         }),
       ).toXDR(),
     )
-    expect(SESSION.verify(payload, Buffer.from(items[1].bytes()))).toBe(true)
+    expect(SESSION.verify(payload, Buffer.from(xdr.expectUnionVariant(items[1], 'scvBytes').bytes.toBytes()))).toBe(true)
   })
 
   it('refuses an entry for a call the transaction does not make', () => {
@@ -325,10 +325,10 @@ function fakeServer(response: { entries: unknown[]; latestLedger: number }) {
 
 function ledgerEntry(val: xdr.ScVal, liveUntilLedgerSeq: number) {
   const data = new xdr.ContractDataEntry({
-    ext: new xdr.ExtensionPoint(0),
+    ext: xdr.ExtensionPoint.v0(),
     contract: new Address(WALLET).toScAddress(),
-    key: sessionKeyLedgerKey(WALLET, KEY_ID).contractData().key(),
-    durability: xdr.ContractDataDurability.temporary(),
+    key: xdr.expectUnionVariant(sessionKeyLedgerKey(WALLET, KEY_ID), 'contractData').contractData.key,
+    durability: xdr.ContractDataDurability.temporary,
     val,
   })
   return { val: xdr.LedgerEntryData.contractData(data), liveUntilLedgerSeq }
@@ -336,12 +336,12 @@ function ledgerEntry(val: xdr.ScVal, liveUntilLedgerSeq: number) {
 
 describe('readSessionKey', () => {
   it('reads SessionDataKey::Acl(key_id) from temporary storage', () => {
-    const key = sessionKeyLedgerKey(WALLET, KEY_ID).contractData()
-    expect(key.durability()).toEqual(xdr.ContractDataDurability.temporary())
-    expect(Address.fromScAddress(key.contract()).toString()).toBe(WALLET)
-    const [variant, id] = key.key().vec()!
-    expect(variant.sym().toString()).toBe('Acl')
-    expect(Buffer.from(id.bytes())).toEqual(Buffer.from(KEY_ID))
+    const key = xdr.expectUnionVariant(sessionKeyLedgerKey(WALLET, KEY_ID), 'contractData').contractData
+    expect(key.durability).toEqual(xdr.ContractDataDurability.temporary)
+    expect(Address.fromScAddress(key.contract).toString()).toBe(WALLET)
+    const [variant, id] = xdr.expectUnionVariant(key.key, 'scvVec').vec!
+    expect(xdr.expectUnionVariant(variant, 'scvSymbol').sym.toString()).toBe('Acl')
+    expect(Buffer.from(xdr.expectUnionVariant(id, 'scvBytes').bytes.toBytes())).toEqual(Buffer.from(KEY_ID))
   })
 
   it('returns the record', async () => {
@@ -379,12 +379,10 @@ function authFailureEvent(wallet: string, error: xdr.ScError): xdr.DiagnosticEve
   return new xdr.DiagnosticEvent({
     inSuccessfulContractCall: false,
     event: new xdr.ContractEvent({
-      ext: new xdr.ExtensionPoint(0),
+      ext: xdr.ExtensionPoint.v0(),
       contractId: null,
-      type: xdr.ContractEventType.diagnostic(),
-      body: new xdr.ContractEventBody(
-        0,
-        new xdr.ContractEventV0({
+      type: xdr.ContractEventType.diagnostic,
+      body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({
           topics: [
             xdr.ScVal.scvSymbol('error'),
             xdr.ScVal.scvError(xdr.ScError.sceAuth(xdr.ScErrorCode.scecInvalidAction)),
@@ -429,6 +427,6 @@ describe('sessionKeyRetryableError', () => {
 
   it('walletAuthFailure returns the wallet error', () => {
     const failure = walletAuthFailure([authFailureEvent(WALLET, xdr.ScError.sceContract(20))], WALLET)
-    expect(failure?.contractCode()).toBe(20)
+    expect(failure?.contractCode).toBe(20)
   })
 })
