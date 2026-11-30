@@ -27,7 +27,6 @@
       }
     ],
     "paths": {
-      "@stellar/stellar-sdk": ["./node_modules/@stellar/stellar-sdk"],
       "@/*": [
         "./*"
       ],
