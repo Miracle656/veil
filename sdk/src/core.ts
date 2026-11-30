@@ -1388,10 +1388,8 @@ export class InvisibleWalletCore {
                 nonces.set(contractAddress, nonce);
             }
 
-            latestLedger ??= (await server.getLatestLedger()).sequence;
-            const expiration = cappedExpiration(addrCred.signatureExpirationLedger, latestLedger);
             latestLedger ??= await latestLedgerSequence(server);
-            const expiration = cappedExpiration(addrCred.signatureExpirationLedger(), latestLedger);
+            const expiration = cappedExpiration(addrCred.signatureExpirationLedger, latestLedger);
 
             const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
                 new xdr.HashIdPreimageSorobanAuthorization({
