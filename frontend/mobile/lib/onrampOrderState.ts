@@ -10,12 +10,15 @@
  *   told "nothing was charged". When the deposit window closes, they move to
  *   `waiting_late` and polling continues for `LATE_CHECK_GRACE_MS`.
  * - If a late transfer arrives during `waiting_late`, the screen moves to `done`.
- * - If the bounded grace window ends without confirmation, the screen moves to
- *   `unconfirmed` (never `failed` and never telling them to pay again) and the
- *   stored order is cleared.
- * - If the provider explicitly reports a failed/cancelled order, the screen
- *   leaves `pay`/`waiting`/`waiting_late` for `failed`, hiding the account
- *   details and stopping the poll.
+ * - If the bounded grace window ends without confirmation, the caller runs one
+ *   final status check before moving to `unconfirmed` (never `failed` and never
+ *   telling them to pay again), and the stored order is retained so the user
+ *   keeps their order reference across restarts until they dismiss it.
+ * - If the provider explicitly reports a failed/cancelled/refunded/reversed/
+ *   expired order, the screen leaves `pay`/`waiting`/`waiting_late` for
+ *   `failed`, hiding the full account details and stopping the poll. When the
+ *   user already said they paid, the stored order is retained so they do not
+ *   lose their reference.
  */
 
 export type OnrampStep =
@@ -29,15 +32,98 @@ export type OnrampStep =
   | 'expired'
   | 'failed';
 
+/** Terminal steps that keep a paid-claimed order persisted across restarts. */
+export type OnrampTerminalStep = 'failed' | 'unconfirmed';
+
+export type OnrampStatusOutcome = 'done' | 'failed' | 'pending';
+
 /**
- * How long after `expiresAt` we keep polling and retaining a saved order when
- * the user has already tapped "I've sent the transfer".
+ * How long after `expiresAt` we keep polling when the user has already tapped
+ * "I've sent the transfer".
  */
 export const LATE_CHECK_GRACE_MS = 10 * 60_000;
 
 export interface OnrampTransition {
   step: OnrampStep;
   forgetOrder: boolean;
+}
+
+const IN_PROGRESS_TOKENS = new Set([
+  'pending',
+  'processing',
+  'awaiting',
+  'queued',
+  'initiated',
+  'progress',
+]);
+
+const SUCCESS_TOKENS = new Set([
+  'complete',
+  'completed',
+  'success',
+  'succeeded',
+  'successful',
+  'delivered',
+  'settled',
+  'disbursed',
+]);
+
+const FAILURE_TOKENS = new Set([
+  'fail',
+  'failed',
+  'failure',
+  'cancel',
+  'canceled',
+  'cancelled',
+  'refund',
+  'refunded',
+  'reverse',
+  'reversed',
+  'reversal',
+  'expire',
+  'expired',
+  'timeout',
+  'timedout',
+  'rejected',
+  'declined',
+]);
+
+/**
+ * Classify a provider status string using whole-word tokens rather than bare
+ * substrings.
+ *
+ * In-progress words (`pending`, `processing`, etc.) are checked first so
+ * compound statuses like `success_pending` or `refund_pending` stay in
+ * progress. Whole-word matching ensures negated words like `incomplete` or
+ * `unsuccessful` never match `complete` or `success` and become neither done
+ * nor failed.
+ */
+export function classifyOnrampStatus(status: string): OnrampStatusOutcome {
+  const tokens = status
+    .trim()
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+
+  if (tokens.length === 0) return 'pending';
+
+  if (tokens.some((token) => IN_PROGRESS_TOKENS.has(token))) {
+    return 'pending';
+  }
+
+  if (tokens.includes('not')) {
+    return 'pending';
+  }
+
+  if (tokens.some((token) => SUCCESS_TOKENS.has(token))) {
+    return 'done';
+  }
+
+  if (tokens.some((token) => FAILURE_TOKENS.has(token))) {
+    return 'failed';
+  }
+
+  return 'pending';
 }
 
 /** True while the screen should keep polling status and running the timer. */
@@ -50,38 +136,52 @@ export function shouldPollOnramp(step: OnrampStep): boolean {
  *
  * Unpaid orders are dropped as soon as `expiresAt` passes so the app never
  * restores a closed account number to pay. Orders where the user already said
- * they sent the transfer are kept for `LATE_CHECK_GRACE_MS` past `expiresAt`
- * so polling can resume across a restart.
+ * they sent the transfer are retained even after the extra checking window
+ * ends (or after a provider failure) so the user never loses their order
+ * reference when closing and reopening the app; they are only cleared on
+ * completion or explicit user dismissal.
  */
 export function isOrderRetentionActive(
   expiresAt: string,
   paidClaimed: boolean,
   nowMs: number = Date.now(),
+  terminalStep?: OnrampTerminalStep,
 ): boolean {
+  if (paidClaimed) {
+    if (terminalStep === 'failed' || terminalStep === 'unconfirmed') {
+      return true;
+    }
+    return Number.isFinite(new Date(expiresAt).getTime());
+  }
+
   const expMs = new Date(expiresAt).getTime();
   if (!Number.isFinite(expMs)) return false;
-  const deadline = paidClaimed ? expMs + LATE_CHECK_GRACE_MS : expMs;
-  return nowMs < deadline;
+  return nowMs < expMs;
 }
 
 /**
- * Which step to restore a persisted order into on launch, or `null` if the
- * order is past its retention deadline and should be dropped.
+ * Which step to restore a persisted order into on launch, or `null` if an
+ * unpaid order is past its expiry and should be dropped.
  */
 export function resolveRestoredOnrampStep(
   expiresAt: string,
   paidClaimed: boolean,
   nowMs: number = Date.now(),
-): 'pay' | 'waiting' | 'waiting_late' | null {
-  const expMs = new Date(expiresAt).getTime();
-  if (!Number.isFinite(expMs)) return null;
-
+  terminalStep?: OnrampTerminalStep,
+): 'pay' | 'waiting' | 'waiting_late' | 'unconfirmed' | 'failed' | null {
   if (paidClaimed) {
+    if (terminalStep === 'failed') return 'failed';
+    if (terminalStep === 'unconfirmed') return 'unconfirmed';
+
+    const expMs = new Date(expiresAt).getTime();
+    if (!Number.isFinite(expMs)) return null;
     if (nowMs < expMs) return 'waiting';
     if (nowMs < expMs + LATE_CHECK_GRACE_MS) return 'waiting_late';
-    return null;
+    return 'unconfirmed';
   }
 
+  const expMs = new Date(expiresAt).getTime();
+  if (!Number.isFinite(expMs)) return null;
   return nowMs < expMs ? 'pay' : null;
 }
 
@@ -116,7 +216,7 @@ export function transitionOnTick(
 
   if (step === 'waiting') {
     if (nowMs >= validExpMs + LATE_CHECK_GRACE_MS) {
-      return { step: 'unconfirmed', forgetOrder: true };
+      return { step: 'unconfirmed', forgetOrder: false };
     }
     if (nowMs >= validExpMs) {
       return { step: 'waiting_late', forgetOrder: false };
@@ -126,7 +226,7 @@ export function transitionOnTick(
 
   if (step === 'waiting_late') {
     if (nowMs >= validExpMs + LATE_CHECK_GRACE_MS) {
-      return { step: 'unconfirmed', forgetOrder: true };
+      return { step: 'unconfirmed', forgetOrder: false };
     }
     return { step: 'waiting_late', forgetOrder: false };
   }
@@ -145,13 +245,33 @@ export function transitionOnStatus(
     return { step, forgetOrder: false };
   }
 
-  if (/complete|success|settled/i.test(status)) {
+  const outcome = classifyOnrampStatus(status);
+  if (outcome === 'done') {
     return { step: 'done', forgetOrder: true };
   }
 
-  if (/fail|cancel/i.test(status)) {
-    return { step: 'failed', forgetOrder: true };
+  if (outcome === 'failed') {
+    // Only drop the saved order automatically when the user has not claimed
+    // they sent the transfer; paid-claimed users keep their reference.
+    return { step: 'failed', forgetOrder: step === 'pay' };
   }
 
   return { step, forgetOrder: false };
+}
+
+/**
+ * Resolve the final status check performed before giving up and showing
+ * `unconfirmed` for a user who said they paid.
+ */
+export function resolveFinalStatusCheck(status: string | null): OnrampTransition {
+  if (status !== null) {
+    const outcome = classifyOnrampStatus(status);
+    if (outcome === 'done') {
+      return { step: 'done', forgetOrder: true };
+    }
+    if (outcome === 'failed') {
+      return { step: 'failed', forgetOrder: false };
+    }
+  }
+  return { step: 'unconfirmed', forgetOrder: false };
 }
