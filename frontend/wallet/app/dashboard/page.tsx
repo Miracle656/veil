@@ -46,7 +46,7 @@ import {
   parseLpShares,
   resolveLpPositions,
   type HorizonBalanceEntry,
-  type HorizonLiquidityPoolRecord,
+  type PoolLookupEntry,
 } from '@/lib/lpPositions'
 
 const network = getNetwork()
@@ -99,7 +99,7 @@ function DashboardPageContent() {
   const [pricesTimestamp, setPricesTimestamp] = useState<number>(() => cachedPricesTimestamp ?? 0)
   const [blendPositions, setBlendPositions]   = useState<BlendPosition[]>([])
   const [lpBalances, setLpBalances]           = useState<HorizonBalanceEntry[]>([])
-  const [lpPoolsById, setLpPoolsById]         = useState<Record<string, HorizonLiquidityPoolRecord | null>>({})
+  const [lpPoolsById, setLpPoolsById]         = useState<Record<string, PoolLookupEntry>>({})
   const lpFetchGenRef                         = useRef(0)
   const [isFunding, setIsFunding]         = useState(false)
   const [fundingError, setFundingError]   = useState<string | null>(null)

@@ -34,10 +34,11 @@ const USDC_TESTNET_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZL
 const AQUA_ISSUER = 'GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA'
 const FAKE_USDC_ISSUER = 'GCOUNTERFEITISSUERADDRESS0000000000000000000000000000000'
 
-const POOL_XLM_USDC = 'dd7b1ab831c273310ddbec6f97870aa83c2fbd78ce22aded37ecbf4f3380fac7'
-const POOL_XLM_FAKE_USDC = 'cc7b1ab831c273310ddbec6f97870aa83c2fbd78ce22aded37ecbf4f3380fac8'
-const POOL_XLM_AQUA = 'aa1122334455667788990011223344556677889900112233445566778899aabb'
-const POOL_UNKNOWN  = 'ff99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbb'
+const POOL_XLM_USDC      = '1'.repeat(64)
+const POOL_XLM_FAKE_USDC = '2'.repeat(64)
+const POOL_XLM_AQUA      = '3'.repeat(64)
+const POOL_UNKNOWN       = '4'.repeat(64)
+const POOL_LOAD_FAILED   = '5'.repeat(64)
 
 const XLM_USDC_RECORD: HorizonLiquidityPoolRecord = {
   id: POOL_XLM_USDC,
@@ -175,6 +176,21 @@ describe('LP position recognition and valuation', () => {
     expect(summary.totalUsd).toBeCloseTo(10, 10)
   })
 
+  it('treats a price of 0 as unpriced rather than $0.00', () => {
+    const balances: HorizonBalanceEntry[] = [
+      { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_XLM_USDC, balance: '50.0000000' },
+    ]
+    const [pos] = resolveLpPositions(
+      balances,
+      { [POOL_XLM_USDC]: XLM_USDC_RECORD },
+      { XLM: 0, [`USDC:${USDC_ISSUER}`]: 1.0 },
+      'mainnet',
+    )
+    expect(pos.underlying![0].valueUsd).toBeNull()
+    expect(pos.underlying![1].valueUsd).toBeCloseTo(50, 10)
+    expect(pos.valueUsd).toBeNull()
+  })
+
   it('leaves valueUsd null when only one underlying leg is priced (never fabricates a partial USD value)', () => {
     const balances: HorizonBalanceEntry[] = [
       { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_XLM_USDC, balance: '50.0000000' },
@@ -191,21 +207,32 @@ describe('LP position recognition and valuation', () => {
     expect(pos.valueUsd).toBeNull()
   })
 
-  it('sorts priced positions by valueUsd descending, then unpriced known, then unknown_pair', () => {
+  it('sorts priced known, unpriced known, load_failed, then unknown_pair deterministically', () => {
     const balances: HorizonBalanceEntry[] = [
       { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_UNKNOWN, balance: '10.0000000' },
+      { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_LOAD_FAILED, balance: '8.0000000' },
       { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_XLM_AQUA, balance: '200.0000000' },
       { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_XLM_USDC, balance: '50.0000000' },
     ]
     const prices = { XLM: 0.1, [`USDC:${USDC_ISSUER}`]: 1.0 }
     const positions = resolveLpPositions(
       balances,
-      { [POOL_XLM_USDC]: XLM_USDC_RECORD, [POOL_XLM_AQUA]: XLM_AQUA_RECORD },
+      {
+        [POOL_XLM_USDC]: XLM_USDC_RECORD,
+        [POOL_XLM_AQUA]: XLM_AQUA_RECORD,
+        [POOL_LOAD_FAILED]: { status: 'error' },
+        [POOL_UNKNOWN]: { status: 'not_found' },
+      },
       prices,
       'mainnet',
     )
 
-    expect(positions.map((p) => p.poolId)).toEqual([POOL_XLM_USDC, POOL_XLM_AQUA, POOL_UNKNOWN])
+    expect(positions.map((p) => p.poolId)).toEqual([
+      POOL_XLM_USDC,
+      POOL_XLM_AQUA,
+      POOL_LOAD_FAILED,
+      POOL_UNKNOWN,
+    ])
   })
 
   // ── Zero cases ────────────────────────────────────────────────────────────
@@ -230,26 +257,44 @@ describe('LP position recognition and valuation', () => {
     expect(resolveLpPositions(balances, {})).toEqual([])
   })
 
-  // ── Unknown-pair cases ────────────────────────────────────────────────────
+  // ── Unknown-pair vs load-failure cases ────────────────────────────────────
 
-  it('reports an unknown_pair position when the pool record is unavailable', () => {
+  it('distinguishes load_failed (network/timeout/5xx) from unknown_pair (404/missing)', () => {
     const balances: HorizonBalanceEntry[] = [
+      { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_LOAD_FAILED, balance: '8.0000000' },
       { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_UNKNOWN, balance: '12.5000000' },
     ]
-    const positions = resolveLpPositions(balances, {})
-    expect(positions).toHaveLength(1)
-    expect(positions[0]).toEqual({
-      poolId: POOL_UNKNOWN,
-      shares: '12.5000000',
-      totalShares: null,
-      shareOfPool: null,
-      feeBp: null,
-      pair: 'Unknown pair',
-      hasUnverifiedLeg: false,
-      underlying: null,
-      valueUsd: null,
-      status: 'unknown_pair',
+    const positions = resolveLpPositions(balances, {
+      [POOL_LOAD_FAILED]: { status: 'error' },
+      [POOL_UNKNOWN]: { status: 'not_found' },
     })
+
+    expect(positions).toEqual([
+      {
+        poolId: POOL_LOAD_FAILED,
+        shares: '8.0000000',
+        totalShares: null,
+        shareOfPool: null,
+        feeBp: null,
+        pair: 'Could not load pool',
+        hasUnverifiedLeg: false,
+        underlying: null,
+        valueUsd: null,
+        status: 'load_failed',
+      },
+      {
+        poolId: POOL_UNKNOWN,
+        shares: '12.5000000',
+        totalShares: null,
+        shareOfPool: null,
+        feeBp: null,
+        pair: 'Unknown pair',
+        hasUnverifiedLeg: false,
+        underlying: null,
+        valueUsd: null,
+        status: 'unknown_pair',
+      },
+    ])
   })
 
   it('reports unknown_pair when a pool record has malformed reserves or zero total_shares', () => {
@@ -327,14 +372,15 @@ describe('LP position recognition and valuation', () => {
 
   // ── Loader, timeout, & helpers ────────────────────────────────────────────
 
-  it('loadLpPositions fetches missing pools, reuses knownPools, and degrades failed fetches to unknown_pair', async () => {
+  it('loadLpPositions fetches missing pools, reuses knownPools, and marks thrown fetches as load_failed', async () => {
     const balances: HorizonBalanceEntry[] = [
       { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_XLM_USDC, balance: '50.0000000' },
-      { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_UNKNOWN, balance: '10.0000000' },
+      { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_LOAD_FAILED, balance: '10.0000000' },
+      { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_UNKNOWN, balance: '5.0000000' },
     ]
     const fetchPool = jest.fn(async (id: string) => {
-      if (id === POOL_UNKNOWN) throw new Error('Horizon 404')
-      return null
+      if (id === POOL_LOAD_FAILED) throw new Error('Network error')
+      return { status: 'not_found' as const }
     })
 
     const positions = await loadLpPositions(
@@ -345,20 +391,22 @@ describe('LP position recognition and valuation', () => {
       'mainnet',
     )
 
-    // XLM_USDC was in knownPools so fetchPool was only called for POOL_UNKNOWN
-    expect(fetchPool).toHaveBeenCalledTimes(1)
-    expect(fetchPool).toHaveBeenCalledWith(POOL_UNKNOWN)
-    expect(positions).toHaveLength(2)
-    expect(positions[0].status).toBe('known')
-    expect(positions[1].status).toBe('unknown_pair')
+    // XLM_USDC was in knownPools so fetchPool was called only for the 2 missing IDs
+    expect(fetchPool).toHaveBeenCalledTimes(2)
+    expect(positions.map((p) => [p.poolId, p.status])).toEqual([
+      [POOL_XLM_USDC, 'known'],
+      [POOL_LOAD_FAILED, 'load_failed'],
+      [POOL_UNKNOWN, 'unknown_pair'],
+    ])
   })
 
-  it('fetchHorizonLiquidityPool passes an AbortSignal and returns null on non-OK, timeout, or network failure', async () => {
+  it('fetchHorizonLiquidityPool distinguishes ok, 404 not_found, 5xx error, timeout, and network failure', async () => {
     const okFetch = jest.fn(async (_url: string, init?: RequestInit) => {
       expect(init?.signal).toBeDefined()
-      return { ok: true, json: async () => XLM_USDC_RECORD }
+      return { ok: true, status: 200, json: async () => XLM_USDC_RECORD }
     }) as unknown as typeof fetch
-    const notFoundFetch = jest.fn(async () => ({ ok: false })) as unknown as typeof fetch
+    const notFoundFetch = jest.fn(async () => ({ ok: false, status: 404 })) as unknown as typeof fetch
+    const serverErrFetch = jest.fn(async () => ({ ok: false, status: 503 })) as unknown as typeof fetch
     const failingFetch = jest.fn(async () => { throw new Error('offline') }) as unknown as typeof fetch
     const hangingFetch = jest.fn((_url: string, init?: RequestInit) =>
       new Promise<Response>((_resolve, reject) => {
@@ -366,10 +414,22 @@ describe('LP position recognition and valuation', () => {
       }),
     ) as unknown as typeof fetch
 
-    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_XLM_USDC, okFetch)).toEqual(XLM_USDC_RECORD)
-    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_UNKNOWN, notFoundFetch)).toBeNull()
-    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_UNKNOWN, failingFetch)).toBeNull()
-    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_UNKNOWN, hangingFetch, 20)).toBeNull()
+    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_XLM_USDC, okFetch)).toEqual({
+      status: 'ok',
+      record: XLM_USDC_RECORD,
+    })
+    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_UNKNOWN, notFoundFetch)).toEqual({
+      status: 'not_found',
+    })
+    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_LOAD_FAILED, serverErrFetch)).toEqual({
+      status: 'error',
+    })
+    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_LOAD_FAILED, failingFetch)).toEqual({
+      status: 'error',
+    })
+    expect(await fetchHorizonLiquidityPool('https://horizon.stellar.org', POOL_LOAD_FAILED, hangingFetch, 20)).toEqual({
+      status: 'error',
+    })
   })
 
   it('collectLpPriceTargets deduplicates verified underlying assets across positions', () => {
@@ -398,7 +458,7 @@ describe('LP position recognition and valuation', () => {
     expect(formatPoolSharePct(0.05)).toBe('5.00%')
     expect(formatPoolSharePct(0.00001)).toBe('<0.01%')
     expect(formatPoolSharePct(null)).toBe('—')
-    expect(shortPoolId(POOL_XLM_USDC)).toBe('dd7b1ab8…80fac7')
+    expect(shortPoolId(POOL_XLM_USDC)).toBe('11111111…111111')
 
     const [known] = resolveLpPositions(
       [{ asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_XLM_USDC, balance: '50.0000000' }],
@@ -408,16 +468,22 @@ describe('LP position recognition and valuation', () => {
     )
     expect(formatUnderlyingValue(known)).toBe('500 XLM + 50 USDC')
 
+    const [failed] = resolveLpPositions(
+      [{ asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_LOAD_FAILED, balance: '8.0000000' }],
+      { [POOL_LOAD_FAILED]: { status: 'error' } },
+    )
+    expect(formatUnderlyingValue(failed)).toBe('Could not load pool details')
+
     const [unknown] = resolveLpPositions(
       [{ asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_UNKNOWN, balance: '10.0000000' }],
-      {},
+      { [POOL_UNKNOWN]: { status: 'not_found' } },
     )
     expect(formatUnderlyingValue(unknown)).toBe('Underlying pair unavailable')
   })
 
   // ── UI rendering in PortfolioSummary ──────────────────────────────────────
 
-  it('PortfolioSummary renders labelled LP positions, unverified leg issuer disclosure, and unknown-pair fallback', () => {
+  it('PortfolioSummary renders full pool IDs, load-failure vs unknown-pair states, and unverified issuer disclosure', () => {
     const prices = {
       XLM: 0.1,
       [`USDC:${USDC_ISSUER}`]: 1.0,
@@ -427,11 +493,14 @@ describe('LP position recognition and valuation', () => {
       [
         { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_XLM_USDC, balance: '50.0000000' },
         { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_XLM_FAKE_USDC, balance: '50.0000000' },
+        { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_LOAD_FAILED, balance: '8.0000000' },
         { asset_type: 'liquidity_pool_shares', liquidity_pool_id: POOL_UNKNOWN, balance: '12.5000000' },
       ],
       {
         [POOL_XLM_USDC]: XLM_USDC_RECORD,
         [POOL_XLM_FAKE_USDC]: XLM_FAKE_USDC_RECORD,
+        [POOL_LOAD_FAILED]: { status: 'error' },
+        [POOL_UNKNOWN]: { status: 'not_found' },
       },
       prices,
       'mainnet',
@@ -457,20 +526,28 @@ describe('LP position recognition and valuation', () => {
     expect(html).toContain('$100.00')
     expect(html).toContain('Unverified')
     expect(html).toContain(FAKE_USDC_ISSUER)
+    expect(html).toContain('Could not load pool')
+    expect(html).toContain('Could not load pool details')
+    expect(html).toContain(POOL_LOAD_FAILED)
     expect(html).toContain('Unknown pair')
     expect(html).toContain('Underlying pair unavailable')
+    expect(html).toContain(POOL_UNKNOWN)
   })
 
   // ── Web pools page placeholder audit ──────────────────────────────────────
 
-  it('web pools page has no hardcoded pool data and keeps CODE:ISSUER and original defaults', () => {
+  it('web pools page has no hardcoded pool data, shows account load errors, full pool IDs, CODE:ISSUER, and original defaults', () => {
     const poolsPagePath = path.resolve(__dirname, '../../app/pools/page.tsx')
     const source = fs.readFileSync(poolsPagePath, 'utf8')
 
-    // Must fetch live pools from Horizon, use lpPositions, and display canonical CODE:ISSUER
+    // Must fetch live pools from Horizon, use lpPositions, show full pool IDs,
+    // surface account load errors, and keep CODE:ISSUER + original defaults
     expect(source).toContain('/liquidity_pools')
     expect(source).toContain("from '@/lib/lpPositions'")
     expect(source).toContain('canonicalAssetKey(selectedPool.reserves[0].meta)')
+    expect(source).toContain('accountLoadError')
+    expect(source).toContain('value={pos.poolId}')
+    expect(source).not.toContain('shortPoolId(pos.poolId)')
     expect(source).toContain("useState('1')")
     expect(source).toContain("useState('0')")
 

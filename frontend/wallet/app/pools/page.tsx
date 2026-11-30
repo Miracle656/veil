@@ -27,9 +27,8 @@ import {
   formatUnderlyingValue,
   parseLpShares,
   resolveLpPositions,
-  shortPoolId,
   type HorizonBalanceEntry,
-  type HorizonLiquidityPoolRecord,
+  type PoolLookupEntry,
 } from '@/lib/lpPositions'
 
 const Server = Horizon.Server
@@ -189,9 +188,10 @@ export default function PoolsPage() {
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [signerAddress, setSignerAddress] = useState<string | null>(null)
   const [pools, setPools] = useState<PoolView[]>([])
-  const [poolRecordsById, setPoolRecordsById] = useState<Record<string, HorizonLiquidityPoolRecord | null>>({})
+  const [poolRecordsById, setPoolRecordsById] = useState<Record<string, PoolLookupEntry>>({})
   const [selectedPoolId, setSelectedPoolId] = useState<string | null>(null)
   const [accountBalances, setAccountBalances] = useState<WalletBalance[]>([])
+  const [accountLoadError, setAccountLoadError] = useState<string | null>(null)
   const [prices, setPrices] = useState<Record<string, number | null>>({})
   const [loadingPools, setLoadingPools] = useState(true)
   const [loadingAccount, setLoadingAccount] = useState(true)
@@ -261,7 +261,7 @@ export default function PoolsPage() {
         .filter((pool): pool is PoolView => pool !== null)
       setPools(mapped)
       setPoolRecordsById((prev) => {
-        const next: Record<string, HorizonLiquidityPoolRecord | null> = { ...prev }
+        const next: Record<string, PoolLookupEntry> = { ...prev }
         for (const rec of records) {
           next[rec.id] = rec
         }
@@ -281,6 +281,7 @@ export default function PoolsPage() {
 
   const loadAccount = useCallback(async () => {
     setLoadingAccount(true)
+    setAccountLoadError(null)
     try {
       const signer = getSignerPublicKey()
       if (!signer) {
@@ -301,17 +302,25 @@ export default function PoolsPage() {
           ] as const),
         )
         setPoolRecordsById((prev) => {
-          const next: Record<string, HorizonLiquidityPoolRecord | null> = { ...prev }
-          for (const [id, record] of fetched) {
-            if (record || !(id in next)) {
-              next[id] = record
+          const next: Record<string, PoolLookupEntry> = { ...prev }
+          for (const [id, result] of fetched) {
+            if (result.status === 'ok' || !(id in next)) {
+              next[id] = result
             }
           }
           return next
         })
       }
-    } catch {
-      setAccountBalances([])
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number }; name?: string })?.response?.status
+      const name = (err as { name?: string })?.name
+      if (status === 404 || name === 'NotFoundError') {
+        // An unfunded account genuinely does not exist on-chain yet.
+        setAccountBalances([])
+      } else {
+        // Do not claim the user has no LP positions when Horizon could not be reached.
+        setAccountLoadError('Could not load account balances from Horizon. Tap Refresh to try again.')
+      }
     } finally {
       setLoadingAccount(false)
     }
@@ -854,6 +863,14 @@ export default function PoolsPage() {
               <div className="skeleton" style={{ width: '45%', height: '0.875rem' }} />
               <div className="skeleton" style={{ width: '75%', height: '1rem' }} />
             </div>
+          ) : accountLoadError ? (
+            <div className="card" role="alert" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', borderColor: 'rgba(229,72,77,0.35)' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--off-white)' }}>
+                {accountLoadError}
+              </p>
+              <Row label="Wallet address" value={walletAddress ? shortHash(walletAddress) : '-'} />
+              <Row label="Signer account" value={signerAddress ? shortHash(signerAddress) : '-'} />
+            </div>
           ) : lpPositions.length === 0 ? (
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.45)' }}>
@@ -918,7 +935,7 @@ export default function PoolsPage() {
                     ))}
                   <Row label="Share of pool" value={formatPoolSharePct(pos.shareOfPool)} />
                   <Row label="LP shares" value={formatAmount(pos.shares)} />
-                  <Row label="Pool ID" value={shortPoolId(pos.poolId)} />
+                  <Row label="Pool ID" value={pos.poolId} />
                   {pools.some((p) => p.id === pos.poolId) && (
                     <button
                       type="button"

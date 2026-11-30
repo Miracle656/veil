@@ -17,7 +17,6 @@ import {
   formatLpAmount,
   formatPoolSharePct,
   formatUnderlyingValue,
-  shortPoolId,
   type LpPosition,
 } from '@/lib/lpPositions'
 import { Amount, Label, Row, TokenIcon } from '@/components/ui/primitives'
@@ -336,13 +335,15 @@ function LpPositionRow({
     : '—'
 
   const warningLabel =
-    position.status === 'unknown_pair'
-      ? 'Unknown pair'
-      : position.hasUnverifiedLeg
-        ? 'Unverified asset — excluded from total'
-        : position.valueUsd === null
-          ? 'Price unavailable'
-          : null
+    position.status === 'load_failed'
+      ? 'Could not load pool'
+      : position.status === 'unknown_pair'
+        ? 'Unknown pair'
+        : position.hasUnverifiedLeg
+          ? 'Unverified asset — excluded from total'
+          : position.valueUsd === null
+            ? 'Price unavailable'
+            : null
 
   const unverifiedLegs = position.underlying
     ? position.underlying.filter((leg) => leg.verification === 'unverified')
@@ -408,8 +409,13 @@ function LpPositionRow({
                 ? '••••'
                 : position.shareOfPool !== null
                   ? `${formatPoolSharePct(position.shareOfPool)} of pool · ${formatLpAmount(position.shares)} shares`
-                  : `${formatLpAmount(position.shares)} shares · Pool ${shortPoolId(position.poolId)}`}
+                  : `${formatLpAmount(position.shares)} shares`}
             </span>
+            {!hideAmounts && position.shareOfPool === null && (
+              <span style={{ fontSize: '10px', fontFamily: 'Inconsolata, monospace', color: 'rgba(246,247,248,0.35)', wordBreak: 'break-all' }}>
+                Pool {position.poolId}
+              </span>
+            )}
           </span>
         </span>
         <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', flexShrink: 0 }}>

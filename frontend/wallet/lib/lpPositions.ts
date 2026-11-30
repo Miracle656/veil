@@ -79,7 +79,16 @@ export interface LpUnderlyingAsset {
   valueUsd: number | null
 }
 
-export type LpPositionStatus = 'known' | 'unknown_pair'
+export type LpPositionStatus = 'known' | 'unknown_pair' | 'load_failed'
+
+/** Outcome of fetching a Horizon `/liquidity_pools/{id}` record. */
+export type PoolFetchResult =
+  | { status: 'ok'; record: HorizonLiquidityPoolRecord }
+  | { status: 'not_found' }
+  | { status: 'error' }
+
+/** Accepted entry in a pool lookup map: either a fetch result or a raw record. */
+export type PoolLookupEntry = HorizonLiquidityPoolRecord | PoolFetchResult | null | undefined
 
 /** A user's AMM liquidity pool position, labelled and valued in underlying terms. */
 export interface LpPosition {
@@ -217,7 +226,7 @@ export function formatLpLegLabel(
 }
 
 function validPrice(value: number | null | undefined): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
 }
 
 function unknownPairPosition(share: RawLpShare): LpPosition {
@@ -235,17 +244,44 @@ function unknownPairPosition(share: RawLpShare): LpPosition {
   }
 }
 
+function loadFailedPosition(share: RawLpShare): LpPosition {
+  return {
+    poolId: share.poolId,
+    shares: share.shares,
+    totalShares: null,
+    shareOfPool: null,
+    feeBp: null,
+    pair: 'Could not load pool',
+    hasUnverifiedLeg: false,
+    underlying: null,
+    valueUsd: null,
+    status: 'load_failed',
+  }
+}
+
+function isPoolFetchResult(entry: PoolLookupEntry): entry is PoolFetchResult {
+  return (
+    entry !== null &&
+    entry !== undefined &&
+    typeof entry === 'object' &&
+    'status' in entry &&
+    (entry.status === 'ok' || entry.status === 'not_found' || entry.status === 'error')
+  )
+}
+
 /**
  * Resolve one held LP share balance against its Horizon liquidity pool record
- * and an optional USD price map (`"XLM"` / `"CODE:ISSUER"` → USD).
+ * (or fetch result) and an optional USD price map (`"XLM"` / `"CODE:ISSUER"` → USD).
  *
- * When the pool record is missing, has invalid reserves, or has non-positive
- * total shares, returns an `'unknown_pair'` position so the holding remains
- * visible without inventing a pair or value.
+ * - When the pool lookup failed (timeout, network error, 5xx), returns
+ *   `'load_failed'` so the UI reports a load failure rather than claiming the
+ *   pool does not exist.
+ * - When the pool record is 404/missing, has invalid reserves, or has
+ *   non-positive total shares, returns `'unknown_pair'`.
  */
 export function resolveLpPosition(
   share: RawLpShare,
-  pool: HorizonLiquidityPoolRecord | null | undefined,
+  poolEntry: PoolLookupEntry,
   prices: Record<string, number | null> = {},
   network: 'mainnet' | 'testnet' = 'mainnet',
 ): LpPosition {
@@ -253,6 +289,16 @@ export function resolveLpPosition(
   if (!Number.isFinite(sharesNum) || sharesNum <= 0) {
     return unknownPairPosition(share)
   }
+
+  let pool: HorizonLiquidityPoolRecord | null | undefined
+  if (isPoolFetchResult(poolEntry)) {
+    if (poolEntry.status === 'error') return loadFailedPosition(share)
+    if (poolEntry.status === 'not_found') return unknownPairPosition(share)
+    pool = poolEntry.record
+  } else {
+    pool = poolEntry
+  }
+
   if (!pool || !Array.isArray(pool.reserves) || pool.reserves.length < 2) {
     return unknownPairPosition(share)
   }
@@ -328,18 +374,25 @@ export function resolveLpPosition(
   }
 }
 
+const STATUS_RANK: Record<LpPositionStatus, number> = {
+  known: 0,
+  load_failed: 1,
+  unknown_pair: 2,
+}
+
 /**
  * Resolve all held LP positions from a Horizon account's `balances`, a map of
- * pool ID → Horizon pool record, and an optional USD price map.
+ * pool ID → Horizon pool record (or `PoolFetchResult`), and an optional USD price map.
  *
  * Output is deterministically sorted:
  *  1. Priced known positions by `valueUsd` descending
  *  2. Unpriced known positions by `pair` ascending, then `poolId` ascending
- *  3. Unknown-pair positions by `poolId` ascending
+ *  3. Load-failed positions by `poolId` ascending
+ *  4. Unknown-pair positions by `poolId` ascending
  */
 export function resolveLpPositions(
   balances: HorizonBalanceEntry[],
-  poolsById: Record<string, HorizonLiquidityPoolRecord | null | undefined>,
+  poolsById: Record<string, PoolLookupEntry>,
   prices: Record<string, number | null> = {},
   network: 'mainnet' | 'testnet' = 'mainnet',
 ): LpPosition[] {
@@ -355,7 +408,7 @@ export function resolveLpPositions(
     }
     if (a.valueUsd !== null) return -1
     if (b.valueUsd !== null) return 1
-    if (a.status !== b.status) return a.status === 'known' ? -1 : 1
+    if (a.status !== b.status) return STATUS_RANK[a.status] - STATUS_RANK[b.status]
     const pairCmp = a.pair.localeCompare(b.pair)
     if (pairCmp !== 0) return pairCmp
     return a.poolId.localeCompare(b.poolId)
@@ -366,15 +419,15 @@ export function resolveLpPositions(
 
 /**
  * Fetch a single Horizon liquidity pool record by ID with a bounded timeout.
- * Returns `null` on 404, timeout, or any network/parse error so the caller
- * degrades gracefully to `unknown_pair` without stalling the UI.
+ * Distinguishes `not_found` (HTTP 404 / malformed pool) from `error` (timeout,
+ * network error, 5xx) so callers never misreport a load failure as a missing pool.
  */
 export async function fetchHorizonLiquidityPool(
   horizonUrl: string,
   poolId: string,
   fetchFn: typeof fetch = fetch,
   timeoutMs: number = DEFAULT_POOL_FETCH_TIMEOUT_MS,
-): Promise<HorizonLiquidityPoolRecord | null> {
+): Promise<PoolFetchResult> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
   const timer =
     controller && timeoutMs > 0
@@ -387,14 +440,15 @@ export async function fetchHorizonLiquidityPool(
     const res = controller
       ? await fetchFn(url, { signal: controller.signal })
       : await fetchFn(url)
-    if (!res.ok) return null
+    if (res.status === 404) return { status: 'not_found' }
+    if (!res.ok) return { status: 'error' }
     const record = (await res.json()) as HorizonLiquidityPoolRecord
     if (!record || typeof record.id !== 'string' || !Array.isArray(record.reserves)) {
-      return null
+      return { status: 'not_found' }
     }
-    return record
+    return { status: 'ok', record }
   } catch {
-    return null
+    return { status: 'error' }
   } finally {
     if (timer !== null) clearTimeout(timer)
   }
@@ -407,7 +461,7 @@ export async function fetchHorizonLiquidityPool(
  */
 export async function loadLpPositions(
   balances: HorizonBalanceEntry[],
-  fetchPool: (poolId: string) => Promise<HorizonLiquidityPoolRecord | null>,
+  fetchPool: (poolId: string) => Promise<PoolLookupEntry>,
   prices: Record<string, number | null> = {},
   knownPools: Record<string, HorizonLiquidityPoolRecord> = {},
   network: 'mainnet' | 'testnet' = 'mainnet',
@@ -415,7 +469,7 @@ export async function loadLpPositions(
   const shares = parseLpShares(balances)
   if (shares.length === 0) return []
 
-  const poolsById: Record<string, HorizonLiquidityPoolRecord | null> = { ...knownPools }
+  const poolsById: Record<string, PoolLookupEntry> = { ...knownPools }
   const missingIds = shares
     .map((s) => s.poolId)
     .filter((id) => !(id in poolsById))
@@ -425,7 +479,7 @@ export async function loadLpPositions(
       try {
         poolsById[id] = await fetchPool(id)
       } catch {
-        poolsById[id] = null
+        poolsById[id] = { status: 'error' }
       }
     }),
   )
@@ -477,6 +531,7 @@ export function formatPoolSharePct(shareOfPool: number | null): string {
 
 /** Format a position's underlying value (e.g. `"500 XLM + 50 USDC"`). */
 export function formatUnderlyingValue(position: LpPosition, maxFractionDigits = 4): string {
+  if (position.status === 'load_failed') return 'Could not load pool details'
   if (!position.underlying) return 'Underlying pair unavailable'
   const [a, b] = position.underlying
   return `${formatLpAmount(a.amount, maxFractionDigits)} ${formatLpLegLabel(a)} + ${formatLpAmount(b.amount, maxFractionDigits)} ${formatLpLegLabel(b)}`
