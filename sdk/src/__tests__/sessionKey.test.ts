@@ -387,7 +387,7 @@ function authFailureEvent(wallet: string, error: xdr.ScError): xdr.DiagnosticEve
         new xdr.ContractEventV0({
           topics: [
             xdr.ScVal.scvSymbol('error'),
-            xdr.ScVal.scvError(xdr.ScError.sceAuth(xdr.ScErrorCode.scecInvalidAction())),
+            xdr.ScVal.scvError(xdr.ScError.sceAuth(xdr.ScErrorCode.scecInvalidAction)),
           ],
           data: xdr.ScVal.scvVec([
             xdr.ScVal.scvString('failed account authentication with error'),
@@ -412,7 +412,7 @@ describe('sessionKeyRetryableError', () => {
     ['an ACL violation', xdr.ScError.sceContract(20)],
     ['an expired key', xdr.ScError.sceContract(19)],
     ['an unknown key', xdr.ScError.sceContract(3)],
-    ['a bad ed25519 signature', xdr.ScError.sceCrypto(xdr.ScErrorCode.scecInvalidInput())],
+    ['a bad ed25519 signature', xdr.ScError.sceCrypto(xdr.ScErrorCode.scecInvalidInput)],
   ])('does not treat %s as retryable', (_label, scError) => {
     expect(sessionKeyRetryableError({ events: [authFailureEvent(WALLET, scError)] }, WALLET)).toBeNull()
   })
