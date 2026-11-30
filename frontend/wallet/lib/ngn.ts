@@ -528,6 +528,8 @@ export function payBill(params: {
   rate: number
   coin: NairaCoin
   refundAddress: string
+  /** Optional deterministic idempotency key (e.g. per recurring top-up period). */
+  idempotencyKey?: string
 }): Promise<BillOrder> {
   return call<BillOrder>('/ngn/bills', { method: 'POST', body: params })
 }

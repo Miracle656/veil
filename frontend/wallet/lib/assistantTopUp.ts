@@ -159,6 +159,17 @@ export function costUnits(amountNgn: number, ngnPerUsdc: number): bigint {
   return BigInt(Math.round(Number((amountNgn / ngnPerUsdc).toFixed(7)) * Number(USDC_UNITS)))
 }
 
+/**
+ * Deterministic idempotency key for one due period of a recurring top-up plan.
+ *
+ * One period, one order: retrying the same due period (for example after a
+ * transient network error) sends the same key so wraith does not create a
+ * second order.
+ */
+export function topUpPeriodIdempotencyKey(planId: string, dueAtMs: number): string {
+  return `recurring_topup:${planId}:period:${Math.floor(dueAtMs)}`
+}
+
 export interface TopUpResult {
   orderId: string
   /** USDC spent from the allowance, as a decimal string. */
@@ -173,7 +184,10 @@ export interface TopUpResult {
  * Pay one top-up from the allowance. Throws with a sentence the person can
  * act on. Until the draw succeeds, nothing has left the wallet.
  */
-export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | 'network' | 'amountNgn'>): Promise<TopUpResult> {
+export async function payTopUp(
+  wallet: string,
+  plan: Pick<TopUpPlan, 'phone' | 'network' | 'amountNgn'> & Partial<Pick<TopUpPlan, 'id' | 'nextRunAt'>>,
+): Promise<TopUpResult> {
   const customerRef = getCustomerRef()
   if (!isNairaVerified() || !customerRef) {
     throw new Error('Airtime needs your identity check first. Open Airtime once to complete it.')
@@ -214,6 +228,11 @@ export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | '
     await horizon.submitTransaction(trustTx)
   }
 
+  const idempotencyKey =
+    typeof plan.id === 'string' && plan.id && typeof plan.nextRunAt === 'number' && Number.isFinite(plan.nextRunAt)
+      ? topUpPeriodIdempotencyKey(plan.id, plan.nextRunAt)
+      : undefined
+
   const order = await payBill({
     customerRef,
     billCategory: 'airtime',
@@ -224,6 +243,7 @@ export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | '
     rate,
     coin: 'usdc',
     refundAddress: spender.publicKey(),
+    ...(idempotencyKey ? { idempotencyKey } : {}),
   })
   try {
     saveBillOrder({

@@ -94,3 +94,11 @@ export {
   parseAuthenticatedClearHistoryRequest,
   parseClaimedAddress,
 } from './handler.js'
+
+export {
+  assertNoNin,
+  containsNin,
+  maskPhoneNumber,
+  normalizeNigerianPhone,
+  scrubLogMessage,
+} from './privacy.js'
