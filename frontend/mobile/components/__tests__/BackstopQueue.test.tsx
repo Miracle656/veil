@@ -2,12 +2,13 @@
  * Component tests for the Blend backstop withdrawal queue presentation.
  *
  * Verifies:
- *  - Pre-deposit exit terms state the protocol queue length read from the
- *    backstop (17 days for V2, 21 days for V1) before confirmation
- *  - Queued state shows an absolute date (not a day count), emissions-stopped
- *    and pool-interest-continues facts, and a one-action reversible cancel
- *  - Matured state shows ready status, absolute date, Withdraw CTA, and
- *    reversible put-back action
+ *  - Pre-deposit exit terms state the contract-provided queue length (or the
+ *    protocol queue rule without inventing a number when unknown)
+ *  - Queued state shows an absolute date (not a day count), contract-read
+ *    facts, and a one-action reversible cancel
+ *  - Matured state shows ready status, real maturity date when present (and
+ *    no invented date when null), Withdraw CTA, and reversible put-back action
+ *  - Unparseable amounts render "Amount unavailable", never "0"
  */
 
 import { BackstopExitTerms, BackstopWithdrawalCard } from '../BackstopQueue';
@@ -45,12 +46,17 @@ const SAMPLE_WITHDRAWAL: BackstopQueuedWithdrawal = {
   shares: '1000000000',
   tokens: '1250000000',
   availableAt: NOV_19_2026,
+  contractFacts: {
+    emissionsActive: true,
+    poolBackstopRate: 1_000_000,
+    poolStatus: 0,
+  },
 };
 
 jest.setTimeout(60_000);
 
 describe('BackstopExitTerms', () => {
-  it('states the 17-day protocol queue and bad-debt purpose for a V2 backstop', async () => {
+  it('states the contract queue length and bad-debt purpose when queueDays is provided', async () => {
     let tree!: ReturnType<Renderer['create']>;
     await renderer.act(() => {
       tree = renderer.create(<BackstopExitTerms queueDays={17} />);
@@ -66,23 +72,27 @@ describe('BackstopExitTerms', () => {
     expect(summary).toContain('not a Veil policy');
     expect(summary.toLowerCase()).toContain('bad debt');
     expect(summary.toLowerCase()).not.toContain('locked savings');
-    expect(detail.toLowerCase()).toContain('emissions stop');
-    expect(detail.toLowerCase()).toContain('pool interest continues');
+    expect(detail.toLowerCase()).toContain('excluded from backstop emissions');
   });
 
-  it('reflects the 21-day queue length when rendered for a V1 backstop', async () => {
+  it('states the protocol queue honestly without inventing a day count when queueDays is omitted', async () => {
     let tree!: ReturnType<Renderer['create']>;
     await renderer.act(() => {
-      tree = renderer.create(<BackstopExitTerms queueDays={21} />);
+      tree = renderer.create(<BackstopExitTerms />);
     });
 
-    expect(text(tree.root.findByProps({ testID: 'backstop-exit-terms-heading' }))).toContain('21-day');
-    expect(text(tree.root.findByProps({ testID: 'backstop-exit-terms-summary' }))).toContain('21 days');
+    expect(text(tree.root.findByProps({ testID: 'backstop-exit-terms-heading' }))).toBe(
+      'Protocol withdrawal queue',
+    );
+    const summary = text(tree.root.findByProps({ testID: 'backstop-exit-terms-summary' }));
+    expect(summary).toContain('Blend protocol');
+    expect(summary).not.toContain('17 days');
+    expect(summary).not.toContain('21 days');
   });
 });
 
 describe('BackstopWithdrawalCard', () => {
-  it('renders the queued state with an absolute date, both facts, and one-action cancellation', async () => {
+  it('renders the queued state with an absolute date, contract-read facts, and one-action cancellation', async () => {
     const onCancel = jest.fn();
     const onWithdraw = jest.fn();
 
@@ -102,10 +112,14 @@ describe('BackstopWithdrawalCard', () => {
     expect(dateText).toBe('Available 19 November');
     expect(dateText.toLowerCase()).not.toContain('days remaining');
 
+    expect(text(tree.root.findByProps({ testID: 'backstop-withdrawal-amount' }))).toBe(
+      '125 BLND-USDC LP',
+    );
+
     const emissionsFact = text(tree.root.findByProps({ testID: 'backstop-fact-emissions' }));
-    const interestFact = text(tree.root.findByProps({ testID: 'backstop-fact-interest' }));
-    expect(emissionsFact.toLowerCase()).toContain('emissions stopped');
-    expect(interestFact.toLowerCase()).toContain('pool interest continues');
+    const poolFact = text(tree.root.findByProps({ testID: 'backstop-fact-pool' }));
+    expect(emissionsFact.toLowerCase()).toContain('excluded from backstop emissions');
+    expect(poolFact).toContain('10%');
 
     // No claim button while still queued.
     expect(tree.root.findAllByProps({ testID: 'backstop-withdraw-button' })).toHaveLength(0);
@@ -113,7 +127,7 @@ describe('BackstopWithdrawalCard', () => {
     // One-action reversible cancel.
     const cancelBtn = tree.root.findByProps({ testID: 'backstop-cancel-button' });
     const helper = text(tree.root.findByProps({ testID: 'backstop-cancel-helper' }));
-    expect(helper.toLowerCase()).toContain('emissions resume');
+    expect(helper.toLowerCase()).toContain('active backstop');
 
     await renderer.act(() => {
       (cancelBtn.props.onPress as () => void)();
@@ -122,6 +136,27 @@ describe('BackstopWithdrawalCard', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onCancel).toHaveBeenCalledWith(SAMPLE_WITHDRAWAL);
     expect(onWithdraw).not.toHaveBeenCalled();
+  });
+
+  it('surfaces on-ice / paused pool status instead of promising borrower interest continues', async () => {
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(() => {
+      tree = renderer.create(
+        <BackstopWithdrawalCard
+          withdrawal={{
+            ...SAMPLE_WITHDRAWAL,
+            contractFacts: { emissionsActive: true, poolBackstopRate: 1_000_000, poolStatus: 2 },
+          }}
+          nowSeconds={NOV_2_2026}
+          onCancel={jest.fn()}
+          onWithdraw={jest.fn()}
+        />,
+      );
+    });
+
+    const poolFact = text(tree.root.findByProps({ testID: 'backstop-fact-pool' }));
+    expect(poolFact.toLowerCase()).toContain('paused on-chain');
+    expect(poolFact.toLowerCase()).not.toContain('interest continues');
   });
 
   it('renders the matured state with Withdraw as primary action and allows putting back', async () => {
@@ -158,5 +193,40 @@ describe('BackstopWithdrawalCard', () => {
     });
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onCancel).toHaveBeenCalledWith(SAMPLE_WITHDRAWAL);
+  });
+
+  it('omits the maturity date rather than inventing one when availableAt is null', async () => {
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(() => {
+      tree = renderer.create(
+        <BackstopWithdrawalCard
+          withdrawal={{ ...SAMPLE_WITHDRAWAL, availableAt: null }}
+          nowSeconds={NOV_19_2026}
+          onCancel={jest.fn()}
+          onWithdraw={jest.fn()}
+        />,
+      );
+    });
+
+    expect(text(tree.root.findByProps({ testID: 'backstop-status-label' }))).toBe('Ready to withdraw');
+    expect(tree.root.findAllByProps({ testID: 'backstop-available-date' })).toHaveLength(0);
+  });
+
+  it('renders "Amount unavailable" rather than "0" when the amount cannot be parsed', async () => {
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(() => {
+      tree = renderer.create(
+        <BackstopWithdrawalCard
+          withdrawal={{ ...SAMPLE_WITHDRAWAL, tokens: 'not-a-number' }}
+          nowSeconds={NOV_2_2026}
+          onCancel={jest.fn()}
+          onWithdraw={jest.fn()}
+        />,
+      );
+    });
+
+    const amountText = text(tree.root.findByProps({ testID: 'backstop-withdrawal-amount' }));
+    expect(amountText).toBe('Amount unavailable');
+    expect(amountText).not.toContain('0');
   });
 });

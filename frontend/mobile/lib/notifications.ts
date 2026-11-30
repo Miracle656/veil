@@ -96,16 +96,6 @@ export async function configureNotificationChannel(): Promise<void> {
     vibrationPattern: [0, 200],
     enableVibrate: true,
   });
-
-  await Notifications.setNotificationChannelAsync('backstop', {
-    name: 'Backstop withdrawals',
-    description: 'Alerts when a Blend backstop withdrawal queue matures',
-    importance: Notifications.AndroidImportance.HIGH,
-    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
-    sound: null,
-    vibrationPattern: [0, 200],
-    enableVibrate: true,
-  });
 }
 
 export function configureNotificationHandler(): void {
@@ -264,11 +254,12 @@ function backstopNotificationStorageKey(poolId: string, availableAt: number): st
  * Schedule a local notification for the moment a Blend backstop withdrawal
  * queue matures, using the contract's `availableAt` (`Q4W.exp`) unix timestamp.
  *
- * Leaving a matured withdrawal unclaimed costs the user real missed emissions,
- * so this schedules a one-shot alert at `availableAt` (unix seconds) that opens
- * Earn on tap. The body intentionally omits balances so it is safe on a locked
- * screen. Returns the scheduled notification id, or `null` on web or if the
- * maturity timestamp has already passed.
+ * Registers the Android channel lazily here rather than in
+ * `configureNotificationChannel()` so Android users never see an unused
+ * "Backstop withdrawals" channel before a screen actually schedules one.
+ * The body intentionally omits balances so it is safe on a locked screen.
+ * Returns the scheduled notification id, or `null` on web or if the maturity
+ * timestamp has already passed.
  */
 export async function scheduleBackstopMaturityNotification(params: {
   poolId: string;
@@ -285,10 +276,22 @@ export async function scheduleBackstopMaturityNotification(params: {
   const existing = await AsyncStorage.getItem(key).catch(() => null);
   if (existing) return existing;
 
+  if (Platform.OS === 'android' && typeof Notifications.setNotificationChannelAsync === 'function') {
+    await Notifications.setNotificationChannelAsync('backstop', {
+      name: 'Backstop withdrawals',
+      description: 'Alerts when a Blend backstop withdrawal queue matures',
+      importance: Notifications.AndroidImportance.HIGH,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+      sound: null,
+      vibrationPattern: [0, 200],
+      enableVibrate: true,
+    });
+  }
+
   const id = await Notifications.scheduleNotificationAsync({
     content: {
       title: 'Backstop withdrawal ready',
-      body: `Your ${params.poolName} backstop withdrawal is available. Withdraw it or put it back so you stop missing emissions.`,
+      body: `Your ${params.poolName} backstop withdrawal is available to withdraw or return to the backstop.`,
       sound: false,
       data: {
         route: BACKSTOP_NOTIFICATION_ROUTE,
