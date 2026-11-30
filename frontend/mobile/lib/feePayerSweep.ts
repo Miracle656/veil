@@ -19,10 +19,7 @@
 import { Asset, Horizon, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
 
 import { planFeePayerRecovery, type RecoveryPlan } from './feePayerRecovery';
-<<<<<<< Updated upstream
-=======
 import { holdsOtherAssets, submitMove, type MoveAccount } from './feePayerMove';
->>>>>>> Stashed changes
 import { readBreadcrumbs } from './walletBreadcrumbs';
 
 export type AccountSnapshot = {
@@ -30,6 +27,8 @@ export type AccountSnapshot = {
   xlm: number | null;
   /** Trustlines, data entries, extra signers — anything that holds reserve. */
   subentryCount: number;
+  /** Whether the account holds any asset besides XLM. Absent means no. */
+  hasOtherAssets?: boolean;
 };
 
 export type SweepDeps = {
@@ -39,8 +38,8 @@ export type SweepDeps = {
   readCrumbSigner: (address: string) => Promise<Uint8Array | null>;
   /** The signer the wallet contract actually holds. */
   readWalletSigner: (walletAddress: string) => Promise<Uint8Array | null>;
-  /** Moves `amount` XLM from the legacy secret's account to `to`. */
-  sendXlm: (fromSecret: string, to: string, amount: string) => Promise<string>;
+  /** Moves `amount` XLM (and any other assets) from the legacy secret's account to `to`. */
+  sendXlm: (fromSecret: string, to: string, amount: string, toSecret?: string | null) => Promise<string>;
 };
 
 /** Why nothing moved: a plan's own refusal, or a failure carrying it out. */
@@ -118,6 +117,7 @@ export function snapshotFromHorizon(account: {
   return {
     xlm: native ? Number(native.balance) : 0,
     subentryCount: account.subentry_count,
+    hasOtherAssets: holdsOtherAssets(account as unknown as MoveAccount),
   };
 }
 
@@ -155,9 +155,6 @@ export const MAINNET_PASSPHRASE = Networks.PUBLIC;
  * it is the same key the proof compares against. Re-reading it would be a
  * simulation round trip for an answer we were holding.
  */
-<<<<<<< Updated upstream
-=======
-
 /**
  * Move a wallet off a fee-payer that cannot be rebuilt from its passkey.
  *
@@ -213,8 +210,6 @@ export async function migrateFeePayerToPasskey(
     return { swept: false, reason: 'sweep-failed' };
   }
 }
-
->>>>>>> Stashed changes
 export function defaultSweepDeps(
   walletSigner: Uint8Array | null,
   net: { horizonUrl: string; networkPassphrase: string },
@@ -234,6 +229,7 @@ export function defaultSweepDeps(
     },
     readCrumbSigner: async (address) => (await readBreadcrumbs(address))?.publicKeyBytes ?? null,
     readWalletSigner: async () => walletSigner,
-    sendXlm: (fromSecret, to, amount) => submitSweep(fromSecret, to, amount, net, fee),
+    sendXlm: (fromSecret, to, amount, toSecret) =>
+      submitMove({ fromSecret, to, toSecret: toSecret ?? null, xlmAmount: amount, net, fee }),
   };
 }

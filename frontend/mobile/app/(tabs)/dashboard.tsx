@@ -16,25 +16,13 @@ import { isOfframpAvailable, lastKnownAvailability } from '../../lib/offramp';
 import { ServicesDrawer } from '../../components/ServicesDrawer';
 import { AssetsList } from '../../components/AssetsList';
 import { WalletAddressChip } from '../../components/WalletAddressChip';
-<<<<<<< Updated upstream
-=======
-import { SpendingAccountWarning } from '../../components/SpendingAccountWarning';
 import { RetiredFeePayerBanner } from '../../components/RetiredFeePayerBanner';
->>>>>>> Stashed changes
 import { fontFamily } from '../../theme/typography';
 import { useTheme } from '../../hooks/useTheme';
 import type { ThemeColors } from '../../lib/theme';
-import { getWalletAddress } from '../../lib/walletStore';
 import ActivityFeed from '../../components/ActivityFeed';
 import { FeePayerBanner } from '../../components/FeePayerBanner';
 import { checkFeePayerFunding, type FeePayerFundingState } from '../../lib/feePayerCheck';
-
-/**
- * How long a healthy fee-payer result is reused before Horizon is asked again.
- * A funded account does not become unfunded on its own, and the dashboard polls
- * every 15s for the life of the screen.
- */
-const FEE_CHECK_HEALTHY_INTERVAL_MS = 5 * 60_000;
 import { useInitActivityFeed, hydrateActivityFeed, type TxRecord } from '../../lib/activityFeed';
 import { loadHorizonActivity } from '../../lib/horizonActivity';
 import { usePolling } from '../../hooks/usePolling';
@@ -45,6 +33,13 @@ import { ensureBreadcrumbs } from '../../lib/walletBreadcrumbs';
 import { ensureCorrectWalletAddress } from '../../lib/walletRepair';
 import { useNetwork } from '../../hooks/useNetwork';
 import { recheckPendingBillOrders } from '../../lib/billOrders';
+
+/**
+ * How long a healthy fee-payer result is reused before Horizon is asked again.
+ * A funded account does not become unfunded on its own, and the dashboard polls
+ * every 15s for the life of the screen.
+ */
+const FEE_CHECK_HEALTHY_INTERVAL_MS = 5 * 60_000;
 
 /** Shorten a Stellar address for the header chip: `GDKF…9QX3`. */
 function shortAddress(addr: string): string {
@@ -368,14 +363,9 @@ export default function DashboardTab() {
         reserveReason={reserveReason}
       />
 
-<<<<<<< Updated upstream
-=======
       {/* Directly under the balance, because it is about whether that balance
-          survives the phone. Renders nothing for a wallet that is not at risk. */}
-      <SpendingAccountWarning />
+          survives the phone. Renders nothing if no retired spending key has leftover funds. */}
       <RetiredFeePayerBanner onClaimed={() => { if (walletAddress) void refreshAll(walletAddress); }} />
-
->>>>>>> Stashed changes
 
       {/* Cash out is hidden unless the backend answers AND we are on mainnet.
           The Linq key lives on the backend, so without it there is no order to

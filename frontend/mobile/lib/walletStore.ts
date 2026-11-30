@@ -109,6 +109,35 @@ export async function setSignerSecret(secret: string): Promise<void> {
   return setSecureItem(await key(SecureKey.signerSecret), secret);
 }
 
+const MAX_RETIRED_FEE_PAYERS = 5;
+
+/**
+ * Previous spending secrets replaced on this device, oldest first.
+ * Kept until their accounts are confirmed empty or merged.
+ */
+export async function getRetiredFeePayerSecrets(): Promise<string[]> {
+  const raw = await getSecureItem(await key(SecureKey.retiredFeePayers));
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Keep a spending secret before replacing it so an unmerged balance stays reachable.
+ */
+export async function retireFeePayerSecret(secret: string): Promise<void> {
+  const existing = await getRetiredFeePayerSecrets();
+  if (existing.includes(secret)) return;
+  const next = [...existing, secret].slice(-MAX_RETIRED_FEE_PAYERS);
+  await setSecureItem(await key(SecureKey.retiredFeePayers), JSON.stringify(next));
+  const stored = await getRetiredFeePayerSecrets();
+  if (!stored.includes(secret)) throw new Error('Could not keep the previous spending key.');
+}
+
 /**
  * Remove a retired spending secret once its account is confirmed empty or merged.
  */
@@ -222,6 +251,7 @@ export async function clearWalletStore(): Promise<void> {
     key(SecureKey.passkeyPublicKey).then(deleteSecureItem),
     key(SecureKey.signerSecret).then(deleteSecureItem),
     key(SecureKey.additionalSigners).then(deleteSecureItem),
+    key(SecureKey.retiredFeePayers).then(deleteSecureItem),
     ...SDK_KEYS.map((k) => AsyncStorage.removeItem(`${k}${suffix}`)),
     // Clear SPP state when the wallet is removed.
     walletAddress ? clearSppDatabase(walletAddress) : Promise.resolve(),

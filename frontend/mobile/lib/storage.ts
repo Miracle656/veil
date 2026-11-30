@@ -32,6 +32,11 @@ export const SecureKey = {
    * write them (see lib/additionalSigners.ts).
    */
   additionalSigners: 'invisible_wallet_additional_signers',
+  /**
+   * Retired random-key spending secrets kept on the phone until their
+   * accounts are confirmed empty or merged.
+   */
+  retiredFeePayers: 'veil_retired_fee_payers',
 } as const;
 
 export type SecureKey = (typeof SecureKey)[keyof typeof SecureKey];
