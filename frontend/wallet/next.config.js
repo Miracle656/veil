@@ -66,17 +66,9 @@ const nextConfig = {
     ];
   },
   webpack: (config) => {
-    // Keep normal issuer-relative resolution so Blend SDK can use its pinned
-    // Stellar SDK 16 copy, while wallet modules use SDK 17. Shared source files
-    // under sibling workspaces have no local node_modules, so fall back to the
-    // SDK workspace's installed SDK 17 package for those imports.
-    config.resolve.modules = [
-      ...(config.resolve.modules || ["node_modules"]),
-      path.resolve(__dirname, "../../sdk/node_modules"),
-    ];
     // The SDK is built in its own workspace before Next compiles the wallet.
     // Leaving normal issuer-relative resolution intact lets SDK output use its
-    // own Stellar SDK 17 dependency while wallet code uses its compatible SDK 17.
+    // own Stellar SDK 17 dependency while wallet code uses its compatible SDK 14.
     // The agent package (packages/agent) is ESM TypeScript that imports its own
     // modules as './network.js' — the extension TypeScript emits. When webpack
     // compiles that source directly, those files only exist as .ts; try .ts first.
