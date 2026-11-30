@@ -1,7 +1,7 @@
 import * as bip39 from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english';
 import { p256 } from '@noble/curves/nist';
-import { sha256 } from '@noble/hashes/sha256';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { bufferToHex, hexToUint8Array } from '@veil/utils';
 import {
   Sep30Client,

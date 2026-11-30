@@ -12,6 +12,11 @@
  *
  * See `docs/PRIVACY_THREAT_MODEL.md` §11 for the full threat model and the
  * criteria that must hold before this gate can default on.
+ *
+ * Scanner note: `scanStealthAnnouncement` throws on hostile announcements
+ * (non-decodable, identity, small-order, or mixed-order ephemeral keys). Any
+ * scanning loop must catch per announcement so one hostile event cannot abort
+ * the batch.
  */
 
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -190,22 +195,26 @@ export function assertValidEd25519PublicKey(publicKey: Uint8Array) {
 
 /** Derives a raw scalar private key from arbitrary secret material and a domain label. */
 export function deriveEd25519PrivateKey(material: Uint8Array, label: string): Uint8Array {
+  assertStealthEnabled('key derivation');
   return bigIntToLittleEndian(wideReduce(sha512(concatBytes(material, utf8(label)))), 32);
 }
 
 /** Generates a random raw scalar private key using the platform CSPRNG. */
 export function randomEd25519PrivateKey(): Uint8Array {
+  assertStealthEnabled('key derivation');
   return bigIntToLittleEndian(wideReduce(sha512(randomBytes(32))), 32);
 }
 
 /** Computes the 32-byte compressed Ed25519 public key `k * B` for raw scalar `k`. */
 export function ed25519PublicKeyFromScalar(privateKey: Uint8Array): Uint8Array {
+  assertStealthEnabled('key derivation');
   const k = assertValidScalar(privateKey);
   return Point.BASE.multiply(k).toRawBytes();
 }
 
 /** Extracts spending/viewing key material from a deterministic 65-byte (r || s || v) signature. */
 export function keyMaterialFromSignature(signature: Uint8Array): StealthKeyMaterial {
+  assertStealthEnabled('key derivation');
   if (signature.length !== 65) {
     throw new Error('Expected a 65-byte signature');
   }
@@ -217,6 +226,7 @@ export function keyMaterialFromSignature(signature: Uint8Array): StealthKeyMater
 
 /** Builds spending/viewing key material from a 32+ byte secret seed (e.g. WebAuthn PRF output). */
 export function keyMaterialFromSeed(seed: Uint8Array): StealthKeyMaterial {
+  assertStealthEnabled('key derivation');
   if (seed.length < 32) {
     throw new Error('A stealth seed must be at least 32 bytes');
   }
@@ -228,6 +238,7 @@ export function deriveStealthKeys(
   material: StealthKeyMaterial,
   labels: StealthKeyLabels = REFERENCE_STEALTH_LABELS
 ): StealthKeys {
+  assertStealthEnabled('key derivation');
   return {
     spendingPrivateKey: deriveEd25519PrivateKey(material.spending, labels.spending),
     viewingPrivateKey: deriveEd25519PrivateKey(material.viewing, labels.viewing),
@@ -236,6 +247,7 @@ export function deriveStealthKeys(
 
 /** Encodes a Stellar stealth meta-address (`st:stellar:0x<spend><view>`). */
 export function encodeStealthMetaAddress(meta: StealthMetaAddress): string {
+  assertStealthEnabled('receiving');
   assertValidEd25519PublicKey(meta.spendingPublicKey);
   assertValidEd25519PublicKey(meta.viewingPublicKey);
   return `${STELLAR_META_PREFIX}${bytesToHex(concatBytes(meta.spendingPublicKey, meta.viewingPublicKey))}`;
@@ -243,6 +255,7 @@ export function encodeStealthMetaAddress(meta: StealthMetaAddress): string {
 
 /** Convenience helper to encode a meta-address directly from derived stealth keys. */
 export function metaAddressFromKeys(keys: StealthKeys): string {
+  assertStealthEnabled('receiving');
   return encodeStealthMetaAddress({
     spendingPublicKey: ed25519PublicKeyFromScalar(keys.spendingPrivateKey),
     viewingPublicKey: ed25519PublicKeyFromScalar(keys.viewingPrivateKey),
@@ -251,6 +264,7 @@ export function metaAddressFromKeys(keys: StealthKeys): string {
 
 /** Parses and strictly validates both public keys of a Stellar stealth meta-address. */
 export function parseStealthMetaAddress(meta: string): StealthMetaAddress {
+  assertStealthEnabled('sending');
   if (!meta.startsWith(STELLAR_META_PREFIX) || meta.length !== STELLAR_META_PREFIX.length + 128) {
     throw new Error('Not a stellar stealth meta-address');
   }
@@ -264,6 +278,7 @@ export function parseStealthMetaAddress(meta: string): StealthMetaAddress {
 
 /** Builds a shareable view key (viewing private key + spending public key). */
 export function viewKeyFromKeys(keys: StealthKeys): StealthViewKey {
+  assertStealthEnabled('receiving');
   return {
     viewingPrivateKey: keys.viewingPrivateKey,
     spendingPublicKey: ed25519PublicKeyFromScalar(keys.spendingPrivateKey),
@@ -272,6 +287,7 @@ export function viewKeyFromKeys(keys: StealthKeys): StealthViewKey {
 
 /** Encodes a Stellar stealth view key (`stealth-view:stellar:0x<viewPriv><spendPub>`). */
 export function encodeStealthViewKey(view: StealthViewKey): string {
+  assertStealthEnabled('receiving');
   assertValidScalar(view.viewingPrivateKey);
   assertValidEd25519PublicKey(view.spendingPublicKey);
   return `${STELLAR_VIEW_KEY_PREFIX}${bytesToHex(concatBytes(view.viewingPrivateKey, view.spendingPublicKey))}`;
@@ -279,6 +295,7 @@ export function encodeStealthViewKey(view: StealthViewKey): string {
 
 /** Parses and validates a Stellar stealth view key. */
 export function parseStealthViewKey(text: string): StealthViewKey {
+  assertStealthEnabled('receiving');
   if (!text.startsWith(STELLAR_VIEW_KEY_PREFIX) || text.length !== STELLAR_VIEW_KEY_PREFIX.length + 128) {
     throw new Error('Not a stellar stealth view key');
   }
@@ -298,6 +315,7 @@ export function parseStealthViewKey(text: string): StealthViewKey {
  * `Point.ZERO.isTorsionFree()` evaluates to `true`).
  */
 export function computeSharedPoint(privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array {
+  assertStealthEnabled('ECDH');
   const scalar = assertValidScalar(privateKey);
   const point = assertValidEd25519PublicKey(publicKey);
   const shared = point.multiply(scalar);
@@ -309,6 +327,7 @@ export function computeSharedPoint(privateKey: Uint8Array, publicKey: Uint8Array
 
 /** Hashes the 32-byte shared point to 64 bytes (`SHA-512(shared || "stealth:ed25519:secret")`). */
 export function hashSharedSecret(sharedPoint: Uint8Array): Uint8Array {
+  assertStealthEnabled('ECDH');
   if (sharedPoint.length !== 32) {
     throw new Error('Shared point must be 32 bytes');
   }
@@ -317,6 +336,7 @@ export function hashSharedSecret(sharedPoint: Uint8Array): Uint8Array {
 
 /** Derives the one-time stealth public key `P = S + (H mod L) * B`. */
 export function deriveStealthPublicKey(spendingPublicKey: Uint8Array, hashedSecret: Uint8Array): Uint8Array {
+  assertStealthEnabled('derivation');
   const spendingPoint = assertValidEd25519PublicKey(spendingPublicKey);
   const tweak = wideReduce(hashedSecret);
   const stealthPoint = spendingPoint.add(Point.BASE.multiply(tweak));
@@ -419,6 +439,7 @@ export function deriveStealthPrivateKey(
  * Nonce is deterministic from the scalar and message; verifies under standard RFC 8032.
  */
 export function signWithRawScalar(message: Uint8Array, privateKey: Uint8Array): Uint8Array {
+  assertStealthEnabled('spending');
   const a = assertValidScalar(privateKey);
   const A = Point.BASE.multiply(a).toRawBytes();
   const prefix = sha512(concatBytes(NONCE_LABEL, privateKey)).slice(32);

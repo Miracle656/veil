@@ -17,6 +17,8 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",
     "@blend-capital/blend-sdk": "^3.3.1",
+    "@noble/curves": "^1.9.7",
+    "@noble/hashes": "^2.2.0",
     "@reown/walletkit": "^1.6.0",
     "@scure/bip39": "^1.6.0",
     "@sentry/nextjs": "^8.0.0",

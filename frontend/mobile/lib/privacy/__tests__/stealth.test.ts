@@ -23,10 +23,12 @@ import {
   bytesToHex,
   computeSharedPoint,
   createStealthPayment,
+  deriveEd25519PrivateKey,
   deriveStealthKeys,
   deriveStealthPrivateKey,
   deriveStealthPublicKey,
   ed25519PublicKeyFromScalar,
+  encodeStealthMetaAddress,
   encodeStealthViewKey,
   hashSharedSecret,
   hexToBytes,
@@ -35,8 +37,10 @@ import {
   metaAddressFromKeys,
   parseStealthMetaAddress,
   parseStealthViewKey,
+  randomEd25519PrivateKey,
   scanStealthAnnouncement,
   signStealthStellarTransaction,
+  signWithRawScalar,
   stellarTransactionHash,
   verifyEd25519Signature,
   viewKeyFromKeys,
@@ -110,12 +114,44 @@ describe('stealth feature flag gate (mobile)', () => {
     expect(isStealthEnabled()).toBe(true);
   });
 
-  it('blocks stealth sending, scanning, key derivation, and signing while off', () => {
-    const keys = deriveStealthKeys(keyMaterialFromSignature(hexToBytes(REFERENCE_STELLAR_VECTOR.signature)));
-    const view = viewKeyFromKeys(keys);
+  it('blocks stealth sending, scanning, key derivation, ECDH, and raw-scalar signing while off', () => {
+    const sig = hexToBytes(REFERENCE_STELLAR_VECTOR.signature);
+    const seed = new Uint8Array(32).fill(1);
+    const spendingPriv = hexToBytes(REFERENCE_STELLAR_VECTOR.spendingPrivateKey);
+    const viewingPriv = hexToBytes(REFERENCE_STELLAR_VECTOR.viewingPrivateKey);
     const ephemeralPub = hexToBytes(REFERENCE_STELLAR_VECTOR.ephemeralPublicKey);
     const stealthPriv = hexToBytes(REFERENCE_STELLAR_VECTOR.stealthPrivateKey);
+    const dummyPub = ed25519.ExtendedPoint.BASE.toRawBytes();
+    const keys = { spendingPrivateKey: spendingPriv, viewingPrivateKey: viewingPriv };
+    const view = { viewingPrivateKey: viewingPriv, spendingPublicKey: dummyPub };
 
+    // Low-level key derivation, ECDH, meta/view-key, and raw-scalar signing exports
+    expect(() => deriveEd25519PrivateKey(seed, 'label')).toThrow(StealthFeatureDisabledError);
+    expect(() => randomEd25519PrivateKey()).toThrow(StealthFeatureDisabledError);
+    expect(() => ed25519PublicKeyFromScalar(spendingPriv)).toThrow(StealthFeatureDisabledError);
+    expect(() => keyMaterialFromSignature(sig)).toThrow(StealthFeatureDisabledError);
+    expect(() => keyMaterialFromSeed(seed)).toThrow(StealthFeatureDisabledError);
+    expect(() => deriveStealthKeys({ spending: seed, viewing: seed })).toThrow(StealthFeatureDisabledError);
+    expect(() =>
+      encodeStealthMetaAddress({ spendingPublicKey: dummyPub, viewingPublicKey: dummyPub })
+    ).toThrow(StealthFeatureDisabledError);
+    expect(() => metaAddressFromKeys(keys)).toThrow(StealthFeatureDisabledError);
+    expect(() => parseStealthMetaAddress(REFERENCE_STELLAR_VECTOR.metaAddress)).toThrow(
+      StealthFeatureDisabledError
+    );
+    expect(() => viewKeyFromKeys(keys)).toThrow(StealthFeatureDisabledError);
+    expect(() => encodeStealthViewKey(view)).toThrow(StealthFeatureDisabledError);
+    expect(() => parseStealthViewKey(REFERENCE_STELLAR_VECTOR.viewKey)).toThrow(StealthFeatureDisabledError);
+    expect(() => computeSharedPoint(viewingPriv, ephemeralPub)).toThrow(StealthFeatureDisabledError);
+    expect(() => hashSharedSecret(dummyPub)).toThrow(StealthFeatureDisabledError);
+    expect(() => deriveStealthPublicKey(dummyPub, new Uint8Array(64).fill(1))).toThrow(
+      StealthFeatureDisabledError
+    );
+    expect(() => signWithRawScalar(new TextEncoder().encode('msg'), stealthPriv)).toThrow(
+      StealthFeatureDisabledError
+    );
+
+    // Top-level send / receive / spend entry points
     expect(() => createStealthPayment(REFERENCE_STELLAR_VECTOR.metaAddress)).toThrow(
       StealthFeatureDisabledError
     );
@@ -210,15 +246,18 @@ describe('normative reference test vectors (shaibuafeez/stealth@faecde09)', () =
 });
 
 describe('hostile-input point validation (identity, non-decodable, small-order, mixed-order)', () => {
-  const keys = deriveStealthKeys(keyMaterialFromSeed(new Uint8Array(32).fill(7)));
-  const view = viewKeyFromKeys(keys);
-  const validPubHex = bytesToHex(ed25519PublicKeyFromScalar(keys.spendingPrivateKey));
-  const validHashed = hashSharedSecret(
-    computeSharedPoint(keys.viewingPrivateKey, ed25519PublicKeyFromScalar(keys.spendingPrivateKey))
-  );
+  let keys: ReturnType<typeof deriveStealthKeys>;
+  let view: ReturnType<typeof viewKeyFromKeys>;
+  let validPubHex: string;
+  let validHashed: Uint8Array;
 
   beforeEach(() => {
     process.env[STEALTH_FEATURE_FLAG] = '1';
+    keys = deriveStealthKeys(keyMaterialFromSeed(new Uint8Array(32).fill(7)));
+    view = viewKeyFromKeys(keys);
+    const spendingPub = ed25519PublicKeyFromScalar(keys.spendingPrivateKey);
+    validPubHex = bytesToHex(spendingPub);
+    validHashed = hashSharedSecret(computeSharedPoint(keys.viewingPrivateKey, spendingPub));
   });
 
   it('rejects wrong-length public keys (0, 31, and 33 bytes)', () => {

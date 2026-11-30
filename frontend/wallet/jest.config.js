@@ -18,7 +18,18 @@ const config = {
         allowSyntheticDefaultImports: true,
       },
     }],
+    // @noble/hashes v2+ ships ESM-only .js files; allow ts-jest to compile them.
+    '^.+\\.m?js$': ['ts-jest', {
+      tsconfig: {
+        allowJs: true,
+        esModuleInterop: true,
+        allowSyntheticDefaultImports: true,
+      },
+    }],
   },
+  transformIgnorePatterns: [
+    'node_modules/(?!(@noble)/)',
+  ],
   // SDK source (compiled from ../../sdk/src) imports @stellar/stellar-sdk and
   // friends, but its sibling sdk/node_modules isn't installed in the wallet CI
   // job. Add the wallet's node_modules to the resolver search path (the jest

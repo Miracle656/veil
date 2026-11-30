@@ -68,11 +68,12 @@ const nextConfig = {
   webpack: (config) => {
     // When webpack compiles SDK source files from ../../sdk/src/, it resolves
     // node_modules going up from that directory and misses the wallet's
-    // node_modules. Prepend wallet's node_modules so imports like
-    // @stellar/stellar-sdk resolve correctly regardless of the importer's path.
+    // node_modules. Keep standard 'node_modules' resolution first so nested
+    // dependencies (e.g. @noble/curves's own @noble/hashes v1) win over hoisted
+    // v2 copies, and fall back to wallet's node_modules for externalDir files.
     config.resolve.modules = [
-      path.resolve(__dirname, "node_modules"),
       ...config.resolve.modules,
+      path.resolve(__dirname, "node_modules"),
     ];
     // The agent package (packages/agent) is ESM TypeScript that imports its own
     // modules as './network.js' — the extension TypeScript emits. When webpack
