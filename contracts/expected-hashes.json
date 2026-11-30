@@ -1,9 +1,9 @@
 {
   "_comment": "SHA-256 of release wasm artifacts. Regenerate with scripts/reproducible-build.sh --update.",
   "artifacts": {
-    "factory.wasm": "4da78fd8b4d6c7b4a5c8202754c6ddf6c7ebf3b875f86c6ca0b87c175cc17b2f",
-    "invisible_wallet.wasm": "a312cbd03765a28babc7db5048e43fcae44e372ef276b2f37cc00221ccf50507",
-    "mock_wallet.wasm": "c86f7ccbdcc54674c0d428eed7bce81699d946fe3af21e78ca4d22e88ed73f1a",
+    "factory.wasm": "375f33220d611fad841c28628cad34d6cc5e8733ced45ea20f3f5f03e8570dc9",
+    "invisible_wallet.wasm": "ea5d1efa160966a8b50501e4a3522fbf00aae6489c794632b5525e8905371af5",
+    "mock_wallet.wasm": "f426338aba6ff9ffa12dec575af76af5a8d73583ad44ba2b4fbc97ede635cb5c",
     "multisig_wallet.wasm": "8d8a46da7219530a977c56a5fe1301461428d4c317fd9ccc6b2fd8dff2e144b9",
     "vault.wasm": "bddded7ee3b0700c82232f145a783cc45ac3d68dfb621b3d72266f132b80e9d7",
     "veil_masquerade.wasm": "0f36d36e0380f7884ca179cc552234569b26f873cc7366f33babb03325dcfff5",

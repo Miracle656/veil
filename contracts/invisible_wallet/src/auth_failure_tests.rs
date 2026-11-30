@@ -174,7 +174,7 @@ fn setup(env: &Env) -> (InvisibleWalletClient, [u8; 65], SigningKey) {
     client.init(
         &BytesN::from_array(env, &pub_a),
         &str_to_bytes(env, "test.veil"),
-        &str_to_bytes(env, "https://test.veil"),
+        &soroban_sdk::vec![&env, str_to_bytes(env, "https://test.veil")],
     );
     (client, pub_a, sk_a)
 }
