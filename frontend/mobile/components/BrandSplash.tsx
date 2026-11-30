@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Appearance, Image, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Appearance, Easing, Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -11,6 +11,7 @@ import {
   SPLASH_TIMING,
   splashPalette,
 } from '../lib/brandSplash';
+import { isFestiveSeason, snowColour, snowflakes } from '../lib/festive';
 import { fontFamily } from '../theme/typography';
 
 // The very files the native splash draws, so the mark is identical to the pixel.
@@ -32,6 +33,15 @@ export function BrandSplash({ onDone }: { onDone?: () => void }) {
   const screen = useRef(new Animated.Value(1)).current;
   const [gone, setGone] = useState(false);
   const finished = useRef(false);
+
+  // December only: a little snow behind the mark. Decided once, on mount.
+  const festive = useRef(isFestiveSeason()).current;
+  const flakes = useRef(festive ? snowflakes() : []).current;
+  const snow = useRef(new Animated.Value(0)).current;
+  // Off until the phone has said motion is fine, so nothing moves for someone
+  // who asked for reduced motion.
+  const [snowing, setSnowing] = useState(false);
+  const { width, height } = useWindowDimensions();
 
   useEffect(() => {
     let cancelled = false;
@@ -56,6 +66,17 @@ export function BrandSplash({ onDone }: { onDone?: () => void }) {
         holdTimer = setTimeout(finish, SPLASH_TIMING.textIn + SPLASH_TIMING.hold);
         return;
       }
+      if (festive) {
+        setSnowing(true);
+        // Its own clock, running for as long as the screen is up. It is not
+        // part of the sequence below, so it can never hold the screen open.
+        Animated.timing(snow, {
+          toValue: 1,
+          duration: SPLASH_FAILSAFE_MS,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }).start();
+      }
       animation = Animated.sequence([
         Animated.timing(text, { toValue: 1, duration: SPLASH_TIMING.textIn, useNativeDriver: true }),
         Animated.delay(SPLASH_TIMING.hold),
@@ -75,6 +96,7 @@ export function BrandSplash({ onDone }: { onDone?: () => void }) {
       clearTimeout(failsafe);
       if (holdTimer) clearTimeout(holdTimer);
       animation?.stop();
+      snow.stopAnimation();
     };
     // Runs once, on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -90,6 +112,30 @@ export function BrandSplash({ onDone }: { onDone?: () => void }) {
       accessibilityLabel={`${BRAND_NAME}, ${MAKER_PREFIX} ${MAKER_NAME}`}
       style={[StyleSheet.absoluteFill, styles.screen, { backgroundColor: palette.background, opacity: screen }]}
     >
+      {snowing ? (
+        <View testID="brand-splash-snow" style={StyleSheet.absoluteFill} pointerEvents="none">
+          {flakes.map((f, i) => (
+            <Animated.View
+              key={i}
+              style={{
+                position: 'absolute',
+                left: f.x * width,
+                top: f.y * height,
+                width: f.size,
+                height: f.size,
+                borderRadius: f.size / 2,
+                backgroundColor: snowColour(palette.scheme),
+                opacity: f.opacity,
+                transform: [
+                  { translateY: snow.interpolate({ inputRange: [0, 1], outputRange: [0, f.fall * height] }) },
+                  { translateX: snow.interpolate({ inputRange: [0, 1], outputRange: [0, f.drift] }) },
+                ],
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
+
       {/* Centred on the full window, exactly where the native splash put it. */}
       <View style={styles.centre} pointerEvents="none">
         <Image source={MARK[palette.scheme]} style={styles.mark} resizeMode="contain" />
