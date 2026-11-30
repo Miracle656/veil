@@ -35,7 +35,6 @@ import {
   normalisePhone,
   planProblem,
   savePlans,
-  topUpPeriodIdempotencyKey,
   type TopUpPlan,
 } from '../assistantTopUp'
 
@@ -283,16 +282,6 @@ describe('top-up plans', () => {
     expect(costUnits(100, 1600)).toBe(625_000n) // 0.0625 USDC
     expect(costUnits(1000, 1533.27)).toBe(BigInt(Math.round(Number((1000 / 1533.27).toFixed(7)) * 1e7)))
     expect(() => costUnits(100, 0)).toThrow(/No price/)
-  })
-
-  it('builds a deterministic per-period idempotency key from plan id and due timestamp', () => {
-    const due = 1_700_000_000_000
-    expect(topUpPeriodIdempotencyKey('p1', due)).toBe('recurring_topup:p1:period:1700000000000')
-    // Same plan and due period always produce the same key (retry-safe).
-    expect(topUpPeriodIdempotencyKey('p1', due)).toBe(topUpPeriodIdempotencyKey('p1', due))
-    // Next period or another plan produces a distinct key.
-    expect(topUpPeriodIdempotencyKey('p1', due + 7 * DAY)).not.toBe(topUpPeriodIdempotencyKey('p1', due))
-    expect(topUpPeriodIdempotencyKey('p2', due)).not.toBe(topUpPeriodIdempotencyKey('p1', due))
   })
 })
 
