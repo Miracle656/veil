@@ -360,7 +360,7 @@ describe('sweepContractBalance', () => {
       await jest.advanceTimersByTimeAsync(1000)
     }
 
-    await expect(promise).rejects.toThrow('Transaction timed out')
+    await expect(promise).rejects.toThrow('did not go through in time')
 
     jest.useRealTimers()
   })
