@@ -13,7 +13,9 @@
  *  - any call into their own wallet contract (adding a signer or a guardian
  *    is how a wallet is taken over);
  *  - `approve` on any token, which hands out a standing allowance that
- *    outlives this window;
+ *    outlives this window. One narrow case is read instead of refused: a
+ *    short, capped allowance to a contract the app has listed, such as
+ *    Circle's token messenger (see `readAllowance`);
  *  - deploying a contract;
  *  - sending more XLM or USDC than one Connect payment may carry.
  *
@@ -81,10 +83,27 @@ export type Movement = {
   amount: string | null
 }
 
+/**
+ * A short allowance one of the calls gives a contract to take tokens from the person's own address
+ * (`approve`). Shown next to the money that leaves, because what it allows is money that can leave.
+ */
+export type Allowance = {
+  token: string
+  /** 'XLM' or 'USDC': an allowance is only ever given on a token Veil knows. */
+  code: string
+  from: ApprovalSigner
+  /** The contract that may take it, in full. */
+  spender: string
+  raw: bigint
+  amount: string
+  /** How many ledgers it lasts from now. About five seconds each. */
+  expiresInLedgers: number
+}
+
 export type Approval = { signer: ApprovalSigner; calls: ApprovedCall[] }
 
 export type AuthReading =
-  | { ok: true; approvals: Approval[]; movements: Movement[]; digest: string }
+  | { ok: true; approvals: Approval[]; movements: Movement[]; allowances: Allowance[]; digest: string }
   | { ok: false; reason: string }
 
 export type AuthContext = {
@@ -94,9 +113,19 @@ export type AuthContext = {
   spending: string
   /** Token contracts Veil can name, by contract id. Both use seven decimals. */
   knownTokens: Record<string, string>
+  /** The contracts this app may give an allowance to on this network (`ConnectApp.spenders`). */
+  spenders?: string[]
+  /** The latest ledger. Without it no allowance can be read, so none is allowed. */
+  latestLedger?: number | null
 }
 
 const STROOPS = 10_000_000n
+
+/**
+ * The longest an allowance may last, in ledgers: about twelve minutes. Long enough to read a screen
+ * and use a passkey, short enough that it is gone before it is anything but part of this one call.
+ */
+export const MAX_ALLOWANCE_LEDGERS = 150
 
 function wholeUnits(raw: bigint): string {
   const sign = raw < 0n ? '-' : ''
@@ -115,6 +144,59 @@ function addressOf(value: xdr.ScVal | undefined): string | null {
   } catch {
     return null
   }
+}
+
+function ledgerOf(value: xdr.ScVal | undefined): number | null {
+  try {
+    return value && value.switch().name === 'scvU32' ? value.u32() : null
+  } catch {
+    return null
+  }
+}
+
+const NO_STANDING_ALLOWANCE =
+  'This call would let a contract keep spending from your wallet later. Veil does not approve that from another app.'
+
+/**
+ * A call to `approve` on a token, read as an allowance, or why it is refused.
+ *
+ * A token's `approve(from, spender, amount, expiration_ledger)` lets `spender` take up to `amount`
+ * from `from` until the ledger `expiration_ledger`. Veil refuses that from another app, with one
+ * narrow exception for an app that takes tokens through a contract such as Circle's token messenger,
+ * which pulls them with `transfer_from` inside the same transaction. All of these must hold:
+ *
+ *  - the token is one Veil knows (XLM or USDC), so the amount can be written in whole units;
+ *  - it is the person's own address that gives it;
+ *  - the spender is on this app's list for this network (`ConnectApp.spenders`), which Veil read;
+ *  - the amount is not more than one request may carry;
+ *  - it ends within `MAX_ALLOWANCE_LEDGERS` of the latest ledger, and has not already ended.
+ *
+ * Anything else is the same refusal as before, in the same words.
+ */
+function readAllowance(
+  contract: string,
+  args: xdr.ScVal[],
+  signer: ApprovalSigner,
+  owner: string,
+  ctx: AuthContext,
+): Allowance | string {
+  const code = ctx.knownTokens[contract] ?? null
+  if (!code || args.length !== 4) return NO_STANDING_ALLOWANCE
+  const from = addressOf(args[0])
+  const spender = addressOf(args[1])
+  const raw = amountOf(args[2])
+  const expiry = ledgerOf(args[3])
+  if (from !== owner || spender === null || raw === null || expiry === null) return NO_STANDING_ALLOWANCE
+  if (!(ctx.spenders ?? []).includes(spender)) return NO_STANDING_ALLOWANCE
+  if (raw < 0n) return 'This call moves a negative amount, which Veil does not approve.'
+  if (raw > BigInt(MAX_PAY_AMOUNT) * STROOPS) {
+    return `This call would allow more than ${MAX_PAY_AMOUNT} ${code} to be taken, which is over the limit for one request.`
+  }
+  const latest = ctx.latestLedger
+  if (latest === null || latest === undefined) return NO_STANDING_ALLOWANCE
+  if (expiry < latest) return 'This call gives an allowance that has already ended, so Veil does not approve it.'
+  if (expiry - latest > MAX_ALLOWANCE_LEDGERS) return NO_STANDING_ALLOWANCE
+  return { token: contract, code, from: signer, spender, raw, amount: wholeUnits(raw), expiresInLedgers: expiry - latest }
 }
 
 function amountOf(value: xdr.ScVal | undefined): bigint | null {
@@ -166,6 +248,7 @@ function tokenMovement(
 export function readAuthEntries(entries: xdr.SorobanAuthorizationEntry[], ctx: AuthContext): AuthReading {
   const approvals: Approval[] = []
   const movements: Movement[] = []
+  const allowances: Allowance[] = []
   const parts: string[] = []
 
   for (const entry of entries) {
@@ -204,8 +287,12 @@ export function readAuthEntries(entries: xdr.SorobanAuthorizationEntry[], ctx: A
         return
       }
       if (method === 'approve') {
-        stop.reason = 'This call would let a contract keep spending from your wallet later. Veil does not approve that from another app.'
-        return
+        const allowance = readAllowance(contract, args, signer, owner, ctx)
+        if (typeof allowance === 'string') {
+          stop.reason = allowance
+          return
+        }
+        allowances.push(allowance)
       }
 
       const moved = tokenMovement(method, args)
@@ -240,5 +327,5 @@ export function readAuthEntries(entries: xdr.SorobanAuthorizationEntry[], ctx: A
   }
 
   parts.sort()
-  return { ok: true, approvals, movements, digest: hash(Buffer.from(parts.join('|'))).toString('hex') }
+  return { ok: true, approvals, movements, allowances, digest: hash(Buffer.from(parts.join('|'))).toString('hex') }
 }

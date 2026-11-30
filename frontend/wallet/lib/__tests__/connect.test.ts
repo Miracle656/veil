@@ -6,6 +6,7 @@ import {
   encodePending,
   getConnectApp,
   isAllowedContract,
+  isAllowedSpender,
   isAllowedOrigin,
   parseConnectRequest,
   referenceMemo,
@@ -315,6 +316,19 @@ describe('contract calls (invoke)', () => {
 
     it('allows nothing for an app with no list', () => {
       expect(isAllowedContract({ id: 'x', name: 'X', origins: [] }, 'mainnet', C_ADDRESS)).toBe(false)
+    })
+
+    it('allows an allowance only to a listed spender, on the network it is listed for', () => {
+      const withSpender = { ...app, spenders: { mainnet: [C_ADDRESS] } }
+      expect(isAllowedSpender(withSpender, 'mainnet', C_ADDRESS)).toBe(true)
+      expect(isAllowedSpender(withSpender, 'testnet', C_ADDRESS)).toBe(false)
+      expect(isAllowedSpender(withSpender, 'mainnet', 'C' + 'D'.repeat(55))).toBe(false)
+      expect(isAllowedSpender(app, 'testnet', C_ADDRESS)).toBe(false)
+    })
+
+    it('the local demo app has no spender either: an allowance is never open-ended', () => {
+      const demo = getConnectApp('demo', true)
+      expect(demo && isAllowedSpender(demo, 'mainnet', C_ADDRESS)).toBe(false)
     })
 
     it('no live or partner-test app may call any contract it likes', () => {

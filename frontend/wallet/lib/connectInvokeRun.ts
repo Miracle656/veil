@@ -20,10 +20,17 @@ import {
   rpc as SorobanRpc,
 } from '@stellar/stellar-sdk'
 
-import type { ConnectRequest } from './connect'
-import { invokeArgsToScVals, readAuthEntries, type Approval, type AuthContext, type Movement } from './connectInvoke'
+import type { ConnectApp, ConnectRequest } from './connect'
+import {
+  invokeArgsToScVals,
+  readAuthEntries,
+  type Allowance,
+  type Approval,
+  type AuthContext,
+  type Movement,
+} from './connectInvoke'
 import { inclusionFee } from './fees'
-import { getNetwork, getUsdcIssuer } from './network'
+import { getNetwork, getNetworkName, getUsdcIssuer } from './network'
 import { requirePasskey } from './passkeyAuth'
 import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
 import { getDeploymentState } from './walletDeployment'
@@ -34,6 +41,7 @@ export type InvokeRequest = Extract<ConnectRequest, { type: 'invoke' }>
 export type InvokePreview = {
   approvals: Approval[]
   movements: Movement[]
+  allowances: Allowance[]
   digest: string
   /** The network's charge for the call, in XLM, as the simulation estimates it. */
   feeXlm: string
@@ -44,7 +52,12 @@ export type InvokePreview = {
 /** A sentence the person can act on. Nothing was signed when this is thrown. */
 export class InvokeRefused extends Error {}
 
-function authContext(wallet: string, spending: string): AuthContext {
+function authContext(
+  wallet: string,
+  spending: string,
+  app: ConnectApp,
+  latestLedger: number,
+): AuthContext {
   const { networkPassphrase } = getNetwork()
   const knownTokens: Record<string, string> = {
     [Asset.native().contractId(networkPassphrase)]: 'XLM',
@@ -54,11 +67,17 @@ function authContext(wallet: string, spending: string): AuthContext {
   } catch {
     // USDC is not set up on this network: its contract is then shown by id.
   }
-  return { wallet, spending, knownTokens }
+  return {
+    wallet,
+    spending,
+    knownTokens,
+    spenders: app.spenders?.[getNetworkName()] ?? [],
+    latestLedger,
+  }
 }
 
 /** Simulate the call and read what it asks the person to approve. Signs nothing. */
-export async function previewInvoke(request: InvokeRequest, wallet: string): Promise<InvokePreview> {
+export async function previewInvoke(request: InvokeRequest, wallet: string, app: ConnectApp): Promise<InvokePreview> {
   const network = getNetwork()
   const feePayer = getFeePayerKeypair()
   const rpc = new SorobanRpc.Server(network.rpcUrl)
@@ -89,7 +108,8 @@ export async function previewInvoke(request: InvokeRequest, wallet: string): Pro
   }
   const ok = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse
 
-  const reading = readAuthEntries(ok.result?.auth ?? [], authContext(wallet, feePayer.publicKey()))
+  const { sequence: latestLedger } = await rpc.getLatestLedger()
+  const reading = readAuthEntries(ok.result?.auth ?? [], authContext(wallet, feePayer.publicKey(), app, latestLedger))
   if (!reading.ok) throw new InvokeRefused(reading.reason)
 
   // A call the wallet must approve needs the wallet to exist on chain.
@@ -103,6 +123,7 @@ export async function previewInvoke(request: InvokeRequest, wallet: string): Pro
   return {
     approvals: reading.approvals,
     movements: reading.movements,
+    allowances: reading.allowances,
     digest: reading.digest,
     feeXlm,
     spending: feePayer.publicKey(),
@@ -117,10 +138,14 @@ export async function runInvoke(
   request: InvokeRequest,
   wallet: string,
   preview: Pick<InvokePreview, 'digest' | 'approvals'>,
+  app: ConnectApp,
 ): Promise<{ hash: string; result: string | null; spending: string }> {
   const network = getNetwork()
   const feePayer = getFeePayerKeypair()
-  const ctx = authContext(wallet, feePayer.publicKey())
+  // Read again at the ledger it is now: an allowance that was inside its time limit when it was
+  // shown is checked against the limit again when it is signed.
+  const { sequence: latestLedger } = await new SorobanRpc.Server(network.rpcUrl).getLatestLedger()
+  const ctx = authContext(wallet, feePayer.publicKey(), app, latestLedger)
 
   // The wallet's own approval is a passkey prompt per tree. A call that only
   // the spending account approves would otherwise go out on a stored key
