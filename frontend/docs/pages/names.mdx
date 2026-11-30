@@ -22,11 +22,16 @@ CA7BWBV2L67YVIZWJKLYT3RRCTFCZPN6L5SXYQ4YELWP56E34JFNOEP4
 It resolves over [SEP-2 federation](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0002.md), the Stellar standard for named addresses, so any wallet that speaks it can resolve a Veil Name without knowing anything about Veil.
 
 <Callout type="warning">
-A Veil Name points at a **smart contract address** (`C…`). A classic Stellar
-payment cannot address a contract, so **you cannot withdraw from an exchange to
-a Veil Name.** It works from Veil, and from anything that speaks Soroban. This
-is a property of how Stellar's classic and Soroban layers differ, not a gap we
-expect to close — see [The exchange limitation](#the-exchange-limitation).
+A Veil Name normally points at a **smart contract address** (`C…`). A classic
+Stellar payment cannot address a contract, so **you cannot withdraw from an
+exchange to such a name.** It works from Veil, and from anything that speaks
+Soroban. This is a property of how Stellar's classic and Soroban layers differ,
+not a gap we expect to close — see
+[The exchange limitation](#the-exchange-limitation).
+
+There is one exception: a name bought on the web for a wallet that was created
+on a phone points at that wallet's spending account, a classic `G…` address.
+See [Who holds the name after purchase](#who-holds-the-name-after-purchase).
 </Callout>
 
 ## What it costs
@@ -73,8 +78,8 @@ underscore; no underscore at start or end, and never two in a row). See
 [What a name may be](#what-a-name-may-be) for the character rules.
 
 As you type, the app checks availability on-chain: it calls `state(name)` to
-see if the name is Open, Active, or in Recovery, and simulates `register` to
-verify pricing and eligibility.
+see if the name is Open, Active, or in Recovery, reads the price from `quote`,
+and simulates `register` to check that this wallet may buy it.
 
 ### Choose a term
 
@@ -90,7 +95,9 @@ account ("fee-payer", `G…`), which pays Stellar network fees. When you deposit
 or swap USDC, it typically arrives on the fee-payer account.
 
 The registration transaction spends USDC directly from the smart contract
-wallet. When you click **Register**, the app evaluates both balances:
+wallet. The button says what will happen: **Claim for N USDC**, **Top up and
+claim for N USDC**, or **Claim to your fee-payer for N USDC**. When you press
+it, the app evaluates both balances:
 
 - If the contract holds enough USDC to pay the quote, registration proceeds
   immediately.
@@ -260,10 +267,11 @@ every name.
 
 ## The exchange limitation
 
-A Veil wallet is a Soroban contract account, so a Veil Name resolves to a `C…`
-address. Stellar's classic `payment` operation cannot address a contract at all.
+A Veil wallet is a Soroban contract account, so a Veil Name normally resolves
+to a `C…` address. Stellar's classic `payment` operation cannot address a
+contract at all.
 
-In practice:
+For a name that resolves to a `C…` address:
 
 | Sending from | Works? |
 | --- | --- |
@@ -271,6 +279,11 @@ In practice:
 | Any Soroban-aware wallet or contract | yes |
 | An exchange withdrawal | **no** |
 | A classic-only wallet | **no** |
+
+A name bought on the web for a phone-made wallet is the exception. It resolves
+to the wallet's classic `G…` spending account, which a classic payment can
+reach. Money sent to it arrives in the spending account, not in the wallet
+contract.
 
 CAP-84's muxed contract addresses (`W…`, arriving with Protocol 30) do not
 change this — a muxed contract address is also not a classic payment
@@ -343,8 +356,9 @@ expiry date are unaffected either way.
 <Callout type="info">
 The `/names` page is **live in production** in the Veil web wallet navigation
 (`app.useveilapp.xyz/names`). Users can search for names, view real-time quotes,
-automatically top up USDC from the spending account, and register or renew names
-directly in the app.
+automatically top up USDC from the spending account, and register names
+directly in the app. Renewing a name is not in the app yet: for now it is done
+by calling `renew` on the contract.
 
 The `/veil-ians` collection page is also live at `app.useveilapp.xyz/veil-ians`
 for Veil name holders.
