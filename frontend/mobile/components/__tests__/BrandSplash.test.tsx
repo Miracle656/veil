@@ -39,16 +39,60 @@ async function mount(onDone = jest.fn()) {
   return { tree, onDone };
 }
 
+jest.mock('../../lib/festive', () => {
+  const actual = jest.requireActual('../../lib/festive');
+  return { ...actual, isFestiveSeason: jest.fn(() => false) };
+});
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const festive = require('../../lib/festive') as { isFestiveSeason: jest.Mock };
+
+function hasSnow(tree: ReactTestRenderer): boolean {
+  return JSON.stringify(tree.toJSON()).includes('brand-splash-snow');
+}
+
 describe('BrandSplash', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.spyOn(Appearance, 'getColorScheme').mockReturnValue('dark');
     jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+    festive.isFestiveSeason.mockReturnValue(false);
   });
 
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('has no snow outside the festive season', async () => {
+    festive.isFestiveSeason.mockReturnValue(false);
+    const { tree } = await mount();
+    expect(hasSnow(tree)).toBe(false);
+  });
+
+  it('snows in the festive season', async () => {
+    festive.isFestiveSeason.mockReturnValue(true);
+    const { tree } = await mount();
+    expect(hasSnow(tree)).toBe(true);
+    // The words are all still there.
+    expect(texts(tree)).toEqual(['Veil', 'from', 'Divinity Labs']);
+  });
+
+  it('does not snow when the phone asks for reduced motion, even in season', async () => {
+    festive.isFestiveSeason.mockReturnValue(true);
+    (AccessibilityInfo.isReduceMotionEnabled as jest.Mock).mockResolvedValue(true);
+    const { tree } = await mount();
+    expect(hasSnow(tree)).toBe(false);
+  });
+
+  it('still comes down on time when it is snowing', async () => {
+    festive.isFestiveSeason.mockReturnValue(true);
+    const { tree, onDone } = await mount();
+    await act(async () => {
+      jest.advanceTimersByTime(SPLASH_FAILSAFE_MS + 50);
+    });
+    expect(tree.toJSON()).toBeNull();
+    expect(onDone).toHaveBeenCalledTimes(1);
   });
 
   it('shows the name and who it is from', async () => {
