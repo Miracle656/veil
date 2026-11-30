@@ -62,47 +62,58 @@ export function formatObservedRate(rateFraction: number, observedAt: Date | numb
 }
 
 export interface SavingsRiskDisclosureProps {
+  /**
+   * `'blend'` (default) renders the full Blend lending-pool disclosure.
+   * `'general'` renders only the general non-bank, non-insured lines for
+   * non-Blend asset purchases.
+   */
+  variant?: 'blend' | 'general';
   /** Override the pool name when a loaded pool metadata name is available. */
   poolName?: string;
-  /** Override the pool contract ID; defaults to Blend Fixed V2 on mainnet. */
+  /** Override the pool contract ID; defaults to Blend Fixed V2 on mainnet only. */
   poolId?: string;
   /** Active network used to build the contract explorer link. */
   network?: VeilNetwork;
-  /** Optional acknowledgment state when gating a deposit button directly. */
-  acknowledged?: boolean;
-  /** Optional callback to toggle acknowledgment before depositing. */
-  onToggleAcknowledge?: () => void;
 }
 
 /**
  * Shared risk panel for every savings / lending entry point (#1281).
  *
  * Follows the pattern established in `app/token/usdy.tsx`: short, specific, no
- * legal boilerplate. Names the protocol and the exact pool contract ID, links
- * to the pool on the ledger explorer and protocol docs, states the three real
- * risks in one line each, and states plainly that this is not a bank deposit
- * and nothing is insured.
+ * legal boilerplate. Names the protocol and the exact pool contract ID on
+ * mainnet, links to the pool on the ledger explorer and protocol docs, states
+ * the three real risks in one line each, and states plainly that this is not a
+ * bank deposit and nothing is insured.
  */
 export function SavingsRiskDisclosure({
+  variant = 'blend',
   poolName = SAVINGS_DISCLOSURE.poolName,
-  poolId = SAVINGS_DISCLOSURE.poolContractId,
+  poolId,
   network,
-  acknowledged,
-  onToggleAcknowledge,
 }: SavingsRiskDisclosureProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const activeNetwork = network ?? getNetwork();
-  const resolvedPoolId = poolId.trim() || SAVINGS_DISCLOSURE.poolContractId;
+  const isMainnet = activeNetwork.name === 'mainnet';
+
+  // The mainnet Blend Fixed V2 contract does not exist on testnet, so never
+  // fall back to or display the mainnet pool ID / explorer link on testnet.
+  const trimmedPoolId = poolId?.trim() ?? '';
+  const resolvedPoolId = isMainnet
+    ? trimmedPoolId || SAVINGS_DISCLOSURE.poolContractId
+    : trimmedPoolId && trimmedPoolId !== SAVINGS_DISCLOSURE.poolContractId
+      ? trimmedPoolId
+      : null;
+
   const displayPoolName =
     poolName.trim() && !poolName.toLowerCase().includes('blend')
       ? `Blend ${poolName.trim()}`
       : poolName.trim() || SAVINGS_DISCLOSURE.poolName;
 
-  const contractExplorerUrl =
-    explorerAddressUrl(resolvedPoolId, activeNetwork) ??
-    `https://stellar.expert/explorer/public/contract/${resolvedPoolId}`;
+  const contractExplorerUrl = resolvedPoolId
+    ? explorerAddressUrl(resolvedPoolId, activeNetwork)
+    : null;
 
   return (
     <View style={styles.riskCard} testID="savings-risk-disclosure">
@@ -116,69 +127,60 @@ export function SavingsRiskDisclosure({
         <Text style={styles.notBankText}>{SAVINGS_DISCLOSURE.notABankNotice}</Text>
       </View>
 
-      <View style={styles.protocolBox}>
-        <Text style={styles.protocolText}>
-          Protocol: <Text style={styles.protocolHighlight}>{SAVINGS_DISCLOSURE.protocolName}</Text> · Pool:{' '}
-          <Text style={styles.protocolHighlight} testID="savings-pool-name">
-            {displayPoolName}
-          </Text>
-        </Text>
-        <Text style={styles.contractIdText} selectable testID="savings-pool-contract-id">
-          Pool contract: {resolvedPoolId}
-        </Text>
-        <Text style={styles.exploitContextText} testID="savings-exploit-context">
-          {SAVINGS_DISCLOSURE.exploitContext}
-        </Text>
+      {variant === 'blend' ? (
+        <>
+          <View style={styles.protocolBox} testID="savings-blend-protocol-box">
+            <Text style={styles.protocolText}>
+              Protocol: <Text style={styles.protocolHighlight}>{SAVINGS_DISCLOSURE.protocolName}</Text> · Pool:{' '}
+              <Text style={styles.protocolHighlight} testID="savings-pool-name">
+                {displayPoolName}
+              </Text>
+            </Text>
+            {resolvedPoolId ? (
+              <Text style={styles.contractIdText} selectable testID="savings-pool-contract-id">
+                Pool contract: {resolvedPoolId}
+              </Text>
+            ) : null}
+            <Text style={styles.exploitContextText} testID="savings-exploit-context">
+              {SAVINGS_DISCLOSURE.exploitContext}
+            </Text>
 
-        <View style={styles.linkRow}>
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel={`Inspect ${displayPoolName} contract on Stellar Expert`}
-            testID="savings-pool-contract-link"
-            style={styles.linkButton}
-            onPress={() => void openExternalUrl(contractExplorerUrl)}
-          >
-            <Text style={styles.linkButtonText}>Inspect Pool Contract (stellar.expert) ↗</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel="Learn how Veil lending works and disclosures"
-            testID="savings-disclosures-link"
-            style={styles.linkButton}
-            onPress={() => void openExternalUrl('https://docs.useveilapp.xyz/invest')}
-          >
-            <Text style={styles.linkButtonText}>Protocol &amp; Risk Disclosures ↗</Text>
-          </Pressable>
-        </View>
-      </View>
+            <View style={styles.linkRow}>
+              {contractExplorerUrl ? (
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel={`Inspect ${displayPoolName} contract on Stellar Expert`}
+                  testID="savings-pool-contract-link"
+                  style={styles.linkButton}
+                  onPress={() => void openExternalUrl(contractExplorerUrl)}
+                >
+                  <Text style={styles.linkButtonText}>Inspect Pool Contract (stellar.expert) ↗</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel="Learn how Veil lending works and disclosures"
+                testID="savings-disclosures-link"
+                style={styles.linkButton}
+                onPress={() => void openExternalUrl('https://docs.useveilapp.xyz/invest')}
+              >
+                <Text style={styles.linkButtonText}>Protocol &amp; Risk Disclosures ↗</Text>
+              </Pressable>
+            </View>
+          </View>
 
-      {SAVINGS_DISCLOSURE.risks.map((risk) => (
-        <View key={risk.id} style={styles.riskItem} testID={`savings-risk-${risk.id}`}>
-          <Text style={styles.riskItemTitle}>{risk.title}</Text>
-          <Text style={styles.riskItemDesc}>{risk.description}</Text>
-        </View>
-      ))}
+          {SAVINGS_DISCLOSURE.risks.map((risk) => (
+            <View key={risk.id} style={styles.riskItem} testID={`savings-risk-${risk.id}`}>
+              <Text style={styles.riskItemTitle}>{risk.title}</Text>
+              <Text style={styles.riskItemDesc}>{risk.description}</Text>
+            </View>
+          ))}
+        </>
+      ) : null}
 
       <Text style={styles.disclaimerText}>
         • Veil is a self-custody wallet, not a bank or broker. Veil never takes custody, never insures deposits, and never gives investment advice.
       </Text>
-
-      {typeof acknowledged === 'boolean' && onToggleAcknowledge ? (
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: acknowledged }}
-          testID="savings-risk-acknowledge"
-          style={styles.ackRow}
-          onPress={onToggleAcknowledge}
-        >
-          <View style={[styles.checkbox, acknowledged && styles.checkboxChecked]}>
-            {acknowledged ? <Text style={styles.checkmark}>✓</Text> : null}
-          </View>
-          <Text style={styles.ackText}>
-            I understand this is not a bank deposit, nothing is insured, the rate is variable and not promised, and the protocol or pool can lose funds or delay withdrawals.
-          </Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
@@ -186,11 +188,11 @@ export function SavingsRiskDisclosure({
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     riskCard: {
-      backgroundColor: 'rgba(255, 107, 107, 0.04)',
+      backgroundColor: colors.surface,
       borderRadius: 14,
       padding: 16,
       borderWidth: 1,
-      borderColor: 'rgba(255, 107, 107, 0.3)',
+      borderColor: colors.danger,
       gap: 10,
     },
     riskHeader: {
@@ -200,20 +202,20 @@ const createStyles = (colors: ThemeColors) =>
     },
     warningIcon: {
       fontSize: 14,
-      color: '#FF6B6B',
+      color: colors.danger,
     },
     riskLabel: {
       fontSize: 11,
       letterSpacing: 0.8,
       fontFamily: fontFamily.accent,
-      color: '#FF6B6B',
+      color: colors.danger,
     },
     notBankBox: {
-      backgroundColor: 'rgba(255, 107, 107, 0.1)',
+      backgroundColor: colors.dangerSurface,
       borderRadius: 8,
       padding: 10,
       borderWidth: 1,
-      borderColor: 'rgba(255, 107, 107, 0.25)',
+      borderColor: colors.danger,
       gap: 3,
     },
     notBankTitle: {
@@ -228,7 +230,7 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textPrimary,
     },
     protocolBox: {
-      backgroundColor: 'rgba(0,0,0,0.2)',
+      backgroundColor: colors.surfaceMd,
       borderRadius: 8,
       padding: 10,
       borderWidth: 1,
@@ -263,7 +265,7 @@ const createStyles = (colors: ThemeColors) =>
     linkButton: {
       paddingVertical: 8,
       paddingHorizontal: 12,
-      backgroundColor: 'rgba(255,255,255,0.05)',
+      backgroundColor: colors.surface,
       borderRadius: 8,
       borderWidth: 1,
       borderColor: colors.border,
@@ -274,11 +276,11 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.accentText,
     },
     riskItem: {
-      backgroundColor: 'rgba(0,0,0,0.25)',
+      backgroundColor: colors.surfaceMd,
       padding: 10,
       borderRadius: 8,
       borderWidth: 1,
-      borderColor: 'rgba(255,255,255,0.05)',
+      borderColor: colors.border,
       gap: 3,
     },
     riskItemTitle: {
@@ -298,41 +300,6 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textMuted,
       lineHeight: 16,
       marginTop: 2,
-    },
-    ackRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: 10,
-      marginTop: 4,
-      paddingTop: 10,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: 'rgba(255, 107, 107, 0.25)',
-    },
-    checkbox: {
-      width: 20,
-      height: 20,
-      borderRadius: 4,
-      borderWidth: 1,
-      borderColor: colors.borderStrong,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 2,
-    },
-    checkboxChecked: {
-      backgroundColor: colors.accent,
-      borderColor: colors.accent,
-    },
-    checkmark: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: colors.onAccent,
-    },
-    ackText: {
-      flex: 1,
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-      color: colors.textPrimary,
-      lineHeight: 18,
     },
   });
 

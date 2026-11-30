@@ -26,7 +26,6 @@ import type { ThemeColors } from '../../lib/theme';
 import { fontFamily, typography } from '../../theme/typography';
 
 import {
-  BLEND_FIXED_V2_MAINNET_POOL_ID,
   buildBlendSupplyXdr,
   buildBlendWithdrawXdr,
   checkEarnAssetParam,
@@ -429,25 +428,29 @@ export default function EarnRoute() {
                   </Card>
                 ) : (
                   pools.map((pool) => {
-                    const poolUrl =
-                      explorerAddressUrl(pool.id, network) ??
-                      `https://stellar.expert/explorer/public/contract/${pool.id}`;
+                    const poolUrl = explorerAddressUrl(pool.id, network);
                     return (
                       <Card key={pool.id} style={styles.card}>
                         <View style={styles.rowBetween}>
                           <Text style={[typography.heading, styles.cardTitle]}>{pool.name} pool</Text>
                           <Text style={[typography.accent, styles.badge]}>Blend Protocol</Text>
                         </View>
-                        <Pressable
-                          accessibilityRole="link"
-                          accessibilityLabel={`Inspect ${pool.name} pool contract ${pool.id}`}
-                          onPress={() => void openExternalUrl(poolUrl)}
-                          testID={`pool-contract-link-${pool.id}`}
-                        >
+                        {poolUrl ? (
+                          <Pressable
+                            accessibilityRole="link"
+                            accessibilityLabel={`Inspect ${pool.name} pool contract ${pool.id}`}
+                            onPress={() => void openExternalUrl(poolUrl)}
+                            testID={`pool-contract-link-${pool.id}`}
+                          >
+                            <Text style={styles.poolContractId} selectable>
+                              Contract: {pool.id} ↗
+                            </Text>
+                          </Pressable>
+                        ) : (
                           <Text style={styles.poolContractId} selectable>
-                            Contract: {pool.id} ↗
+                            Contract: {pool.id}
                           </Text>
-                        </Pressable>
+                        )}
                         {pool.reserves.map((reserve) => (
                           <View key={reserve.assetId} style={styles.reserveRow}>
                             <View style={styles.reserveText}>
@@ -546,11 +549,7 @@ export default function EarnRoute() {
                 ) : null}
               </Card>
               <Text style={styles.footnote}>
-<<<<<<< HEAD
-                You will hold a {selected.reserve.code} supply position in the {selected.pool.name} pool on Blend — no asset conversion happens. Withdrawals return {selected.reserve.code} to your spending account.
-=======
-                In the {selected.pool.name} pool ({selected.pool.id}) on Blend Protocol. Withdrawals return to your spending account when pool liquidity is available.
->>>>>>> 3a508055 (feat(mobile): name the Blend pool, the YieldBlox exploit, and that savings is not a bank (#1281))
+                You will hold a {selected.reserve.code} supply position in the {selected.pool.name} pool ({selected.pool.id}) on Blend Protocol — no asset conversion happens. Withdrawals return {selected.reserve.code} to your spending account when pool liquidity is available.
               </Text>
               <View testID="deposit-submit-button">
                 <Button label="Deposit" disabled={!depositIsValid} onPress={handleDeposit} />
@@ -641,18 +640,15 @@ const createStyles = (colors: ThemeColors) =>
     cardCentered: { padding: 18, gap: 12, alignItems: 'center' },
     cardTitle: { color: colors.textStrong, fontSize: 20, lineHeight: 26 },
     badge: { color: colors.accent, fontSize: 11 },
-<<<<<<< HEAD
     unavailableBadge: { color: colors.textMuted, fontSize: 11 },
     unavailableLabel: { flex: 1 },
     unavailableStatus: { fontFamily: fontFamily.bodySemiBold, fontSize: 14, color: colors.textStrong },
-=======
     poolContractId: {
       fontFamily: fontFamily.address,
       fontSize: 11,
       lineHeight: 16,
       color: colors.accentText,
     },
->>>>>>> 3a508055 (feat(mobile): name the Blend pool, the YieldBlox exploit, and that savings is not a bank (#1281))
     rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     reserveRow: {
       flexDirection: 'row',

@@ -50,6 +50,7 @@ import {
   type ProposalStatus,
 } from '../../lib/agentMessages';
 import { useNetwork } from '../../hooks/useNetwork';
+import { isBlendDepositIntent } from '../../lib/blend';
 import { threadBottomInset } from '../../lib/agentComposer';
 import { historyFromMessages, sendAgentMessage, type AgentReply } from '../../lib/agentClient';
 import { setCashOutHandoff } from '../../lib/cashOutHandoff';
@@ -607,9 +608,11 @@ function SwapHandoff({ intent }: { intent: { from: string; to: string; amount?: 
  */
 function InvestHandoff({ intent }: { intent: import('../../lib/agentMessages').InvestIntent }) {
   const router = useRouter();
+  const { network } = useNetwork();
+  const isBlend = isBlendDepositIntent(intent, network);
   return (
     <View style={{ marginTop: 10, gap: 10 }}>
-      <SavingsRiskDisclosure />
+      <SavingsRiskDisclosure variant={isBlend ? 'blend' : 'general'} network={network} />
       <Button
         label="Open Earn Section"
         onPress={() => {

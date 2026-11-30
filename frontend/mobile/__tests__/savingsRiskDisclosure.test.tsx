@@ -17,7 +17,9 @@
 
 import React from 'react';
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
-import { BLEND_FIXED_V2_MAINNET_POOL_ID } from '../lib/blend';
+import { BLEND_FIXED_V2_MAINNET_POOL_ID, isBlendDepositIntent } from '../lib/blend';
+import { THEMES, type ThemeColors } from '../lib/theme';
+import { usdcIssuerFor } from '../lib/receiveReadiness';
 import {
   formatObservedRate,
   SAVINGS_DISCLOSURE,
@@ -32,7 +34,7 @@ const mockLoadBlendPools = jest.fn();
 const mockLoadBlendPositions = jest.fn();
 const mockLoadEarnBalances = jest.fn();
 
-const mockThemeColors = new Proxy({}, { get: () => '#000000' });
+let mockThemeColors: ThemeColors = THEMES.dark;
 const mockNetwork = {
   name: 'mainnet' as const,
   displayName: 'Stellar Mainnet',
@@ -41,6 +43,15 @@ const mockNetwork = {
   networkPassphrase: 'Public Global Stellar Network ; September 2015',
   factoryContractId: 'CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK',
   friendbotUrl: null,
+};
+const mockTestnetNetwork = {
+  name: 'testnet' as const,
+  displayName: 'Stellar Testnet',
+  rpcUrl: 'https://soroban-testnet.stellar.org',
+  horizonUrl: 'https://horizon-testnet.stellar.org',
+  networkPassphrase: 'Test SDF Network ; September 2015',
+  factoryContractId: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4',
+  friendbotUrl: 'https://friendbot.stellar.org',
 };
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
 const mockWalletObj = { deploy: jest.fn() };
@@ -175,6 +186,7 @@ jest.setTimeout(60_000);
 describe('SavingsRiskDisclosure & Earn screen (#1281)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockThemeColors = THEMES.dark;
     mockSearchParams = {};
     mockLoadBlendPools.mockResolvedValue([
       {
@@ -312,5 +324,87 @@ describe('SavingsRiskDisclosure & Earn screen (#1281)', () => {
     const formRate = root.findByProps({ testID: 'deposit-form-observed-rate' });
     expect(collectText(formRate)).toMatch(/4\.85% observed at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/);
     expect(collectText(formRate)).toContain(SAVINGS_DISCLOSURE.risks[1].id ? 'variable, not promised' : '');
+  });
+
+  it('uses theme tokens for light mode instead of hard-coded dark-mode colours', async () => {
+    mockThemeColors = THEMES.light;
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      tree = renderer.create(<SavingsRiskDisclosure network={mockNetwork} />);
+    });
+
+    const card = tree.root.findByProps({ testID: 'savings-risk-disclosure' });
+    const notBank = tree.root.findByProps({ testID: 'savings-not-a-bank-banner' });
+    const protocolBox = tree.root.findByProps({ testID: 'savings-blend-protocol-box' });
+    const riskItem = tree.root.findByProps({ testID: 'savings-risk-protocol-exploit' });
+
+    expect(card.props.style).toMatchObject({
+      backgroundColor: THEMES.light.surface,
+      borderColor: THEMES.light.danger,
+    });
+    expect(notBank.props.style).toMatchObject({
+      backgroundColor: THEMES.light.dangerSurface,
+      borderColor: THEMES.light.danger,
+    });
+    expect(protocolBox.props.style).toMatchObject({
+      backgroundColor: THEMES.light.surfaceMd,
+      borderColor: THEMES.light.border,
+    });
+    expect(riskItem.props.style).toMatchObject({
+      backgroundColor: THEMES.light.surfaceMd,
+      borderColor: THEMES.light.border,
+    });
+  });
+
+  it('hides the mainnet pool contract ID and explorer link on testnet', async () => {
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      tree = renderer.create(<SavingsRiskDisclosure network={mockTestnetNetwork} />);
+    });
+
+    const text = collectText(tree.root);
+    expect(text).not.toContain(BLEND_FIXED_V2_MAINNET_POOL_ID);
+    expect(tree.root.findAllByProps({ testID: 'savings-pool-contract-id' })).toHaveLength(0);
+    expect(tree.root.findAllByProps({ testID: 'savings-pool-contract-link' })).toHaveLength(0);
+
+    // Even if the mainnet ID is explicitly passed on testnet, it must not appear
+    let treeWithMainnetId!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      treeWithMainnetId = renderer.create(
+        <SavingsRiskDisclosure
+          network={mockTestnetNetwork}
+          poolId={BLEND_FIXED_V2_MAINNET_POOL_ID}
+        />,
+      );
+    });
+    expect(collectText(treeWithMainnetId.root)).not.toContain(BLEND_FIXED_V2_MAINNET_POOL_ID);
+    expect(treeWithMainnetId.root.findAllByProps({ testID: 'savings-pool-contract-link' })).toHaveLength(0);
+  });
+
+  it('renders only general non-bank lines for non-Blend invest intents and classifies Blend intents accurately', async () => {
+    const mainnetUsdcIssuer = usdcIssuerFor('mainnet');
+    const impostorIssuer = Keypair.random().publicKey();
+
+    expect(isBlendDepositIntent({ code: 'USDC', issuer: mainnetUsdcIssuer }, mockNetwork)).toBe(true);
+    expect(isBlendDepositIntent({ code: 'XLM' }, mockNetwork)).toBe(true);
+    expect(isBlendDepositIntent({ code: 'USDY', issuer: impostorIssuer }, mockNetwork)).toBe(false);
+    expect(isBlendDepositIntent({ asset: { code: 'USDY', issuer: impostorIssuer } }, mockNetwork)).toBe(false);
+    expect(isBlendDepositIntent({ code: 'USDC', issuer: impostorIssuer }, mockNetwork)).toBe(false);
+    expect(isBlendDepositIntent({ code: 'XLM', issuer: impostorIssuer }, mockNetwork)).toBe(false);
+    expect(isBlendDepositIntent({}, mockNetwork)).toBe(false);
+
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      tree = renderer.create(<SavingsRiskDisclosure variant="general" network={mockNetwork} />);
+    });
+
+    const text = collectText(tree.root);
+    expect(text).toMatch(/not a bank deposit and nothing is insured/i);
+    expect(text).toMatch(/self-custody wallet, not a bank or broker/i);
+    expect(text).not.toContain('Blend Protocol');
+    expect(text).not.toContain('Blend Fixed V2');
+    expect(text).not.toContain(BLEND_FIXED_V2_MAINNET_POOL_ID);
+    expect(text).not.toContain('YieldBlox');
+    expect(tree.root.findAllByProps({ testID: 'savings-blend-protocol-box' })).toHaveLength(0);
   });
 });

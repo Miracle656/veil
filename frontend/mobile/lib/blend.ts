@@ -125,6 +125,22 @@ export function earnAssetFor(assetId: string): EarnAsset | null {
 }
 
 /**
+ * Whether an agent invest intent targets a Blend lending-pool deposit on the
+ * active network, as opposed to a general issued-asset purchase (e.g. USDY).
+ */
+export function isBlendDepositIntent(
+  intent: { code?: string; issuer?: string; asset?: { code: string; issuer: string } },
+  network = getNetwork()
+): boolean {
+  const code = (intent.code ?? intent.asset?.code ?? '').trim().toUpperCase();
+  const issuer = (intent.issuer ?? intent.asset?.issuer ?? '').trim();
+  if (!code) return false;
+  if (code === 'XLM') return issuer === '';
+  if (code === 'USDC') return issuer !== '' && issuer === usdcIssuerFor(network.name);
+  return false;
+}
+
+/**
  * Derive Tether's pinned USDT0 Soroban SAC contract id from its code and issuer
  * on mainnet (never pasted as a literal). Returns null on testnet, where Tether's
  * USDT0 does not exist.
