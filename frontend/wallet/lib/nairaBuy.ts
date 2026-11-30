@@ -72,3 +72,27 @@ export function onrampStage(status: string, secondsLeft: number): OnrampStage {
   if (has(RECEIVED_WORDS)) return 'received'
   return secondsLeft <= 0 ? 'expired' : 'waiting'
 }
+
+/**
+ * What to tell someone buying USDC before they pay, in one line.
+ *
+ * The naira service delivers XLM and Veil swaps it, so the page used to say
+ * only how much XLM the naira bought, even with USDC selected. Someone paying
+ * for USDC has to be told about how much USDC. `usdcQuote` is the market's
+ * answer for the XLM that will be swapped; null while it is being fetched or
+ * when the market gave no price.
+ */
+export function usdcBuyLine(input: {
+  boughtXlm: number | null
+  usdcQuote: number | null
+  quoting: boolean
+}): string {
+  const { boughtXlm, usdcQuote, quoting } = input
+  if (boughtXlm === null || !(boughtXlm > 0)) return 'Enter an amount to see how much USDC you get.'
+  if (convertibleXlm(boughtXlm) === null) {
+    return `Too little to swap to USDC: the first ${XLM_KEPT_BACK} XLM stays in your account. Enter a larger amount.`
+  }
+  if (usdcQuote !== null && usdcQuote > 0) return `You get about ${usdcQuote.toFixed(2)} USDC`
+  if (quoting) return 'Working out how much USDC you get\u2026'
+  return 'Could not get a USDC price just now. You can still continue: the swap uses the price at that moment.'
+}
