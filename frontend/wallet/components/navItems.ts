@@ -24,6 +24,7 @@ import {
   Settings,
   Users,
   Wallet,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -52,6 +53,9 @@ export const NAV_MAIN: NavItem[] = [
   { href: '/bills',     label: 'Bills & airtime', Icon: CreditCard        },
   { href: '/dapps',     label: 'dApps',           Icon: LayoutGrid        },
   { href: '/agent',     label: 'Agent',           Icon: Bot               },
+  // In the menu so someone trying it can find it: its only way in used to be
+  // a link at the bottom of Settings → Assistant allowance.
+  { href: '/pay-per-use', label: 'Pay per use',   Icon: Zap, badge: 'New' },
   { href: '/names',     label: 'Names',           Icon: AtSign            },
 ]
 

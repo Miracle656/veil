@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { unitsToUsdc } from '@/lib/assistantAllowance'
 import { getNetwork } from '@/lib/network'
@@ -30,12 +31,12 @@ import {
   type PriceCheck,
 } from '@/lib/payPerUse'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { describeAnswer } from '@/lib/payPerUseAnswer'
 
-const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--warm-grey)', display: 'block', marginBottom: '0.5rem' }
-const small: React.CSSProperties = { fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.5 }
-const heading: React.CSSProperties = { fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)', marginBottom: '0.75rem' }
-const mono: React.CSSProperties = { fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', wordBreak: 'break-all', opacity: 0.8 }
-const row: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0.5rem', fontSize: '0.875rem', padding: '0.375rem 0' }
+// A quiet second button, for a step that is not the payment itself.
+const quietButton =
+  'px-4 py-2.5 rounded-pill text-[13px] border border-border-strong text-off-white hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
+const hint = 'text-[12px] leading-relaxed text-white/45'
 
 // A blocked or failed request reaches the page as a bare TypeError. The wallet
 // only lets its pages talk to a fixed list of hosts, so for an outside address
@@ -136,87 +137,88 @@ export default function PayPerUsePage() {
       setNotice({ text: `Added 0.05 test USDC to your spending account. Transaction ${hash}`, ok: true })
     })
 
-  return (
-    <div className="wallet-shell">
-      <header className="wallet-nav">
-        <button
-          onClick={() => router.back()}
-          aria-label="Back"
-          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--warm-grey)', display: 'flex' }}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        <span style={{ fontWeight: 600, fontSize: '0.9375rem' }}>Pay per use</span>
-        <div style={{ width: '28px' }} />
-      </header>
+  const shown = answer === null ? null : describeAnswer(answer)
 
-      <main className="wallet-main" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div className="card">
-          <p style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.5rem' }}>Pay only for what you use</p>
-          <p style={small}>
+  return (
+    <>
+      <PageHeader eyebrow="Assistant" title="Pay per use" />
+
+      <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
+        <Card>
+          <p className="text-[15px] font-semibold text-off-white mb-2">Pay only for what you use</p>
+          <p className="text-[13px] leading-relaxed text-white/55">
             Some web addresses ask for a small payment each time you use them, instead of a subscription. Veil asks the
             address what it costs, shows you the price, and pays it in USDC only if it is inside the limit you choose
             below. It pays once per request and never more than the price shown.
           </p>
-        </div>
+        </Card>
 
         {!available && (
-          <div className="card" role="status" style={{ borderColor: 'var(--gold)' }}>
-            <p style={{ fontSize: '0.875rem', lineHeight: 1.5 }}>
+          <Card className="border-[rgba(220,38,38,0.35)]">
+            <p className="text-[13px] leading-relaxed text-white/65">
               Paying per use is not switched on for mainnet yet. You can try it with test money by switching the wallet
               to testnet in Settings.
             </p>
-          </div>
+          </Card>
         )}
 
         {isTestnet && (
-          <div className="card" role="status">
-            <p style={{ fontSize: '0.875rem', lineHeight: 1.5 }}>
-              You are on testnet. Everything here uses test USDC, which has no value.
-            </p>
-          </div>
+          <p className="text-[12px] text-teal" role="status">
+            You are on testnet. Everything here uses test USDC, which has no value.
+          </p>
         )}
 
         {notice && (
-          <div className="card" role={notice.ok ? 'status' : 'alert'} style={{ borderColor: notice.ok ? 'rgba(253,218,36,0.35)' : 'rgba(220,38,38,0.5)' }}>
-            <p style={{ fontSize: '0.875rem', lineHeight: 1.5, overflowWrap: 'anywhere' }}>{notice.text}</p>
-          </div>
+          <Card className={notice.ok ? 'border-[rgba(45,212,191,0.35)]' : 'border-[rgba(220,38,38,0.35)]'}>
+            <p
+              className={`text-[13px] leading-relaxed break-words ${notice.ok ? 'text-off-white' : 'text-red-400'}`}
+              role={notice.ok ? 'status' : 'alert'}
+            >
+              {notice.text}
+            </p>
+          </Card>
         )}
 
-        <div className="card">
-          <p style={heading}>YOUR LIMIT</p>
-          <label style={label} htmlFor="x402-limit">The most one request may cost</label>
-          <select
-            id="x402-limit"
-            className="input-field"
-            value={limit}
-            onChange={(e) => { setLimit(e.target.value); saveLimit(walletLocal, e.target.value); setPrice(null) }}
-          >
+        <Card>
+          <SectionLabel>Your limit</SectionLabel>
+          <p className="text-[13px] text-white/55 mt-2 mb-3">The most one request may cost</p>
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="The most one request may cost">
             {LIMIT_CHOICES_USDC.map((c) => (
-              <option key={c} value={c}>{c} USDC</option>
+              <button
+                key={c}
+                type="button"
+                role="radio"
+                aria-checked={limit === c}
+                onClick={() => { setLimit(c); saveLimit(walletLocal, c); setPrice(null) }}
+                className={`px-4 py-2 rounded-pill text-[13px] border transition-colors ${
+                  limit === c
+                    ? 'bg-gold text-near-black border-gold font-semibold'
+                    : 'border-border-dim text-white/60 hover:text-white/80'
+                }`}
+              >
+                {c} USDC
+              </button>
             ))}
-          </select>
-          <div style={{ ...row, marginTop: '0.75rem' }}>
-            <span style={{ color: 'var(--text-muted)' }}>Spending account holds</span>
-            <span>
+          </div>
+
+          <div className="flex justify-between gap-3 text-[13px] mt-5 pt-4 border-t border-border-dim">
+            <span className="text-white/50">Spending account holds</span>
+            <span className="text-off-white">
               {held === undefined ? 'could not be read' : held === null ? 'no USDC yet' : `${unitsToUsdc(held)} USDC`}
             </span>
           </div>
           {isTestnet && (
-            <button className="btn-secondary" style={{ width: '100%', marginTop: '0.5rem' }} disabled={busy !== null} onClick={onTestUsdc}>
+            <button type="button" className={`${quietButton} mt-4`} disabled={busy !== null} onClick={onTestUsdc}>
               {busy === 'faucet' ? 'Getting test USDC…' : 'Get 0.05 test USDC'}
             </button>
           )}
-        </div>
+        </Card>
 
-        <div className="card">
-          <p style={heading}>AN ADDRESS TO PAY</p>
-          <label style={label} htmlFor="x402-url">Web address</label>
+        <Card>
+          <SectionLabel>An address to pay</SectionLabel>
           <input
             id="x402-url"
-            className="input-field"
+            aria-label="An address to pay"
             type="url"
             inputMode="url"
             autoCapitalize="none"
@@ -225,10 +227,11 @@ export default function PayPerUsePage() {
             placeholder="https://…"
             value={url}
             onChange={(e) => { setUrl(e.target.value); setPrice(null) }}
+            className="w-full mt-3 bg-surface-md border border-border-strong rounded-[14px] px-4 py-3 text-off-white text-[14px] outline-none focus:border-gold"
           />
           <button
-            className="btn-secondary"
-            style={{ width: '100%', marginTop: '0.75rem' }}
+            type="button"
+            className={`${quietButton} mt-4`}
             disabled={busy !== null || !url.trim() || !available}
             onClick={onCheck}
           >
@@ -236,64 +239,85 @@ export default function PayPerUsePage() {
           </button>
 
           {price?.kind === 'free' && (
-            <p style={{ ...small, marginTop: '0.75rem' }}>
+            <p className={`${hint} mt-4`}>
               This address did not ask for payment (it answered {price.status}). There is nothing to pay.
             </p>
           )}
 
           {price?.kind === 'refused' && (
-            <p role="alert" style={{ fontSize: '0.875rem', lineHeight: 1.5, marginTop: '0.75rem' }}>
+            <p className="text-[13px] leading-relaxed text-red-400 mt-4" role="alert">
               Veil will not pay this. {price.message}
             </p>
           )}
 
           {price?.kind === 'priced' && (
-            <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--border-dim)', paddingTop: '0.75rem' }}>
-              <div style={row}>
-                <span style={{ color: 'var(--text-muted)' }}>Price</span>
-                <strong>{unitsToUsdc(BigInt(price.offer.amount))} USDC</strong>
+            <div className="mt-5 pt-4 border-t border-border-dim">
+              <div className="flex justify-between gap-3 text-[14px]">
+                <span className="text-white/50">It costs</span>
+                <strong className="text-off-white">{unitsToUsdc(BigInt(price.offer.amount))} USDC</strong>
               </div>
-              {price.description && <p style={small}>{price.description}</p>}
-              <p style={{ ...small, marginTop: '0.5rem' }}>Paid to</p>
-              <p style={mono}>{price.offer.payTo}</p>
-              <p style={{ ...small, marginTop: '0.5rem' }}>
+              <p className={`${hint} mt-2 mb-4`}>
                 Your approval is valid for about {price.offer.maxTimeoutSeconds} seconds and can only move this amount to
                 this address.
               </p>
-              <button className="btn-gold" style={{ width: '100%', marginTop: '0.75rem' }} disabled={busy !== null} onClick={onPay}>
+              <PrimaryAction disabled={busy !== null} onClick={onPay}>
                 {busy === 'pay' ? 'Paying…' : `Pay ${unitsToUsdc(BigInt(price.offer.amount))} USDC and get it`}
-              </button>
+              </PrimaryAction>
             </div>
           )}
-        </div>
+        </Card>
 
-        {answer !== null && (
-          <div className="card">
-            <p style={heading}>WHAT IT SENT BACK</p>
-            <pre style={{ ...mono, whiteSpace: 'pre-wrap', margin: 0 }}>{answer || '(nothing)'}</pre>
-          </div>
+        {shown && (
+          <Card>
+            <SectionLabel tone="teal">What it sent back</SectionLabel>
+            {shown.message ? (
+              <p className="font-lora italic text-[19px] leading-snug text-off-white mt-3">{shown.message}</p>
+            ) : null}
+            {shown.rows.length > 0 && (
+              <div className="flex flex-col divide-y divide-border-dim mt-3">
+                {shown.rows.map((r) => (
+                  <div key={r.label} className="flex justify-between gap-4 py-2 text-[13px]">
+                    <span className="text-white/50 shrink-0">{r.label}</span>
+                    <span className={`text-off-white text-right break-all ${r.mono ? 'font-mono text-[12px]' : ''}`}>{r.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {shown.raw !== null && (
+              <details className="mt-3">
+                <summary className="text-[12px] text-white/45 cursor-pointer">
+                  {shown.message || shown.rows.length ? 'Show exactly what the server sent' : 'What the server sent'}
+                </summary>
+                <pre className="font-mono text-[12px] text-white/60 whitespace-pre-wrap break-all mt-2">{shown.raw || '(nothing)'}</pre>
+              </details>
+            )}
+          </Card>
         )}
 
-        <div className="card">
-          <p style={heading}>WHAT YOU HAVE PAID</p>
+        <Card>
+          <SectionLabel tone="dim">What you have paid</SectionLabel>
           {paid.length === 0 ? (
-            <p style={small}>Nothing yet.</p>
+            <p className={`${hint} mt-3`}>Nothing yet.</p>
           ) : (
-            paid.map((entry) => (
-              <div key={`${entry.at}-${entry.transaction ?? entry.where}`} style={{ borderTop: '1px solid var(--border-dim)', padding: '0.625rem 0' }}>
-                <div style={row}>
-                  <span style={{ overflowWrap: 'anywhere' }}>{entry.where}</span>
-                  <strong>{unitsToUsdc(BigInt(entry.amountUnits))} USDC</strong>
+            <div className="flex flex-col divide-y divide-border-dim mt-2">
+              {paid.map((entry) => (
+                <div key={`${entry.at}-${entry.transaction ?? entry.where}`} className="py-3">
+                  <div className="flex justify-between gap-4 text-[13px]">
+                    <span className="text-off-white break-all">{entry.where}</span>
+                    <strong className="text-off-white shrink-0">{unitsToUsdc(BigInt(entry.amountUnits))} USDC</strong>
+                  </div>
+                  <p className={`${hint} mt-1`}>
+                    {when(entry.at)} · {entry.confirmed ? 'confirmed' : 'sent, not confirmed by the server'}
+                  </p>
+                  {entry.transaction && (
+                    <p className="font-mono text-[11px] text-white/40 break-all mt-1">{entry.transaction}</p>
+                  )}
                 </div>
-                <p style={small}>
-                  {when(entry.at)} · {entry.confirmed ? 'confirmed' : 'sent, not confirmed by the server'}
-                </p>
-                {entry.transaction && <p style={mono}>{entry.transaction}</p>}
-              </div>
-            ))
+              ))}
+            </div>
           )}
-        </div>
-      </main>
-    </div>
+        </Card>
+      </div>
+    </>
   )
 }
