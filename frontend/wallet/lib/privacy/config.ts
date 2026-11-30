@@ -62,8 +62,13 @@ export const STEALTH_FEATURE_FLAG = 'NEXT_PUBLIC_STEALTH_FEATURE_FLAG' as const
  * Build-time switch for ed25519 stealth sending and receiving, off unless a
  * build explicitly opts in with `NEXT_PUBLIC_STEALTH_FEATURE_FLAG=1` (or `true`).
  * Spelled out literally so Next.js inlines `NEXT_PUBLIC_*` into client bundles.
+ *
+ * Unconditionally off on mainnet, like {@link isPrivacyEnabled}: this scheme
+ * derives spending keys and has not had independent review, so a build flag
+ * must never be able to turn it on where real money is.
  */
-export function isStealthEnabled(): boolean {
+export function isStealthEnabled(network: VeilNetworkName = getNetworkName()): boolean {
+  if (network === 'mainnet') return false
   return (
     process.env.NEXT_PUBLIC_STEALTH_FEATURE_FLAG === '1' ||
     process.env.NEXT_PUBLIC_STEALTH_FEATURE_FLAG === 'true'

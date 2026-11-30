@@ -43,7 +43,7 @@ jest.setTimeout(30_000)
 import * as bip39 from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
 import { p256 } from '@noble/curves/nist'
-import { sha256 } from '@noble/hashes/sha2.js'
+import { sha256 } from '@noble/hashes/sha256'
 import { bufferToHex, derToRawSignature } from '@veil/utils'
 import { Sep30Error } from '@veil/recovery'
 import { Keypair, StrKey } from '@stellar/stellar-sdk'

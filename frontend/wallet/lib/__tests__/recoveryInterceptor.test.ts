@@ -28,7 +28,7 @@ import { TextEncoder, TextDecoder } from 'util'
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import { p256 } from '@noble/curves/nist'
-import { sha256 } from '@noble/hashes/sha2.js'
+import { sha256 } from '@noble/hashes/sha256'
 import { bufferToHex, derToRawSignature } from '@veil/utils'
 import { deriveP256KeyPair, initRecoveryInterceptor, base64url } from '../recovery'
 import { walletLocal, walletSession } from '../walletStorage'

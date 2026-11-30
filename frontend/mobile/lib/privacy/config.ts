@@ -60,7 +60,11 @@ export const STEALTH_FEATURE_FLAG = 'EXPO_PUBLIC_STEALTH_FEATURE_FLAG' as const;
  * build explicitly opts in with `EXPO_PUBLIC_STEALTH_FEATURE_FLAG=1` (or `true`),
  * mirroring the web wallet's `NEXT_PUBLIC_STEALTH_FEATURE_FLAG`.
  */
-export function isStealthEnabled(): boolean {
+export function isStealthEnabled(network: VeilNetworkName = getNetworkName()): boolean {
+  // Unconditionally off on mainnet, like isPrivacyEnabled: this scheme derives
+  // spending keys and has not had independent review, so a build flag must
+  // never be able to turn it on where real money is.
+  if (network === 'mainnet') return false;
   return (
     process.env.EXPO_PUBLIC_STEALTH_FEATURE_FLAG === '1' ||
     process.env.EXPO_PUBLIC_STEALTH_FEATURE_FLAG === 'true'
