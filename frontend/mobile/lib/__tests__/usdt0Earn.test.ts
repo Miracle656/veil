@@ -95,10 +95,12 @@ describe('USDT0 Earn availability and issuer pinning', () => {
         issuerName: 'Tether',
         label: `USDT0 · Tether (${USDT0_MAINNET_ISSUER})`,
         assetId: new Asset('USDT0', USDT0_MAINNET_ISSUER).contractId(Networks.PUBLIC),
-        status: 'Earning not available for this asset yet',
+        status: 'Earning not available for this asset',
+        reason: 'Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet.',
       });
       expect(items[0].label).not.toContain('…');
-      expect(items[0].reason).toContain('Blend Fixed V2');
+      expect(items[0].status).not.toContain('yet');
+      expect(items[0].reason).not.toContain('yet');
       expect(items[0].holdingStatement).toContain('stays in your wallet as USDT0');
     });
 
@@ -154,20 +156,86 @@ describe('USDT0 Earn availability and issuer pinning', () => {
   });
 
   describe('checkEarnAssetParam', () => {
-    it('returns unavailable with full 56-char issuer and holding statement for pinned USDT0 on mainnet', () => {
-      const result = checkEarnAssetParam('USDT0', USDT0_MAINNET_ISSUER, 'mainnet');
+    const loadedPoolsWithoutUsdt0: BlendPool[] = [
+      {
+        id: DEFAULT_BLEND_MAINNET_POOL_ID,
+        name: 'Fixed',
+        reserves: [
+          {
+            assetId: new Asset(
+              'USDC',
+              'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+            ).contractId(Networks.PUBLIC),
+            code: 'USDC',
+            supplyApy: 0.06,
+            totalSupply: '2000',
+          },
+        ],
+      },
+    ];
+
+    const loadedContext = {
+      loadingPools: false,
+      pools: loadedPoolsWithoutUsdt0,
+      networkPassphrase: Networks.PUBLIC,
+    };
+
+    it('returns pending for pinned USDT0 while pools are loading or empty', () => {
+      expect(
+        checkEarnAssetParam('USDT0', USDT0_MAINNET_ISSUER, 'mainnet', {
+          loadingPools: true,
+          pools: loadedPoolsWithoutUsdt0,
+          networkPassphrase: Networks.PUBLIC,
+        })
+      ).toEqual({ kind: 'pending' });
+
+      expect(
+        checkEarnAssetParam('USDT0', USDT0_MAINNET_ISSUER, 'mainnet', {
+          loadingPools: false,
+          pools: [],
+          networkPassphrase: Networks.PUBLIC,
+        })
+      ).toEqual({ kind: 'pending' });
+    });
+
+    it('returns unavailable with full 56-char issuer and holding statement once pools load without USDT0', () => {
+      const result = checkEarnAssetParam('USDT0', USDT0_MAINNET_ISSUER, 'mainnet', loadedContext);
       expect(result.kind).toBe('unavailable');
       if (result.kind === 'unavailable') {
         expect(result.message).toContain('Earning not available');
         expect(result.message).toContain(USDT0_MAINNET_ISSUER);
         expect(result.message).not.toContain('…');
+        expect(result.message).not.toContain('yet');
         expect(result.message).toContain('stays in your wallet as USDT0');
       }
     });
 
+    it('returns ok for pinned USDT0 when a loaded pool carries its derived SAC', () => {
+      const pinnedSac = new Asset('USDT0', USDT0_MAINNET_ISSUER).contractId(Networks.PUBLIC);
+      const result = checkEarnAssetParam('USDT0', USDT0_MAINNET_ISSUER, 'mainnet', {
+        loadingPools: false,
+        pools: [
+          {
+            id: DEFAULT_BLEND_MAINNET_POOL_ID,
+            name: 'Fixed',
+            reserves: [
+              {
+                assetId: pinnedSac,
+                code: 'USDC',
+                supplyApy: 0.05,
+                totalSupply: '100',
+              },
+            ],
+          },
+        ],
+        networkPassphrase: Networks.PUBLIC,
+      });
+      expect(result).toEqual({ kind: 'ok' });
+    });
+
     it('refuses every impostor USDT0 issuer as unregistered, showing both full 56-char issuers', () => {
       for (const impostor of IMPOSTOR_USDT0_ISSUERS) {
-        const result = checkEarnAssetParam('USDT0', impostor, 'mainnet');
+        const result = checkEarnAssetParam('USDT0', impostor, 'mainnet', loadedContext);
         expect(result.kind).toBe('unregistered-issuer');
         if (result.kind === 'unregistered-issuer') {
           expect(result.message).toContain('Unregistered issuer');
@@ -179,11 +247,17 @@ describe('USDT0 Earn availability and issuer pinning', () => {
     });
 
     it('rejects malformed USDT0 issuer keys', () => {
-      expect(checkEarnAssetParam('USDT0', 'not-a-key', 'mainnet').kind).toBe('invalid-issuer');
+      expect(checkEarnAssetParam('USDT0', 'not-a-key', 'mainnet', loadedContext).kind).toBe(
+        'invalid-issuer'
+      );
     });
 
     it('marks USDT0 unavailable on testnet', () => {
-      const result = checkEarnAssetParam('USDT0', USDT0_MAINNET_ISSUER, 'testnet');
+      const result = checkEarnAssetParam('USDT0', USDT0_MAINNET_ISSUER, 'testnet', {
+        loadingPools: false,
+        pools: [],
+        networkPassphrase: Networks.TESTNET,
+      });
       expect(result).toEqual({
         kind: 'unavailable',
         message: 'USDT0 is not available on testnet.',
@@ -195,7 +269,8 @@ describe('USDT0 Earn availability and issuer pinning', () => {
         checkEarnAssetParam(
           'USDC',
           'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
-          'mainnet'
+          'mainnet',
+          loadedContext
         )
       ).toEqual({ kind: 'ok' });
     });

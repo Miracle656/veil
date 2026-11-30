@@ -200,8 +200,8 @@ export function unavailableEarnAssets(
       issuerName: 'Tether',
       label: `USDT0 · Tether (${USDT0_MAINNET_ISSUER})`,
       assetId: usdt0AssetId,
-      status: 'Earning not available for this asset yet',
-      reason: 'Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet yet.',
+      status: 'Earning not available for this asset',
+      reason: 'Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet.',
       holdingStatement:
         'Your USDT0 stays in your wallet as USDT0 — Veil does not convert it to USDC.',
     },
@@ -210,19 +210,28 @@ export function unavailableEarnAssets(
 
 export type EarnAssetParamCheck =
   | { kind: 'ok' }
+  | { kind: 'pending' }
   | { kind: 'unavailable'; message: string }
   | { kind: 'unregistered-issuer'; message: string }
   | { kind: 'invalid-issuer'; message: string };
 
+export interface EarnAssetParamContext {
+  loadingPools: boolean;
+  pools: BlendPool[];
+  networkPassphrase: string;
+}
+
 /**
  * Validate a deep-link `/earn?asset=...&issuer=...` pair before matching reserves.
  * Pins USDT0 by issuer so an impostor USDT0 is called out explicitly instead of
- * being treated as Tether's USDT0.
+ * being treated as Tether's USDT0, and waits until pools have loaded before
+ * stating that no USDT0 reserve exists.
  */
 export function checkEarnAssetParam(
   code: string,
   issuer: string,
-  networkName: VeilNetworkName
+  networkName: VeilNetworkName,
+  context: EarnAssetParamContext
 ): EarnAssetParamCheck {
   const normalizedCode = code.trim().toUpperCase();
   if (normalizedCode !== 'USDT0') return { kind: 'ok' };
@@ -243,11 +252,23 @@ export function checkEarnAssetParam(
   }
 
   if (isPinnedUsdt0(normalizedCode, trimmedIssuer, networkName)) {
+    if (context.loadingPools || context.pools.length === 0) {
+      return { kind: 'pending' };
+    }
+    const usdt0AssetId = usdt0SacContractId(networkName, context.networkPassphrase);
+    const hasPinnedUsdt0Reserve =
+      usdt0AssetId !== null &&
+      context.pools.some((pool) =>
+        pool.reserves.some((reserve) => reserve.assetId === usdt0AssetId)
+      );
+    if (hasPinnedUsdt0Reserve) {
+      return { kind: 'ok' };
+    }
     return {
       kind: 'unavailable',
       message:
-        `Earning not available for USDT0 · Tether (${USDT0_MAINNET_ISSUER}) yet. ` +
-        'Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet yet. ' +
+        `Earning not available for USDT0 · Tether (${USDT0_MAINNET_ISSUER}). ` +
+        'Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet. ' +
         'Your USDT0 stays in your wallet as USDT0.',
     };
   }

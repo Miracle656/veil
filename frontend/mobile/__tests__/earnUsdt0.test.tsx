@@ -132,13 +132,17 @@ describe('EarnRoute USDT0 unavailable path', () => {
       await Promise.resolve();
     });
 
+    const section = tree.root.findByProps({ testID: 'earn-unavailable-section' });
     const card = tree.root.findByProps({ testID: 'earn-unavailable-USDT0' });
+    const sectionText = collectText(section);
     const content = collectText(card);
 
+    expect(sectionText).toContain('Not available');
+    expect(sectionText).not.toContain('yet');
     expect(content).toContain(`USDT0 · Tether (${USDT0_MAINNET_ISSUER})`);
     expect(content).not.toContain('GATI…HN6Q');
-    expect(content).toContain('Earning not available for this asset yet');
-    expect(content).toContain('Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet yet.');
+    expect(content).toContain('Earning not available for this asset');
+    expect(content).toContain('Blend Fixed V2 does not have a USDT0 reserve on Stellar mainnet.');
     expect(content).toContain('Your USDT0 stays in your wallet as USDT0');
     expect(card.children).toBeDefined();
   });
@@ -193,7 +197,7 @@ describe('EarnRoute USDT0 unavailable path', () => {
     expect(tree.root.findAllByProps({ testID: 'earn-unavailable-USDT0' })).toHaveLength(0);
   });
 
-  it('shows unavailable notice with full 56-char issuer when deep-linked with pinned Tether USDT0 issuer', async () => {
+  it('shows unavailable notice with full 56-char issuer once pools load for pinned Tether USDT0 deep-link', async () => {
     mockParams = {
       asset: 'USDT0',
       issuer: USDT0_MAINNET_ISSUER,
@@ -213,7 +217,37 @@ describe('EarnRoute USDT0 unavailable path', () => {
     expect(content).toContain('Earning not available');
     expect(content).toContain(USDT0_MAINNET_ISSUER);
     expect(content).not.toContain('GATI…HN6Q');
+    expect(content).not.toContain('yet');
     expect(content).toContain('stays in your wallet as USDT0');
+  });
+
+  it('does not show the pinned USDT0 deep-link notice while pools are loading or failed to load', async () => {
+    mockParams = {
+      asset: 'USDT0',
+      issuer: USDT0_MAINNET_ISSUER,
+      amount: '25',
+    };
+
+    let resolvePools!: (value: unknown[]) => void;
+    mockLoadBlendPools.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePools = resolve;
+      })
+    );
+
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      tree = renderer.create(React.createElement(EarnRoute));
+    });
+
+    expect(tree.root.findAllByProps({ testID: 'earn-param-notice' })).toHaveLength(0);
+
+    await renderer.act(async () => {
+      resolvePools([]);
+      await Promise.resolve();
+    });
+
+    expect(tree.root.findAllByProps({ testID: 'earn-param-notice' })).toHaveLength(0);
   });
 
   it('warns and refuses with both full 56-char issuers when deep-linked with an impostor USDT0 issuer', async () => {

@@ -192,7 +192,15 @@ export default function EarnRoute() {
       return;
     }
 
-    const check = checkEarnAssetParam(asset, issuer, network.name);
+    const check = checkEarnAssetParam(asset, issuer, network.name, {
+      loadingPools,
+      pools,
+      networkPassphrase: network.networkPassphrase,
+    });
+    if (check.kind === 'pending') {
+      setParamNotice(null);
+      return;
+    }
     if (check.kind !== 'ok') {
       setParamNotice(check.message);
       return;
@@ -208,7 +216,7 @@ export default function EarnRoute() {
     if (!match) return;
     openDeposit(match.pool, match.reserve);
     setDepositAmount(amount);
-  }, [pools, params.asset, params.issuer, params.amount, network.name, network.networkPassphrase]);
+  }, [loadingPools, pools, params.asset, params.issuer, params.amount, network.name, network.networkPassphrase]);
 
   const available = balances ? balances.inSpending + balances.inWallet : null;
   const parsedAmount = parseFloat(depositAmount);
@@ -449,7 +457,7 @@ export default function EarnRoute() {
 
               {!loadingPools && pools.length > 0 && unavailableAssets.length > 0 ? (
                 <View style={styles.section} testID="earn-unavailable-section">
-                  <Text style={[typography.accent, styles.sectionLabel]}>Not available yet</Text>
+                  <Text style={[typography.accent, styles.sectionLabel]}>Not available</Text>
                   {unavailableAssets.map((asset) => (
                     <View key={asset.assetId} testID={`earn-unavailable-${asset.code}`}>
                       <Card style={styles.card}>
