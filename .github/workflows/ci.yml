@@ -82,7 +82,21 @@ jobs:
           # so the parsing path is unreachable in the deployed contract. Patching
           # forward pulls time-macros, which raises the MSRV to Rust 1.88 and
           # breaks the pinned 1.85 reproducible build.
-          ignore: RUSTSEC-2026-0009
+          # RUSTSEC-2026-0387 (crypto-bigint <0.7.6, timing variability): the
+          # vulnerable version comes from `p256` 0.13, which `factory` uses to
+          # verify secp256r1 signatures. Patching means moving to `p256` 0.14 and
+          # rewriting that verification path, which also changes every
+          # reproducible wasm hash — out of scope for an advisory fix. The flaw
+          # is a wall-clock timing channel; Soroban executes wasm
+          # deterministically and meters instructions, so it is not observable
+          # on chain.
+          # RUSTSEC-2026-0620 (curve25519-dalek <5.1.0, AVX-512 scalar bug):
+          # host-only. `cargo tree -i curve25519-dalek --target
+          # wasm32-unknown-unknown` prints nothing and the AVX-512 backend is
+          # not compiled for wasm32; it is reachable only through
+          # soroban-env-host in tests. Version 5.1 cannot be used because
+          # ed25519-dalek 2.2 (pinned by the SDK) requires the 4.x API.
+          ignore: RUSTSEC-2026-0009,RUSTSEC-2026-0387,RUSTSEC-2026-0620
 
   contracts:
     name: Rust contracts — build & test
