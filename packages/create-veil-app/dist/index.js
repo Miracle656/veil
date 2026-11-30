@@ -2,9 +2,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import degit from 'degit';
 import prompts from 'prompts';
-const REPO = process.env.VEIL_TEMPLATE_REPO ?? 'Miracle656/veil';
+const require = createRequire(import.meta.url);
+const { name: packageName, version } = require('../package.json');
+const DEFAULT_REPO = 'Miracle656/veil';
 const TEMPLATES = {
     next: { label: 'Next.js', dir: 'examples/nextjs' },
     vite: { label: 'Vite + React', dir: 'examples/vite-react' },
@@ -67,7 +71,54 @@ function parseArgs(argv) {
     }
     return { name: positionals[0], template };
 }
-async function main() {
+function formatCloneError(err, repo, ref) {
+    const code = typeof err === 'object' && err !== null && 'code' in err
+        ? err.code
+        : undefined;
+    const message = err instanceof Error ? err.message : String(err);
+    if (code === 'MISSING_REF') {
+        return new Error(`Template tag "${ref}" does not exist in ${repo}. Check that this version has been released (or set VEIL_TEMPLATE_REF to override).`, { cause: err });
+    }
+    return new Error(`Failed to fetch template from ${repo}#${ref}: ${message}`, { cause: err });
+}
+export async function scaffold(template, targetDir, options = {}) {
+    const { dir, label } = TEMPLATES[template];
+    const name = options.name ?? path.basename(targetDir);
+    const overrideRepo = process.env.VEIL_TEMPLATE_REPO;
+    const repo = overrideRepo || DEFAULT_REPO;
+    if (overrideRepo) {
+        console.warn(`[create-veil-app] using repo override: ${repo}`);
+    }
+    const overrideRef = process.env.VEIL_TEMPLATE_REF;
+    const ref = overrideRef || `${packageName}@${version}`;
+    if (overrideRef) {
+        console.warn(`[create-veil-app] using ref override: ${ref}`);
+    }
+    console.log(`\nScaffolding ${label} app in ./${name}...\n`);
+    try {
+        await degit(`${repo}/${dir}#${ref}`, { force: true }).clone(targetDir);
+        console.log('Fetching the Veil SDK...');
+        await degit(`${repo}/sdk#${ref}`, { force: true }).clone(path.join(targetDir, 'sdk'));
+    }
+    catch (err) {
+        throw formatCloneError(err, repo, ref);
+    }
+    // Templates reference the SDK from the monorepo (file:../../sdk); once
+    // scaffolded standalone the SDK lives at ./sdk instead.
+    replaceInFile(path.join(targetDir, 'package.json'), 'file:../../sdk', 'file:./sdk');
+    replaceInFile(path.join(targetDir, 'index.html'), '../../sdk/dist/vanilla.js', './sdk/dist/vanilla.js');
+    excludeSdkFromTsconfig(targetDir);
+    if (!options.skipInstall) {
+        console.log('Installing SDK dependencies and building...');
+        await run('npm', ['install'], path.join(targetDir, 'sdk'));
+        await run('npm', ['run', 'build'], path.join(targetDir, 'sdk'));
+        if (fs.existsSync(path.join(targetDir, 'package.json'))) {
+            console.log('Installing app dependencies...');
+            await run('npm', ['install'], targetDir);
+        }
+    }
+}
+export async function main() {
     const { name: nameArg, template: templateArg } = parseArgs(process.argv.slice(2));
     let name = nameArg;
     if (!name) {
@@ -97,29 +148,26 @@ async function main() {
         console.error(`A template choice is required. Available: ${Object.keys(TEMPLATES).join(', ')}`);
         process.exit(1);
     }
-    const { dir, label } = TEMPLATES[template];
-    console.log(`\nScaffolding ${label} app in ./${name}...\n`);
-    await degit(`${REPO}/${dir}`, { force: true }).clone(targetDir);
-    console.log('Fetching the Veil SDK...');
-    await degit(`${REPO}/sdk`, { force: true }).clone(path.join(targetDir, 'sdk'));
-    // Templates reference the SDK from the monorepo (file:../../sdk); once
-    // scaffolded standalone the SDK lives at ./sdk instead.
-    replaceInFile(path.join(targetDir, 'package.json'), 'file:../../sdk', 'file:./sdk');
-    replaceInFile(path.join(targetDir, 'index.html'), '../../sdk/dist/vanilla.js', './sdk/dist/vanilla.js');
-    excludeSdkFromTsconfig(targetDir);
-    console.log('Installing SDK dependencies and building...');
-    await run('npm', ['install'], path.join(targetDir, 'sdk'));
-    await run('npm', ['run', 'build'], path.join(targetDir, 'sdk'));
-    if (fs.existsSync(path.join(targetDir, 'package.json'))) {
-        console.log('Installing app dependencies...');
-        await run('npm', ['install'], targetDir);
-    }
+    await scaffold(template, targetDir, { name });
     console.log(`\nDone! Next steps:\n`);
     console.log(`  cd ${name}`);
     console.log(template === 'vanilla' ? '  npx http-server .   # or any static file server' : '  npm run dev');
     console.log(`\nSee ${name}/README.md for environment variables (factory address, RPC URL, etc.).\n`);
 }
-main().catch(err => {
-    console.error(err instanceof Error ? err.message : err);
-    process.exit(1);
-});
+function isCliEntryPoint() {
+    const entry = process.argv[1];
+    if (!entry)
+        return false;
+    try {
+        return fs.realpathSync(entry) === fs.realpathSync(fileURLToPath(import.meta.url));
+    }
+    catch {
+        return path.resolve(entry) === fileURLToPath(import.meta.url);
+    }
+}
+if (isCliEntryPoint()) {
+    main().catch(err => {
+        console.error(err instanceof Error ? err.message : err);
+        process.exit(1);
+    });
+}

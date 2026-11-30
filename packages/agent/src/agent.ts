@@ -19,6 +19,7 @@ import {
   reviewProposedTransaction,
   type ProposalReview,
 } from './txReview.js'
+import { assertNoNin, maskPhoneNumber, normalizeNigerianPhone } from './privacy.js'
 
 // ── Agent configuration ──────────────────────────────────────────────────────
 
@@ -279,6 +280,48 @@ export const TOOL_REGISTRY: VeilTool[] = [
     },
   },
   {
+    name: 'prepare_recurring_topup',
+    screen: 'Assistant allowance screen',
+    kind: 'prepare',
+    approval: 'screen',
+    description:
+      'Check the details of a repeating airtime top-up paid in USDC from the user\'s on-chain allowance, and show a button to the Assistant allowance screen. The screen is not filled in for them: the user types the details there and saves the plan themselves. ' +
+      'Airtime only (no data bundles), USDC only, ₦50 to ₦5,000, every 1, 7, or 30 days. Never pass or request a NIN.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        provider: { type: 'string', enum: ['MTN', 'AIRTEL', 'GLO', '9MOBILE'] },
+        phone_number: { type: 'string', description: 'Nigerian mobile number to top up (11 digits starting with 0)' },
+        amount_ngn: { type: 'number', description: 'Airtime amount per top-up in naira (integer, 50 to 5000)' },
+        every_days: { type: 'number', enum: [1, 7, 30], description: 'Repeat interval in days: 1 (daily), 7 (weekly), or 30 (monthly)' },
+      },
+      required: ['provider', 'phone_number', 'amount_ngn', 'every_days'],
+    },
+  },
+  {
+    name: 'list_recurring_topups',
+    screen: 'Assistant allowance screen',
+    kind: 'read',
+    description:
+      'Explain where the user\'s repeating airtime top-up plans live. Plans are stored locally in the user\'s browser on the Assistant allowance screen, never on a server.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {},
+    },
+  },
+  {
+    name: 'cancel_recurring_topup',
+    screen: 'Assistant allowance screen',
+    kind: 'prepare',
+    approval: 'screen',
+    description:
+      'Open the Assistant allowance screen so the user can cancel an existing repeating airtime top-up plan in their browser.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {},
+    },
+  },
+  {
     name: 'request_user_approval',
     screen: 'wallet approval screen',
     kind: 'prepare',
@@ -378,7 +421,7 @@ RULES:
 14. DATA BOUNDARY: Never estimate or infer a requested number. get_wallet_balance and get_transfer_history provide Stellar data only; get_price provides current Stellar market data only. If the requested chain or figure has no available data source, say "I cannot see that data here" and do not give a guessed or approximate number. If a registered tool reports that data is unavailable, treat that as unavailable — do not fill the gap from memory.
 15. For a cash-out, use get_offramp_rate first. If unavailable, say it is unavailable; do not blame the user or estimate a rate. If available, call prepare_cash_out with only the requested naira amount. Never select or verify a bank account, request or repeat an account number in chat, create a payout order, or send a deposit. Tell the user the Cash Out screen will collect and verify their bank account before order creation. An unverified account must be verified on that screen, not by you.
 16. For anything else the wallet does, call open_screen with the matching screen and tell the user in one sentence what they can do there. You have NOT done the thing: never say it is done, bought, sent or set up. Never ask for, repeat or store a national identity number (NIN), a bank account number, a recovery phrase or a secret key; those are typed on the screen, never in this chat. If the user pastes one, tell them not to share it here and do not use it.
-17. The assistant can only pay without the passkey from an allowance the user has given on the Assistant allowance screen, and the wallet itself enforces that limit. To set one up, change it, stop it, or set up a repeating airtime top-up, call open_screen with assistant_allowance. Never claim an allowance exists or how much is left: you cannot see it from here.`
+17. The assistant can only pay without the passkey from an allowance the user has given on the Assistant allowance screen, and the wallet itself enforces that limit. To set up a repeating airtime top-up (airtime only, USDC only, ₦50 to ₦5,000, every 1, 7, or 30 days), call prepare_recurring_topup; to view plans call list_recurring_topups; to cancel one call cancel_recurring_topup; or call open_screen with assistant_allowance to grant, change, or stop an allowance. Plans are saved and run only in the user's browser on the Assistant allowance screen, never on a server. Never claim an allowance exists or how much is left: you cannot see it from here.`
 }
 
 /**
@@ -411,6 +454,11 @@ function redactBankAccountNumbers(text: string): string {
 }
 
 // ── Core agent loop ──────────────────────────────────────────────────────────
+
+/** What the user reads beside a screen button: what the screen does, and that the button opens it. */
+export function screenSentence(intent: ScreenIntent): string {
+  return `${SCREENS[intent.screen].does} Use the button below to open ${intent.title}.`
+}
 
 export interface AgentResult {
   response: string
@@ -811,6 +859,59 @@ export async function runAgent(
         })
       }
 
+      case 'prepare_recurring_topup': {
+        assertNoNin(input)
+        const provider = String(input.provider ?? '').trim().toUpperCase()
+        if (!['MTN', 'AIRTEL', 'GLO', '9MOBILE'].includes(provider)) {
+          return JSON.stringify({ error: 'provider must be MTN, AIRTEL, GLO, or 9MOBILE.' })
+        }
+        const normalizedPhone = normalizeNigerianPhone(String(input.phone_number ?? ''))
+        if (!normalizedPhone) {
+          return JSON.stringify({ error: 'phone_number must be a valid Nigerian mobile number.' })
+        }
+        const amountNgn = Number(input.amount_ngn)
+        if (!Number.isInteger(amountNgn) || amountNgn < 50 || amountNgn > 5_000) {
+          return JSON.stringify({ error: 'amount_ngn must be a whole number from ₦50 to ₦5,000.' })
+        }
+        const everyDays = Number(input.every_days)
+        if (![1, 7, 30].includes(everyDays)) {
+          return JSON.stringify({ error: 'every_days must be 1, 7, or 30.' })
+        }
+        screenIntent = { screen: 'assistant_allowance', title: SCREENS.assistant_allowance.title }
+        return JSON.stringify({
+          status: 'assistant_allowance_screen_ready',
+          screen: 'assistant_allowance',
+          provider,
+          maskedPhone: maskPhoneNumber(normalizedPhone),
+          amountNgn,
+          everyDays,
+          coin: 'usdc',
+          // The button only opens the screen: it carries no plan. Without this
+          // the model told users a plan was "ready to save" on a blank form.
+          screenFilledIn: false,
+          note: 'The screen is NOT filled in. Nothing has been saved and nothing has been paid. Tell the user to open the Assistant allowance screen and enter these details there themselves. Do not say the plan is ready, saved, opened or waiting.',
+        })
+      }
+
+      case 'list_recurring_topups': {
+        assertNoNin(input)
+        return JSON.stringify({
+          location: 'Assistant allowance screen',
+          storedIn: 'browser',
+          note: 'Repeating airtime top-up plans are stored locally in your browser on the Assistant allowance screen.',
+        })
+      }
+
+      case 'cancel_recurring_topup': {
+        assertNoNin(input)
+        screenIntent = { screen: 'assistant_allowance', title: SCREENS.assistant_allowance.title }
+        return JSON.stringify({
+          status: 'assistant_allowance_screen_ready',
+          screen: 'assistant_allowance',
+          note: 'Open the Assistant allowance screen to cancel a repeating airtime top-up plan.',
+        })
+      }
+
       case 'request_user_approval': {
         if (cashOutToolUsed) {
           cashOutPaymentBlocked = true
@@ -888,6 +989,23 @@ export async function runAgent(
       content = redactSensitive(content)
       results.push({ id: call.id, content })
     }
+    // A screen was all that was asked for, and the button is ready. Going back
+    // to the model for a closing sentence is a second paid, slow round that can
+    // only restate what the screen does, so the sentence is written here from
+    // the screen's own description. It also cannot claim "I've opened it",
+    // which the model sometimes did: the assistant opens nothing.
+    if (
+      turn.toolCalls.length === 1 &&
+      turn.toolCalls[0].name === 'open_screen' &&
+      screenIntent &&
+      !swapIntent &&
+      !investIntent &&
+      !cashOutIntent &&
+      !pendingTxXdr
+    ) {
+      return { response: screenSentence(screenIntent), screenIntent }
+    }
+
     session.addToolResults(results)
     try {
       turn = await session.next()

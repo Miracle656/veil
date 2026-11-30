@@ -96,6 +96,29 @@ export function minUsdcOut(quotedUsdc: string, slippageBps = AUTO_CONVERT_SLIPPA
   return minStroops > 0 ? (minStroops / 1e7).toFixed(7) : null
 }
 
+/**
+ * About how much USDC a naira purchase ends as, before anything is paid.
+ *
+ * Read-only: it asks the market what the XLM that would be swapped is worth
+ * right now, and signs nothing. The answer is an estimate. The order has not
+ * been placed, the price moves, and a new account sets a little more XLM
+ * aside for its USDC trustline. Null when too little would arrive to swap or
+ * the market has no price.
+ */
+export async function quoteBuyInUsdc(boughtXlm: number): Promise<number | null> {
+  const sell = planAutoConvert({
+    deliveredXlm: boughtXlm,
+    spendableXlm: Number.MAX_SAFE_INTEGER,
+    hasUsdcTrustline: true,
+  })
+  if (!sell) return null
+  const server = new Horizon.Server(getNetwork().horizonUrl)
+  const usdc = new Asset('USDC', getUsdcIssuer())
+  const paths = await server.strictSendPaths(Asset.native(), sell, [usdc]).call()
+  const best = Math.max(0, ...paths.records.map((p) => Number(p.destination_amount)).filter(Number.isFinite))
+  return best > 0 ? best : null
+}
+
 export interface AutoConvertResult {
   hash: string
   soldXlm: string

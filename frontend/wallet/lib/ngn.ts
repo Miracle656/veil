@@ -58,6 +58,43 @@ export function withoutProviderName(message: string): string {
   return replaced.charAt(0).toUpperCase() + replaced.slice(1)
 }
 
+/** Waits between tries when the payment service says it is busy. */
+export const BUSY_RETRY_DELAYS_MS = [2_000, 4_000, 6_000]
+
+/**
+ * Whether an error is the payment service's own "too many requests".
+ *
+ * `rate_limited` is the provider's limit, which every user shares, so it
+ * clears within seconds and is nothing the person did. `veil_rate_limited` is
+ * our own limiter refusing this caller, and trying again only digs deeper.
+ */
+export function isProviderBusy(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'rate_limited'
+}
+
+/**
+ * Run a request, waiting and trying again while the payment service is busy.
+ *
+ * A refusal for being busy means nothing was created, so sending the same
+ * request again cannot make a second order. Anything else is thrown at once.
+ * After the last wait the busy error itself is thrown.
+ */
+export async function retryWhileBusy<T>(
+  request: () => Promise<T>,
+  opts: { delaysMs?: number[]; wait?: (ms: number) => Promise<unknown> } = {},
+): Promise<T> {
+  const delays = opts.delaysMs ?? BUSY_RETRY_DELAYS_MS
+  const wait = opts.wait ?? sleep
+  for (let i = 0; ; i++) {
+    try {
+      return await request()
+    } catch (err) {
+      if (!isProviderBusy(err) || i >= delays.length) throw err
+      await wait(delays[i])
+    }
+  }
+}
+
 /**
  * Statuses that mean "not yet", not "no".
  *
