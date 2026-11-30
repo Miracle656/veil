@@ -256,7 +256,7 @@ export default function ReceiveScreen() {
                 // modules it covers, and only level H's 30% recovery reliably
                 // survives that. Denser code, on purpose.
                 ecl="H"
-                logo={require('../assets/images/icon.png')}
+                logo={require('../assets/images/icon-plain.png')}
                 logoSize={38}
                 logoBackgroundColor="#F6F7F8"
                 logoMargin={3}

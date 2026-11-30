@@ -25,6 +25,7 @@ import { ConnectivityProvider, useConnectivity } from '../lib/connectivity';
 import { hydrateNetwork } from '../lib/network';
 import { registerActivityCheck } from '../lib/backgroundActivity';
 import { hydrateLockSettings } from '../lib/appLock';
+import { scheduleSeasonalGreetings } from '../lib/seasonalGreetings';
 import {
   configureNotificationChannel,
   configureNotificationHandler,
@@ -82,7 +83,12 @@ export default function RootLayout() {
     // Android takes heads-up behaviour from the channel, so it has to exist
     // before the first notification is posted.
     void configureNotificationChannel();
-    void requestNotificationPermissions();
+    // A greeting on Christmas Day and New Year's Day, scheduled on the phone
+    // ahead of time. After the permission answer, never before: it does not
+    // ask for permission itself.
+    void requestNotificationPermissions()
+      .catch(() => false)
+      .then(() => scheduleSeasonalGreetings());
     // Check for payments while the app is closed, so a notification does not
     // wait for the next time the user opens it.
     void registerActivityCheck();
