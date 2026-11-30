@@ -59,7 +59,18 @@ export function withoutProviderName(message: string): string {
 }
 
 /** Waits between tries when the payment service says it is busy. */
-export const BUSY_RETRY_DELAYS_MS = [2_000, 4_000, 6_000]
+export const BUSY_RETRY_DELAYS_MS = [8_000]
+
+/**
+ * What to say when the payment service is still busy after waiting.
+ *
+ * Measured on 2026-11-30: its refusals of new orders do not clear in seconds
+ * and come with no "try again in". Sending more requests only adds to them,
+ * so there is one patient retry, and then the person is told how long to
+ * leave it.
+ */
+export const BUSY_ORDER_MESSAGE =
+  'The payment service is busy right now and is not taking new orders. Wait about 20 minutes, then try once. Pressing again sooner makes the wait longer.'
 
 /**
  * Whether an error is the payment service's own "too many requests".

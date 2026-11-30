@@ -37,6 +37,8 @@ import {
   forgetOnrampOrder,
   isNairaVerified,
   retryWhileBusy,
+  isProviderBusy,
+  BUSY_ORDER_MESSAGE,
   loadOnrampOrder,
   rememberOnrampOrder,
   secondsUntil,
@@ -297,7 +299,11 @@ export default function BuyWithNairaPage() {
       setOrder(created)
       setStep('pay')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the order.')
+      setError(
+        isProviderBusy(err)
+          ? BUSY_ORDER_MESSAGE
+          : err instanceof Error ? err.message : 'Could not create the order.',
+      )
     } finally {
       setBusy(false)
     }
