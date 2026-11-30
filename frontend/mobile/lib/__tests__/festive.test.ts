@@ -78,3 +78,28 @@ describe('snowColour', () => {
     expect(snowColour('light').toUpperCase()).not.toBe('#FFFFFF');
   });
 });
+
+describe('isAirtimeFeeFree', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { isAirtimeFeeFree, AIRTIME_CAMPAIGN } = require('../festive') as typeof import('../festive');
+
+  it('is on for every day of December', () => {
+    expect(isAirtimeFeeFree(on(2026, 12, 1))).toBe(true);
+    expect(isAirtimeFeeFree(on(2026, 12, 31))).toBe(true);
+  });
+
+  it('is off the day before and the day after, so it ends by itself', () => {
+    expect(isAirtimeFeeFree(on(2026, 11, 30))).toBe(false);
+    expect(isAirtimeFeeFree(on(2027, 1, 1))).toBe(false);
+    // The snow carries on to 6 January; the fee waiver does not.
+    expect(isFestiveSeason(on(2027, 1, 3))).toBe(true);
+    expect(isAirtimeFeeFree(on(2027, 1, 3))).toBe(false);
+  });
+
+  it('promises only what the campaign gives', () => {
+    const words = Object.values(AIRTIME_CAMPAIGN).join(' ');
+    expect(words).toMatch(/No Veil fee on airtime/);
+    expect(words).toMatch(/first 100/);
+    expect(words).not.toMatch(/cashback|win|prize|draw|raffle/i);
+  });
+});

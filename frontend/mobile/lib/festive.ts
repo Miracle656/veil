@@ -65,3 +65,24 @@ export function snowflakes(count: number = SNOWFLAKE_COUNT, seed = 20261201): Sn
 export function snowColour(scheme: 'light' | 'dark'): string {
   return scheme === 'dark' ? '#FFFFFF' : '#9CCBE6';
 }
+
+/**
+ * "Send airtime home": no Veil fee on airtime for the whole of December.
+ *
+ * December only, by the phone's calendar, and it ends by itself on 1 January.
+ * It covers the Veil fee and nothing else: the airtime still costs what it
+ * costs.
+ */
+export function isAirtimeFeeFree(now: Date = new Date()): boolean {
+  return now.getMonth() === 11;
+}
+
+/** The words for the campaign, in one place so both screens say the same thing. */
+export const AIRTIME_CAMPAIGN = {
+  eyebrow: 'THIS DECEMBER',
+  title: 'Send airtime home',
+  body: 'No Veil fee on airtime all December. Top up your own line, or anyone you want to reach.',
+  reward:
+    'The first 100 people to make three airtime top-ups this month get a Veil Name free for a year.',
+  feeRow: 'Free this December',
+} as const;

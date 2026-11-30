@@ -252,3 +252,37 @@ describe('openExternalUrl', () => {
     await expect(openExternalUrl('https://example.com')).resolves.toBe(false);
   });
 });
+
+describe('openDownloadUrl', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { openDownloadUrl } = require('../about') as typeof import('../about');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const RN = require('react-native') as typeof import('react-native');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const WB = require('expo-web-browser') as typeof import('expo-web-browser');
+  const APK = 'https://github.com/Miracle656/veil/releases/latest/download/veil.apk';
+
+  it('hands a download to the phone\'s own browser, not the in-app tab', async () => {
+    const open = jest.spyOn(RN.Linking, 'openURL').mockResolvedValue(true as never);
+    const tab = jest.spyOn(WB, 'openBrowserAsync');
+    tab.mockClear();
+    await expect(openDownloadUrl(APK)).resolves.toBe(true);
+    expect(open).toHaveBeenCalledWith(APK);
+    expect(tab).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it('says so when nothing could open it', async () => {
+    const open = jest.spyOn(RN.Linking, 'openURL').mockRejectedValue(new Error('no browser'));
+    await expect(openDownloadUrl(APK)).resolves.toBe(false);
+    open.mockRestore();
+  });
+
+  it('refuses anything that is not https', async () => {
+    const open = jest.spyOn(RN.Linking, 'openURL').mockResolvedValue(true as never);
+    await expect(openDownloadUrl('http://example.com/veil.apk')).resolves.toBe(false);
+    await expect(openDownloadUrl('file:///sdcard/veil.apk')).resolves.toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+});

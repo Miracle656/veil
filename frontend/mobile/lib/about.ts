@@ -178,6 +178,27 @@ export const EXTERNAL_LINKS: readonly ExternalLink[] = [
  *
  * @returns false when the URL was rejected or nothing could open it.
  */
+/**
+ * Open a link that downloads a file, such as the app's own APK.
+ *
+ * The in-app browser used by {@link openExternalUrl} is a Chrome Custom Tab,
+ * and a custom tab handed a file does nothing a person can see: it opens,
+ * finds no page, and closes. It also reports success, so there was no error
+ * to fall back on, and the "Download the latest APK" button looked dead.
+ * A download goes to the phone's own browser, which knows what to do with it.
+ *
+ * @returns false when the URL was rejected or nothing could open it.
+ */
+export async function openDownloadUrl(url: string): Promise<boolean> {
+  if (!url.startsWith('https://')) return false;
+  try {
+    await Linking.openURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function openExternalUrl(url: string): Promise<boolean> {
   if (!url.startsWith('https://')) return false;
 

@@ -81,8 +81,11 @@ async function spendingAssetBalance(
 export async function previewSpendFee(params: {
   amount: string;
   asset?: { code: string; issuer: string };
+  /** A payment Veil has chosen to carry free, such as airtime in December. */
+  noVeilFee?: boolean;
 }): Promise<PlatformFee | null> {
   const { amount, asset } = params;
+  if (params.noVeilFee) return null;
   const amountNumber = Number(amount);
   if (!Number.isFinite(amountNumber) || amountNumber <= 0) return null;
 
@@ -115,6 +118,8 @@ export async function spendAsset(params: {
   /** Omit for native XLM. */
   asset?: { code: string; issuer: string };
   deploy: DeployFn;
+  /** A payment Veil has chosen to carry free. Must match what the preview was told. */
+  noVeilFee?: boolean;
 }): Promise<string> {
   const { to, amount, asset, deploy } = params;
   const amountNumber = Number(amount);
@@ -222,7 +227,7 @@ export async function spendAsset(params: {
   // Denominated in whatever is being sent, so affording the payment means
   // affording the fee: no second balance, no extra trustline, and no way for
   // a missing fee asset to take the real payment down with it.
-  const fee = await fetchPlatformFee(code, amountNumber);
+  const fee = params.noVeilFee ? null : await fetchPlatformFee(code, amountNumber);
   const feeAffordable = fee ? (inSpending ?? 0) >= amountNumber + Number(fee.amount) : false;
 
   const result = await sendPayment(
