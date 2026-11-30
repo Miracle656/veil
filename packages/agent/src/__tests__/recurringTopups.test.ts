@@ -102,6 +102,11 @@ describe('recurring airtime assistant tools', () => {
     })
     const toolContent = llm.toolResults[0][0].content
     expect(toolContent).toContain('assistant_allowance_screen_ready')
+    // The button opens a blank form. The model must be told so, or it tells
+    // the user a plan is waiting there.
+    expect(toolContent).toContain('"screenFilledIn":false')
+    expect(toolContent).toContain('NOT filled in')
+    expect(toolContent).toContain('Nothing has been saved')
     expect(toolContent).toContain('*******0000')
     expect(toolContent).toContain('"coin":"usdc"')
     expect(toolContent).not.toContain(PLACEHOLDER_PHONE)
