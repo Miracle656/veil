@@ -1,3 +1,9 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+
+import { MARK_SNOW, isFestiveSeason } from '@/lib/festive'
+
 /**
  * The Veil drape mark — three stacked bars fading downward, the veil lifting.
  *
@@ -16,6 +22,10 @@ export function VeilMark({
   color?: string
   className?: string
 }) {
+  // 1 December to 6 January the mark wears snow. Decided after the page
+  // loads, so the server and the browser never draw different marks.
+  const [snow, setSnow] = useState(false)
+  useEffect(() => setSnow(isFestiveSeason()), [])
   return (
     <svg
       width={size}
@@ -28,6 +38,7 @@ export function VeilMark({
       <rect x="22" y="26" width="52" height="12" rx="6" fill={color} />
       <rect x="28" y="44" width="40" height="12" rx="6" fill={color} opacity="0.5" />
       <rect x="34" y="62" width="28" height="12" rx="6" fill={color} opacity="0.22" />
+      {snow && MARK_SNOW.map((d) => <path key={d} d={d} fill="var(--mark-snow, #FFFFFF)" data-testid="mark-snow" />)}
     </svg>
   )
 }

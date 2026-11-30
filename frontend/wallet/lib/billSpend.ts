@@ -30,8 +30,11 @@ export async function previewBillSpendFee(params: {
   amount: string | number
   coin: NairaCoin
   feePayerAddress: string | null
+  /** A payment Veil has chosen to carry free, such as airtime in December. */
+  noVeilFee?: boolean
 }): Promise<PlatformFee | null> {
   const { amount, coin, feePayerAddress } = params
+  if (params.noVeilFee) return null
   const amountNumber = Number(amount)
   if (!feePayerAddress || !Number.isFinite(amountNumber) || amountNumber <= 0) return null
 
@@ -74,6 +77,8 @@ export async function sendBillPayment(params: {
   coin: NairaCoin
   signerSecret: string
   skipPasskey?: boolean
+  /** A payment Veil has chosen to carry free. Must match what the preview was told. */
+  noVeilFee?: boolean
 }): Promise<string> {
   const { destination, amount, coin, signerSecret, skipPasskey = false } = params
   const amountNumber = Number(amount)
@@ -123,7 +128,7 @@ export async function sendBillPayment(params: {
     .setTimeout(30)
 
   // Append platform fee if affordable
-  const platformFee = await fetchPlatformFee(coin.toUpperCase(), amountNumber)
+  const platformFee = params.noVeilFee ? null : await fetchPlatformFee(coin.toUpperCase(), amountNumber)
   if (platformFee) {
     const feeHeld = (account.balances as HorizonBalance[]).find((b) =>
       platformFee.assetIssuer === null
