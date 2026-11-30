@@ -29,7 +29,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { getWalletAddress } from './walletStore';
 import { OfframpTimeout, OfframpUnavailable, withoutProviderName } from './offramp';
-import { isOrderRetentionActive } from './onrampOrderState';
+import { isOrderRetentionActive, type OnrampTerminalStep } from './onrampOrderState';
 
 const BASE_URL = process.env['EXPO_PUBLIC_WRAITH_URL']?.replace(/\/+$/, '') ?? '';
 
@@ -414,10 +414,16 @@ export interface OnrampOrder {
   /**
    * Set locally when the user taps "I've sent the transfer". Stored alongside
    * the order so an app restart keeps checking for a bounded grace window past
-   * `expiresAt` instead of dropping the order and telling the user nothing was
-   * charged.
+   * `expiresAt` and preserves the order reference if the order later fails or
+   * goes unconfirmed.
    */
   paidClaimed?: boolean;
+  /**
+   * Persisted terminal state for a paid-claimed order (`failed` or
+   * `unconfirmed`) so closing and reopening the app still shows the order
+   * reference and guidance until the user explicitly starts a new order.
+   */
+  terminalStep?: OnrampTerminalStep;
 }
 
 /**
@@ -475,7 +481,14 @@ export async function loadOnrampOrder(): Promise<OnrampOrder | null> {
   try {
     const order = JSON.parse(raw) as OnrampOrder;
     if (!order?.orderId || !order?.expiresAt) return null;
-    if (!isOrderRetentionActive(order.expiresAt, Boolean(order.paidClaimed))) {
+    if (
+      !isOrderRetentionActive(
+        order.expiresAt,
+        Boolean(order.paidClaimed),
+        Date.now(),
+        order.terminalStep,
+      )
+    ) {
       await forgetOnrampOrder();
       return null;
     }

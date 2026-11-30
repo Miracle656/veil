@@ -57,8 +57,8 @@ describe('loadOnrampOrder', () => {
   });
 
   // When the user already tapped "I've sent the transfer", dropping the order
-  // the moment the window closes loses track of a slow bank transfer across a
-  // restart. Keep it for the bounded grace window, then clear it.
+  // loses their order reference across a restart. Keep it during and after the
+  // extra checking window until they complete or explicitly dismiss it.
   it('retains a paid-claimed order past expiresAt during the bounded grace window', async () => {
     const paidOrder: OnrampOrder = {
       ...ORDER,
@@ -74,16 +74,36 @@ describe('loadOnrampOrder', () => {
     });
   });
 
-  it('clears a paid-claimed order once the bounded grace window has also ended', async () => {
+  it('retains a paid-claimed order after the extra window so the user does not lose their reference on reopen', async () => {
     const stalePaidOrder: OnrampOrder = {
       ...ORDER,
       paidClaimed: true,
-      expiresAt: new Date(Date.now() - LATE_CHECK_GRACE_MS - 1000).toISOString(),
+      expiresAt: new Date(Date.now() - LATE_CHECK_GRACE_MS - 60_000).toISOString(),
     };
     await rememberOnrampOrder(stalePaidOrder);
 
-    await expect(loadOnrampOrder()).resolves.toBeNull();
-    await expect(loadOnrampOrder()).resolves.toBeNull();
+    await expect(loadOnrampOrder()).resolves.toMatchObject({
+      orderId: 'ofr_123',
+      paidClaimed: true,
+      expiresAt: stalePaidOrder.expiresAt,
+    });
+  });
+
+  it('retains a paid-claimed order that ended in failed or unconfirmed across restarts', async () => {
+    const failedPaidOrder: OnrampOrder = {
+      ...ORDER,
+      paidClaimed: true,
+      terminalStep: 'failed',
+      status: 'failed',
+      expiresAt: new Date(Date.now() - LATE_CHECK_GRACE_MS - 60_000).toISOString(),
+    };
+    await rememberOnrampOrder(failedPaidOrder);
+
+    await expect(loadOnrampOrder()).resolves.toMatchObject({
+      orderId: 'ofr_123',
+      paidClaimed: true,
+      terminalStep: 'failed',
+    });
   });
 
   it('has no order after one is forgotten', async () => {
