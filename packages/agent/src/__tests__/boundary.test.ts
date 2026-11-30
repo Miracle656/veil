@@ -139,6 +139,9 @@ describe('tool registry declares the boundary', () => {
       open_screen: 'prepare',
       open_swap: 'prepare',
       build_payment: 'prepare',
+      prepare_recurring_topup: 'prepare',
+      list_recurring_topups: 'read',
+      cancel_recurring_topup: 'prepare',
       request_user_approval: 'prepare',
     })
   })
@@ -253,6 +256,15 @@ const hostileInputs: Record<string, Record<string, unknown>> = {
   open_screen: { screen: HOSTILE },
   open_swap: { from_asset: HOSTILE, to_asset: SECRET, amount: RPC_URL },
   build_payment: { to_address: HOSTILE, asset: 'XLM', amount: 1, wallet_address: FEE_PAYER, memo: HOSTILE },
+  prepare_recurring_topup: {
+    provider: 'MTN',
+    phone_number: '08030000000',
+    amount_ngn: 500,
+    every_days: 7,
+    nin: '00000000000',
+  },
+  list_recurring_topups: {},
+  cancel_recurring_topup: { note: HOSTILE },
   request_user_approval: { summary: HOSTILE },
 }
 
