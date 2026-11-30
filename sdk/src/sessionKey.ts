@@ -131,20 +131,20 @@ export function walletAuthFailure(events: xdr.DiagnosticEvent[] | undefined, wal
     for (const diagnostic of events ?? []) {
         const body = diagnostic.event.body.v0;
         const data = body.data;
-        if (data.switch.value !== xdr.ScValType.scvVec().value) continue;
+        if (data.type !== 'scvVec') continue;
         const items = data.vec ?? [];
         if (items.length !== 3) continue;
         const [message, address, error] = items;
         const text =
-            message.switch.value === xdr.ScValType.scvString().value
+            message.type === 'scvString'
                 ? message.str.toString()
-                : message.switch.value === xdr.ScValType.scvSymbol().value
+                : message.type === 'scvSymbol'
                   ? message.sym.toString()
                   : '';
         if (text !== 'failed account authentication with error') continue;
-        if (address.switch.value !== xdr.ScValType.scvAddress().value) continue;
+        if (address.type !== 'scvAddress') continue;
         if (Address.fromScVal(address).toString() !== walletAddress) continue;
-        if (error.switch.value !== xdr.ScValType.scvError().value) continue;
+        if (error.type !== 'scvError') continue;
         return error.error;
     }
     return null;
@@ -163,7 +163,7 @@ export function sessionKeyRetryableError(
     walletAddress: string,
 ): SessionKeyNonceMismatch | null {
     const error = walletAuthFailure(simulation.events, walletAddress);
-    if (!error || error.switch.value !== xdr.ScErrorType.sceContract().value) return null;
+    if (!error || error.type !== 'sceContract') return null;
     return error.contractCode === WALLET_ERROR_NONCE_MISMATCH ? new SessionKeyNonceMismatch() : null;
 }
 
@@ -290,7 +290,7 @@ export function signAuthEntryWithSessionKey(
 ): { signature: xdr.ScVal; entry: xdr.SorobanAuthorizationEntry } {
     assertEntryAuthorized(entry, { walletAddress: options.walletAddress, allowed: options.allowed });
 
-    const credentials = entry.credentials().address;
+    const credentials = xdr.expectUnionVariant(entry.credentials, 'sorobanCredentialsAddress').address;
     const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
         new xdr.HashIdPreimageSorobanAuthorization({
             networkId: hash(Buffer.from(options.networkPassphrase)),
@@ -331,7 +331,7 @@ export function sessionKeyLedgerKey(walletAddress: string, keyId: Uint8Array): x
                 xdr.ScVal.scvSymbol('Acl'),
                 nativeToScVal(bytes32(keyId, 'keyId'), { type: 'bytes' }),
             ]),
-            durability: xdr.ContractDataDurability.temporary(),
+            durability: xdr.ContractDataDurability.temporary,
         }),
     );
 }
@@ -345,12 +345,12 @@ const RECORD_FIELDS = ['amount_cap', 'expiry', 'pubkey', 'selector', 'spent', 't
  * a different contract build, and its meaning cannot be assumed.
  */
 export function decodeSessionKeyRecord(value: xdr.ScVal): SessionKeyRecord {
-    if (value.switch.value !== xdr.ScValType.scvMap().value) {
+    if (value.type !== 'scvMap') {
         throw new SessionKeyError('A session key record is a map.');
     }
     const fields = new Map<string, xdr.ScVal>();
     for (const item of value.map ?? []) {
-        if (item.key.switch.value !== xdr.ScValType.scvSymbol().value) {
+        if (item.key.type !== 'scvSymbol') {
             throw new SessionKeyError('A session key record has non-symbol field names.');
         }
         fields.set(item.key.sym.toString(), item.val);
@@ -361,9 +361,9 @@ export function decodeSessionKeyRecord(value: xdr.ScVal): SessionKeyRecord {
     }
     const field = (name: string) => fields.get(name)!;
     return {
-        pubkey: new Uint8Array(field('pubkey').bytes),
+        pubkey: new Uint8Array(xdr.expectUnionVariant(field('pubkey'), 'scvBytes').bytes.toBytes()),
         targetContract: Address.fromScVal(field('target_contract')).toString(),
-        selector: field('selector').sym.toString(),
+        selector: xdr.expectUnionVariant(field('selector'), 'scvSymbol').sym.toString(),
         amountCap: BigInt(scValToNative(field('amount_cap')) as bigint),
         spent: BigInt(scValToNative(field('spent')) as bigint),
         expiry: BigInt(scValToNative(field('expiry')) as bigint),
@@ -388,7 +388,7 @@ export async function readSessionKey(
     if (entries.length === 0) return null;
     const [entry] = entries;
     if (entry.liveUntilLedgerSeq !== undefined && entry.liveUntilLedgerSeq < latestLedger) return null;
-    return decodeSessionKeyRecord(entry.val.contractData.val);
+    return decodeSessionKeyRecord(xdr.expectUnionVariant(entry.val, 'contractData').contractData.val);
 }
 
 /** The network limits {@link buildRegisterSessionKeyCall} needs, read from the network itself. */
@@ -398,7 +398,7 @@ export async function readSessionKeyNetworkLimits(server: rpc.Server): Promise<S
         server.getLedgerEntries(
             xdr.LedgerKey.configSetting(
                 new xdr.LedgerKeyConfigSetting({
-                    configSettingId: xdr.ConfigSettingId.configSettingStateArchival(),
+                    configSettingId: xdr.ConfigSettingId.configSettingStateArchival,
                 }),
             ),
         ),
@@ -408,6 +408,6 @@ export async function readSessionKeyNetworkLimits(server: rpc.Server): Promise<S
     if (settings.entries.length !== 1) throw new SessionKeyError('The network did not return its state archival settings.');
     return {
         ledgerTime: BigInt(closeTime),
-        maxEntryTtl: settings.entries[0].val.configSetting.stateArchivalSettings.maxEntryTtl,
+        maxEntryTtl: xdr.expectUnionVariant(settings.entries[0].val, 'configSetting').configSetting.stateArchivalSettings.maxEntryTtl,
     };
 }
