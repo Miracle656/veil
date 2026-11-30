@@ -61,6 +61,7 @@ import { errorMessage } from '../lib/errorMessage';
 import { getAssetIssuer } from '../lib/assets';
 import { getFeePayerAddress } from '../lib/activity';
 import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
+import { AIRTIME_CAMPAIGN, isAirtimeFeeFree } from '../lib/festive';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
 import {
@@ -158,6 +159,9 @@ export default function AirtimeScreen() {
   // taken. Null when nothing will be charged, which is the usual case: money
   // spent from the Veil smart wallet is free.
   const [veilFee, setVeilFee] = useState<PlatformFee | null>(null);
+  // December: Veil's own fee on airtime is waived. Decided once per visit so
+  // the preview and the payment cannot disagree across midnight.
+  const feeFree = useRef(isAirtimeFeeFree()).current;
   const [spent, setSpent] = useState<number | null>(null);
   const [waitingForPasskey, setWaitingForPasskey] = useState(false);
 
@@ -284,6 +288,7 @@ export default function AirtimeScreen() {
       const fee = await previewSpendFee({
         amount: String(cost),
         ...(issuer ? { asset: { code: 'USDC', issuer } } : {}),
+        noVeilFee: feeFree,
       }).catch(() => null);
       if (!cancelled) setVeilFee(fee);
     })();
@@ -396,6 +401,7 @@ export default function AirtimeScreen() {
         amount: String(amountStableCoin),
         ...(issuer ? { asset: { code: 'USDC', issuer } } : {}),
         deploy: wallet.deploy,
+        noVeilFee: feeFree,
       });
       setWaitingForPasskey(false);
       setPayHash(hash);
@@ -481,6 +487,15 @@ export default function AirtimeScreen() {
               Top-ups are vended against real crypto, so this only works on mainnet — there is
               no test mode. Switch network in Settings, then come back.
             </Text>
+          </View>
+        ) : null}
+
+        {feeFree && !mainnetOnly && step === 'form' ? (
+          <View style={styles.campaignCard} testID="airtime-campaign">
+            <Text style={styles.campaignEyebrow}>{AIRTIME_CAMPAIGN.eyebrow}</Text>
+            <Text style={styles.campaignTitle}>{AIRTIME_CAMPAIGN.title}</Text>
+            <Text style={styles.hint}>{AIRTIME_CAMPAIGN.body}</Text>
+            <Text style={styles.hint}>{AIRTIME_CAMPAIGN.reward}</Text>
           </View>
         ) : null}
 
@@ -657,7 +672,12 @@ export default function AirtimeScreen() {
                 <Text style={styles.rowLabel}>Network fee</Text>
                 <Text style={styles.rowValue}>Sponsored</Text>
               </View>
-              {veilFee ? (
+              {feeFree ? (
+                <View style={styles.row}>
+                  <Text style={styles.rowLabel}>Veil fee</Text>
+                  <Text style={styles.rowValue}>{AIRTIME_CAMPAIGN.feeRow}</Text>
+                </View>
+              ) : veilFee ? (
                 <View style={styles.row}>
                   <Text style={styles.rowLabel}>Veil fee</Text>
                   <Text style={styles.rowValue}>
@@ -965,6 +985,16 @@ function createStyles(colors: ThemeColors) {
       padding: 16,
       gap: 8,
     },
+    campaignCard: {
+      backgroundColor: colors.surfaceRaised,
+      borderColor: colors.accent,
+      borderWidth: 1,
+      borderRadius: 18,
+      padding: 16,
+      gap: 6,
+    },
+    campaignEyebrow: { color: colors.accent, fontFamily: fontFamily.accent, fontSize: 11, letterSpacing: 0.8 },
+    campaignTitle: { color: colors.textPrimary, fontFamily: fontFamily.heading, fontSize: 20 },
     noteCard: {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
