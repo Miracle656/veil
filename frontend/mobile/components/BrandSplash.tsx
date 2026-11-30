@@ -15,6 +15,14 @@ import { isFestiveSeason, snowColour, snowflakes } from '../lib/festive';
 import { fontFamily } from '../theme/typography';
 
 // The very files the native splash draws, so the mark is identical to the pixel.
+// The same mark wearing snow, drawn in the same place at the same size, so
+// in December it takes over from the plain one the native splash showed
+// without anything moving. See lib/festive.ts for the dates.
+const FESTIVE_MARK = {
+  light: require('../assets/images/splash-icon-light-festive.png'),
+  dark: require('../assets/images/splash-icon-dark-festive.png'),
+};
+
 const MARK = {
   light: require('../assets/images/splash-icon-light.png'),
   dark: require('../assets/images/splash-icon-dark.png'),
@@ -138,7 +146,12 @@ export function BrandSplash({ onDone }: { onDone?: () => void }) {
 
       {/* Centred on the full window, exactly where the native splash put it. */}
       <View style={styles.centre} pointerEvents="none">
-        <Image source={MARK[palette.scheme]} style={styles.mark} resizeMode="contain" />
+        <Image
+          testID={festive ? 'brand-splash-mark-festive' : 'brand-splash-mark'}
+          source={(festive ? FESTIVE_MARK : MARK)[palette.scheme]}
+          style={styles.mark}
+          resizeMode="contain"
+        />
         {/* Hung below the centre rather than stacked with the mark, so adding
             the name does not push the mark up. */}
         <Animated.Text

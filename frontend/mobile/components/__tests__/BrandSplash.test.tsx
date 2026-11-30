@@ -70,6 +70,26 @@ describe('BrandSplash', () => {
     expect(hasSnow(tree)).toBe(false);
   });
 
+  it('wears the snowy mark in the festive season, and the plain one outside it', async () => {
+    festive.isFestiveSeason.mockReturnValue(true);
+    const inSeason = await mount();
+    expect(JSON.stringify(inSeason.tree.toJSON())).toContain('brand-splash-mark-festive');
+    await act(async () => {
+      inSeason.tree.unmount();
+    });
+    festive.isFestiveSeason.mockReturnValue(false);
+    const outOfSeason = await mount();
+    expect(JSON.stringify(outOfSeason.tree.toJSON())).not.toContain('brand-splash-mark-festive');
+  });
+
+  it('keeps the snowy mark for someone who asked for reduced motion: a picture is not motion', async () => {
+    festive.isFestiveSeason.mockReturnValue(true);
+    (AccessibilityInfo.isReduceMotionEnabled as jest.Mock).mockResolvedValue(true);
+    const { tree } = await mount();
+    expect(JSON.stringify(tree.toJSON())).toContain('brand-splash-mark-festive');
+    expect(hasSnow(tree)).toBe(false);
+  });
+
   it('snows in the festive season', async () => {
     festive.isFestiveSeason.mockReturnValue(true);
     const { tree } = await mount();
