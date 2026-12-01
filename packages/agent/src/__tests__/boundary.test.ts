@@ -327,9 +327,14 @@ describe('a prompt cannot skip approval', () => {
   it('build_payment rejects a C address without building a transaction', async () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch')
     const cAddress = 'C' + 'A'.repeat(55)
-    mockBuildPayment.mockImplementationOnce(async () =>
-      "Sending to a Veil wallet address is done from the Send screen. Paste the recipient's G address instead."
-    )
+    mockBuildPayment.mockImplementationOnce(async () => {
+      // The real builder throws; a refusal is never returned where a transaction goes.
+      const refused = new Error(
+        "Sending to a Veil wallet address is done from the Send screen. Paste the recipient's G address instead.",
+      )
+      refused.name = 'PaymentInputError'
+      throw refused
+    })
     const llm = scripted([
       {
         text: '',

@@ -842,20 +842,24 @@ export async function runAgent(
           ...(input as unknown as Parameters<typeof buildPayment>[0]),
           wallet_address: signerAccount,
         }
-        const xdr = await buildPayment(payInput)
+        let xdr: string
+        try {
+          xdr = await buildPayment(payInput)
+        } catch (err) {
+          // A refused request (bad recipient, amount, memo or asset) is an
+          // answer for the model to relay, not a failure of the tool. Matched
+          // by name so a test double for the builder needs no shared class.
+          if (err instanceof Error && err.name === 'PaymentInputError') {
+            serverBuiltTx = undefined
+            return JSON.stringify({ error: err.message })
+          }
+          throw err
+        }
         let review: ProposalReview | null = null
         try {
           review = reviewProposedTransaction(xdr, NETWORK_PASSPHRASE)
         } catch {
           review = null
-        }
-        // buildPayment returns plain-English validation messages (containing spaces)
-        // when rejecting invalid inputs (e.g. C-address recipients, bad amounts,
-        // unknown/impostor assets). Surface those directly instead of masking them
-        // behind "could not be decoded".
-        if (!review && /\s/.test(xdr)) {
-          serverBuiltTx = undefined
-          return JSON.stringify({ error: xdr })
         }
         const refusal = proposalRefusal(review, signerAccount)
         if (refusal || !review) {
