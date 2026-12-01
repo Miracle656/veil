@@ -16,6 +16,7 @@ import { PENDING_RECOVERY_KEY, RECOVERY_SERVERS_KEY } from './recovery';
 import { ORIGIN_PERMISSIONS_STORAGE_KEY } from './permissions';
 import { OFFRAMP_ACTIVE_ORDER_KEY, OFFRAMP_DEPOSIT_ADDRESSES_KEY } from './offramp';
 import { FEE_PAYER_SOURCE_KEY } from './feePayerSource';
+import { clearSavedRecipients } from './savedRecipients';
 
 /**
  * Thin, typed accessors for the wallet identifiers the app keeps on the device.
@@ -253,6 +254,10 @@ export async function clearWalletStore(): Promise<void> {
     ...SDK_KEYS.map((k) => AsyncStorage.removeItem(`${k}${suffix}`)),
     // Clear SPP state when the wallet is removed.
     walletAddress ? clearSppDatabase(walletAddress) : Promise.resolve(),
+    // The bank accounts, phone numbers and meters this wallet saved. Keyed by
+    // wallet address, so only this wallet's list goes and no other wallet's
+    // list is ever read here.
+    clearSavedRecipients(walletAddress),
   ]);
 }
 
