@@ -149,7 +149,7 @@ export async function resolveWalletSigners(
         if (/network|fetch|timeout|timed out|connection|\b429\b|\b5\d\d\b|gateway|temporarily unavailable/i.test(simulation.error)) {
             throw new WalletRecoveryNetworkError(address);
         }
-        throw new NotVeilWalletError();
+        throw new Error(simulation.error);
     }
 
     const retval = simulation.result?.retval;

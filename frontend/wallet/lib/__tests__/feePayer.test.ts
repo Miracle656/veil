@@ -522,5 +522,21 @@ describe('finding the spending account a wallet was moved off', () => {
       globalThis.fetch = originalFetch
     }
   })
+
+  it('forceProbe ignores a stale mode pin and probes the chain without deleting stored keys', async () => {
+    const legacy = await strandOnLegacy()
+    expect(getFeePayerMode()).toBe('legacy')
+    expect(localStorage.getItem(SECRET)).toBe(legacy.secret())
+
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = horizonWith([rawKey.publicKey()])
+    try {
+      const chosen = await ensureFeePayer(withPrf, { forceProbe: true })
+      expect(chosen?.publicKey()).toBe(rawKey.publicKey())
+      expect(getFeePayerMode()).toBe('prf-raw')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
 })
 

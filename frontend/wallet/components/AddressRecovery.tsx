@@ -98,8 +98,9 @@ export function AddressRecovery() {
       walletLocal.setItem('invisible_wallet_public_key', result.publicKey)
       walletSession.setItem('invisible_wallet_address', result.address)
 
-      // Establish fee-payer via the standard path. Never delete an existing stored spending key.
-      await ensureFeePayer()
+      // Establish fee-payer via the standard path with forceProbe so a stale
+      // mode pin from another network cannot skip the on-chain check.
+      await ensureFeePayer(undefined, { forceProbe: true })
 
       setPassphrase('')
       router.replace('/dashboard')

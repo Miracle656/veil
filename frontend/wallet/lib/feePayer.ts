@@ -194,9 +194,14 @@ export async function ensureFeePayer(
      * "Set up fee-payer" to ask properly.
      */
     passive?: boolean
+    /**
+     * Force a fresh on-chain probe of all candidate derivations, ignoring any
+     * stale `veil_feepayer_mode` pin or cached key, without deleting any stored secret.
+     */
+    forceProbe?: boolean
   } = {},
 ): Promise<Keypair | null> {
-  if (cached) return cached
+  if (!options.forceProbe && cached) return cached
   if (!hasWindow()) return null
 
   const pinned = getFeePayerMode()
@@ -206,7 +211,7 @@ export async function ensureFeePayer(
   // with no prompt. Still records a diagnostics entry (unless one from a fuller
   // run already exists this session) so Settings has something to show even
   // though no new derivation/probe happened.
-  if (existing && pinned) {
+  if (!options.forceProbe && existing && pinned) {
     cached = Keypair.fromSecret(existing)
     if (!getFeePayerDiagnostics()) {
       setDiagnostics({
@@ -232,7 +237,9 @@ export async function ensureFeePayer(
   // A persisted secret with no pinned mode is a wallet from before modes
   // existed: it is legacy by definition, and its G-address may be funded. Treat
   // it as pinned so no PRF ceremony runs and the address cannot move.
-  const effectiveMode: FeePayerMode | null = pinned ?? (existing ? 'legacy' : null)
+  const effectiveMode: FeePayerMode | null = options.forceProbe
+    ? null
+    : (pinned ?? (existing ? 'legacy' : null))
 
   const candidates: Array<{ mode: FeePayerMode; kp: Keypair }> = []
 
