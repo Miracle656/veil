@@ -425,7 +425,10 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     body: { gap: 20, paddingBottom: 24 },
     skeletonText: { flexShrink: 1, gap: 5 },
-    skeletonFill: { backgroundColor: colors.surfaceMd },
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
+    skeletonFill: { backgroundColor: colors.borderStrong },
     muted: {
       color: colors.textMuted,
       fontFamily: fontFamily.body,

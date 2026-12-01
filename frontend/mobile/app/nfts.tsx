@@ -344,7 +344,10 @@ const createStyles = (colors: ThemeColors) =>
       overflow: 'hidden',
       backgroundColor: colors.surface,
     },
-    skeletonFill: { backgroundColor: colors.surfaceMd },
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
+    skeletonFill: { backgroundColor: colors.borderStrong },
     muted: {
       color: colors.textMuted,
       fontFamily: fontFamily.body,

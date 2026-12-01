@@ -608,7 +608,10 @@ const createStyles = (colors: ThemeColors) =>
     },
     amountUnit: { fontFamily: fontFamily.accent, fontSize: 16, letterSpacing: 1, color: colors.textMuted },
     skeletonList: { gap: 12 },
-    skeletonFill: { backgroundColor: colors.surfaceMd },
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
+    skeletonFill: { backgroundColor: colors.borderStrong },
     center: { textAlign: 'center' },
     successMark: { fontFamily: fontFamily.bodySemiBold, color: colors.positive, fontSize: 34 },
     errorMark: { fontFamily: fontFamily.bodySemiBold, color: colors.danger, fontSize: 34 },

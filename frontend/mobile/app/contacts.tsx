@@ -333,7 +333,10 @@ const createStyles = (colors: ThemeColors) =>
     },
     secondaryText: { color: colors.textPrimary, fontFamily: fontFamily.bodyMedium, fontSize: 15 },
 
-    skeletonFill: { backgroundColor: colors.surfaceMd },
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
+    skeletonFill: { backgroundColor: colors.borderStrong },
     empty: { alignItems: 'center', gap: 8, paddingVertical: 40, paddingHorizontal: 20 },
     emptyTitle: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
     emptyText: {

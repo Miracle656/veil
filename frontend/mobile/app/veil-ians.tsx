@@ -599,7 +599,10 @@ const createStyles = (colors: ThemeColors) => {
     secondaryText: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
 
     pressed: { opacity: 0.85 },
-    skeletonFill: { backgroundColor: colors.surfaceMd },
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
+    skeletonFill: { backgroundColor: colors.borderStrong },
   });
 
   return {

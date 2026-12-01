@@ -484,7 +484,10 @@ const createStyles = (colors: ThemeColors) =>
     chipTextActive: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold },
 
     skeletonRowText: { flex: 1, gap: 5 },
-    skeletonFill: { backgroundColor: colors.surfaceMd },
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
+    skeletonFill: { backgroundColor: colors.borderStrong },
 
     section: { gap: 6 },
     sectionTitle: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 20 },
