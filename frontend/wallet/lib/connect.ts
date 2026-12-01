@@ -53,6 +53,17 @@ export const CONNECT_APPS: Record<string, ConnectApp> = {
     name: 'Stake-Sync',
     origins: ['https://usestakesync.xyz', 'https://www.usestakesync.xyz'],
   },
+  // Xebra, a USDC bridge over Circle's CCTP. Registered 2026-12-01 for sign-in
+  // and payments. It has NO contract list yet, on purpose: its bridge contract
+  // CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR was checked on
+  // mainnet (it is configured with Circle's TokenMessengerMinter and the real
+  // USDC contract), but its source has not been read against the deployed
+  // code, and the rule above is to read a contract before listing it.
+  xebra: {
+    id: 'xebra',
+    name: 'Xebra',
+    origins: ['https://xebra.exchange'],
+  },
 }
 
 /**
@@ -65,6 +76,11 @@ export const CONNECT_TEST_APPS: Record<string, ConnectApp> = {
   'stakesync-test': {
     id: 'stakesync-test',
     name: 'Stake-Sync (test)',
+    origins: ['http://localhost:3000'],
+  },
+  'xebra-test': {
+    id: 'xebra-test',
+    name: 'Xebra (test)',
     origins: ['http://localhost:3000'],
   },
 }

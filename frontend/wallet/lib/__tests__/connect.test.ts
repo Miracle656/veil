@@ -330,3 +330,35 @@ describe('contract calls (invoke)', () => {
     })
   })
 })
+
+describe('Xebra registration', () => {
+  it('answers only to its own site, exactly', () => {
+    const app = getConnectApp('xebra')!
+    expect(app.name).toBe('Xebra')
+    expect(isAllowedOrigin(app, 'https://xebra.exchange')).toBe(true)
+    for (const other of [
+      'http://xebra.exchange',
+      'https://www.xebra.exchange',
+      'https://xebra.exchange.evil.example',
+      'https://evil.example/https://xebra.exchange',
+      'http://localhost:3000',
+    ]) {
+      expect(isAllowedOrigin(app, other)).toBe(false)
+    }
+  })
+
+  it('cannot ask for a contract call until its contract has been read and listed', () => {
+    const app = getConnectApp('xebra')!
+    const bridge = 'CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR'
+    expect(app.anyContract).toBeUndefined()
+    expect(isAllowedContract(app, 'mainnet', bridge)).toBe(false)
+    expect(isAllowedContract(app, 'testnet', bridge)).toBe(false)
+  })
+
+  it('has a test entry for the developer’s own machine, kept apart from the real one', () => {
+    const test = getConnectApp('xebra-test')!
+    expect(test.name).toBe('Xebra (test)')
+    expect(isAllowedOrigin(test, 'http://localhost:3000')).toBe(true)
+    expect(isAllowedOrigin(test, 'https://xebra.exchange')).toBe(false)
+  })
+})
