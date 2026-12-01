@@ -25,6 +25,7 @@ import { ConnectivityProvider, useConnectivity } from '../lib/connectivity';
 import { hydrateNetwork } from '../lib/network';
 import { registerActivityCheck } from '../lib/backgroundActivity';
 import { hydrateLockSettings } from '../lib/appLock';
+import { scheduleSeasonalGreetings } from '../lib/seasonalGreetings';
 import {
   configureNotificationChannel,
   configureNotificationHandler,
@@ -32,10 +33,12 @@ import {
   setAppLocked,
 } from '../lib/notifications';
 import { WalletConnectApprovalModal } from '../components/WalletConnectApprovalModal';
+import { BrandSplash } from '../components/BrandSplash';
 import { WalletProvider } from '../components/WalletProvider';
 import { BootnodeBanner } from '../components/BootnodeBanner';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { initSentry } from '../lib/sentry';
+import { useTransitions } from '../lib/transitions';
 
 // Hold the native splash screen until the brand fonts are ready, so the UI
 // never flashes a system font on first paint.
@@ -43,6 +46,7 @@ SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const { colors, isDark } = useTheme();
+  const transitions = useTransitions();
   const [fontsLoaded, fontError] = useFonts(fontAssets);
 
   useEffect(() => {
@@ -79,7 +83,12 @@ export default function RootLayout() {
     // Android takes heads-up behaviour from the channel, so it has to exist
     // before the first notification is posted.
     void configureNotificationChannel();
-    void requestNotificationPermissions();
+    // A greeting on Christmas Day and New Year's Day, scheduled on the phone
+    // ahead of time. After the permission answer, never before: it does not
+    // ask for permission itself.
+    void requestNotificationPermissions()
+      .catch(() => false)
+      .then(() => scheduleSeasonalGreetings());
     // Check for payments while the app is closed, so a notification does not
     // wait for the next time the user opens it.
     void registerActivityCheck();
@@ -130,6 +139,7 @@ export default function RootLayout() {
               <Stack
                 screenOptions={{
                   headerShown: false,
+                  animation: transitions.stack,
                   // Painted behind every route, so a screen that is still loading (or
                   // shorter than the viewport) never shows the opposite theme.
                   contentStyle: { backgroundColor: colors.background },
@@ -137,6 +147,8 @@ export default function RootLayout() {
               >
                 {/* Privacy sub-navigator — shield / private-send / unshield. */}
                 <Stack.Screen name="privacy" />
+                <Stack.Screen name="lock" options={{ animation: transitions.lock }} />
+                <Stack.Screen name="offline" options={{ animation: transitions.cover }} />
               </Stack>
               {/* Mounted once at the root so a dApp request is presented for approval
               no matter which screen the user is on. */}
@@ -146,6 +158,12 @@ export default function RootLayout() {
           </ConnectivityProvider>
         </BottomSheetModalProvider>
         </KeyboardProvider>
+        {/* The opening screen: the mark, the name, "from Divinity Labs". It sits
+            over the app while the app starts underneath, and removes itself
+            after about a second. It is here, last, so it paints above
+            everything, and inside SafeAreaProvider because it reads the
+            bottom inset. */}
+        <BrandSplash />
       </SafeAreaProvider>
       </ErrorBoundary>
     </GestureHandlerRootView>

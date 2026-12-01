@@ -220,6 +220,7 @@ export default function AssetsScreen() {
     if (state.kind === 'loading') {
       // Trustline cards in the shape of the held-asset list — icon, code over
       // name, the reserve lines and a footer — so the page does not jump.
+      // name, two detail lines and a footer — so the page does not jump.
       return (
         <View
           style={styles.body}
@@ -428,6 +429,9 @@ const createStyles = (colors: ThemeColors) =>
     // borderStrong, not the Skeleton default or surfaceMd: the default block is
     // almost invisible on the dark background and surfaceMd is equally faint on
     // white. This reads as a placeholder in both themes.
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
     skeletonFill: { backgroundColor: colors.borderStrong },
     muted: {
       color: colors.textMuted,

@@ -25,6 +25,7 @@ import {
   getAppVersion,
   getContractEntries,
   getNetworkFacts,
+  openDownloadUrl,
   openExternalUrl,
 } from '../../lib/about';
 import { checkForUpdate, type UpdateCheck } from '../../lib/appUpdate';
@@ -181,20 +182,33 @@ export default function AboutScreen() {
   );
 }
 
+/** The one link given to people: it always serves the newest build. */
+const APK_LINK = 'https://github.com/Miracle656/veil/releases/latest/download/veil.apk';
+
 /**
  * The download button, shared by the two states that can offer one: a confirmed
  * update, and a check that could not compare builds but did find a release.
  */
 function DownloadApk({ url, styles }: { url: string; styles: ReturnType<typeof createStyles> }) {
+  const [failed, setFailed] = useState(false);
   return (
     <>
       <Pressable
         accessibilityRole="button"
-        onPress={() => void openExternalUrl(url)}
+        testID="download-apk"
+        onPress={() => {
+          setFailed(false);
+          void openDownloadUrl(url).then((opened) => setFailed(!opened));
+        }}
         style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
       >
         <Text style={styles.primaryText}>Download the latest APK</Text>
       </Pressable>
+      {failed ? (
+        <Text style={styles.hint} selectable>
+          Could not open your browser. Open this link in it yourself: {APK_LINK}
+        </Text>
+      ) : null}
       <Text style={styles.hint}>It installs over this one — your wallet and passkey stay as they are.</Text>
     </>
   );

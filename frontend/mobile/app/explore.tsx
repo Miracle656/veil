@@ -252,6 +252,8 @@ export default function ExploreScreen() {
         {loading && markets.length === 0 ? (
           // Rows in the shape of the market list — avatar, code over issuer,
           // price — so nothing moves when the prices land.
+          // Rows in the shape of the market list, so nothing moves when the
+          // prices land.
           <View
             style={styles.section}
             accessibilityState={{ busy: true }}
@@ -487,6 +489,10 @@ const createStyles = (colors: ThemeColors) =>
     // borderStrong, not the Skeleton default or surfaceMd: the default block is
     // almost invisible on the dark background and surfaceMd is equally faint on
     // white. This reads as a placeholder in both themes.
+    skeletonRowText: { flex: 1, gap: 5 },
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
     skeletonFill: { backgroundColor: colors.borderStrong },
 
     section: { gap: 6 },

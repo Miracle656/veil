@@ -336,6 +336,9 @@ const createStyles = (colors: ThemeColors) =>
     // borderStrong, not the Skeleton default or surfaceMd: the default block is
     // almost invisible on the dark background and surfaceMd is equally faint on
     // white. This reads as a placeholder in both themes.
+    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
+    // placeholder to almost nothing. This still reads as a placeholder but is
+    // visible in both themes.
     skeletonFill: { backgroundColor: colors.borderStrong },
     empty: { alignItems: 'center', gap: 8, paddingVertical: 40, paddingHorizontal: 20 },
     emptyTitle: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
