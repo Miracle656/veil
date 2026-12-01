@@ -37,6 +37,14 @@ export type ConnectApp = {
    * first, because the user will be asked to approve what it does.
    */
   contracts?: Partial<Record<ConnectNetwork, string[]>>
+  /**
+   * Contracts that may be given a short, capped allowance by one of this app's calls, per network,
+   * each written in full. An app with no list cannot ask for an `approve` at all. A spender here is
+   * a contract that pulls the person's tokens with `transfer_from` inside the same transaction, such
+   * as Circle's token messenger: read it before adding it, because the person is asked to let it take
+   * the amount shown. See `readAuthEntries` for what an allowance may be.
+   */
+  spenders?: Partial<Record<ConnectNetwork, string[]>>
   /** Any contract may be asked for. Only ever set on the local demo app. */
   anyContract?: boolean
 }
@@ -116,6 +124,14 @@ export function isAllowedOrigin(app: ConnectApp, origin: string): boolean {
 export function isAllowedContract(app: ConnectApp, network: ConnectNetwork, contract: string): boolean {
   if (app.anyContract === true) return true
   return (app.contracts?.[network] ?? []).includes(contract)
+}
+
+/**
+ * May an allowance of this app's call be given to this spender on this network? Only the listed ones.
+ * There is no exception for the demo app: an allowance is never open-ended.
+ */
+export function isAllowedSpender(app: ConnectApp, network: ConnectNetwork, spender: string): boolean {
+  return (app.spenders?.[network] ?? []).includes(spender)
 }
 
 // ── Requests ────────────────────────────────────────────────────────────────
