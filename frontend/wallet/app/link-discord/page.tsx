@@ -132,10 +132,13 @@ function LinkDiscord() {
     onMainnet: canLinkOnThisNetwork(),
   })
 
+  // `linkScreen` decides which screen; the extra `&& result` / `&& info &&
+  // accounts` on the branches below repeat what it already guarantees, so
+  // TypeScript can see it too.
   let body: ReactNode
   if (screen === 'loading') {
     body = <p className="mt-6 text-sm text-off-white/50">Loading…</p>
-  } else if (screen === 'success') {
+  } else if (screen === 'success' && result) {
     body = (
       <>
         <h2 className="mt-6 font-lora text-2xl font-semibold italic">
@@ -216,7 +219,7 @@ function LinkDiscord() {
         </p>
       </>
     )
-  } else if (screen === 'confirm') {
+  } else if (screen === 'confirm' && info && accounts) {
     body = (
       <>
         <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.14em] text-off-white/40">Discord account</p>
@@ -280,10 +283,10 @@ function LinkDiscord() {
         <button
           type="button"
           className="btn-gold mt-6"
-          disabled={busy || (accounts.spendingLocked && !unlockFailed)}
+          disabled={busy || (accounts.spendingLocked && !unlockFailed) || (accounts.spendingLocked && unlockFailed && !accounts.wallet)}
           onClick={() => void approve()}
         >
-          {busy ? 'Working…' : accounts.spendingLocked && unlockFailed ? 'Link wallet only' : accounts.wallet ? 'Approve with passkey' : 'Approve'}
+          {busy ? 'Working…' : accounts.spendingLocked && unlockFailed ? (accounts.wallet ? 'Link wallet only' : 'Unlock to link') : accounts.wallet ? 'Approve with passkey' : 'Approve'}
         </button>
         <button
           type="button"
