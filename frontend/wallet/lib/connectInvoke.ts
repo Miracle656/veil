@@ -25,17 +25,39 @@
  */
 import { Address, hash, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk'
 
-import { MAX_PAY_AMOUNT, type InvokeArg } from './connect'
+import { MAX_PAY_AMOUNT, type InvokeArg, type InvokeArgType } from './connect'
 
-/** Turn the request's text arguments into the values the contract receives. */
+/** One single value, as the contract receives it. */
+function scalarScVal(type: InvokeArgType, value: string): xdr.ScVal {
+  if (type === 'address') return nativeToScVal(value, { type: 'address' })
+  if (type === 'bool') return xdr.ScVal.scvBool(value === 'true')
+  if (type === 'string') return nativeToScVal(value, { type: 'string' })
+  if (type === 'symbol') return nativeToScVal(value, { type: 'symbol' })
+  if (type === 'bytes') return nativeToScVal(Buffer.from(value, 'hex'), { type: 'bytes' })
+  return nativeToScVal(BigInt(value), { type })
+}
+
+/**
+ * Turn the request's text arguments into the values the contract receives.
+ *
+ * A struct becomes the map a Soroban `#[contracttype]` struct is: symbol keys, in ascending order,
+ * which is the order the host requires. The caller's order of fields does not matter.
+ */
 export function invokeArgsToScVals(args: InvokeArg[]): xdr.ScVal[] {
-  return args.map(({ type, value }) => {
-    if (type === 'address') return nativeToScVal(value, { type: 'address' })
-    if (type === 'bool') return xdr.ScVal.scvBool(value === 'true')
-    if (type === 'string') return nativeToScVal(value, { type: 'string' })
-    if (type === 'symbol') return nativeToScVal(value, { type: 'symbol' })
-    if (type === 'bytes') return nativeToScVal(Buffer.from(value, 'hex'), { type: 'bytes' })
-    return nativeToScVal(BigInt(value), { type })
+  return args.map((arg) => {
+    if (arg.type === 'struct') {
+      const entries = [...arg.fields]
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+        .map(
+          (f) =>
+            new xdr.ScMapEntry({
+              key: xdr.ScVal.scvSymbol(f.name),
+              val: scalarScVal(f.type, f.value),
+            }),
+        )
+      return xdr.ScVal.scvMap(entries)
+    }
+    return scalarScVal(arg.type, arg.value)
   })
 }
 
@@ -46,6 +68,15 @@ export function showScVal(value: xdr.ScVal): string {
     if (kind === 'scvAddress') return Address.fromScVal(value).toString()
     if (kind === 'scvBytes') return `0x${Buffer.from(value.bytes()).toString('hex')}`
     if (kind === 'scvVoid') return '(nothing)'
+    if (kind === 'scvMap') {
+      // A struct: every field is shown, addresses in full.
+      const shown = (value.map() ?? []).map((entry) => {
+        const key = entry.key()
+        const name = key.switch().name === 'scvSymbol' ? key.sym().toString() : showScVal(key)
+        return `${name}: ${showScVal(entry.val())}`
+      })
+      return `{ ${shown.join(', ')} }`
+    }
     const native = scValToNative(value)
     if (typeof native === 'bigint') return native.toString()
     if (typeof native === 'string' || typeof native === 'number' || typeof native === 'boolean') {

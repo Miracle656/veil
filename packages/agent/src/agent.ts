@@ -266,6 +266,11 @@ export const TOOL_REGISTRY: VeilTool[] = [
     approval: 'request_user_approval',
     description:
       'Build a Stellar payment transaction to send XLM or tokens. ' +
+      'A bare registered asset code (e.g. "USDC") is accepted — the agent resolves the issuer. ' +
+      'CODE:ISSUER is accepted for unregistered assets. ' +
+      'The recipient must be a G address — C addresses are not supported for payments. ' +
+      'Amount must be a positive number with at most seven decimal places. ' +
+      'Memo is optional, at most 28 bytes. ' +
       'ALWAYS call request_user_approval after building.',
     input_schema: {
       type: 'object' as const,
@@ -285,7 +290,7 @@ export const TOOL_REGISTRY: VeilTool[] = [
     kind: 'prepare',
     approval: 'screen',
     description:
-      'Prepare a repeating airtime top-up paid in USDC from the user\'s on-chain allowance, and open the Assistant allowance screen where the user saves and manages it locally. ' +
+      'Check the details of a repeating airtime top-up paid in USDC from the user\'s on-chain allowance, and show a button to the Assistant allowance screen. The screen is not filled in for them: the user types the details there and saves the plan themselves. ' +
       'Airtime only (no data bundles), USDC only, ₦50 to ₦5,000, every 1, 7, or 30 days. Never pass or request a NIN.',
     input_schema: {
       type: 'object' as const,
@@ -837,7 +842,19 @@ export async function runAgent(
           ...(input as unknown as Parameters<typeof buildPayment>[0]),
           wallet_address: signerAccount,
         }
-        const xdr = await buildPayment(payInput)
+        let xdr: string
+        try {
+          xdr = await buildPayment(payInput)
+        } catch (err) {
+          // A refused request (bad recipient, amount, memo or asset) is an
+          // answer for the model to relay, not a failure of the tool. Matched
+          // by name so a test double for the builder needs no shared class.
+          if (err instanceof Error && err.name === 'PaymentInputError') {
+            serverBuiltTx = undefined
+            return JSON.stringify({ error: err.message })
+          }
+          throw err
+        }
         let review: ProposalReview | null = null
         try {
           review = reviewProposedTransaction(xdr, NETWORK_PASSPHRASE)
@@ -886,6 +903,10 @@ export async function runAgent(
           amountNgn,
           everyDays,
           coin: 'usdc',
+          // The button only opens the screen: it carries no plan. Without this
+          // the model told users a plan was "ready to save" on a blank form.
+          screenFilledIn: false,
+          note: 'The screen is NOT filled in. Nothing has been saved and nothing has been paid. Tell the user to open the Assistant allowance screen and enter these details there themselves. Do not say the plan is ready, saved, opened or waiting.',
         })
       }
 

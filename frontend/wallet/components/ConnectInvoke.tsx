@@ -132,9 +132,20 @@ export function ConnectInvoke({
       {request.args.length > 0 && (
         <div>
           <p style={label}>With these values</p>
-          {request.args.map((a, i) => (
-            <p key={i} style={mono}>{i + 1}. {a.value} <span style={{ opacity: 0.5 }}>({a.type})</span></p>
-          ))}
+          {request.args.map((a, i) =>
+            a.type === 'struct' ? (
+              <div key={i}>
+                <p style={mono}>{i + 1}. <span style={{ opacity: 0.5 }}>(struct)</span></p>
+                {a.fields.map((f) => (
+                  <p key={f.name} style={{ ...mono, marginLeft: '0.9rem' }}>
+                    {f.name} = {f.value} <span style={{ opacity: 0.5 }}>({f.type})</span>
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p key={i} style={mono}>{i + 1}. {a.value} <span style={{ opacity: 0.5 }}>({a.type})</span></p>
+            ),
+          )}
         </div>
       )}
 

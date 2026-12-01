@@ -36,6 +36,9 @@ import {
   isNairaNetwork,
   forgetOnrampOrder,
   isNairaVerified,
+  retryWhileBusy,
+  isProviderBusy,
+  BUSY_ORDER_MESSAGE,
   loadOnrampOrder,
   rememberOnrampOrder,
   secondsUntil,
@@ -50,6 +53,7 @@ import {
   loadBuyWant,
   onrampStage,
   rememberBuyWant,
+  usdcBuyLine,
   type OnrampStage,
   type BuyWant,
 } from '@/lib/nairaBuy'
@@ -58,6 +62,7 @@ import {
   approveAutoConvert,
   autoConvertToUsdc,
   markAutoConverted,
+  quoteBuyInUsdc,
   shouldAutoConvert,
   type AutoConvertResult,
 } from '@/lib/nairaAutoConvert'
@@ -228,6 +233,30 @@ export default function BuyWithNairaPage() {
   const amountNgn = Number(ngn.replace(/[^\d.]/g, ''))
   const estimated = rate && amountNgn > 0 ? amountNgn / rate : null
 
+  // Someone buying USDC is told about how much USDC, not only how much XLM
+  // the naira buys on the way. Asked a moment after they stop typing.
+  const [usdcQuote, setUsdcQuote] = useState<number | null>(null)
+  const [quoting, setQuoting] = useState(false)
+  useEffect(() => {
+    setUsdcQuote(null)
+    if (want !== 'usdc' || estimated === null) {
+      setQuoting(false)
+      return
+    }
+    let cancelled = false
+    setQuoting(true)
+    const timer = setTimeout(() => {
+      quoteBuyInUsdc(estimated)
+        .then((q) => !cancelled && setUsdcQuote(q))
+        .catch(() => !cancelled && setUsdcQuote(null))
+        .finally(() => !cancelled && setQuoting(false))
+    }, 500)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [want, estimated])
+
   const createOrder = useCallback(async () => {
     if (!customerRef || !deliveryAddress || !(amountNgn > 0)) return
     setBusy(true)
@@ -249,22 +278,32 @@ export default function BuyWithNairaPage() {
     try {
       // Fetched again here, deliberately: the number locked into the order must
       // be the one quoted seconds ago, not one held while the user typed.
-      const fresh = await getOnrampRate(coin)
+      // The payment service shares one limit between all its users and now
+      // and then answers "busy". That clears in seconds and nothing was
+      // created, so wait and try again here instead of sending the person
+      // back to the button, and to a second passkey prompt.
+      const fresh = await retryWhileBusy(() => getOnrampRate(coin))
       setRate(fresh)
-      const created = await createOnrampOrder({
-        customerRef,
-        amountStableCoin: Number((amountNgn / fresh).toFixed(7)),
-        walletAddress: deliveryAddress,
-        rate: fresh,
-        coin,
-      })
+      const created = await retryWhileBusy(() =>
+        createOnrampOrder({
+          customerRef,
+          amountStableCoin: Number((amountNgn / fresh).toFixed(7)),
+          walletAddress: deliveryAddress,
+          rate: fresh,
+          coin,
+        }),
+      )
       rememberOnrampOrder(created)
       rememberBuyWant(want)
       if (approved) approveAutoConvert(created.orderId)
       setOrder(created)
       setStep('pay')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the order.')
+      setError(
+        isProviderBusy(err)
+          ? BUSY_ORDER_MESSAGE
+          : err instanceof Error ? err.message : 'Could not create the order.',
+      )
     } finally {
       setBusy(false)
     }
@@ -342,10 +381,17 @@ export default function BuyWithNairaPage() {
               placeholder="₦ amount"
               className="w-full bg-surface-md border border-border-strong rounded-[14px] px-4 py-3 text-off-white text-[20px] outline-none focus:border-gold"
             />
-            <p className="text-[13px] text-white/50 mt-3">
+            {want === 'usdc' && rate !== null && (
+              <p className="text-[15px] font-semibold text-off-white mt-3" data-testid="usdc-estimate">
+                {usdcBuyLine({ boughtXlm: estimated, usdcQuote, quoting })}
+              </p>
+            )}
+            <p className={`text-[13px] text-white/50 ${want === 'usdc' && rate !== null ? 'mt-1' : 'mt-3'}`}>
               {rate === null
                 ? 'Fetching the current rate…'
-                : `You get ≈ ${estimated ? estimated.toFixed(coin === 'xlm' ? 4 : 2) : '0.00'} ${coin.toUpperCase()} @ ₦${rate.toLocaleString('en-NG')} / ${coin.toUpperCase()}`}
+                : want === 'usdc'
+                  ? `Your naira buys ≈ ${estimated ? estimated.toFixed(4) : '0.00'} XLM first @ ₦${rate.toLocaleString('en-NG')} / XLM`
+                  : `You get ≈ ${estimated ? estimated.toFixed(coin === 'xlm' ? 4 : 2) : '0.00'} ${coin.toUpperCase()} @ ₦${rate.toLocaleString('en-NG')} / ${coin.toUpperCase()}`}
             </p>
             {want === 'usdc' && (
               <p className="text-[12px] leading-relaxed text-white/45 mt-2">
