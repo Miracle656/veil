@@ -251,6 +251,7 @@ export default function VeilIansScreen() {
       )}
 
       {loading ? (
+        // Four tiles at the grid's own proportions — art over number, price and
         // Four tiles at the grid's own proportions — art over title, price and
         // traits — so the collection lands without the page jumping.
         <View
@@ -261,6 +262,7 @@ export default function VeilIansScreen() {
         >
           {[0, 1, 2, 3].map((i) => (
             <View key={i} style={styles.tile}>
+              <Skeleton width="100%" height={200} radius={0} style={styles.skeletonFill} />
               <Skeleton width="100%" height={168} radius={0} style={styles.skeletonFill} />
               <View style={styles.tileBody}>
                 <View style={styles.tileTopRow}>
@@ -599,6 +601,9 @@ const createStyles = (colors: ThemeColors) => {
     secondaryText: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
 
     pressed: { opacity: 0.85 },
+    // borderStrong, not the Skeleton default or surfaceMd: the default block is
+    // almost invisible on the dark background and surfaceMd is equally faint on
+    // white. This reads as a placeholder in both themes.
     // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
     // placeholder to almost nothing. This still reads as a placeholder but is
     // visible in both themes.
