@@ -25,6 +25,7 @@ import {
   formatLinkCode,
   getLinkableAccounts,
   linkDiscord,
+  linkScreen,
   lookUpLinkCode,
   normalizeLinkCode,
   unlockSpending,
@@ -54,6 +55,7 @@ function LinkDiscord() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<LinkResult | null>(null)
+  const [unlockFailed, setUnlockFailed] = useState(false)
 
   // Storage is only readable in the browser, so this waits for mount.
   useEffect(() => {
@@ -68,6 +70,7 @@ function LinkDiscord() {
     }
     setBusy(true)
     setError(null)
+    setUnlockFailed(false)
     try {
       setInfo(await lookUpLinkCode(code))
     } catch (caught) {
@@ -83,15 +86,35 @@ function LinkDiscord() {
     void lookUp(linkedCode)
   }, [linkedCode, lookUp])
 
+  const unlock = useCallback(async () => {
+    if (!accounts?.spendingLocked) return
+    setBusy(true)
+    setError(null)
+    try {
+      const ready = await unlockSpending(accounts)
+      setAccounts(ready)
+      const failed = ready.spendingLocked
+      setUnlockFailed(failed)
+      if (failed) {
+        setError('Could not unlock your spending account. You can retry or link your wallet only.')
+      }
+    } catch (caught) {
+      setUnlockFailed(true)
+      setError(messageOf(
+        caught,
+        'Could not unlock your spending account. You can retry or link your wallet only.',
+      ))
+    } finally {
+      setBusy(false)
+    }
+  }, [accounts])
+
   const approve = useCallback(async () => {
     if (!info || !accounts) return
     setBusy(true)
     setError(null)
     try {
-      // First prompt, when needed: rebuild the spending key. Second: sign.
-      const ready = await unlockSpending(accounts)
-      setAccounts(ready)
-      const linked = await linkDiscord(info, ready)
+      const linked = await linkDiscord(info, accounts)
       if (linked) setResult(linked)
       else setError('Cancelled. Nothing was linked.')
     } catch (caught) {
@@ -102,12 +125,20 @@ function LinkDiscord() {
   }, [accounts, info])
 
   const code = normalizeLinkCode(typed)
-  const hasWallet = Boolean(accounts?.wallet || accounts?.spending)
+  const screen = linkScreen({
+    accounts,
+    result,
+    info,
+    onMainnet: canLinkOnThisNetwork(),
+  })
 
+  // `linkScreen` decides which screen; the extra `&& result` / `&& info &&
+  // accounts` on the branches below repeat what it already guarantees, so
+  // TypeScript can see it too.
   let body: ReactNode
-  if (accounts === undefined) {
+  if (screen === 'loading') {
     body = <p className="mt-6 text-sm text-off-white/50">Loading…</p>
-  } else if (result) {
+  } else if (screen === 'success' && result) {
     body = (
       <>
         <h2 className="mt-6 font-lora text-2xl font-semibold italic">
@@ -144,7 +175,7 @@ function LinkDiscord() {
         </Link>
       </>
     )
-  } else if (!hasWallet) {
+  } else if (screen === 'no-wallet') {
     body = (
       <>
         <h2 className="mt-6 font-lora text-2xl font-semibold italic">Is your wallet in the Veil app?</h2>
@@ -179,7 +210,7 @@ function LinkDiscord() {
         </p>
       </>
     )
-  } else if (!canLinkOnThisNetwork()) {
+  } else if (screen === 'wrong-network') {
     body = (
       <>
         <h2 className="mt-6 font-lora text-2xl font-semibold italic">Roles are for mainnet wallets.</h2>
@@ -188,7 +219,7 @@ function LinkDiscord() {
         </p>
       </>
     )
-  } else if (info) {
+  } else if (screen === 'confirm' && info && accounts) {
     body = (
       <>
         <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.14em] text-off-white/40">Discord account</p>
@@ -216,8 +247,8 @@ function LinkDiscord() {
         </div>
         {accounts.spendingLocked ? (
           <p className="mt-3 text-sm leading-relaxed text-off-white/50">
-            Your spending account will be linked too. It holds any name or Veil-ian you bought here. You will be
-            asked for your passkey twice: once to unlock it, once to approve.
+            Your spending account can be unlocked in a separate step. Tap Unlock spending account first, then
+            approve the link with your passkey. If unlocking does not work, you can retry or link your wallet only.
           </p>
         ) : null}
         {!accounts.wallet ? (
@@ -239,8 +270,35 @@ function LinkDiscord() {
             {error}
           </p>
         ) : null}
-        <button type="button" className="btn-gold mt-6" disabled={busy} onClick={() => void approve()}>
-          {busy ? 'Working…' : accounts.wallet ? 'Approve with passkey' : 'Approve'}
+        {accounts.spendingLocked ? (
+          <button
+            type="button"
+            className="btn-gold mt-6"
+            disabled={busy}
+            onClick={() => void unlock()}
+          >
+            {busy ? 'Unlocking…' : 'Unlock spending account'}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="btn-gold mt-6"
+          disabled={busy || (accounts.spendingLocked && !unlockFailed) || (accounts.spendingLocked && unlockFailed && !accounts.wallet)}
+          onClick={() => void approve()}
+        >
+          {busy ? 'Working…' : accounts.spendingLocked && unlockFailed ? (accounts.wallet ? 'Link wallet only' : 'Unlock to link') : accounts.wallet ? 'Approve with passkey' : 'Approve'}
+        </button>
+        <button
+          type="button"
+          className="mt-4 text-sm text-gold underline"
+          disabled={busy}
+          onClick={() => {
+            setInfo(null)
+            setError(null)
+            setUnlockFailed(false)
+          }}
+        >
+          Use a different code
         </button>
       </>
     )
