@@ -10,7 +10,7 @@ import { classifyBalances, describeAsset, getRegisteredAsset } from './assets.js
 import { getPrice } from './price.js'
 import { buildPayment, getBalances } from './txBuilder.js'
 import { getTrendingActivity } from './trending.js'
-import { StrKey } from '@stellar/stellar-sdk'
+import { Asset, Networks, StrKey } from '@stellar/stellar-sdk'
 import { redactSensitive, toModelTools, type VeilTool } from './boundary.js'
 import { SCREENS, SCREEN_IDS, isScreenId, type ScreenIntent } from './screens.js'
 import {
@@ -193,14 +193,15 @@ export const TOOL_REGISTRY: VeilTool[] = [
     screen: 'Activity screen',
     kind: 'read',
     description:
-      'Get recent transfer history for a wallet — includes both classic Stellar payments (XLM sends/receives) ' +
-      'and Soroban token transfers. Returns classicPayments from Horizon and sorobanTransfers from Wraith.',
+      'Get recent transfer history for a wallet — includes Horizon operations (smart-wallet invoke_host_function transfers/swaps and classic payments) ' +
+      'and Soroban transfers from Wraith. Accepts G... or C... addresses, filters by direction (incoming, outgoing, or both), ' +
+      'and returns a formatted summary of recent activity or an error message if a source could not be read.',
     input_schema: {
       type: 'object' as const,
       properties: {
-        address: { type: 'string', description: 'Stellar wallet address (G...)' },
+        address: { type: 'string', description: 'Stellar wallet or contract address (G... or C...)' },
         direction: { type: 'string', enum: ['incoming', 'outgoing', 'both'] },
-        limit: { type: 'number', description: 'Max results (default 10)' },
+        limit: { type: 'number', description: 'Max results (1-50, default 10)' },
       },
       required: ['address', 'direction'],
     },
@@ -504,31 +505,61 @@ interface FormattedActivity {
   date: string
 }
 
-function formatAsset(type?: string, code?: string, issuer?: string): string {
-  if (type === 'native' || (!type && !code) || code === 'XLM') return 'XLM'
-  const assetCode = code ?? 'Unknown'
-  return issuer ? `${assetCode} (${issuer})` : assetCode
+export type HistoryDirection = 'incoming' | 'outgoing' | 'both'
+
+export interface FetchHistoryOptions {
+  wraithUrl?: string
+  horizonUrl?: string
+  relatedAddresses?: string[]
+  direction?: HistoryDirection
 }
 
-function parseHorizonOperation(op: HorizonOperationRecord, targetAddr: string): FormattedActivity | null {
-  const normTarget = targetAddr.toUpperCase()
+function isValidStellarAddress(address: unknown): address is string {
+  return (
+    typeof address === 'string' &&
+    (StrKey.isValidEd25519PublicKey(address) || StrKey.isValidContract(address))
+  )
+}
+
+function formatAsset(type?: string, code?: string, issuer?: string): string {
+  if (type === 'native') return 'XLM'
+  if (!code || code.trim() === '') return 'unknown'
+  const assetCode = code.trim()
+  return issuer && issuer.trim() !== '' ? `${assetCode} (${issuer.trim()})` : assetCode
+}
+
+function formatHorizonAmount(raw?: string): string {
+  return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : 'unknown'
+}
+
+function formatIndexerAmount(raw?: string | number): string {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 'unknown'
+  const num = Number(raw)
+  if (!Number.isFinite(num)) return 'unknown'
+  return (Math.abs(num) / 10_000_000).toFixed(7)
+}
+
+function isNativeSacContract(contractId: string | undefined, network: string): boolean {
+  if (!contractId) return false
+  const passphrase = network === 'testnet' ? Networks.TESTNET : Networks.PUBLIC
+  return contractId === Asset.native().contractId(passphrase)
+}
+
+function parseHorizonOperation(op: HorizonOperationRecord, mine: Set<string>): FormattedActivity | null {
+  const isMine = (addr?: string) => Boolean(addr && mine.has(addr.toUpperCase()))
   const date = op.created_at ?? 'unknown'
 
   if (op.type === 'invoke_host_function') {
     const changes = op.asset_balance_changes ?? []
-    const sent = changes.filter(
-      (c) => c.from && c.from.toUpperCase() === normTarget && !(c.to && c.to.toUpperCase() === normTarget),
-    )
-    const received = changes.filter(
-      (c) => c.to && c.to.toUpperCase() === normTarget && !(c.from && c.from.toUpperCase() === normTarget),
-    )
+    const sent = changes.filter((c) => isMine(c.from) && !isMine(c.to))
+    const received = changes.filter((c) => isMine(c.to) && !isMine(c.from))
 
     if (sent.length > 0 && received.length > 0) {
       const s = sent[0]
       const r = received[received.length - 1]
       return {
         direction: 'Swapped',
-        amount: s.amount ?? '0',
+        amount: formatHorizonAmount(s.amount),
         asset: formatAsset(s.asset_type, s.asset_code, s.asset_issuer),
         counterparty: r.from ?? s.to ?? 'unknown',
         date,
@@ -538,7 +569,7 @@ function parseHorizonOperation(op: HorizonOperationRecord, targetAddr: string): 
       const c = sent[0]
       return {
         direction: 'Sent',
-        amount: c.amount ?? '0',
+        amount: formatHorizonAmount(c.amount),
         asset: formatAsset(c.asset_type, c.asset_code, c.asset_issuer),
         counterparty: c.to ?? 'unknown',
         date,
@@ -548,7 +579,7 @@ function parseHorizonOperation(op: HorizonOperationRecord, targetAddr: string): 
       const c = received[0]
       return {
         direction: 'Received',
-        amount: c.amount ?? '0',
+        amount: formatHorizonAmount(c.amount),
         asset: formatAsset(c.asset_type, c.asset_code, c.asset_issuer),
         counterparty: c.from ?? 'unknown',
         date,
@@ -558,10 +589,10 @@ function parseHorizonOperation(op: HorizonOperationRecord, targetAddr: string): 
   }
 
   if (op.type === 'payment') {
-    const isSent = (op.from ?? '').toUpperCase() === normTarget
+    const isSent = isMine(op.from)
     return {
       direction: isSent ? 'Sent' : 'Received',
-      amount: op.amount ?? '0',
+      amount: formatHorizonAmount(op.amount),
       asset: formatAsset(op.asset_type, op.asset_code, op.asset_issuer),
       counterparty: isSent ? (op.to ?? 'unknown') : (op.from ?? 'unknown'),
       date,
@@ -569,10 +600,10 @@ function parseHorizonOperation(op: HorizonOperationRecord, targetAddr: string): 
   }
 
   if (op.type === 'create_account') {
-    const isSent = (op.funder ?? '').toUpperCase() === normTarget
+    const isSent = isMine(op.funder)
     return {
       direction: isSent ? 'Sent' : 'Received',
-      amount: op.starting_balance ?? '0',
+      amount: formatHorizonAmount(op.starting_balance),
       asset: 'XLM',
       counterparty: isSent ? (op.account ?? 'unknown') : (op.funder ?? 'unknown'),
       date,
@@ -580,10 +611,10 @@ function parseHorizonOperation(op: HorizonOperationRecord, targetAddr: string): 
   }
 
   if (op.type && op.type.startsWith('path_payment')) {
-    const isSent = (op.from ?? '').toUpperCase() === normTarget
+    const isSent = isMine(op.from)
     return {
       direction: isSent ? 'Sent' : 'Received',
-      amount: isSent ? (op.source_amount ?? op.amount ?? '0') : (op.amount ?? '0'),
+      amount: isSent ? formatHorizonAmount(op.source_amount ?? op.amount) : formatHorizonAmount(op.amount),
       asset: isSent
         ? formatAsset(op.source_asset_type, op.source_asset_code, op.source_asset_issuer)
         : formatAsset(op.asset_type, op.asset_code, op.asset_issuer),
@@ -595,14 +626,26 @@ function parseHorizonOperation(op: HorizonOperationRecord, targetAddr: string): 
   return null
 }
 
-function parseWraithTransfer(tx: IndexerTransfer, targetAddr: string): FormattedActivity {
-  const normTarget = targetAddr.toUpperCase()
-  const isSent = (tx.fromAddress ?? '').toUpperCase() === normTarget
-  const asset = tx.asset ?? (tx.contractId ? `Token (${tx.contractId})` : 'XLM')
+function parseWraithTransfer(tx: IndexerTransfer, mine: Set<string>, network: string): FormattedActivity {
+  const isSent = Boolean(tx.fromAddress && mine.has(tx.fromAddress.toUpperCase()))
+  let asset: string
+  if (tx.asset === 'native' || isNativeSacContract(tx.contractId, network)) {
+    asset = 'XLM'
+  } else if (tx.contractId && tx.contractId.trim() !== '') {
+    const trimmedAsset = tx.asset?.trim()
+    asset =
+      trimmedAsset && trimmedAsset.toUpperCase() !== 'XLM'
+        ? `${trimmedAsset} (${tx.contractId.trim()})`
+        : `Token (${tx.contractId.trim()})`
+  } else if (tx.asset && tx.asset.trim() !== '' && tx.asset.trim().toUpperCase() !== 'XLM') {
+    asset = tx.asset.trim()
+  } else {
+    asset = 'unknown'
+  }
   const date = tx.ledgerClosedAt ?? 'unknown'
   return {
     direction: isSent ? 'Sent' : 'Received',
-    amount: tx.amount ?? '0',
+    amount: formatIndexerAmount(tx.amount),
     asset,
     counterparty: isSent ? (tx.toAddress ?? 'unknown') : (tx.fromAddress ?? 'unknown'),
     date,
@@ -617,49 +660,87 @@ export async function fetchHistory(
   address: string,
   count: number,
   network: string,
-  urls?: { wraithUrl?: string; horizonUrl?: string },
+  urls?: FetchHistoryOptions,
 ): Promise<string> {
-  if (!address || typeof address !== 'string' || !StrKey.isValidEd25519PublicKey(address)) {
+  if (!isValidStellarAddress(address)) {
     return 'Error: Invalid Stellar address.'
   }
 
   const parsedCount = typeof count === 'number' && !isNaN(count) ? count : 10
   const clampedCount = Math.min(50, Math.max(1, parsedCount))
+  const direction: HistoryDirection =
+    urls?.direction === 'incoming' || urls?.direction === 'outgoing' || urls?.direction === 'both'
+      ? urls.direction
+      : 'both'
+
+  const validRelated = (urls?.relatedAddresses ?? []).filter(isValidStellarAddress)
+  const allMine = Array.from(new Set([address, ...validRelated]))
+  const mine = new Set(allMine.map((a) => a.toUpperCase()))
+
+  const horizonAddr = allMine.find((a) => StrKey.isValidEd25519PublicKey(a))
+  const wraithAddr = StrKey.isValidContract(address)
+    ? address
+    : allMine.find((a) => StrKey.isValidContract(a)) ?? address
 
   const horizonBase = (urls?.horizonUrl ?? HORIZON_URL).replace(/\/+$/, '')
   const wraithBase = urls?.wraithUrl?.trim() ?? ''
 
   const [horizonResult, wraithResult] = await Promise.allSettled([
-    fetch(`${horizonBase}/accounts/${address}/operations?limit=${clampedCount}&order=desc`, {
-      signal: AbortSignal.timeout(15_000),
-    }).then(async (res) => {
-      if (!res.ok) throw new Error(`Horizon returned ${res.status}`)
-      return res.json()
-    }),
+    horizonAddr
+      ? fetch(`${horizonBase}/accounts/${horizonAddr}/operations?limit=${clampedCount}&order=desc`, {
+          signal: AbortSignal.timeout(15_000),
+        }).then(async (res) => {
+          if (!res.ok) throw new Error(`Horizon returned ${res.status}`)
+          return res.json()
+        })
+      : Promise.resolve(null),
     wraithBase
-      ? fetchWraith(wraithBase, `/transfers/address/${address}?direction=both&limit=${clampedCount}`, network)
+      ? fetchWraith(
+          wraithBase,
+          `/transfers/address/${wraithAddr}?direction=${encodeURIComponent(direction)}&limit=${clampedCount}`,
+          network,
+        )
       : Promise.resolve([]),
   ])
 
-  const horizonFailed = horizonResult.status === 'rejected'
-  const wraithFailed = wraithBase ? wraithResult.status === 'rejected' : false
+  const horizonFailed = Boolean(horizonAddr) && horizonResult.status === 'rejected'
+  const wraithFailed = Boolean(wraithBase) && wraithResult.status === 'rejected'
 
+  const matchesDirection = (item: FormattedActivity): boolean => {
+    if (direction === 'incoming') return item.direction === 'Received'
+    if (direction === 'outgoing') return item.direction === 'Sent'
+    return true
+  }
+
+  let rawOpsCount = 0
+  let mappedOpsCount = 0
   const operations: FormattedActivity[] = []
-  if (horizonResult.status === 'fulfilled') {
+  if (horizonAddr && horizonResult.status === 'fulfilled' && horizonResult.value) {
     const rawOps =
       (horizonResult.value as { _embedded?: { records?: HorizonOperationRecord[] } })?._embedded?.records ?? []
+    rawOpsCount = rawOps.length
     for (const op of rawOps) {
-      const parsed = parseHorizonOperation(op, address)
-      if (parsed) operations.push(parsed)
+      const parsed = parseHorizonOperation(op, mine)
+      if (parsed) {
+        mappedOpsCount += 1
+        if (matchesDirection(parsed)) {
+          operations.push(parsed)
+        }
+      }
       if (operations.length >= clampedCount) break
     }
   }
 
+  let rawTransfersCount = 0
   const transfers: FormattedActivity[] = []
   if (wraithResult.status === 'fulfilled') {
     const rawTransfers = (wraithResult.value as IndexerTransfer[]) ?? []
+    rawTransfersCount = rawTransfers.length
     for (const t of rawTransfers) {
-      transfers.push(parseWraithTransfer(t, address))
+      const parsed = parseWraithTransfer(t, mine, network)
+      if (matchesDirection(parsed)) {
+        transfers.push(parsed)
+      }
       if (transfers.length >= clampedCount) break
     }
   }
@@ -698,6 +779,12 @@ export async function fetchHistory(
   }
 
   if (outputParts.length === 0) {
+    if (direction !== 'both' && (mappedOpsCount > 0 || rawTransfersCount > 0)) {
+      return `No ${direction} transfers found in recent activity.`
+    }
+    if (rawOpsCount > 0 || rawTransfersCount > 0) {
+      return 'Recent account activity was found, but none of the operations were transfers or swaps.'
+    }
     return "You don't have any recent transactions."
   }
 
@@ -829,9 +916,14 @@ export async function runAgent(
     const parsed = parts.length > 1 ? parseInt(parts[1], 10) : 10;
     const parsedCount = isNaN(parsed) ? 10 : parsed;
     const count = Math.min(50, Math.max(1, parsedCount));
-    const targetAddress = feePayerAddress ?? walletAddress;
+    const targetAddress = isValidStellarAddress(feePayerAddress) ? feePayerAddress : walletAddress;
+    const relatedAddresses = [walletAddress, feePayerAddress].filter(isValidStellarAddress);
 
-    const historyText = await fetchHistory(targetAddress, count, network, { wraithUrl, horizonUrl });
+    const historyText = await fetchHistory(targetAddress, count, network, {
+      wraithUrl,
+      horizonUrl,
+      relatedAddresses,
+    });
     return { response: redactBankAccountNumbers(historyText.trim()) };
   }
   // ───────────────────────────────────────────────────────────────────────────
@@ -982,9 +1074,25 @@ export async function runAgent(
         const rawLimit = typeof input.limit === 'number' ? input.limit : parseInt(String(input.limit ?? 10), 10)
         const parsedLimit = isNaN(rawLimit) ? 10 : rawLimit
         const limit = Math.min(50, Math.max(1, parsedLimit))
-        const addr = (input.address as string) || (feePayerAddress ?? walletAddress)
+        const rawAddr = typeof input.address === 'string' ? input.address.trim() : ''
+        const addr = rawAddr || (feePayerAddress ?? walletAddress)
+        const direction: HistoryDirection =
+          input.direction === 'incoming' || input.direction === 'outgoing' || input.direction === 'both'
+            ? input.direction
+            : 'both'
+        const isOwnWallet =
+          addr.toUpperCase() === walletAddress.toUpperCase() ||
+          (feePayerAddress !== undefined && addr.toUpperCase() === feePayerAddress.toUpperCase())
+        const relatedAddresses = isOwnWallet
+          ? [walletAddress, feePayerAddress].filter(isValidStellarAddress)
+          : undefined
 
-        return await fetchHistory(addr, limit, network, { wraithUrl, horizonUrl })
+        return await fetchHistory(addr, limit, network, {
+          wraithUrl,
+          horizonUrl,
+          relatedAddresses,
+          direction,
+        })
       }
 
       case 'get_wallet_balance': {

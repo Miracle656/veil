@@ -1,5 +1,5 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals'
-import { Account, Asset, BASE_FEE, Keypair, Operation, TransactionBuilder } from '@stellar/stellar-sdk'
+import { Account, Asset, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk'
 import type { LlmProvider, LlmTurn, ToolSpec } from '../llm.js'
 import { NETWORK_PASSPHRASE } from '../network.js'
 
@@ -18,6 +18,9 @@ const RECIPIENT = Keypair.random().publicKey()
 const STRANGER = Keypair.random().publicKey()
 const TEST_ADDRESS = Keypair.random().publicKey()
 const COUNTERPARTY_ADDRESS = Keypair.random().publicKey()
+const CONTRACT_ADDRESS = new Asset('TEST', Keypair.random().publicKey()).contractId(NETWORK_PASSPHRASE)
+const TOKEN_CONTRACT_ID = new Asset('TOKEN', Keypair.random().publicKey()).contractId(NETWORK_PASSPHRASE)
+const NATIVE_SAC_MAINNET = Asset.native().contractId(Networks.PUBLIC)
 
 function buildTestPaymentXdr(
   source = FEE_PAYER,
@@ -629,7 +632,7 @@ describe('runAgent', () => {
     expect(result.response).toMatch(/Swap screen/)
   })
 
-  it('history helper returns operations from Horizon operations feed', async () => {
+  it('history helper returns smart-wallet sends when sender is the C... contract and Horizon is queried by G... fee payer', async () => {
     const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
@@ -637,7 +640,7 @@ describe('runAgent', () => {
         _embedded: {
           records: [
             {
-              id: 'op_101',
+              id: 'op_smart_wallet_101',
               type: 'invoke_host_function',
               created_at: '2026-11-24T10:00:00Z',
               asset_balance_changes: [
@@ -646,7 +649,7 @@ describe('runAgent', () => {
                   asset_type: 'credit_alphanum4',
                   asset_code: 'USDC',
                   asset_issuer: INVEST_ISSUER,
-                  from: TEST_ADDRESS,
+                  from: CONTRACT_ADDRESS,
                   to: COUNTERPARTY_ADDRESS,
                   amount: '42.5000000',
                 },
@@ -658,12 +661,14 @@ describe('runAgent', () => {
     } as Response)
 
     try {
-      const output = await fetchHistory(TEST_ADDRESS, 10, 'mainnet', {
+      const output = await fetchHistory(CONTRACT_ADDRESS, 10, 'mainnet', {
         horizonUrl: 'https://horizon.stellar.org',
+        relatedAddresses: [TEST_ADDRESS],
       })
       expect(output).toContain('Sent')
       expect(output).toContain('42.5000000')
       expect(output).toContain('USDC')
+      expect(output).toContain(COUNTERPARTY_ADDRESS)
       expect(fetchMock).toHaveBeenCalled()
       const calledUrl = fetchMock.mock.calls[0][0] as string
       expect(calledUrl).toContain('/accounts/' + TEST_ADDRESS + '/operations')
@@ -672,7 +677,40 @@ describe('runAgent', () => {
     }
   })
 
-  it('history helper returns indexer transfers when indexer answers', async () => {
+  it('history helper accepts C... contract address directly without failing validation', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        transfers: [
+          {
+            id: 1,
+            eventType: 'transfer',
+            fromAddress: CONTRACT_ADDRESS,
+            toAddress: COUNTERPARTY_ADDRESS,
+            amount: '50000000',
+            ledgerClosedAt: '2026-11-24T10:00:00Z',
+            contractId: NATIVE_SAC_MAINNET,
+          },
+        ],
+      }),
+    } as Response)
+
+    try {
+      const output = await fetchHistory(CONTRACT_ADDRESS, 10, 'mainnet', {
+        wraithUrl: 'https://wraith.test',
+      })
+      expect(output).not.toContain('Invalid Stellar address')
+      expect(output).toContain('Sent')
+      expect(output).toContain('5.0000000 XLM')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(String(fetchMock.mock.calls[0][0])).toContain('/transfers/address/' + CONTRACT_ADDRESS)
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('history helper converts indexer base-unit amounts, identifies native vs token contracts, and marks missing asset/amount unknown', async () => {
     const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url: any) => {
       const urlStr = String(url)
       if (urlStr.includes('/operations')) {
@@ -697,11 +735,20 @@ describe('runAgent', () => {
                 eventType: 'transfer',
                 fromAddress: COUNTERPARTY_ADDRESS,
                 toAddress: TEST_ADDRESS,
-                amount: '100',
+                amount: '1000000000',
                 ledger: 12345,
                 ledgerClosedAt: '2026-11-24T10:00:00Z',
                 txHash: '0xabc123',
-                contractId: 'C123',
+                contractId: TOKEN_CONTRACT_ID,
+              },
+              {
+                id: 2,
+                eventType: 'transfer',
+                fromAddress: COUNTERPARTY_ADDRESS,
+                toAddress: TEST_ADDRESS,
+                ledger: 12346,
+                ledgerClosedAt: '2026-11-24T10:01:00Z',
+                txHash: '0xabc124',
               },
             ],
           }),
@@ -716,10 +763,155 @@ describe('runAgent', () => {
         horizonUrl: 'https://horizon.stellar.org',
       })
       expect(output).toContain('Received')
-      expect(output).toContain('100')
-      expect(fetchMock).toHaveBeenCalled()
+      expect(output).toContain('100.0000000')
+      expect(output).toContain(`Token (${TOKEN_CONTRACT_ID})`)
+      expect(output).not.toContain('1000000000')
+      expect(output).toContain('unknown unknown')
       const wraithCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('/transfers/address/'))
       expect(String(wraithCall?.[0])).toContain('network=mainnet')
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('formatAsset does not label non-native XLM or missing asset/amount as XLM or 0', async () => {
+    const fakeXlmIssuer = Keypair.random().publicKey()
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        _embedded: {
+          records: [
+            {
+              id: 'op_fake_xlm',
+              type: 'payment',
+              created_at: '2026-11-24T10:00:00Z',
+              from: COUNTERPARTY_ADDRESS,
+              to: TEST_ADDRESS,
+              amount: '10.0000000',
+              asset_type: 'credit_alphanum4',
+              asset_code: 'XLM',
+              asset_issuer: fakeXlmIssuer,
+            },
+            {
+              id: 'op_missing_fields',
+              type: 'payment',
+              created_at: '2026-11-24T10:01:00Z',
+              from: COUNTERPARTY_ADDRESS,
+              to: TEST_ADDRESS,
+            },
+          ],
+        },
+      }),
+    } as Response)
+
+    try {
+      const output = await fetchHistory(TEST_ADDRESS, 10, 'mainnet', {
+        horizonUrl: 'https://horizon.stellar.org',
+      })
+      expect(output).toContain(`10.0000000 XLM (${fakeXlmIssuer})`)
+      expect(output).toContain('unknown unknown')
+      expect(output).not.toContain('10.0000000 XLM (from')
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('reports unmapped Horizon operations honestly instead of claiming no recent transactions', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        _embedded: {
+          records: [
+            {
+              id: 'op_manage_data',
+              type: 'manage_data',
+              created_at: '2026-11-24T10:00:00Z',
+            },
+          ],
+        },
+      }),
+    } as Response)
+
+    try {
+      const output = await fetchHistory(TEST_ADDRESS, 10, 'mainnet', {
+        horizonUrl: 'https://horizon.stellar.org',
+      })
+      expect(output).not.toContain("You don't have any recent transactions")
+      expect(output).toContain('none of the operations were transfers or swaps')
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('get_transfer_history honours direction filter and passes it to Wraith', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url: any) => {
+      const urlStr = String(url)
+      if (urlStr.includes('/operations')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            _embedded: {
+              records: [
+                {
+                  id: 'op_sent_1',
+                  type: 'payment',
+                  created_at: '2026-11-24T10:00:00Z',
+                  from: CONTRACT_ADDRESS,
+                  to: COUNTERPARTY_ADDRESS,
+                  amount: '15.0000000',
+                  asset_type: 'native',
+                },
+                {
+                  id: 'op_recv_1',
+                  type: 'payment',
+                  created_at: '2026-11-24T10:05:00Z',
+                  from: COUNTERPARTY_ADDRESS,
+                  to: CONTRACT_ADDRESS,
+                  amount: '25.0000000',
+                  asset_type: 'native',
+                },
+              ],
+            },
+          }),
+        } as Response
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ transfers: [] }),
+      } as Response
+    })
+
+    try {
+      const llm = scripted([
+        {
+          text: '',
+          toolCalls: [
+            {
+              id: 'th_out',
+              name: 'get_transfer_history',
+              input: { address: CONTRACT_ADDRESS, direction: 'outgoing', limit: 10 },
+            },
+          ],
+        },
+        { text: 'Outgoing only.', toolCalls: [] },
+      ])
+
+      await runAgent('show outgoing transfers', CONTRACT_ADDRESS, [], TEST_ADDRESS, undefined, llm, {
+        horizonUrl: 'https://horizon.stellar.org',
+        wraithUrl: 'https://wraith.test',
+      })
+
+      const toolResult = llm.results[0][0].content
+      expect(toolResult).toContain('Sent')
+      expect(toolResult).toContain('15.0000000')
+      expect(toolResult).not.toContain('Received')
+      expect(toolResult).not.toContain('25.0000000')
+      const wraithCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('/transfers/address/'))
+      expect(String(wraithCall?.[0])).toContain('direction=outgoing')
     } finally {
       fetchMock.mockRestore()
     }
