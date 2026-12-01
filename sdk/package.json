@@ -291,7 +291,7 @@
     {
       "name": "main (React hook + utils)",
       "path": "dist/index.js",
-      "limit": "240 KB"
+      "limit": "235 KB"
     },
     {
       "name": "vanilla",

@@ -60,12 +60,18 @@ describe('readStealthAnnouncements', () => {
     });
   });
 
-  it('checks the payload version and rejects unsupported announcements', async () => {
-    mockGetEvents.mockResolvedValueOnce({ events: [event(2)], cursor: '' });
+  it('skips an announcement in a newer format and still returns the ones it understands', async () => {
+    // One v2 announcement must not hide every v1 announcement under the same view tag.
+    mockGetEvents.mockResolvedValueOnce({ events: [event(2), event(), event(2)], cursor: '' });
 
-    await expect(readStealthAnnouncements(options)).rejects.toThrow(
-      'Unsupported stealth announcement version: 2',
-    );
+    const read = await readStealthAnnouncements(options);
+    expect(read).toHaveLength(1);
+    expect(read[0].version).toBe(1);
+  });
+
+  it('returns nothing, without an error, when every announcement is in a newer format', async () => {
+    mockGetEvents.mockResolvedValueOnce({ events: [event(2)], cursor: '' });
+    await expect(readStealthAnnouncements(options)).resolves.toEqual([]);
   });
 
   it('follows RPC cursors to read subsequent pages', async () => {

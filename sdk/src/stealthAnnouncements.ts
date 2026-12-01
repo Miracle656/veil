@@ -45,7 +45,7 @@ function parseAnnouncement(
   }
   const [version, ephemeralPublicKey, sealedNote] = data;
   if (version !== STEALTH_ANNOUNCEMENT_VERSION) {
-    throw new Error(`Unsupported stealth announcement version: ${String(version)}`);
+    throw new UnsupportedAnnouncementVersion(version);
   }
   if (
     !(ephemeralPublicKey instanceof Uint8Array) ||
@@ -66,8 +66,17 @@ function parseAnnouncement(
   };
 }
 
+/** An announcement in a format this reader does not know. Skipped when reading. */
+export class UnsupportedAnnouncementVersion extends Error {
+  constructor(public readonly version: unknown) {
+    super(`Unsupported stealth announcement version: ${String(version)}`);
+    this.name = 'UnsupportedAnnouncementVersion';
+  }
+}
+
 /**
  * Reads versioned announcements matching a receiver's one-byte view tag.
+ * An announcement in a newer format is skipped, not treated as an error.
  * The RPC node retains only a bounded event history; `startLedger` must be
  * inside that node's current retention window.
  */
@@ -92,7 +101,17 @@ export async function readStealthAnnouncements(
 
   let response = await server.getEvents({ filters, startLedger, limit: PAGE_LIMIT });
   while (true) {
-    announcements.push(...response.events.map((event) => parseAnnouncement(event, viewTag)));
+    for (const event of response.events) {
+      try {
+        announcements.push(parseAnnouncement(event, viewTag));
+      } catch (err) {
+        // A newer announcement format is somebody else's valid message, not a
+        // fault. Throwing here would let the first v2 announcement stop every
+        // v1 reader from seeing anything under the same view tag, for ever.
+        // Anything else that fails to parse is still an error.
+        if (!(err instanceof UnsupportedAnnouncementVersion)) throw err;
+      }
+    }
     if (!response.cursor) break;
 
     const cursor = response.cursor;
