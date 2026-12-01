@@ -128,8 +128,26 @@ app.
 | `symbol` | Up to 32 letters, digits or `_` | `{ type: 'symbol', value: 'gold' }` |
 | `bytes` | Hex, no `0x` | `{ type: 'bytes', value: 'deadbeef' }` |
 
-At most 12 arguments. Lists, maps and structs are not carried yet. If your
-function needs one, tell us.
+A struct is an argument of its own, with named fields. Each field is one of the
+single values above:
+
+```js
+{
+  type: 'struct',
+  fields: [
+    { name: 'user', type: 'address', value: address },
+    { name: 'amount', type: 'i128', value: '100000000' },
+    { name: 'deadline', type: 'u64', value: '1767225600' },
+  ],
+}
+```
+
+The order of the fields does not matter: Veil sorts them the way Soroban
+expects. At most 16 fields, names written as symbols, no name twice, and no
+struct inside a struct. The person sees every field before they approve.
+
+At most 12 arguments. Lists and maps are not carried yet. If your function needs
+one, tell us.
 
 ### Writing your contract for Veil
 

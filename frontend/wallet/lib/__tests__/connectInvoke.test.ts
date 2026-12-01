@@ -88,11 +88,84 @@ describe('invokeArgsToScVals', () => {
   })
 })
 
+describe('invokeArgsToScVals: structs', () => {
+  const fields = [
+    { name: 'user', type: 'address' as const, value: WALLET },
+    { name: 'amount', type: 'i128' as const, value: '100000000' },
+    { name: 'deadline', type: 'u64' as const, value: '1767225600' },
+    { name: 'forwarded', type: 'bool' as const, value: 'true' },
+  ]
+
+  it('builds the map a Soroban struct is: symbol keys, ascending, the right type for each value', () => {
+    const [val] = invokeArgsToScVals([{ type: 'struct', fields }])
+    expect(val.switch().name).toBe('scvMap')
+    const entries = val.map() ?? []
+    expect(entries.map((e) => e.key().switch().name)).toEqual(Array(4).fill('scvSymbol'))
+    expect(entries.map((e) => e.key().sym().toString())).toEqual(['amount', 'deadline', 'forwarded', 'user'])
+    expect(entries.map((e) => e.val().switch().name)).toEqual(['scvI128', 'scvU64', 'scvBool', 'scvAddress'])
+    expect(scValToNative(entries[0].val())).toBe(100000000n)
+    expect(Address.fromScVal(entries[3].val()).toString()).toBe(WALLET)
+  })
+
+  it('gives the same bytes whatever order the caller listed the fields in', () => {
+    const a = invokeArgsToScVals([{ type: 'struct', fields }])[0].toXDR('base64')
+    const b = invokeArgsToScVals([{ type: 'struct', fields: [...fields].reverse() }])[0].toXDR('base64')
+    expect(a).toBe(b)
+  })
+
+  it('matches what the SDK itself builds for the same struct', () => {
+    const viaSdk = nativeToScVal(
+      { amount: 100000000n, deadline: 1767225600n, forwarded: true, user: new Address(WALLET) },
+      {
+        type: {
+          amount: ['symbol', 'i128'],
+          deadline: ['symbol', 'u64'],
+          forwarded: ['symbol', null],
+          user: ['symbol', null],
+        },
+      },
+    )
+    expect(invokeArgsToScVals([{ type: 'struct', fields }])[0].toXDR('base64')).toBe(viaSdk.toXDR('base64'))
+  })
+
+  it('carries a struct next to single values, in order', () => {
+    const vals = invokeArgsToScVals([
+      { type: 'u32', value: '7' },
+      { type: 'struct', fields },
+    ])
+    expect(vals.map((v) => v.switch().name)).toEqual(['scvU32', 'scvMap'])
+  })
+})
+
 describe('showScVal', () => {
+  it('shows every field of a struct, an address in full', () => {
+    const [val] = invokeArgsToScVals([
+      { type: 'struct', fields: [{ name: 'user', type: 'address', value: WALLET }, { name: 'amount', type: 'i128', value: '5' }] },
+    ])
+    expect(showScVal(val)).toBe(`{ amount: 5, user: ${WALLET} }`)
+  })
+
   it('writes an address in full and a large number without losing digits', () => {
     expect(showScVal(addr(WALLET))).toBe(WALLET)
     expect(showScVal(i128(123456789012345678901234567890n))).toBe('123456789012345678901234567890')
     expect(showScVal(nativeToScVal(Buffer.from('ab', 'hex'), { type: 'bytes' }))).toBe('0xab')
+  })
+})
+
+describe('readAuthEntries: a call with a struct', () => {
+  it('lists the struct, field by field, in what the person approves', () => {
+    const [struct] = invokeArgsToScVals([
+      { type: 'struct', fields: [{ name: 'user', type: 'address', value: WALLET }, { name: 'amount', type: 'i128', value: '5' }] },
+    ])
+    const root = call(APP_CONTRACT, 'bridge', [struct], [transfer(USDC, WALLET, APP_CONTRACT, 100_000n)])
+    const r = readAuthEntries([asAddress(WALLET, root)], ctx)
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.approvals[0].calls[0]).toEqual({
+      depth: 0, contract: APP_CONTRACT, method: 'bridge', args: [`{ amount: 5, user: ${WALLET} }`],
+    })
+    expect(r.movements).toEqual([
+      { token: USDC, code: 'USDC', from: 'wallet', to: APP_CONTRACT, raw: 100_000n, amount: '0.01' },
+    ])
   })
 })
 

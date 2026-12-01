@@ -296,6 +296,72 @@ describe('contract calls (invoke)', () => {
     expect(reason(invoke({ args: 'u32:1' }))).toMatch(/not a list/)
   })
 
+  describe('struct arguments', () => {
+    const field = (name: string, type: string, value: string) => ({ name, type, value })
+    const struct = (fields: unknown) => ({ type: 'struct', fields })
+    const withStruct = (fields: unknown) => invoke({ args: [struct(fields)] })
+
+    it('accepts a struct and keeps only the fields it knows', () => {
+      const r = parseConnectRequest(
+        withStruct([{ ...field('amount', 'i128', '100000000'), extra: 'dropped' }, field('user', 'address', C_ADDRESS)]),
+      )
+      expect(r).toMatchObject({
+        ok: true,
+        request: {
+          args: [
+            {
+              type: 'struct',
+              fields: [
+                { name: 'amount', type: 'i128', value: '100000000' },
+                { name: 'user', type: 'address', value: C_ADDRESS },
+              ],
+            },
+          ],
+        },
+      })
+      if (r.ok && r.request.type === 'invoke') {
+        expect(Object.keys(r.request.args[0]).sort()).toEqual(['fields', 'type'])
+        expect(Object.keys((r.request.args[0] as { fields: object[] }).fields[0]).sort()).toEqual(['name', 'type', 'value'])
+      }
+    })
+
+    it('checks every field the way a single argument is checked', () => {
+      expect(reason(withStruct([field('n', 'u32', '4294967296')]))).toMatch(/Argument 1 field n does not fit in u32/)
+      expect(reason(withStruct([field('a', 'address', 'GABC')]))).toMatch(/Argument 1 field a is not a Stellar address/)
+      expect(reason(withStruct([field('b', 'bool', 'yes')]))).toMatch(/field b is not true or false/)
+      expect(reason(withStruct([{ name: 'n', type: 'u32', value: 7 }]))).toMatch(/field n must be given as text/)
+    })
+
+    it('refuses a struct with no fields, too many, a bad name, a repeated name or an odd type', () => {
+      expect(reason(withStruct([]))).toMatch(/needs a list of fields/)
+      expect(reason(withStruct('user'))).toMatch(/needs a list of fields/)
+      expect(reason(withStruct(Array.from({ length: 17 }, (_, i) => field(`f${i}`, 'u32', '1'))))).toMatch(/more than 16 fields/)
+      expect(reason(withStruct(Array.from({ length: 16 }, (_, i) => field(`f${i}`, 'u32', '1'))))).toBeNull()
+      expect(reason(withStruct([field('has space', 'u32', '1')]))).toMatch(/field 1 has a name that is not a symbol/)
+      expect(reason(withStruct([field('', 'u32', '1')]))).toMatch(/field 1 has a name that is not a symbol/)
+      expect(reason(withStruct([field('a', 'u32', '1'), field('a', 'u32', '2')]))).toMatch(/names the field a twice/)
+      expect(reason(withStruct([field('a', 'vec', '1')]))).toMatch(/field a has a type Veil does not carry/)
+    })
+
+    it('refuses a struct inside a struct, which is not carried', () => {
+      expect(reason(withStruct([{ name: 'inner', type: 'struct', value: '' }]))).toMatch(/field inner has a type Veil does not carry/)
+    })
+
+    it('counts a struct as one argument', () => {
+      const args = [struct([field('a', 'u32', '1')]), ...Array(11).fill({ type: 'u32', value: '1' })]
+      expect(reason(invoke({ args }))).toBeNull()
+      expect(reason(invoke({ args: [...args, { type: 'u32', value: '1' }] }))).toMatch(/at most 12/)
+    })
+
+    it('survives being stored and read back', () => {
+      const parsed = parseConnectRequest(withStruct([field('amount', 'i128', '5'), field('user', 'address', C_ADDRESS)]))
+      if (!parsed.ok) throw new Error(parsed.reason)
+      const origin = CONNECT_APPS.stakesync.origins[0]
+      const back = decodePending(encodePending({ appId: 'stakesync', origin, request: parsed.request }))
+      expect(back?.request).toEqual(parsed.request)
+    })
+  })
+
   it('survives being stored and read back', () => {
     const parsed = parseConnectRequest(invoke())
     if (!parsed.ok) throw new Error(parsed.reason)
