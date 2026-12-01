@@ -10,9 +10,10 @@ import {
   Keypair,
   nativeToScVal,
   scValToNative,
+  StrKey,
 } from '@stellar/stellar-sdk'
-import { HORIZON_URL, NETWORK_PASSPHRASE, SOROBAN_RPC_URL } from './network.js'
-import { getRegisteredAsset, isRegisteredIssuer } from './assets.js'
+import { HORIZON_URL, NETWORK, NETWORK_PASSPHRASE, SOROBAN_RPC_URL, type StellarNetwork } from './network.js'
+import { getRegisteredAsset, isRegisteredIssuer, registeredAsset } from './assets.js'
 
 // Network and endpoints come from one place (network.ts). Deciding them here
 // separately is how mainnet signing ended up paired with testnet Horizon.
@@ -20,8 +21,13 @@ const networkPassphrase = NETWORK_PASSPHRASE
 
 const horizon = new Horizon.Server(HORIZON_URL)
 
-function parseAsset(assetStr: string): Asset {
+function parseAsset(assetStr: string, network: StellarNetwork = NETWORK): Asset {
   if (assetStr === 'XLM' || assetStr === 'native') return Asset.native()
+  if (!assetStr.includes(':')) {
+    const reg = registeredAsset(assetStr, network)
+    if (reg) return new Asset(reg.code, reg.issuer)
+    throw new Error(`Asset "${assetStr}" must be "CODE:ISSUER" or "XLM"`)
+  }
   const [code, issuer] = assetStr.split(':')
   if (!issuer) throw new Error(`Asset "${assetStr}" must be "CODE:ISSUER" or "XLM"`)
   return new Asset(code, issuer)
@@ -41,6 +47,7 @@ export interface PaymentInput {
   amount: number
   wallet_address: string
   memo?: string
+  network?: StellarNetwork
 }
 
 /**
@@ -115,9 +122,74 @@ export async function buildSwap(input: SwapInput): Promise<string> {
  * Builds a simple payment transaction.
  * Returns unsigned XDR — user must sign with passkey before submission.
  */
+/**
+ * A payment request the builder refuses, with a sentence a person can act on.
+ *
+ * Thrown, not returned. `buildPayment` returns a transaction; when a refusal
+ * came back on that same channel, the caller had to guess from the text
+ * whether it was holding a transaction or an apology.
+ */
+export class PaymentInputError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PaymentInputError'
+  }
+}
+
 export async function buildPayment(input: PaymentInput): Promise<string> {
+  const network = input.network ?? NETWORK
+
+  // 1. Recipient address validation: C address cannot receive standard payments
+  if (typeof input.to_address === 'string' && StrKey.isValidContract(input.to_address)) {
+    throw new PaymentInputError("Sending to a Veil wallet address is done from the Send screen. Paste the recipient's G address instead.")
+  }
+
+  if (typeof input.to_address !== 'string' || !StrKey.isValidEd25519PublicKey(input.to_address)) {
+    throw new PaymentInputError("That recipient is not a valid Stellar address. It should start with G and be 56 characters long.")
+  }
+
+  // 2. Amount validation: must be a finite positive number with at most 7 decimals
+  if (typeof input.amount !== 'number' || !Number.isFinite(input.amount)) {
+    throw new PaymentInputError("Amount must be a number.")
+  }
+  if (input.amount <= 0) {
+    throw new PaymentInputError("Amount must be greater than zero.")
+  }
+  // Compared as numbers, not by counting characters after a dot: 1.5e-7 has no
+  // dot-and-digits to count, and would otherwise be rounded up to 0.0000002.
+  if (Number(input.amount.toFixed(7)) !== input.amount) {
+    throw new PaymentInputError("Amount has more than seven decimal places. Stellar supports at most seven.")
+  }
+
+  // 3. Memo validation: at most 28 bytes UTF-8
+  if (input.memo !== undefined && input.memo !== null && Buffer.byteLength(input.memo, 'utf8') > 28) {
+    throw new PaymentInputError("Memo exceeds 28 bytes. Shorten it and try again.")
+  }
+
+  // 4. Asset validation: bare registered code, CODE:ISSUER (validating registered impostors), XLM
+  let asset: Asset
+  if (input.asset === 'XLM' || input.asset === 'native') {
+    asset = Asset.native()
+  } else if (!input.asset.includes(':')) {
+    const reg = registeredAsset(input.asset, network)
+    if (!reg) {
+      throw new PaymentInputError(`Unknown asset '${input.asset}'. Use XLM, a registered code, or CODE:ISSUER.`)
+    }
+    asset = new Asset(reg.code, reg.issuer)
+  } else {
+    const [code, issuer] = input.asset.split(':')
+    const reg = registeredAsset(code, network)
+    if (reg && reg.issuer !== issuer) {
+      throw new PaymentInputError(`'${code}' is a registered asset but the issuer does not match. Use the registered issuer or omit it and let the agent resolve it.`)
+    }
+    if (!code || !issuer) {
+      throw new PaymentInputError(`Unknown asset '${input.asset}'. Use XLM, a registered code, or CODE:ISSUER.`)
+    }
+    asset = new Asset(code, issuer)
+  }
+
+  // 5. Build payment operation
   const account = await horizon.loadAccount(input.wallet_address)
-  const asset = parseAsset(input.asset)
   const amount = input.amount.toFixed(7)
 
   const builder = new TransactionBuilder(account, {
