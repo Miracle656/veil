@@ -357,6 +357,21 @@ export function readAuthEntries(entries: xdr.SorobanAuthorizationEntry[], ctx: A
     parts.push(`${signer}:${entry.rootInvocation().toXDR('base64')}`)
   }
 
+  // The limit is on the REQUEST, not on each call inside it. Checked one call
+  // at a time, a 1,000 transfer and a 1,000 allowance pass together, and so do
+  // allowances to two listed contracts: 2,000 could leave under a limit of
+  // 1,000. An allowance counts in full, because all of it can be taken.
+  const leaving = new Map<string, bigint>()
+  for (const m of movements) if (m.code) leaving.set(m.code, (leaving.get(m.code) ?? 0n) + m.raw)
+  for (const a of allowances) leaving.set(a.code, (leaving.get(a.code) ?? 0n) + a.raw)
+  for (const [code, raw] of leaving) {
+    if (raw > BigInt(MAX_PAY_AMOUNT) * STROOPS) {
+      return refuse(
+        `Together, this request would let more than ${MAX_PAY_AMOUNT} ${code} leave your wallet, which is over the limit for one request.`,
+      )
+    }
+  }
+
   parts.sort()
   return { ok: true, approvals, movements, allowances, digest: hash(Buffer.from(parts.join('|'))).toString('hex') }
 }

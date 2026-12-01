@@ -164,7 +164,8 @@ approved.
   leaves;
 - any call into the person's own wallet contract;
 - deploying a contract;
-- more than 1,000 XLM or 1,000 USDC leaving in one request;
+- more than 1,000 XLM or 1,000 USDC leaving in one request, counting every
+  transfer and every allowance in it together;
 - a call that needs approval from an address that is not the person's.
 
 If what the call would do changes between the screen the person read and the

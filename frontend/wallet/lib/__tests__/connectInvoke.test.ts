@@ -317,6 +317,55 @@ describe('readAuthEntries', () => {
       expect(r.allowances).toHaveLength(1)
     })
 
+    describe('the limit is on the whole request', () => {
+      const limit = BigInt(MAX_PAY_AMOUNT) * 10_000_000n
+
+      it('refuses a transfer and an allowance that each fit but together do not', () => {
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([transfer(USDC, WALLET, APP_CONTRACT, limit), approve({ amount: limit })]))],
+          allowCtx,
+        )
+        expect(r).toEqual({ ok: false, reason: expect.stringContaining('Together') })
+      })
+
+      it('refuses two allowances that together pass the limit, even to two listed contracts', () => {
+        const second = contractId(7)
+        const c: AuthContext = { ...allowCtx, spenders: [MESSENGER, second] }
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([approve({ amount: limit / 2n + 1n }), approve({ amount: limit / 2n, spender: second })]))],
+          c,
+        )
+        expect(r).toEqual({ ok: false, reason: expect.stringContaining('Together') })
+      })
+
+      it('refuses two transfers that together pass the limit', () => {
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([transfer(USDC, WALLET, APP_CONTRACT, limit), transfer(USDC, WALLET, MESSENGER, 1n)]))],
+          allowCtx,
+        )
+        expect(r).toEqual({ ok: false, reason: expect.stringContaining('Together') })
+      })
+
+      it('allows a fee and an allowance that add up to exactly the limit, as a bridge does', () => {
+        const fee = 100_000n
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([transfer(USDC, WALLET, APP_CONTRACT, fee), approve({ amount: limit - fee })]))],
+          allowCtx,
+        )
+        expect(r.ok).toBe(true)
+      })
+
+      it('counts each token on its own', () => {
+        const XLM = contractId(8)
+        const two: AuthContext = { ...allowCtx, knownTokens: { ...allowCtx.knownTokens, [XLM]: 'XLM' } }
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([transfer(XLM, WALLET, APP_CONTRACT, limit), approve({ amount: limit })]))],
+          two,
+        )
+        expect(r.ok).toBe(true)
+      })
+    })
+
     it('reads a call with no allowance as having none', () => {
       const r = readAuthEntries([asAddress(WALLET, join())], allowCtx)
       if (!r.ok) throw new Error(r.reason)

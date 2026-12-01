@@ -52,11 +52,27 @@ export type InvokePreview = {
 /** A sentence the person can act on. Nothing was signed when this is thrown. */
 export class InvokeRefused extends Error {}
 
+/**
+ * The latest ledger, or null when it could not be read.
+ *
+ * It is only needed to judge how long an allowance lasts. A call with no
+ * allowance does not need it, so a failed read must not stop that call: with
+ * null, an allowance is refused and everything else goes on as before.
+ */
+async function latestLedgerOrNull(server: SorobanRpc.Server): Promise<number | null> {
+  try {
+    const { sequence } = await server.getLatestLedger()
+    return Number.isSafeInteger(sequence) && sequence > 0 ? sequence : null
+  } catch {
+    return null
+  }
+}
+
 function authContext(
   wallet: string,
   spending: string,
   app: ConnectApp,
-  latestLedger: number,
+  latestLedger: number | null,
 ): AuthContext {
   const { networkPassphrase } = getNetwork()
   const knownTokens: Record<string, string> = {
@@ -108,7 +124,7 @@ export async function previewInvoke(request: InvokeRequest, wallet: string, app:
   }
   const ok = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse
 
-  const { sequence: latestLedger } = await rpc.getLatestLedger()
+  const latestLedger = await latestLedgerOrNull(rpc)
   const reading = readAuthEntries(ok.result?.auth ?? [], authContext(wallet, feePayer.publicKey(), app, latestLedger))
   if (!reading.ok) throw new InvokeRefused(reading.reason)
 
@@ -144,7 +160,7 @@ export async function runInvoke(
   const feePayer = getFeePayerKeypair()
   // Read again at the ledger it is now: an allowance that was inside its time limit when it was
   // shown is checked against the limit again when it is signed.
-  const { sequence: latestLedger } = await new SorobanRpc.Server(network.rpcUrl).getLatestLedger()
+  const latestLedger = await latestLedgerOrNull(new SorobanRpc.Server(network.rpcUrl))
   const ctx = authContext(wallet, feePayer.publicKey(), app, latestLedger)
 
   // The wallet's own approval is a passkey prompt per tree. A call that only
