@@ -361,3 +361,47 @@ describe('classifyBillStatus', () => {
     expect(classifyBillStatus('unknown_code')).toBe('pending')
   })
 })
+
+describe('retryWhileBusy', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { retryWhileBusy, isProviderBusy, BUSY_RETRY_DELAYS_MS } = require('../ngn') as typeof import('../ngn')
+  const busy = () => Object.assign(new Error('The service is busy right now.'), { code: 'rate_limited' })
+
+  it('waits and tries again when the payment service is busy, then succeeds', async () => {
+    const waits: number[] = []
+    const request = jest.fn().mockRejectedValueOnce(busy()).mockResolvedValue('order')
+    await expect(retryWhileBusy(request, { wait: async (ms) => void waits.push(ms) })).resolves.toBe('order')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(waits).toEqual(BUSY_RETRY_DELAYS_MS)
+    // One patient retry only: more requests add to the provider's refusals.
+    expect(BUSY_RETRY_DELAYS_MS).toHaveLength(1)
+  })
+
+  it('gives up after the last wait and throws the busy error', async () => {
+    const request = jest.fn().mockRejectedValue(busy())
+    await expect(retryWhileBusy(request, { wait: async () => undefined })).rejects.toMatchObject({ code: 'rate_limited' })
+    expect(request).toHaveBeenCalledTimes(BUSY_RETRY_DELAYS_MS.length + 1)
+  })
+
+  it.each([
+    ['our own limiter', Object.assign(new Error('Too many'), { code: 'veil_rate_limited' })],
+    ['a refused order', Object.assign(new Error('No'), { code: 'invalid_request' })],
+    ['an error with no code', new Error('The service did not respond in time.')],
+  ])('does not try again for %s', async (_label, err) => {
+    const request = jest.fn().mockRejectedValue(err)
+    await expect(retryWhileBusy(request, { wait: async () => undefined })).rejects.toBe(err)
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('makes one request when the first one works', async () => {
+    const request = jest.fn().mockResolvedValue(1)
+    await retryWhileBusy(request, { wait: async () => undefined })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells the provider\'s limit from ours', () => {
+    expect(isProviderBusy(busy())).toBe(true)
+    expect(isProviderBusy({ code: 'veil_rate_limited' })).toBe(false)
+    expect(isProviderBusy(null)).toBe(false)
+  })
+})
