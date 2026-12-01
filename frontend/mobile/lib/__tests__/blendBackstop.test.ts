@@ -7,7 +7,9 @@
  * - Contract-derived queue duration (`deriveQueueDaysFromExpiration`) with no
  *   hardcoded V1/V2 table
  * - Strict stroops amount formatting (never prints "0" for unparseable input)
- * - Contract-grounded queued facts (active pool, paused/on-ice pool, 0% rate)
+ * - Exact 7-decimal fixed-point `PoolMetadata.backstopRate` formatting (no scale guessing)
+ * - Contract-read facts only (no unverified claims about interest accrual,
+ *   unconditional cancellation, or emissions exclusion)
  * - Error propagation on failed reads (never disguised as "no position")
  * - Maturity notification scheduling, cancellation, and no eager Android
  *   channel registration during app startup
@@ -19,6 +21,7 @@ import { Platform } from 'react-native';
 import {
   applyWithdrawalCancellation,
   BACKSTOP_CANCEL_COPY,
+  BACKSTOP_RATE_SCALE,
   backstopExitTerms,
   deriveQueueDaysFromExpiration,
   describeQueuedContractFacts,
@@ -26,6 +29,7 @@ import {
   formatBackstopAmount,
   formatBackstopRate,
   formatMaturedDate,
+  formatPoolStatus,
   getQueueStatus,
   loadBackstopPosition,
   type BackstopPosition,
@@ -114,7 +118,7 @@ describe('blendBackstop', () => {
     });
   });
 
-  describe('amount and rate formatting', () => {
+  describe('amount, rate, and status formatting', () => {
     it('formats valid stroops strings without printing 0 for unparseable inputs', () => {
       expect(formatBackstopAmount('0')).toBe('0');
       expect(formatBackstopAmount('1250000000')).toBe('125');
@@ -125,24 +129,40 @@ describe('blendBackstop', () => {
       expect(formatBackstopAmount('12.34')).toBeNull();
     });
 
-    it('formats contract backstop rates from either 7-decimal fixed-point or fractional form', () => {
-      expect(formatBackstopRate(1_000_000)).toBe('10%');
-      expect(formatBackstopRate(0.15)).toBe('15%');
+    it('always divides PoolMetadata.backstopRate by 1e7 without guessing scale', () => {
+      expect(BACKSTOP_RATE_SCALE).toBe(10_000_000);
       expect(formatBackstopRate(0)).toBe('0%');
+      expect(formatBackstopRate(1)).toBe('0.00001%');
+      expect(formatBackstopRate(1_000_000)).toBe('10%');
+      expect(formatBackstopRate(1_500_000)).toBe('15%');
+      expect(formatBackstopRate(10_000_000)).toBe('100%');
+      // Rejects floats (unscaled guesses), negatives, and out-of-range values.
+      expect(formatBackstopRate(0.15)).toBeNull();
       expect(formatBackstopRate(-1)).toBeNull();
+      expect(formatBackstopRate(10_000_001)).toBeNull();
       expect(formatBackstopRate(Number.NaN)).toBeNull();
+    });
+
+    it('maps Blend PoolMetadata.status codes to their contract status names', () => {
+      expect(formatPoolStatus(0)).toBe('active');
+      expect(formatPoolStatus(1)).toBe('active');
+      expect(formatPoolStatus(2)).toBe('on-ice');
+      expect(formatPoolStatus(3)).toBe('on-ice');
+      expect(formatPoolStatus(4)).toBe('frozen');
+      expect(formatPoolStatus(5)).toBe('frozen');
+      expect(formatPoolStatus(-1)).toBeNull();
     });
   });
 
-  describe('exit terms and contract-grounded queued facts', () => {
-    it('states the contract queue length when known and omits day counts when unknown', () => {
+  describe('exit terms and contract-read queued facts', () => {
+    it('states only the protocol queue without asserting unverified cancellation or emissions claims', () => {
       const known = backstopExitTerms(17);
-      const combined = `${known.heading} ${known.summary} ${known.queueDetail}`;
+      const combined = `${known.heading} ${known.summary}`;
       expect(combined).toContain('17 days');
-      expect(combined).toContain('Blend protocol');
-      expect(combined).toContain('not a Veil policy');
-      expect(combined.toLowerCase()).toContain('bad debt');
+      expect(combined).toContain('Blend backstop contract');
       expect(combined.toLowerCase()).not.toContain('locked savings');
+      expect(combined.toLowerCase()).not.toContain('at any time');
+      expect(combined.toLowerCase()).not.toContain('emissions');
 
       const unknown = backstopExitTerms(null);
       expect(unknown.heading).toBe('Protocol withdrawal queue');
@@ -150,34 +170,37 @@ describe('blendBackstop', () => {
       expect(unknown.summary).not.toContain('21 days');
     });
 
-    it('reports only contract-read facts for active, paused, and zero-rate pools', () => {
+    it('reports only fields actually read from the contract and never speculates on interest accrual', () => {
+      expect(describeQueuedContractFacts(undefined)).toEqual([]);
+      expect(describeQueuedContractFacts({})).toEqual([]);
+
       const activeFacts = describeQueuedContractFacts({
         emissionsActive: true,
         poolBackstopRate: 1_000_000,
         poolStatus: 0,
       });
-      expect(activeFacts[0].toLowerCase()).toContain('excluded from backstop emissions');
-      expect(activeFacts[1]).toContain('10%');
+      expect(activeFacts).toEqual([
+        'Backstop emissions are active on this pool.',
+        'Pool status: active.',
+        'Pool backstop rate: 10%.',
+      ]);
 
-      const pausedFacts = describeQueuedContractFacts({
-        emissionsActive: true,
-        poolBackstopRate: 1_000_000,
-        poolStatus: 2,
-      });
-      expect(pausedFacts[1].toLowerCase()).toContain('paused on-chain');
-
-      const zeroRateFacts = describeQueuedContractFacts({
+      const onIceFacts = describeQueuedContractFacts({
         emissionsActive: false,
         poolBackstopRate: 0,
-        poolStatus: 0,
+        poolStatus: 2,
       });
-      expect(zeroRateFacts[0].toLowerCase()).toContain('no active backstop emissions');
-      expect(zeroRateFacts[1]).toContain('0%');
+      expect(onIceFacts).toEqual([
+        'Backstop emissions are not active on this pool.',
+        'Pool status: on-ice.',
+        'Pool backstop rate: 0%.',
+      ]);
+      expect(onIceFacts.join(' ').toLowerCase()).not.toContain('accruing');
     });
 
-    it('frames cancellation as reversible', () => {
+    it('frames cancellation as reversible without unverified promises', () => {
       expect(BACKSTOP_CANCEL_COPY.actionLabel.toLowerCase()).toContain('cancel');
-      expect(BACKSTOP_CANCEL_COPY.helper.toLowerCase()).toContain('active backstop');
+      expect(BACKSTOP_CANCEL_COPY.helper.toLowerCase()).toContain('returns');
     });
   });
 

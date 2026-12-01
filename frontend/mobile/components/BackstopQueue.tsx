@@ -30,8 +30,7 @@ export interface BackstopExitTermsProps {
  * Exit terms stated before a user confirms a Blend backstop deposit.
  *
  * Kept distinct from vault timelock / savings copy: this withdrawal queue is
- * imposed by the Blend protocol because backstop capital may be used to absorb
- * bad debt in the pool, not a lock the user chose for discipline.
+ * enforced by the Blend backstop contract, not a lock the user chose.
  */
 export function BackstopExitTerms({ queueDays }: BackstopExitTermsProps) {
   const { colors } = useTheme();
@@ -46,9 +45,6 @@ export function BackstopExitTerms({ queueDays }: BackstopExitTermsProps) {
         </Text>
         <Text testID="backstop-exit-terms-summary" style={styles.termsBody}>
           {terms.summary}
-        </Text>
-        <Text testID="backstop-exit-terms-detail" style={styles.termsMuted}>
-          {terms.queueDetail}
         </Text>
       </View>
     </Card>
@@ -68,8 +64,8 @@ export interface BackstopWithdrawalCardProps {
  * Renders a queued or matured Blend backstop withdrawal.
  *
  * - While queued: displays the absolute availability date from `Q4W.exp`
- *   (never a day count), two plain-language facts grounded in contract-read
- *   state, and a single obvious, reversible-sounding cancel action.
+ *   (never a day count), contract-read facts when present, and a single
+ *   obvious, reversible-sounding cancel action.
  * - Once matured: displays the matured status (and the real `Q4W.exp` date
  *   when present, never an invented date), and makes claiming (`withdraw()`)
  *   the primary action while still allowing the user to put the shares back
@@ -113,7 +109,7 @@ export function BackstopWithdrawalCard({
           </Text>
 
           <Text style={styles.muted}>
-            Your withdrawal queue is complete. Withdraw now or return your shares to the active backstop.
+            Your withdrawal queue is complete. Withdraw now or return your shares to the backstop.
           </Text>
 
           <Button
@@ -134,7 +130,7 @@ export function BackstopWithdrawalCard({
     );
   }
 
-  const [emissionsFact, poolFact] = describeQueuedContractFacts(withdrawal.contractFacts);
+  const facts = describeQueuedContractFacts(withdrawal.contractFacts);
 
   return (
     <Card style={styles.card}>
@@ -156,14 +152,15 @@ export function BackstopWithdrawalCard({
           {amountText}
         </Text>
 
-        <View style={styles.factsBox}>
-          <Text testID="backstop-fact-emissions" style={styles.factLine}>
-            {emissionsFact}
-          </Text>
-          <Text testID="backstop-fact-pool" style={styles.factLine}>
-            {poolFact}
-          </Text>
-        </View>
+        {facts.length > 0 ? (
+          <View testID="backstop-facts" style={styles.factsBox}>
+            {facts.map((line, index) => (
+              <Text key={index} testID={`backstop-fact-${index}`} style={styles.factLine}>
+                {line}
+              </Text>
+            ))}
+          </View>
+        ) : null}
 
         <Button
           testID="backstop-cancel-button"
@@ -198,12 +195,6 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 13,
       lineHeight: 19,
       color: colors.textPrimary,
-    },
-    termsMuted: {
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-      lineHeight: 18,
-      color: colors.textMuted,
     },
     card: {
       padding: 18,

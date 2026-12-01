@@ -24,17 +24,16 @@ import { getNetwork } from './network';
  *   `Q4W.exp` was not preserved.
  * - Never swallow RPC/contract read failures into `null` or `[]`: errors
  *   propagate so callers never show a failed read as "no position".
- * - State only facts read from the contract (e.g. `q4w` emission exclusion and
- *   on-chain `PoolMetadata.status` / `PoolMetadata.backstopRate`), never
- *   unconditional promises about borrower interest.
- * - This is NOT a user-chosen savings timelock (unlike #1278): it is a protocol
- *   condition because backstop deposits may be drawn to cover pool bad debt.
+ * - State only values read from the contract (`PoolMetadata.status`,
+ *   `PoolMetadata.backstopRate`, `backstopPool.emissions`), never unverified
+ *   claims about protocol behaviour.
+ * - This is NOT a user-chosen savings timelock (unlike #1278): it is a queue
+ *   enforced by the Blend backstop contract.
  */
 
 export interface BackstopExitTermsCopy {
   heading: string;
   summary: string;
-  queueDetail: string;
 }
 
 /**
@@ -59,7 +58,8 @@ export function deriveQueueDaysFromExpiration(
  * When `queueDays` was read from the contract (for example from a simulated
  * `queue_withdrawal` response), it states that exact duration. When `queueDays`
  * is not known from the contract (`null` / `undefined`), it states the protocol
- * queue rule honestly without inventing a day count.
+ * queue rule honestly without inventing a day count or asserting unverified
+ * contract behaviour.
  */
 export function backstopExitTerms(queueDays?: number | null): BackstopExitTermsCopy {
   const validDays =
@@ -71,91 +71,98 @@ export function backstopExitTerms(queueDays?: number | null): BackstopExitTermsC
     const unit = validDays === 1 ? 'day' : 'days';
     return {
       heading: `${validDays}-day protocol withdrawal queue`,
-      summary: `Your money takes ${validDays} ${unit} to come out once you request a withdrawal. This is a Blend protocol rule, not a Veil policy — backstop deposits exist to absorb bad debt in the pool if borrowers default.`,
-      queueDetail:
-        'While in the queue, queued shares are excluded from backstop emissions and remain in the backstop share pool until withdrawn. You can cancel a queued withdrawal at any time to return your shares to active status.',
+      summary: `Withdrawals wait ${validDays} ${unit} in Blend's protocol queue before they can be claimed. This queue is enforced by the Blend backstop contract, not Veil.`,
     };
   }
 
   return {
     heading: 'Protocol withdrawal queue',
     summary:
-      'Withdrawals do not complete immediately — they wait in Blend’s protocol withdrawal queue until the maturity date set by the contract. This is a Blend protocol rule, not a Veil policy — backstop deposits exist to absorb bad debt in the pool if borrowers default.',
-    queueDetail:
-      'While in the queue, queued shares are excluded from backstop emissions and remain in the backstop share pool until withdrawn. You can cancel a queued withdrawal at any time to return your shares to active status.',
+      "Withdrawals wait in Blend's protocol queue until the maturity date set by the contract. This queue is enforced by the Blend backstop contract, not Veil.",
   };
 }
 
 /**
- * Contract-read state used to render truthful, non-speculative facts while a
- * backstop withdrawal is queued.
+ * Contract-read state used to render truthful facts while a backstop withdrawal
+ * is queued. Every field maps directly to a value read from the chain.
  */
 export interface BackstopContractFacts {
-  /** Whether the backstop pool currently has active emissions configured on-chain. */
+  /** Whether the backstop pool has an active emissions entry (`backstopPool.emissions !== undefined`). */
   emissionsActive?: boolean;
-  /** Pool's `backstopRate` read from `PoolMetadata.backstopRate` (scaled 1e7, e.g. 0.1 = 10% or 1_000_000). */
+  /** Pool's `bstop_rate` (`u32`, 7-decimal fixed-point) from `PoolMetadata.backstopRate`. */
   poolBackstopRate?: number;
-  /** Pool's `status` read from `PoolMetadata.status` (0–1 active, 2–3 on-ice / borrowing paused, 4+ frozen). */
+  /** Pool's status code (`u32`) from `PoolMetadata.status` (0–1 active, 2–3 on-ice, 4–5 frozen). */
   poolStatus?: number;
 }
 
 /**
- * Format `PoolMetadata.backstopRate` for display. Blend stores `backstopRate`
- * as a 7-decimal fixed-point integer (e.g. `1_000_000` = 10%) or fractional
- * rate (`0.1` = 10%). Returns `null` if invalid.
+ * Fixed-point scale of `PoolMetadata.backstopRate` (`bstop_rate` in the Blend
+ * pool contract is a `u32` with 7 decimals, i.e. `10_000_000` = 100%).
  */
-export function formatBackstopRate(rate: number): string | null {
-  if (!Number.isFinite(rate) || rate < 0) return null;
-  const pct = rate > 1 ? (rate / 1e7) * 100 : rate * 100;
-  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
-  const rounded = Number(pct.toFixed(2));
-  return `${rounded}%`;
+export const BACKSTOP_RATE_SCALE = 10_000_000;
+
+/**
+ * Format `PoolMetadata.backstopRate` (a 7-decimal fixed-point `u32` from the
+ * Blend pool contract, e.g. `1_000_000` = `10%`). Always divides by
+ * `BACKSTOP_RATE_SCALE` rather than guessing the scale from the value.
+ */
+export function formatBackstopRate(rateScaled7: number): string | null {
+  if (!Number.isInteger(rateScaled7) || rateScaled7 < 0 || rateScaled7 > BACKSTOP_RATE_SCALE) {
+    return null;
+  }
+  const pct = (rateScaled7 / BACKSTOP_RATE_SCALE) * 100;
+  const formatted = Number(pct.toFixed(5));
+  return `${formatted}%`;
+}
+
+/** Label for `PoolMetadata.status` matching Blend's pool status codes. */
+export function formatPoolStatus(status: number): string | null {
+  if (!Number.isInteger(status) || status < 0) return null;
+  if (status === 0 || status === 1) return 'active';
+  if (status === 2 || status === 3) return 'on-ice';
+  if (status === 4 || status === 5) return 'frozen';
+  return `status ${status}`;
 }
 
 /**
- * Build the two plain-language lines shown on a queued withdrawal card, stating
- * only what was read from the contract rather than asserting unsettled protocol
- * behaviour (for example, when pool borrowing is paused / on-ice).
+ * Build plain-language lines for a queued withdrawal strictly from values read
+ * off-chain/on-chain from the contract. Omits any fact whose underlying field
+ * was not read, and never speculates about borrower interest accrual.
  */
-export function describeQueuedContractFacts(facts?: BackstopContractFacts): [string, string] {
-  const emissionsLine =
-    facts?.emissionsActive === false
-      ? 'This pool currently has no active backstop emissions.'
-      : 'Queued shares are excluded from backstop emissions.';
+export function describeQueuedContractFacts(facts?: BackstopContractFacts): string[] {
+  if (!facts) return [];
 
-  if (typeof facts?.poolStatus === 'number' && facts.poolStatus >= 2) {
-    return [
-      emissionsLine,
-      'Pool borrowing is currently paused on-chain; no new borrower interest is accruing while paused.',
-    ];
+  const lines: string[] = [];
+
+  if (typeof facts.emissionsActive === 'boolean') {
+    lines.push(
+      facts.emissionsActive
+        ? 'Backstop emissions are active on this pool.'
+        : 'Backstop emissions are not active on this pool.',
+    );
   }
 
-  if (typeof facts?.poolBackstopRate === 'number') {
-    if (facts.poolBackstopRate === 0) {
-      return [
-        emissionsLine,
-        'This pool routes 0% of borrower interest to the backstop.',
-      ];
+  if (typeof facts.poolStatus === 'number') {
+    const label = formatPoolStatus(facts.poolStatus);
+    if (label !== null) {
+      lines.push(`Pool status: ${label}.`);
     }
+  }
+
+  if (typeof facts.poolBackstopRate === 'number') {
     const formatted = formatBackstopRate(facts.poolBackstopRate);
     if (formatted !== null) {
-      return [
-        emissionsLine,
-        `Queued shares stay in the backstop share pool (pool backstop rate: ${formatted}).`,
-      ];
+      lines.push(`Pool backstop rate: ${formatted}.`);
     }
   }
 
-  return [
-    emissionsLine,
-    'Queued shares stay in the backstop share pool until withdrawn.',
-  ];
+  return lines;
 }
 
 /** Reversible-sounding copy for `cancel_withdrawal()`. */
 export const BACKSTOP_CANCEL_COPY = {
   actionLabel: 'Cancel withdrawal and put back',
-  helper: 'Returns your queued shares to the active backstop right away.',
+  helper: 'Returns these queued shares to the backstop.',
 } as const;
 
 const MONTHS = [
@@ -189,7 +196,6 @@ export function formatBackstopAmount(stroops: string): string | null {
   const value = BigInt(trimmed);
   const whole = value / STROOPS_PER_TOKEN;
   const fracRaw = (value % STROOPS_PER_TOKEN).toString().padStart(7, '0');
-  // Round to 4 fractional digits without converting large whole parts to Number.
   const truncated4 = fracRaw.slice(0, 4).replace(/0+$/, '');
   const wholeFormatted = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
@@ -214,7 +220,7 @@ export interface BackstopQueuedWithdrawal {
    * without an expiration timestamp (never invented from `now`).
    */
   availableAt: number | null;
-  /** Contract-read pool facts used to describe what applies while queued. */
+  /** Contract-read pool facts used to describe what was read from the chain. */
   contractFacts?: BackstopContractFacts;
 }
 
