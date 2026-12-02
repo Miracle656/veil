@@ -2,10 +2,10 @@
 
 | Field     | Value                                              |
 |-----------|----------------------------------------------------|
-| Status    | Accepted — naming and mechanism policy             |
+| Status    | Proposed                                           |
 | Date      | 2026-11-21                                         |
 | Deciders  | Veil core team                                     |
-| Issue     | [#1318](https://github.com/Miracle656/veil/issues/1318) |
+| Issue     | Part of [#1318](https://github.com/Miracle656/veil/issues/1318) |
 
 ---
 
