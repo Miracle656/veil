@@ -256,6 +256,10 @@ export function analyze({ address: me, ops: allOps, trades, prices, truncated = 
   const paidAll = partyList('out')
   const paidByAll = partyList('in')
   const unique = new Set([...paidAll, ...paidByAll].map((p) => p.address)).size
+  const paidMe = new Set(paidByAll.map((p) => p.address))
+  const oneOffs = paidAll.filter((p) => p.count === 1 && !paidMe.has(p.address)).length
+  // Someone you pay again, or who pays you back, is a person or a regular. A one-off is not evidence of either.
+  const regulars = paidAll.length - oneOffs
 
   // ── trustlines, contracts, trading ─────────────────────────────────────
   let added = 0
@@ -392,7 +396,7 @@ export function analyze({ address: me, ops: allOps, trades, prices, truncated = 
   else if (tradeScore >= 5 && tradeScore >= 0.3 * ownOps.length) persona = { id: 'trader', why: `${tradeScore} swaps and offers` }
   else if (totalRhythm >= 10 && parts.night >= 0.4 * totalRhythm) persona = { id: 'night-owl', why: `${pct(parts.night, totalRhythm)} of your activity was after 10pm` }
   else if (assets.filter((a) => a.moves > 0).length >= 6) persona = { id: 'explorer', why: `${assets.filter((a) => a.moves > 0).length} different assets moved` }
-  else if (sentCount >= 5 && sentCount >= 2 * receivedCount && paidAll.length >= 3) persona = { id: 'giver', why: `you paid ${paidAll.length} different accounts` }
+  else if (sentCount >= 5 && sentCount >= 2 * receivedCount && regulars >= 3) persona = { id: 'giver', why: `you kept paying ${regulars} different accounts` }
   else if (receivedCount >= 5 && receivedCount >= 2 * sentCount) persona = { id: 'collector', why: `${receivedCount} payments came in, ${sentCount} went out` }
   else persona = { id: 'regular', why: `active on ${dayCount.size} days` }
 
@@ -407,7 +411,7 @@ export function analyze({ address: me, ops: allOps, trades, prices, truncated = 
     biggest,
     money: { sentUsd, receivedUsd, sentCount, receivedCount, unpricedMoves },
     assets: assetsOut,
-    people: { paid: paidAll.slice(0, 8), paidBy: paidByAll.slice(0, 8), unique },
+    people: { paid: paidAll.slice(0, 8), paidBy: paidByAll.slice(0, 8), unique, oneOffs },
     services: [],
     rhythm: {
       byHour,

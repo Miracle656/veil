@@ -53,6 +53,7 @@ export const SAMPLE: Wrapped = {
     ],
     paidBy: [{ address: 'An employer', count: 12, usd: 6000, amounts: { USDC: 6000 } }],
     unique: 27,
+    oneOffs: 9,
   },
   services: [
     { domain: 'circle.com', verified: true, via: 'asset', detail: 'USDC', name: 'Circle' },

@@ -181,6 +181,12 @@ export interface Wrapped {
     paidBy: Party[]
     /** Distinct accounts you sent to or were paid by. */
     unique: number
+    /**
+     * Accounts you paid exactly once and never heard from. Bills, airtime and
+     * exchange deposits each use a fresh address, so a long list of these is
+     * usually one service, not a crowd of people.
+     */
+    oneOffs: number
   }
   services: Service[]
   rhythm: {
