@@ -2,14 +2,14 @@
 
 import { useState, type FormEvent } from 'react'
 import Link from 'next/link'
-import { ArrowLeftRight, ArrowUpRight, Check, ChevronsRight, Download, Fingerprint, Landmark, Menu, Smartphone, Sprout, Wallet, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowUpRight, Download, Fingerprint, Landmark, Menu, Smartphone, Sprout, Wallet, X } from 'lucide-react'
 import CodeBlock from '@/components/ui/code-block'
 import HtmlLang from '@/components/HtmlLang'
 import { supabase } from '@/lib/supabase'
 import { DOCS_URL, REPO_URL, WALLET_URL } from '@/lib/site'
 import { getMessages, localePath, type Locale, type Messages } from '@/lib/i18n'
 import { useRegionalCurrency } from '@/lib/regionalCurrency'
-import { ConfirmScreen, HomeScreen, Phone } from './home/PhoneScreens'
+import { AgentThread, AppPhone, SendPiece } from './home/AppPhone'
 import { QrGlyph } from './home/Qr'
 
 /**
@@ -100,39 +100,72 @@ function Header({ t, locale }: { t: Home; locale: Locale }) {
   )
 }
 
+/** The silver balance card, set into the headline as an object. */
+function CardGlyph() {
+  return (
+    <span className="vh-obj vh-obj--card" aria-hidden="true">
+      <svg viewBox="0 0 96 96">
+        <rect x="22" y="26" width="52" height="12" rx="6" />
+        <rect x="28" y="44" width="40" height="12" rx="6" opacity=".5" />
+        <rect x="34" y="62" width="28" height="12" rx="6" opacity=".22" />
+      </svg>
+    </span>
+  )
+}
+
 function Hero({ t }: { t: Home }) {
-  const amounts = useRegionalCurrency()
   return (
     <section className="vh-hero vh-dark">
-      <div className="vh-wrap vh-hero__grid">
-        <div className="vh-hero__text vh-enter">
-          <h1>
-            {t.hero.h1a} <em>{t.hero.h1b}</em>
-          </h1>
-          <p className="vh-lead">{t.hero.lead}</p>
-          <div className="vh-btns">
-            <a href={WALLET_URL} className="vh-btn">
-              {t.action}
-            </a>
-            <a href="/app" className="vh-btn vh-btn--line">
-              <Download size={18} strokeWidth={2} aria-hidden="true" />
-              {t.android}
-            </a>
+      <div className="vh-wrap vh-hero__in vh-enter">
+        <h1 className="vh-shout">
+          <span>{t.hero.line1}</span>
+          <span>
+            {t.hero.line2a} <CardGlyph /> {t.hero.line2b}
+          </span>
+          <span>
+            {t.hero.line3} <img className="vh-obj vh-obj--coin" src="/tokens/xlm.png" alt="" width={120} height={120} />
+          </span>
+        </h1>
+        <p className="vh-lead">{t.hero.lead}</p>
+        <div className="vh-btns">
+          <a href={WALLET_URL} className="vh-btn">
+            {t.action}
+          </a>
+          <a href="/app" className="vh-btn vh-btn--line">
+            <Download size={18} strokeWidth={2} aria-hidden="true" />
+            {t.android}
+          </a>
+        </div>
+        <ul className="vh-facts">
+          {t.hero.facts.map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  )
+}
+
+/** The app itself, straight after the claim: two screens in two big panels. */
+function Show({ t }: { t: Home }) {
+  const amounts = useRegionalCurrency()
+  return (
+    <section className="vh-show vh-dark">
+      <div className="vh-wrap vh-show__grid">
+        <article className="vh-panel vh-gold">
+          <h2>{t.show.cardTitle}</h2>
+          <p>{t.show.cardBody}</p>
+          <div className="vh-panel__phone">
+            <AppPhone screen="home" amounts={amounts} label={t.hero.phoneHome} />
           </div>
-          <ul className="vh-facts">
-            {t.hero.facts.map((f) => (
-              <li key={f}>{f}</li>
-            ))}
-          </ul>
-        </div>
-        <div className="vh-phones vh-enter">
-          <Phone tall>
-            <HomeScreen amounts={amounts} />
-          </Phone>
-          <Phone>
-            <ConfirmScreen amounts={amounts} />
-          </Phone>
-        </div>
+        </article>
+        <article className="vh-panel vh-sand">
+          <h2>{t.show.sendTitle}</h2>
+          <p>{t.show.sendBody}</p>
+          <div className="vh-panel__phone">
+            <AppPhone screen="send" amounts={amounts} label={t.hero.phoneSend} />
+          </div>
+        </article>
       </div>
     </section>
   )
@@ -140,71 +173,6 @@ function Hero({ t }: { t: Home }) {
 
 function Send({ t }: { t: Home }) {
   const amounts = useRegionalCurrency()
-  const ui = t.send.ui
-  const fragments = [
-    <>
-      <span className="vh-ui-label">{ui.recent}</span>
-      <div className="vh-ui-row is-on">
-        <span className="vh-ui-who">
-          <span className="vh-ui-av">A</span>
-          <span>
-            <b>Adaeze</b>
-            <span>adaeze*veil.xyz</span>
-          </span>
-        </span>
-        <Check size={18} strokeWidth={2.5} color="#FDDA24" aria-hidden="true" />
-      </div>
-      <div className="vh-ui-row">
-        <span className="vh-ui-who">
-          <span className="vh-ui-av is-teal">T</span>
-          <span>
-            <b>Tunde</b>
-            <span>tunde*veil.xyz</span>
-          </span>
-        </span>
-      </div>
-    </>,
-    <>
-      <span className="vh-ui-label" style={{ textAlign: 'center' }}>
-        {ui.amount}
-      </span>
-      <div className="vh-ui-amount">{amounts.transfer}</div>
-      <div>
-        <div className="vh-ui-kv">
-          <span>{ui.receive}</span>
-          <span>{amounts.transfer}</span>
-        </div>
-        <div className="vh-ui-kv">
-          <span>{ui.fee}</span>
-          <span className="is-teal">{ui.feeValue}</span>
-        </div>
-      </div>
-    </>,
-    <>
-      <div>
-        <div className="vh-ui-kv" style={{ borderTop: 0 }}>
-          <span>{ui.to}</span>
-          <span>Adaeze</span>
-        </div>
-        <div className="vh-ui-kv">
-          <span>{ui.arrives}</span>
-          <span>{ui.arrivesValue}</span>
-        </div>
-      </div>
-      <div className="vh-slide" aria-hidden="true">
-        <span className="vh-slide__fill" />
-        <span className="vh-slide__knob">
-          <ChevronsRight size={22} strokeWidth={2.25} />
-        </span>
-        <span className="vh-slide__a">{ui.slide}</span>
-        <span className="vh-slide__b">
-          <Check size={18} strokeWidth={2.5} />
-          {ui.sent}
-        </span>
-      </div>
-    </>,
-  ]
-
   return (
     <section id="send" className="vh-sec vh-light">
       <div className="vh-wrap">
@@ -215,8 +183,8 @@ function Send({ t }: { t: Home }) {
         <div className="vh-grid3">
           {t.send.steps.map((step, i) => (
             <article key={step.title} className="vh-card vh-step">
-              <div className="vh-step__ui" aria-hidden="true">
-                {fragments[i]}
+              <div className="vh-step__ui">
+                <SendPiece step={i as 0 | 1 | 2} amounts={amounts} />
               </div>
               <div className="vh-step__txt">
                 <span className="vh-step__n">{i + 1}</span>
@@ -260,8 +228,6 @@ function Features({ t }: { t: Home }) {
 }
 
 function Agent({ t }: { t: Home }) {
-  const amounts = useRegionalCurrency()
-  const fill = (s: string) => s.replace('{largeAmount}', amounts.largeAmount).replace('{smallAmount}', amounts.smallAmount)
   return (
     <section id="agent" className="vh-sec vh-sand">
       <div className="vh-wrap vh-split">
@@ -274,21 +240,8 @@ function Agent({ t }: { t: Home }) {
             ))}
           </ul>
         </div>
-        <div className="vh-chat" aria-hidden="true">
-          <div className="vh-chat__ask">{fill(t.agent.ask)}</div>
-          <div className="vh-chat__reply">{t.agent.reply}</div>
-          <div className="vh-queue">
-            <div className="vh-queue__label">{t.agent.queueLabel}</div>
-            {t.agent.queue.map((q) => (
-              <div key={q.title} className="vh-queue__row">
-                <span>
-                  <b>{fill(q.title)}</b>
-                  <small>{q.sub}</small>
-                </span>
-                <span className="vh-queue__btn">{t.agent.sign}</span>
-              </div>
-            ))}
-          </div>
+        <div className="vh-chat">
+          <AgentThread ask={t.agent.ask} reply={t.agent.reply} cardLabel={t.agent.cardLabel} cardLine={t.agent.cardLine} cardSub={t.agent.cardSub} button={t.agent.button} />
         </div>
       </div>
     </section>
@@ -396,9 +349,7 @@ function Mobile({ t }: { t: Home }) {
           </form>
         </div>
         <div className="vh-mobile__phone">
-          <Phone tall>
-            <HomeScreen amounts={amounts} />
-          </Phone>
+          <AppPhone screen="home" amounts={amounts} label={t.hero.phoneHome} />
         </div>
       </div>
     </section>
@@ -512,6 +463,7 @@ export default function LandingPage({ locale }: { locale: Locale }) {
       <Header t={t} locale={locale} />
       <main>
         <Hero t={t} />
+        <Show t={t} />
         <Send t={t} />
         <Features t={t} />
         <Agent t={t} />

@@ -21,14 +21,24 @@
     "action": "Crear una billetera",
     "android": "Descargar para Android",
     "hero": {
-      "h1a": "Una billetera en dólares que gasta en",
-      "h1b": "tu moneda.",
-      "lead": "Guarda tu saldo en dólares digitales y míralo en naira, cedi, chelín o rand. Aprueba cada pago con tu rostro o tu huella. No hay frase semilla que perder ni comisión de red que pagar.",
+      "line1": "La billetera con passkey",
+      "line2a": "para el dinero",
+      "line2b": "diario",
+      "line3": "en Stellar",
+      "lead": "Guarda dólares, envíalos en segundos, compra saldo, paga servicios y retira a tu banco. No hay frase semilla. Tu rostro o tu huella es la llave.",
       "facts": [
         "Activa en la red principal de Stellar",
         "Los pagos llegan en unos 5 segundos",
         "Código abierto, licencia MIT"
-      ]
+      ],
+      "phoneHome": "La pantalla de inicio de la app Veil: una tarjeta de saldo con Enviar y Recibir, accesos a comprar, saldo y retirar, y la lista de activos",
+      "phoneSend": "La pantalla de envío de la app Veil: un monto en USDC, un destinatario, comisión de red patrocinada y un control de deslizar para enviar"
+    },
+    "show": {
+      "cardTitle": "Todo tu dinero en una tarjeta",
+      "cardBody": "Tu saldo completo en tu propia moneda. Toca la tarjeta para girarla y ver tus XLM.",
+      "sendTitle": "Envía a un nombre, no a una dirección larga",
+      "sendBody": "Escribe a quién pagar, desliza y aprueba con tu huella. La comisión de red va por nuestra cuenta."
     },
     "send": {
       "title": "Envía dinero en tres toques",
@@ -36,29 +46,17 @@
       "steps": [
         {
           "title": "Elige a quién pagar",
-          "body": "Escoge un contacto guardado, pega una dirección o escanea un código."
+          "body": "Escribe un nombre o una dirección, escoge un contacto guardado o escanea un código."
         },
         {
-          "title": "Revisa el monto",
-          "body": "Mira lo que recibe la otra persona en tu moneda, y que la comisión de red está pagada."
+          "title": "Escribe el monto",
+          "body": "Ves su valor en tu propia moneda mientras escribes, y que la comisión de red está pagada."
         },
         {
-          "title": "Desliza para aprobar",
+          "title": "Desliza para enviar",
           "body": "Tu teléfono pide tu rostro o tu huella. El dinero llega en unos cinco segundos."
         }
-      ],
-      "ui": {
-        "to": "Para",
-        "recent": "Recientes",
-        "amount": "Monto",
-        "receive": "Recibe",
-        "fee": "Comisión de red",
-        "feeValue": "La paga Veil",
-        "arrives": "Llega",
-        "arrivesValue": "En unos 5 segundos",
-        "slide": "Desliza para aprobar",
-        "sent": "Enviado"
-      }
+      ]
     },
     "features": {
       "title": "Qué más hace la billetera",
@@ -90,27 +88,19 @@
       ]
     },
     "agent": {
-      "title": "Un agente que prepara pagos y no puede enviarlos",
-      "body": "Pide con palabras sencillas. El agente arma el cambio o la transferencia y te muestra el monto, el destinatario, la ruta y la comisión. Solo tu passkey puede enviarlo.",
+      "title": "Un asistente que pregunta antes de gastar",
+      "body": "Pide con palabras sencillas. El asistente prepara el cambio, la transferencia o la recarga y te muestra el monto y quién lo recibe. Nada se mueve hasta que lo apruebas con tu passkey, o dentro de un límite de gasto que tú defines.",
       "points": [
-        "Nunca tiene tus llaves. Puede armar un pago, nunca firmarlo.",
-        "Cada pago necesita su propia aprobación. Nada se agrupa detrás de un solo toque.",
+        "Nunca tiene tus llaves.",
+        "Tu billetera hace cumplir el límite de gasto, así que el asistente no puede pasarlo.",
         "Cuando rechaza una petición, te dice por qué."
       ],
-      "ask": "Cambia {largeAmount} a XLM y envía {smallAmount} de saldo a mi hermano",
-      "reply": "Hay dos pagos listos. Aprueba cada uno con tu passkey.",
-      "queueLabel": "Esperando tu aprobación",
-      "sign": "Aprobar",
-      "queue": [
-        {
-          "title": "Cambiar 32.15 USDC por 253.4 XLM",
-          "sub": "Soroswap, comisión de red pagada por Veil"
-        },
-        {
-          "title": "Saldo MTN {smallAmount}",
-          "sub": "0805 991 2210, 3.22 USDC"
-        }
-      ]
+      "ask": "Recarga la línea de mamá con ₦200 cada semana",
+      "reply": "Puedo configurarlo. Tu billetera hace cumplir el límite, así que no puedo gastar más.",
+      "cardLabel": "RECARGA SEMANAL",
+      "cardLine": "MTN · ₦200 · cada 7 días",
+      "cardSub": "Pagado en USDC desde tu asignación del asistente",
+      "button": "Abrir asignación del asistente"
     },
     "security": {
       "title": "Solo tu passkey puede mover tu dinero",
