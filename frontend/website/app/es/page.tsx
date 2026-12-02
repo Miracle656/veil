@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { socialMetadata } from '@/lib/metadata'
 import LandingPage from '@/components/LandingPage'
+import '@/app/home.css'
 import { SiteJsonLd } from '@/components/JsonLd'
 import { getMessages } from '@/lib/i18n'
 

@@ -68,11 +68,11 @@ const PRODUCTS = [
 ]
 
 const PRODUCT_NAV = [
-  { label: 'How It Works', href: '/#how-it-works' },
-  { label: 'Features',     href: '/#features' },
-  { label: 'Developers',   href: '/#developers' },
-  { label: 'Products',     href: '/products' },
-  { label: 'Ecosystem',    href: '/#ecosystem' },
+  { label: 'Sending money', href: '/#send' },
+  { label: 'What it does',  href: '/#features' },
+  { label: 'Security',      href: '/#security' },
+  { label: 'Developers',    href: '/#developers' },
+  { label: 'Products',      href: '/products' },
 ]
 
 function Navbar() {
@@ -101,8 +101,8 @@ function Navbar() {
           <a href="https://docs.useveilapp.xyz" className="font-inter text-sm text-warm-grey hover:text-off-white transition-colors px-3 py-1.5">
             Docs
           </a>
-          <a href="/#early-access" className="btn-gold !py-2 !px-5 !text-sm">
-            Get Early Access
+          <a href="https://app.useveilapp.xyz" className="btn-gold !py-2 !px-5 !text-sm">
+            Create a wallet
           </a>
         </div>
 
@@ -139,11 +139,11 @@ function Navbar() {
             Docs
           </a>
           <a
-            href="/#early-access"
+            href="https://app.useveilapp.xyz"
             onClick={() => setMobileOpen(false)}
             className="btn-gold mt-1 justify-center"
           >
-            Get Early Access
+            Create a wallet
           </a>
         </div>
       )}

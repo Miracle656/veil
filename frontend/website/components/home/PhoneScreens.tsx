@@ -1,21 +1,9 @@
-import Link from 'next/link'
-
-import type { Messages } from '@/lib/i18n'
-import { useRegionalCurrency, type RegionalAmounts } from '@/lib/regionalCurrency'
+import type { RegionalAmounts } from '@/lib/regionalCurrency'
 
 /**
- * Landing hero — centred statement over a collage of the approved mobile screens.
- *
- * The screens are ported from the Claude Design landing file, so the site shows
- * what the app actually looks like. That file's sharp badge, square CTAs and
- * corner brackets are deliberately NOT carried over: Veil is a rounded system,
- * and its phones are rounded too (44-50px shells, 14-20px inner cards) — only the
- * chrome around them was boxy.
- *
- * Responsiveness here is composition, not scaling. A phone mock shrinks badly:
- * past a point the type inside stops being legible and it reads as a blurry
- * sticker. So the collage adds devices as room appears — one on a phone, two on a
- * tablet, three on a desktop — rather than squeezing three into 360px.
+ * The app's screens, drawn in code so the site shows what the app looks like
+ * and the amounts can follow the visitor's own currency. A phone mock shrinks
+ * badly, so pages show fewer devices on a small screen instead of smaller ones.
  */
 
 function Mark({ size = 19, color = '#FDDA24' }: { size?: number; color?: string }) {
@@ -28,7 +16,7 @@ function Mark({ size = 19, color = '#FDDA24' }: { size?: number; color?: string 
   )
 }
 
-function Phone({
+export function Phone({
   children,
   tall,
   className = '',
@@ -54,7 +42,7 @@ function Phone({
 const LABEL = 'text-[9px] tracking-[0.14em] uppercase text-off-white/40 font-bold'
 const FIELD = 'bg-white/[0.04] border border-white/[0.08] rounded-[14px]'
 
-function SendScreen({ amounts }: { amounts: RegionalAmounts }) {
+export function SendScreen({ amounts }: { amounts: RegionalAmounts }) {
   return (
     <>
       <div className="flex items-center gap-[11px]">
@@ -127,7 +115,7 @@ function SendScreen({ amounts }: { amounts: RegionalAmounts }) {
   )
 }
 
-function HomeScreen({ amounts }: { amounts: RegionalAmounts }) {
+export function HomeScreen({ amounts }: { amounts: RegionalAmounts }) {
   const balanceDot = amounts.balance.lastIndexOf('.')
   const balanceMain = balanceDot >= 0 ? amounts.balance.slice(0, balanceDot) : amounts.balance
   const balanceDec = balanceDot >= 0 ? amounts.balance.slice(balanceDot) : null
@@ -259,7 +247,7 @@ function HomeScreen({ amounts }: { amounts: RegionalAmounts }) {
   )
 }
 
-function ConfirmScreen({ amounts }: { amounts: RegionalAmounts }) {
+export function ConfirmScreen({ amounts }: { amounts: RegionalAmounts }) {
   return (
     <>
       <div className={LABEL}>Confirm transfer</div>
@@ -324,79 +312,5 @@ function ConfirmScreen({ amounts }: { amounts: RegionalAmounts }) {
         </span>
       </div>
     </>
-  )
-}
-
-export function LandingHero({ t }: { t: Messages }) {
-  const copy = t.heroNew
-  const amounts = useRegionalCurrency()
-
-  return (
-    <section className="relative bg-near-black overflow-hidden">
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background:
-            'radial-gradient(70% 50% at 50% 30%, rgba(253,218,36,0.13) 0%, rgba(253,218,36,0.04) 42%, transparent 72%)',
-        }}
-      />
-
-      <div className="relative flex flex-col items-center text-center px-5 sm:px-8 lg:px-14 pt-28 sm:pt-32 lg:pt-36">
-        <h1 className="font-lora italic font-normal text-off-white mt-0 text-[clamp(2.3rem,6.4vw,5.4rem)] leading-[1.06] tracking-[-0.02em]">
-          {copy.line1}
-          <br />
-          {copy.line2}
-          <br />
-          <span className="text-gold">{copy.line3}</span>
-        </h1>
-
-        <p className="font-inter text-[15.5px] sm:text-[17px] leading-[1.75] text-off-white/60 mt-6 sm:mt-7 max-w-[600px]">
-          {copy.body}
-        </p>
-
-        <div className="flex flex-wrap justify-center gap-3 sm:gap-4 mt-8 sm:mt-10">
-          <Link
-            href="https://app.useveilapp.xyz"
-            className="bg-gold text-near-black font-semibold text-[15px] rounded-pill px-7 py-[14px] transition-transform duration-200 ease-stellar hover:-translate-y-[1px]"
-          >
-            {copy.cta1}
-          </Link>
-          <Link
-            href="https://docs.useveilapp.xyz"
-            className="border border-white/15 bg-white/[0.04] text-off-white font-semibold text-[15px] rounded-pill px-7 py-[14px] transition-colors duration-200 hover:border-white/30"
-          >
-            {copy.cta2}
-          </Link>
-        </div>
-
-        <dl className="flex flex-wrap justify-center gap-x-10 sm:gap-x-16 gap-y-6 mt-12 sm:mt-14 pt-10 border-t border-white/10 w-full max-w-[720px]">
-          {copy.metrics.map((m) => (
-            <div key={m.label} className="flex flex-col gap-[6px]">
-              <dt className="sr-only">{m.label}</dt>
-              <dd className="font-lora italic font-normal text-[28px] sm:text-[32px] leading-none text-off-white">
-                {m.value.includes('{sym}') ? m.value.replace('{sym}', amounts.symbol) : m.value}
-              </dd>
-              <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-off-white/45 whitespace-nowrap">
-                {m.label}
-              </span>
-            </div>
-          ))}
-        </dl>
-      </div>
-
-      {/* Collage: devices appear as room allows rather than being scaled down. */}
-      <div className="relative flex justify-center items-end gap-5 lg:gap-6 mt-16 sm:mt-20 px-5 sm:px-8 lg:px-14 pb-4">
-        <Phone className="hidden xl:flex">
-          <SendScreen amounts={amounts} />
-        </Phone>
-        <Phone tall>
-          <HomeScreen amounts={amounts} />
-        </Phone>
-        <Phone className="hidden md:flex">
-          <ConfirmScreen amounts={amounts} />
-        </Phone>
-      </div>
-    </section>
   )
 }
