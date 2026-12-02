@@ -1,0 +1,278 @@
+/*
+ * The home page. Plain CSS under one prefix (vh-), so the page reads as one
+ * system: one content width, one heading scale, one button pair, one card.
+ *
+ * Rules the page keeps:
+ *  - Upright type. Italic is used once, for the two words the headline stresses.
+ *  - Mono only for code and for figures inside the product mock-ups.
+ *  - No labels above headings, no status pills, nothing that fades in on scroll.
+ */
+
+.vh {
+  --ink: #0f0f0f;
+  --paper: #f6f7f8;
+  --sand: #e7e3d6;
+  --gold: #fdda24;
+  --teal: #00a7b5;
+  --gut: 24px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --serif: var(--font-lora), Lora, Georgia, serif;
+  --sans: var(--font-inter), Inter, system-ui, sans-serif;
+  --mono: var(--font-inconsolata), Inconsolata, 'Courier New', monospace;
+  font-family: var(--sans);
+  color: var(--paper);
+  background: var(--ink);
+}
+@media (min-width: 640px) { .vh { --gut: 48px; } }
+@media (min-width: 1280px) { .vh { --gut: 80px; } }
+
+.vh-wrap { width: min(100% - 2 * var(--gut), 1240px); margin-inline: auto; }
+
+/* ── Grounds ───────────────────────────────────────────────────────────── */
+.vh-sec { padding: 88px 0 72px; position: relative; }
+@media (min-width: 1024px) {
+  .vh-sec { padding: 128px 0 120px; }
+}
+.vh-dark { background: var(--ink); color: var(--paper); --muted: rgba(246, 247, 248, 0.66); --line: rgba(246, 247, 248, 0.14); --card: rgba(246, 247, 248, 0.045); }
+.vh-light { background: var(--paper); color: var(--ink); --muted: rgba(15, 15, 15, 0.68); --line: rgba(15, 15, 15, 0.14); --card: #fff; }
+.vh-sand { background: var(--sand); color: var(--ink); --muted: rgba(15, 15, 15, 0.7); --line: rgba(15, 15, 15, 0.16); --card: #fff; }
+.vh-gold { background: var(--gold); color: var(--ink); --muted: rgba(15, 15, 15, 0.74); --line: rgba(15, 15, 15, 0.22); --card: #fff; }
+
+/* ── Type ──────────────────────────────────────────────────────────────── */
+.vh h1, .vh h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.025em; text-wrap: balance; }
+.vh h1 { font-size: clamp(2.5rem, 5.1vw, 4.6rem); line-height: 1.04; }
+.vh h1 em { font-style: italic; color: var(--gold); }
+.vh h2 { font-size: clamp(2rem, 3.5vw, 3.25rem); line-height: 1.08; max-width: 18ch; }
+.vh h3 { font-family: var(--sans); font-weight: 600; font-size: 1.25rem; line-height: 1.3; letter-spacing: -0.01em; }
+.vh-lead { font-size: clamp(1.0625rem, 1.35vw, 1.25rem); line-height: 1.6; color: var(--muted); max-width: 54ch; text-wrap: pretty; }
+.vh-body { font-size: 1.0625rem; line-height: 1.6; color: var(--muted); text-wrap: pretty; }
+.vh-head { display: grid; gap: 20px; margin-bottom: 48px; }
+@media (min-width: 1024px) { .vh-head { margin-bottom: 56px; } }
+
+/* ── Buttons: one filled, one outlined ─────────────────────────────────── */
+.vh-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 52px; padding: 0 28px; border-radius: 100px;
+  font: 600 1rem/1 var(--sans); white-space: nowrap; cursor: pointer;
+  background: var(--gold); color: var(--ink); border: 1.5px solid var(--gold);
+  transition: transform 160ms var(--ease), background 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease);
+}
+.vh-btn:hover { transform: translateY(-2px); background: #ffe54d; border-color: #ffe54d; }
+.vh-btn:active { transform: translateY(0) scale(0.98); }
+.vh-btn--line { background: transparent; color: inherit; border-color: var(--line); }
+.vh-btn--line:hover { background: transparent; border-color: currentColor; }
+.vh-btn--ink { background: var(--ink); color: var(--gold); border-color: var(--ink); }
+.vh-btn--ink:hover { background: #262626; border-color: #262626; }
+.vh-btn--sm { min-height: 44px; padding: 0 20px; font-size: 0.9375rem; }
+.vh-btn:disabled { opacity: 0.6; cursor: default; transform: none; }
+.vh-btns { display: flex; flex-wrap: wrap; gap: 12px; }
+.vh :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; border-radius: 6px; }
+
+.vh-link { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 1.0625rem; color: inherit; background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1.5px no-repeat; padding-bottom: 4px; transition: background-size 220ms var(--ease); }
+.vh-link:hover { background-size: 0 1.5px; background-position: 100% 100%; }
+.vh-link svg { transition: transform 220ms var(--ease); }
+.vh-link:hover svg { transform: translate(2px, -2px); }
+
+/* ── Header ────────────────────────────────────────────────────────────── */
+.vh-nav { position: fixed; inset: 0 0 auto 0; z-index: 50; background: rgba(15, 15, 15, 0.86); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: var(--paper); --line: rgba(246, 247, 248, 0.22); }
+.vh-nav__row { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.vh-mark { display: inline-flex; align-items: center; gap: 10px; font: 600 1.375rem/1 var(--serif); letter-spacing: -0.02em; color: var(--paper); }
+.vh-nav__links { display: none; gap: 30px; }
+.vh-nav__links a, .vh-nav__side > a:not(.vh-btn) { font-size: 0.9375rem; color: rgba(246, 247, 248, 0.72); transition: color 160ms var(--ease); }
+.vh-nav__links a:hover, .vh-nav__side > a:not(.vh-btn):hover { color: var(--paper); }
+.vh-nav__side { display: none; align-items: center; gap: 22px; }
+.vh-nav__toggle { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-right: -10px; color: var(--paper); background: none; border: 0; cursor: pointer; }
+.vh-nav__sheet { border-top: 1px solid rgba(246, 247, 248, 0.1); padding: 20px 0 28px; display: grid; gap: 4px; }
+.vh-nav__sheet a:not(.vh-btn) { padding: 12px 0; font-size: 1.125rem; color: var(--paper); }
+.vh-nav__sheet .vh-btn { margin-top: 12px; }
+@media (min-width: 1024px) {
+  .vh-nav__links, .vh-nav__side { display: flex; }
+  .vh-nav__toggle, .vh-nav__sheet { display: none; }
+}
+
+/* ── Hero ──────────────────────────────────────────────────────────────── */
+.vh-hero { padding: 128px 0 56px; overflow: hidden; text-align: center; }
+.vh-hero__in { display: grid; justify-items: center; gap: 28px; }
+.vh-hero__in > * { min-width: 0; max-width: 100%; }
+/* The claim, set as loud as the brand allows: Anton, capitals, edge to edge. */
+.vh h1.vh-shout {
+  font-family: var(--font-anton), Anton, Impact, sans-serif; font-weight: 400; text-transform: uppercase;
+  font-size: clamp(1.75rem, 8.5vw, 8.25rem); line-height: 0.98; letter-spacing: 0.005em; text-wrap: nowrap;
+}
+.vh-shout > span { display: block; }
+.vh-obj { display: inline-block; vertical-align: -0.06em; height: 0.78em; }
+.vh-obj--card {
+  aspect-ratio: 1.5; border-radius: 0.13em; transform: rotate(-7deg); margin: 0 0.04em;
+  background: linear-gradient(135deg, #3a3d42 0%, #8f959c 22%, #e8ebee 38%, #9aa0a7 52%, #5c6066 70%, #caced3 88%, #75797f 100%);
+  box-shadow: 0 0.08em 0.2em rgba(0, 0, 0, 0.5); position: relative; transition: transform 500ms var(--ease);
+}
+.vh-obj--card svg { position: absolute; right: 6%; top: 8%; width: 34%; height: auto; fill: #0f0f0f; }
+.vh-obj--coin { width: 0.78em; border-radius: 50%; transform: rotate(12deg); box-shadow: 0 0 0 0.035em var(--gold), 0 0.08em 0.2em rgba(0, 0, 0, 0.5); transition: transform 500ms var(--ease); }
+.vh-shout:hover .vh-obj--card { transform: rotate(4deg) scale(1.06); }
+.vh-shout:hover .vh-obj--coin { transform: rotate(-14deg) scale(1.06); }
+.vh-hero .vh-lead { max-width: 44ch; }
+.vh-hero .vh-btns { justify-content: center; }
+.vh-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 28px; margin-top: 12px; list-style: none; font-size: 0.9375rem; color: var(--muted); }
+.vh-facts li { display: flex; align-items: center; gap: 10px; }
+.vh-facts li::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); flex: none; }
+.vh-mobile__phone { color: var(--paper); }
+@media (min-width: 1024px) {
+  .vh-hero { padding: 120px 0 64px; min-height: 100svh; display: flex; align-items: center; }
+  .vh-hero__in { gap: 32px; }
+}
+
+/* The app, in two big panels. Each phone runs off the bottom of its panel. */
+.vh-show { padding: 0 0 88px; }
+.vh-show__grid { display: grid; gap: 20px; }
+.vh-panel { border-radius: 32px; padding: 40px 28px 0; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; gap: 12px; }
+.vh-panel > * { min-width: 0; }
+@media (max-width: 479px) { .vh-panel { --pz: 0.68; } }
+.vh .vh-panel h2 { font-size: clamp(1.75rem, 2.6vw, 2.4rem); line-height: 1.1; }
+.vh-panel p { max-width: 34ch; opacity: 0.78; font-size: 1.0625rem; }
+.vh-panel__phone { margin-top: 24px; height: 500px; color: var(--paper); display: flex; justify-content: center; }
+@media (min-width: 900px) {
+  .vh-show { padding-bottom: 128px; }
+  .vh-show__grid { grid-template-columns: 1fr 1fr; }
+  .vh-panel { padding: 56px 40px 0; }
+  .vh-panel__phone { height: 540px; }
+}
+
+/* One entrance on load. Nothing else on the page fades in on scroll. */
+@keyframes vh-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+.vh-enter > * { animation: vh-rise 700ms var(--ease) both; }
+.vh-enter > :nth-child(2) { animation-delay: 80ms; }
+.vh-enter > :nth-child(3) { animation-delay: 160ms; }
+.vh-enter > :nth-child(4) { animation-delay: 240ms; }
+
+/* ── Cards ─────────────────────────────────────────────────────────────── */
+.vh-grid3 { display: grid; gap: 20px; }
+@media (min-width: 768px) { .vh-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1024px) { .vh-grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; } }
+.vh-card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 28px; display: grid; gap: 12px; align-content: start; }
+.vh-card p { font-size: 1.0625rem; line-height: 1.55; color: var(--muted); }
+.vh-card__icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: rgba(253, 218, 36, 0.12); color: var(--gold); margin-bottom: 8px; }
+
+/* Step cards: a piece of the real screen on top, the words under it. */
+.vh-step { padding: 0; overflow: hidden; gap: 0; }
+.vh-step__ui { background: var(--ink); padding: 24px; min-height: 300px; display: grid; align-content: center; }
+.vh-step__txt { padding: 24px 28px 28px; display: grid; gap: 10px; }
+.vh-step__n { font: 500 0.9375rem/1 var(--sans); color: var(--muted); }
+/* ── Split sections ────────────────────────────────────────────────────── */
+.vh-split { display: grid; gap: 48px; }
+.vh-split__text { display: grid; gap: 24px; align-content: start; }
+@media (min-width: 1024px) { .vh-split { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 80px; align-items: start; } }
+.vh-list { list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+.vh-list li { padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 1.0625rem; line-height: 1.5; }
+
+/* The assistant's thread sits on a dark panel, as it does in the app. */
+.vh-chat { background: var(--ink); border-radius: 28px; padding: 28px; }
+
+/* Security: four plain statements */
+.vh-grid2 { display: grid; gap: 32px; }
+@media (min-width: 640px) { .vh-grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 40px; } }
+.vh-point { display: grid; gap: 10px; padding-top: 24px; border-top: 1px solid var(--line); }
+.vh-point p { font-size: 1.0625rem; line-height: 1.6; color: var(--muted); }
+
+/* Android */
+.vh-mobile__phone { display: flex; justify-content: center; }
+@media (min-width: 1024px) { .vh-mobile__phone { justify-content: flex-end; } }
+.vh-qr { display: flex; align-items: center; gap: 16px; font-size: 0.9375rem; line-height: 1.45; color: var(--muted); max-width: 30ch; }
+.vh-qr > span:first-child { flex: none; background: var(--paper); border-radius: 12px; padding: 8px; display: grid; }
+.vh-form { display: grid; gap: 10px; padding-top: 24px; border-top: 1px solid var(--line); }
+.vh-form__row { display: flex; flex-wrap: wrap; gap: 10px; }
+.vh-form label { font-weight: 600; font-size: 1.0625rem; }
+.vh-form p { font-size: 1rem; line-height: 1.5; color: var(--muted); }
+.vh-form input { flex: 1 1 220px; min-height: 52px; padding: 0 20px; border-radius: 100px; border: 1.5px solid rgba(15, 15, 15, 0.35); background: rgba(255, 255, 255, 0.55); font: 1rem var(--sans); color: var(--ink); }
+.vh-form input::placeholder { color: rgba(15, 15, 15, 0.45); }
+.vh-form__msg { font-weight: 600; }
+
+/* Developers */
+.vh-code { border-radius: 22px; overflow: hidden; }
+.vh-code > div { border-radius: 22px; }
+.vh-code > div > div:last-child { font-size: 1rem; line-height: 2; padding: 32px; }
+
+/* Questions */
+.vh-faq { border-top: 1px solid var(--line); }
+.vh-faq details { border-bottom: 1px solid var(--line); }
+.vh-faq summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 22px 0; cursor: pointer; font-weight: 600; font-size: 1.125rem; line-height: 1.35; }
+.vh-faq summary::-webkit-details-marker { display: none; }
+.vh-faq summary i { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid var(--line); position: relative; transition: transform 220ms var(--ease), border-color 160ms var(--ease); }
+.vh-faq summary i::before, .vh-faq summary i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 1.5px; background: currentColor; transform: translate(-50%, -50%); }
+.vh-faq summary i::after { transform: translate(-50%, -50%) rotate(90deg); }
+.vh-faq summary:hover i { border-color: currentColor; }
+.vh-faq details[open] summary i { transform: rotate(45deg); }
+.vh-faq details p { padding: 0 52px 24px 0; font-size: 1.0625rem; line-height: 1.65; color: var(--muted); max-width: 62ch; }
+
+/* Close and footer, one block */
+.vh-close { background: var(--ink); color: var(--paper); --muted: rgba(246, 247, 248, 0.66); --line: rgba(246, 247, 248, 0.14); padding: 112px 0 40px; border-top: 1px solid var(--line); }
+.vh-close__top { display: grid; gap: 28px; padding-bottom: 80px; }
+.vh-close__top h2 { max-width: 16ch; font-size: clamp(2.25rem, 4.6vw, 4.25rem); }
+.vh-foot { display: grid; gap: 28px; padding-top: 32px; border-top: 1px solid var(--line); font-size: 0.9375rem; color: var(--muted); }
+.vh-foot nav { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+.vh-foot a { color: inherit; transition: color 160ms var(--ease); }
+.vh-foot a:hover { color: var(--paper); }
+@media (min-width: 1024px) { .vh-foot { grid-template-columns: auto 1fr auto; align-items: center; } .vh-foot nav:first-of-type { justify-content: center; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .vh-enter > *, .vp-slide.is-live > *, .vp-flip__in { animation: none; }
+  .vh-btn, .vh-link, .vh-link svg { transition: none; }
+}
+
+/* ── The app, drawn from its own screens (see components/home/AppPhone.tsx) ─ */
+.vp, .vp-ui {
+  --bg: #0f0f0f; --surface: rgba(255, 255, 255, 0.03); --md: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.08); --strong: #fff; --text: #f6f7f8;
+  --sec: rgba(246, 247, 248, 0.62); --muted: rgba(246, 247, 248, 0.55); --faint: rgba(246, 247, 248, 0.35);
+  --gold: #fdda24; --on: #0f0f0f; --pos: #00a7b5;
+  font-family: var(--sans); color: var(--text); line-height: normal; text-align: left;
+}
+.vp *, .vp-ui * { box-sizing: border-box; }
+.vp-fit { zoom: var(--pz, 0.78); flex: none; }
+.vp {
+  position: relative; width: 410px; height: 864px; border-radius: 44px;
+  background: linear-gradient(145deg, #3b3d42 0%, #17181b 18%, #0c0c0e 50%, #17181b 82%, #34363b 100%);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.16), inset 0 0 0 3px #050506, 0 40px 80px rgba(0, 0, 0, 0.55), 0 16px 32px rgba(0, 0, 0, 0.35);
+}
+.vp::before, .vp::after { content: ''; position: absolute; right: -3.5px; width: 4px; border-radius: 0 2px 2px 0; background: linear-gradient(90deg, #141416, #3a3c41); }
+.vp::before { top: 178px; height: 92px; }
+.vp::after { top: 292px; height: 52px; }
+.vp-screen { position: absolute; left: 10px; top: 10px; width: 390px; height: 844px; border-radius: 35px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 1.5px #000; }
+.vp-status { position: absolute; left: 0; right: 0; top: 0; height: 50px; z-index: 5; display: flex; justify-content: space-between; align-items: center; padding: 0 22px 4px 24px; font-weight: 500; font-size: 14.5px; letter-spacing: 0.2px; color: #fff; }
+.vp-status__r { display: flex; gap: 5px; align-items: center; }
+.vp-island { position: absolute; left: 50%; top: 15px; width: 15px; height: 15px; margin-left: -7.5px; border-radius: 50%; z-index: 6; background: radial-gradient(circle at 38% 34%, #3a4658 0, #10141b 28%, #020203 60%); box-shadow: 0 0 0 1.5px #0a0a0b, 0 0 0 2.5px rgba(255, 255, 255, 0.05); }
+.vp-sc { position: absolute; inset: 0; padding-top: 50px; }
+.vp-gesture { position: absolute; left: 50%; bottom: 8px; width: 118px; height: 4.5px; margin-left: -59px; border-radius: 3px; background: rgba(255, 255, 255, 0.72); z-index: 8; }
+.vp-gloss { position: absolute; inset: 0; z-index: 9; pointer-events: none; border-radius: 35px; background: linear-gradient(118deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.035) 16%, transparent 34%, transparent 72%, rgba(255, 255, 255, 0.03) 100%); }
+.vp-row { display: flex; justify-content: space-between; align-items: center; }
+.vp-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 13px 16px; }
+.vp-lab { font-weight: 600; font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--faint); margin: 22px 0 8px; }
+.vp-mono { font-family: var(--mono); }
+.vp-lora { font-family: var(--serif); font-style: italic; font-weight: 600; letter-spacing: 0; }
+.vp-anton { font-family: var(--font-anton), Anton, Impact, sans-serif; }
+.vp-fh { display: flex; align-items: center; gap: 14px; }
+.vp-fh h4 { font-family: var(--serif); font-style: italic; font-weight: 600; font-size: 26px; color: var(--strong); }
+.vp-back { width: 36px; height: 36px; border-radius: 18px; background: var(--md); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; }
+.vp-slide { position: relative; height: 62px; border-radius: 31px; border: 1px solid rgba(253, 218, 36, 0.35); background: rgba(253, 218, 36, 0.05); overflow: hidden; }
+.vp-slide__th { position: absolute; left: 5px; top: 4px; width: 52px; height: 52px; border-radius: 26px; background: var(--gold); display: flex; align-items: center; justify-content: center; }
+.vp-slide__lb { position: absolute; left: 62px; right: 0; top: 0; line-height: 60px; text-align: center; font-weight: 500; font-size: 14px; letter-spacing: 0.4px; color: var(--sec); }
+.vp-slide__fill { position: absolute; inset: 0; border-radius: 31px; background: var(--gold); opacity: 0; }
+.vp-slide__ok { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; font-size: 15px; color: var(--on); opacity: 0; }
+/* Plays the approval every four seconds: slide across, "Payment sent", reset. */
+.vp-slide.is-live .vp-slide__th { animation: vp-th 4s var(--ease) infinite; }
+.vp-slide.is-live .vp-slide__lb { animation: vp-lb 4s linear infinite; }
+.vp-slide.is-live .vp-slide__fill, .vp-slide.is-live .vp-slide__ok { animation: vp-ok 4s linear infinite; }
+@keyframes vp-th { 0%, 20% { left: 5px; opacity: 1; } 46% { left: calc(100% - 57px); opacity: 1; } 52%, 90% { left: calc(100% - 57px); opacity: 0; } 100% { left: 5px; opacity: 1; } }
+@keyframes vp-lb { 0%, 24% { opacity: 1; } 40%, 92% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes vp-ok { 0%, 46% { opacity: 0; } 54%, 88% { opacity: 1; } 96%, 100% { opacity: 0; } }
+
+/* The balance card flips on a tap, as it does in the app. */
+.vp-flip { display: block; position: relative; cursor: pointer; perspective: 1400px; }
+.vp-flip__cb { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 3; }
+.vp-flip__in { display: block; position: relative; transform-style: preserve-3d; transition: transform 800ms cubic-bezier(0.2, 0.8, 0.2, 1); animation: vp-nudge 1400ms 1800ms var(--ease) 1; }
+.vp-flip__cb:checked ~ .vp-flip__in { transform: rotateY(180deg); }
+.vp-flip__cb:focus-visible ~ .vp-flip__in { outline: 2px solid var(--gold); outline-offset: 4px; border-radius: 24px; }
+.vp-face { display: block; position: relative; border-radius: 24px; padding: 24px; overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); background: linear-gradient(135deg, #3a3d42 0%, #8f959c 22%, #e8ebee 38%, #9aa0a7 52%, #5c6066 70%, #caced3 88%, #75797f 100%); }
+.vp-face--back { position: absolute; inset: 0; transform: rotateY(180deg); }
+.vp-face__shine { position: absolute; inset: 0; background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, 0.55) 46%, transparent 55%); }
+/* A small turn on load, so it reads as something you can tap. */
+@keyframes vp-nudge { 0%, 100% { transform: rotateY(0); } 40% { transform: rotateY(-22deg); } }

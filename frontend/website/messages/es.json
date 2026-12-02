@@ -1,310 +1,200 @@
 {
   "metadata": {
-    "title": "Veil — Billeteras Stellar con Passkey",
-    "description": "Una billetera inteligente sin frase semilla y nativa en biometría, construida sobre Stellar Soroban. Sin frases semilla. Sin claves privadas. Solo tu huella dactilar.",
-    "ogTitle": "Veil — Billeteras Stellar con Passkey",
-    "ogDescription": "Tu biometría ES tu clave. Cuentas inteligentes sin frase semilla en Stellar Soroban.",
-    "twitterTitle": "Veil — Billeteras Stellar con Passkey",
-    "twitterDescription": "Sin frases semilla. Sin claves privadas. Solo tu huella dactilar."
+    "title": "Veil: una billetera en dólares que gasta en tu moneda",
+    "description": "Guarda tu saldo en dólares digitales y míralo en naira, cedi, chelín o rand. Aprueba cada pago con tu rostro o tu huella. Sin frase semilla ni comisión de red. Activa en Stellar.",
+    "ogTitle": "Veil: una billetera en dólares que gasta en tu moneda",
+    "ogDescription": "Guarda dólares digitales, míralos en tu propia moneda y aprueba cada pago con tu rostro o tu huella. Activa en la red principal de Stellar.",
+    "twitterTitle": "Veil: una billetera en dólares que gasta en tu moneda",
+    "twitterDescription": "Guarda dólares digitales y aprueba pagos con tu huella. Sin frase semilla ni comisión de red."
   },
-  "nav": {
-    "howItWorks": "Cómo Funciona",
-    "features": "Características",
-    "developers": "Desarrolladores",
-    "products": "Productos",
-    "ecosystem": "Ecosistema",
-    "docs": "Documentación",
-    "getEarlyAccess": "Obtener Acceso Anticipado"
-  },
-  "hero": {
-    "tagline": "Sin frase semilla. Sin compromisos.",
-    "title1": "La billetera passkey",
-    "title2": "con agente",
-    "title3": "para Stellar.",
-    "subtitle": "Cuentas inteligentes con passkey en Stellar Soroban. Tu biometría es la clave — sin frase que anotar, sin clave que perder.",
-    "cta1": "Obtener Acceso Anticipado",
-    "cta2": "Leer la Documentación",
-    "builtOn": "Construido en Stellar Soroban",
-    "notes": [
-      "Envía y recibe USDC y XLM, liquidado en segundos.",
-      "Intercambia con Soroswap y gana con Blend, sin salir de la billetera.",
-      "Pide un pago al agente; apruébalo con tu huella.",
-      "Consulta cada saldo en tu moneda local."
-    ]
-  },
-  "howItWorks": {
-    "sectionLabel": "El Apretón de Manos Invisible",
-    "title1": "Tres pasos.",
-    "title2": "Cero frases.",
-    "steps": {
-      "register": {
-        "title": "Registrar",
-        "body": "Tu navegador crea un par de claves P-256. La clave pública va en cadena. La clave privada nunca sale de tu dispositivo."
-      },
-      "approve": {
-        "title": "Aprobar",
-        "body": "Una solicitud biométrica — Face ID, huella dactilar, Windows Hello — firma la carga de autenticación de Soroban. Sin contraseña. Sin frase."
-      },
-      "verified": {
-        "title": "Verificado",
-        "body": "El contrato Soroban verifica tu firma ECDSA P-256 en cadena. Sin confianza de por medio. Invisible. Listo."
-      }
-    }
-  },
-  "features": {
-    "sectionLabel": "Por Qué Veil",
-    "title1": "Invisible para atacantes.",
-    "title2": "Obvio para ti.",
-    "bullets": {
-      "noSeedPhrases": {
-        "title": "Sin Frases Semilla",
-        "body": "Nada que anotar, nada que perder. Tu biometría es la única clave que necesitas."
-      },
-      "noExtensions": {
-        "title": "Sin Extensiones de Navegador",
-        "body": "Funciona en cualquier navegador moderno. Sin instalaciones, sin complementos, sin dependencia de plataforma."
-      },
-      "accountAbstraction": {
-        "title": "Abstracción de Cuenta",
-        "body": "Las cuentas personalizadas de Soroban desbloquean patrocinio de gas, multi-firma y recuperación social — integrados."
-      }
+  "home": {
+    "nav": {
+      "send": "Enviar dinero",
+      "features": "Qué hace",
+      "security": "Seguridad",
+      "developers": "Desarrolladores",
+      "products": "Productos",
+      "docs": "Docs",
+      "menu": "Menú",
+      "close": "Cerrar menú"
     },
-    "comparison": {
-      "label": "Cómo Nos Comparamos",
-      "feature": "Característica",
-      "rows": {
-        "noSeedPhrase": "Sin frase semilla",
-        "noExtension": "Sin extensión de navegador",
-        "accountAbstraction": "Abstracción de cuenta",
-        "biometricSignIn": "Inicio de sesión biométrico",
-        "onChainVerification": "Verificación de clave en cadena",
-        "socialRecovery": "Guardián / recuperación social"
-      },
-      "yes": "Sí",
-      "no": "No",
-      "regionLabel": "Comparativa de características: Veil frente a Freighter y xBull",
-      "caption": "Comparativa de características entre las billeteras Stellar Veil, Freighter y xBull"
+    "action": "Crear una billetera",
+    "android": "Descargar para Android",
+    "hero": {
+      "line1": "La billetera con passkey",
+      "line2a": "para el dinero",
+      "line2b": "diario",
+      "line3": "en Stellar",
+      "lead": "Guarda dólares, envíalos en segundos, compra saldo, paga servicios y retira a tu banco. No hay frase semilla. Tu rostro o tu huella es la llave.",
+      "facts": [
+        "Activa en la red principal de Stellar",
+        "Los pagos llegan en unos 5 segundos",
+        "Código abierto, licencia MIT"
+      ],
+      "phoneHome": "La pantalla de inicio de la app Veil: una tarjeta de saldo con Enviar y Recibir, accesos a comprar, saldo y retirar, y la lista de activos",
+      "phoneSend": "La pantalla de envío de la app Veil: un monto en USDC, un destinatario, comisión de red patrocinada y un control de deslizar para enviar"
+    },
+    "show": {
+      "cardTitle": "Todo tu dinero en una tarjeta",
+      "cardBody": "Tu saldo completo en tu propia moneda. Toca la tarjeta para girarla y ver tus XLM.",
+      "sendTitle": "Envía a un nombre, no a una dirección larga",
+      "sendBody": "Escribe a quién pagar, desliza y aprueba con tu huella. La comisión de red va por nuestra cuenta."
+    },
+    "send": {
+      "title": "Envía dinero en tres toques",
+      "body": "Veil te muestra exactamente a quién se paga y cuánto antes de que algo se mueva. Nada sale de tu billetera hasta que lo apruebas con tu rostro o tu huella.",
+      "steps": [
+        {
+          "title": "Elige a quién pagar",
+          "body": "Escribe un nombre o una dirección, escoge un contacto guardado o escanea un código."
+        },
+        {
+          "title": "Escribe el monto",
+          "body": "Ves su valor en tu propia moneda mientras escribes, y que la comisión de red está pagada."
+        },
+        {
+          "title": "Desliza para enviar",
+          "body": "Tu teléfono pide tu rostro o tu huella. El dinero llega en unos cinco segundos."
+        }
+      ]
+    },
+    "features": {
+      "title": "Qué más hace la billetera",
+      "items": [
+        {
+          "title": "Gana con los dólares que no estás gastando",
+          "body": "Presta tu USDC a través de Blend, un fondo de préstamos en Stellar, y retíralo cuando quieras. La tasa cambia y no está garantizada."
+        },
+        {
+          "title": "Cambia un activo por otro",
+          "body": "Veil revisa varios fondos a través de Soroswap y toma el mejor precio que encuentra. Ves la tasa antes de aprobar."
+        },
+        {
+          "title": "Lee tu saldo en tu moneda",
+          "body": "Naira, cedi, chelín, rand o dólares. La billetera guarda USDC y hace la conversión en pantalla."
+        },
+        {
+          "title": "Compra saldo y paga servicios",
+          "body": "Saldo, datos, luz y TV, pagados directo desde tu saldo. Disponible hoy en Nigeria."
+        },
+        {
+          "title": "Retira a una cuenta bancaria",
+          "body": "Envía naira a una cuenta bancaria nigeriana desde la app de Android, normalmente en menos de un minuto."
+        },
+        {
+          "title": "Inicia sesión en un teléfono nuevo",
+          "body": "Tu passkey se sincroniza con tu cuenta de Apple o Google, así que un teléfono nuevo abre la misma billetera."
+        }
+      ]
+    },
+    "agent": {
+      "title": "Un asistente que pregunta antes de gastar",
+      "body": "Pide con palabras sencillas. El asistente prepara el cambio, la transferencia o la recarga y te muestra el monto y quién lo recibe. Nada se mueve hasta que lo apruebas con tu passkey, o dentro de un límite de gasto que tú defines.",
+      "points": [
+        "Nunca tiene tus llaves.",
+        "Tu billetera hace cumplir el límite de gasto, así que el asistente no puede pasarlo.",
+        "Cuando rechaza una petición, te dice por qué."
+      ],
+      "ask": "Recarga la línea de mamá con ₦200 cada semana",
+      "reply": "Puedo configurarlo. Tu billetera hace cumplir el límite, así que no puedo gastar más.",
+      "cardLabel": "RECARGA SEMANAL",
+      "cardLine": "MTN · ₦200 · cada 7 días",
+      "cardSub": "Pagado en USDC desde tu asignación del asistente",
+      "button": "Abrir asignación del asistente"
+    },
+    "security": {
+      "title": "Solo tu passkey puede mover tu dinero",
+      "body": "Veil está hecha para que no tengas que creernos de palabra.",
+      "link": "Leer el modelo de amenazas",
+      "items": [
+        {
+          "title": "Veil no tiene ninguna llave de tu billetera",
+          "body": "Tu billetera es un contrato en Stellar que solo tu passkey puede autorizar. No podemos mover tu dinero, congelarlo ni firmar por ti."
+        },
+        {
+          "title": "Los contratos se pueden reconstruir y comparar",
+          "body": "El código que corre en la red principal coincide byte por byte con los hashes que publicamos. Cualquiera puede reconstruirlo y comprobarlo."
+        },
+        {
+          "title": "El modelo de amenazas es público",
+          "body": "Escribimos cómo se podría atacar Veil y lo publicamos en la documentación, con los límites conocidos junto a las defensas."
+        },
+        {
+          "title": "Todo el código es abierto",
+          "body": "La billetera, los contratos, el oráculo de precios y el indexador son públicos bajo licencia MIT."
+        }
+      ]
+    },
+    "mobile": {
+      "title": "Veil para Android ya está disponible",
+      "body": "Toda la billetera en tu teléfono. Ábrela con la misma huella que abre la app de tu banco.",
+      "points": [
+        "Sin frase semilla que restaurar en un teléfono nuevo",
+        "Retira a una cuenta bancaria nigeriana",
+        "No necesitas XLM para tu primer pago"
+      ],
+      "qr": "Escanea con la cámara de tu teléfono para instalar",
+      "iphoneTitle": "¿Usas iPhone?",
+      "iphoneBody": "La app para iPhone está en pruebas. Deja tu correo y te enviamos la invitación.",
+      "emailLabel": "Correo electrónico",
+      "emailButton": "Enviarme la invitación",
+      "sending": "Enviando",
+      "sent": "Estás en la lista. Te enviaremos la invitación por correo.",
+      "error": "No se pudo enviar. Revisa la dirección e inténtalo de nuevo."
+    },
+    "developers": {
+      "title": "Agrega billeteras con passkey a tu propia app",
+      "body": "El SDK de Veil envuelve el inicio de sesión con passkey y las cuentas inteligentes de Stellar en un solo hook de React. Crea una billetera, firma un pago y recupera una cuenta sin manejar una llave privada.",
+      "link": "Leer la documentación del SDK",
+      "points": [
+        "TypeScript, licencia MIT",
+        "Funciona en cualquier navegador moderno, sin extensión",
+        "Los mismos contratos que la billetera Veil usa en la red principal"
+      ]
+    },
+    "faq": {
+      "title": "Las preguntas que la gente hace primero",
+      "more": "Leer la documentación",
+      "items": [
+        {
+          "q": "¿Necesito saber algo de cripto?",
+          "a": "No. Inicias sesión con tu rostro o tu huella, y tu saldo se muestra en tu propia moneda. No hay frase semilla que anotar ni token de gas que comprar."
+        },
+        {
+          "q": "¿El dinero es realmente mío?",
+          "a": "Sí. Tus fondos están en un contrato que solo tu passkey puede autorizar. Veil no tiene ninguna llave que pueda moverlos. La otra cara: nadie, tampoco nosotros, puede revertir un pago que aprobaste."
+        },
+        {
+          "q": "¿Qué pasa si pierdo mi teléfono?",
+          "a": "Tu passkey vive en el llavero de tu teléfono y, para la mayoría, se sincroniza con Apple o Google. Iniciar sesión en un teléfono nuevo usa la misma passkey. Guarda una copia de la dirección de tu billetera fuera de la app, porque la recuperación es más rápida con ella."
+        },
+        {
+          "q": "¿Cuánto cuesta?",
+          "a": "Abrir una billetera es gratis y Veil paga la comisión de red de tus pagos. Cuando interviene alguien más, como un fondo de intercambio o un socio de pagos bancarios, su comisión se muestra antes de que apruebes."
+        },
+        {
+          "q": "¿De dónde viene el rendimiento?",
+          "a": "De Blend, un fondo de préstamos en Stellar. Otras personas piden prestado tu USDC con garantía y pagan interés. No es un producto de Veil, la tasa cambia y los fondos de préstamos tienen riesgo de contrato inteligente."
+        },
+        {
+          "q": "¿Está en producción o es un prototipo?",
+          "a": "Está activa en la red principal de Stellar. Los contratos están desplegados y su código fuente está verificado. El saldo, los servicios y el retiro bancario funcionan hoy en Nigeria y aún no están abiertos en otros países."
+        }
+      ]
+    },
+    "close": {
+      "title": "Abre una billetera con tu huella",
+      "body": "Solo hace falta un rostro o una huella, y nada que anotar."
+    },
+    "footer": {
+      "docs": "Docs",
+      "github": "GitHub",
+      "x": "X",
+      "stellar": "Stellar",
+      "wrapped": "Stellar Wrapped",
+      "privacy": "Política de privacidad",
+      "terms": "Términos del servicio",
+      "legal": "Veil es un producto de Divinity Labs Limited."
     }
-  },
-  "devQuickstart": {
-    "sectionLabel": "Desarrolla en Minutos",
-    "title1": "Un hook.",
-    "title2": "Autenticación biométrica.",
-    "title3": "En cadena.",
-    "description": "El SDK de Veil envuelve todo el pipeline WebAuthn + Soroban en un solo hook de React. Registra una billetera con passkey, firma entradas de autenticación y recupera cuentas — sin tocar una clave privada.",
-    "viewDocs": "Ver documentación completa"
-  },
-  "ecosystem": {
-    "title1": "El ecosistema Stellar potencia",
-    "title2": "cada transacción.",
-    "description": "Las billeteras Veil son contratos de cuenta personalizada de Soroban — una primitiva nativa de Stellar. Cada transacción se liquida con la firmeza de Stellar: comisiones inferiores a un centavo, confirmación en 3–5 segundos y toda la seguridad de la red Stellar respaldando cada firma.",
-    "poweredBy": "Impulsado por Stellar"
-  },
-  "earlyAccess": {
-    "sectionLabel": "Acceso Anticipado",
-    "title1": "Firma con una mirada.",
-    "title2": "Desarrolla sin compromisos.",
-    "description": "Sé el primero en construir sobre Veil. Estamos incorporando desarrolladores y socios de diseño antes del lanzamiento público de la Testnet.",
-    "emailPlaceholder": "tu@correo.com",
-    "joinWaitlist": "Unirse a la Lista de Espera",
-    "joining": "Enviando...",
-    "error": "Algo salió mal — intenta de nuevo.",
-    "success": "Estás en la lista.",
-    "subtext": "Sin spam. Sin frases semilla. Obviamente."
-  },
-  "footer": {
-    "docs": "Documentación",
-    "github": "GitHub",
-    "twitter": "Twitter / X",
-    "stellar": "Stellar.org",
-    "poweredBy": "Impulsado por Stellar Soroban · WebAuthn / FIDO2"
-  },
-  "heroNew": {
-    "line1": "La billetera passkey",
-    "line2": "con agente",
-    "line3": "para Stellar.",
-    "body": "Guarda dólares, gasta en tu moneda. El saldo genera rendimiento por debajo, y nada se mueve sin tu passkey — tu rostro, tu huella, tu dispositivo, tu decisión.",
-    "cta1": "Crear billetera",
-    "cta2": "Ver la documentación",
-    "metrics": [
-      {
-        "value": "0",
-        "label": "Frases semilla"
-      },
-      {
-        "value": "0",
-        "label": "Comisiones de red"
-      },
-      {
-        "value": "~5s",
-        "label": "Liquidación"
-      }
-    ]
-  },
-  "flow": {
-    "label": "Enviar dinero",
-    "title1": "Tres toques. Sin comisión.",
-    "title2": "Sin frase semilla.",
-    "body": "Cada movimiento de dinero es un flujo con un paso de revisión y un resultado real — nunca un formulario que se traga tu dinero y espera lo mejor. Apruebas el importe y el destinatario exactos con tu rostro o tu huella, y Veil cubre la comisión de red.",
-    "cards": [
-      {
-        "title": "Guarda y gana",
-        "body": "Manten un saldo en dolares que genera rendimiento en el pool de Blend, y retiralo cuando quieras."
-      },
-      {
-        "title": "Firma con tu rostro",
-        "body": "Aprueba el importe y el destinatario exactos con una passkey. Sin frase semilla, y Veil cubre la comision de red."
-      },
-      {
-        "title": "Intercambia en un paso",
-        "body": "La mejor ruta entre pools con el agregador Soroswap, liquidado en Stellar en unos cinco segundos."
-      }
-    ]
-  },
-  "capabilities": {
-    "label": "Todo lo que hace",
-    "title": "Un solo saldo. Todas las formas en que realmente usas tu dinero.",
-    "live": "Activo",
-    "coming": "Pronto",
-    "items": [
-      {
-        "name": "Acceso con passkey",
-        "blurb": "Rostro o huella. No existe frase semilla que perder."
-      },
-      {
-        "name": "Comisiones cubiertas",
-        "blurb": "Nunca necesitas un token de gas. Veil paga la red."
-      },
-      {
-        "name": "Enviar y recibir",
-        "blurb": "A cualquier dirección de Stellar, en unos cinco segundos."
-      },
-      {
-        "name": "Intercambiar",
-        "blurb": "La mejor ruta entre pools mediante el agregador Soroswap."
-      },
-      {
-        "name": "Moneda local",
-        "blurb": "Lee tu saldo en naira, cedi, chelín, rand o dólares."
-      },
-      {
-        "name": "Agente de IA",
-        "blurb": "Pide una transferencia; él la construye, tú la firmas."
-      },
-      {
-        "name": "Rendimiento",
-        "blurb": "Pon a trabajar tu USDC inactivo en el pool de Blend."
-      },
-      {
-        "name": "Recargas y facturas",
-        "blurb": "Saldo móvil, datos, luz y TV, pagados desde tu saldo."
-      }
-    ]
-  },
-  "trust": {
-    "label": "Seguridad",
-    "title": "No deberías tener que confiar en nosotros. Por eso lo construimos para que no haga falta.",
-    "link": "Leer el modelo de amenazas",
-    "items": [
-      {
-        "title": "No custodial por diseño",
-        "body": "Tu billetera es un contrato que solo tu passkey puede autorizar. Veil no puede mover tu dinero, congelarlo ni firmar por ti — no existe ninguna clave de nuestro lado para hacerlo."
-      },
-      {
-        "title": "Compilaciones verificables",
-        "body": "Los contratos se compilan de forma reproducible en un contenedor fijado. El bytecode que corre en la mainnet de Stellar coincide byte por byte con los hashes que publicamos, y puedes recompilarlo tú mismo para comprobarlo."
-      },
-      {
-        "title": "Un modelo de amenazas publicado",
-        "body": "Escribimos cómo se podría atacar a Veil, usando STRIDE, y lo publicamos en la documentación en vez de guardarlo internamente. Las limitaciones conocidas figuran junto a las mitigaciones."
-      },
-      {
-        "title": "Código abierto, MIT",
-        "body": "La billetera, los contratos, el oráculo y el indexador son públicos y con licencia permisiva. Nada sobre cómo se mueve tu dinero está oculto."
-      }
-    ]
-  },
-  "faq": {
-    "label": "Preguntas",
-    "title": "Lo que la gente pregunta primero.",
-    "items": [
-      {
-        "q": "¿Necesito saber algo de cripto?",
-        "a": "No. Entras con tu rostro o tu huella, y tu saldo se muestra en tu propia moneda. No hay frase semilla que anotar, ni token de gas que comprar, ni dirección que memorizar para poder recibir un pago."
-      },
-      {
-        "q": "¿El dinero es realmente mío?",
-        "a": "Sí, y se puede demostrar. Tus fondos viven en un contrato que solo tu passkey puede autorizar. Veil no tiene ninguna clave que pueda moverlos, así que no hay nada que podamos congelar, prestar ni perder. La contrapartida es real: la autocustodia significa que ningún servicio de atención puede revertir una transacción que tú firmaste."
-      },
-      {
-        "q": "¿Qué pasa si pierdo mi teléfono?",
-        "a": "Tu passkey vive en el llavero de tu dispositivo y, para la mayoría, se sincroniza con Apple o Google. Entrar desde un dispositivo nuevo usa esa misma passkey. Guarda una copia de la dirección de tu billetera fuera de la app — la recuperación es mucho más rápida si la tienes."
-      },
-      {
-        "q": "¿Cuánto cuesta?",
-        "a": "Abrirla no cuesta nada, y las comisiones de red están cubiertas, así que una transferencia te cuesta cero. Stellar cobra una fracción de céntimo, que Veil asume. Cuando interviene un tercero — una casa de intercambio, un anchor — su comisión se muestra antes de que firmes, nunca después."
-      },
-      {
-        "q": "¿De dónde viene el rendimiento?",
-        "a": "De Blend, un pool de préstamos en Stellar: otros toman prestado tu USDC aportando garantías y pagan intereses. No es un producto de Veil ni una tasa garantizada. Es DeFi, la tasa varía y los pools conllevan riesgo de contrato inteligente. No se deposita nada sin que lo apruebes con tu passkey."
-      },
-      {
-        "q": "¿Esto está en funcionamiento o es un prototipo?",
-        "a": "En funcionamiento, en la mainnet de Stellar. Los contratos están desplegados y verificados desde el código fuente, y los flujos principales tienen transacciones reales detrás — entre ellas un gasto autorizado por passkey y un intercambio en un DEX real. Las recargas y facturas son la excepción: necesitan un socio con licencia y todavía no están activas."
-      }
-    ]
-  },
-  "agent": {
-    "badge": "AGENTE · ACTIVO",
-    "title1": "Dile qué hacer.",
-    "title2": "Luego apruébalo.",
-    "body": "Pídelo en lenguaje corriente y el agente construye la transacción — un intercambio, una transferencia, una factura recurrente. Siempre te entrega una carga sin firmar. Tu passkey es lo único que puede enviarla.",
-    "bullets": [
-      {
-        "strong": "Nunca tiene tus claves",
-        "rest": "puede construir, no puede firmar."
-      },
-      {
-        "strong": "Muestra la carga entera",
-        "rest": "importe, destinatario, ruta, comisión."
-      },
-      {
-        "strong": "Una aprobación por cada una",
-        "rest": "nada se agrupa tras un solo toque."
-      },
-      {
-        "strong": "Nunca rechaza en silencio",
-        "rest": "cada rechazo explica el motivo."
-      }
-    ],
-    "ask": "Cambia ₦50,000 a XLM y envía ₦5,000 de saldo a mi hermano",
-    "reply": "Dos transacciones listas. Ambas construidas y sin firmar — aprueba cada una con tu passkey.",
-    "queueLabel": "ESPERANDO TU APROBACIÓN",
-    "sign": "FIRMAR",
-    "queue": [
-      {
-        "title": "Cambiar 32.15 USDC → 253.4 XLM",
-        "sub": "Soroswap · comisión cubierta"
-      },
-      {
-        "title": "Saldo MTN ₦5,000",
-        "sub": "0805 991 2210 · 3.22 USDC"
-      }
-    ],
-    "index": "[ 04 DE 06 ] · EL AGENTE"
-  },
-  "mobileLive": {
-    "badge": "YA DISPONIBLE",
-    "titleLead": "El móvil ya está",
-    "titleAccent": "aquí",
-    "body": "La cartera entera en tu bolsillo. Ábrela con la misma huella que abre tu app del banco, paga en tu moneda y sigue generando rendimiento sobre lo que aún no has gastado.",
-    "points": [
-      "Sin frase semilla para restaurar en un teléfono nuevo",
-      "Retira a una cuenta bancaria en menos de un minuto",
-      "0 XLM para tu primera transacción"
-    ],
-    "ctaPrimary": "Descargar para Android",
-    "ctaSecondary": "iPhone: apúntate a la lista de TestFlight",
-    "qrLabel": "Escanea para instalar"
   }
 }
