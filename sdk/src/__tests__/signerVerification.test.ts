@@ -59,12 +59,14 @@ describe('matchWebAuthnSigner', () => {
         });
         const clientDataJSON = new TextEncoder().encode(clientData);
         const authenticatorData = new Uint8Array(37).fill(1);
-        const clientDataHash = new Uint8Array(await crypto.subtle.digest('SHA-256', clientDataJSON));
+        const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
+            bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        const clientDataHash = new Uint8Array(await crypto.subtle.digest('SHA-256', toArrayBuffer(clientDataJSON)));
         const message = new Uint8Array(authenticatorData.length + clientDataHash.length);
         message.set(authenticatorData);
         message.set(clientDataHash, authenticatorData.length);
         const rawSig = new Uint8Array(
-            await crypto.subtle.sign({ name: 'ECDSA', hash: { name: 'SHA-256' } }, keyPair.privateKey, message),
+            await crypto.subtle.sign({ name: 'ECDSA', hash: { name: 'SHA-256' } }, keyPair.privateKey, toArrayBuffer(message)),
         );
         return {
             challenge,

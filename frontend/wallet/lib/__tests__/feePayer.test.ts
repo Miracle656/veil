@@ -538,5 +538,41 @@ describe('finding the spending account a wallet was moved off', () => {
       globalThis.fetch = originalFetch
     }
   })
+
+  it('forceProbe throws and pins nothing when Horizon is unreachable or no candidate exists', async () => {
+    const legacy = await strandOnLegacy()
+    expect(getFeePayerMode()).toBe('legacy')
+
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = jest.fn(async () => {
+      throw new Error('network down')
+    })
+    try {
+      await expect(ensureFeePayer(withPrf, { forceProbe: true })).rejects.toThrow(
+        /Could not reach the network/,
+      )
+      expect(getFeePayerMode()).toBe('legacy')
+      expect(localStorage.getItem(SECRET)).toBe(legacy.secret())
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('forceProbe never overwrites an existing stored random secret', async () => {
+    const randomKp = Keypair.random()
+    localStorage.setItem(MODE, 'random')
+    localStorage.setItem(SECRET, randomKp.secret())
+    localStorage.setItem(PUBKEY, randomKp.publicKey())
+
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = horizonWith([legacyKey.publicKey()])
+    try {
+      await ensureFeePayer(withPrf, { forceProbe: true })
+      expect(localStorage.getItem(SECRET)).toBe(randomKp.secret())
+      expect(localStorage.getItem(PUBKEY)).toBe(randomKp.publicKey())
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
 })
 

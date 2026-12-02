@@ -312,6 +312,16 @@ export async function ensureFeePayer(
       // An existing funded account was found on-chain (e.g. legacy or PRF variant).
       // Honour the existing account so no user funds or trustlines are stranded.
       chosen = picked.chosen
+    } else if (options.forceProbe) {
+      // Under forceProbe we are recovering/signing into an existing wallet.
+      // If the probe could not complete or found no funded candidate, stop
+      // rather than guessing a new key or overwriting any pin/secret.
+      const hadNetworkError = picked.results.some((r) => r.status === 'network-error')
+      throw new Error(
+        hadNetworkError
+          ? 'Could not reach the network to verify your spending account. Nothing was changed.'
+          : 'Could not find a funded spending account on-chain. Nothing was changed.',
+      )
     } else {
       // Genuinely new wallet (none of the candidate accounts exist on-chain).
       // If PRF succeeded, default to prf-raw (passkey-bound).
@@ -339,7 +349,8 @@ export async function ensureFeePayer(
   walletSession.setItem(PUBKEY, chosen.kp.publicKey())
   // Only the legacy and random variants cannot be re-derived purely from the passkey,
   // so they are persisted in localStorage; PRF seeds stay session-scoped (ADR 0003, C3).
-  if (chosen.mode === 'legacy' || chosen.mode === 'random') {
+  // Never overwrite an existing stored secret.
+  if ((chosen.mode === 'legacy' || chosen.mode === 'random') && !existing) {
     walletLocal.setItem(SECRET, chosen.kp.secret())
     walletLocal.setItem(PUBKEY, chosen.kp.publicKey())
   }
