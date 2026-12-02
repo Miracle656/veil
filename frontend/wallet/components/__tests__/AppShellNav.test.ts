@@ -46,6 +46,7 @@ describe('NAV_MAIN', () => {
     '/bills',
     '/dapps',
     '/agent',
+    '/pay-per-use',
     '/names',
   ]
 

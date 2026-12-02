@@ -36,6 +36,7 @@ import { buildSep7Memo, type Sep7MemoType } from '@/lib/sep7'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
+import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
 import { spendableNativeXlm } from '@/lib/reserves'
 import { validateMemoText } from '@/lib/memo'
 
@@ -321,7 +322,9 @@ export default function SendPage() {
     }
     const server = new Server(network.horizonUrl)
     server.loadAccount(signerPublicKey).then(account => {
-      const list: WalletAsset[] = account.balances.map(b => {
+      const list: WalletAsset[] = filterPlainAssetBalances(
+        account.balances as unknown as HorizonBalanceEntry[],
+      ).map(b => {
         if (b.asset_type === 'native') {
           // The reserve depends on how many trustlines, offers and data entries
           // this account holds, so it can only be known here, with the account
@@ -524,9 +527,20 @@ export default function SendPage() {
     if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) return false
     if (!selectedAsset) return false
     if (lockedAssetMismatch()) return false
-    if (getAmountLimitMessage()) return false
+    if (getLockedVaultAmount() > 0 && getAmountLimitMessage()) return false
     if (memo.trim() && validateMemo(memo, memoType) !== null) return false
     return true
+  }
+
+  function getLockedVaultAmount(): number {
+    if (!selectedAsset || selectedAsset.code !== 'XLM' || selectedAsset.issuer !== null) return 0
+    if (!lockedVault) return 0
+    const balance = Number(lockedVault.balanceXlm ?? 0)
+    const reserved = Number(lockedVault.reservedXlm ?? 0)
+    return Math.max(
+      Number.isFinite(balance) ? balance : 0,
+      Number.isFinite(reserved) ? reserved : 0,
+    )
   }
 
   function getLockedVaultSendExplanation(): string {
@@ -556,8 +570,7 @@ export default function SendPage() {
 
   function getAmountLimitMessage(): string | null {
     if (!selectedAsset) return null
-    const isNativeXlm = selectedAsset.code === 'XLM' && selectedAsset.issuer === null
-    const lockedAmount = isNativeXlm ? Number(lockedVault?.reservedXlm ?? 0) : 0
+    const lockedAmount = getLockedVaultAmount()
     return sendAmountLimitMessage({
       amount: Number(amount),
       spendable: maxSendable(selectedAsset),
@@ -580,11 +593,13 @@ export default function SendPage() {
   }
 
   async function handleSend() {
-    const amountLimitMessage = getAmountLimitMessage()
-    if (amountLimitMessage) {
-      setErrorMsg(amountLimitMessage)
-      setStep('form')
-      return
+    if (getLockedVaultAmount() > 0) {
+      const amountLimitMessage = getAmountLimitMessage()
+      if (amountLimitMessage) {
+        setErrorMsg(amountLimitMessage)
+        setStep('form')
+        return
+      }
     }
     beginTx()
     setStep('signing')
@@ -988,18 +1003,25 @@ export default function SendPage() {
                 </div>
                 {getAmountLimitMessage() && (
                   <p
-                    role="alert"
-                    style={{ color: '#e5484d', fontSize: '0.75rem', lineHeight: 1.4, margin: '0.5rem 0 0' }}
+                    role={getLockedVaultAmount() > 0 ? 'alert' : 'note'}
+                    style={{
+                      color: getLockedVaultAmount() > 0 ? '#e5484d' : 'rgba(246,247,248,0.55)',
+                      fontSize: '0.75rem',
+                      lineHeight: 1.4,
+                      margin: '0.5rem 0 0',
+                    }}
                   >
                     {getAmountLimitMessage()}
                   </p>
                 )}
-                {lockedVault && Number(lockedVault.reservedXlm) > 0 && selectedAsset?.code === 'XLM' && !selectedAsset.issuer && (
+                {lockedVault && getLockedVaultAmount() > 0 && selectedAsset?.code === 'XLM' && !selectedAsset.issuer && (
                   <p
                     role="note"
                     style={{ color: 'rgba(246,247,248,0.55)', fontSize: '0.75rem', lineHeight: 1.4, margin: '0.5rem 0 0' }}
                   >
-                    {lockedVault.reservedXlm} XLM is queued and locked in your vault and is not included in this spendable balance.{' '}
+                    {Number(lockedVault.reservedXlm) > 0
+                      ? `${lockedVault.reservedXlm} XLM is queued and locked in your vault and is not included in this spendable balance.`
+                      : `${lockedVault.balanceXlm} XLM is locked in your vault and is not included in this spendable balance.`}{' '}
                     {getLockedVaultSendExplanation()}{' '}
                     {' '}<a href="/vault">Manage withdrawals in Vault</a>.
                   </p>

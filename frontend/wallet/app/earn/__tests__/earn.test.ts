@@ -55,7 +55,14 @@ const POOL = {
   id: 'CPOOL',
   name: 'Fixed pool',
   assets: [NATIVE],
-  reserves: [{ assetId: NATIVE, code: 'XLM' as const, supplyApy: 0.0125, utilization: 0.95 }],
+  status: 0,
+  reserves: [{
+    asset: NATIVE,
+    code: 'XLM',
+    supplyApy: 0.0125,
+    totalSupplied: 10_000,
+    utilization: 0.95,
+  }],
 }
 const VAULT = {
   contractId: 'CVault',

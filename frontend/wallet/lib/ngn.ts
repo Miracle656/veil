@@ -58,6 +58,54 @@ export function withoutProviderName(message: string): string {
   return replaced.charAt(0).toUpperCase() + replaced.slice(1)
 }
 
+/** Waits between tries when the payment service says it is busy. */
+export const BUSY_RETRY_DELAYS_MS = [8_000]
+
+/**
+ * What to say when the payment service is still busy after waiting.
+ *
+ * Measured on 2026-11-30: its refusals of new orders do not clear in seconds
+ * and come with no "try again in". Sending more requests only adds to them,
+ * so there is one patient retry, and then the person is told how long to
+ * leave it.
+ */
+export const BUSY_ORDER_MESSAGE =
+  'The payment service is busy right now and is not taking new orders. Wait about 20 minutes, then try once. Pressing again sooner makes the wait longer.'
+
+/**
+ * Whether an error is the payment service's own "too many requests".
+ *
+ * `rate_limited` is the provider's limit, which every user shares, so it
+ * clears within seconds and is nothing the person did. `veil_rate_limited` is
+ * our own limiter refusing this caller, and trying again only digs deeper.
+ */
+export function isProviderBusy(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'rate_limited'
+}
+
+/**
+ * Run a request, waiting and trying again while the payment service is busy.
+ *
+ * A refusal for being busy means nothing was created, so sending the same
+ * request again cannot make a second order. Anything else is thrown at once.
+ * After the last wait the busy error itself is thrown.
+ */
+export async function retryWhileBusy<T>(
+  request: () => Promise<T>,
+  opts: { delaysMs?: number[]; wait?: (ms: number) => Promise<unknown> } = {},
+): Promise<T> {
+  const delays = opts.delaysMs ?? BUSY_RETRY_DELAYS_MS
+  const wait = opts.wait ?? sleep
+  for (let i = 0; ; i++) {
+    try {
+      return await request()
+    } catch (err) {
+      if (!isProviderBusy(err) || i >= delays.length) throw err
+      await wait(delays[i])
+    }
+  }
+}
+
 /**
  * Statuses that mean "not yet", not "no".
  *

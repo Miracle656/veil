@@ -6,6 +6,9 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Asset, Keypair } from '@stellar/stellar-sdk'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { PoolStatusNotice } from '@/components/PoolStatusNotice'
+import { formatApy, reserveFor, reserveLabel, yearlyEarnings } from '@/lib/blendReserves'
+import { poolStatusInfo } from '@/lib/blendStatus'
 import { getNetwork } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
 import { requirePasskey } from '@/lib/passkeyAuth'
@@ -65,6 +68,8 @@ export default function EarnPage() {
 
   const [selectedPool, setSelectedPool] = useState<BlendPool | null>(null)
   const [selectedAssetContract, setSelectedAssetContract] = useState<string | null>(null)
+  // Every rate on the deposit form is read from this row, the asset being deposited.
+  const selectedReserve: BlendReserve | null = selectedPool ? reserveFor(selectedPool.reserves, selectedAssetContract) : null
   const [depositAmount, setDepositAmount] = useState('')
   const [savingsMode, setSavingsMode] = useState<SavingsMode | null>(null)
   const [projectedUnlockAt, setProjectedUnlockAt] = useState<number | null>(null)
@@ -102,7 +107,7 @@ export default function EarnPage() {
       loadBlendPools(),
       loadBlendPositions(addr),
     ])
-    setPools(p.filter((pool) => pool.reserves.length > 0))
+    setPools(p)
     setPositions(pos)
     setLoadingPools(false)
   }
@@ -145,8 +150,6 @@ export default function EarnPage() {
     setStep('deposit-form')
   }, [pools, searchParams])
 
-  const selectedReserve: BlendReserve | null =
-    selectedPool?.reserves.find((reserve) => reserve.assetId === selectedAssetContract) ?? null
   const nativeAssetContract = Asset.native().contractId(network.networkPassphrase)
   const canUseLocked = Boolean(
     selectedReserve?.code === 'XLM'
@@ -213,9 +216,16 @@ export default function EarnPage() {
         })
       } else {
         const amountInStroops = BigInt(Math.round(parseFloat(depositAmount) * 1e7))
+        // The asset is the one whose rate was shown. There is no fallback to
+        // "the pool's first asset": that is how XLM got deposited under a rate
+        // that was not XLM's.
+        const assetContract = selectedAssetContract
+        if (!assetContract || !reserveFor(selectedPool.reserves, assetContract)) {
+          throw new Error('Choose which asset to deposit first.')
+        }
         const xdr = await buildBlendSupplyXdr({
           poolId: selectedPool.id,
-          assetContract: selectedReserve.assetId,
+          assetContract,
           amountInStroops,
           supplierAddress: accountAddress,
           sourceAddress: accountAddress,
@@ -484,36 +494,68 @@ export default function EarnPage() {
                         : '1px solid var(--border-dim)',
                   }}
                 >
-                  <p style={{ fontWeight: 500, margin: '0 0 0.5rem' }}>{pool.name}</p>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                    <span style={{ fontWeight: 500 }}>{pool.name}</span>
+                  </div>
+                  <PoolStatusNotice status={pool.status} />
                   <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.75rem' }}>
                     Flexible withdrawals are subject to pool liquidity. A fully utilised pool cannot pay out until liquidity returns.
                   </p>
-                  <div style={{ display: 'grid', gap: '0.5rem' }}>
-                    {pool.reserves.map((reserve) => (
+                  {pool.reserves.length === 0 && (
+                    <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)' }}>
+                      This pool is not lending any asset right now.
+                    </p>
+                  )}
+                  {/* One row per asset: each has its own rate, and you deposit that asset. */}
+                  {pool.reserves.map((reserve) => (
+                    <div
+                      key={reserve.asset}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        padding: '0.625rem 0',
+                        borderTop: '1px solid var(--border-dim)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: '1 1 8rem' }}>
+                        <div style={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+                          {reserve.code ?? 'Unverified asset'}
+                        </div>
+                        {!reserve.code && (
+                          <div style={{ fontSize: '0.6875rem', color: 'rgba(246,247,248,0.4)', overflowWrap: 'anywhere' }}>
+                            {reserve.asset}
+                          </div>
+                        )}
+                        <div style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)' }}>
+                          {reserve.totalSupplied.toLocaleString('en-US', { maximumFractionDigits: 0 })} supplied
+                          {' · '}
+                          {reserve.utilization == null
+                            ? 'utilization unavailable'
+                            : `${(reserve.utilization * 100).toFixed(1)}% utilized`}
+                        </div>
+                      </div>
+                      <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--teal)', fontWeight: 600 }}>
+                        {reserve.supplyApy === null ? 'Blend APY unavailable' : `${formatApy(reserve.supplyApy)} APY`}
+                      </span>
                       <button
-                        key={reserve.assetId}
                         className="btn-secondary"
-                        style={{ width: '100%', fontSize: '0.875rem', padding: '0.5rem' }}
+                        style={{ fontSize: '0.875rem', padding: '0.5rem 0.75rem' }}
+                        disabled={!poolStatusInfo(pool.status).canSupply}
                         onClick={() => {
                           setSelectedPool(pool)
-                          setSelectedAssetContract(reserve.assetId)
+                          setSelectedAssetContract(reserve.asset)
                           setDepositAmount('')
                           setSavingsMode(null)
                           setStep('deposit-form')
                         }}
                       >
-                        Deposit {reserve.code}
-                        {' · '}
-                        {reserve.supplyApy === null
-                          ? 'Blend APY unavailable'
-                          : `${(reserve.supplyApy * 100).toFixed(2)}% Blend APY`}
-                        {' · '}
-                        {reserve.utilization === null
-                          ? 'utilization unavailable'
-                          : `${(reserve.utilization * 100).toFixed(1)}% utilized`}
+                        Deposit {reserve.code ?? ''}
                       </button>
-                    ))}
-                  </div>
+                    </div>
+                  ))}
                 </div>
               ))
             )}
@@ -525,15 +567,14 @@ export default function EarnPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1rem' }}>
             <div className="card" style={{ padding: '1.25rem' }}>
               <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.5rem' }}>
-                Pool: {selectedPool.name} · Asset: {selectedReserve?.code ?? 'Unavailable'}
-                {' · '}
+                Pool: {selectedPool.name} · {selectedReserve ? reserveLabel(selectedReserve) : 'asset'} ·{' '}
                 {selectedReserve?.supplyApy === null || !selectedReserve
                   ? 'Blend APY unavailable'
-                  : `${(selectedReserve.supplyApy * 100).toFixed(2)}% Blend APY`}
+                  : `Est. APY ${formatApy(selectedReserve.supplyApy)}`}
               </p>
               {selectedReserve && (
                 <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)', margin: '0 0 0.75rem' }}>
-                  {formatUtilization(selectedReserve.utilization)}
+                  {formatUtilization(selectedReserve.utilization ?? null)}
                 </p>
               )}
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
@@ -545,14 +586,28 @@ export default function EarnPage() {
                   onChange={(e) => setDepositAmount(e.target.value)}
                   min="0.0000001"
                   step="0.0000001"
-                  aria-label={`Amount in ${selectedReserve?.code ?? 'asset'}`}
+                  aria-label={`Amount in ${selectedReserve ? reserveLabel(selectedReserve) : 'asset'}`}
                   style={{ flex: 1, fontSize: '1.5rem', background: 'none', border: 'none', padding: 0 }}
                 />
                 <span style={{ color: 'rgba(246,247,248,0.4)', fontSize: '0.875rem' }}>
-                  {selectedReserve?.code ?? 'asset'}
+                  {selectedReserve ? reserveLabel(selectedReserve) : 'asset'}
                 </span>
               </div>
+              {savingsMode !== 'locked' && yearlyEarnings(depositAmount, selectedReserve?.supplyApy) !== null && (
+                <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', marginTop: '0.5rem' }}>
+                  Est. earned in 1 year (Blend Flexible):{' '}
+                  <span style={{ color: 'var(--teal)' }}>
+                    {yearlyEarnings(depositAmount, selectedReserve?.supplyApy)} {selectedReserve?.code ?? ''}
+                  </span>
+                </p>
+              )}
+              {savingsMode !== 'locked' && selectedReserve && selectedReserve.supplyApy === 0 && (
+                <p style={{ fontSize: '0.75rem', color: 'var(--gold)', marginTop: '0.5rem' }}>
+                  {reserveLabel(selectedReserve)} is earning nothing in this pool right now.
+                </p>
+              )}
             </div>
+            <PoolStatusNotice status={selectedPool.status} />
             <fieldset className="card" style={{ padding: '1rem', border: '1px solid var(--border-dim)' }}>
               <legend style={{ padding: '0 0.4rem', fontSize: '0.75rem', color: 'rgba(246,247,248,0.6)' }}>
                 Choose how to save
@@ -563,8 +618,13 @@ export default function EarnPage() {
                   role="radio"
                   aria-checked={savingsMode === 'flexible'}
                   className="btn-secondary"
+                  disabled={!poolStatusInfo(selectedPool.status).canSupply}
                   onClick={() => setSavingsMode('flexible')}
-                  style={{ textAlign: 'left', borderColor: savingsMode === 'flexible' ? 'var(--gold)' : undefined }}
+                  style={{
+                    textAlign: 'left',
+                    opacity: poolStatusInfo(selectedPool.status).canSupply ? 1 : 0.55,
+                    borderColor: savingsMode === 'flexible' ? 'var(--gold)' : undefined,
+                  }}
                 >
                   <strong>Flexible</strong>
                   <span style={{ display: 'block', marginTop: '0.3rem', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
@@ -629,6 +689,7 @@ export default function EarnPage() {
                 || !savingsMode
                 || !Number.isFinite(Number(depositAmount))
                 || Number(depositAmount) <= 0
+                || (savingsMode === 'flexible' && !poolStatusInfo(selectedPool.status).canSupply)
                 || (savingsMode === 'locked' && !canUseLocked)
               }
             >
@@ -650,7 +711,7 @@ export default function EarnPage() {
                 {savingsMode === 'flexible' ? (
                   <>
                     <p style={{ margin: 0 }}>No lock date. Withdrawals are subject to pool liquidity. A fully utilised pool cannot pay out until liquidity returns.</p>
-                    <p style={{ margin: 0 }}>{formatUtilization(selectedReserve.utilization)}</p>
+                    <p style={{ margin: 0 }}>{formatUtilization(selectedReserve.utilization ?? null)}</p>
                     <p style={{ margin: 0 }}>
                       {selectedReserve.supplyApy === null
                         ? 'Blend APY is unavailable from the current reserve data.'

@@ -7,7 +7,10 @@ import {
   TransactionBuilder,
   xdr,
 } from '@stellar/stellar-sdk'
-import { getNetwork, getUsdcIssuer } from '@/lib/network'
+import { getNetwork } from '@/lib/network'
+import { verifiedCodeForContract, type BlendReserve } from './blendReserves'
+
+export type { BlendReserve } from './blendReserves'
 import {
   PoolV1,
   PoolV2,
@@ -71,20 +74,20 @@ export function configuredPoolIds(): string[] {
 
 export type EarnAsset = 'XLM' | 'USDC'
 
-export interface BlendReserve {
-  assetId: string
-  code: EarnAsset
-  /** This reserve's runtime Blend supply APY, or null when Blend has none. */
-  supplyApy: number | null
-  /** This reserve's runtime Blend utilization, between 0 and 1 when available. */
-  utilization: number | null
-}
-
 export interface BlendPool {
   id: string
   name: string
+  /**
+   * One row per asset the pool lends, each with its own rate. There is no
+   * pool-wide rate: see lib/blendReserves.ts.
+   */
   reserves: BlendReserve[]
   assets: string[]
+  /**
+   * The pool contract's status number, or null when it was not reported.
+   * Read it through `poolStatusInfo` (lib/blendStatus.ts).
+   */
+  status: number | null
 }
 
 export interface BlendPosition {
@@ -103,14 +106,13 @@ export interface BlendPosition {
   accruedInterest: string
 }
 
-function earnAssetFor(assetId: string): EarnAsset | null {
-  const network = getNetwork()
-  if (assetId === Asset.native().contractId(network.networkPassphrase)) return 'XLM'
-  if (assetId === new Asset('USDC', getUsdcIssuer()).contractId(network.networkPassphrase)) return 'USDC'
-  return null
+/** The status number from a loaded pool, or null when it is missing or not a whole number. */
+export function readPoolStatus(pool: { metadata?: { status?: unknown } }): number | null {
+  const status = pool.metadata?.status
+  return typeof status === 'number' && Number.isInteger(status) ? status : null
 }
 
-/** Load configured Blend pools and each supported reserve's own APY. */
+/** Load configured Blend pools and their reserve APYs. */
 export async function loadBlendPools(): Promise<BlendPool[]> {
   const poolIds = configuredPoolIds()
   if (poolIds.length === 0) return []
@@ -119,25 +121,32 @@ export async function loadBlendPools(): Promise<BlendPool[]> {
     poolIds.map(async (poolId): Promise<BlendPool | null> => {
       try {
         const pool = await loadPool(poolId)
-        const reserves = [...pool.reserves.values()].flatMap((reserve): BlendReserve[] => {
-          const code = earnAssetFor(reserve.assetId)
-          if (!code) return []
-          const utilization = reserve.getUtilizationFloat()
-          return [{
-            assetId: reserve.assetId,
-            code,
+        const networkName = net.name === 'mainnet' ? 'mainnet' : 'testnet'
+        const reserves: BlendReserve[] = [...pool.reserves.values()].map((reserve) => {
+          const rawUtilization = typeof reserve.getUtilizationFloat === 'function'
+            ? reserve.getUtilizationFloat()
+            : Number.NaN
+          const rawSupply = typeof reserve.totalSupplyFloat === 'function'
+            ? reserve.totalSupplyFloat()
+            : Number(reserve.totalSupply?.() ?? 0)
+          return {
+            asset: reserve.assetId,
+            code: verifiedCodeForContract(reserve.assetId, networkName, net.networkPassphrase),
             supplyApy: Number.isFinite(reserve.estSupplyApy) ? reserve.estSupplyApy : null,
-            utilization: Number.isFinite(utilization) && utilization >= 0 && utilization <= 1
-              ? utilization
-              : null,
-          }]
+            totalSupplied: Number.isFinite(rawSupply) ? rawSupply : 0,
+            utilization:
+              Number.isFinite(rawUtilization) && rawUtilization >= 0 && rawUtilization <= 1
+                ? rawUtilization
+                : null,
+          }
         })
 
         return {
           id: pool.id,
           name: pool.metadata.name || pool.id.slice(0, 8),
           reserves,
-          assets: reserves.map((reserve) => reserve.assetId),
+          assets: pool.metadata.reserveList,
+          status: readPoolStatus(pool),
         }
       } catch (err) {
         console.warn(`[blend] failed loading pool ${poolId}:`, err)

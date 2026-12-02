@@ -21,9 +21,9 @@ jest.mock('@stellar/stellar-sdk', () => ({
 
 jest.mock('@/lib/network', () => ({
   getNetwork: () => ({
-    name: 'testnet',
+    name: 'mainnet',
     rpcUrl: 'https://rpc.invalid',
-    networkPassphrase: 'testnet',
+    networkPassphrase: ['Public Global Stellar Network', 'September 2015'].join(' ; '),
   }),
   getUsdcIssuer: () => 'GISSUER',
 }))
@@ -42,37 +42,38 @@ jest.mock('@blend-capital/blend-sdk', () => ({
 
 import { loadBlendPools } from '../blend'
 
-function reserve(assetId: string, supplyApy: number, utilization = 0.5) {
+function reserve(assetId: string, supplyApy: number, utilization = 0.5, totalSupplied = 10_000) {
   return {
     assetId,
-    totalSupply: () => 10_000n,
+    totalSupply: () => BigInt(totalSupplied),
+    totalSupplyFloat: () => totalSupplied,
     estSupplyApy: supplyApy,
     getUtilizationFloat: () => utilization,
   }
 }
 
 describe('Blend savings reserve data', () => {
-  const originalPoolIds = process.env.NEXT_PUBLIC_BLEND_POOL_IDS_TESTNET
+  const originalPoolIds = process.env.NEXT_PUBLIC_BLEND_POOL_IDS_MAINNET
 
   beforeEach(() => {
     mockPoolV1Load.mockReset()
     mockPoolV2Load.mockReset()
-    process.env.NEXT_PUBLIC_BLEND_POOL_IDS_TESTNET = 'CPOOL'
+    process.env.NEXT_PUBLIC_BLEND_POOL_IDS_MAINNET = 'CPOOL'
   })
 
   afterEach(() => {
-    if (originalPoolIds === undefined) delete process.env.NEXT_PUBLIC_BLEND_POOL_IDS_TESTNET
-    else process.env.NEXT_PUBLIC_BLEND_POOL_IDS_TESTNET = originalPoolIds
+    if (originalPoolIds === undefined) delete process.env.NEXT_PUBLIC_BLEND_POOL_IDS_MAINNET
+    else process.env.NEXT_PUBLIC_BLEND_POOL_IDS_MAINNET = originalPoolIds
   })
 
-  it('keeps APY attached to the reserve that supplies it and excludes unsupported assets', async () => {
+  it('keeps APY attached to the reserve that supplies it and marks unverified tokens as null code', async () => {
     mockPoolV2Load.mockResolvedValue({
       id: 'CPOOL',
-      metadata: { name: 'Pool', reserveList: [] },
+      metadata: { name: 'Pool', reserveList: ['CXLM', 'CUSDC', 'CUNKNOWN'], status: 0 },
       reserves: new Map([
-        ['CXLM', reserve('CXLM', 0.0123, 0.95)],
-        ['CUSDC', reserve('CUSDC', 0.0456, 0.2)],
-        ['CEURC', reserve('CEURC', 0.08)],
+        ['CXLM', reserve('CXLM', 0.0123, 0.95, 500)],
+        ['CUSDC', reserve('CUSDC', 0.0456, 0.2, 1200)],
+        ['CUNKNOWN', reserve('CUNKNOWN', 0.08, 0.4, 300)],
       ]),
     })
 
@@ -80,17 +81,19 @@ describe('Blend savings reserve data', () => {
       id: 'CPOOL',
       name: 'Pool',
       reserves: [
-        { assetId: 'CXLM', code: 'XLM', supplyApy: 0.0123, utilization: 0.95 },
-        { assetId: 'CUSDC', code: 'USDC', supplyApy: 0.0456, utilization: 0.2 },
+        { asset: 'CXLM', code: 'XLM', supplyApy: 0.0123, totalSupplied: 500, utilization: 0.95 },
+        { asset: 'CUSDC', code: 'USDC', supplyApy: 0.0456, totalSupplied: 1200, utilization: 0.2 },
+        { asset: 'CUNKNOWN', code: null, supplyApy: 0.08, totalSupplied: 300, utilization: 0.4 },
       ],
-      assets: ['CXLM', 'CUSDC'],
+      assets: ['CXLM', 'CUSDC', 'CUNKNOWN'],
+      status: 0,
     }])
   })
 
   it('preserves an unavailable protocol rate as null instead of displaying zero', async () => {
     mockPoolV2Load.mockResolvedValue({
       id: 'CPOOL',
-      metadata: { name: 'Pool', reserveList: [] },
+      metadata: { name: 'Pool', reserveList: ['CXLM'], status: 0 },
       reserves: new Map([['CXLM', reserve('CXLM', Number.NaN, Number.NaN)]]),
     })
 
