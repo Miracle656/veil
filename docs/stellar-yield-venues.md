@@ -77,6 +77,11 @@ Evidence:
   deposit and withdrawal requests, pool freeze/on-ice conditions.
 - [Blend Fixed pool on Stellar Expert](https://stellar.expert/explorer/public/contract/CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD).
 - [Blend backstop on Stellar Expert](https://stellar.expert/explorer/public/contract/CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7).
+- The Fixed pool's mainnet contract metadata identifies its USDC SAC
+  `CCW67TSZV3SSS3HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`, backstop
+  `CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7`, and backstop
+  token `CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM`; the latter
+  also has a [Stellar Expert contract page](https://stellar.expert/explorer/public/contract/CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM).
 
 Exit is a pool withdrawal, not a token transfer. It is instant while the pool
 is usable and enough reserve liquidity exists, subject to pool status and
@@ -96,8 +101,12 @@ Blend's official deposit-management documentation states:
 Evidence:
 
 - [Blend backstop deposit management](https://docs.blend.capital/tech-docs/core-contracts/backstop/deposit-management.md)
-- Contract instance read: `CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7`
-- [Pool metadata backstop result](https://stellar.expert/explorer/public/contract/CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7)
+- Backstop contract `CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7`:
+  [mainnet contract page](https://stellar.expert/explorer/public/contract/CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7);
+  its role is identified by the Fixed pool's contract metadata.
+- Backstop token `CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM`:
+  [mainnet contract page](https://stellar.expert/explorer/public/contract/CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM);
+  its role is identified by the Fixed pool's contract metadata.
 
 The backstop is a first-loss position. Share value can fall. The queue length
 is not assumed to be configurable here: official current docs state 17 days.
@@ -112,10 +121,13 @@ Live mainnet evidence on 2026-11-21:
 
 - Vault example:
   `CBNKCU3HGFKHFOF7JTGXQCNKE3G3DXS5RDBQUKQMIIECYKXPIOUGB2S3`,
-  verified as a live contract instance.
+  returned by the [DeFindex vault discovery API](https://api.defindex.io/vault/discover?network=mainnet)
+  and verified as a live contract instance.
 - Fixed Blend strategy:
   `CDB2WMKQQNVZMEBY7Q7GZ5C7E7IAFSNMZ7GGVD6WKTCEWK7XOIAVZSAP`,
-  verified as a live contract instance and returned by DeFindex `/strategies`.
+  returned as `blend_autocompound_fixed` by the
+  [DeFindex strategies API](https://api.defindex.io/strategies?network=mainnet)
+  and verified as a live contract instance.
 - The factory address was not retrievable without credentials in this
   environment. **UNVERIFIED.**
 
@@ -138,14 +150,19 @@ interface and the protocol is a constant-product AMM. The repository routes
 through the Soroswap SDK and requests SOROSWAP, PHOENIX, AQUA, and SDEX
 protocols.
 
-Verified via the live Soroswap SDK contract-address API on 2026-11-21:
+Verified via Soroswap's official
+[deployed-addresses page](https://docs.soroswap.finance/amm/technical-reference/deployed-addresses)
+on 2026-11-21:
 
 - Factory:
   `CA4HEQTL2WPEUYKYKCDOHCDNIV4QHNJ7EL4J4NQ6VADP7SYHVRYZ7AW2`
+  ([Stellar Expert](https://stellar.expert/explorer/public/contract/CA4HEQTL2WPEUYKYKCDOHCDNIV4QHNJ7EL4J4NQ6VADP7SYHVRYZ7AW2))
 - Router:
   `CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH`
+  ([Stellar Expert](https://stellar.expert/explorer/public/contract/CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH))
 - Aggregator:
   `CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4`
+  ([Stellar Expert](https://stellar.expert/explorer/public/contract/CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4))
 
 All three returned `EXISTS` from mainnet contract-instance ledger reads.
 Specific pair contract IDs remain pair-dependent and were not enumerated.
@@ -155,6 +172,8 @@ Evidence:
 - [Soroswap AMM](https://docs.soroswap.finance/amm.md)
 - [Soroswap supported venues](https://docs.soroswap.finance/aggregator/supported-amms.md)
 - [Soroswap technical reference](https://docs.soroswap.finance/amm/technical-reference)
+- [Soroswap deployed addresses](https://docs.soroswap.finance/amm/technical-reference/deployed-addresses):
+  lists the Factory, Router, and Aggregator v3 IDs above by role.
 - Repo integration: `frontend/wallet/lib/soroswap.ts`
 
 Adding liquidity creates pair shares. Removing liquidity is the exit and is
@@ -176,7 +195,10 @@ The exact AQUA ICE locker contract or ICE receipt contract is also **UNVERIFIED*
 Evidence:
 
 - [Aquarius website](https://aqua.network)
-- [Aquarius AMM pool API](https://amm-api.aqua.network/pools/?format=json&size=1)
+- [Aquarius AMM pool API](https://amm-api.aqua.network/pools/?format=json&size=1):
+  returned sample pool `CANVVFXNIB7JKXLO2QB74BPQIBOSE73G7ABAQDU5FJQ4XOYTGVUOVDVN`
+  and its `share_token_address`.
+- [Sample pool on Stellar Expert](https://stellar.expert/explorer/public/contract/CANVVFXNIB7JKXLO2QB74BPQIBOSE73G7ABAQDU5FJQ4XOYTGVUOVDVN).
 - [Aquarius official GitHub organization](https://github.com/AquariusDeFi)
 - Repo-registered AQUA issuer:
   `GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA`
@@ -215,7 +237,9 @@ ordinary transferable debt receipts.
 Evidence:
 
 - [Slender official UI source](https://github.com/eq-lab/slender-ui)
-- [Slender generated contract constants](https://raw.githubusercontent.com/eq-lab/slender-ui/main/packages/app/src/shared/stellar/constants/contracts.ts)
+- [Slender generated contract constants](https://raw.githubusercontent.com/eq-lab/slender-ui/main/packages/app/src/shared/stellar/constants/contracts.ts):
+  maps `SLENDER_POOL` and the XLM/USDC/XRP sToken and debt-token constant names
+  to the IDs listed above.
 - [Slender sToken binding](https://raw.githubusercontent.com/eq-lab/slender-ui/main/contract-bindings/stoken/src/index.ts)
 - [Slender debt-token binding](https://raw.githubusercontent.com/eq-lab/slender-ui/main/contract-bindings/debttoken/src/index.ts)
 
@@ -245,7 +269,9 @@ contract registry or read-only contract interface is available.
 Upshift's live mainnet vault listing returned
 `CCL3WITWFFXIHV2I52ECV5DPIEOFSTU3PBPR53ILPLF2IP5KHECXRUTY` for Gami
 earnUSDC. The live contract-instance ledger read returned `EXISTS` on
-2026-11-21.
+2026-11-21. The ID and vault name are returned by the
+[Upshift live vault API](https://api.upshift.finance/v1/tokenized_vaults);
+the contract also has a [Stellar Expert page](https://stellar.expert/explorer/public/contract/CCL3WITWFFXIHV2I52ECV5DPIEOFSTU3PBPR53ILPLF2IP5KHECXRUTY).
 
 Upshift describes Stellar vault shares as fungible share tokens issued by the
 vault contract itself, with ERC-4626-style accounting. Its redemption is
@@ -338,11 +364,6 @@ underlying source of yield.
 - Slender sTokens are supply receipts with a transfer interface; debt receipts
   are not transfer receipts.
 
-The only downstream issue/numbering found in the repository was savings in
-ADR 0005 and the existing vault contract. No repository reference to issue
-#1277 or a restaking/savings issue set was found. That conclusion should be
-linked to GitHub issue data if #1277 contains additional downstream work.
-
 ## Recommendation
 
 **Recommend direct Blend Fixed V2 for Veil savings routing.**
@@ -368,6 +389,13 @@ bad-debt and smart-contract risk, and bTokens cannot leave the address.
 Gami or DeFindex can add token/transfer composability, but also add extra
 contracts, fees and operational roles.
 
+This is not a claim that Blend is risk-free: on February 22, 2026, oracle
+manipulation drained approximately $10.97 million from YieldBlox's
+community-managed Blend V2 pool, distinct from Veil's Fixed V2 pool; Script3
+said no other Blend pools were affected
+([incident summary](https://rekt.news/yieldblox-rekt),
+[Script3 statement](https://x.com/script3official/status/2025403423840141450)).
+
 This recommendation changes if a verified direct-Blend rate becomes lower after
 fees/risk adjustment; if pool liquidity or freeze conditions make redemption
 unreliable; if Gami or DeFindex demonstrates materially different non-Blend
@@ -387,5 +415,3 @@ verified, transferable receipt and a clear liquidation model.
   pair.
 - Gami earnUSDC exact on-chain share transfer/approval interface and transfer
   restrictions.
-- Any issue-ID mapping for downstream savings/restaking work. #1277 was not
-  present in the repository files checked.
