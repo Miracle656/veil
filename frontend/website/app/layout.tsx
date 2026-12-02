@@ -26,12 +26,12 @@ export const metadata: Metadata = {
   // Never the deployment URL — see lib/site.ts for what that cost.
   metadataBase: new URL(SITE_URL),
   applicationName: SITE_NAME,
-  title: 'Veil: a dollar wallet that spends in your currency',
+  title: 'Veil: the passkey wallet for everyday money on Stellar',
   description:
-    'Keep your balance in digital dollars and read it in your own currency. Approve every payment with your face or fingerprint. No seed phrase, no network fee. Live on Stellar.',
+    'Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank. No seed phrase: your face or fingerprint is the key. Live on Stellar.',
   keywords: ['Stellar', 'Soroban', 'WebAuthn', 'passkey', 'smart wallet', 'crypto', 'biometric'],
   ...socialMetadata({
-    title: 'Veil: a dollar wallet that spends in your currency',
+    title: 'Veil: the passkey wallet for everyday money on Stellar',
     description: 'Hold digital dollars, read them in your own currency, and approve every payment with your face or fingerprint.',
     path: '/',
   }),
