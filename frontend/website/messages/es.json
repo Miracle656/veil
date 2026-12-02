@@ -1,10 +1,10 @@
 {
   "metadata": {
-    "title": "Veil: una billetera en dólares que gasta en tu moneda",
-    "description": "Guarda tu saldo en dólares digitales y míralo en naira, cedi, chelín o rand. Aprueba cada pago con tu rostro o tu huella. Sin frase semilla ni comisión de red. Activa en Stellar.",
-    "ogTitle": "Veil: una billetera en dólares que gasta en tu moneda",
+    "title": "Veil: la billetera con passkey para el dinero diario en Stellar",
+    "description": "Guarda dólares, envíalos en segundos, compra saldo, paga servicios y retira a tu banco. Sin frase semilla: tu rostro o tu huella es la llave. Activa en Stellar.",
+    "ogTitle": "Veil: la billetera con passkey para el dinero diario en Stellar",
     "ogDescription": "Guarda dólares digitales, míralos en tu propia moneda y aprueba cada pago con tu rostro o tu huella. Activa en la red principal de Stellar.",
-    "twitterTitle": "Veil: una billetera en dólares que gasta en tu moneda",
+    "twitterTitle": "Veil: la billetera con passkey para el dinero diario en Stellar",
     "twitterDescription": "Guarda dólares digitales y aprueba pagos con tu huella. Sin frase semilla ni comisión de red."
   },
   "home": {
