@@ -86,10 +86,16 @@ export const CONNECT_TEST_APPS: Record<string, ConnectApp> = {
     name: 'Stake-Sync (test)',
     origins: ['http://localhost:3000'],
   },
+  // Testnet only, for one real bridge() through the popup before anything is
+  // listed on mainnet. Checked on testnet 2026-12-02: the wrapper runs the same
+  // code as the mainnet one (hash b5227c305b916c80a81d675dd8fbd8103e7d62e91c501e044ec93e365e686cd8)
+  // and is set up with Circle's testnet TokenMessengerMinter and testnet USDC.
   'xebra-test': {
     id: 'xebra-test',
     name: 'Xebra (test)',
     origins: ['http://localhost:3000'],
+    contracts: { testnet: ['CBFPNKGW74AVIC6JKUABIRWI2B4ZJWPSJTVGQD2VTMGCK3BSRR2AW7JC'] },
+    spenders: { testnet: ['CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP'] },
   },
 }
 

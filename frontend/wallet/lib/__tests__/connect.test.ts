@@ -442,3 +442,34 @@ describe('Xebra registration', () => {
     expect(isAllowedOrigin(test, 'https://xebra.exchange')).toBe(false)
   })
 })
+
+describe('Xebra test entry: testnet only', () => {
+  const WRAPPER = 'CBFPNKGW74AVIC6JKUABIRWI2B4ZJWPSJTVGQD2VTMGCK3BSRR2AW7JC'
+  const CIRCLE_TESTNET = 'CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP'
+  const MAINNET_WRAPPER = 'CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR'
+  const CIRCLE_MAINNET = 'CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL'
+  const test = getConnectApp('xebra-test')!
+  const live = getConnectApp('xebra')!
+
+  it('may call its wrapper and give Circle’s messenger an allowance, on testnet', () => {
+    expect(isAllowedContract(test, 'testnet', WRAPPER)).toBe(true)
+    expect(isAllowedSpender(test, 'testnet', CIRCLE_TESTNET)).toBe(true)
+  })
+
+  it('has nothing on mainnet', () => {
+    for (const c of [WRAPPER, MAINNET_WRAPPER]) expect(isAllowedContract(test, 'mainnet', c)).toBe(false)
+    for (const sp of [CIRCLE_TESTNET, CIRCLE_MAINNET]) expect(isAllowedSpender(test, 'mainnet', sp)).toBe(false)
+  })
+
+  it('leaves the real Xebra entry with no contract and no spender on either network', () => {
+    for (const net of ['mainnet', 'testnet'] as const) {
+      for (const c of [WRAPPER, MAINNET_WRAPPER]) expect(isAllowedContract(live, net, c)).toBe(false)
+      for (const sp of [CIRCLE_TESTNET, CIRCLE_MAINNET]) expect(isAllowedSpender(live, net, sp)).toBe(false)
+    }
+  })
+
+  it('does not let the wrapper itself, or anything else, be the spender', () => {
+    expect(isAllowedSpender(test, 'testnet', WRAPPER)).toBe(false)
+    expect(isAllowedSpender(test, 'testnet', CIRCLE_MAINNET)).toBe(false)
+  })
+})
