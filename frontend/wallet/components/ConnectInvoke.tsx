@@ -61,11 +61,11 @@ export function ConnectInvoke({
 
   useEffect(() => {
     let live = true
-    previewInvoke(request, wallet)
+    previewInvoke(request, wallet, app)
       .then((preview) => { if (live) setStage({ at: 'review', preview }) })
       .catch((err) => { if (live) setStage({ at: 'stopped', reason: plain(err) }) })
     return () => { live = false }
-  }, [request, wallet])
+  }, [request, wallet, app])
 
   if (stage.at === 'reading') {
     return (
@@ -98,7 +98,7 @@ export function ConnectInvoke({
   const approve = async () => {
     setStage({ at: 'sending', preview })
     try {
-      const done = await runInvoke(request, wallet, preview)
+      const done = await runInvoke(request, wallet, preview, app)
       onDone({
         ok: true,
         type: 'invoke',
@@ -132,9 +132,20 @@ export function ConnectInvoke({
       {request.args.length > 0 && (
         <div>
           <p style={label}>With these values</p>
-          {request.args.map((a, i) => (
-            <p key={i} style={mono}>{i + 1}. {a.value} <span style={{ opacity: 0.5 }}>({a.type})</span></p>
-          ))}
+          {request.args.map((a, i) =>
+            a.type === 'struct' ? (
+              <div key={i}>
+                <p style={mono}>{i + 1}. <span style={{ opacity: 0.5 }}>(struct)</span></p>
+                {a.fields.map((f) => (
+                  <p key={f.name} style={{ ...mono, marginLeft: '0.9rem' }}>
+                    {f.name} = {f.value} <span style={{ opacity: 0.5 }}>({f.type})</span>
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p key={i} style={mono}>{i + 1}. {a.value} <span style={{ opacity: 0.5 }}>({a.type})</span></p>
+            ),
+          )}
         </div>
       )}
 
@@ -149,7 +160,9 @@ export function ConnectInvoke({
         }}
       >
         <p style={{ fontWeight: 600 }}>
-          {preview.movements.length > 0 ? 'Money this will take from you' : 'This does not take any money from you'}
+          {preview.movements.length > 0 || preview.allowances.length > 0
+            ? 'Money this will take from you'
+            : 'This does not take any money from you'}
         </p>
         {preview.movements.map((m, i) => (
           <div key={i}>
@@ -166,6 +179,16 @@ export function ConnectInvoke({
                 <p style={mono}>{m.token}</p>
               </>
             )}
+          </div>
+        ))}
+        {preview.allowances.map((a, i) => (
+          <div key={`allowance-${i}`}>
+            <p>
+              Lets this contract take up to {a.amount} {a.code} from your{' '}
+              {a.from === 'wallet' ? 'wallet' : 'spending account'}, and only until about{' '}
+              {Math.max(1, Math.round((a.expiresInLedgers * 5) / 60))} minutes from now
+            </p>
+            <p style={mono}>{a.spender}</p>
           </div>
         ))}
         <p style={label}>Network fee: about {preview.feeXlm} XLM, paid from your spending account.</p>

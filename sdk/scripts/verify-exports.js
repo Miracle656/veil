@@ -195,6 +195,16 @@ try {
   )
 
   const shipped = new Set(packed.files.map((file) => file.path))
+  // #1400: prevent test-only files from leaking into the npm package.
+  const forbidden = packed.files.map((file) => file.path).filter((file) =>
+    /(?:^|\/)__tests__(?:\/|$)|(?:^|\/)__snapshots__(?:\/|$)|\.test\.|\.spec\.|\.stories\.|\.story\./i.test(file),
+  )
+  if (forbidden.length) fail(`test/story files leaked into tarball: ${forbidden.join(', ')}`)
+
+  // React Native imports source directly; these entry points must remain packed.
+  for (const required of ['src/index.ts', 'src/vanilla.ts', 'src/stellarWalletsKit.ts']) {
+    if (!shipped.has(required)) fail(`React Native source entry point missing from tarball: ${required}`)
+  }
   const tarball = path.join(tmp, packed.filename)
 
   const consumerDir = path.join(tmp, 'consumer')

@@ -37,6 +37,14 @@ export type ConnectApp = {
    * first, because the user will be asked to approve what it does.
    */
   contracts?: Partial<Record<ConnectNetwork, string[]>>
+  /**
+   * Contracts that may be given a short, capped allowance by one of this app's calls, per network,
+   * each written in full. An app with no list cannot ask for an `approve` at all. A spender here is
+   * a contract that pulls the person's tokens with `transfer_from` inside the same transaction, such
+   * as Circle's token messenger: read it before adding it, because the person is asked to let it take
+   * the amount shown. See `readAuthEntries` for what an allowance may be.
+   */
+  spenders?: Partial<Record<ConnectNetwork, string[]>>
   /** Any contract may be asked for. Only ever set on the local demo app. */
   anyContract?: boolean
 }
@@ -53,6 +61,17 @@ export const CONNECT_APPS: Record<string, ConnectApp> = {
     name: 'Stake-Sync',
     origins: ['https://usestakesync.xyz', 'https://www.usestakesync.xyz'],
   },
+  // Xebra, a USDC bridge over Circle's CCTP. Registered 2026-12-01 for sign-in
+  // and payments. It has NO contract list yet, on purpose: its bridge contract
+  // CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR was checked on
+  // mainnet (it is configured with Circle's TokenMessengerMinter and the real
+  // USDC contract), but its source has not been read against the deployed
+  // code, and the rule above is to read a contract before listing it.
+  xebra: {
+    id: 'xebra',
+    name: 'Xebra',
+    origins: ['https://xebra.exchange'],
+  },
 }
 
 /**
@@ -65,6 +84,11 @@ export const CONNECT_TEST_APPS: Record<string, ConnectApp> = {
   'stakesync-test': {
     id: 'stakesync-test',
     name: 'Stake-Sync (test)',
+    origins: ['http://localhost:3000'],
+  },
+  'xebra-test': {
+    id: 'xebra-test',
+    name: 'Xebra (test)',
     origins: ['http://localhost:3000'],
   },
 }
@@ -102,20 +126,41 @@ export function isAllowedContract(app: ConnectApp, network: ConnectNetwork, cont
   return (app.contracts?.[network] ?? []).includes(contract)
 }
 
+/**
+ * May an allowance of this app's call be given to this spender on this network? Only the listed ones.
+ * There is no exception for the demo app: an allowance is never open-ended.
+ */
+export function isAllowedSpender(app: ConnectApp, network: ConnectNetwork, spender: string): boolean {
+  return (app.spenders?.[network] ?? []).includes(spender)
+}
+
 // ── Requests ────────────────────────────────────────────────────────────────
 
 export type ConnectAsset = 'USDC' | 'XLM'
 
-/** The kinds of value a contract call may carry. Lists and maps are not in the pilot. */
+/** The kinds of single value a contract call may carry. */
 export const INVOKE_ARG_TYPES = [
   'address', 'bool', 'u32', 'i32', 'u64', 'i64', 'u128', 'i128', 'string', 'symbol', 'bytes',
 ] as const
 export type InvokeArgType = (typeof INVOKE_ARG_TYPES)[number]
 
-/** One argument. The value is always text, so a large number survives JSON unchanged. */
-export type InvokeArg = { type: InvokeArgType; value: string }
+/** A single value. The value is always text, so a large number survives JSON unchanged. */
+export type ScalarArg = { type: InvokeArgType; value: string }
+
+/** One named field of a struct. Only single values: a struct inside a struct is not carried. */
+export type StructField = { name: string; type: InvokeArgType; value: string }
+
+/**
+ * A Soroban `#[contracttype]` struct: named fields, each one single value. Lists and maps are not
+ * carried.
+ */
+export type StructArg = { type: 'struct'; fields: StructField[] }
+
+export type InvokeArg = ScalarArg | StructArg
 
 export const MAX_INVOKE_ARGS = 12
+/** Most fields one struct may carry. */
+export const MAX_STRUCT_FIELDS = 16
 
 export type ConnectRequest =
   | { type: 'connect'; id: string }
@@ -174,6 +219,35 @@ function argProblem(type: InvokeArgType, value: string): string | null {
   return value.length <= MAX_STRING ? null : `is longer than ${MAX_STRING} characters`
 }
 
+/** The fields of a struct, checked one by one, or why they cannot be used. */
+function parseStructFields(raw: unknown): { ok: true; fields: StructField[] } | { ok: false; problem: string } {
+  if (!Array.isArray(raw) || raw.length === 0) return { ok: false, problem: 'needs a list of fields' }
+  if (raw.length > MAX_STRUCT_FIELDS) {
+    return { ok: false, problem: `has more than ${MAX_STRUCT_FIELDS} fields` }
+  }
+  const fields: StructField[] = []
+  const seen = new Set<string>()
+  for (let j = 0; j < raw.length; j++) {
+    const f = raw[j] as Record<string, unknown> | null
+    const name = f && typeof f === 'object' ? f.name : undefined
+    const type = f && typeof f === 'object' ? f.type : undefined
+    const value = f && typeof f === 'object' ? f.value : undefined
+    if (typeof name !== 'string' || !SYMBOL.test(name)) {
+      return { ok: false, problem: `field ${j + 1} has a name that is not a symbol` }
+    }
+    if (seen.has(name)) return { ok: false, problem: `names the field ${name} twice` }
+    seen.add(name)
+    if (typeof type !== 'string' || !(INVOKE_ARG_TYPES as readonly string[]).includes(type)) {
+      return { ok: false, problem: `field ${name} has a type Veil does not carry` }
+    }
+    if (typeof value !== 'string') return { ok: false, problem: `field ${name} must be given as text` }
+    const problem = argProblem(type as InvokeArgType, value)
+    if (problem) return { ok: false, problem: `field ${name} ${problem}` }
+    fields.push({ name, type: type as InvokeArgType, value })
+  }
+  return { ok: true, fields }
+}
+
 function parseInvokeArgs(raw: unknown): { ok: true; args: InvokeArg[] } | { ok: false; reason: string } {
   if (raw === undefined) return { ok: true, args: [] }
   if (!Array.isArray(raw)) return { ok: false, reason: 'The call arguments are not a list.' }
@@ -185,6 +259,12 @@ function parseInvokeArgs(raw: unknown): { ok: true; args: InvokeArg[] } | { ok: 
     const a = raw[i] as Record<string, unknown> | null
     const type = a && typeof a === 'object' ? a.type : undefined
     const value = a && typeof a === 'object' ? a.value : undefined
+    if (type === 'struct') {
+      const parsed = parseStructFields(a?.fields)
+      if (!parsed.ok) return { ok: false, reason: `Argument ${i + 1} ${parsed.problem}.` }
+      args.push({ type: 'struct', fields: parsed.fields })
+      continue
+    }
     if (typeof type !== 'string' || !(INVOKE_ARG_TYPES as readonly string[]).includes(type)) {
       return { ok: false, reason: `Argument ${i + 1} has a type Veil does not carry.` }
     }

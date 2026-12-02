@@ -33,6 +33,7 @@ import {
 } from 'react-native';
 
 import { Button, Card, Screen } from '../../components/ui';
+import { SavingsRiskDisclosure } from '../../components/SavingsRiskDisclosure';
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller';
 
 import { ArrowUpIcon, BackIcon } from '../../components/icons';
@@ -49,6 +50,7 @@ import {
   type ProposalStatus,
 } from '../../lib/agentMessages';
 import { useNetwork } from '../../hooks/useNetwork';
+import { isBlendDepositIntent } from '../../lib/blend';
 import { threadBottomInset } from '../../lib/agentComposer';
 import { historyFromMessages, sendAgentMessage, type AgentReply } from '../../lib/agentClient';
 import { setCashOutHandoff } from '../../lib/cashOutHandoff';
@@ -606,10 +608,13 @@ function SwapHandoff({ intent }: { intent: { from: string; to: string; amount?: 
  */
 function InvestHandoff({ intent }: { intent: import('../../lib/agentMessages').InvestIntent }) {
   const router = useRouter();
+  const { network } = useNetwork();
+  const isBlend = isBlendDepositIntent(intent, network);
   return (
-    <View style={{ marginTop: 10 }}>
+    <View style={{ marginTop: 10, gap: 10 }}>
+      <SavingsRiskDisclosure variant={isBlend ? 'blend' : 'general'} network={network} />
       <Button
-label="Open Earn Section"
+        label="Open Earn Section"
         onPress={() => {
           const code = intent.code ?? intent.asset?.code ?? '';
           const issuer = intent.issuer ?? intent.asset?.issuer ?? '';

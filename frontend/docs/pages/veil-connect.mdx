@@ -128,8 +128,26 @@ app.
 | `symbol` | Up to 32 letters, digits or `_` | `{ type: 'symbol', value: 'gold' }` |
 | `bytes` | Hex, no `0x` | `{ type: 'bytes', value: 'deadbeef' }` |
 
-At most 12 arguments. Lists, maps and structs are not carried yet. If your
-function needs one, tell us.
+A struct is an argument of its own, with named fields. Each field is one of the
+single values above:
+
+```js
+{
+  type: 'struct',
+  fields: [
+    { name: 'user', type: 'address', value: address },
+    { name: 'amount', type: 'i128', value: '100000000' },
+    { name: 'deadline', type: 'u64', value: '1767225600' },
+  ],
+}
+```
+
+The order of the fields does not matter: Veil sorts them the way Soroban
+expects. At most 16 fields, names written as symbols, no name twice, and no
+struct inside a struct. The person sees every field before they approve.
+
+At most 12 arguments. Lists and maps are not carried yet. If your function needs
+one, tell us.
 
 ### Writing your contract for Veil
 
@@ -149,8 +167,10 @@ pub fn join_challenge(env: Env, user: Address, challenge: u32, stake: i128) {
 ```
 
 - Take tokens with the token's `transfer`, as above. **Do not use `approve`
-  and `transfer_from`**: Veil refuses any call that gives a contract a
-  standing allowance.
+  and `transfer_from`** unless your call has to hand tokens to another
+  contract that pulls them itself, as Circle's token messenger does. Veil
+  refuses any call that gives a contract a standing allowance. The one
+  exception is described in [A short allowance](#a-short-allowance).
 - Keep the amount within the pilot limit: 1000 USDC or 1000 XLM per request.
 - The person needs a little XLM in their spending account for the network
   fee. If they have none, Veil tells them to add some. Veil adds no fee of its
@@ -164,6 +184,7 @@ really do and shows it:
 - your app's name, the contract and the function;
 - every value you sent;
 - every token amount leaving their wallet, and the full address it goes to;
+- any allowance the call gives, who it is for, how much, and for how long;
 - the network fee;
 - on request, the full list of calls they are approving.
 
@@ -172,11 +193,28 @@ really do and shows it:
 Whatever your contract does, Veil will not ask the person to approve:
 
 - a contract that is not registered for your app on that network;
-- `approve` on any token;
+- `approve` on any token, except the short allowance described next;
 - any call into the person's own wallet contract;
 - deploying a contract;
 - more than 1000 XLM or 1000 USDC leaving in one request;
 - a call that needs approval from an address that is not the person's.
+
+### A short allowance
+
+Some contracts cannot be paid with a plain `transfer`. Circle's token
+messenger, which burns USDC to send it to another chain, takes the tokens
+itself with `transfer_from`, so the call first has to `approve` it. Veil allows
+that one case, and only when **all** of these hold:
+
+- the token is XLM or USDC;
+- the allowance is given by the person's own address, the one approving;
+- the contract being allowed is on your app's list of spenders for that
+  network. We read it before listing it, as we do your contracts;
+- the amount is not more than 1000 (the same limit as one request);
+- it ends within 150 ledgers (about twelve minutes) of now.
+
+Anything else is refused as before. The person sees the allowance next to the
+money that leaves: how much, which contract may take it, and how long it lasts.
 
 If what the call would do changes between the screen the person read and the
 moment they approve, nothing is signed and they are asked to start again.
@@ -294,6 +332,8 @@ Send us:
 4. **If you call contracts**, the contract id on each network and its source.
    We read a contract before registering it, because your users will be asked
    to approve what it does.
+5. **If a call gives an allowance**, the contract that takes the tokens, on each
+   network, and why. See [A short allowance](#a-short-allowance).
 
 You get back an app id to pass to `VeilConnect.init`.
 
