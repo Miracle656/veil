@@ -24,11 +24,14 @@ export function socialMetadata({
   description,
   path,
   locale = 'en_US',
+  image = OG_IMAGE,
 }: {
   title: string
   description: string
   path: string
   locale?: string
+  /** A page with its own preview picture passes it here; everything else gets the site's. */
+  image?: typeof OG_IMAGE
 }): Pick<Metadata, 'openGraph' | 'twitter'> {
   return {
     openGraph: {
@@ -38,13 +41,13 @@ export function socialMetadata({
       siteName: 'Veil',
       type: 'website',
       locale,
-      images: [OG_IMAGE],
+      images: [image],
     },
     twitter: {
       card: 'summary_large_image',
       title,
       description,
-      images: [OG_IMAGE.url],
+      images: [image.url],
     },
   }
 }
