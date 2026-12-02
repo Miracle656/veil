@@ -21,13 +21,7 @@ import {
   type VaultWithdrawal,
 } from '@/lib/vault'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
-import { VaultPositionHistory } from '@/components/VaultPositionHistory'
-import {
-  formatAbsoluteTimestamp,
-  queueMaturityTimestamp,
-  VAULT_COPY,
-  type VaultPositionValueSnapshot,
-} from '@/lib/vaultPresentation'
+import { formatAbsoluteTimestamp } from '@/lib/vaultPresentation'
 
 const VAULT_STORAGE_KEY = 'veil_vault_contract'
 
@@ -79,8 +73,6 @@ export default function VaultPage() {
   const [depositAmount, setDepositAmount] = useState('')
   const [recipient, setRecipient] = useState('')
   const [withdrawalAmount, setWithdrawalAmount] = useState('')
-  const [depositTermsAcknowledged, setDepositTermsAcknowledged] = useState(false)
-  const positionValueHistory: readonly VaultPositionValueSnapshot[] = []
 
   useEffect(() => {
     const walletAddress = walletSession.getItem('invisible_wallet_address')
@@ -213,10 +205,7 @@ export default function VaultPage() {
       contractId,
       amountXlm: depositAmount,
     }), true)
-    if (succeeded) {
-      setDepositAmount('')
-      setDepositTermsAcknowledged(false)
-    }
+    if (succeeded) setDepositAmount('')
   }
 
   async function handleQueue(event: FormEvent): Promise<void> {
@@ -384,12 +373,16 @@ export default function VaultPage() {
               )}
             </section>
 
-            <VaultPositionHistory history={positionValueHistory} />
-
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
               <section className="card">
                 <h2 style={sectionHeadingStyle}>Deposit XLM</h2>
                 <p style={sectionCopyStyle}>Move XLM from the active account into this vault.</p>
+                {details && (
+                  <p style={{ ...sectionCopyStyle, marginTop: '0.5rem' }}>
+                    Withdrawals must be queued and cannot execute for {formatDelay(details.config.delaySeconds)}.
+                    The delay is fixed by this vault contract.
+                  </p>
+                )}
                 <form onSubmit={handleDeposit} style={{ marginTop: '1rem' }}>
                   <label style={labelStyle}>AMOUNT</label>
                   <input
@@ -401,37 +394,10 @@ export default function VaultPage() {
                     onChange={(event) => setDepositAmount(event.target.value)}
                     placeholder="0.00"
                   />
-                  <div
-                    style={{
-                      marginTop: '0.875rem',
-                      padding: '0.875rem',
-                      borderRadius: '12px',
-                      border: '1px solid rgba(197,160,89,0.25)',
-                      background: 'rgba(197,160,89,0.06)',
-                    }}
-                  >
-                    <p style={labelStyle}>{VAULT_COPY.exitTermsTitle.toUpperCase()}</p>
-                    <p style={{ ...sectionCopyStyle, marginTop: 0 }}>
-                      Withdrawals enter a <strong>{formatDelay(details?.config.delaySeconds ?? 0)}</strong> queue.
-                      The queue starts at confirmation and the withdrawal cannot execute before its maturity date.
-                    </p>
-                    <p style={{ ...sectionCopyStyle, color: 'rgb(255,150,150)', marginTop: '0.5rem' }}>
-                      {VAULT_COPY.riskFirstLoss}
-                    </p>
-                    <label style={{ ...labelStyle, display: 'flex', alignItems: 'flex-start', gap: '0.5rem', marginTop: '0.75rem', marginBottom: 0, letterSpacing: 0, fontFamily: 'Inter, sans-serif', fontSize: '0.8125rem', color: 'var(--off-white)' }}>
-                      <input
-                        type="checkbox"
-                        checked={depositTermsAcknowledged}
-                        onChange={(event) => setDepositTermsAcknowledged(event.target.checked)}
-                        style={{ marginTop: '0.125rem' }}
-                      />
-                      <span>{VAULT_COPY.depositConfirmation}</span>
-                    </label>
-                  </div>
                   <button
                     className="btn-gold"
                     type="submit"
-                    disabled={action !== null || !isOwner || depositAmount.length === 0 || !depositTermsAcknowledged}
+                    disabled={action !== null || !isOwner || depositAmount.length === 0}
                     style={{ marginTop: '0.75rem' }}
                   >
                     {action === 'deposit' ? 'Depositing...' : 'Deposit'}
@@ -502,12 +468,6 @@ export default function VaultPage() {
                     const pending = !withdrawal.cancelled && !withdrawal.executed
                     const ready = pending && now >= withdrawal.unlockAt
                     const status = withdrawalStatus(withdrawal, now)
-                    const derivedMaturity = details
-                      ? queueMaturityTimestamp(withdrawal.queuedAt, details.config.delaySeconds)
-                      : withdrawal.unlockAt
-                    const maturityTimestamp = withdrawal.unlockAt === derivedMaturity
-                      ? withdrawal.unlockAt
-                      : derivedMaturity
                     const currentAction = action === `cancel-${withdrawal.id}`
                       || action === `execute-${withdrawal.id}`
 
@@ -533,33 +493,11 @@ export default function VaultPage() {
                           <InfoRow label="Amount" value={`${withdrawal.amountXlm} XLM`} />
                           <InfoRow label="Destination" value={withdrawal.to} mono />
                           <InfoRow label="Queued" value={formatTimestamp(withdrawal.queuedAt)} />
-                          <InfoRow
-                            label={pending ? VAULT_COPY.maturityLabel : 'Matured'}
-                            value={formatTimestamp(maturityTimestamp)}
-                          />
+                          <InfoRow label="Unlocks" value={formatTimestamp(withdrawal.unlockAt)} />
                         </div>
 
                         {pending && (
                           <>
-                            <div
-                              role="status"
-                              aria-label="Queued withdrawal terms"
-                              style={{
-                                display: 'grid',
-                                gap: '0.375rem',
-                                marginTop: '1rem',
-                                padding: '0.875rem',
-                                borderRadius: '12px',
-                                background: 'rgba(255,255,255,0.02)',
-                                border: '1px solid var(--border-dim)',
-                                fontSize: '0.8125rem',
-                                lineHeight: 1.5,
-                              }}
-                            >
-                              <strong>{VAULT_COPY.emissionsQueued}</strong>
-                              <strong>{VAULT_COPY.interestQueued}</strong>
-                              <span style={{ color: 'rgba(246,247,248,0.55)' }}>{VAULT_COPY.cancellation}</span>
-                            </div>
                             <div style={{ display: 'grid', gridTemplateColumns: ready ? '1fr 1fr' : '1fr', gap: '0.75rem', marginTop: '1rem' }}>
                               <button
                                 className="btn-ghost"
@@ -574,7 +512,7 @@ export default function VaultPage() {
                                   true,
                                 )}
                               >
-                                {action === `cancel-${withdrawal.id}` ? VAULT_COPY.cancelPending : VAULT_COPY.cancelLabel}
+                                {action === `cancel-${withdrawal.id}` ? 'Cancelling...' : 'Cancel withdrawal'}
                               </button>
                               {ready && (
                                 <button
