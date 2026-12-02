@@ -279,7 +279,7 @@ function Money({ w }: { w: Wrapped }) {
           )}
           <div className="rule" />
           <div className="total">
-            <span>TOTAL</span>
+            <span>IN + OUT</span>
             <b>
               <Count to={total} format={usd} />
             </b>
@@ -288,6 +288,9 @@ function Money({ w }: { w: Wrapped }) {
         </div>
         <p className="sw-quip sw-in" style={at(3)}>
           {moneyQuip(total)}
+        </p>
+        <p className="sw-note sw-in" style={at(4)}>
+          The total adds what came in to what went out, so money that passed through is counted both ways.
         </p>
         {unpricedMoves > 0 && (
           <p className="sw-note sw-in" style={at(4)}>
@@ -372,6 +375,11 @@ function People({ w }: { w: Wrapped }) {
       <p className="sw-quip sw-in" style={at(8)}>
         In all, {plural(w.people.unique, 'different account')} sent you money or got some from you.
       </p>
+      {w.people.oneOffs >= 5 && (
+        <p className="sw-note sw-in" style={at(9)}>
+          You paid <b>{int(w.people.oneOffs)}</b> of them exactly once. Bills, airtime and exchange deposits use a fresh address each time, so those are probably a few services, not {int(w.people.oneOffs)} people.
+        </p>
+      )}
     </div>
   )
 }

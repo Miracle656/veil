@@ -135,12 +135,14 @@ export const PERSONA: Record<PersonaId, { name: string; line: string; trait: str
 
 /** The four numbers worth putting on a card, in order of how much they say. */
 export function headlineStats(w: Wrapped): { label: string; value: string }[] {
-  const moved = w.money.sentUsd + w.money.receivedUsd
   const out: { label: string; value: string }[] = [
     { label: 'Transactions', value: int(w.totals.transactions) },
     { label: 'Days active', value: int(w.totals.activeDays) },
   ]
-  if (moved > 0) out.push({ label: 'Moved', value: usd(moved) })
+  // Sent and received apart, never one "moved" total: money that comes in and
+  // goes out again would be counted twice, and the sum reads like a balance.
+  if (w.money.sentUsd > 0) out.push({ label: 'Sent', value: usd(w.money.sentUsd) })
+  if (w.money.receivedUsd > 0) out.push({ label: 'Received', value: usd(w.money.receivedUsd) })
   if (w.assets.length) out.push({ label: 'Top asset', value: w.assets[0].code })
   if (w.fees.paid > 0) out.push({ label: 'Fees, all year', value: usd(w.fees.usd) })
   if (w.contracts.calls > 0) out.push({ label: 'Contract calls', value: int(w.contracts.calls) })
