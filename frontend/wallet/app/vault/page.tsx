@@ -21,6 +21,7 @@ import {
   type VaultWithdrawal,
 } from '@/lib/vault'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { formatAbsoluteTimestamp } from '@/lib/vaultPresentation'
 
 const VAULT_STORAGE_KEY = 'veil_vault_contract'
 
@@ -44,21 +45,7 @@ function formatDelay(seconds: number): string {
 }
 
 function formatTimestamp(timestamp: number): string {
-  return new Date(timestamp * 1_000).toLocaleString()
-}
-
-function formatCountdown(unlockAt: number, now: number): string {
-  const remaining = Math.max(0, unlockAt - now)
-  if (remaining === 0) return 'Ready to execute'
-
-  const days = Math.floor(remaining / 86_400)
-  const hours = Math.floor((remaining % 86_400) / 3_600)
-  const minutes = Math.floor((remaining % 3_600) / 60)
-  const seconds = remaining % 60
-
-  if (days > 0) return `${days}d ${hours}h ${minutes}m`
-  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`
-  return `${minutes}m ${seconds}s`
+  return formatAbsoluteTimestamp(timestamp)
 }
 
 function withdrawalStatus(withdrawal: VaultWithdrawal, now: number): string {
@@ -390,6 +377,12 @@ export default function VaultPage() {
               <section className="card">
                 <h2 style={sectionHeadingStyle}>Deposit XLM</h2>
                 <p style={sectionCopyStyle}>Move XLM from the active account into this vault.</p>
+                {details && (
+                  <p style={{ ...sectionCopyStyle, marginTop: '0.5rem' }}>
+                    Withdrawals must be queued and cannot execute for {formatDelay(details.config.delaySeconds)}.
+                    The delay is fixed by this vault contract.
+                  </p>
+                )}
                 <form onSubmit={handleDeposit} style={{ marginTop: '1rem' }}>
                   <label style={labelStyle}>AMOUNT</label>
                   <input
@@ -500,46 +493,44 @@ export default function VaultPage() {
                           <InfoRow label="Amount" value={`${withdrawal.amountXlm} XLM`} />
                           <InfoRow label="Destination" value={withdrawal.to} mono />
                           <InfoRow label="Queued" value={formatTimestamp(withdrawal.queuedAt)} />
-                          <InfoRow
-                            label="Unlocks"
-                            value={pending
-                              ? `${formatTimestamp(withdrawal.unlockAt)} (${formatCountdown(withdrawal.unlockAt, now)})`
-                              : formatTimestamp(withdrawal.unlockAt)}
-                          />
+                          <InfoRow label="Unlocks" value={formatTimestamp(withdrawal.unlockAt)} />
                         </div>
 
                         {pending && (
-                          <div style={{ display: 'grid', gridTemplateColumns: ready ? '1fr 1fr' : '1fr', gap: '0.75rem', marginTop: '1rem' }}>
-                            <button
-                              className="btn-ghost"
-                              disabled={action !== null || !isOwner}
-                              onClick={() => runAction(
-                                `cancel-${withdrawal.id}`,
-                                () => cancelVaultWithdrawal({
-                                  contractId,
-                                  withdrawalId: withdrawal.id,
-                                }),
-                                true,
-                              )}
-                            >
-                              {action === `cancel-${withdrawal.id}` ? 'Cancelling...' : 'Cancel'}
-                            </button>
-                            {ready && (
+                          <>
+                            <div style={{ display: 'grid', gridTemplateColumns: ready ? '1fr 1fr' : '1fr', gap: '0.75rem', marginTop: '1rem' }}>
                               <button
-                                className="btn-secondary"
-                                disabled={action !== null}
+                                className="btn-ghost"
+                                aria-label={`Cancel withdrawal ${withdrawal.id}`}
+                                disabled={action !== null || !isOwner}
                                 onClick={() => runAction(
-                                  `execute-${withdrawal.id}`,
-                                  () => executeVaultWithdrawal({
+                                  `cancel-${withdrawal.id}`,
+                                  () => cancelVaultWithdrawal({
                                     contractId,
                                     withdrawalId: withdrawal.id,
                                   }),
+                                  true,
                                 )}
                               >
-                                {action === `execute-${withdrawal.id}` ? 'Executing...' : 'Execute'}
+                                {action === `cancel-${withdrawal.id}` ? 'Cancelling...' : 'Cancel withdrawal'}
                               </button>
-                            )}
-                          </div>
+                              {ready && (
+                                <button
+                                  className="btn-secondary"
+                                  disabled={action !== null}
+                                  onClick={() => runAction(
+                                    `execute-${withdrawal.id}`,
+                                    () => executeVaultWithdrawal({
+                                      contractId,
+                                      withdrawalId: withdrawal.id,
+                                    }),
+                                  )}
+                                >
+                                  {action === `execute-${withdrawal.id}` ? 'Executing...' : 'Execute'}
+                                </button>
+                              )}
+                            </div>
+                          </>
                         )}
 
                         {currentAction && (
