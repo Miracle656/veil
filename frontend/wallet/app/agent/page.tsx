@@ -316,7 +316,7 @@ function buildGreeting(profile: UserProfile, notification?: string | null): stri
 
   switch (profile.role) {
     case 'trader':
-      return `Hey${name}! Ready to trade? I can check live prices, find the best swap routes, and execute trades — all with your biometric approval.`
+      return `Hey${name}! Ready to trade? I can check live prices, find the best swap routes, and execute trades — all with your passkey approval.`
     case 'investor':
       return `Hey${name}! I can help you check your portfolio, find the best rates, and manage your positions. What would you like to review?`
     case 'saver':

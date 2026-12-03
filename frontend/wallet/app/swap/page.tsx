@@ -802,7 +802,7 @@ export default function SwapPage() {
             </div>
             <p className="font-medium">Waiting for passkey…</p>
             <p className="text-[13px] text-[rgba(246,247,248,0.4)] mt-2">
-              Approve with Face ID / fingerprint to continue
+              Approve with your passkey to continue
             </p>
           </Card>
         )}
