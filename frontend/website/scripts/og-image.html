@@ -3,7 +3,7 @@
   The link-preview pictures, public/og-*.png (1200 x 630).
 
   Each repeats its page's first screen, so a shared link looks like the page
-  it opens. There is one per page, picked with ?p=home, products, wallet, agent, lens,
+  it opens. There is one per page, picked with ?p=home, es, products, wallet, agent, lens,
   wraith or android. To rebuild one: open this file in Chrome at 1200 x 630 with
   that ?p= and save a screenshot of #card as public/og-<name>.png. The fonts are loaded from a local copy
   of the brand fonts; set FONTS below to wherever they live on your machine.
@@ -55,7 +55,7 @@
           </svg>
           Veil
         </div>
-        <div class="live">Live on Stellar mainnet</div>
+        <div class="live" id="live">Live on Stellar mainnet</div>
       </div>
       <h1 id="h"></h1>
       <div class="bottom">
@@ -70,6 +70,7 @@
       const COIN = '<img class="obj coin" src="../public/tokens/xlm.png" alt="" />'
       const PAGES = {
         home: { size: 108, lines: ['The passkey wallet', 'for everyday ' + CARD + ' money', 'on Stellar ' + COIN], sub: 'No seed phrase. Your fingerprint is the key.' },
+        es: { size: 96, lines: ['La billetera con passkey', 'para el dinero ' + CARD + ' diario', 'en Stellar ' + COIN], sub: 'Sin frase semilla. Tu huella es la llave.', live: 'Activa en la red principal de Stellar' },
         products: { size: 118, lines: ['The wallet, and the', 'tools that run it ' + COIN], sub: 'Wallet, assistant, Lens and Wraith.' },
         wallet: { size: 112, lines: ['A wallet you open ' + CARD, 'with your fingerprint'], sub: 'No seed phrase. No network fee to pay.' },
         agent: { size: 106, lines: ['An assistant that asks', 'before it spends ' + CARD], sub: 'Nothing moves until you approve it.' },
@@ -82,6 +83,7 @@
       h.style.fontSize = page.size + 'px'
       h.innerHTML = page.lines.map((l) => '<span>' + l + '</span>').join('')
       document.getElementById('sub').textContent = page.sub
+      if (page.live) document.getElementById('live').textContent = page.live
     </script>
   </body>
 </html>

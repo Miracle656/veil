@@ -26,7 +26,7 @@ const OG_IMAGE = {
  * A page's own banner: its first line, drawn the same way as the site's.
  * The pictures are public/og-<name>.png, rendered from scripts/og-image.html.
  */
-export function banner(name: 'products' | 'wallet' | 'agent' | 'lens' | 'wraith' | 'android', alt: string): typeof OG_IMAGE {
+export function banner(name: 'es' | 'products' | 'wallet' | 'agent' | 'lens' | 'wraith' | 'android', alt: string): typeof OG_IMAGE {
   return { url: `/og-${name}.png`, width: 1200, height: 630, alt }
 }
 
