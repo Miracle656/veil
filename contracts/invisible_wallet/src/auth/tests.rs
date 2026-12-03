@@ -120,7 +120,7 @@ fn run_happy_path(auth_data_size: usize) {
     client.init(
         &BytesN::from_array(&env, &pub_bytes),
         &bytes_from_slice(&env, b"localhost"),
-        &bytes_from_slice(&env, b"https://test.example"),
+        &soroban_sdk::vec![&env, bytes_from_slice(&env, b"https://test.example")],
     );
 
     // signature_payload = [7u8; 32] whose base64url encoding is CHALLENGE_B64
