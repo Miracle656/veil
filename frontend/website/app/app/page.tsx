@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { banner, socialMetadata } from '@/lib/metadata'
 import { Download } from 'lucide-react'
 import { HomePhone, Shout, SiteShell } from '@/components/home/ProductPage'
 
@@ -27,10 +28,15 @@ const RELEASES = 'https://github.com/Miracle656/veil/releases'
 const API = 'https://api.github.com/repos/Miracle656/veil/releases/latest'
 const LATEST_APK = `${RELEASES}/latest/download/veil.apk`
 
+const TITLE = 'Veil for Android'
+const DESCRIPTION =
+  'Download the Veil Android app. The whole wallet on your phone: open it with your fingerprint, spend in naira and cash out to your bank.'
+
 export const metadata: Metadata = {
-  title: 'Install Veil for Android',
-  description:
-    'Download the Veil Android app. A naira-ready Stellar wallet you open with the same fingerprint that opens your bank app.',
+  title: TITLE,
+  description: DESCRIPTION,
+  alternates: { canonical: '/app' },
+  ...socialMetadata({ title: TITLE, description: DESCRIPTION, path: '/app', image: banner('android', TITLE) }),
 }
 
 // An hour is far shorter than the gap between builds, and keeps this page well
