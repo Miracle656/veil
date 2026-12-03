@@ -31,7 +31,7 @@ Email **security@useveilapp.xyz** with:
 
 ## Response Timelines
 
-We review incoming reports on a best-effort basis and aim to acknowledge receipt promptly. We will keep the reporter informed as triage and remediation progress.
+We will acknowledge receipt of reports within 3 working days and keep the reporter informed as triage and remediation progress.
 
 ---
 
@@ -92,4 +92,4 @@ The following will not be accepted as valid reports:
 
 ## Audit Status
 
-Veil is live on Stellar Mainnet (deployed 2026-08-23). An external security audit was delivered on 2026-09-17. See the [Security](https://docs.useveilapp.xyz/security) docs page for architecture and security details.
+Veil is live on Stellar Mainnet (deployed 2026-08-23). An external security audit was delivered on 2026-09-17, and remediation of findings is in progress. See the [Security](https://docs.useveilapp.xyz/security) docs page for architecture and security details.
