@@ -44,6 +44,8 @@ import {
 } from '../lib/soroswapLiquidity';
 import { invokeAsWallet } from '../lib/contractInvoke';
 import { deployWalletIfNeeded } from '../lib/deployWallet';
+import { isWalletDeployed } from '../lib/contractSpend';
+import { assertFeePayerCanCoverFee } from '../lib/feePayerCheck';
 import { getWalletAddress } from '../lib/walletStore';
 import { swapAssetKey, swapAssetLabel, swapDestinations, type NetworkName, type SwapAsset } from '../lib/swapAssets';
 
@@ -55,6 +57,11 @@ type PositionBalances = Record<string, bigint>;
 
 function tokenLabel(asset: SwapAsset): string {
   return asset.issuer ? asset.code : 'XLM';
+}
+
+function assetIdentityLabel(code: string, issuer: string | null, native: boolean): string {
+  if (native) return `${code} · native`;
+  return `${code} · ${issuer ?? 'unverified'}`;
 }
 
 function tokensFor(network: NetworkName, holdings: Awaited<ReturnType<typeof loadHoldings>> = []): Token[] {
@@ -452,10 +459,6 @@ export default function PoolsScreen() {
 
       const recipient = walletAddress?.startsWith('C') ? walletAddress : feePayerAddress;
       if (!recipient) throw new Error('No wallet address is available to receive the LP tokens.');
-      if (walletAddress?.startsWith('C')) {
-        setOperationLabel('Preparing your smart wallet');
-        await deployWalletIfNeeded(wallet.deploy, walletAddress);
-      }
       const target = walletAddress?.startsWith('C') ? walletAddress : recipient;
       const feePayerRow = feePayerAddress ? freshBalances[feePayerAddress] : undefined;
       const targetRow = freshBalances[target];
@@ -463,6 +466,24 @@ export default function PoolsScreen() {
       const shortB = estimate.amountB > (targetRow?.b ?? 0n) ? estimate.amountB - (targetRow?.b ?? 0n) : 0n;
       if ((shortA > 0n || shortB > 0n) && !feePayerAddress) {
         throw new Error('A spending account is needed to move the selected assets into the wallet.');
+      }
+      if (!feePayerAddress) throw new Error('No spending account is available to pay transaction fees.');
+      const needsDeployment =
+        !!walletAddress?.startsWith('C') && !(await isWalletDeployed(walletAddress));
+      const xlmToSpend =
+        (assetA.issuer ? 0n : shortA) + (assetB.issuer ? 0n : shortB);
+      const transactionCount =
+        1 +
+        Number(shortA > 0n) +
+        Number(shortB > 0n) +
+        Number(needsDeployment);
+      await assertFeePayerCanCoverFee(feePayerAddress, undefined, {
+        transactionCount,
+        xlmToSpend: Number(xlmToSpend) / 10_000_000,
+      });
+      if (walletAddress?.startsWith('C')) {
+        setOperationLabel('Preparing your smart wallet');
+        await deployWalletIfNeeded(wallet.deploy, walletAddress);
       }
       if (shortA > 0n && feePayerAddress && feePayerAddress !== target) {
         if (shortA > (feePayerRow?.a ?? 0n)) throw new Error('The spending account does not hold enough of the first asset.');
@@ -537,10 +558,6 @@ export default function PoolsScreen() {
       );
       const recipient = walletAddress?.startsWith('C') ? walletAddress : feePayerAddress;
       if (!recipient) throw new Error('No wallet address is available to receive the underlying assets.');
-      if (walletAddress?.startsWith('C')) {
-        setOperationLabel('Preparing your smart wallet');
-        await deployWalletIfNeeded(wallet.deploy, walletAddress);
-      }
       const target = walletAddress?.startsWith('C') ? walletAddress : recipient;
       const targetBalance = currentLpBalances.find(([owner]) => owner === target)?.[1] ?? 0n;
       const shortfall = estimate.liquidity > targetBalance ? estimate.liquidity - targetBalance : 0n;
@@ -549,6 +566,16 @@ export default function PoolsScreen() {
         : 0n;
       if (shortfall > sourceBalance || (shortfall > 0n && feePayerAddress === target)) {
         throw new Error('The spending account does not hold enough of this LP position.');
+      }
+      if (!feePayerAddress) throw new Error('No spending account is available to pay transaction fees.');
+      const needsDeployment =
+        !!walletAddress?.startsWith('C') && !(await isWalletDeployed(walletAddress));
+      await assertFeePayerCanCoverFee(feePayerAddress, undefined, {
+        transactionCount: 1 + Number(shortfall > 0n) + Number(needsDeployment),
+      });
+      if (walletAddress?.startsWith('C')) {
+        setOperationLabel('Preparing your smart wallet');
+        await deployWalletIfNeeded(wallet.deploy, walletAddress);
       }
 
       if (shortfall > 0n && feePayerAddress) {
@@ -660,10 +687,12 @@ export default function PoolsScreen() {
             <View style={styles.card}>
               <Text style={styles.sectionLabel}>YOU WILL ADD</Text>
               <Text style={styles.reviewAmount}>
-                {formatLiquidityAmount(addEstimate.estimate.amountA, addPair.decimalsA)} {assetA.label}
+                {formatLiquidityAmount(addEstimate.estimate.amountA, addPair.decimalsA)}{' '}
+                {assetIdentityLabel(assetA.code, assetA.issuer, !assetA.issuer && assetA.code === 'XLM')}
               </Text>
               <Text style={styles.reviewAmount}>
-                {formatLiquidityAmount(addEstimate.estimate.amountB, addPair.decimalsB)} {assetB.label}
+                {formatLiquidityAmount(addEstimate.estimate.amountB, addPair.decimalsB)}{' '}
+                {assetIdentityLabel(assetB.code, assetB.issuer, !assetB.issuer && assetB.code === 'XLM')}
               </Text>
               <Divider styles={styles} />
               <Text style={styles.sectionLabel}>ESTIMATED LP TOKENS TO RECEIVE</Text>
@@ -676,9 +705,11 @@ export default function PoolsScreen() {
               <Divider styles={styles} />
               <Text style={styles.sectionLabel}>MINIMUM AMOUNTS ACCEPTED</Text>
               <Text style={styles.body}>
-                {formatLiquidityAmount(addEstimate.estimate.minimumA, addPair.decimalsA)} {assetA.label}
+                {formatLiquidityAmount(addEstimate.estimate.minimumA, addPair.decimalsA)}{' '}
+                {assetIdentityLabel(assetA.code, assetA.issuer, !assetA.issuer && assetA.code === 'XLM')}
                 {' + '}
-                {formatLiquidityAmount(addEstimate.estimate.minimumB, addPair.decimalsB)} {assetB.label}
+                {formatLiquidityAmount(addEstimate.estimate.minimumB, addPair.decimalsB)}{' '}
+                {assetIdentityLabel(assetB.code, assetB.issuer, !assetB.issuer && assetB.code === 'XLM')}
               </Text>
               <Text style={styles.muted}>The router accepts minimum amounts for both assets, not a minimum LP-token amount.</Text>
               {walletAddress?.startsWith('C') && feePayerAddress && balanceRows ? (
@@ -696,10 +727,12 @@ export default function PoolsScreen() {
               <Divider styles={styles} />
               <Text style={styles.sectionLabel}>ESTIMATED ASSETS RETURNED</Text>
               <Text style={styles.reviewAmount}>
-                {formatLiquidityAmount(removeEstimate.estimate.amountA, removePair.decimalsA)} {selectedPosition.tokenA}
+                {formatLiquidityAmount(removeEstimate.estimate.amountA, removePair.decimalsA)}{' '}
+                {assetIdentityLabel(selectedPosition.tokenA, selectedPosition.tokenAIssuer, selectedPosition.tokenANative)}
               </Text>
               <Text style={styles.reviewAmount}>
-                {formatLiquidityAmount(removeEstimate.estimate.amountB, removePair.decimalsB)} {selectedPosition.tokenB}
+                {formatLiquidityAmount(removeEstimate.estimate.amountB, removePair.decimalsB)}{' '}
+                {assetIdentityLabel(selectedPosition.tokenB, selectedPosition.tokenBIssuer, selectedPosition.tokenBNative)}
               </Text>
               <Text style={styles.muted}>
                 Removing returns both assets in the pool&apos;s current ratio, which may differ from what you added.
@@ -707,9 +740,11 @@ export default function PoolsScreen() {
               <Divider styles={styles} />
               <Text style={styles.sectionLabel}>MINIMUM AMOUNTS ACCEPTED</Text>
               <Text style={styles.body}>
-                {formatLiquidityAmount(removeEstimate.estimate.minimumA, removePair.decimalsA)} {selectedPosition.tokenA}
+                {formatLiquidityAmount(removeEstimate.estimate.minimumA, removePair.decimalsA)}{' '}
+                {assetIdentityLabel(selectedPosition.tokenA, selectedPosition.tokenAIssuer, selectedPosition.tokenANative)}
                 {' + '}
-                {formatLiquidityAmount(removeEstimate.estimate.minimumB, removePair.decimalsB)} {selectedPosition.tokenB}
+                {formatLiquidityAmount(removeEstimate.estimate.minimumB, removePair.decimalsB)}{' '}
+                {assetIdentityLabel(selectedPosition.tokenB, selectedPosition.tokenBIssuer, selectedPosition.tokenBNative)}
               </Text>
               <Text style={styles.muted}>The router returns both assets to your wallet in this transaction.</Text>
               {walletAddress?.startsWith('C') && feePayerAddress ? (
@@ -861,7 +896,10 @@ export default function PoolsScreen() {
                     ]}
                     testID={`liquidity-position-${position.pairId}`}
                   >
-                    <Text style={styles.body}>{position.tokenA}/{position.tokenB}</Text>
+                    <Text style={styles.body}>
+                      {assetIdentityLabel(position.tokenA, position.tokenAIssuer, position.tokenANative)}/
+                      {assetIdentityLabel(position.tokenB, position.tokenBIssuer, position.tokenBNative)}
+                    </Text>
                     <Text style={styles.muted}>{position.lpBalance} LP tokens</Text>
                   </Pressable>
                 ))}
@@ -897,9 +935,11 @@ export default function PoolsScreen() {
                     {removeEstimate?.error ? <InfoCard styles={styles} message={removeEstimate.error} error /> : null}
                     {removeEstimate?.estimate ? (
                       <Text style={styles.derived} testID="liquidity-remove-estimate">
-                        Estimated: {formatLiquidityAmount(removeEstimate.estimate.amountA, removePair.decimalsA)} {selectedPosition.tokenA}
+                        Estimated: {formatLiquidityAmount(removeEstimate.estimate.amountA, removePair.decimalsA)}{' '}
+                        {assetIdentityLabel(selectedPosition.tokenA, selectedPosition.tokenAIssuer, selectedPosition.tokenANative)}
                         {' + '}
-                        {formatLiquidityAmount(removeEstimate.estimate.amountB, removePair.decimalsB)} {selectedPosition.tokenB}
+                        {formatLiquidityAmount(removeEstimate.estimate.amountB, removePair.decimalsB)}{' '}
+                        {assetIdentityLabel(selectedPosition.tokenB, selectedPosition.tokenBIssuer, selectedPosition.tokenBNative)}
                       </Text>
                     ) : null}
                   </>

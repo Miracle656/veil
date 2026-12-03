@@ -63,7 +63,7 @@ export class FeePayerShort extends Error {
   constructor(feePayerAddress: string, haveXlm: number, neededXlm: number) {
     super(
       `Your fee-payer account has ${haveXlm.toFixed(7)} XLM available, ` +
-        `but at least ${neededXlm} XLM is needed to cover the network fee. ` +
+        `but at least ${neededXlm} XLM is needed to pay for this transaction sequence. ` +
         `Send ${(neededXlm - haveXlm).toFixed(7)} XLM to ${feePayerAddress} to continue.`,
     );
     this.name = 'FeePayerShort';
@@ -97,6 +97,13 @@ export type FeePayerBalance =
       /** Balance − reserve − liabilities. Never negative. */
       spendableXlm: number;
     };
+
+export type FeePayerTransactionBudget = {
+  /** Transactions the spending account must still be able to submit. */
+  transactionCount: number;
+  /** XLM that the planned sequence will transfer out of the spending account. */
+  xlmToSpend?: number;
+};
 
 /**
  * Load the fee-payer's Horizon account and return its XLM breakdown. This is
@@ -156,22 +163,40 @@ export async function queryFeePayerBalance(
 }
 
 /**
- * Assert the fee-payer can cover the fee bid. Throws `FeePayerNotFunded` or
- * `FeePayerShort` when it cannot; resolves silently when it can. Call this
- * before building any transaction.
+ * Assert the fee-payer can cover the planned fee budget. Throws
+ * `FeePayerNotFunded` or `FeePayerShort` when it cannot; resolves silently
+ * when it can. Call this before prompting for a passkey.
  *
  * @param feePayerAddress The `G…` address that pays the fee.
  * @param horizonUrl      Optional Horizon URL override (tests).
+ * @param budget          Optional multi-transaction fee and XLM-spend budget.
  */
 export async function assertFeePayerCanCoverFee(
   feePayerAddress: string,
   horizonUrl?: string,
+  budget: FeePayerTransactionBudget = { transactionCount: 1 },
 ): Promise<void> {
-  const needed = feePayerMinimumXlm();
+  if (
+    !Number.isInteger(budget.transactionCount) ||
+    budget.transactionCount < 1 ||
+    !Number.isFinite(budget.xlmToSpend ?? 0) ||
+    (budget.xlmToSpend ?? 0) < 0
+  ) {
+    throw new Error('Invalid fee-payer transaction budget.');
+  }
+  const needed =
+    feePayerMinimumXlm() * budget.transactionCount + (budget.xlmToSpend ?? 0);
   const result = await queryFeePayerBalance(feePayerAddress, horizonUrl);
 
   if (!result.exists) {
     throw new FeePayerNotFunded(feePayerAddress, needed);
+  }
+
+  if (
+    !Number.isFinite(result.spendableXlm) &&
+    (budget.transactionCount > 1 || (budget.xlmToSpend ?? 0) > 0)
+  ) {
+    throw new Error('Could not verify the spending-account balance for this transaction sequence. Try again.');
   }
 
   if (result.spendableXlm < needed) {

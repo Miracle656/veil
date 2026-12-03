@@ -23,6 +23,10 @@ export type LpPosition = {
   tokenBId: string;
   tokenA: string;
   tokenB: string;
+  tokenAIssuer: string | null;
+  tokenBIssuer: string | null;
+  tokenANative: boolean;
+  tokenBNative: boolean;
   lpBalance: string;
   lpBalanceRaw: string;
   ownerBalances: { address: string; raw: string }[];
@@ -222,6 +226,10 @@ async function readPosition(
     tokenBId: tokenBIdValue,
     tokenA: assetA.symbol,
     tokenB: assetB.symbol,
+    tokenAIssuer: assetA.issuer,
+    tokenBIssuer: assetB.issuer,
+    tokenANative: assetA.native,
+    tokenBNative: assetB.native,
     lpBalance: formatUnits(balance, lpDecimals),
     lpBalanceRaw: balance.toString(),
     ownerBalances: ownerBalances.map(({ address, raw }) => ({ address, raw: raw.toString() })),

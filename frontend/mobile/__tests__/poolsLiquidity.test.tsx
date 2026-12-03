@@ -7,6 +7,8 @@ const mockReadLpBalance = jest.fn();
 const mockInvokeAsWallet = jest.fn();
 const mockLoadPositions = jest.fn();
 const mockHoldings = jest.fn();
+const mockAssertFeePayerCanCoverFee = jest.fn();
+const mockIsWalletDeployed = jest.fn();
 const mockPositions = { current: [] as Record<string, unknown>[] };
 const mockAssetBalances = {
   wallet: { XLM: 10_000_000_000n, USDC: 10_000_000_000n },
@@ -95,6 +97,12 @@ jest.mock('../lib/contractInvoke', () => ({
 }));
 jest.mock('../lib/deployWallet', () => ({
   deployWalletIfNeeded: jest.fn(async () => undefined),
+}));
+jest.mock('../lib/contractSpend', () => ({
+  isWalletDeployed: (...args: unknown[]) => mockIsWalletDeployed(...args),
+}));
+jest.mock('../lib/feePayerCheck', () => ({
+  assertFeePayerCanCoverFee: (...args: unknown[]) => mockAssertFeePayerCanCoverFee(...args),
 }));
 jest.mock('../lib/walletStore', () => ({
   getWalletAddress: async () => mockWalletAddress,
@@ -217,6 +225,8 @@ beforeEach(() => {
   });
   mockReadLpBalance.mockResolvedValue(500_000_000n);
   mockInvokeAsWallet.mockResolvedValue('mock-transaction-hash');
+  mockAssertFeePayerCanCoverFee.mockResolvedValue(undefined);
+  mockIsWalletDeployed.mockResolvedValue(true);
 });
 
 it('shows ratio, minted estimate, pool share, and minimums before adding; nothing moves before confirm', async () => {
@@ -235,6 +245,8 @@ it('shows ratio, minted estimate, pool share, and minimums before adding; nothin
   expect(reviewText).toMatch(/estimated LP tokens/i);
   expect(reviewText).toContain('Estimated pool share');
   expect(reviewText).toMatch(/minimum amounts accepted/i);
+  expect(reviewText).toContain(`XLM · native`);
+  expect(reviewText).toContain(`USDC · ${usdcIssuer}`);
   expect(reviewText).toContain('The router accepts minimum amounts for both assets');
   expect(mockInvokeAsWallet).not.toHaveBeenCalled();
 
@@ -302,6 +314,14 @@ it('moves held spending-account assets into the smart wallet before the router a
     [tokenBId, 'transfer'],
     [routerId, 'add_liquidity'],
   ]);
+  expect(mockAssertFeePayerCanCoverFee).toHaveBeenCalledWith(
+    mockFeePayerAddress,
+    undefined,
+    { transactionCount: 3, xlmToSpend: 1 },
+  );
+  expect(mockAssertFeePayerCanCoverFee.mock.invocationCallOrder[0]).toBeLessThan(
+    mockInvokeAsWallet.mock.invocationCallOrder[0],
+  );
 });
 
 it('shows a slippage-specific error and retry after the router rejects minimums', async () => {
@@ -329,6 +349,10 @@ it('estimates both removal assets and submits the router removal call', async ()
       tokenBId,
       tokenA: 'XLM',
       tokenB: 'USDC',
+      tokenAIssuer: null,
+      tokenBIssuer: null,
+      tokenANative: true,
+      tokenBNative: false,
       lpBalance: '50',
       lpBalanceRaw: '500000000',
       ownerBalances: [{ address: mockWalletAddress, raw: '500000000' }],
@@ -351,6 +375,7 @@ it('estimates both removal assets and submits the router removal call', async ()
   await press(root, 'liquidity-review-button');
   const reviewText = root.findAllByProps({}).map(text).join(' ');
   expect(reviewText).toContain('Removing returns both assets in the pool');
+  expect(reviewText).toContain('USDC · unverified');
   expect(reviewText).toMatch(/minimum amounts accepted/i);
   await confirm(root);
 
@@ -359,4 +384,24 @@ it('estimates both removal assets and submits the router removal call', async ()
     'remove_liquidity',
     expect.any(Array),
   );
+});
+
+it('does not open a passkey flow when the full transaction fee budget is unavailable', async () => {
+  mockAssetBalances.wallet.XLM = 0n;
+  mockAssetBalances.wallet.USDC = 0n;
+  mockAssetBalances.feePayer.XLM = 10_000_000n;
+  mockAssetBalances.feePayer.USDC = 20_000_000n;
+  mockAssertFeePayerCanCoverFee.mockRejectedValue(new Error('Fund the spending account first.'));
+  const root = await renderScreen();
+  await prepareAdd(root);
+  await reviewAdd(root);
+  await confirm(root);
+
+  expect(mockAssertFeePayerCanCoverFee).toHaveBeenCalledWith(
+    mockFeePayerAddress,
+    undefined,
+    { transactionCount: 3, xlmToSpend: 1 },
+  );
+  expect(mockInvokeAsWallet).not.toHaveBeenCalled();
+  expect(root.findAllByProps({}).map(text).join(' ')).toContain('Fund the spending account first.');
 });
