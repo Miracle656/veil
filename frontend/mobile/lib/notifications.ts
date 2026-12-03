@@ -15,6 +15,7 @@
  * added over the air.
  */
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
@@ -241,6 +242,96 @@ export async function fireTransferNotification(params: {
 
 /** Where a tapped transfer notification should land. */
 export const NOTIFICATION_ROUTE = '/transactions';
+
+/** Where a tapped backstop maturity notification should land. */
+export const BACKSTOP_NOTIFICATION_ROUTE = '/(tabs)/earn';
+
+function backstopNotificationStorageKey(poolId: string, availableAt: number): string {
+  return `veil_backstop_notif:${poolId}:${availableAt}`;
+}
+
+/**
+ * Schedule a local notification for the moment a Blend backstop withdrawal
+ * queue matures, using the contract's `availableAt` (`Q4W.exp`) unix timestamp.
+ *
+ * Registers the Android channel lazily here rather than in
+ * `configureNotificationChannel()` so Android users never see an unused
+ * "Backstop withdrawals" channel before a screen actually schedules one.
+ * The body intentionally omits balances so it is safe on a locked screen.
+ * Returns the scheduled notification id, or `null` on web or if the maturity
+ * timestamp has already passed.
+ */
+export async function scheduleBackstopMaturityNotification(params: {
+  poolId: string;
+  poolName: string;
+  availableAt: number;
+  nowSeconds?: number;
+}): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+
+  const now = params.nowSeconds ?? Math.floor(Date.now() / 1_000);
+  if (params.availableAt <= now) return null;
+
+  const key = backstopNotificationStorageKey(params.poolId, params.availableAt);
+  const existing = await AsyncStorage.getItem(key).catch(() => null);
+  if (existing) return existing;
+
+  if (Platform.OS === 'android' && typeof Notifications.setNotificationChannelAsync === 'function') {
+    await Notifications.setNotificationChannelAsync('backstop', {
+      name: 'Backstop withdrawals',
+      description: 'Alerts when a Blend backstop withdrawal queue matures',
+      importance: Notifications.AndroidImportance.HIGH,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+      sound: null,
+      vibrationPattern: [0, 200],
+      enableVibrate: true,
+    });
+  }
+
+  const id = await Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'Backstop withdrawal ready',
+      body: `Your ${params.poolName} backstop withdrawal is available to withdraw or return to the backstop.`,
+      sound: false,
+      data: {
+        route: BACKSTOP_NOTIFICATION_ROUTE,
+        type: 'backstop-matured',
+        poolId: params.poolId,
+        availableAt: params.availableAt,
+      },
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: new Date(params.availableAt * 1_000),
+      ...(Platform.OS === 'android' ? { channelId: 'backstop' } : {}),
+    },
+  });
+
+  await AsyncStorage.setItem(key, id).catch(() => {});
+  return id;
+}
+
+/**
+ * Cancel a previously scheduled backstop maturity notification — called when
+ * the user cancels their queued withdrawal (`cancel_withdrawal()`) or claims it.
+ */
+export async function cancelBackstopMaturityNotification(
+  poolId: string,
+  availableAt: number,
+): Promise<void> {
+  if (Platform.OS === 'web') return;
+
+  const key = backstopNotificationStorageKey(poolId, availableAt);
+  const id = await AsyncStorage.getItem(key).catch(() => null);
+  if (!id) return;
+
+  try {
+    await Notifications.cancelScheduledNotificationAsync(id);
+  } catch {
+    // Best-effort cancellation; clear the stored id either way.
+  }
+  await AsyncStorage.removeItem(key).catch(() => {});
+}
 
 /**
  * The route a notification response should open, or null when it carries none.
