@@ -1,11 +1,11 @@
 {
   "metadata": {
     "title": "Veil: the passkey wallet for everyday money on Stellar",
-    "description": "Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank. No seed phrase: your face or fingerprint is the key. Live on Stellar.",
+    "description": "Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank. No seed phrase: your passkey is the key. Live on Stellar.",
     "ogTitle": "Veil: the passkey wallet for everyday money on Stellar",
-    "ogDescription": "Hold digital dollars, read them in your own currency, and approve every payment with your face or fingerprint. Live on Stellar mainnet.",
+    "ogDescription": "Hold digital dollars, read them in your own currency, and approve every payment with your passkey. Live on Stellar mainnet.",
     "twitterTitle": "Veil: the passkey wallet for everyday money on Stellar",
-    "twitterDescription": "Hold digital dollars, approve payments with a fingerprint. No seed phrase, no network fee."
+    "twitterDescription": "Hold digital dollars, approve payments with a passkey. No seed phrase, no network fee."
   },
   "home": {
     "nav": {
@@ -25,7 +25,7 @@
       "line2a": "for everyday",
       "line2b": "money",
       "line3": "on Stellar",
-      "lead": "Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank. There is no seed phrase. Your face or fingerprint is the key.",
+      "lead": "Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank. There is no seed phrase. Your passkey is the key, and you unlock it the way you unlock your phone.",
       "facts": [
         "Live on Stellar mainnet",
         "Payments arrive in about 5 seconds",
@@ -38,11 +38,11 @@
       "cardTitle": "All your money on one card",
       "cardBody": "Your whole balance in your own currency. Tap the card to flip it and see your XLM.",
       "sendTitle": "Send to a name, not a long address",
-      "sendBody": "Type who to pay, slide, and approve with your fingerprint. The network fee is on us."
+      "sendBody": "Type who to pay, slide, and approve with your passkey. The network fee is on us."
     },
     "send": {
       "title": "Send money in three taps",
-      "body": "Veil shows you exactly who is being paid and how much before anything moves. Nothing leaves your wallet until you approve it with your face or fingerprint.",
+      "body": "Veil shows you exactly who is being paid and how much before anything moves. Nothing leaves your wallet until you approve it with your passkey.",
       "steps": [
         {
           "title": "Choose who to pay",
@@ -54,7 +54,7 @@
         },
         {
           "title": "Slide to send",
-          "body": "Your phone asks for your face or fingerprint. The money arrives in about five seconds."
+          "body": "Your phone asks for your face, fingerprint or PIN. The money arrives in about five seconds."
         }
       ]
     },
@@ -127,7 +127,7 @@
     },
     "mobile": {
       "title": "Veil for Android is out",
-      "body": "The whole wallet on your phone. Open it with the same fingerprint that opens your bank app.",
+      "body": "The whole wallet on your phone. Open it the way you unlock your phone: face, fingerprint or PIN.",
       "points": [
         "No seed phrase to restore on a new phone",
         "Cash out to a Nigerian bank account",
@@ -158,7 +158,7 @@
       "items": [
         {
           "q": "Do I need to know anything about crypto?",
-          "a": "No. You sign in with your face or fingerprint, and your balance is shown in your own currency. There is no seed phrase to write down and no gas token to buy."
+          "a": "No. You sign in with a passkey, which you unlock with your face, fingerprint or PIN, and your balance is shown in your own currency. There is no seed phrase to write down and no gas token to buy."
         },
         {
           "q": "Is the money really mine?",
@@ -183,8 +183,8 @@
       ]
     },
     "close": {
-      "title": "Open a wallet with your fingerprint",
-      "body": "It takes a face or a fingerprint, and nothing to write down."
+      "title": "Open a wallet with a passkey",
+      "body": "It takes the screen lock you already use, and nothing to write down."
     },
     "footer": {
       "docs": "Docs",

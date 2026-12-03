@@ -11,9 +11,9 @@ import { WalletAppJsonLd } from '@/components/JsonLd'
  * engines saw five copies of one page.
  */
 const PATH = '/products/wallet'
-const TITLE = 'Veil Wallet: a wallet you open with your fingerprint'
+const TITLE = 'Veil Wallet: a wallet you open with a passkey'
 const DESCRIPTION =
-  'A smart wallet on Stellar with no seed phrase. Your face or fingerprint signs every payment with a passkey, and your wallet checks it on Stellar. On the web and Android.'
+  'A smart wallet on Stellar with no seed phrase. A passkey signs every payment, and your wallet checks it on Stellar. Unlock it with your face, fingerprint or PIN. On the web and Android.'
 
 export const metadata: Metadata = {
   title: TITLE,

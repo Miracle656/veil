@@ -2,7 +2,7 @@ import ProductPage, { type ProductPageData } from '@/components/home/ProductPage
 import { WALLET_URL } from '@/lib/site'
 
 const data: ProductPageData = {
-  lines: ['A wallet you open', 'with your fingerprint'],
+  lines: ['A wallet you open', 'with a passkey'],
   glyph: { line: 0, kind: 'card' },
   lead: 'Veil Wallet is a smart account on Stellar. A passkey on your phone or laptop signs every payment, so there is no seed phrase to write down and no password to forget.',
   actions: [
@@ -20,7 +20,7 @@ const data: ProductPageData = {
     {
       ground: 'sand',
       title: 'Send to a name, not a long address',
-      body: 'Type who to pay, slide, and approve with your fingerprint. The network fee is on us.',
+      body: 'Type who to pay, slide, and approve with your passkey. The network fee is on us.',
       visual: { kind: 'phone', screen: 'send' },
     },
   ],
@@ -33,8 +33,8 @@ const data: ProductPageData = {
         body: 'When you create a wallet, your phone or laptop makes a pair of keys. The public half is saved in your wallet on Stellar. The private half never leaves the device.',
       },
       {
-        title: 'You approve with your face or finger',
-        body: 'Every payment brings up the same prompt that unlocks your phone. That prompt is what signs the payment.',
+        title: 'You approve with your passkey',
+        body: 'Every payment brings up the same prompt that unlocks your phone: face, fingerprint or PIN. That prompt is what signs the payment.',
       },
       {
         title: 'Your wallet checks the signature',
@@ -63,7 +63,7 @@ const data: ProductPageData = {
     ],
   },
   close: {
-    title: 'Open a wallet with your fingerprint',
+    title: 'Open a wallet with a passkey',
     body: 'It runs in your browser. There is nothing to install and nothing to write down.',
   },
 }

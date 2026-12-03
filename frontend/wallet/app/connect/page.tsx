@@ -221,7 +221,7 @@ function Connect() {
         <p style={{ opacity: 0.8 }}>
           {wallet === 'locked'
             ? 'Unlock your wallet to continue. You will come back here straight after.'
-            : 'You do not have a Veil wallet in this browser yet. Create one with your fingerprint or face. It takes about a minute, and you will come back here straight after.'}
+            : 'You do not have a Veil wallet in this browser yet. Create one with a passkey, using your face, fingerprint or screen lock. It takes about a minute, and you will come back here straight after.'}
         </p>
         <button className="btn-gold" onClick={() => router.push(wallet === 'locked' ? '/lock' : '/')}>
           {wallet === 'locked' ? 'Unlock my wallet' : 'Create my wallet'}

@@ -49,7 +49,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://app.useveilapp.xyz"),
   title: "Veil Wallet",
   description:
-    "Your passkey-powered Stellar wallet. No seed phrases. No private keys. Just your fingerprint.",
+    "Your passkey-powered Stellar wallet. No seed phrases. No private keys. Just your passkey.",
   keywords: [
     "Stellar",
     "Soroban",

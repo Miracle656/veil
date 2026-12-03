@@ -43,7 +43,7 @@ const data: ProductPageData = {
       },
       {
         title: '“Send 20 USDC to ada*useveilapp.xyz”',
-        body: 'It fills in the payment and hands it to you to approve with your fingerprint.',
+        body: 'It fills in the payment and hands it to you to approve with your passkey.',
       },
       {
         title: '“Top up mum’s line every week”',
@@ -55,7 +55,7 @@ const data: ProductPageData = {
     title: 'How it stays inside the lines',
     items: [
       { title: 'It prepares', body: 'The assistant can read balances and prices and build a payment. It has no key, so it cannot send one.' },
-      { title: 'You approve', body: 'You see the amount and who gets it. Your face or fingerprint is what signs.' },
+      { title: 'You approve', body: 'You see the amount and who gets it. Your passkey is what signs.' },
       {
         title: 'Your wallet holds the cap',
         body: 'If you give it an allowance, the limit lives in your wallet contract. A request over the cap fails on Stellar.',

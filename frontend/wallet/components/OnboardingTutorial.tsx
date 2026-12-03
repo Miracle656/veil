@@ -13,7 +13,7 @@ export function OnboardingTutorial({ onComplete }: OnboardingTutorialProps) {
   const steps = [
     {
       title: 'No seed phrase',
-      description: "Veil uses your device's biometrics as your key. No seed phrase, no private key file — just your fingerprint or Face ID.",
+      description: "Veil uses a passkey on your device as your key. No seed phrase and no private key file. You unlock it with your face, fingerprint or screen lock.",
       icon: (
         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 10a2 2 0 0 0-2 2c0 .34.07.66.21.96l.89 1.79c.1.2.3.35.54.4a3 3 0 0 1 2.36 2.85V20a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-4.5a7 7 0 0 1 7-7 7 7 0 0 1 7 7V20a2 2 0 0 1-2 2h-4" />

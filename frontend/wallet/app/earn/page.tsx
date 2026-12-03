@@ -528,7 +528,7 @@ export default function EarnPage() {
             </div>
             <p style={{ fontWeight: 500 }}>Waiting for passkey…</p>
             <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
-              Approve with Face ID / fingerprint to continue
+              Approve with your passkey to continue
             </p>
           </div>
         )}
