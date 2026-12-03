@@ -11,9 +11,11 @@ const config = {
   ],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   transform: {
+    // No `jsx` here: ts-jest reads the wallet's tsconfig.json, which already
+    // sets `jsx: react-jsx` for Next's runtime. Pinning it in this file too
+    // would be a second, global switch for every test in the suite.
     '^.+\\.tsx?$': ['ts-jest', {
       tsconfig: {
-        jsx: 'react',
         esModuleInterop: true,
         allowSyntheticDefaultImports: true,
       },
