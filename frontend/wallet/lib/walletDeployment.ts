@@ -14,7 +14,7 @@
  * (fee-payer) account does not touch the contract and needs none of this.
  */
 
-import { Horizon, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk'
+import { Address, Horizon, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk'
 
 import { getNetwork } from './network'
 import { peekFeePayerKeypair } from './feePayer'
@@ -77,12 +77,19 @@ export async function getDeploymentState(address: string | null): Promise<Deploy
   if (!address || !address.startsWith('C')) return 'unknown'
   try {
     const server = new SorobanRpc.Server(getNetwork().rpcUrl)
-    await server.getContractData(
-      address,
-      xdr.ScVal.scvLedgerKeyContractInstance(),
-      SorobanRpc.Durability.Persistent,
+    // getLedgerEntries, not getContractData: the SDK's getContractData rejects with the same plain
+    // `{ code: 404 }` object for a missing contract and for a failed request, so the two cannot be
+    // told apart there. Here a missing contract is an empty answer, and only a failure throws.
+    const { entries } = await server.getLedgerEntries(
+      xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: new Address(address).toScAddress(),
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent(),
+        }),
+      ),
     )
-    return 'deployed'
+    return entries.length > 0 ? 'deployed' : 'undeployed'
   } catch (err) {
     return classifyContractDataError(err)
   }
