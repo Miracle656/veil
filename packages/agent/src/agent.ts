@@ -685,6 +685,14 @@ export async function fetchHistory(
   const horizonBase = (urls?.horizonUrl ?? HORIZON_URL).replace(/\/+$/, '')
   const wraithBase = urls?.wraithUrl?.trim() ?? ''
 
+  // Nothing to ask. A contract address with no spending account cannot be
+  // looked up on Horizon, and with no indexer configured there is no second
+  // source. Saying "no recent transactions" here would be a claim about an
+  // account nobody read.
+  if (!horizonAddr && !wraithBase) {
+    return 'History could not be read: this wallet has no account Horizon can look up and no indexer is configured.'
+  }
+
   const [horizonResult, wraithResult] = await Promise.allSettled([
     horizonAddr
       ? fetch(`${horizonBase}/accounts/${horizonAddr}/operations?limit=${clampedCount}&order=desc`, {

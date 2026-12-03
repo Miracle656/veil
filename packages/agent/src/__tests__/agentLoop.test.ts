@@ -632,6 +632,25 @@ describe('runAgent', () => {
     expect(result.response).toMatch(/Swap screen/)
   })
 
+  it('history helper says history could not be read when no source can be queried', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch')
+
+    try {
+      // A contract address, no spending account, and no indexer URL: there is
+      // nothing to ask, so the answer must not be "no recent transactions".
+      const output = await fetchHistory(CONTRACT_ADDRESS, 10, 'mainnet', {
+        horizonUrl: 'https://horizon.stellar.org',
+        wraithUrl: '',
+      })
+
+      expect(output).toContain('History could not be read')
+      expect(output).not.toContain("don't have any recent transactions")
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
   it('history helper returns smart-wallet sends when sender is the C... contract and Horizon is queried by G... fee payer', async () => {
     const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
