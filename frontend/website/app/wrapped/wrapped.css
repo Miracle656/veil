@@ -540,7 +540,8 @@
 .sw-pass header { background: #0f0f0f; color: #f6f7f8; padding: 4cqw 5cqw; display: flex; justify-content: space-between; align-items: center; }
 .sw-pass header b { font-family: var(--font-anton), Impact, sans-serif; font-weight: 400; font-size: 6.4cqw; letter-spacing: 0.05em; color: #fdda24; }
 .sw-pass header span { font-family: var(--font-inconsolata), monospace; font-size: 3.2cqw; opacity: 0.8; }
-.sw-pass .who { padding: 4cqw 5cqw 0; }
+.sw-pass .who { padding: 4cqw 5cqw 0; display: flex; justify-content: space-between; align-items: flex-end; gap: 3cqw; }
+.sw-ident { flex: none; width: 15cqw; height: 15cqw; padding: 1.7cqw; background: #fff; border: 0.5cqw solid #0f0f0f; border-radius: 2.4cqw; }
 .sw-pass .who small { font-size: 2.4cqw; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700; opacity: 0.55; }
 .sw-pass .who b { display: block; font-family: var(--font-anton), Impact, sans-serif; font-weight: 400; font-size: 9.4cqw; line-height: 1; text-transform: uppercase; margin-top: 0.8cqw; }
 .sw-pass .cells { display: grid; grid-template-columns: 1fr 1fr; gap: 3cqw 4cqw; padding: 4cqw 5cqw 4.4cqw; }
@@ -638,3 +639,12 @@
   .sw-in, .sw-pop, .sw-slab, .sw-pad .m .bar { animation-duration: 0.01s; animation-delay: 0s; }
   .sw-orbit, .sw-pill, .sw-spark, .sw-foil, .sw-foil .face::after, .sw-hint { animation: none; }
 }
+
+/* The finished picture, shown so it can be saved by pressing on it. */
+.sw-save { position: absolute; inset: 0; z-index: 30; pointer-events: auto; background: rgba(15, 15, 15, 0.95); display: grid; align-content: center; justify-items: center; gap: 3cqw; padding: 6cqw; }
+.sw-save img { max-height: 66cqh; max-width: 100%; border-radius: 3cqw; box-shadow: 0 2cqw 6cqw rgba(0, 0, 0, 0.6); -webkit-touch-callout: default; user-select: auto; }
+.sw-save p { font-size: 3.3cqw; line-height: 1.45; color: rgba(246, 247, 248, 0.78); text-align: center; }
+.sw-save__row { display: grid; grid-template-columns: 1fr 1fr; gap: 2.2cqw; width: 100%; }
+.sw-save__row > :only-child, .sw-save__row > :first-child:nth-last-child(2) { grid-column: 1 / -1; }
+.sw-save .sw-btn { background: #fdda24; color: #0f0f0f; border-color: #fdda24; }
+.sw-save .sw-btn.ghost { background: transparent; color: #f6f7f8; border-color: rgba(246, 247, 248, 0.4); }

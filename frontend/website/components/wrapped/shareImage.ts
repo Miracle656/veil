@@ -1,5 +1,6 @@
 import type { Wrapped } from '@/lib/wrapped/types'
 import { PERSONA, headlineStats } from '@/lib/wrapped/copy'
+import { IDENTICON_GRID, identicon } from '@/lib/wrapped/identicon'
 
 const W = 1080
 const H = 1920
@@ -49,8 +50,10 @@ function fit(ctx: CanvasRenderingContext2D, text: string, size: number, face: st
 /**
  * The picture people post: the summary pass, drawn at 1080 x 1920.
  *
- * No address on it. Sharing the picture should not also publish which account
- * is yours; anyone who wants that can share their link instead.
+ * The address is not written on it. It does carry the account's pixel picture,
+ * the one Lobstr and StellarExpert draw for the same address, so the owner
+ * recognises it as theirs. That picture is made from the start of the address,
+ * so it is recognition, not a way to read the address back.
  */
 export async function renderShareImage(w: Wrapped): Promise<Blob> {
   const anton = family('--font-anton', 'Impact, sans-serif')
@@ -124,9 +127,28 @@ export async function renderShareImage(w: Wrapped): Promise<Blob> {
 
   ctx.fillStyle = INK
   const name = persona.name.toUpperCase()
-  const nameSize = fit(ctx, name, 132, anton, pw - 100)
+  // The account's own picture sits to the right of the name; the sample has none.
+  const tile = w.sample ? 0 : 170
+  const nameSize = fit(ctx, name, 132, anton, pw - 100 - (tile ? tile + 30 : 0))
   ctx.font = `${nameSize}px ${anton}`
   ctx.fillText(name, px + 50, py + 270)
+  if (tile) {
+    const tx = px + pw - 50 - tile
+    const ty = py + 150
+    ctx.fillStyle = '#FFFFFF'
+    roundRect(ctx, tx, ty, tile, tile, 26)
+    ctx.fill()
+    ctx.lineWidth = 6
+    ctx.strokeStyle = INK
+    ctx.stroke()
+    const { color, cells } = identicon(w.address)
+    const pad = 22
+    const cell = (tile - pad * 2) / IDENTICON_GRID
+    ctx.fillStyle = color
+    // A hair of overlap, so no seams show between neighbouring cells.
+    for (const c of cells) ctx.fillRect(tx + pad + c.x * cell, ty + pad + c.y * cell, cell + 0.6, cell + 0.6)
+    ctx.fillStyle = INK
+  }
 
   ctx.font = `italic 42px ${lora}`
   ctx.fillStyle = '#0F0F0FCC'

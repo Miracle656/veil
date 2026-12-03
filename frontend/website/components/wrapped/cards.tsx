@@ -25,6 +25,7 @@ import {
   units,
   usd,
 } from '@/lib/wrapped/copy'
+import { IDENTICON_GRID, identicon } from '@/lib/wrapped/identicon'
 import { partOfDay } from '@/lib/wrapped/analyze'
 
 export type Theme = 't-ink' | 't-gold' | 't-lilac' | 't-teal' | 't-navy' | 't-paper'
@@ -838,10 +839,25 @@ function PersonaCard({ w }: { w: Wrapped }) {
   )
 }
 
+/** The account's pixel picture, the same one Lobstr and StellarExpert draw for it. */
+function Identicon({ address }: { address: string }) {
+  const { color, cells } = identicon(address)
+  return (
+    <svg className="sw-ident" viewBox={`0 0 ${IDENTICON_GRID} ${IDENTICON_GRID}`} shapeRendering="crispEdges" role="img" aria-label="This account's picture">
+      {cells.map((c) => (
+        <rect key={`${c.x}-${c.y}`} x={c.x} y={c.y} width={1} height={1} fill={color} />
+      ))}
+    </svg>
+  )
+}
+
 export interface SummaryActions {
   onSaveImage: () => void
   onCopyLink: () => void
   onRestart: () => void
+  onPostX: () => void
+  /** One line under the buttons: what just happened, or what to do next. */
+  note: string
   postHref: string
   busy: boolean
   copied: boolean
@@ -858,8 +874,11 @@ function Summary({ w, actions }: { w: Wrapped; actions: SummaryActions }) {
           <span>{w.year}</span>
         </header>
         <div className="who">
-          <small>{w.sample ? 'Sample account' : shortAddress(w.address, 5, 5)}</small>
-          <b>{p.name}</b>
+          <div>
+            <small>{w.sample ? 'Sample account' : shortAddress(w.address, 5, 5)}</small>
+            <b>{p.name}</b>
+          </div>
+          {!w.sample && <Identicon address={w.address} />}
         </div>
         <div className="cells">
           {headlineStats(w).map((s) => (
@@ -877,11 +896,13 @@ function Summary({ w, actions }: { w: Wrapped; actions: SummaryActions }) {
       </div>
       <div className="sw-actions sw-in" style={at(2)}>
         <button type="button" className="sw-btn" onClick={actions.onSaveImage} disabled={actions.busy}>
-          {actions.busy ? 'Making it…' : 'Share the picture'}
+          {actions.busy ? 'Making it…' : 'Save the picture'}
         </button>
-        <a className="sw-btn" href={actions.postHref} target="_blank" rel="noopener noreferrer">
+        {/* A link to X cannot carry a picture, so this is a button: it hands the
+            picture over where the device allows, and says what to do where it does not. */}
+        <button type="button" className="sw-btn" onClick={actions.onPostX}>
           Post on X
-        </a>
+        </button>
         {!w.sample && (
           <button type="button" className="sw-btn ghost" onClick={actions.onCopyLink}>
             {actions.copied ? 'Link copied' : 'Copy my link'}
@@ -894,6 +915,11 @@ function Summary({ w, actions }: { w: Wrapped; actions: SummaryActions }) {
           Next year, do it without a seed phrase. Get Veil →
         </a>
       </div>
+      {actions.note && (
+        <p className="sw-note" role="status" style={{ textAlign: 'center' }}>
+          {actions.note}
+        </p>
+      )}
     </div>
   )
 }
