@@ -14,7 +14,7 @@ const OG_IMAGE = {
   url: '/og-home.png',
   width: 1200,
   height: 630,
-  alt: 'Veil: the passkey wallet for everyday money on Stellar. No seed phrase. Your fingerprint is the key.',
+  alt: 'Veil: the passkey wallet for everyday money on Stellar. No seed phrase. Your passkey is the key.',
 }
 
 /**

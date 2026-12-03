@@ -1,11 +1,11 @@
 {
   "metadata": {
     "title": "Veil: la billetera con passkey para el dinero diario en Stellar",
-    "description": "Guarda dólares, envíalos en segundos, compra saldo, paga servicios y retira a tu banco. Sin frase semilla: tu rostro o tu huella es la llave. Activa en Stellar.",
+    "description": "Guarda dólares, envíalos en segundos, compra saldo, paga servicios y retira a tu banco. Sin frase semilla: tu passkey es la llave. Activa en Stellar.",
     "ogTitle": "Veil: la billetera con passkey para el dinero diario en Stellar",
-    "ogDescription": "Guarda dólares digitales, míralos en tu propia moneda y aprueba cada pago con tu rostro o tu huella. Activa en la red principal de Stellar.",
+    "ogDescription": "Guarda dólares digitales, míralos en tu propia moneda y aprueba cada pago con tu passkey. Activa en la red principal de Stellar.",
     "twitterTitle": "Veil: la billetera con passkey para el dinero diario en Stellar",
-    "twitterDescription": "Guarda dólares digitales y aprueba pagos con tu huella. Sin frase semilla ni comisión de red."
+    "twitterDescription": "Guarda dólares digitales y aprueba pagos con una passkey. Sin frase semilla ni comisión de red."
   },
   "home": {
     "nav": {
@@ -25,7 +25,7 @@
       "line2a": "para el dinero",
       "line2b": "diario",
       "line3": "en Stellar",
-      "lead": "Guarda dólares, envíalos en segundos, compra saldo, paga servicios y retira a tu banco. No hay frase semilla. Tu rostro o tu huella es la llave.",
+      "lead": "Guarda dólares, envíalos en segundos, compra saldo, paga servicios y retira a tu banco. No hay frase semilla. Tu passkey es la llave, y la desbloqueas como desbloqueas tu teléfono.",
       "facts": [
         "Activa en la red principal de Stellar",
         "Los pagos llegan en unos 5 segundos",
@@ -38,11 +38,11 @@
       "cardTitle": "Todo tu dinero en una tarjeta",
       "cardBody": "Tu saldo completo en tu propia moneda. Toca la tarjeta para girarla y ver tus XLM.",
       "sendTitle": "Envía a un nombre, no a una dirección larga",
-      "sendBody": "Escribe a quién pagar, desliza y aprueba con tu huella. La comisión de red va por nuestra cuenta."
+      "sendBody": "Escribe a quién pagar, desliza y aprueba con tu passkey. La comisión de red va por nuestra cuenta."
     },
     "send": {
       "title": "Envía dinero en tres toques",
-      "body": "Veil te muestra exactamente a quién se paga y cuánto antes de que algo se mueva. Nada sale de tu billetera hasta que lo apruebas con tu rostro o tu huella.",
+      "body": "Veil te muestra exactamente a quién se paga y cuánto antes de que algo se mueva. Nada sale de tu billetera hasta que lo apruebas con tu passkey.",
       "steps": [
         {
           "title": "Elige a quién pagar",
@@ -54,7 +54,7 @@
         },
         {
           "title": "Desliza para enviar",
-          "body": "Tu teléfono pide tu rostro o tu huella. El dinero llega en unos cinco segundos."
+          "body": "Tu teléfono pide tu rostro, tu huella o tu PIN. El dinero llega en unos cinco segundos."
         }
       ]
     },
@@ -127,7 +127,7 @@
     },
     "mobile": {
       "title": "Veil para Android ya está disponible",
-      "body": "Toda la billetera en tu teléfono. Ábrela con la misma huella que abre la app de tu banco.",
+      "body": "Toda la billetera en tu teléfono. Ábrela como desbloqueas tu teléfono: rostro, huella o PIN.",
       "points": [
         "Sin frase semilla que restaurar en un teléfono nuevo",
         "Retira a una cuenta bancaria nigeriana",
@@ -158,7 +158,7 @@
       "items": [
         {
           "q": "¿Necesito saber algo de cripto?",
-          "a": "No. Inicias sesión con tu rostro o tu huella, y tu saldo se muestra en tu propia moneda. No hay frase semilla que anotar ni token de gas que comprar."
+          "a": "No. Inicias sesión con una passkey, que desbloqueas con tu rostro, tu huella o tu PIN, y tu saldo se muestra en tu propia moneda. No hay frase semilla que anotar ni token de gas que comprar."
         },
         {
           "q": "¿El dinero es realmente mío?",
@@ -183,8 +183,8 @@
       ]
     },
     "close": {
-      "title": "Abre una billetera con tu huella",
-      "body": "Solo hace falta un rostro o una huella, y nada que anotar."
+      "title": "Abre una billetera con una passkey",
+      "body": "Solo hace falta el bloqueo de pantalla que ya usas, y nada que anotar."
     },
     "footer": {
       "docs": "Docs",

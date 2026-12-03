@@ -30,7 +30,7 @@ const LATEST_APK = `${RELEASES}/latest/download/veil.apk`
 
 const TITLE = 'Veil for Android'
 const DESCRIPTION =
-  'Download the Veil Android app. The whole wallet on your phone: open it with your fingerprint, spend in naira and cash out to your bank.'
+  'Download the Veil Android app. The whole wallet on your phone: open it with your passkey, spend in naira and cash out to your bank.'
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -84,8 +84,8 @@ const STEPS = [
     body: 'Android will ask whether to allow installs from your browser. It asks that for every app that does not come from the Play Store, and you can turn the permission back off straight afterwards.',
   },
   {
-    title: 'Open it and use your fingerprint',
-    body: 'There is no seed phrase to write down. Your passkey is the wallet, so setting up is the fingerprint you already use.',
+    title: 'Open it and make your passkey',
+    body: 'There is no seed phrase to write down. Your passkey is the wallet. You unlock it the way you already unlock your phone: face, fingerprint or PIN.',
   },
 ]
 
@@ -97,14 +97,14 @@ export default async function AppPage() {
     <SiteShell
       close={{
         title: 'Rather not install anything?',
-        body: 'The same wallet runs in your browser, and it opens with the same fingerprint.',
+        body: 'The same wallet runs in your browser, and it opens with the same passkey.',
       }}
     >
       <section className="vh-hero vh-hero--short vh-dark">
         <div className="vh-wrap vh-hero__in vh-enter">
           <Shout lines={['Veil for Android']} />
           <p className="vh-lead">
-            The whole wallet on your phone. Open it with the same fingerprint that opens your bank app, spend in naira, and keep earning on
+            The whole wallet on your phone. Open it the way you unlock your phone, with your face, fingerprint or PIN, spend in naira, and keep earning on
             the balance you have not spent yet.
           </p>
           <div className="vh-btns">

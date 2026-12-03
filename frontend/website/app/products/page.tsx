@@ -30,7 +30,7 @@ const PANELS: Panel[] = [
   {
     ground: 'gold',
     title: 'Veil Wallet',
-    body: 'A dollar wallet you open with your fingerprint. No seed phrase.',
+    body: 'A dollar wallet you open with a passkey. No seed phrase.',
     link: { label: 'See the wallet', href: '/products/wallet' },
     visual: { kind: 'phone', screen: 'home' },
   },

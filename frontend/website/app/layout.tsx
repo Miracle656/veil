@@ -28,11 +28,11 @@ export const metadata: Metadata = {
   applicationName: SITE_NAME,
   title: 'Veil: the passkey wallet for everyday money on Stellar',
   description:
-    'Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank. No seed phrase: your face or fingerprint is the key. Live on Stellar.',
+    'Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank. No seed phrase: your passkey is the key. Live on Stellar.',
   keywords: ['Stellar', 'Soroban', 'WebAuthn', 'passkey', 'smart wallet', 'crypto', 'biometric'],
   ...socialMetadata({
     title: 'Veil: the passkey wallet for everyday money on Stellar',
-    description: 'Hold digital dollars, read them in your own currency, and approve every payment with your face or fingerprint.',
+    description: 'Hold digital dollars, read them in your own currency, and approve every payment with your passkey.',
     path: '/',
   }),
 }
