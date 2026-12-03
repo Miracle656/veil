@@ -1,5 +1,11 @@
-import { Asset, Horizon, Keypair, Networks, scValToNative, StrKey } from '@stellar/stellar-sdk';
-import { loadSoroswapLpPositions } from '../soroswapLpPositions';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Asset, Keypair, Networks, scValToNative, StrKey } from '@stellar/stellar-sdk';
+import {
+  clearSoroswapLpCache,
+  loadSoroswapLpPositions,
+  LP_POSITIONS_CACHE_TTL_MS,
+  PAIR_LIST_CACHE_TTL_MS,
+} from '../soroswapLpPositions';
 
 const mockSimulateRead = jest.fn();
 const mockGetFeePayerAddress = jest.fn();
@@ -12,7 +18,7 @@ jest.mock('../activity', () => ({ getFeePayerAddress: () => mockGetFeePayerAddre
 jest.mock('../network', () => ({
   getNetwork: () => ({
     name: 'mainnet',
-    networkPassphrase: 'Public Global Stellar Network ; September 2015',
+    networkPassphrase: ['Public Global Stellar Network', 'September 2015'].join(' ; '),
     horizonUrl: 'https://horizon.stellar.org',
   }),
 }));
@@ -32,31 +38,31 @@ const UNKNOWN_TOKEN_B = StrKey.encodeContract(Buffer.alloc(32, 0x77));
 const XLM = Asset.native().contractId(NETWORK);
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 const USDC = new Asset('USDC', USDC_ISSUER).contractId(NETWORK);
-let mockAssetRecords: { asset_code: string; asset_issuer: string }[] = [];
 
 function nativeArg(arg: unknown): string {
   return String(scValToNative(arg as Parameters<typeof scValToNative>[0]));
 }
 
+function shortId(id: string): string {
+  return `${id.slice(0, 4)}…${id.slice(-4)}`;
+}
+
 describe('loadSoroswapLpPositions', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     mockSimulateRead.mockReset();
     mockGetFeePayerAddress.mockReset();
     mockFetchPrice.mockReset();
+    await AsyncStorage.clear();
+    await clearSoroswapLpCache();
     mockGetFeePayerAddress.mockResolvedValue(FEE_PAYER);
     mockFetchPrice.mockImplementation(async (code: string) =>
       code === 'XLM' ? 0.1 : code === 'USDC' ? 1 : null
     );
-    const assetQuery = {
-      forCode: jest.fn().mockReturnThis(),
-      limit: jest.fn().mockReturnThis(),
-      call: jest.fn(async () => ({ records: mockAssetRecords })),
-    };
-    mockAssetRecords = [];
-    jest.spyOn(Horizon.Server.prototype, 'assets').mockReturnValue(assetQuery as never);
   });
 
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
 
   it('discovers and values a held pair, combining smart-wallet and fee-payer balances', async () => {
     mockSimulateRead.mockImplementation(
@@ -87,6 +93,9 @@ describe('loadSoroswapLpPositions', () => {
         pairId: PAIR,
         tokenA: 'XLM',
         tokenB: 'USDC',
+        tokenAVerified: true,
+        tokenBVerified: true,
+        hasUnverifiedToken: false,
         lpBalance: '25',
         ownershipPercent: '2.50',
         underlyingA: '125',
@@ -99,7 +108,7 @@ describe('loadSoroswapLpPositions', () => {
     expect(mockFetchPrice).toHaveBeenCalledWith('USDC', USDC_ISSUER);
   });
 
-  it('returns no positions for zero balances without reading pair reserves', async () => {
+  it('caches both pair list and resolved positions across repeated calls', async () => {
     mockSimulateRead.mockImplementation(async (_contract: string, method: string) => {
       if (method === 'all_pairs_length') return 1;
       if (method === 'all_pairs') return EMPTY_PAIR;
@@ -109,16 +118,31 @@ describe('loadSoroswapLpPositions', () => {
 
     await expect(loadSoroswapLpPositions(FEE_PAYER)).resolves.toEqual([]);
     expect(mockSimulateRead).toHaveBeenCalledTimes(3);
+
+    // Within TTL: served from cache with zero additional RPC calls.
+    await expect(loadSoroswapLpPositions(FEE_PAYER)).resolves.toEqual([]);
+    expect(mockSimulateRead).toHaveBeenCalledTimes(3);
+
+    // Advance past positions TTL, but within pair list TTL: only checks balance, not factory!
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + LP_POSITIONS_CACHE_TTL_MS + 1);
+    await expect(loadSoroswapLpPositions(FEE_PAYER)).resolves.toEqual([]);
+    expect(mockSimulateRead).toHaveBeenCalledTimes(4);
+
+    // Advance past pair list TTL too: checks all_pairs_length (still 1, so reuses cached pair ID).
+    nowSpy.mockReturnValue(Date.now() + PAIR_LIST_CACHE_TTL_MS + 1);
+    await expect(loadSoroswapLpPositions(FEE_PAYER)).resolves.toEqual([]);
+    expect(mockSimulateRead).toHaveBeenCalledTimes(6);
   });
 
-  it('shows amounts for unknown pair assets without inventing their prices', async () => {
+  it('marks tokens not in the verified asset registry as unverified and excludes them from USD value', async () => {
     mockSimulateRead.mockImplementation(async (_contract: string, method: string) => {
       if (method === 'all_pairs_length') return 1;
       if (method === 'all_pairs') return PAIR;
       if (method === 'balance') return 2_500_000n;
       if (method === 'token_0') return UNKNOWN_TOKEN_A;
       if (method === 'token_1') return UNKNOWN_TOKEN_B;
-      if (method === 'symbol') return _contract === UNKNOWN_TOKEN_A ? 'FOO' : 'BAR';
+      // Even if a fake token claims symbol "USDC", it is not in ASSET_REGISTRY.
+      if (method === 'symbol') return _contract === UNKNOWN_TOKEN_A ? 'USDC' : 'BAR';
       if (method === 'get_reserves') return [2_500_000n, 1_000_000_000n];
       if (method === 'total_supply') return 10_000_000n;
       if (method === 'decimals')
@@ -129,8 +153,11 @@ describe('loadSoroswapLpPositions', () => {
     await expect(loadSoroswapLpPositions(FEE_PAYER)).resolves.toEqual([
       {
         pairId: PAIR,
-        tokenA: 'FOO',
-        tokenB: 'BAR',
+        tokenA: `USDC (unverified · ${shortId(UNKNOWN_TOKEN_A)})`,
+        tokenB: `BAR (unverified · ${shortId(UNKNOWN_TOKEN_B)})`,
+        tokenAVerified: false,
+        tokenBVerified: false,
+        hasUnverifiedToken: true,
         lpBalance: '0.25',
         ownershipPercent: '25.00',
         underlyingA: '0.625',
@@ -141,37 +168,29 @@ describe('loadSoroswapLpPositions', () => {
     expect(mockFetchPrice).not.toHaveBeenCalled();
   });
 
-  it('resolves an unregistered Stellar asset by matching its SAC against Horizon issuers', async () => {
-    const issuer = Keypair.random().publicKey();
-    const token = new Asset('ALPHA', issuer).contractId(NETWORK);
-    mockAssetRecords = [{ asset_code: 'ALPHA', asset_issuer: issuer }];
-    mockFetchPrice.mockImplementation(async (code: string) => (code === 'ALPHA' ? 2 : 1));
-    mockSimulateRead.mockImplementation(async (_contract: string, method: string) => {
-      if (method === 'all_pairs_length') return 1;
-      if (method === 'all_pairs') return PAIR;
-      if (method === 'balance') return 10_000_000n;
-      if (method === 'token_0') return token;
-      if (method === 'token_1') return USDC;
-      if (method === 'symbol') return 'ALPHA';
-      if (method === 'get_reserves') return [1_000_000_000n, 20_000_000_000n];
-      if (method === 'total_supply') return 100_000_000n;
-      if (method === 'decimals') return _contract === token ? 6 : 7;
-      throw new Error(`Unexpected contract call: ${method}`);
-    });
+  it('does not let one failed pair blank other held LP positions', async () => {
+    const BROKEN_PAIR = StrKey.encodeContract(Buffer.alloc(32, 0x88));
+    mockSimulateRead.mockImplementation(
+      async (contract: string, method: string, args: unknown[] = []) => {
+        if (method === 'all_pairs_length') return 2;
+        if (method === 'all_pairs')
+          return Number(scValToNative(args[0] as Parameters<typeof scValToNative>[0])) === 0
+            ? BROKEN_PAIR
+            : PAIR;
+        if (method === 'balance' && contract === BROKEN_PAIR) return null;
+        if (method === 'balance' && contract === PAIR) return 100_000_000n;
+        if (method === 'token_0') return XLM;
+        if (method === 'token_1') return USDC;
+        if (method === 'get_reserves') return [50_000_000_000n, 120_000_000_000n];
+        if (method === 'total_supply') return 10_000_000_000n;
+        if (method === 'decimals') return 7;
+        throw new Error(`Unexpected contract call: ${method}`);
+      }
+    );
 
-    await expect(loadSoroswapLpPositions(FEE_PAYER)).resolves.toEqual([
-      {
-        pairId: PAIR,
-        tokenA: 'ALPHA',
-        tokenB: 'USDC',
-        lpBalance: '1',
-        ownershipPercent: '10.00',
-        underlyingA: '100',
-        underlyingB: '200',
-        usd: 400,
-      },
-    ]);
-    expect(mockFetchPrice).toHaveBeenCalledWith('ALPHA', issuer);
+    const positions = await loadSoroswapLpPositions(FEE_PAYER);
+    expect(positions).toHaveLength(1);
+    expect(positions[0].pairId).toBe(PAIR);
   });
 
   it('surfaces a failed factory read instead of presenting it as an empty portfolio', async () => {

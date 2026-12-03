@@ -160,68 +160,134 @@ function LpPositionsSection({
   const [positions, setPositions] = useState<LpPosition[] | null>(null);
   const [loadError, setLoadError] = useState(false);
 
-  useFocusEffect(
-    useCallback(() => {
+  const loadPositions = useCallback(
+    async (forceRefresh = false) => {
       let active = true;
-      setPositions(null);
-      setLoadError(false);
-      void loadSoroswapLpPositions(address)
-        .then((loaded) => {
-          if (active) {
-            setPositions(loaded);
-            setLoadError(false);
-          }
-        })
-        .catch((err: unknown) => {
-          console.warn(
-            '[assets] loadSoroswapLpPositions failed:',
-            err instanceof Error ? `${err.name}: ${err.message}` : err
-          );
-          if (active) {
-            setPositions([]);
-            setLoadError(true);
-          }
-        });
+      if (forceRefresh) {
+        setLoadError(false);
+      }
+      try {
+        const loaded = await loadSoroswapLpPositions(address, { forceRefresh });
+        if (active) {
+          setPositions(loaded);
+          setLoadError(false);
+        }
+      } catch (err: unknown) {
+        console.warn(
+          '[assets] loadSoroswapLpPositions failed:',
+          err instanceof Error ? `${err.name}: ${err.message}` : err
+        );
+        if (active) {
+          setPositions((prev) => prev ?? []);
+          setLoadError(true);
+        }
+      }
       return () => {
         active = false;
       };
-    }, [address])
+    },
+    [address]
   );
+
+  // Load via effect (backed by cached pair list + cached positions) rather than
+  // re-scanning hundreds of factory pairs every time the dashboard gains focus.
+  useEffect(() => {
+    let active = true;
+    setPositions(null);
+    setLoadError(false);
+    void loadSoroswapLpPositions(address)
+      .then((loaded) => {
+        if (active) {
+          setPositions(loaded);
+          setLoadError(false);
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn(
+          '[assets] loadSoroswapLpPositions failed:',
+          err instanceof Error ? `${err.name}: ${err.message}` : err
+        );
+        if (active) {
+          setPositions([]);
+          setLoadError(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [address]);
+
+  if (positions === null) {
+    return null;
+  }
+
+  if (loadError && positions.length === 0) {
+    return (
+      <View style={styles.lpSection}>
+        <View style={styles.lpSectionHeader}>
+          <Text style={styles.heading}>LP Positions</Text>
+          <Pressable
+            onPress={() => void loadPositions(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading LP positions"
+          >
+            <Text style={styles.lpRefresh}>Retry</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.empty}>Couldn’t load LP positions.</Text>
+      </View>
+    );
+  }
+
+  // Show nothing when the wallet holds no LP positions.
+  if (positions.length === 0) {
+    return null;
+  }
 
   return (
     <View style={styles.lpSection}>
-      <Text style={styles.heading}>LP Positions</Text>
-      {positions === null ? (
-        <Text style={styles.empty}>Loading LP positions…</Text>
-      ) : loadError ? (
-        <Text style={styles.empty}>Couldn’t load LP positions. Reopen this screen to retry.</Text>
-      ) : positions.length === 0 ? (
-        <Text style={styles.empty}>No Soroswap LP positions found.</Text>
-      ) : (
-        positions.map((position, index) => (
-          <View key={position.pairId} style={[styles.lpPosition, index > 0 && styles.rowBorder]}>
-            <View style={styles.lpPositionHeader}>
-              <View>
+      <View style={styles.lpSectionHeader}>
+        <Text style={styles.heading}>LP Positions</Text>
+        <Pressable
+          onPress={() => void loadPositions(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Refresh LP positions"
+        >
+          <Text style={styles.lpRefresh}>Refresh</Text>
+        </Pressable>
+      </View>
+      {positions.map((position, index) => (
+        <View key={position.pairId} style={[styles.lpPosition, index > 0 && styles.rowBorder]}>
+          <View style={styles.lpPositionHeader}>
+            <View style={{ flexShrink: 1 }}>
+              <View style={styles.lpTitleRow}>
                 <Text style={styles.name}>LP Position</Text>
-                <Text style={styles.code}>
-                  {position.tokenA}/{position.tokenB}
-                </Text>
+                {position.hasUnverifiedToken && (
+                  <Text style={styles.unverifiedBadge}>Unverified</Text>
+                )}
               </View>
-              <Text style={styles.balance}>{mask(fmtPositionAmount(position.lpBalance))} LP</Text>
-            </View>
-            <Text style={styles.lpDetail}>
-              {mask(fmtPositionAmount(position.underlyingA))} {position.tokenA} +{' '}
-              {mask(fmtPositionAmount(position.underlyingB))} {position.tokenB}
-            </Text>
-            <View style={styles.lpPositionFooter}>
-              <Text style={styles.code}>{position.ownershipPercent}% of pool</Text>
-              <Text style={styles.fiat}>
-                {position.usd === null ? 'Value unavailable' : mask(format(position.usd))}
+              <Text style={styles.code}>
+                {position.tokenA}/{position.tokenB}
               </Text>
             </View>
+            <Text style={styles.balance}>{mask(fmtPositionAmount(position.lpBalance))} LP</Text>
           </View>
-        ))
-      )}
+          <Text style={styles.lpDetail}>
+            {mask(fmtPositionAmount(position.underlyingA))} {position.tokenA} +{' '}
+            {mask(fmtPositionAmount(position.underlyingB))} {position.tokenB}
+          </Text>
+          <View style={styles.lpPositionFooter}>
+            <Text style={styles.code}>{position.ownershipPercent}% of pool</Text>
+            <Text style={styles.fiat}>
+              {position.hasUnverifiedToken
+                ? 'Unverified — value excluded'
+                : position.usd === null
+                  ? 'Value unavailable'
+                  : mask(format(position.usd))}
+            </Text>
+          </View>
+        </View>
+      ))}
     </View>
   );
 }
@@ -242,6 +308,28 @@ const createStyles = (colors: ThemeColors) =>
       borderTopColor: colors.border,
       marginTop: 8,
       paddingTop: 8,
+    },
+    lpSectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    lpRefresh: {
+      color: colors.accent,
+      fontFamily: fontFamily.bodyMedium,
+      fontSize: 11,
+    },
+    lpTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    unverifiedBadge: {
+      color: colors.accent,
+      fontFamily: fontFamily.bodySemiBold,
+      fontSize: 10,
+      textTransform: 'uppercase',
+      letterSpacing: 0.6,
     },
     heading: {
       color: colors.accent,
