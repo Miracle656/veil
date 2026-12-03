@@ -4,19 +4,20 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
-    "build": "next build --webpack",
+    "build": "npm run build:sdk && next build --webpack",
     "start": "next start",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "npm run build:sdk && tsc --noEmit",
     "test": "jest",
     "test:vitest": "vitest run --coverage",
     "test:watch": "jest --watch",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e:ui": "playwright test --ui",
+    "build:sdk": "npm --prefix ../../sdk ci --legacy-peer-deps && npm --prefix ../../sdk run build"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",
-    "@blend-capital/blend-sdk": "^3.3.1",
+    "@blend-capital/blend-sdk": "^4.0.0",
     "@noble/curves": "^1.9.7",
     "@noble/hashes": "^1.8.0",
     "@reown/walletkit": "^1.6.0",
@@ -24,7 +25,7 @@
     "@sentry/nextjs": "^8.0.0",
     "@soroswap/sdk": "^0.5.0",
     "@stellar/js-xdr": "^3.1.2",
-    "@stellar/stellar-sdk": "^14.6.1",
+    "@stellar/stellar-sdk": "^17.4.0",
     "@supabase/supabase-js": "^2.117.3",
     "@vitest/coverage-v8": "^5.1.1",
     "@walletconnect/utils": "2.26.0",
