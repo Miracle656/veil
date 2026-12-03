@@ -352,7 +352,7 @@ export default function EarnRoute() {
             <Text style={[typography.accent, styles.eyebrow]}>Earn</Text>
             <Text style={[typography.heading, styles.title]}>Put idle money to work</Text>
             <Text style={styles.lede}>
-              Lend USDC or XLM to Blend Protocol. This is not a bank deposit, nothing is insured, rates move with demand, and withdrawals depend on available pool liquidity.
+              Lend USDC or XLM to Blend Protocol. This is not a bank deposit, nothing is insured, rates move with demand, and withdrawals are subject to pool liquidity (a fully utilised pool cannot pay out until liquidity returns).
             </Text>
           </View>
 

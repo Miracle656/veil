@@ -1,7 +1,7 @@
 'use client'
 
 import { PageHeader } from '@/components/ui/primitives'
-import { useState, useEffect } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Asset, Keypair } from '@stellar/stellar-sdk'
 import { VeilMark } from '@/components/ui/VeilMark'
@@ -21,13 +21,35 @@ import {
   buildBlendWithdrawXdr,
   type BlendPool,
   type BlendPosition,
+  type BlendReserve,
 } from '@/lib/blend'
+import {
+  depositToVault,
+  fetchLatestLedgerTimestamp,
+  fetchVaultDetails,
+  VAULT_STORAGE_KEY,
+  type VaultDetails,
+} from '@/lib/vault'
+import {
+  formatDelayInDays,
+  formatLocalDateTime,
+  projectedUnlockTimestamp,
+  type SavingsMode,
+} from '@/lib/savings'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { parseInvestPrefill } from './prefill'
 
 const network = getNetwork()
 
-type EarnStep = 'pools' | 'deposit-form' | 'depositing' | 'deposit-done' | 'withdraw-form' | 'withdrawing' | 'withdraw-done' | 'error'
+type EarnStep = 'pools' | 'deposit-form' | 'deposit-confirm' | 'depositing' | 'deposit-done' | 'withdraw-form' | 'withdrawing' | 'withdraw-done' | 'error'
+
+function formatUtilization(utilization: number | null): string {
+  if (utilization === null) return 'Current Blend reserve utilization is unavailable.'
+  const percent = `${(utilization * 100).toFixed(1)}%`
+  if (utilization >= 1) return `Current Blend reserve utilization: ${percent} (fully utilised).`
+  if (utilization >= 0.95) return `Current Blend reserve utilization: ${percent} (nearly fully utilised).`
+  return `Current Blend reserve utilization: ${percent}.`
+}
 
 export default function EarnPage() {
   const router = useRouter()
@@ -40,12 +62,17 @@ export default function EarnPage() {
   const [pools, setPools] = useState<BlendPool[]>([])
   const [positions, setPositions] = useState<BlendPosition[]>([])
   const [loadingPools, setLoadingPools] = useState(true)
+  const [vaultDetails, setVaultDetails] = useState<VaultDetails | null>(null)
+  const [vaultLoading, setVaultLoading] = useState(false)
+  const [vaultError, setVaultError] = useState<string | null>(null)
 
   const [selectedPool, setSelectedPool] = useState<BlendPool | null>(null)
   const [selectedAssetContract, setSelectedAssetContract] = useState<string | null>(null)
   // Every rate on the deposit form is read from this row, the asset being deposited.
-  const selectedReserve = selectedPool ? reserveFor(selectedPool.reserves, selectedAssetContract) : null
+  const selectedReserve: BlendReserve | null = selectedPool ? reserveFor(selectedPool.reserves, selectedAssetContract) : null
   const [depositAmount, setDepositAmount] = useState('')
+  const [savingsMode, setSavingsMode] = useState<SavingsMode | null>(null)
+  const [projectedUnlockAt, setProjectedUnlockAt] = useState<number | null>(null)
   const [selectedPosition, setSelectedPosition] = useState<BlendPosition | null>(null)
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -86,6 +113,31 @@ export default function EarnPage() {
   }
 
   useEffect(() => {
+    if (!accountAddress) return
+    const storedVault = localStorage.getItem(VAULT_STORAGE_KEY)
+    if (!storedVault) {
+      setVaultDetails(null)
+      setVaultError(null)
+      return
+    }
+
+    let active = true
+    setVaultLoading(true)
+    setVaultError(null)
+    fetchVaultDetails(storedVault)
+      .then((details) => {
+        if (active) setVaultDetails(details)
+      })
+      .catch((cause: unknown) => {
+        if (active) setVaultError(cause instanceof Error ? cause.message : String(cause))
+      })
+      .finally(() => {
+        if (active) setVaultLoading(false)
+      })
+    return () => { active = false }
+  }, [accountAddress])
+
+  useEffect(() => {
     const prefill = parseInvestPrefill(`?${searchParams.toString()}`)
     if (!prefill || pools.length === 0) return
     const assetContract = new Asset(prefill.asset, prefill.issuer).contractId(network.networkPassphrase)
@@ -94,12 +146,57 @@ export default function EarnPage() {
     setSelectedPool(pool)
     setSelectedAssetContract(assetContract)
     setDepositAmount(prefill.amount)
+    setSavingsMode(null)
     setStep('deposit-form')
   }, [pools, searchParams])
 
-  // ── Deposit ──
-  async function handleDeposit() {
-    if (!selectedPool || !accountAddress || !depositAmount) return
+  const nativeAssetContract = Asset.native().contractId(network.networkPassphrase)
+  const canUseLocked = Boolean(
+    selectedReserve?.code === 'XLM'
+    && vaultDetails
+    && vaultDetails.config.owner === accountAddress
+    && vaultDetails.config.token === nativeAssetContract,
+  )
+
+  async function handlePrepareConfirmation() {
+    if (!selectedPool || !selectedReserve || !depositAmount || !savingsMode) return
+    setErrorMsg(null)
+    setProjectedUnlockAt(null)
+
+    if (savingsMode === 'locked') {
+      if (!canUseLocked || !vaultDetails) {
+        setErrorMsg('A matching XLM vault controlled by this wallet is required for Locked savings.')
+        return
+      }
+      try {
+        const latestLedgerTimestamp = await fetchLatestLedgerTimestamp()
+        setProjectedUnlockAt(
+          projectedUnlockTimestamp(latestLedgerTimestamp, vaultDetails.config.delaySeconds),
+        )
+      } catch (cause: unknown) {
+        setErrorMsg(cause instanceof Error ? cause.message : String(cause))
+        return
+      }
+    }
+    setStep('deposit-confirm')
+  }
+
+  // ── Deposit after the user reviews and confirms the selected path. ──
+  async function handleConfirmDeposit() {
+    if (
+      step !== 'deposit-confirm'
+      || !selectedPool
+      || !selectedReserve
+      || !accountAddress
+      || !depositAmount
+      || !savingsMode
+    ) return
+    if (savingsMode === 'locked' && (!canUseLocked || !vaultDetails || projectedUnlockAt === null)) {
+      setErrorMsg('The vault details or projected unlock time are no longer available. Review the deposit again.')
+      setStep('deposit-form')
+      return
+    }
+
     beginTx()
     setStep('depositing')
     setErrorMsg(null)
@@ -110,41 +207,52 @@ export default function EarnPage() {
         walletSession.getItem('veil_signer_secret') || walletLocal.getItem('veil_signer_secret')
       if (!signerSecret) throw new Error('Signing key not found. Please unlock wallet again.')
 
-      const amountInStroops = BigInt(Math.round(parseFloat(depositAmount) * 1e7))
-      // Use XLM native asset contract for XLM pools, or first asset otherwise
-      // The asset is the one whose rate was shown. There is no fallback to
-      // "the pool's first asset": that is how XLM got deposited under a rate
-      // that was not XLM's.
-      const assetContract = selectedAssetContract
-      if (!assetContract || !reserveFor(selectedPool.reserves, assetContract)) {
-        throw new Error('Choose which asset to deposit first.')
+      let hash: string
+      if (savingsMode === 'locked') {
+        hash = await depositToVault({
+          contractId: vaultDetails!.contractId,
+          amountXlm: depositAmount,
+          signerSecret,
+        })
+      } else {
+        const amountInStroops = BigInt(Math.round(parseFloat(depositAmount) * 1e7))
+        // The asset is the one whose rate was shown. There is no fallback to
+        // "the pool's first asset": that is how XLM got deposited under a rate
+        // that was not XLM's.
+        const assetContract = selectedAssetContract
+        if (!assetContract || !reserveFor(selectedPool.reserves, assetContract)) {
+          throw new Error('Choose which asset to deposit first.')
+        }
+        const xdr = await buildBlendSupplyXdr({
+          poolId: selectedPool.id,
+          assetContract,
+          amountInStroops,
+          supplierAddress: accountAddress,
+          sourceAddress: accountAddress,
+        })
+
+        if (!xdr) throw new Error('Failed to build deposit transaction.')
+
+        hash = await signAndSubmitSorobanXdr({
+          xdr,
+          signerSecret,
+          rpcUrl: network.rpcUrl,
+          networkPassphrase: network.networkPassphrase,
+        })
       }
-
-      const xdr = await buildBlendSupplyXdr({
-        poolId: selectedPool.id,
-        assetContract,
-        amountInStroops,
-        supplierAddress: accountAddress,
-        sourceAddress: accountAddress,
-      })
-
-      if (!xdr) throw new Error('Failed to build deposit transaction.')
-
-      const hash = await signAndSubmitSorobanXdr({
-        xdr,
-        signerSecret,
-        rpcUrl: network.rpcUrl,
-        networkPassphrase: network.networkPassphrase,
-      })
       setTxHash(hash)
       setStep('deposit-done')
-      // Refresh positions
-      loadData(accountAddress)
+      if (savingsMode === 'flexible') loadData(accountAddress)
+      else {
+        void fetchVaultDetails(vaultDetails!.contractId)
+          .then(setVaultDetails)
+          .catch((cause: unknown) => setVaultError(cause instanceof Error ? cause.message : String(cause)))
+      }
     } catch (err: unknown) {
-      // Return to the deposit form untouched; no deposit was submitted.
+      // A dismissed passkey prompt leaves the reviewed choice intact.
       if (isPasskeyCancellation(err)) {
         setErrorMsg(null)
-        setStep('deposit-form')
+        setStep('deposit-confirm')
         return
       }
       const msg = err instanceof PasskeyCeremonyError ? err.message : err instanceof Error ? err.message : String(err)
@@ -390,6 +498,9 @@ export default function EarnPage() {
                     <span style={{ fontWeight: 500 }}>{pool.name}</span>
                   </div>
                   <PoolStatusNotice status={pool.status} />
+                  <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.75rem' }}>
+                    Flexible withdrawals are subject to pool liquidity. A fully utilised pool cannot pay out until liquidity returns.
+                  </p>
                   {pool.reserves.length === 0 && (
                     <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)' }}>
                       This pool is not lending any asset right now.
@@ -420,16 +531,26 @@ export default function EarnPage() {
                         )}
                         <div style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)' }}>
                           {reserve.totalSupplied.toLocaleString('en-US', { maximumFractionDigits: 0 })} supplied
+                          {' · '}
+                          {reserve.utilization == null
+                            ? 'utilization unavailable'
+                            : `${(reserve.utilization * 100).toFixed(1)}% utilized`}
                         </div>
                       </div>
                       <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--teal)', fontWeight: 600 }}>
-                        {formatApy(reserve.supplyApy)} APY
+                        {reserve.supplyApy === null ? 'Blend APY unavailable' : `${formatApy(reserve.supplyApy)} APY`}
                       </span>
                       <button
                         className="btn-secondary"
                         style={{ fontSize: '0.875rem', padding: '0.5rem 0.75rem' }}
                         disabled={!poolStatusInfo(pool.status).canSupply}
-                        onClick={() => { setSelectedPool(pool); setSelectedAssetContract(reserve.asset); setStep('deposit-form') }}
+                        onClick={() => {
+                          setSelectedPool(pool)
+                          setSelectedAssetContract(reserve.asset)
+                          setDepositAmount('')
+                          setSavingsMode(null)
+                          setStep('deposit-form')
+                        }}
                       >
                         Deposit {reserve.code ?? ''}
                       </button>
@@ -446,9 +567,16 @@ export default function EarnPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1rem' }}>
             <div className="card" style={{ padding: '1.25rem' }}>
               <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.5rem' }}>
-                Pool: {selectedPool.name} · {selectedReserve ? reserveLabel(selectedReserve) : 'asset'} · Est. APY{' '}
-                {formatApy(selectedReserve?.supplyApy)}
+                Pool: {selectedPool.name} · {selectedReserve ? reserveLabel(selectedReserve) : 'asset'} ·{' '}
+                {selectedReserve?.supplyApy === null || !selectedReserve
+                  ? 'Blend APY unavailable'
+                  : `Est. APY ${formatApy(selectedReserve.supplyApy)}`}
               </p>
+              {selectedReserve && (
+                <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)', margin: '0 0 0.75rem' }}>
+                  {formatUtilization(selectedReserve.utilization ?? null)}
+                </p>
+              )}
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                 <input
                   className="input-field"
@@ -456,36 +584,169 @@ export default function EarnPage() {
                   placeholder="Amount"
                   value={depositAmount}
                   onChange={(e) => setDepositAmount(e.target.value)}
+                  min="0.0000001"
+                  step="0.0000001"
+                  aria-label={`Amount in ${selectedReserve ? reserveLabel(selectedReserve) : 'asset'}`}
                   style={{ flex: 1, fontSize: '1.5rem', background: 'none', border: 'none', padding: 0 }}
                 />
                 <span style={{ color: 'rgba(246,247,248,0.4)', fontSize: '0.875rem' }}>
-                  {selectedReserve?.code ?? 'asset'}
+                  {selectedReserve ? reserveLabel(selectedReserve) : 'asset'}
                 </span>
               </div>
-              {yearlyEarnings(depositAmount, selectedReserve?.supplyApy) !== null && (
+              {savingsMode !== 'locked' && yearlyEarnings(depositAmount, selectedReserve?.supplyApy) !== null && (
                 <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', marginTop: '0.5rem' }}>
-                  Est. earned in 1 year:{' '}
+                  Est. earned in 1 year (Blend Flexible):{' '}
                   <span style={{ color: 'var(--teal)' }}>
                     {yearlyEarnings(depositAmount, selectedReserve?.supplyApy)} {selectedReserve?.code ?? ''}
                   </span>
                 </p>
               )}
-              {selectedReserve && selectedReserve.supplyApy === 0 && (
+              {savingsMode !== 'locked' && selectedReserve && selectedReserve.supplyApy === 0 && (
                 <p style={{ fontSize: '0.75rem', color: 'var(--gold)', marginTop: '0.5rem' }}>
                   {reserveLabel(selectedReserve)} is earning nothing in this pool right now.
                 </p>
               )}
             </div>
             <PoolStatusNotice status={selectedPool.status} />
+            <fieldset className="card" style={{ padding: '1rem', border: '1px solid var(--border-dim)' }}>
+              <legend style={{ padding: '0 0.4rem', fontSize: '0.75rem', color: 'rgba(246,247,248,0.6)' }}>
+                Choose how to save
+              </legend>
+              <div role="radiogroup" aria-label="Savings access" style={{ display: 'grid', gap: '0.75rem' }}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={savingsMode === 'flexible'}
+                  className="btn-secondary"
+                  disabled={!poolStatusInfo(selectedPool.status).canSupply}
+                  onClick={() => setSavingsMode('flexible')}
+                  style={{
+                    textAlign: 'left',
+                    opacity: poolStatusInfo(selectedPool.status).canSupply ? 1 : 0.55,
+                    borderColor: savingsMode === 'flexible' ? 'var(--gold)' : undefined,
+                  }}
+                >
+                  <strong>Flexible</strong>
+                  <span style={{ display: 'block', marginTop: '0.3rem', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+                    Withdrawals are subject to pool liquidity. A fully utilised pool cannot pay out until liquidity returns.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={savingsMode === 'locked'}
+                  className="btn-secondary"
+                  disabled={!canUseLocked}
+                  onClick={() => setSavingsMode('locked')}
+                  style={{
+                    textAlign: 'left',
+                    opacity: canUseLocked ? 1 : 0.55,
+                    borderColor: savingsMode === 'locked' ? 'var(--gold)' : undefined,
+                  }}
+                >
+                  <strong>Locked</strong>
+                  <span style={{ display: 'block', marginTop: '0.3rem', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+                    XLM vault deposit. The withdrawal delay starts only when you queue a withdrawal.
+                  </span>
+                </button>
+              </div>
+              {!canUseLocked && (
+                <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', margin: '0.75rem 0 0' }}>
+                  {selectedReserve?.code !== 'XLM'
+                    ? 'Locked savings is currently available for XLM only because the vault holds XLM.'
+                    : vaultLoading
+                      ? 'Checking the attached vault…'
+                      : vaultError
+                        ? `Could not read the attached vault: ${vaultError}`
+                        : !vaultDetails
+                          ? <>Attach or create an XLM vault in <a href="/vault">Vault</a> to use Locked.</>
+                          : vaultDetails.config.owner !== accountAddress
+                            ? 'The attached vault is controlled by a different account.'
+                            : 'The attached vault does not hold XLM.'}
+                </p>
+              )}
+            </fieldset>
+            {savingsMode === 'flexible' && (
+              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', lineHeight: 1.5, margin: 0 }}>
+                Flexible withdrawals are subject to pool liquidity. If the pool is fully utilised, it cannot pay out until liquidity returns.
+              </p>
+            )}
+            {savingsMode === 'locked' && vaultDetails && (
+              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', lineHeight: 1.5, margin: 0 }}>
+                Vault delay: {formatDelayInDays(vaultDetails.config.delaySeconds)}. The vault does not publish a rate; Locked is a commitment device, not a better deal.
+              </p>
+            )}
+            {errorMsg && (
+              <p role="alert" style={{ color: '#e5484d', fontSize: '0.8125rem', margin: 0 }}>
+                {errorMsg}
+              </p>
+            )}
             <button
               className="btn-gold"
-              onClick={handleDeposit}
-              disabled={!depositAmount || parseFloat(depositAmount) <= 0 || !poolStatusInfo(selectedPool.status).canSupply}
+              onClick={handlePrepareConfirmation}
+              disabled={
+                !selectedReserve
+                || !savingsMode
+                || !Number.isFinite(Number(depositAmount))
+                || Number(depositAmount) <= 0
+                || (savingsMode === 'flexible' && !poolStatusInfo(selectedPool.status).canSupply)
+                || (savingsMode === 'locked' && !canUseLocked)
+              }
             >
-              Deposit &amp; earn
+              Review deposit
             </button>
             <button className="btn-ghost" onClick={() => setStep('pools')}>
               Cancel
+            </button>
+          </div>
+        )}
+
+        {step === 'deposit-confirm' && selectedPool && selectedReserve && savingsMode && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1rem' }}>
+            <section className="card" aria-label="Deposit confirmation" style={{ padding: '1.25rem' }}>
+              <h2 style={{ margin: '0 0 1rem', fontSize: '1rem' }}>Review before signing</h2>
+              <div style={{ display: 'grid', gap: '0.75rem', fontSize: '0.875rem' }}>
+                <p style={{ margin: 0 }}><strong>You are committing:</strong> {depositAmount} {selectedReserve.code}</p>
+                <p style={{ margin: 0 }}><strong>Choice:</strong> {savingsMode === 'flexible' ? 'Flexible with Blend' : 'Locked in the XLM vault'}</p>
+                {savingsMode === 'flexible' ? (
+                  <>
+                    <p style={{ margin: 0 }}>No lock date. Withdrawals are subject to pool liquidity. A fully utilised pool cannot pay out until liquidity returns.</p>
+                    <p style={{ margin: 0 }}>{formatUtilization(selectedReserve.utilization ?? null)}</p>
+                    <p style={{ margin: 0 }}>
+                      {selectedReserve.supplyApy === null
+                        ? 'Blend APY is unavailable from the current reserve data.'
+                        : `Current Blend reserve supply APY: ${(selectedReserve.supplyApy * 100).toFixed(2)}% (runtime estimate).`}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p style={{ margin: 0 }}><strong>Vault delay:</strong> {formatDelayInDays(vaultDetails!.config.delaySeconds)}</p>
+                    <p style={{ margin: 0 }}>
+                      <strong>Earliest projected reach if you queue a withdrawal now:</strong>{' '}
+                      {projectedUnlockAt === null ? 'Unavailable' : formatLocalDateTime(projectedUnlockAt)}
+                    </p>
+                    <p style={{ margin: 0 }}>
+                      The delay starts when you queue a withdrawal, not when you deposit. The actual unlock time is set by the ledger when the queue transaction is recorded and may be later than this projection.
+                    </p>
+                    <p style={{ margin: 0 }}>
+                      To get out, queue a withdrawal, wait for the full delay, then execute it. There is no way to skip the delay. The vault charges no early-exit penalty; Stellar transaction fees still apply.
+                    </p>
+                    <p style={{ margin: 0 }}>
+                      You can cancel a queued withdrawal, but cancelling does not take funds out of the vault or bypass the delay.
+                    </p>
+                    <p style={{ margin: 0 }}>
+                      The vault does not publish a rate. Locked is a commitment device, not a better deal.
+                    </p>
+                    {/* TODO(maintainer): name and verify a protocol/economic source before ever showing a Locked-vs-Flexible rate differential. */}
+                  </>
+                )}
+              </div>
+            </section>
+            <button className="btn-gold" onClick={handleConfirmDeposit}>
+              Confirm and sign {savingsMode === 'locked' ? 'vault deposit' : 'Blend supply'}
+            </button>
+            <button className="btn-ghost" onClick={() => setStep('deposit-form')}>
+              Back and change choice
             </button>
           </div>
         )}
@@ -558,7 +819,9 @@ export default function EarnPage() {
                   fontSize: '1.25rem',
                 }}
               >
-                {step === 'deposit-done' ? 'Deposit successful' : 'Withdrawal successful'}
+                {step === 'deposit-done'
+                  ? savingsMode === 'locked' ? 'Locked vault deposit successful' : 'Flexible Blend supply successful'
+                  : 'Withdrawal successful'}
               </p>
               {txHash && (
                 <p
@@ -574,6 +837,11 @@ export default function EarnPage() {
                 </p>
               )}
             </div>
+            {step === 'deposit-done' && savingsMode === 'locked' && (
+              <a className="btn-secondary" href="/vault">
+                Manage locked funds
+              </a>
+            )}
             <button className="btn-gold" onClick={() => { setStep('pools'); setTxHash(null) }}>
               Back to Earn
             </button>

@@ -1,6 +1,7 @@
 import { inclusionFee } from './fees'
 import {
   Account,
+  Asset,
   BASE_FEE,
   rpc as SorobanRpc,
   TransactionBuilder,
@@ -8,6 +9,8 @@ import {
 } from '@stellar/stellar-sdk'
 import { getNetwork } from '@/lib/network'
 import { verifiedCodeForContract, type BlendReserve } from './blendReserves'
+
+export type { BlendReserve } from './blendReserves'
 import {
   PoolV1,
   PoolV2,
@@ -69,6 +72,8 @@ export function configuredPoolIds(): string[] {
   return ids
 }
 
+export type EarnAsset = 'XLM' | 'USDC'
+
 export interface BlendPool {
   id: string
   name: string
@@ -117,12 +122,24 @@ export async function loadBlendPools(): Promise<BlendPool[]> {
       try {
         const pool = await loadPool(poolId)
         const networkName = net.name === 'mainnet' ? 'mainnet' : 'testnet'
-        const reserves: BlendReserve[] = [...pool.reserves.values()].map((reserve) => ({
-          asset: reserve.assetId,
-          code: verifiedCodeForContract(reserve.assetId, networkName, net.networkPassphrase),
-          supplyApy: reserve.estSupplyApy,
-          totalSupplied: reserve.totalSupplyFloat(),
-        }))
+        const reserves: BlendReserve[] = [...pool.reserves.values()].map((reserve) => {
+          const rawUtilization = typeof reserve.getUtilizationFloat === 'function'
+            ? reserve.getUtilizationFloat()
+            : Number.NaN
+          const rawSupply = typeof reserve.totalSupplyFloat === 'function'
+            ? reserve.totalSupplyFloat()
+            : Number(reserve.totalSupply?.() ?? 0)
+          return {
+            asset: reserve.assetId,
+            code: verifiedCodeForContract(reserve.assetId, networkName, net.networkPassphrase),
+            supplyApy: Number.isFinite(reserve.estSupplyApy) ? reserve.estSupplyApy : null,
+            totalSupplied: Number.isFinite(rawSupply) ? rawSupply : 0,
+            utilization:
+              Number.isFinite(rawUtilization) && rawUtilization >= 0 && rawUtilization <= 1
+                ? rawUtilization
+                : null,
+          }
+        })
 
         return {
           id: pool.id,
