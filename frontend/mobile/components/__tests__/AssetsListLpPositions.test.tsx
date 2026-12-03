@@ -27,13 +27,18 @@ jest.mock('../../lib/holdings', () => ({
   loadHoldings: () => mockLoadHoldings(),
 }));
 jest.mock('../../lib/soroswapLpPositions', () => ({
-  loadSoroswapLpPositions: (address: string) => mockLoadSoroswapLpPositions(address),
+  loadSoroswapLpPositions: (address: string, options?: unknown) =>
+    mockLoadSoroswapLpPositions(address, options),
 }));
 
 type JsonNode = string | { children?: JsonNode[] } | JsonNode[] | null;
 type Renderer = {
   act: (fn: () => Promise<void> | void) => Promise<void> | void;
-  create: (element: unknown) => { toJSON: () => JsonNode; unmount: () => void };
+  create: (element: unknown) => {
+    toJSON: () => JsonNode;
+    update: (element: unknown) => void;
+    unmount: () => void;
+  };
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -53,6 +58,9 @@ describe('AssetsList LP positions', () => {
         pairId: 'CPAIR',
         tokenA: 'XLM',
         tokenB: 'USDC',
+        tokenAVerified: true,
+        tokenBVerified: true,
+        hasUnverifiedToken: false,
         lpBalance: '25',
         ownershipPercent: '2.50',
         underlyingA: '125',
@@ -77,6 +85,56 @@ describe('AssetsList LP positions', () => {
     expect(text).toContain('125 XLM + 300 USDC');
     expect(text).toContain('2.50% of pool');
     expect(text).toContain('$312.50');
+
+    renderer.act(() => tree.unmount());
+  });
+
+  it('shows nothing when the wallet holds no LP positions', async () => {
+    mockLoadSoroswapLpPositions.mockResolvedValue([]);
+
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      tree = renderer.create(<AssetsList address="CWALLET" />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const text = textContent(tree.toJSON());
+    expect(text).not.toContain('LP Positions');
+    expect(text).not.toContain('No Soroswap LP positions found');
+
+    renderer.act(() => tree.unmount());
+  });
+
+  it('flags unverified tokens and excludes their value from display', async () => {
+    mockLoadSoroswapLpPositions.mockResolvedValue([
+      {
+        pairId: 'CFAKEPAIR',
+        tokenA: 'XLM',
+        tokenB: 'USDC (unverified · CFAK…9999)',
+        tokenAVerified: true,
+        tokenBVerified: false,
+        hasUnverifiedToken: true,
+        lpBalance: '10',
+        ownershipPercent: '1.00',
+        underlyingA: '50',
+        underlyingB: '100',
+        usd: null,
+      },
+    ]);
+
+    let tree!: ReturnType<Renderer['create']>;
+    await renderer.act(async () => {
+      tree = renderer.create(<AssetsList address="CWALLET" />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const text = textContent(tree.toJSON());
+    expect(text).toContain('Unverified');
+    expect(text).toContain('USDC (unverified · CFAK…9999)');
+    expect(text).toContain('Unverified — value excluded');
+    expect(text).not.toContain('$');
 
     renderer.act(() => tree.unmount());
   });

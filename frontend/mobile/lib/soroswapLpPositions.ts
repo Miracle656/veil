@@ -1,4 +1,5 @@
-import { Asset, Horizon, nativeToScVal } from '@stellar/stellar-sdk';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Asset, nativeToScVal } from '@stellar/stellar-sdk';
 
 import { getFeePayerAddress } from './activity';
 import { ASSET_REGISTRY, getAssetIssuer } from './assets';
@@ -17,10 +18,21 @@ const FACTORY_IDS = {
 const READ_CONCURRENCY = 8;
 const MAX_TOKEN_DECIMALS = 38;
 
+/** Pair list changes rarely (factory is append-only); cache for 6 hours. */
+export const PAIR_LIST_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
+/** Resolved user LP positions cache TTL (10 minutes) to avoid repeated RPC scans. */
+export const LP_POSITIONS_CACHE_TTL_MS = 10 * 60 * 1_000;
+
+const PAIR_LIST_STORAGE_KEY_PREFIX = 'soroswap_lp_pair_ids_v1:';
+const LP_POSITIONS_STORAGE_KEY_PREFIX = 'soroswap_lp_positions_v1:';
+
 export type LpPosition = {
   pairId: string;
   tokenA: string;
   tokenB: string;
+  tokenAVerified: boolean;
+  tokenBVerified: boolean;
+  hasUnverifiedToken: boolean;
   lpBalance: string;
   ownershipPercent: string;
   underlyingA: string;
@@ -30,10 +42,63 @@ export type LpPosition = {
 
 type UnderlyingAsset = {
   symbol: string;
+  label: string;
   issuer: string | null;
   decimals: number;
   native: boolean;
+  verified: boolean;
 };
+
+type CachedPairList = {
+  pairIds: string[];
+  fetchedAt: number;
+};
+
+type CachedPositions = {
+  positions: LpPosition[];
+  fetchedAt: number;
+};
+
+const pairListCache = new Map<string, CachedPairList>();
+const positionsCache = new Map<string, CachedPositions>();
+const inFlightPairLists = new Map<string, Promise<string[]>>();
+const inFlightPositions = new Map<string, Promise<LpPosition[]>>();
+
+export async function clearSoroswapLpCache(): Promise<void> {
+  pairListCache.clear();
+  positionsCache.clear();
+  inFlightPairLists.clear();
+  inFlightPositions.clear();
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const lpKeys = keys.filter(
+      (k) => k.startsWith(PAIR_LIST_STORAGE_KEY_PREFIX) || k.startsWith(LP_POSITIONS_STORAGE_KEY_PREFIX)
+    );
+    if (lpKeys.length > 0) {
+      await AsyncStorage.multiRemove(lpKeys);
+    }
+  } catch {
+    // Best-effort storage clear.
+  }
+}
+
+async function readStorageJson<T>(key: string): Promise<T | null> {
+  try {
+    const raw = await AsyncStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function writeStorageJson(key: string, value: unknown): Promise<void> {
+  try {
+    await AsyncStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage write failures must not break position discovery.
+  }
+}
 
 function readError(contractId: string, method: string): Error {
   return new Error(`Could not read Soroswap ${method} from ${contractId}.`);
@@ -77,6 +142,10 @@ function formatUnits(amount: bigint, decimals: number): string {
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
+function shortContractId(contractId: string): string {
+  return contractId.length > 10 ? `${contractId.slice(0, 4)}…${contractId.slice(-4)}` : contractId;
+}
+
 function resolveKnownAsset(
   contractId: string
 ): { symbol: string; issuer: string | null; native: boolean } | null {
@@ -87,6 +156,10 @@ function resolveKnownAsset(
 
   for (const code of Object.keys(ASSET_REGISTRY)) {
     if (code === 'XLM') continue;
+    const entry = ASSET_REGISTRY[code];
+    if (network.name === 'mainnet' && entry.sacContractId === contractId) {
+      return { symbol: code, issuer: entry.issuer, native: false };
+    }
     const issuer = getAssetIssuer(code, network.name);
     if (issuer && new Asset(code, issuer).contractId(network.networkPassphrase) === contractId) {
       return { symbol: code, issuer, native: false };
@@ -95,55 +168,38 @@ function resolveKnownAsset(
   return null;
 }
 
-async function resolveClassicAsset(
-  contractId: string,
-  symbol: string
-): Promise<{ symbol: string; issuer: string } | null> {
-  if (!/^[A-Za-z0-9]{1,12}$/.test(symbol)) return null;
-  const network = getNetwork();
-  const server = new Horizon.Server(network.horizonUrl);
-
-  try {
-    let page = await server.assets().forCode(symbol).limit(200).call();
-    while (page.records.length > 0) {
-      for (const record of page.records as { asset_code: string; asset_issuer: string }[]) {
-        if (
-          record.asset_code === symbol &&
-          new Asset(symbol, record.asset_issuer).contractId(network.networkPassphrase) ===
-            contractId
-        ) {
-          return { symbol, issuer: record.asset_issuer };
-        }
-      }
-      if (page.records.length < 200) break;
-      page = await page.next();
-    }
-  } catch (err) {
-    console.warn(
-      '[soroswap-lp] could not resolve underlying asset issuer:',
-      err instanceof Error ? `${err.name}: ${err.message}` : err
-    );
-  }
-  return null;
-}
-
 async function readUnderlyingAsset(contractId: string): Promise<UnderlyingAsset> {
   const known = resolveKnownAsset(contractId);
+  if (known) {
+    const decimalsRaw = await requiredRead(contractId, 'decimals');
+    return {
+      symbol: known.symbol,
+      label: known.symbol,
+      issuer: known.issuer,
+      decimals: decimalsValue(decimalsRaw, contractId),
+      native: known.native,
+      verified: true,
+    };
+  }
+
+  // Tokens not in Veil's verified asset registry are always marked unverified:
+  // an arbitrary Soroban token contract can return any symbol() it chooses.
   const [symbolValue, decimalsValueResult] = await Promise.all([
-    known ? Promise.resolve(known.symbol) : simulateRead(contractId, 'symbol', []),
+    simulateRead(contractId, 'symbol', []).catch(() => null),
     requiredRead(contractId, 'decimals'),
   ]);
-  const symbol =
-    typeof symbolValue === 'string' && symbolValue.trim()
-      ? symbolValue.trim()
-      : `${contractId.slice(0, 4)}…${contractId.slice(-4)}`;
-  const resolved = known ?? (await resolveClassicAsset(contractId, symbol));
+  const rawSymbol = typeof symbolValue === 'string' ? symbolValue.trim() : '';
+  const shortId = shortContractId(contractId);
+  const symbol = rawSymbol || shortId;
+  const label = rawSymbol ? `${rawSymbol} (unverified · ${shortId})` : `Unverified (${shortId})`;
 
   return {
     symbol,
-    issuer: resolved?.issuer ?? null,
+    label,
+    issuer: null,
     decimals: decimalsValue(decimalsValueResult, contractId),
-    native: known?.native ?? false,
+    native: false,
+    verified: false,
   };
 }
 
@@ -192,26 +248,25 @@ async function readPosition(pairId: string, balance: bigint): Promise<LpPosition
   const amountB = (reserveB * balance) / supply;
   const underlyingA = formatUnits(amountA, assetA.decimals);
   const underlyingB = formatUnits(amountB, assetB.decimals);
+  const hasUnverifiedToken = !assetA.verified || !assetB.verified;
 
-  const [priceA, priceB] = await Promise.all([
-    assetA.native
-      ? fetchPrice(assetA.symbol, assetA.issuer)
-      : assetA.issuer !== null && assetA.symbol !== 'XLM'
-        ? fetchPrice(assetA.symbol, assetA.issuer)
-        : Promise.resolve(null),
-    assetB.native
-      ? fetchPrice(assetB.symbol, assetB.issuer)
-      : assetB.issuer !== null && assetB.symbol !== 'XLM'
-        ? fetchPrice(assetB.symbol, assetB.issuer)
-        : Promise.resolve(null),
-  ]);
+  // Unverified tokens are never priced or included in USD totals.
+  const [priceA, priceB] = hasUnverifiedToken
+    ? [null, null]
+    : await Promise.all([
+        fetchPrice(assetA.symbol, assetA.issuer),
+        fetchPrice(assetB.symbol, assetB.issuer),
+      ]);
   const valueA = usdValue(underlyingA, priceA);
   const valueB = usdValue(underlyingB, priceB);
 
   return {
     pairId,
-    tokenA: assetA.symbol,
-    tokenB: assetB.symbol,
+    tokenA: assetA.label,
+    tokenB: assetB.label,
+    tokenAVerified: assetA.verified,
+    tokenBVerified: assetB.verified,
+    hasUnverifiedToken,
     lpBalance: formatUnits(balance, lpDecimals),
     ownershipPercent: formatPercent(balance, supply),
     underlyingA,
@@ -220,48 +275,224 @@ async function readPosition(pairId: string, balance: bigint): Promise<LpPosition
   };
 }
 
+async function getCachedPairList(networkName: string): Promise<CachedPairList | null> {
+  const mem = pairListCache.get(networkName);
+  if (mem) return mem;
+
+  const stored = await readStorageJson<CachedPairList>(
+    `${PAIR_LIST_STORAGE_KEY_PREFIX}${networkName}`
+  );
+  if (
+    stored &&
+    Array.isArray(stored.pairIds) &&
+    stored.pairIds.every((id) => typeof id === 'string') &&
+    typeof stored.fetchedAt === 'number'
+  ) {
+    pairListCache.set(networkName, stored);
+    return stored;
+  }
+  return null;
+}
+
+async function loadFactoryPairIds(
+  networkName: 'mainnet' | 'testnet',
+  factoryId: string,
+  forceRefresh: boolean
+): Promise<string[]> {
+  const now = Date.now();
+  const cached = await getCachedPairList(networkName);
+  if (!forceRefresh && cached && now - cached.fetchedAt < PAIR_LIST_CACHE_TTL_MS) {
+    return cached.pairIds;
+  }
+
+  const existing = inFlightPairLists.get(networkName);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const count = Number(
+      integer(await requiredRead(factoryId, 'all_pairs_length'), factoryId, 'all_pairs_length')
+    );
+
+    // Soroswap factory pairs are append-only: reuse cached prefix when count matches or grows.
+    const reusablePrefix =
+      cached && cached.pairIds.length <= count ? cached.pairIds : ([] as string[]);
+    if (cached && reusablePrefix.length === count) {
+      const refreshed: CachedPairList = { pairIds: reusablePrefix, fetchedAt: Date.now() };
+      pairListCache.set(networkName, refreshed);
+      await writeStorageJson(`${PAIR_LIST_STORAGE_KEY_PREFIX}${networkName}`, refreshed);
+      return reusablePrefix;
+    }
+
+    const missingIndices = Array.from(
+      { length: count - reusablePrefix.length },
+      (_, offset) => reusablePrefix.length + offset
+    );
+
+    let failedCount = 0;
+    let firstError: unknown = null;
+    const fetched = await mapInBatches(missingIndices, async (index) => {
+      try {
+        const pairId = await requiredRead(factoryId, 'all_pairs', [
+          nativeToScVal(index, { type: 'u32' }),
+        ]);
+        if (typeof pairId !== 'string') throw readError(factoryId, 'all_pairs');
+        return pairId;
+      } catch (err) {
+        failedCount += 1;
+        firstError ??= err;
+        console.warn(
+          `[soroswap-lp] failed reading factory pair #${index}:`,
+          err instanceof Error ? `${err.name}: ${err.message}` : err
+        );
+        return null;
+      }
+    });
+
+    const newPairs = fetched.filter((id): id is string => id !== null);
+    if (missingIndices.length > 0 && newPairs.length === 0 && reusablePrefix.length === 0) {
+      throw firstError ?? readError(factoryId, 'all_pairs');
+    }
+
+    const combined = [...reusablePrefix, ...newPairs];
+    if (failedCount === 0) {
+      const next: CachedPairList = { pairIds: combined, fetchedAt: Date.now() };
+      pairListCache.set(networkName, next);
+      await writeStorageJson(`${PAIR_LIST_STORAGE_KEY_PREFIX}${networkName}`, next);
+    }
+    return combined;
+  })();
+
+  inFlightPairLists.set(networkName, task);
+  try {
+    return await task;
+  } finally {
+    inFlightPairLists.delete(networkName);
+  }
+}
+
+export type LoadSoroswapLpOptions = {
+  forceRefresh?: boolean;
+};
+
 /**
  * Discover held Soroswap LP positions from the active network's factory.
- * The pair's SEP-41 balance is checked for both a smart-wallet C-address and
- * its fee-payer G-address, and those balances are combined for the position.
+ * The pair list and resolved results are cached across renders so dashboard focus
+ * does not re-scan hundreds of pairs against quota-limited RPC endpoints.
+ * Individual pair read failures are isolated so one broken pair does not blank
+ * the rest of the section.
  */
-export async function loadSoroswapLpPositions(address: string): Promise<LpPosition[]> {
+export async function loadSoroswapLpPositions(
+  address: string,
+  options: LoadSoroswapLpOptions = {}
+): Promise<LpPosition[]> {
   const network = getNetwork();
-  const factoryId = FACTORY_IDS[network.name];
-  const count = integer(
-    await requiredRead(factoryId, 'all_pairs_length'),
-    factoryId,
-    'all_pairs_length'
-  );
-  const pairIds = await mapInBatches(
-    Array.from({ length: Number(count) }, (_, index) => index),
-    async (index) => {
-      const pairId = await requiredRead(factoryId, 'all_pairs', [
-        nativeToScVal(index, { type: 'u32' }),
-      ]);
-      if (typeof pairId !== 'string') throw readError(factoryId, 'all_pairs');
-      return pairId;
-    }
-  );
-  const owners = [
-    ...new Set([
-      address,
-      ...(address.startsWith('C')
-        ? [await getFeePayerAddress()].filter((v): v is string => !!v)
-        : []),
-    ]),
-  ];
+  const networkName = network.name;
+  const cacheKey = `${networkName}:${address}`;
+  const now = Date.now();
+  const forceRefresh = Boolean(options.forceRefresh);
 
-  const balances = await mapInBatches(pairIds, async (pairId) => {
-    const ownerBalances = await Promise.all(
-      owners.map((owner) =>
-        requiredRead(pairId, 'balance', [nativeToScVal(owner, { type: 'address' })]).then((value) =>
-          integer(value, pairId, 'balance')
-        )
-      )
+  if (!forceRefresh) {
+    const mem = positionsCache.get(cacheKey);
+    if (mem && now - mem.fetchedAt < LP_POSITIONS_CACHE_TTL_MS) {
+      return mem.positions;
+    }
+
+    const stored = await readStorageJson<CachedPositions>(
+      `${LP_POSITIONS_STORAGE_KEY_PREFIX}${cacheKey}`
     );
-    return { pairId, balance: ownerBalances.reduce((total, held) => total + held, 0n) };
-  });
-  const held = balances.filter((position) => position.balance > 0n);
-  return mapInBatches(held, ({ pairId, balance }) => readPosition(pairId, balance));
+    if (stored && Array.isArray(stored.positions) && typeof stored.fetchedAt === 'number') {
+      if (now - stored.fetchedAt < LP_POSITIONS_CACHE_TTL_MS) {
+        positionsCache.set(cacheKey, stored);
+        return stored.positions;
+      }
+    }
+  }
+
+  const existing = inFlightPositions.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const factoryId = FACTORY_IDS[networkName];
+    const pairIds = await loadFactoryPairIds(networkName, factoryId, forceRefresh);
+
+    const owners = [
+      ...new Set([
+        address,
+        ...(address.startsWith('C')
+          ? [await getFeePayerAddress()].filter((v): v is string => !!v)
+          : []),
+      ]),
+    ];
+
+    let balanceSucceededCount = 0;
+    let balanceFailedCount = 0;
+    let firstBalanceError: unknown = null;
+
+    const balances = await mapInBatches(pairIds, async (pairId) => {
+      try {
+        const ownerBalances = await Promise.all(
+          owners.map((owner) =>
+            requiredRead(pairId, 'balance', [nativeToScVal(owner, { type: 'address' })]).then(
+              (value) => integer(value, pairId, 'balance')
+            )
+          )
+        );
+        balanceSucceededCount += 1;
+        return { pairId, balance: ownerBalances.reduce((total, held) => total + held, 0n) };
+      } catch (err) {
+        balanceFailedCount += 1;
+        firstBalanceError ??= err;
+        console.warn(
+          `[soroswap-lp] failed reading balance for pair ${pairId}:`,
+          err instanceof Error ? `${err.name}: ${err.message}` : err
+        );
+        return null;
+      }
+    });
+
+    if (pairIds.length > 0 && balanceSucceededCount === 0) {
+      throw firstBalanceError ?? readError(factoryId, 'balance');
+    }
+
+    const held = balances.filter(
+      (position): position is { pairId: string; balance: bigint } =>
+        position !== null && position.balance > 0n
+    );
+
+    let positionFailedCount = 0;
+    let firstPositionError: unknown = null;
+    const resolved = await mapInBatches(held, async ({ pairId, balance }) => {
+      try {
+        return await readPosition(pairId, balance);
+      } catch (err) {
+        positionFailedCount += 1;
+        firstPositionError ??= err;
+        console.warn(
+          `[soroswap-lp] failed reading position details for pair ${pairId}:`,
+          err instanceof Error ? `${err.name}: ${err.message}` : err
+        );
+        return null;
+      }
+    });
+
+    const positions = resolved.filter((pos): pos is LpPosition => pos !== null);
+    if (held.length > 0 && positions.length === 0) {
+      throw firstPositionError ?? readError(held[0].pairId, 'pair metadata');
+    }
+
+    if (balanceFailedCount === 0 && positionFailedCount === 0) {
+      const next: CachedPositions = { positions, fetchedAt: Date.now() };
+      positionsCache.set(cacheKey, next);
+      await writeStorageJson(`${LP_POSITIONS_STORAGE_KEY_PREFIX}${cacheKey}`, next);
+    }
+
+    return positions;
+  })();
+
+  inFlightPositions.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    inFlightPositions.delete(cacheKey);
+  }
 }
