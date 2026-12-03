@@ -84,6 +84,40 @@ describe('feePayerCheck', () => {
 
       await expect(assertFeePayerCanCoverFee(G_ADDR)).resolves.toBeUndefined();
     });
+
+    it('reserves fees for every transaction and planned XLM moved out of the payer', async () => {
+      const needed = 3 * feePayerMinimumXlm() + 2;
+      mockLoadAccount.mockResolvedValue({
+        subentry_count: 0,
+        balances: [{ asset_type: 'native', balance: String(1 + needed) }],
+      });
+
+      await expect(
+        assertFeePayerCanCoverFee(G_ADDR, undefined, {
+          transactionCount: 3,
+          xlmToSpend: 2,
+        }),
+      ).resolves.toBeUndefined();
+
+      mockLoadAccount.mockResolvedValue({
+        subentry_count: 0,
+        balances: [{ asset_type: 'native', balance: String(1 + needed - 0.01) }],
+      });
+      await expect(
+        assertFeePayerCanCoverFee(G_ADDR, undefined, {
+          transactionCount: 3,
+          xlmToSpend: 2,
+        }),
+      ).rejects.toThrow(FeePayerShort);
+    });
+
+    it('fails closed when a multi-transaction fee budget cannot be verified', async () => {
+      mockLoadAccount.mockRejectedValue(new Error('Horizon unavailable'));
+
+      await expect(
+        assertFeePayerCanCoverFee(G_ADDR, undefined, { transactionCount: 2 }),
+      ).rejects.toThrow(/Could not verify the spending-account balance/);
+    });
   });
 
   describe('Error messages', () => {
