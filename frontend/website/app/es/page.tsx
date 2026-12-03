@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { socialMetadata } from '@/lib/metadata'
+import { banner, socialMetadata } from '@/lib/metadata'
 import LandingPage from '@/components/LandingPage'
 import '@/app/home.css'
 import { SiteJsonLd } from '@/components/JsonLd'
@@ -19,6 +19,7 @@ export const metadata: Metadata = {
     description: t.metadata.ogDescription,
     path: '/es',
     locale: 'es_ES',
+    image: banner('es', t.metadata.ogTitle),
   }),
 }
 

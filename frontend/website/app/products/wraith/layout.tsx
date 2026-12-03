@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { socialMetadata } from '@/lib/metadata'
+import { banner, socialMetadata } from '@/lib/metadata'
 
 /**
  * Metadata for /products/wraith.
@@ -10,9 +10,9 @@ import { socialMetadata } from '@/lib/metadata'
  * engines saw five copies of one page.
  */
 const PATH = '/products/wraith'
-const TITLE = 'Wraith — Stellar Asset Contract Transfer Indexer'
+const TITLE = 'Wraith: the transfer history Horizon cannot see'
 const DESCRIPTION =
-  'Wraith indexes Stellar Asset Contract events that Horizon does not: query incoming and outgoing Soroban token transfers with filters, date ranges, summaries and pagination.'
+  'Wraith indexes the contract-token transfers that Horizon leaves out, so an app can show an address everything it sent and received. Open source.'
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   ...socialMetadata({
     title: TITLE,
     description: DESCRIPTION,
-    path: PATH,
+    path: PATH, image: banner('wraith', TITLE),
   }),
 }
 
