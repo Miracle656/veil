@@ -38,18 +38,20 @@ function Mark({ size = 24 }: { size?: number }) {
   )
 }
 
-function Header({ t, locale }: { t: Home; locale: Locale }) {
+/** `home` is false on every other page, where the section links must lead back to the home page. */
+export function Header({ t, locale, home = true }: { t: Home; locale: Locale; home?: boolean }) {
   const [open, setOpen] = useState(false)
   const other: Locale = locale === 'es' ? 'en' : 'es'
+  const base = home ? '' : '/'
   const links = [
-    { label: t.nav.send, href: '#send' },
-    { label: t.nav.features, href: '#features' },
-    { label: t.nav.security, href: '#security' },
-    { label: t.nav.developers, href: '#developers' },
+    { label: t.nav.send, href: `${base}#send` },
+    { label: t.nav.features, href: `${base}#features` },
+    { label: t.nav.security, href: `${base}#security` },
+    { label: t.nav.developers, href: `${base}#developers` },
     // Product pages are English only for now, so every locale links the same ones.
     { label: t.nav.products, href: '/products' },
   ]
-  const language = (
+  const language = !home ? null : (
     <Link href={localePath(other, '/')} hrefLang={other} aria-label={other === 'es' ? 'Ver en español' : 'View in English'}>
       {other === 'es' ? 'Español' : 'English'}
     </Link>
@@ -412,13 +414,13 @@ function Questions({ t }: { t: Home }) {
   )
 }
 
-function Close({ t, locale }: { t: Home; locale: Locale }) {
+export function Close({ t, locale, close }: { t: Home; locale: Locale; close?: { title: string; body: string } }) {
   return (
     <footer className="vh-close">
       <div className="vh-wrap">
         <div className="vh-close__top">
-          <h2>{t.close.title}</h2>
-          <p className="vh-lead">{t.close.body}</p>
+          <h2>{close?.title ?? t.close.title}</h2>
+          <p className="vh-lead">{close?.body ?? t.close.body}</p>
           <div className="vh-btns">
             <a href={WALLET_URL} className="vh-btn">
               {t.action}

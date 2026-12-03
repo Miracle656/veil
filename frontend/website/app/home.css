@@ -36,6 +36,8 @@
 .vh-dark { background: var(--ink); color: var(--paper); --muted: rgba(246, 247, 248, 0.66); --line: rgba(246, 247, 248, 0.14); --card: rgba(246, 247, 248, 0.045); }
 .vh-light { background: var(--paper); color: var(--ink); --muted: rgba(15, 15, 15, 0.68); --line: rgba(15, 15, 15, 0.14); --card: #fff; }
 .vh-sand { background: var(--sand); color: var(--ink); --muted: rgba(15, 15, 15, 0.7); --line: rgba(15, 15, 15, 0.16); --card: #fff; }
+.vh-teal { background: #00a7b5; color: var(--ink); --muted: rgba(15, 15, 15, 0.76); --line: rgba(15, 15, 15, 0.22); --card: #fff; }
+.vh-lilac { background: #b7ace8; color: var(--ink); --muted: rgba(15, 15, 15, 0.74); --line: rgba(15, 15, 15, 0.22); --card: #fff; }
 .vh-gold { background: var(--gold); color: var(--ink); --muted: rgba(15, 15, 15, 0.74); --line: rgba(15, 15, 15, 0.22); --card: #fff; }
 
 /* ── Type ──────────────────────────────────────────────────────────────── */
@@ -276,3 +278,28 @@
 .vp-face__shine { position: absolute; inset: 0; background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, 0.55) 46%, transparent 55%); }
 /* A small turn on load, so it reads as something you can tap. */
 @keyframes vp-nudge { 0%, 100% { transform: rotateY(0); } 40% { transform: rotateY(-22deg); } }
+
+/* ── The other pages (components/home/ProductPage.tsx) ───────────────────── */
+/* A headline with longer lines takes a smaller size so it still fits one row. */
+.vh h1.vh-shout--long { font-size: clamp(1.5rem, 7vw, 6.75rem); }
+.vh-panel .vh-link { margin-top: 4px; }
+.vh-panel--text { padding-bottom: 48px; align-content: center; }
+.vh-panel__ui { margin-top: 24px; height: 380px; width: 100%; display: flex; justify-content: center; align-items: flex-start; color: var(--paper); text-align: left; }
+.vh-panel__ui .vh-chat { width: 100%; max-width: 520px; border-radius: 28px 28px 0 0; }
+/* A request and its answer, on the app's own dark ground. */
+.vh-term { width: 100%; max-width: 560px; min-height: 100%; margin: 0; background: var(--ink); color: var(--paper); border-radius: 22px 22px 0 0; padding: 26px 28px; font: 0.9375rem/1.75 var(--mono); white-space: pre; overflow: hidden; }
+.vh-term .is-req { color: var(--gold); }
+.vh-term .is-note { color: rgba(246, 247, 248, 0.5); }
+.vh-panel__list { list-style: none; width: 100%; max-width: 440px; margin: 20px 0 48px; display: grid; text-align: left; border-top: 1px solid var(--line); }
+.vh-panel__list li { padding: 14px 0; border-bottom: 1px solid var(--line); font-size: 1.0625rem; line-height: 1.45; }
+@media (max-width: 479px) { .vh-term { font-size: 0.8125rem; padding: 20px; } }
+/* A first screen that does not need the full height: the panels follow at once. */
+@media (min-width: 1024px) { .vh-hero.vh-hero--short { min-height: 0; padding: 168px 0 88px; } }
+/* The download page: steps beside the phone. */
+.vh-get { display: grid; gap: 40px; align-items: start; }
+.vh-get ol { list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+.vh-get ol li { display: grid; gap: 8px; padding: 24px 0; border-bottom: 1px solid var(--line); }
+.vh-get ol p { font-size: 1.0625rem; line-height: 1.6; color: var(--muted); max-width: 52ch; }
+.vh-note { font-size: 0.9375rem; color: var(--muted); }
+.vh-note a { text-decoration: underline; text-underline-offset: 3px; }
+@media (min-width: 900px) { .vh-get { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 64px; } }
