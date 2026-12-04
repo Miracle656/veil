@@ -19,7 +19,7 @@ import { DepositModal } from '@/components/DepositModal'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { PrivateBalanceCard } from '@/components/PrivateBalanceCard'
 import { StealthSweepCard } from '@/components/StealthSweepCard'
-import { isPrivacyEnabled } from '@/lib/privacy/config'
+import { isPrivacyEnabled, isStealthEnabled } from '@/lib/privacy/config'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
 import { ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics } from '@/lib/feePayer'
@@ -41,6 +41,15 @@ import { loadBlendPositions, type BlendPosition } from '@/lib/blend'
 import { KNOWN_SAC_CONTRACT_IDS, getAssetIssuer } from '@/lib/assets'
 import { buildPortfolio } from '@/lib/portfolio'
 import { PortfolioSummary } from '@/components/PortfolioSummary'
+import {
+  collectLpPriceTargets,
+  fetchHorizonLiquidityPool,
+  filterPlainAssetBalances,
+  parseLpShares,
+  resolveLpPositions,
+  type HorizonBalanceEntry,
+  type PoolLookupEntry,
+} from '@/lib/lpPositions'
 
 const network = getNetwork()
 
@@ -91,6 +100,9 @@ function DashboardPageContent() {
   // the moment the cached prices were collected.
   const [pricesTimestamp, setPricesTimestamp] = useState<number>(() => cachedPricesTimestamp ?? 0)
   const [blendPositions, setBlendPositions]   = useState<BlendPosition[]>([])
+  const [lpBalances, setLpBalances]           = useState<HorizonBalanceEntry[]>([])
+  const [lpPoolsById, setLpPoolsById]         = useState<Record<string, PoolLookupEntry>>({})
+  const lpFetchGenRef                         = useRef(0)
   const [isFunding, setIsFunding]         = useState(false)
   const [fundingError, setFundingError]   = useState<string | null>(null)
   const [copied, setCopied]               = useState(false)
@@ -199,11 +211,16 @@ function DashboardPageContent() {
     return merged
   }, [prices])
 
-  // The portfolio is built once per (assets, positions, prices, contractKeys)
+  const lpPositions = useMemo(
+    () => resolveLpPositions(lpBalances, lpPoolsById, prices, getNetworkName()),
+    [lpBalances, lpPoolsById, prices],
+  )
+
+  // The portfolio is built once per (assets, positions, lpPositions, prices, contractKeys)
   // change, not inline in JSX — building it there re-sorted on every render.
   const portfolio = useMemo(
-    () => buildPortfolio(assets, blendPositions, prices, pricesTimestamp, { contractKeys }),
-    [assets, blendPositions, prices, pricesTimestamp, contractKeys],
+    () => buildPortfolio(assets, blendPositions, prices, pricesTimestamp, { contractKeys, lpPositions }),
+    [assets, blendPositions, prices, pricesTimestamp, contractKeys, lpPositions],
   )
 
   const recent = transactions.slice(0, 4)
@@ -286,19 +303,61 @@ function DashboardPageContent() {
     let feePayerXlm = 0
     let otherAssets: WalletAsset[] = []
     let txRecords: TxRecord[] = []
+    let rawBalances: HorizonBalanceEntry[] = []
 
     if (signerPublicKey) {
       try {
         const account = await horizonServer.loadAccount(signerPublicKey)
-        const native  = account.balances.find((b: any) => b.asset_type === 'native')
+        rawBalances   = account.balances as unknown as HorizonBalanceEntry[]
+        const native  = rawBalances.find((b) => b.asset_type === 'native')
         feePayerXlm   = native ? parseFloat(native.balance) : 0
         const rInfo   = calculateAccountReserve(account as any)
         setReserveInfo(rInfo)
 
-        // All non-XLM balances (e.g. USDC from swaps)
-        otherAssets = (account.balances as any[])
+        // Plain non-XLM asset balances only — LP shares are strictly excluded
+        // so an LP position is never summed into a plain asset balance.
+        otherAssets = filterPlainAssetBalances(rawBalances)
           .filter(b => b.asset_type !== 'native' && parseFloat(b.balance) > 0)
-          .map(b => ({ code: b.asset_code, issuer: b.asset_issuer, balance: b.balance }))
+          .map(b => ({ code: b.asset_code as string, issuer: b.asset_issuer ?? null, balance: b.balance }))
+
+        // Resolve held AMM LP positions in the background (with a per-pool
+        // timeout) so a slow Horizon never stalls transaction history or the
+        // rest of the dashboard. Only update lpBalances when held LP shares
+        // actually change so users with no LP shares never re-trigger pricing.
+        const heldShares = parseLpShares(rawBalances)
+        const nextLpEntries: HorizonBalanceEntry[] = heldShares.map((s) => ({
+          asset_type: 'liquidity_pool_shares',
+          liquidity_pool_id: s.poolId,
+          balance: s.shares,
+        }))
+        setLpBalances((prev) => {
+          if (
+            prev.length === nextLpEntries.length &&
+            prev.every(
+              (item, idx) =>
+                item.liquidity_pool_id === nextLpEntries[idx].liquidity_pool_id &&
+                item.balance === nextLpEntries[idx].balance,
+            )
+          ) {
+            return prev
+          }
+          return nextLpEntries
+        })
+
+        const gen = ++lpFetchGenRef.current
+        if (heldShares.length > 0) {
+          void Promise.all(
+            heldShares.map(async (share) => [
+              share.poolId,
+              await fetchHorizonLiquidityPool(network.horizonUrl, share.poolId),
+            ] as const),
+          ).then((poolEntries) => {
+            if (lpFetchGenRef.current !== gen) return
+            setLpPoolsById(Object.fromEntries(poolEntries))
+          })
+        } else {
+          setLpPoolsById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+        }
 
         // Transaction history. Operations, not payments: the payments feed
         // leaves out contract calls, so cash-outs and anything else the wallet
@@ -497,13 +556,37 @@ function DashboardPageContent() {
     }
   }, [walletAddress, wraithInCursor, wraithOutCursor])
 
-  // Fetch live USDC prices from Lens after balances load.
+  // Fetch live USDC prices from Lens after balances and LP positions load.
   // Runs in the background — does not block balance rendering and does not
   // interact with the inactivity lock (no user-activity signals are emitted).
+  // Keyed on a stable string so users with unchanged/empty LP targets never
+  // re-trigger price fetches.
+  const lpPriceTargetKey = useMemo(() => {
+    const targets = collectLpPriceTargets(
+      resolveLpPositions(lpBalances, lpPoolsById, {}, getNetworkName()),
+    )
+    return targets
+      .map((t) => (t.issuer ? `${t.code}:${t.issuer}` : t.code))
+      .sort()
+      .join(',')
+  }, [lpBalances, lpPoolsById])
+
   useEffect(() => {
-    if (assets.length === 0) return
+    const lpTargets = lpPriceTargetKey
+      ? lpPriceTargetKey.split(',').map((entry) => {
+          const sep = entry.indexOf(':')
+          return sep === -1
+            ? { code: entry, issuer: null }
+            : { code: entry.slice(0, sep), issuer: entry.slice(sep + 1) }
+        })
+      : []
+    const targets = [
+      ...assets.map(a => ({ code: a.code, issuer: a.issuer })),
+      ...lpTargets,
+    ]
+    if (targets.length === 0) return
     let cancelled = false
-    fetchPrices(assets.map(a => ({ code: a.code, issuer: a.issuer }))).then(result => {
+    fetchPrices(targets).then(result => {
       if (!cancelled) {
         // The timestamp travels with the price map into the module cache, so a
         // remount shows the moment these quotes were collected, not "now".
@@ -515,7 +598,7 @@ function DashboardPageContent() {
       }
     })
     return () => { cancelled = true }
-  }, [assets])
+  }, [assets, lpPriceTargetKey])
 
   // Load Blend lending positions whenever the wallet address is known.
   // Best-effort: an empty array is a valid portfolio state (no positions).
@@ -950,12 +1033,12 @@ function DashboardPageContent() {
           recoveryWarning={privacyRecoveryUnsupported}
         />
 
-        {/* ── Stealth receipts: decorrelated sweeps into this wallet. Testnet-only
-            privacy preview, so gated on the same flag as every privacy surface. */}
-        {isPrivacyEnabled() && <StealthSweepCard />}
+        {/* ── Stealth receipts: delayed sweeps into this wallet. Testnet-only
+            preview, gated on the privacy flag and the stealth flag. */}
+        {isPrivacyEnabled() && isStealthEnabled() && <StealthSweepCard />}
 
-        {/* ── Portfolio summary: total value split by cash, lending, invest ── */}
-        {(assets.length > 0 || blendPositions.length > 0) && (
+        {/* ── Portfolio summary: total value split by cash, lending, invest, and LP positions ── */}
+        {(assets.length > 0 || blendPositions.length > 0 || lpPositions.length > 0) && (
           <PortfolioSummary
             portfolio={portfolio}
             currencyCode={currencyCode}

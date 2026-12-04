@@ -10,7 +10,13 @@
 import { Address, Keypair, StrKey, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk'
 
 import { MAX_PAY_AMOUNT } from '../connect'
-import { invokeArgsToScVals, readAuthEntries, showScVal, type AuthContext } from '../connectInvoke'
+import {
+  MAX_ALLOWANCE_LEDGERS,
+  invokeArgsToScVals,
+  readAuthEntries,
+  showScVal,
+  type AuthContext,
+} from '../connectInvoke'
 
 const contractId = (fill: number) => StrKey.encodeContract(Buffer.alloc(32, fill))
 
@@ -18,6 +24,7 @@ const WALLET = contractId(1)
 const APP_CONTRACT = contractId(2)
 const USDC = contractId(3)
 const OTHER_TOKEN = contractId(4)
+const MESSENGER = contractId(5)
 const SPENDING = Keypair.random().publicKey()
 const STRANGER = Keypair.random().publicKey()
 
@@ -88,11 +95,84 @@ describe('invokeArgsToScVals', () => {
   })
 })
 
+describe('invokeArgsToScVals: structs', () => {
+  const fields = [
+    { name: 'user', type: 'address' as const, value: WALLET },
+    { name: 'amount', type: 'i128' as const, value: '100000000' },
+    { name: 'deadline', type: 'u64' as const, value: '1767225600' },
+    { name: 'forwarded', type: 'bool' as const, value: 'true' },
+  ]
+
+  it('builds the map a Soroban struct is: symbol keys, ascending, the right type for each value', () => {
+    const [val] = invokeArgsToScVals([{ type: 'struct', fields }])
+    expect(val.switch().name).toBe('scvMap')
+    const entries = val.map() ?? []
+    expect(entries.map((e) => e.key().switch().name)).toEqual(Array(4).fill('scvSymbol'))
+    expect(entries.map((e) => e.key().sym().toString())).toEqual(['amount', 'deadline', 'forwarded', 'user'])
+    expect(entries.map((e) => e.val().switch().name)).toEqual(['scvI128', 'scvU64', 'scvBool', 'scvAddress'])
+    expect(scValToNative(entries[0].val())).toBe(100000000n)
+    expect(Address.fromScVal(entries[3].val()).toString()).toBe(WALLET)
+  })
+
+  it('gives the same bytes whatever order the caller listed the fields in', () => {
+    const a = invokeArgsToScVals([{ type: 'struct', fields }])[0].toXDR('base64')
+    const b = invokeArgsToScVals([{ type: 'struct', fields: [...fields].reverse() }])[0].toXDR('base64')
+    expect(a).toBe(b)
+  })
+
+  it('matches what the SDK itself builds for the same struct', () => {
+    const viaSdk = nativeToScVal(
+      { amount: 100000000n, deadline: 1767225600n, forwarded: true, user: new Address(WALLET) },
+      {
+        type: {
+          amount: ['symbol', 'i128'],
+          deadline: ['symbol', 'u64'],
+          forwarded: ['symbol', null],
+          user: ['symbol', null],
+        },
+      },
+    )
+    expect(invokeArgsToScVals([{ type: 'struct', fields }])[0].toXDR('base64')).toBe(viaSdk.toXDR('base64'))
+  })
+
+  it('carries a struct next to single values, in order', () => {
+    const vals = invokeArgsToScVals([
+      { type: 'u32', value: '7' },
+      { type: 'struct', fields },
+    ])
+    expect(vals.map((v) => v.switch().name)).toEqual(['scvU32', 'scvMap'])
+  })
+})
+
 describe('showScVal', () => {
+  it('shows every field of a struct, an address in full', () => {
+    const [val] = invokeArgsToScVals([
+      { type: 'struct', fields: [{ name: 'user', type: 'address', value: WALLET }, { name: 'amount', type: 'i128', value: '5' }] },
+    ])
+    expect(showScVal(val)).toBe(`{ amount: 5, user: ${WALLET} }`)
+  })
+
   it('writes an address in full and a large number without losing digits', () => {
     expect(showScVal(addr(WALLET))).toBe(WALLET)
     expect(showScVal(i128(123456789012345678901234567890n))).toBe('123456789012345678901234567890')
     expect(showScVal(nativeToScVal(Buffer.from('ab', 'hex'), { type: 'bytes' }))).toBe('0xab')
+  })
+})
+
+describe('readAuthEntries: a call with a struct', () => {
+  it('lists the struct, field by field, in what the person approves', () => {
+    const [struct] = invokeArgsToScVals([
+      { type: 'struct', fields: [{ name: 'user', type: 'address', value: WALLET }, { name: 'amount', type: 'i128', value: '5' }] },
+    ])
+    const root = call(APP_CONTRACT, 'bridge', [struct], [transfer(USDC, WALLET, APP_CONTRACT, 100_000n)])
+    const r = readAuthEntries([asAddress(WALLET, root)], ctx)
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.approvals[0].calls[0]).toEqual({
+      depth: 0, contract: APP_CONTRACT, method: 'bridge', args: [`{ amount: 5, user: ${WALLET} }`],
+    })
+    expect(r.movements).toEqual([
+      { token: USDC, code: 'USDC', from: 'wallet', to: APP_CONTRACT, raw: 100_000n, amount: '0.01' },
+    ])
   })
 })
 
@@ -163,6 +243,134 @@ describe('readAuthEntries', () => {
     const approve = call(USDC, 'approve', [addr(WALLET), addr(APP_CONTRACT), i128(1n), nativeToScVal(99, { type: 'u32' })])
     const r = readAuthEntries([asAddress(WALLET, join([approve]))], ctx)
     expect(r).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+  })
+
+  describe('a short allowance to a contract the app has listed', () => {
+    const LATEST = 5_000
+    const allowCtx: AuthContext = { ...ctx, spenders: [MESSENGER], latestLedger: LATEST }
+    const approve = (over: { token?: string; from?: string; spender?: string; amount?: bigint; expiry?: number } = {}) =>
+      call(over.token ?? USDC, 'approve', [
+        addr(over.from ?? WALLET),
+        addr(over.spender ?? MESSENGER),
+        i128(over.amount ?? 99_760_000n),
+        nativeToScVal(over.expiry ?? LATEST + 60, { type: 'u32' }),
+      ])
+    const read = (a: xdr.SorobanAuthorizedInvocation, c: AuthContext = allowCtx) =>
+      readAuthEntries([asAddress(WALLET, join([a]))], c)
+
+    it('reads it, in whole units, with the full spender and how long it lasts', () => {
+      const r = read(approve())
+      if (!r.ok) throw new Error(r.reason)
+      expect(r.allowances).toEqual([
+        { token: USDC, code: 'USDC', from: 'wallet', spender: MESSENGER, raw: 99_760_000n, amount: '9.976', expiresInLedgers: 60 },
+      ])
+      expect(r.approvals[0].calls.map((c) => c.method)).toEqual(['join_challenge', 'approve'])
+    })
+
+    it('allows exactly the longest time and the largest amount, and nothing past them', () => {
+      expect(read(approve({ expiry: LATEST + MAX_ALLOWANCE_LEDGERS })).ok).toBe(true)
+      expect(read(approve({ expiry: LATEST + MAX_ALLOWANCE_LEDGERS + 1 })).ok).toBe(false)
+      const limit = BigInt(MAX_PAY_AMOUNT) * 10_000_000n
+      expect(read(approve({ amount: limit })).ok).toBe(true)
+      expect(read(approve({ amount: limit + 1n }))).toEqual({ ok: false, reason: expect.stringContaining('over the limit') })
+    })
+
+    it('still refuses a contract the app did not list, or an app with no list', () => {
+      const other = contractId(6)
+      expect(read(approve({ spender: other }))).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+      expect(read(approve(), { ...allowCtx, spenders: [] })).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+      expect(read(approve(), { ...allowCtx, spenders: undefined })).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+    })
+
+    it('still refuses the app itself as the spender unless it is listed', () => {
+      expect(read(approve({ spender: APP_CONTRACT }))).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+    })
+
+    it('refuses an allowance from any address that is not the one approving', () => {
+      expect(read(approve({ from: STRANGER }))).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+      expect(read(approve({ from: SPENDING }))).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+    })
+
+    it('refuses a token Veil does not know', () => {
+      expect(read(approve({ token: OTHER_TOKEN }))).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+    })
+
+    it('refuses one that has already ended, a negative amount, and a missing ledger', () => {
+      expect(read(approve({ expiry: LATEST - 1 }))).toEqual({ ok: false, reason: expect.stringContaining('already ended') })
+      expect(read(approve({ amount: -1n }))).toEqual({ ok: false, reason: expect.stringContaining('negative') })
+      expect(read(approve(), { ...allowCtx, latestLedger: null })).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+      expect(read(approve(), { ...allowCtx, latestLedger: undefined })).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+    })
+
+    it('refuses a call shaped like approve but not the token interface', () => {
+      const odd = call(USDC, 'approve', [addr(WALLET), addr(MESSENGER), i128(1n)])
+      expect(read(odd)).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+      const wrongTypes = call(USDC, 'approve', [addr(WALLET), addr(MESSENGER), i128(1n), i128(BigInt(LATEST + 60))])
+      expect(read(wrongTypes)).toEqual({ ok: false, reason: expect.stringContaining('keep spending') })
+    })
+
+    it('shows the money that leaves next to the allowance, and still counts a transfer against the limit', () => {
+      const fee = transfer(USDC, WALLET, APP_CONTRACT, 100_000n)
+      const r = readAuthEntries([asAddress(WALLET, join([fee, approve()]))], allowCtx)
+      if (!r.ok) throw new Error(r.reason)
+      expect(r.movements).toEqual([{ token: USDC, code: 'USDC', from: 'wallet', to: APP_CONTRACT, raw: 100_000n, amount: '0.01' }])
+      expect(r.allowances).toHaveLength(1)
+    })
+
+    describe('the limit is on the whole request', () => {
+      const limit = BigInt(MAX_PAY_AMOUNT) * 10_000_000n
+
+      it('refuses a transfer and an allowance that each fit but together do not', () => {
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([transfer(USDC, WALLET, APP_CONTRACT, limit), approve({ amount: limit })]))],
+          allowCtx,
+        )
+        expect(r).toEqual({ ok: false, reason: expect.stringContaining('Together') })
+      })
+
+      it('refuses two allowances that together pass the limit, even to two listed contracts', () => {
+        const second = contractId(7)
+        const c: AuthContext = { ...allowCtx, spenders: [MESSENGER, second] }
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([approve({ amount: limit / 2n + 1n }), approve({ amount: limit / 2n, spender: second })]))],
+          c,
+        )
+        expect(r).toEqual({ ok: false, reason: expect.stringContaining('Together') })
+      })
+
+      it('refuses two transfers that together pass the limit', () => {
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([transfer(USDC, WALLET, APP_CONTRACT, limit), transfer(USDC, WALLET, MESSENGER, 1n)]))],
+          allowCtx,
+        )
+        expect(r).toEqual({ ok: false, reason: expect.stringContaining('Together') })
+      })
+
+      it('allows a fee and an allowance that add up to exactly the limit, as a bridge does', () => {
+        const fee = 100_000n
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([transfer(USDC, WALLET, APP_CONTRACT, fee), approve({ amount: limit - fee })]))],
+          allowCtx,
+        )
+        expect(r.ok).toBe(true)
+      })
+
+      it('counts each token on its own', () => {
+        const XLM = contractId(8)
+        const two: AuthContext = { ...allowCtx, knownTokens: { ...allowCtx.knownTokens, [XLM]: 'XLM' } }
+        const r = readAuthEntries(
+          [asAddress(WALLET, join([transfer(XLM, WALLET, APP_CONTRACT, limit), approve({ amount: limit })]))],
+          two,
+        )
+        expect(r.ok).toBe(true)
+      })
+    })
+
+    it('reads a call with no allowance as having none', () => {
+      const r = readAuthEntries([asAddress(WALLET, join())], allowCtx)
+      if (!r.ok) throw new Error(r.reason)
+      expect(r.allowances).toEqual([])
+    })
   })
 
   it('refuses more of a known token than one request may carry, and allows exactly the limit', () => {

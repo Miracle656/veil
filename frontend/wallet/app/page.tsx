@@ -171,7 +171,7 @@ export default function OnboardingPage() {
                 </span>
               </h1>
               <p style={{ fontSize: '0.9375rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.6 }}>
-                No seed phrase. No password. Just your biometric — securing a smart contract wallet on Stellar.
+                No seed phrase. No password. Just your passkey, securing a smart contract wallet on Stellar.
               </p>
             </div>
           </div>
@@ -241,7 +241,7 @@ export default function OnboardingPage() {
                 <div className="spinner spinner-light" />
               </div>
               <p style={{ fontFamily: 'Inter', fontWeight: 500, color: 'var(--off-white)' }}>
-                {step === 'registering' ? 'Waiting for biometric...' : 'Setting up your wallet...'}
+                {step === 'registering' ? 'Waiting for your passkey...' : 'Setting up your wallet...'}
               </p>
               <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
                 {step === 'registering'
