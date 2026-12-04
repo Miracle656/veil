@@ -17,6 +17,15 @@ import { fetchPrice } from '@/lib/fetchPrice'
  * of it is written per asset here. When the TOML is missing or unreachable the
  * screen still renders, using only the registry facts and saying so.
  */
+/** Local time, short form: the reader judges staleness, so show when, not just what. */
+function formatTime(date: Date): string {
+  return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+function formatDate(ms: number): string {
+  return new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
 export default function BondExplainerPage() {
   const router = useRouter()
   useInactivityLock()
@@ -28,7 +37,12 @@ export default function BondExplainerPage() {
   const registered = !!asset && asset.code === code && isSovereignDebt(asset)
 
   const [meta, setMeta] = useState<IssuerTomlMetadata | null>(null)
+  // `null` while the fetch is still in flight: "could not be read" is a
+  // conclusion about a finished read, not the state before one starts.
+  const [metaLoaded, setMetaLoaded] = useState(false)
   const [price, setPrice] = useState<number | null>(null)
+  const [priceLoaded, setPriceLoaded] = useState(false)
+  const [priceAt, setPriceAt] = useState<Date | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
 
   useEffect(() => {
@@ -42,7 +56,10 @@ export default function BondExplainerPage() {
       ])
       if (cancelled) return
       setMeta(fetchedMeta)
+      setMetaLoaded(true)
       setPrice(fetchedPrice)
+      setPriceAt(fetchedPrice == null ? null : new Date())
+      setPriceLoaded(true)
     })()
 
     return () => {
@@ -100,15 +117,22 @@ export default function BondExplainerPage() {
         {/* What it is */}
         <Section label={`What is ${asset.code}?`}>
           <p style={bodyTextStyle}>{explainer.whatItIs}</p>
-          {explainer.description ? (
+          {explainer.description && meta ? (
             <p style={issuerQuoteStyle}>
-              <span style={{ color: 'var(--warm-grey)' }}>From {explainer.issuerName}&apos;s own stellar.toml: </span>
+              <span style={{ color: 'var(--warm-grey)' }}>
+                In {explainer.issuerName}&apos;s words, published in their stellar.toml
+                {meta.fetchedAt ? ` (retrieved ${formatDate(meta.fetchedAt)})` : ''}:{' '}
+              </span>
               {explainer.description}
+            </p>
+          ) : !metaLoaded ? (
+            <p style={{ ...issuerQuoteStyle, color: 'var(--warm-grey)' }}>
+              Reading {explainer.issuerName}&apos;s stellar.toml…
             </p>
           ) : (
             <p style={{ ...issuerQuoteStyle, color: 'var(--warm-grey)' }}>
-              {explainer.issuerName}&apos;s stellar.toml could not be read, so the issuer&apos;s own description and
-              stated backing are not shown here.
+              {explainer.issuerName}&apos;s stellar.toml has no description for {asset.code}, so this screen shows only
+              the registry facts above rather than a description written for them.
             </p>
           )}
         </Section>
@@ -128,9 +152,18 @@ export default function BondExplainerPage() {
         <Section label="How the price works">
           <p style={bodyTextStyle}>{explainer.howThePriceWorks}</p>
           <div style={priceBoxStyle}>
-            <span style={{ color: 'var(--warm-grey)', fontSize: '0.8125rem' }}>Market price</span>
+            <span style={{ color: 'var(--warm-grey)', fontSize: '0.8125rem' }}>
+              Market price
+              <span style={{ display: 'block', fontSize: '0.6875rem' }}>
+                {priceAt
+                  ? `Lens oracle / SDEX mid, ${formatTime(priceAt)}`
+                  : priceLoaded
+                    ? 'no quote returned when this screen loaded'
+                    : 'loading quote…'}
+              </span>
+            </span>
             <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--off-white)', fontWeight: 600 }}>
-              {price != null ? `${price.toFixed(4)} USDC per ${asset.code}` : 'Unavailable right now'}
+              {price != null ? `${price.toFixed(4)} USDC per ${asset.code}` : 'Unavailable'}
             </span>
           </div>
         </Section>

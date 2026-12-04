@@ -45,7 +45,7 @@ export interface RegisteredAsset {
   issuerName: string;
   homeDomain?: string;
   network: 'mainnet' | 'testnet' | 'all';
-  kind: 'treasury' | 'fund' | 'equity' | 'stablecoin' | 'native';
+  kind: 'treasury' | 'fund' | 'equity' | 'governance' | 'stablecoin' | 'native';
   /**
    * For tokenized sovereign debt, the government whose debt the token
    * represents. A structured registry fact the explainer can name even when
@@ -53,7 +53,6 @@ export interface RegisteredAsset {
    * asset in a screen.
    */
   obligor?: string;
-  kind: 'treasury' | 'fund' | 'equity' | 'governance' | 'stablecoin' | 'native';
   reserveXlm?: number;
   sacContractId?: string;
 }
@@ -134,10 +133,9 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
     reserveXlm: 0.5,
     sacContractId: USDT0_MAINNET_SAC,
   },
-  // ── Etherfuse Stablebonds (#1060) ──
-  // Six tokenized sovereign bonds from one issuer, all `auth_required: false`
-  // so any wallet can hold them without Veil doing KYC. KTB is the only code
-  // short enough to be credit_alphanum4; the rest are credit_alphanum12 — see
+  // Tokenized sovereign debt from Etherfuse ("Stablebonds"). CETES, USTRY,
+  // TESOURO, EUROB and GILTS are longer than four characters, so their Horizon
+  // asset_type is credit_alphanum12 while KTB's is credit_alphanum4 — see
   // `horizonAssetType`, which every Horizon query into these must use. The
   // three with live two-sided USDC books (CETES, USTRY,
   // TESOURO) can be bought; the three thin ones (KTB, EUROB, GILTS) can be held
@@ -145,7 +143,7 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
   CETES: {
     code: 'CETES',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'Mexican Treasury Certificates',
+    name: 'Etherfuse CETES',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
     network: 'mainnet',
@@ -156,7 +154,7 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
   USTRY: {
     code: 'USTRY',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'US Treasury Notes',
+    name: 'Etherfuse USTRY',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
     network: 'mainnet',
@@ -167,7 +165,7 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
   TESOURO: {
     code: 'TESOURO',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'Brazilian Treasury',
+    name: 'Etherfuse TESOURO',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
     network: 'mainnet',

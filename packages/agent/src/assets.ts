@@ -18,6 +18,11 @@ export interface RegisteredAsset {
   homeDomain?: string
   network: 'mainnet' | 'testnet' | 'all'
   kind: 'treasury' | 'fund' | 'equity' | 'governance' | 'stablecoin' | 'native'
+  /**
+   * For tokenized sovereign debt, the government whose debt the token
+   * represents. A structured registry fact, not free prose.
+   */
+  obligor?: string
   reserveXlm?: number
   sacContractId?: string
 }
@@ -102,32 +107,78 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
     reserveXlm: 0.5,
     sacContractId: USDT0_MAINNET_SAC,
   },
+  // Tokenized sovereign debt from Etherfuse ("Stablebonds"). CETES, USTRY,
+  // TESOURO, EUROB and GILTS are longer than four characters, so their Horizon
+  // asset_type is credit_alphanum12 while KTB's is credit_alphanum4 — see
+  // `horizonAssetType`, which every Horizon query into these must use. The
+  // three with live two-sided USDC books (CETES, USTRY,
+  // TESOURO) can be bought; the three thin ones (KTB, EUROB, GILTS) can be held
+  // and sold but are refused for purchase until their books deepen.
   CETES: {
     code: 'CETES',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'Mexican Treasury Certificates',
+    name: 'Etherfuse CETES',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
     network: 'mainnet',
     kind: 'treasury',
+    obligor: 'Government of Mexico',
+    reserveXlm: 0.5,
   },
   USTRY: {
     code: 'USTRY',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'US Treasury Notes',
+    name: 'Etherfuse USTRY',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
     network: 'mainnet',
     kind: 'treasury',
+    obligor: 'United States Government',
+    reserveXlm: 0.5,
   },
   TESOURO: {
     code: 'TESOURO',
     issuer: ETHERFUSE_MAINNET_ISSUER,
-    name: 'Brazilian Treasury',
+    name: 'Etherfuse TESOURO',
     issuerName: 'Etherfuse',
     homeDomain: 'etherfuse.com',
     network: 'mainnet',
     kind: 'treasury',
+    obligor: 'Government of Brazil',
+    reserveXlm: 0.5,
+  },
+  KTB: {
+    code: 'KTB',
+    issuer: ETHERFUSE_MAINNET_ISSUER,
+    name: 'Etherfuse KTB',
+    issuerName: 'Etherfuse',
+    homeDomain: 'etherfuse.com',
+    network: 'mainnet',
+    kind: 'treasury',
+    obligor: 'Government of South Korea',
+    reserveXlm: 0.5,
+  },
+  EUROB: {
+    code: 'EUROB',
+    issuer: ETHERFUSE_MAINNET_ISSUER,
+    name: 'Etherfuse EUROB',
+    issuerName: 'Etherfuse',
+    homeDomain: 'etherfuse.com',
+    network: 'mainnet',
+    kind: 'treasury',
+    obligor: 'European Union governments',
+    reserveXlm: 0.5,
+  },
+  GILTS: {
+    code: 'GILTS',
+    issuer: ETHERFUSE_MAINNET_ISSUER,
+    name: 'Etherfuse GILTS',
+    issuerName: 'Etherfuse',
+    homeDomain: 'etherfuse.com',
+    network: 'mainnet',
+    kind: 'treasury',
+    obligor: 'United Kingdom Government',
+    reserveXlm: 0.5,
   },
 }
 
