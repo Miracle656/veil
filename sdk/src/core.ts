@@ -1419,6 +1419,57 @@ export class InvisibleWalletCore {
     }
 
     /**
+     * Sign a simulation's auth entries with the passkey, then return the
+     * transaction ready to submit, its resources taken from a SECOND simulation
+     * of the signed transaction (#1567).
+     *
+     * The first simulation runs in recording mode: the entries carry no
+     * signature yet, so the wallet's `__check_auth` never runs and the
+     * footprint and instruction count it reports leave out everything that
+     * verifying the WebAuthn signature reads and spends (the stored signers,
+     * the nonce, the P-256 verification). A transaction assembled from it is
+     * rejected on chain with `ResourceLimitExceeded`, after the fee is charged.
+     * Simulating again with the signed entries in place runs `__check_auth` for
+     * real, and assembling from that simulation covers it. This is the order
+     * {@link submitSelfAuthorizedCall} already follows.
+     *
+     * `assembleTransaction` keeps the auth entries an operation already carries
+     * and replaces only the resource data and fee, so the second assembly
+     * cannot swap the signed entries back out.
+     *
+     * A simulation with no address-credential entry has nothing for the
+     * passkey to sign and nothing for `__check_auth` to read, so it is
+     * assembled as it is, without a second round trip.
+     *
+     * `simulated` is what the entries are checked against (see
+     * {@link authorizeEntries}); it differs from `tx` only for a fee bump.
+     */
+    private async authorizeAndAssemble(
+        tx: Transaction | FeeBumpTransaction,
+        sim: SorobanRpc.Api.SimulateTransactionSuccessResponse,
+        server: SorobanRpc.Server,
+        simulated: Transaction = tx as Transaction,
+    ): Promise<Transaction> {
+        await this.authorizeEntries(sim, server, simulated);
+
+        // Built after signing, so the operation carries the signed entries.
+        const signed = SorobanRpc.assembleTransaction(tx, sim).build();
+
+        const needsPasskeyCheck = (sim.result?.auth ?? []).some(
+            (entry) =>
+                entry.credentials().switch().value ===
+                xdr.SorobanCredentialsType.sorobanCredentialsAddress().value
+        );
+        if (!needsPasskeyCheck) return signed;
+
+        const enforce = await server.simulateTransaction(signed);
+        if (SorobanRpc.Api.isSimulationError(enforce)) {
+            throw new Error(`Simulation failed: ${enforce.error}`);
+        }
+        return SorobanRpc.assembleTransaction(signed, enforce).build();
+    }
+
+    /**
      * The wallet contract's replay nonce, read with a simulated `get_nonce`.
      *
      * Throws rather than guessing: a missing nonce produces a credential the
@@ -1870,9 +1921,9 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
-
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
+            const assembled = await this.authorizeAndAssemble(
+                tx, sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server,
+            );
 
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
@@ -1987,12 +2038,12 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
-
             // 3. Authorize the rotation with the CURRENT passkey. signAuthEntry reads
             //    the still-current credential from storage, so this must run before we
             //    persist the new credential below.
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
+            const assembled = await this.authorizeAndAssemble(
+                tx, sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server,
+            );
 
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
@@ -2284,9 +2335,9 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
-
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
+            const assembled = await this.authorizeAndAssemble(
+                tx, sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server,
+            );
 
             const submissionTx = await signForSubmission(assembled, signer, this.config);
             const sendResult = await server.sendTransaction(submissionTx);
@@ -2402,9 +2453,9 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
-
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
+            const assembled = await this.authorizeAndAssemble(
+                tx, sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server,
+            );
 
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
@@ -2482,8 +2533,9 @@ export class InvisibleWalletCore {
                 if (SorobanRpc.Api.isSimulationError(sim)) {
                     throw new Error(`Simulation failed: ${sim.error}`);
                 }
-                await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, rpc, inner);
-                const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+                const assembled = await this.authorizeAndAssemble(
+                    tx, sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, rpc, inner,
+                );
                 return assembled.toXDR();
             },
             signAuthPayload: async (payloadHash: Uint8Array) => {
