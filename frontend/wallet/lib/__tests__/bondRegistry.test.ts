@@ -3,7 +3,7 @@ import {
   ETHERFUSE_MAINNET_ISSUER,
   getAssetIssuer,
   getRegisteredAsset,
-  horizonAssetType,
+  stellarAssetTypeForCode,
   isRegisteredIssuer,
   verifiedAsset,
 } from '../assets'
@@ -40,16 +40,16 @@ describe('Etherfuse Stablebonds are pinned by issuer (#1060/#1062)', () => {
   it('derives the Horizon asset type from each code length', () => {
     // CETES (5), USTRY (5) and TESOURO (7) are credit_alphanum12; KTB (3) is
     // credit_alphanum4, which is why the type must be derived, not assumed.
-    expect(horizonAssetType('CETES')).toBe('credit_alphanum12')
-    expect(horizonAssetType('USTRY')).toBe('credit_alphanum12')
-    expect(horizonAssetType('TESOURO')).toBe('credit_alphanum12')
-    expect(horizonAssetType('KTB')).toBe('credit_alphanum4')
-    expect(horizonAssetType('EUROB')).toBe('credit_alphanum12')
-    expect(horizonAssetType('GILTS')).toBe('credit_alphanum12')
+    expect(stellarAssetTypeForCode('CETES')).toBe('credit_alphanum12')
+    expect(stellarAssetTypeForCode('USTRY')).toBe('credit_alphanum12')
+    expect(stellarAssetTypeForCode('TESOURO')).toBe('credit_alphanum12')
+    expect(stellarAssetTypeForCode('KTB')).toBe('credit_alphanum4')
+    expect(stellarAssetTypeForCode('EUROB')).toBe('credit_alphanum12')
+    expect(stellarAssetTypeForCode('GILTS')).toBe('credit_alphanum12')
     for (const code of BONDS) {
-      expect(horizonAssetType(code)).toBe(code.length > 4 ? 'credit_alphanum12' : 'credit_alphanum4')
+      expect(stellarAssetTypeForCode(code)).toBe(code.length > 4 ? 'credit_alphanum12' : 'credit_alphanum4')
     }
-    expect(horizonAssetType('USDC')).toBe('credit_alphanum4')
-    expect(horizonAssetType('XLM')).toBe('credit_alphanum4')
+    expect(stellarAssetTypeForCode('USDC')).toBe('credit_alphanum4')
+    expect(stellarAssetTypeForCode('XLM')).toBe('credit_alphanum4')
   })
 })

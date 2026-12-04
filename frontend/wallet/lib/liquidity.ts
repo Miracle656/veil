@@ -14,7 +14,7 @@
  * Fails closed: a Horizon error refuses the buy rather than allowing it.
  */
 
-import { horizonAssetType, type RegisteredAsset } from './assets'
+import { stellarAssetTypeForCode, type RegisteredAsset } from './assets'
 
 /**
  * Minimum resting amount required on *each* side of the book before an asset
@@ -49,7 +49,7 @@ export const LIQUIDITY_UNAVAILABLE_REASON =
 
 /** The refusal sentence used when the book is one-sided or empty. */
 export const ILLIQUID_REASON =
-  'This bond has offers on only one side of the market right now, so there is no way back out and it cannot be bought here.'
+  'This bond has no offers on one side of the market right now (or none at all), so there is no way back out and it cannot be bought here.'
 
 function depth(levels: BookLevel[] | undefined): number {
   if (!Array.isArray(levels)) return 0
@@ -94,7 +94,7 @@ export interface LiquidityFetchDeps {
  * which would return an empty book rather than an error.
  */
 export function orderBookAssetType(code: string): 'credit_alphanum4' | 'credit_alphanum12' {
-  return horizonAssetType(code)
+  return stellarAssetTypeForCode(code)
 }
 
 /**

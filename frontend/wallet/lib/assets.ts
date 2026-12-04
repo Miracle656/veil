@@ -30,7 +30,16 @@ export interface RegisteredAsset {
   sacContractId?: string
 }
 
-/** Stellar uses alphanum4 for codes up to 4 chars and alphanum12 thereafter. */
+/**
+ * The Horizon `asset_type` for a classic asset code (and the only place this is
+ * derived).
+ *
+ * Stellar codes of four characters or fewer are `credit_alphanum4`; five to
+ * twelve are `credit_alphanum12`. A query that hardcodes the short type against
+ * a long code does not error — it returns an empty order book, which looks
+ * exactly like "no liquidity". Every Horizon query built from a code must use
+ * this rather than assume the four-character case.
+ */
 export function stellarAssetTypeForCode(code: string): 'credit_alphanum4' | 'credit_alphanum12' {
   if (!/^[A-Za-z0-9]{1,12}$/.test(code)) {
     throw new Error('Stellar asset codes must contain 1 to 12 alphanumeric characters.')
@@ -117,7 +126,7 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
   // Tokenized sovereign debt from Etherfuse ("Stablebonds"). CETES, USTRY,
   // TESOURO, EUROB and GILTS are longer than four characters, so their Horizon
   // asset_type is credit_alphanum12 while KTB's is credit_alphanum4 — see
-  // `horizonAssetType`, which every Horizon query into these must use. The
+  // `stellarAssetTypeForCode`, which every Horizon query into these must use. The
   // three with live two-sided USDC books (CETES, USTRY,
   // TESOURO) can be bought; the three thin ones (KTB, EUROB, GILTS) can be held
   // and sold but are refused for purchase until their books deepen.
@@ -187,19 +196,6 @@ export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
     obligor: 'United Kingdom Government',
     reserveXlm: 0.5,
   },
-}
-
-/**
- * The Horizon `asset_type` for a classic asset code.
- *
- * Stellar codes of four characters or fewer are `credit_alphanum4`; five to
- * twelve are `credit_alphanum12`. A query that hardcodes the short type against
- * a long code does not error — it returns an empty order book, which looks
- * exactly like "no liquidity". Every Horizon query built from a code must
- * derive the type here rather than assume the four-character case.
- */
-export function horizonAssetType(code: string): 'credit_alphanum4' | 'credit_alphanum12' {
-  return code.length > 4 ? 'credit_alphanum12' : 'credit_alphanum4'
 }
 
 export function getRegisteredAsset(
