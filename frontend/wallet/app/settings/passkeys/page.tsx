@@ -282,7 +282,7 @@ export default function PasskeysPage() {
         </button>
 
         <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.3)', marginTop: '0.875rem', lineHeight: 1.5 }}>
-          Adding a passkey prompts a new biometric registration on this device. The new credential is stored on-chain alongside existing ones.
+          Adding a passkey asks this device to create one, using your face, fingerprint or screen lock. The new credential is stored on-chain alongside existing ones.
         </p>
       </div>
     </div>

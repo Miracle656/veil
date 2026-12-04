@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { socialMetadata } from '@/lib/metadata'
+import { banner, socialMetadata } from '@/lib/metadata'
 
 /**
  * Metadata for /products/lens.
@@ -10,9 +10,9 @@ import { socialMetadata } from '@/lib/metadata'
  * engines saw five copies of one page.
  */
 const PATH = '/products/lens'
-const TITLE = 'Lens — Real-Time Stellar Price Oracle (VWAP, OHLCV)'
+const TITLE = 'Lens: live prices for every pair on Stellar'
 const DESCRIPTION =
-  'Lens aggregates Stellar DEX trades and AMM pool snapshots into VWAP, OHLCV and best-route pricing, available pay-per-call over x402 micropayments.'
+  'Lens reads Stellar exchange trades and liquidity pools and turns them into one price, a price history and the best swap route. Open source, with REST and GraphQL.'
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   ...socialMetadata({
     title: TITLE,
     description: DESCRIPTION,
-    path: PATH,
+    path: PATH, image: banner('lens', TITLE),
   }),
 }
 

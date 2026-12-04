@@ -175,7 +175,7 @@ export default function RecoverPage() {
       const msg = err instanceof Error ? err.message : String(err)
       setError(
         msg.includes('NotAllowedError') || msg.includes('not allowed')
-          ? 'Biometric verification was cancelled. Please try again.'
+          ? 'Passkey verification was cancelled. Please try again.'
           : msg
       )
       setStep('error')

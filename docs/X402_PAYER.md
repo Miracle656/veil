@@ -1,6 +1,6 @@
 # Paying with x402 from a Veil wallet
 
-**Status: the payer works and is proven on testnet. Nothing in the app uses it yet.**
+**Status: working end to end on testnet, with a screen. Mainnet paying is switched off until it has been run with real money.**
 
 ## What x402 is
 
@@ -47,12 +47,39 @@ Testnet is reset from time to time; after a reset these will no longer be found.
 
 **Not proven:** a payment on mainnet, and a payment drawn from the allowance. Both need real money to move, so they wait for the owner's say-so.
 
+## The demo: Veil as the seller too
+
+To have something to pay, Veil runs a small paid endpoint of its own.
+
+- **`GET /api/x402/demo`** (`frontend/wallet/app/api/x402/demo/route.ts`, logic in `lib/x402Seller.ts`). Asked without a payment it answers 402 with a price of 0.001 testnet USDC. Asked with a payment it has the facilitator verify and settle it, and only then returns the content with a receipt.
+- It is **testnet only**. The price is in testnet USDC, and the facilitator and the network cannot be changed from configuration. No real money can be spent on it. `X402_DEMO=off` switches it off.
+- The server holds no key. It always sends the facilitator **its own** price, never the copy the payer says it accepted.
+- By default it is paid into `GBTB4CT7MFEEWZAEPFU7K7DA5W466HLE6BSRGPD6B4KMEBRIG5P4RZMV`, a testnet account made for this whose key was not kept. A testnet reset removes it; set `X402_DEMO_PAY_TO` to a new testnet account with a USDC trustline when that happens.
+
+**The screen** is `/pay-per-use` (linked from Assistant allowance): choose a limit per request, enter an address, see the price and who is paid, pay, and see what came back. Everything paid is listed with its full transaction hash. On testnet a button buys 0.05 test USDC for the spending account.
+
+### Proof of the whole loop
+
+Run on testnet on 2026-11-29 with `frontend/wallet/spikes/x402DemoRoute.manual.ts`, which calls the real route handler:
+
+| Step | Result |
+|---|---|
+| Asked with no payment | 402, price `10000` units to `GBTB4CT7MFEEWZAEPFU7K7DA5W466HLE6BSRGPD6B4KMEBRIG5P4RZMV` |
+| Asked with a payment from `GD3AAKLTYJQXBCAN53MNYT4BVZNQEVMUPDB2RRE35NTQDB6ZAOV44MWC` | 200, content returned |
+| Receipt | success, transaction `e608a3fb7c6c66aabb2854d483a388e7af0a69e6bf65100add00c27ce1eff407` |
+| The same payment sent a second time | 402, refused by the facilitator; nothing served |
+
+### Mainnet
+
+On mainnet the screen says paying is not switched on. The code path exists: each payment is first drawn from the assistant's allowance, so the wallet contract's cap applies, then paid. It has not been run with real money, so it stays behind `NEXT_PUBLIC_X402_MAINNET=1`. Do not set that until one small payment has been made and checked by hand.
+
 ## What is missing before this is a feature
 
 1. **Something to pay.** As of 2026-11-29 we know of no Nigerian service, and no streaming platform, that accepts x402. The realistic first uses are paid data APIs, and our own endpoints.
-2. **A screen.** A per-request limit, the address being paid, the price before it is paid, and a list of what was paid with full transaction hashes.
+2. **The assistant using it.** Today a person pays from the screen. The assistant paying on its own, inside the allowance, is the next step.
 3. **A facilitator for mainnet** if Veil is to *sell* over x402. The reference facilitator used above is testnet only. The mainnet ones (OpenZeppelin Channels, AgentSmith) need an API key.
-4. **CORS.** A browser can only read the price if the seller's server exposes the `PAYMENT-REQUIRED` and `PAYMENT-RESPONSE` headers and allows `PAYMENT-SIGNATURE`. A seller that has not done that cannot be paid from a web page, only through a server in between. That server would carry the request, never a key.
+4. **Our own page rules.** The wallet's content security policy only lets pages talk to a fixed list of hosts. Paying a third-party address from the screen needs that host allowed, or a route on our server that carries the request (never a key).
+5. **CORS.** A browser can only read the price if the seller's server exposes the `PAYMENT-REQUIRED` and `PAYMENT-RESPONSE` headers and allows `PAYMENT-SIGNATURE`. A seller that has not done that cannot be paid from a web page, only through a server in between. That server would carry the request, never a key.
 
 ## One thing to know about timing
 

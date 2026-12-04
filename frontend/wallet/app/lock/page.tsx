@@ -255,7 +255,7 @@ export default function LockPage() {
 
           {/* Subtle hint */}
           <p style={{ fontSize: '0.75rem', color: 'var(--color-muted)', textAlign: 'center' }}>
-            Your biometric is your key — no password needed.
+            Your passkey is your key. No password needed.
           </p>
         </div>
         </main>

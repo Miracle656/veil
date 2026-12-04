@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { socialMetadata } from '@/lib/metadata'
+import { banner, socialMetadata } from '@/lib/metadata'
 import { WalletAppJsonLd } from '@/components/JsonLd'
 
 /**
@@ -11,9 +11,9 @@ import { WalletAppJsonLd } from '@/components/JsonLd'
  * engines saw five copies of one page.
  */
 const PATH = '/products/wallet'
-const TITLE = 'Veil Wallet — A Passkey Stellar Wallet With No Seed Phrase'
+const TITLE = 'Veil Wallet: a wallet you open with a passkey'
 const DESCRIPTION =
-  'A seedless smart wallet on Stellar Soroban. Your fingerprint or face signs every transaction with a passkey, verified on-chain. No seed phrase, no private key to lose. Free on web and Android.'
+  'A smart wallet on Stellar with no seed phrase. A passkey signs every payment, and your wallet checks it on Stellar. Unlock it with your face, fingerprint or PIN. On the web and Android.'
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -22,7 +22,7 @@ export const metadata: Metadata = {
   ...socialMetadata({
     title: TITLE,
     description: DESCRIPTION,
-    path: PATH,
+    path: PATH, image: banner('wallet', TITLE),
   }),
 }
 

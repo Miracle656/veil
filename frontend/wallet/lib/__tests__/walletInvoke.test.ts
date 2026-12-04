@@ -30,6 +30,9 @@ import {
   invokeAsFeePayer,
   invokeAsWallet,
   type AuthEntrySigner,
+  TX_NOT_SEEN_MESSAGE,
+  TX_VALID_SECONDS,
+  TX_WAIT_POLLS,
 } from '../walletInvoke'
 import { WRONG_PLATFORM_ERROR_MESSAGE } from '../platformLimitation'
 
@@ -863,14 +866,14 @@ describe('walletInvoke', () => {
 
       // Attach rejection handler before advancing timers so Node never flags an unhandled rejection.
       const assertion = expect(promise).rejects.toThrow(
-        'Transaction timed out — check status manually',
+        TX_NOT_SEEN_MESSAGE,
       )
 
       // Wait for crypto.subtle.digest and submission to reach the polling loop.
       await sent
       await jest.runAllTimersAsync()
       await assertion
-      expect(rpc.getTransaction).toHaveBeenCalledTimes(30)
+      expect(rpc.getTransaction).toHaveBeenCalledTimes(TX_WAIT_POLLS)
     })
   })
 
@@ -992,12 +995,12 @@ describe('walletInvoke', () => {
       })
 
       const assertion = expect(promise).rejects.toThrow(
-        'Transaction timed out — check status manually',
+        TX_NOT_SEEN_MESSAGE,
       )
 
       await jest.runAllTimersAsync()
       await assertion
-      expect(rpc.getTransaction).toHaveBeenCalledTimes(30)
+      expect(rpc.getTransaction).toHaveBeenCalledTimes(TX_WAIT_POLLS)
     })
   })
 
@@ -1036,5 +1039,22 @@ describe('walletInvoke', () => {
     it('falls back to the status when resultMetaXdr is missing and no resultXdr is present', () => {
       expect(describeFailure({ status: 'FAILED' })).toBe('FAILED')
     })
+  })
+})
+
+describe('how long a transaction is waited for', () => {
+  it('is valid for long enough to survive a slow phone connection', () => {
+    expect(TX_VALID_SECONDS).toBeGreaterThanOrEqual(60)
+    // Not so long that a signed transaction lingers.
+    expect(TX_VALID_SECONDS).toBeLessThanOrEqual(180)
+  })
+
+  it('is waited for longer than it is valid, so giving up means it did not happen', () => {
+    expect(TX_WAIT_POLLS).toBeGreaterThan(TX_VALID_SECONDS)
+  })
+
+  it('tells the person what to do, not to "check status manually"', () => {
+    expect(TX_NOT_SEEN_MESSAGE).toMatch(/Check your balance/)
+    expect(TX_NOT_SEEN_MESSAGE).not.toMatch(/manually/)
   })
 })

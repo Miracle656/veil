@@ -1,0 +1,89 @@
+<!doctype html>
+<!--
+  The link-preview pictures, public/og-*.png (1200 x 630).
+
+  Each repeats its page's first screen, so a shared link looks like the page
+  it opens. There is one per page, picked with ?p=home, es, products, wallet, agent, lens,
+  wraith or android. To rebuild one: open this file in Chrome at 1200 x 630 with
+  that ?p= and save a screenshot of #card as public/og-<name>.png. The fonts are loaded from a local copy
+  of the brand fonts; set FONTS below to wherever they live on your machine.
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face { font-family: Anton; src: url('FONTS/Anton.ttf'); }
+      @font-face { font-family: Lora; font-weight: 600; src: url('FONTS/Lora-600SemiBold.ttf'); }
+      @font-face { font-family: Inter; font-weight: 500; src: url('FONTS/Inter-500Medium.ttf'); }
+      @font-face { font-family: Inter; font-weight: 600; src: url('FONTS/Inter-600SemiBold.ttf'); }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { background: #000; }
+      #card {
+        position: relative; width: 1200px; height: 630px; overflow: hidden; background: #0f0f0f; color: #f6f7f8;
+        font-family: Inter, sans-serif; padding: 52px 64px; display: flex; flex-direction: column; justify-content: space-between;
+      }
+      #card::before {
+        content: ''; position: absolute; left: 50%; top: 58%; width: 1300px; height: 900px; margin: -450px 0 0 -650px; border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(253, 218, 36, 0.13), rgba(253, 218, 36, 0.04) 50%, transparent 72%);
+      }
+      .top, .bottom { position: relative; display: flex; align-items: center; justify-content: space-between; }
+      .mark { display: flex; align-items: center; gap: 12px; font: 600 38px Lora, serif; }
+      .live { display: flex; align-items: center; gap: 12px; font-weight: 500; font-size: 24px; color: rgba(246, 247, 248, 0.72); }
+      .live::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: #fdda24; }
+      h1 { position: relative; font: 400 108px/0.98 Anton, sans-serif; text-transform: uppercase; text-align: center; white-space: nowrap; letter-spacing: 0.005em; }
+      h1 span { display: block; }
+      .obj { display: inline-block; vertical-align: -0.06em; height: 0.78em; }
+      .card {
+        aspect-ratio: 1.5; border-radius: 0.13em; transform: rotate(-7deg); margin: 0 0.04em; position: relative;
+        background: linear-gradient(135deg, #3a3d42 0%, #8f959c 22%, #e8ebee 38%, #9aa0a7 52%, #5c6066 70%, #caced3 88%, #75797f 100%);
+        box-shadow: 0 0.08em 0.2em rgba(0, 0, 0, 0.5);
+      }
+      .card svg { position: absolute; right: 6%; top: 8%; width: 34%; fill: #0f0f0f; }
+      .coin { width: 0.78em; border-radius: 50%; transform: rotate(12deg); box-shadow: 0 0 0 0.035em #fdda24, 0 0.08em 0.2em rgba(0, 0, 0, 0.5); }
+      .url { font-weight: 600; font-size: 26px; color: #0f0f0f; background: #fdda24; border-radius: 999px; padding: 12px 28px; }
+      .sub { font-weight: 500; font-size: 26px; color: rgba(246, 247, 248, 0.78); }
+    </style>
+  </head>
+  <body>
+    <div id="card">
+      <div class="top">
+        <div class="mark">
+          <svg width="44" height="44" viewBox="0 0 96 96">
+            <rect x="22" y="26" width="52" height="12" rx="6" fill="#FDDA24" />
+            <rect x="28" y="44" width="40" height="12" rx="6" fill="#FDDA24" opacity=".5" />
+            <rect x="34" y="62" width="28" height="12" rx="6" fill="#FDDA24" opacity=".22" />
+          </svg>
+          Veil
+        </div>
+        <div class="live" id="live">Live on Stellar mainnet</div>
+      </div>
+      <h1 id="h"></h1>
+      <div class="bottom">
+        <div class="sub" id="sub"></div>
+        <div class="url">useveilapp.xyz</div>
+      </div>
+    </div>
+    <script>
+      // One banner per page. Each repeats that page's own first line.
+      // `size` is the headline size in pixels; `card` and `coin` name the line an object sits on.
+      const CARD = '<span class="obj card" style="display:inline-block"><svg viewBox="0 0 96 96"><rect x="22" y="26" width="52" height="12" rx="6"/><rect x="28" y="44" width="40" height="12" rx="6" opacity=".5"/><rect x="34" y="62" width="28" height="12" rx="6" opacity=".22"/></svg></span>'
+      const COIN = '<img class="obj coin" src="../public/tokens/xlm.png" alt="" />'
+      const PAGES = {
+        home: { size: 108, lines: ['The passkey wallet', 'for everyday ' + CARD + ' money', 'on Stellar ' + COIN], sub: 'No seed phrase. Your passkey is the key.' },
+        es: { size: 96, lines: ['La billetera con passkey', 'para el dinero ' + CARD + ' diario', 'en Stellar ' + COIN], sub: 'Sin frase semilla. Tu passkey es la llave.', live: 'Activa en la red principal de Stellar' },
+        products: { size: 118, lines: ['The wallet, and the', 'tools that run it ' + COIN], sub: 'Wallet, assistant, Lens and Wraith.' },
+        wallet: { size: 112, lines: ['A wallet you open ' + CARD, 'with a passkey'], sub: 'No seed phrase. No network fee to pay.' },
+        agent: { size: 106, lines: ['An assistant that asks', 'before it spends ' + CARD], sub: 'Nothing moves until you approve it.' },
+        lens: { size: 102, lines: ['Live prices for', 'every pair on Stellar ' + COIN], sub: 'One price from the exchange and the pools.' },
+        wraith: { size: 116, lines: ['The transfer history', 'Horizon cannot see'], sub: 'Every contract-token transfer, by address.' },
+        android: { size: 150, lines: ['Veil for', 'Android ' + CARD], sub: 'The whole wallet on your phone.' },
+      }
+      const page = PAGES[new URLSearchParams(location.search).get('p') || 'home']
+      const h = document.getElementById('h')
+      h.style.fontSize = page.size + 'px'
+      h.innerHTML = page.lines.map((l) => '<span>' + l + '</span>').join('')
+      document.getElementById('sub').textContent = page.sub
+      if (page.live) document.getElementById('live').textContent = page.live
+    </script>
+  </body>
+</html>

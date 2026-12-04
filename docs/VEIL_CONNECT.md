@@ -157,10 +157,15 @@ approved.
 **What Veil refuses, whatever the contract does:**
 
 - a contract that is not registered for your app id on that network;
-- `approve` on any token (a standing allowance);
+- `approve` on any token (a standing allowance), except a short, capped one to
+  a contract the app has listed as a spender: the token is XLM or USDC, the
+  person's own address gives it, the amount is at most 1,000, and it ends within
+  150 ledgers (about twelve minutes). The person sees it next to the money that
+  leaves;
 - any call into the person's own wallet contract;
 - deploying a contract;
-- more than 1,000 XLM or 1,000 USDC leaving in one request;
+- more than 1,000 XLM or 1,000 USDC leaving in one request, counting every
+  transfer and every allowance in it together;
 - a call that needs approval from an address that is not the person's.
 
 If what the call would do changes between the screen the person read and the
@@ -190,7 +195,9 @@ only to the origin that asked. So nobody can ask for a payment in an app's
 name from a link in a chat or from another site.
 
 An app that calls contracts also lists them there, per network, each written
-in full. `invoke()` is refused for any contract not on the app's list.
+in full. `invoke()` is refused for any contract not on the app's list. An app
+whose call has to give a contract an allowance (Circle's token messenger takes
+USDC with `transfer_from`) also lists that spender, per network.
 
 Before adding an app, know who runs it and what it does. The app's users
 become Veil users, and their naira moves through Veil's payment provider.

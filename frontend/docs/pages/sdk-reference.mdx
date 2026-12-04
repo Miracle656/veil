@@ -22,7 +22,8 @@ The `invisible-wallet-sdk` is a TypeScript package providing framework adapters 
 | Svelte | `invisible-wallet-sdk/svelte` | `createWalletStore` readable store |
 | Solid.js | `invisible-wallet-sdk/solid` | `useInvisibleWallet` reactive primitive |
 | Angular | `invisible-wallet-sdk/angular` | `VeilService`, `provideVeil`, and `VeilModule` |
-| Stellar Wallets Kit | `invisible-wallet-sdk/stellar-wallets-kit` | `VeilModule` and `VEIL_ID` for `@creit-tech/stellar-wallets-kit` |
+| Stellar Wallets Kit | `invisible-wallet-sdk/stellar-wallets-kit` | `VeilModule` and `VEIL_ID` for `@creit-tech/stellar-wallets-kit`. Works inside the Veil app's dApp browser only. On a website, use [Veil Connect](/veil-connect) |
+| Stealth announcements | `invisible-wallet-sdk/stealth-announcements` | `readStealthAnnouncements` for reading versioned stealth-payment events |
 
 All framework adapters wrap the same framework-agnostic core (`sdk/src/core.ts`), so they expose an identical set of 26 wallet actions without pulling in other frameworks.
 
