@@ -2,8 +2,9 @@
  * @jest-environment node
  *
  * Testnet run of a stealth receipt end to end (#1323): the real `stealth.ts`
- * and `stealthSweep.ts`, against Stellar testnet, with nothing mocked but
- * this device's storage and the privacy flag.
+ * (#1370's ed25519 module) and `stealthSweep.ts`, against Stellar testnet,
+ * with nothing mocked but this device's storage and the two feature flags
+ * (privacy preview and NEXT_PUBLIC_STEALTH_FEATURE_FLAG), both forced on.
  *
  * Skipped unless `STEALTH_LIVE=1`, so `npm test` never touches the network:
  *
@@ -15,7 +16,7 @@
  *   2. Derive the stealth meta keys the way the wallet does: from
  *      `signPrivacyKeyDerivation` by a spending-account key.
  *   3. Sender: derive a one-time address from the meta-address
- *      (`deriveStealthPayment`) and pay it 20 XLM with `createAccount`.
+ *      (`createStealthPayment`) and pay it 20 XLM with `createAccount`.
  *   4. Recipient: `ingestStealthPayment` with the sender's ephemeral key, then
  *      the sweep. By default it waits out the real 15 to 45 minute delay and
  *      lets `runDueStealthSweeps` (the card's executor) sweep it; with
@@ -42,7 +43,13 @@ import { computeWalletAddress } from '@veil/sdk'
 
 import { NETWORKS } from '../../network'
 import { signPrivacyKeyDerivation } from '../keys'
-import { deriveStealthMetaKeys, deriveStealthPayment, stealthMetaAddress } from '../stealth'
+import {
+  bytesToHex,
+  createStealthPayment,
+  deriveStealthKeys,
+  keyMaterialFromSeed,
+  metaAddressFromKeys,
+} from '../stealth'
 import {
   executeStealthSweep,
   getPendingStealthSweeps,
@@ -64,7 +71,12 @@ jest.mock('../../walletStorage', () => ({
   },
   walletSession: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
 }))
-jest.mock('../config', () => ({ isPrivacyEnabled: () => true }))
+jest.mock('../config', () => ({
+  ...jest.requireActual('../config'),
+  isPrivacyEnabled: () => true,
+  isStealthEnabled: () => true,
+  assertStealthEnabled: () => undefined,
+}))
 jest.mock('../../network', () => {
   const actual = jest.requireActual('../../network')
   return { ...actual, getNetwork: () => actual.NETWORKS.testnet }
@@ -146,12 +158,17 @@ async function walletXlm(server: SorobanRpc.Server, source: Keypair, wallet: str
     console.log(`1. wallet ${wallet}\n   deploy ${deploy.hash}`)
 
     // 2. Meta keys, derived as the wallet derives them.
-    const metaKeys = deriveStealthMetaKeys(signPrivacyKeyDerivation(feePayer).signature)
-    const meta = stealthMetaAddress(metaKeys)
+    // Exactly what getStealthMetaKeys does with the unlocked spending key.
+    const metaKeys = deriveStealthKeys(keyMaterialFromSeed(signPrivacyKeyDerivation(feePayer).signature))
+    const meta = metaAddressFromKeys(metaKeys)
     console.log(`2. meta-address ${meta}`)
 
     // 3. The sender pays a one-time address.
-    const payment = deriveStealthPayment(meta)
+    const created = createStealthPayment(meta)
+    const payment = {
+      oneTimePublicKey: created.stealthAddress,
+      ephemeralPublicKey: bytesToHex(created.ephemeralPublicKey),
+    }
     const payTx = new TransactionBuilder(await horizon.loadAccount(sender.publicKey()), {
       fee: BASE_FEE,
       networkPassphrase: PASSPHRASE,

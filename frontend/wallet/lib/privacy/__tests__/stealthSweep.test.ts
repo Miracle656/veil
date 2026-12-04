@@ -9,6 +9,7 @@ import { Address, Asset, Keypair, scValToNative, type Transaction } from '@stell
 import {
   BASE_RESERVE_STROOPS,
   STEALTH_PENDING_SWEEPS_STORAGE_KEY,
+  StealthSweepError,
   __resetStealthSweepState,
   calculateRandomDelay,
   executeStealthSweep,
@@ -21,7 +22,13 @@ import {
   runDueStealthSweeps,
   scheduleStealthSweep,
 } from '../stealthSweep'
-import { deriveStealthMetaKeys, deriveStealthPayment, stealthMetaAddress } from '../stealth'
+import {
+  bytesToHex,
+  createStealthPayment,
+  deriveStealthKeys,
+  keyMaterialFromSeed,
+  metaAddressFromKeys,
+} from '../stealth'
 
 // Full 56-character identifiers — no shortened addresses.
 const OWN_WALLET = 'CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA'
@@ -33,6 +40,7 @@ const RESOURCE_FEE = 50_000
 
 const mockStorage: Record<string, string> = {}
 let mockPrivacyEnabled = true
+let mockStealthEnabled = true
 
 jest.mock('../../walletStorage', () => ({
   walletLocal: {
@@ -46,7 +54,18 @@ jest.mock('../../walletStorage', () => ({
   },
 }))
 
-jest.mock('../config', () => ({ isPrivacyEnabled: () => mockPrivacyEnabled }))
+jest.mock('../config', () => {
+  const actual = jest.requireActual('../config')
+  return {
+    ...actual,
+    isPrivacyEnabled: () => mockPrivacyEnabled,
+    isStealthEnabled: () => mockStealthEnabled,
+    // stealth.ts gates every key operation on this; mirror the real check.
+    assertStealthEnabled: (operation: string) => {
+      if (!mockStealthEnabled) throw new actual.StealthFeatureDisabledError(operation)
+    },
+  }
+})
 jest.mock('../../fees', () => ({ inclusionFee: () => '100' }))
 jest.mock('../../feePayer', () => ({ getFeePayerMode: () => null, peekFeePayerKeypair: () => null }))
 jest.mock('../../network', () => ({
@@ -91,11 +110,14 @@ jest.mock('@stellar/stellar-sdk', () => {
   }
 })
 
-const metaKeys = deriveStealthMetaKeys(new Uint8Array(64).map((_, i) => i + 3))
-const otherKeys = deriveStealthMetaKeys(new Uint8Array(64).map((_, i) => 250 - i))
+// The same derivation getStealthMetaKeys uses, from a fixed 64-byte "signature".
+const metaKeys = deriveStealthKeys(keyMaterialFromSeed(new Uint8Array(64).map((_, i) => i + 3)))
+const otherKeys = deriveStealthKeys(keyMaterialFromSeed(new Uint8Array(64).map((_, i) => 250 - i)))
 
+/** The sender's half, from main's stealth module: a one-time address and R. */
 function newPayment() {
-  return deriveStealthPayment(stealthMetaAddress(metaKeys))
+  const payment = createStealthPayment(metaAddressFromKeys(metaKeys))
+  return { oneTimePublicKey: payment.stealthAddress, ephemeralPublicKey: bytesToHex(payment.ephemeralPublicKey) }
 }
 
 function horizonAccount(opts: { xlm: string; usdc?: string; subentries?: number }) {
@@ -148,6 +170,7 @@ beforeEach(() => {
   for (const key of Object.keys(mockStorage)) delete mockStorage[key]
   mockStorage.invisible_wallet_address = OWN_WALLET
   mockPrivacyEnabled = true
+  mockStealthEnabled = true
   __resetStealthSweepState()
   mockSimulateTransaction.mockResolvedValue({ minResourceFee: String(RESOURCE_FEE) })
   mockLoadAccount.mockResolvedValue(horizonAccount({ xlm: '10.0000000' }))
@@ -190,6 +213,19 @@ describe('scheduleStealthSweep', () => {
   it('refuses when the privacy preview is off (always the case on mainnet)', () => {
     mockPrivacyEnabled = false
     expect(() => queue()).toThrow('not enabled')
+  })
+
+  it('refuses when the stealth flag is off, even with the privacy preview on', () => {
+    const payment = newPayment()
+    mockStealthEnabled = false
+    expect(() => queue({ ...payment })).toThrow('not enabled')
+  })
+
+  it('refuses an ephemeral key that is not a valid prime-order point, as a sweep error', () => {
+    // 32 zero bytes do not decode as a usable point; the identity is rejected too.
+    expect(() => queue({ ephemeralPublicKey: '00'.repeat(32) })).toThrow(StealthSweepError)
+    expect(() => queue({ ephemeralPublicKey: '01' + '00'.repeat(31) })).toThrow(/Invalid ephemeral key/)
+    expect(() => queue({ ephemeralPublicKey: 'zz' })).toThrow(/64 hex/)
   })
 
   it('refuses a destination that is not this device’s wallet', () => {

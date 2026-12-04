@@ -3,11 +3,11 @@
 | Field     | Value                      |
 |-----------|----------------------------|
 | Status    | Proposed                   |
-| Date      | 2026-11-29                 |
+| Date      | 2026-12-05                 |
 | Deciders  | Veil core team             |
 | Issue     | #1323                      |
 
-**Scope today: receive only, XLM only, testnet only.** Veil can show a stealth meta-address and sweep a payment made to it, but no Veil screen can pay a meta-address yet, and issued assets are refused (see [Assets](#assets)).
+**Scope today: receive only, XLM only, testnet only, behind two flags.** Veil can show a stealth meta-address and sweep a payment made to it, but no Veil screen can pay a meta-address yet, and issued assets are refused (see [Assets](#assets)).
 
 ---
 
@@ -15,13 +15,13 @@
 
 Stealth addressing and a Veil wallet live in different cryptographic domains.
 
-1. **Stealth addressing is ed25519 scalar arithmetic.** The sender derives a one-time public key
-   $$P = S + \text{scalar}(H(r \cdot V)) \cdot G$$
+1. **Stealth addressing is ed25519 scalar arithmetic.** Veil uses the scheme in `frontend/wallet/lib/privacy/stealth.ts` (#1370: CryptoNote-style ed25519 with an ERC-5564 view tag, scheme `0x0101`, following a reference implementation at a pinned commit, **unaudited**). The sender derives a one-time public key
+   $$P = S + (H(r \cdot V) \bmod L) \cdot B$$
    and the recipient's spending key for it is
-   $$p = s + \text{scalar}(H(v \cdot R)) \pmod L$$
-   The result is a classic Stellar account, a 56-character G-address. The testnet run below paid `GDHK5B2U4AAJIEEVI273UXKXP2TVHILIGY6EOZFU24ILVLJZ26QNBSR6`.
+   $$p = s + (H(v \cdot R) \bmod L) \pmod L$$
+   The first byte of $H$ is the view tag the announcement feed filters by. The result is a classic Stellar account, a 56-character G-address. The testnet run below paid `GAQBOFFRM6ECMZYSSE5MTIT5FYSMHDOV7BIMPADKRTY7I6DEHWEVAF3F`.
 
-2. **A Veil wallet is a Soroban contract.** It lives at a C-address (the testnet run's wallet is `CBZCI3YKZHJ54ZEZTCMJM5BMOQ6HQR5E4UIWMV7HZPBWTPWSPCEU5T76`), its address is a function of the factory and the passkey's P-256 public key, and it is authorised through `__check_auth`. There is no ed25519 scalar to add to.
+2. **A Veil wallet is a Soroban contract.** It lives at a C-address (the testnet run's wallet is `CB526RKUVEY5ZURACPZ6CUTA7MZETLM3THW4SUB5AZGVBWLPC7Y3URWK`), its address is a function of the factory and the passkey's P-256 public key, and it is authorised through `__check_auth`. There is no ed25519 scalar to add to.
 
 So **a stealth payment cannot land in a Veil wallet directly.** It lands at a one-time G-address, and something has to move it in. That move is public and points straight at the wallet.
 
@@ -44,13 +44,13 @@ This is **only a delay**. It does not split or vary the amount, and it does not 
 
 ## How it works
 
-Code: `frontend/wallet/lib/privacy/stealth.ts` (cryptography), `frontend/wallet/lib/privacy/stealthSweep.ts` (queue and sweep), `frontend/wallet/components/StealthSweepCard.tsx` (UI).
+Code: `frontend/wallet/lib/privacy/stealth.ts` (cryptography, from #1370; this change does not modify it), `frontend/wallet/lib/privacy/stealthSweep.ts` (queue and sweep), `frontend/wallet/components/StealthSweepCard.tsx` (UI).
 
-**Keys.** The spend and view scalars `s`, `v` are derived from the same signature as the SPP privacy keys (`signPrivacyKeyDerivation` in `keys.ts`), under the domains `veil-stealth/spend-key/v1` and `veil-stealth/view-key/v1`. That signature is made by the spending-account (fee-payer) key. The key is derived from the passkey through PRF, but while the wallet is unlocked its seed is held in the tab's `sessionStorage` (`feePayer.ts`). Anything that can read that storage can derive `s` and `v` and spend any payment not yet swept: the same exposure the spending account already has. The scalars themselves are recomputed when needed and never stored. A wallet whose spending key is not PRF-derived (legacy) gets no stealth keys.
+**Keys.** The spend and view scalars `s`, `v` are derived from the same signature as the SPP privacy keys (`signPrivacyKeyDerivation` in `keys.ts`), with the 64-byte signature as the seed (`keyMaterialFromSeed`) and the module's spending and viewing labels (`deriveStealthKeys`), which keep them apart from the pool seeds. That signature is made by the spending-account (fee-payer) key. The key is derived from the passkey through PRF, but while the wallet is unlocked its seed is held in the tab's `sessionStorage` (`feePayer.ts`). Anything that can read that storage can derive `s` and `v` and spend any payment not yet swept: the same exposure the spending account already has. The scalars themselves are recomputed when needed and never stored. A wallet whose spending key is not PRF-derived (legacy) gets no stealth keys.
 
-**Receiving.** The card shows the meta-address `veilstealth1:<S><V>`. A sender derives `P` and gives the recipient the ephemeral key `R`; Veil has no sending side, so today that is the sender's own tool (or `deriveStealthPayment` in code). The user pastes `R` into "Add a received stealth payment". The wallet recomputes `P`, checks on Horizon that XLM is held there, and queues the sweep.
+**Receiving.** The card shows the meta-address `st:stellar:0x<S><V>`. A sender derives `P` and gives the recipient the ephemeral key `R`; Veil has no sending side, so today that is the sender's own tool (or `createStealthPayment` in code). Scanning the announcement feed by view tag is not wired up yet, so `R` is entered by hand. The user pastes `R` into "Add a received stealth payment". The wallet recomputes `P`, checks on Horizon that XLM is held there, and queues the sweep.
 
-**Sweeping.** The card's executor checks every 15 seconds. When the delay has passed it sweeps without being asked, **but only while the card is on screen and the wallet is unlocked**: there is no background job. So the real sweep time is "delay elapsed and the user next has Veil open", which also says when the user is online. The sweep recomputes `p` and checks that `p·G` is the queued address. It then builds a SAC `transfer` from the one-time account into the user's wallet, with the one-time account as the transaction source. `p` has no ed25519 seed behind it, so `Keypair.fromSecret` cannot hold it. The transaction is signed with the scalar directly, as a standard ed25519 signature, and `Transaction.addSignature` checks that signature against `P` before anything is sent.
+**Sweeping.** The card's executor checks every 15 seconds. When the delay has passed it sweeps without being asked, **but only while the card is on screen and the wallet is unlocked**: there is no background job. So the real sweep time is "delay elapsed and the user next has Veil open", which also says when the user is online. The sweep recomputes `p` (`deriveStealthPrivateKey`) and checks that `p·B` is the queued address. It then builds a SAC `transfer` from the one-time account into the user's wallet, with the one-time account as the transaction source. `p` has no ed25519 seed behind it, so `Keypair.fromSecret` cannot hold it. The transaction is signed with the scalar directly (`signWithRawScalar`), producing a standard RFC 8032 signature, and `Transaction.addSignature` checks that signature against `P` before anything is sent.
 
 **Destination.** The destination must be `invisible_wallet_address`, the wallet on this device. This is checked when the payment is queued and again when it is swept.
 
@@ -65,7 +65,7 @@ Code: `frontend/wallet/lib/privacy/stealth.ts` (cryptography), `frontend/wallet/
 - **One sweep per payment at a time, across tabs**, through the Web Locks API (`veil-stealth-sweep:<id>`), with an in-memory guard as the fallback. And no later write, from any tab, can change a record once it is `completed`.
 - Failed sweeps stay on the card with the reason and a Retry button. Completed ones stay with their transaction hash and swept amount until dismissed.
 
-**Gating.** The card, the executor and every entry point require `isPrivacyEnabled()`. That is off unless the build flag is set, and always off on mainnet.
+**Gating.** The card, the executor and every entry point require `isStealthSweepEnabled()`: both `isPrivacyEnabled()` and `isStealthEnabled()` (`NEXT_PUBLIC_STEALTH_FEATURE_FLAG`). Each is off unless its build flag is set, and both are always off on mainnet. `stealth.ts` also refuses every key operation on its own while the stealth flag is off.
 
 ---
 
@@ -108,13 +108,13 @@ The card shows this under "What observers see" (`getStealthLinkageDisclosure`).
 
 ## Cost
 
-Each stealth payment leaves **at least 1 XLM behind** at its one-time address: the account's base reserve (2 × 0.5 XLM), which the sweep cannot move without merging the account. Merging (`accountMerge`) would recover it, but only into a G-address, and Veil wallets are C-addresses. So a payment smaller than about 1 XLM plus the fee cannot be swept at all, and every payment costs the recipient 1 XLM plus the sweep fee. In the testnet run, a 20 XLM payment delivered 18.9776342 XLM: 1 XLM reserve and 0.0223658 XLM fee.
+Each stealth payment leaves **at least 1 XLM behind** at its one-time address: the account's base reserve (2 × 0.5 XLM), which the sweep cannot move without merging the account. Merging (`accountMerge`) would recover it, but only into a G-address, and Veil wallets are C-addresses. So a payment smaller than about 1 XLM plus the fee cannot be swept at all, and every payment costs the recipient 1 XLM plus the sweep fee. In the testnet run, a 20 XLM payment delivered 18.9747254 XLM: 1 XLM reserve and 0.0252746 XLM fee.
 
 ---
 
 ## Testnet run
 
-`frontend/wallet/lib/privacy/__tests__/stealthSweep.live.test.ts` runs the real modules against testnet (skipped unless `STEALTH_LIVE=1`): it deploys a fresh wallet from the testnet factory, derives the meta keys through `signPrivacyKeyDerivation`, has a sender pay a one-time address, imports the payment, sweeps it, and checks the wallet's on-chain XLM balance went up by exactly the swept amount. Hashes are in the pull request description.
+`frontend/wallet/lib/privacy/__tests__/stealthSweep.live.test.ts` runs the real modules against testnet (skipped unless `STEALTH_LIVE=1`): it deploys a fresh wallet from the testnet factory, derives the meta keys through `signPrivacyKeyDerivation` and `stealth.ts`, has a sender pay a one-time address, imports the payment, sweeps it, and checks the wallet's on-chain XLM balance went up by exactly the swept amount. Hashes are in the pull request description.
 
 ---
 

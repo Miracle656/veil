@@ -177,8 +177,8 @@ export default function PrivacySettingsPage() {
               <ArrowRight size={18} color="var(--teal)" />
             </button>
 
-            {/* Stealth receipts: decorrelated sweeps into this wallet. Same flag and
-                testnet-only gate as the rest of this section. */}
+            {/* Stealth receipts: delayed sweeps into this wallet. The card also needs
+                the stealth flag (isStealthSweepEnabled) and renders nothing without it. */}
             <StealthSweepCard />
           </>
         )}

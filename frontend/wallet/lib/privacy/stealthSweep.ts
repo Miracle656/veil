@@ -1,12 +1,14 @@
 /**
- * Decorrelated sweep of stealth payments into the user's Veil wallet (#1323).
+ * Delayed sweep of stealth payments into the user's Veil wallet (#1323).
  *
- * A stealth payment lands at a one-time G-address (see `stealth.ts`). This
- * module queues it, waits a randomised delay so the sweep is not joined to the
- * receipt by timestamp, then moves it into the user's own wallet contract.
+ * A stealth payment lands at a one-time G-address derived with the ed25519
+ * scheme in `stealth.ts` (#1370: scheme 0x0101, reference implementation at a
+ * pinned commit, unaudited). This module queues it, waits a random 15 to 45
+ * minutes, then moves it into the user's own wallet contract. The delay is the
+ * only decorrelation: the amount is not split or varied.
  *
- * Receive-only: nothing in Veil pays a meta-address yet (`deriveStealthPayment`
- * is the sender's half, used by tests and the testnet script only).
+ * Receive-only: no Veil screen pays a meta-address yet (`createStealthPayment`
+ * in `stealth.ts` is the sender's half, used by tests and the testnet run only).
  *
  * Safety properties, each one a review finding on an earlier version of this:
  *
@@ -28,8 +30,9 @@
  *  - **XLM only.** An issued asset would need a trustline on the one-time
  *    account before the sender could pay it, and nothing creates one, so
  *    issued assets are refused when queued rather than accepted and stranded.
- *  - **Testnet-only, behind the privacy flag.** Every entry point refuses when
- *    `isPrivacyEnabled()` is false, which is always the case on mainnet.
+ *  - **Testnet-only, behind two flags.** Every entry point refuses unless
+ *    `isStealthSweepEnabled()`: the privacy preview AND the stealth scheme
+ *    (`NEXT_PUBLIC_STEALTH_FEATURE_FLAG`). Both are always off on mainnet.
  *  - **Destination is the user's own wallet**, checked when queued and again
  *    when swept.
  *  - **Sweeps leave the fee and the account reserve behind** (at least 1 XLM
@@ -54,15 +57,19 @@ import { inclusionFee } from '../fees'
 import { getFeePayerMode, peekFeePayerKeypair } from '../feePayer'
 import { getNetwork } from '../network'
 import { walletLocal } from '../walletStorage'
-import { isPrivacyEnabled } from './config'
+import { isPrivacyEnabled, isStealthEnabled } from './config'
 import { signPrivacyKeyDerivation } from './keys'
 import {
-  type StealthMetaKeys,
-  deriveStealthMetaKeys,
-  parseEphemeralPublicKey,
-  recoverStealthOneTimeKey,
-  signWithStealthScalar,
-  stealthMetaAddress,
+  type StealthKeys,
+  assertValidEd25519PublicKey,
+  deriveStealthKeys,
+  deriveStealthPrivateKey,
+  ed25519PublicKeyFromScalar,
+  hexToBytes,
+  keyMaterialFromSeed,
+  metaAddressFromKeys,
+  signWithRawScalar,
+  stellarAddressFromPublicKey,
 } from './stealth'
 
 /** Namespaced per network by `walletLocal`. Holds public data only. */
@@ -138,7 +145,7 @@ interface ChainOptions {
   horizonUrl?: string
   networkPassphrase?: string
   /** Meta keys, injectable for tests; otherwise derived from the unlocked passkey. */
-  metaKeys?: StealthMetaKeys
+  metaKeys?: StealthKeys
 }
 
 export interface IngestStealthPaymentOptions extends ChainOptions {
@@ -165,8 +172,17 @@ export class StealthSweepError extends Error {
 
 // ── Guards ──────────────────────────────────────────────────────────────────
 
+/**
+ * The sweep runs only where both the privacy preview and the stealth scheme are
+ * enabled. Both are unconditionally off on mainnet; stealth is also off on
+ * testnet unless the build sets NEXT_PUBLIC_STEALTH_FEATURE_FLAG.
+ */
+export function isStealthSweepEnabled(): boolean {
+  return isPrivacyEnabled() && isStealthEnabled()
+}
+
 function assertStealthEnabled(): void {
-  if (!isPrivacyEnabled()) {
+  if (!isStealthSweepEnabled()) {
     throw new StealthSweepError('Stealth payments are a testnet-only preview and are not enabled here.')
   }
 }
@@ -360,22 +376,25 @@ export function scheduleStealthSweep(options: ScheduleSweepOptions): PendingStea
  * read that storage can derive these keys and spend unswept payments. That is
  * the same exposure the spending account itself has.
  */
-export function getStealthMetaKeys(): StealthMetaKeys | null {
+export function getStealthMetaKeys(): StealthKeys | null {
   const mode = getFeePayerMode()
   if (mode !== 'prf-raw' && mode !== 'prf-hkdf') return null
   const keypair = peekFeePayerKeypair()
   if (!keypair) return null
-  return deriveStealthMetaKeys(signPrivacyKeyDerivation(keypair).signature)
+  // The 64-byte Ed25519 signature is the seed; the module's spending and
+  // viewing labels keep these keys apart from the pool seeds derived from the
+  // same signature in keys.ts.
+  return deriveStealthKeys(keyMaterialFromSeed(signPrivacyKeyDerivation(keypair).signature))
 }
 
 /** The meta-address senders pay to, or null when keys are unavailable. */
 export function getMyStealthMetaAddress(): string | null {
-  if (!isPrivacyEnabled()) return null
+  if (!isStealthSweepEnabled()) return null
   const keys = getStealthMetaKeys()
-  return keys ? stealthMetaAddress(keys) : null
+  return keys ? metaAddressFromKeys(keys) : null
 }
 
-function requireMetaKeys(options: ChainOptions): StealthMetaKeys {
+function requireMetaKeys(options: ChainOptions): StealthKeys {
   const keys = options.metaKeys ?? getStealthMetaKeys()
   if (!keys) {
     throw new StealthSweepError(
@@ -383,6 +402,43 @@ function requireMetaKeys(options: ChainOptions): StealthMetaKeys {
     )
   }
   return keys
+}
+
+/**
+ * Parse the sender's ephemeral public key R (64 hex characters) and check it is
+ * a valid prime-order Ed25519 point. Throws StealthSweepError, so a bad R is
+ * reported, not retried as if it were a network blip.
+ */
+function parseEphemeralPublicKey(ephemeralPublicKey: string): Uint8Array {
+  const hex = ephemeralPublicKey.trim().toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(hex)) {
+    throw new StealthSweepError('The ephemeral key must be 64 hex characters.')
+  }
+  const bytes = hexToBytes(hex)
+  try {
+    assertValidEd25519PublicKey(bytes)
+  } catch (err) {
+    throw new StealthSweepError(`Invalid ephemeral key: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  return bytes
+}
+
+/** A one-time key recovered by the recipient. In memory only, never stored. */
+interface StealthOneTimeKey {
+  /** The one-time raw scalar p, 32 bytes little-endian (not an RFC 8032 seed). */
+  scalar: Uint8Array
+  /** Full 56-character G-address for P = p·B. */
+  publicKey: string
+}
+
+function recoverStealthOneTimeKey(keys: StealthKeys, ephemeralPublicKey: string): StealthOneTimeKey {
+  const R = parseEphemeralPublicKey(ephemeralPublicKey)
+  try {
+    const scalar = deriveStealthPrivateKey(keys, R)
+    return { scalar, publicKey: stellarAddressFromPublicKey(ed25519PublicKeyFromScalar(scalar)) }
+  } catch (err) {
+    throw new StealthSweepError(`Could not recover the one-time key: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 // ── Chain reads ─────────────────────────────────────────────────────────────
@@ -702,7 +758,7 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
     if (!balances) throw new StealthSweepError(`The one-time account ${sweep.oneTimePublicKey} does not exist.`)
 
     ;({ tx, amount } = await buildFittingSweep(rpc, sweep, balances, networkPassphrase))
-    const signature = signWithStealthScalar(oneTime.scalar, tx.hash())
+    const signature = signWithRawScalar(tx.hash(), oneTime.scalar)
     // addSignature verifies the signature against the address, so a wrong key
     // fails here rather than on chain.
     tx.addSignature(oneTime.publicKey, Buffer.from(signature).toString('base64'))
@@ -777,7 +833,7 @@ async function runSweep(sweepId: string, options: ExecuteSweepOptions): Promise<
 export async function runDueStealthSweeps(
   options: ExecuteSweepOptions = {},
 ): Promise<Array<{ id: string; txHash?: string; error?: string }>> {
-  if (!isPrivacyEnabled()) return []
+  if (!isStealthSweepEnabled()) return []
   if (!options.metaKeys && !getStealthMetaKeys()) return []
   const now = (options.now ?? Date.now)()
   const due = getPendingStealthSweeps().filter(

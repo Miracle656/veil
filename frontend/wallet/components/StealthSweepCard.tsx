@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Shield, Clock, ChevronDown, ChevronUp, Copy, RotateCcw, Check, X } from 'lucide-react'
 
-import { isPrivacyEnabled } from '@/lib/privacy/config'
 import {
   type PendingStealthSweep,
   executeStealthSweep,
@@ -11,6 +10,7 @@ import {
   getPendingStealthSweeps,
   getStealthLinkageDisclosure,
   ingestStealthPayment,
+  isStealthSweepEnabled,
   removePendingStealthSweep,
   runDueStealthSweeps,
 } from '@/lib/privacy/stealthSweep'
@@ -38,10 +38,11 @@ const inputStyle: React.CSSProperties = {
 /**
  * Stealth receipts (receive only): the meta-address to share, an import for a
  * received XLM payment, and the queue of delayed sweeps into this wallet.
- * Renders nothing unless the privacy preview is enabled (never on mainnet).
+ * Renders nothing unless both the privacy preview and the stealth scheme flag
+ * are enabled (`isStealthSweepEnabled`, never on mainnet).
  */
 export function StealthSweepCard(props: StealthSweepCardProps) {
-  if (!isPrivacyEnabled()) return null
+  if (!isStealthSweepEnabled()) return null
   return <StealthSweepCardInner {...props} />
 }
 
