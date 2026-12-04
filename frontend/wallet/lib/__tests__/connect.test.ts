@@ -5,6 +5,8 @@ import {
   decodePending,
   encodePending,
   getConnectApp,
+  isAllowedContract,
+  isAllowedSpender,
   isAllowedOrigin,
   parseConnectRequest,
   referenceMemo,
@@ -201,5 +203,273 @@ describe('the hand-off to the Send screen', () => {
     const q = new URLSearchParams(sendPathFor(request({ asset: 'XLM' }), ISSUER).split('?')[1])
     expect(q.get('asset')).toBeNull()
     expect(q.get('issuer')).toBeNull()
+  })
+})
+
+describe('contract calls (invoke)', () => {
+  const invoke = (over: Record<string, unknown> = {}) => ({
+    type: 'invoke',
+    id: ID,
+    contract: C_ADDRESS,
+    method: 'join_challenge',
+    args: [
+      { type: 'address', value: C_ADDRESS },
+      { type: 'u32', value: '7' },
+      { type: 'i128', value: '50000000' },
+    ],
+    ...over,
+  })
+  const reason = (raw: unknown) => {
+    const r = parseConnectRequest(raw)
+    return r.ok ? null : r.reason
+  }
+
+  it('accepts a well-formed call and keeps only the fields it knows', () => {
+    const r = parseConnectRequest(invoke({ extra: 'dropped', xdr: 'AAAA' }))
+    expect(r).toEqual({
+      ok: true,
+      request: {
+        type: 'invoke',
+        id: ID,
+        contract: C_ADDRESS,
+        method: 'join_challenge',
+        args: [
+          { type: 'address', value: C_ADDRESS },
+          { type: 'u32', value: '7' },
+          { type: 'i128', value: '50000000' },
+        ],
+      },
+    })
+  })
+
+  it('accepts a call with no arguments', () => {
+    const r = parseConnectRequest(invoke({ args: undefined }))
+    expect(r.ok && r.request.type === 'invoke' && r.request.args).toEqual([])
+  })
+
+  it('refuses a contract that is an account, or not an address', () => {
+    expect(reason(invoke({ contract: G_ADDRESS }))).toMatch(/contract/)
+    expect(reason(invoke({ contract: 'C123' }))).toMatch(/contract/)
+  })
+
+  it('refuses a function name that is not a symbol', () => {
+    for (const method of ['', 'has space', 'x'.repeat(33), '9lives', 'a-b', 42]) {
+      expect(reason(invoke({ method }))).toMatch(/function name/)
+    }
+  })
+
+  it('refuses arguments that are not what their type says', () => {
+    const bad: [string, unknown][] = [
+      ['u32', '-1'],
+      ['u32', '4294967296'],
+      ['i32', '2147483648'],
+      ['u64', '18446744073709551616'],
+      ['i128', '170141183460469231731687303715884105728'],
+      ['u128', '1.5'],
+      ['address', 'not-an-address'],
+      ['bool', 'yes'],
+      ['symbol', 'has space'],
+      ['bytes', 'abc'],
+      ['string', 'x'.repeat(257)],
+      ['u32', 7],
+      ['vec', '[]'],
+    ]
+    for (const [type, value] of bad) {
+      expect(reason(invoke({ args: [{ type, value }] }))).toMatch(/Argument 1/)
+    }
+  })
+
+  it('accepts the largest and smallest values each number type holds', () => {
+    const edge: [string, string][] = [
+      ['u32', '4294967295'],
+      ['i32', '-2147483648'],
+      ['u64', '18446744073709551615'],
+      ['i128', '-170141183460469231731687303715884105728'],
+      ['u128', '340282366920938463463374607431768211455'],
+    ]
+    for (const [type, value] of edge) {
+      expect(reason(invoke({ args: [{ type, value }] }))).toBeNull()
+    }
+  })
+
+  it('refuses too many arguments, or arguments that are not a list', () => {
+    expect(reason(invoke({ args: Array(13).fill({ type: 'u32', value: '1' }) }))).toMatch(/at most 12/)
+    expect(reason(invoke({ args: 'u32:1' }))).toMatch(/not a list/)
+  })
+
+  describe('struct arguments', () => {
+    const field = (name: string, type: string, value: string) => ({ name, type, value })
+    const struct = (fields: unknown) => ({ type: 'struct', fields })
+    const withStruct = (fields: unknown) => invoke({ args: [struct(fields)] })
+
+    it('accepts a struct and keeps only the fields it knows', () => {
+      const r = parseConnectRequest(
+        withStruct([{ ...field('amount', 'i128', '100000000'), extra: 'dropped' }, field('user', 'address', C_ADDRESS)]),
+      )
+      expect(r).toMatchObject({
+        ok: true,
+        request: {
+          args: [
+            {
+              type: 'struct',
+              fields: [
+                { name: 'amount', type: 'i128', value: '100000000' },
+                { name: 'user', type: 'address', value: C_ADDRESS },
+              ],
+            },
+          ],
+        },
+      })
+      if (r.ok && r.request.type === 'invoke') {
+        expect(Object.keys(r.request.args[0]).sort()).toEqual(['fields', 'type'])
+        expect(Object.keys((r.request.args[0] as { fields: object[] }).fields[0]).sort()).toEqual(['name', 'type', 'value'])
+      }
+    })
+
+    it('checks every field the way a single argument is checked', () => {
+      expect(reason(withStruct([field('n', 'u32', '4294967296')]))).toMatch(/Argument 1 field n does not fit in u32/)
+      expect(reason(withStruct([field('a', 'address', 'GABC')]))).toMatch(/Argument 1 field a is not a Stellar address/)
+      expect(reason(withStruct([field('b', 'bool', 'yes')]))).toMatch(/field b is not true or false/)
+      expect(reason(withStruct([{ name: 'n', type: 'u32', value: 7 }]))).toMatch(/field n must be given as text/)
+    })
+
+    it('refuses a struct with no fields, too many, a bad name, a repeated name or an odd type', () => {
+      expect(reason(withStruct([]))).toMatch(/needs a list of fields/)
+      expect(reason(withStruct('user'))).toMatch(/needs a list of fields/)
+      expect(reason(withStruct(Array.from({ length: 17 }, (_, i) => field(`f${i}`, 'u32', '1'))))).toMatch(/more than 16 fields/)
+      expect(reason(withStruct(Array.from({ length: 16 }, (_, i) => field(`f${i}`, 'u32', '1'))))).toBeNull()
+      expect(reason(withStruct([field('has space', 'u32', '1')]))).toMatch(/field 1 has a name that is not a symbol/)
+      expect(reason(withStruct([field('', 'u32', '1')]))).toMatch(/field 1 has a name that is not a symbol/)
+      expect(reason(withStruct([field('a', 'u32', '1'), field('a', 'u32', '2')]))).toMatch(/names the field a twice/)
+      expect(reason(withStruct([field('a', 'vec', '1')]))).toMatch(/field a has a type Veil does not carry/)
+    })
+
+    it('refuses a struct inside a struct, which is not carried', () => {
+      expect(reason(withStruct([{ name: 'inner', type: 'struct', value: '' }]))).toMatch(/field inner has a type Veil does not carry/)
+    })
+
+    it('counts a struct as one argument', () => {
+      const args = [struct([field('a', 'u32', '1')]), ...Array(11).fill({ type: 'u32', value: '1' })]
+      expect(reason(invoke({ args }))).toBeNull()
+      expect(reason(invoke({ args: [...args, { type: 'u32', value: '1' }] }))).toMatch(/at most 12/)
+    })
+
+    it('survives being stored and read back', () => {
+      const parsed = parseConnectRequest(withStruct([field('amount', 'i128', '5'), field('user', 'address', C_ADDRESS)]))
+      if (!parsed.ok) throw new Error(parsed.reason)
+      const origin = CONNECT_APPS.stakesync.origins[0]
+      const back = decodePending(encodePending({ appId: 'stakesync', origin, request: parsed.request }))
+      expect(back?.request).toEqual(parsed.request)
+    })
+  })
+
+  it('survives being stored and read back', () => {
+    const parsed = parseConnectRequest(invoke())
+    if (!parsed.ok) throw new Error(parsed.reason)
+    const origin = CONNECT_APPS.stakesync.origins[0]
+    const back = decodePending(encodePending({ appId: 'stakesync', origin, request: parsed.request }))
+    expect(back?.request).toEqual(parsed.request)
+  })
+
+  describe('which contracts an app may ask for', () => {
+    const app = { id: 'fit', name: 'Fit', origins: ['https://fit.example'], contracts: { testnet: [C_ADDRESS] } }
+
+    it('allows only a listed contract, on the network it is listed for', () => {
+      expect(isAllowedContract(app, 'testnet', C_ADDRESS)).toBe(true)
+      expect(isAllowedContract(app, 'mainnet', C_ADDRESS)).toBe(false)
+      expect(isAllowedContract(app, 'testnet', 'C' + 'D'.repeat(55))).toBe(false)
+    })
+
+    it('allows nothing for an app with no list', () => {
+      expect(isAllowedContract({ id: 'x', name: 'X', origins: [] }, 'mainnet', C_ADDRESS)).toBe(false)
+    })
+
+    it('allows an allowance only to a listed spender, on the network it is listed for', () => {
+      const withSpender = { ...app, spenders: { mainnet: [C_ADDRESS] } }
+      expect(isAllowedSpender(withSpender, 'mainnet', C_ADDRESS)).toBe(true)
+      expect(isAllowedSpender(withSpender, 'testnet', C_ADDRESS)).toBe(false)
+      expect(isAllowedSpender(withSpender, 'mainnet', 'C' + 'D'.repeat(55))).toBe(false)
+      expect(isAllowedSpender(app, 'testnet', C_ADDRESS)).toBe(false)
+    })
+
+    it('the local demo app has no spender either: an allowance is never open-ended', () => {
+      const demo = getConnectApp('demo', true)
+      expect(demo && isAllowedSpender(demo, 'mainnet', C_ADDRESS)).toBe(false)
+    })
+
+    it('no live or partner-test app may call any contract it likes', () => {
+      for (const listed of [...Object.values(CONNECT_APPS), ...Object.values(CONNECT_TEST_APPS)]) {
+        expect(listed.anyContract).toBeUndefined()
+      }
+    })
+
+    it('the local demo app may, and only exists when demo is allowed', () => {
+      expect(getConnectApp('demo')).toBeNull()
+      const demo = getConnectApp('demo', true)
+      expect(demo && isAllowedContract(demo, 'mainnet', C_ADDRESS)).toBe(true)
+    })
+  })
+})
+
+describe('Xebra registration', () => {
+  it('answers only to its own site, exactly', () => {
+    const app = getConnectApp('xebra')!
+    expect(app.name).toBe('Xebra')
+    expect(isAllowedOrigin(app, 'https://xebra.exchange')).toBe(true)
+    for (const other of [
+      'http://xebra.exchange',
+      'https://www.xebra.exchange',
+      'https://xebra.exchange.evil.example',
+      'https://evil.example/https://xebra.exchange',
+      'http://localhost:3000',
+    ]) {
+      expect(isAllowedOrigin(app, other)).toBe(false)
+    }
+  })
+
+  it('cannot ask for a contract call until its contract has been read and listed', () => {
+    const app = getConnectApp('xebra')!
+    const bridge = 'CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR'
+    expect(app.anyContract).toBeUndefined()
+    expect(isAllowedContract(app, 'mainnet', bridge)).toBe(false)
+    expect(isAllowedContract(app, 'testnet', bridge)).toBe(false)
+  })
+
+  it('has a test entry for the developer’s own machine, kept apart from the real one', () => {
+    const test = getConnectApp('xebra-test')!
+    expect(test.name).toBe('Xebra (test)')
+    expect(isAllowedOrigin(test, 'http://localhost:3000')).toBe(true)
+    expect(isAllowedOrigin(test, 'https://xebra.exchange')).toBe(false)
+  })
+})
+
+describe('Xebra test entry: testnet only', () => {
+  const WRAPPER = 'CBFPNKGW74AVIC6JKUABIRWI2B4ZJWPSJTVGQD2VTMGCK3BSRR2AW7JC'
+  const CIRCLE_TESTNET = 'CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP'
+  const MAINNET_WRAPPER = 'CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR'
+  const CIRCLE_MAINNET = 'CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL'
+  const test = getConnectApp('xebra-test')!
+  const live = getConnectApp('xebra')!
+
+  it('may call its wrapper and give Circle’s messenger an allowance, on testnet', () => {
+    expect(isAllowedContract(test, 'testnet', WRAPPER)).toBe(true)
+    expect(isAllowedSpender(test, 'testnet', CIRCLE_TESTNET)).toBe(true)
+  })
+
+  it('has nothing on mainnet', () => {
+    for (const c of [WRAPPER, MAINNET_WRAPPER]) expect(isAllowedContract(test, 'mainnet', c)).toBe(false)
+    for (const sp of [CIRCLE_TESTNET, CIRCLE_MAINNET]) expect(isAllowedSpender(test, 'mainnet', sp)).toBe(false)
+  })
+
+  it('leaves the real Xebra entry with no contract and no spender on either network', () => {
+    for (const net of ['mainnet', 'testnet'] as const) {
+      for (const c of [WRAPPER, MAINNET_WRAPPER]) expect(isAllowedContract(live, net, c)).toBe(false)
+      for (const sp of [CIRCLE_TESTNET, CIRCLE_MAINNET]) expect(isAllowedSpender(live, net, sp)).toBe(false)
+    }
+  })
+
+  it('does not let the wrapper itself, or anything else, be the spender', () => {
+    expect(isAllowedSpender(test, 'testnet', WRAPPER)).toBe(false)
+    expect(isAllowedSpender(test, 'testnet', CIRCLE_MAINNET)).toBe(false)
   })
 })

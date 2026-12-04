@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { socialMetadata } from '@/lib/metadata'
+import { banner, socialMetadata } from '@/lib/metadata'
 
 /**
  * Metadata for /products/agent.
@@ -10,9 +10,9 @@ import { socialMetadata } from '@/lib/metadata'
  * engines saw five copies of one page.
  */
 const PATH = '/products/agent'
-const TITLE = 'Veil Agent — An AI Assistant for Your Stellar Wallet'
+const TITLE = 'Veil Agent: an assistant that asks before it spends'
 const DESCRIPTION =
-  'A Claude-powered agent inside the Veil wallet. Check prices, review transfers and prepare swaps in plain language — every transaction still needs your passkey approval.'
+  'An assistant inside the Veil wallet. Ask in plain words to check prices, read your history and prepare swaps and payments. Nothing moves until you approve it with your passkey.'
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   ...socialMetadata({
     title: TITLE,
     description: DESCRIPTION,
-    path: PATH,
+    path: PATH, image: banner('agent', TITLE),
   }),
 }
 

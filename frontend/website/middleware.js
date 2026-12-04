@@ -18,10 +18,15 @@ import { NextResponse } from "next/server";
  * `frontend/wallet/middleware.js`, where the layout threads `x-nonce` into the
  * one hand-written script; this site holds no keys.
  */
+// React's development build uses eval() to rebuild call stacks, and refuses
+// to run without it. Production React never does, so the live policy stays
+// exactly as it was: this only loosens `next dev`.
+const DEV_EVAL = process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'";
+
 export function middleware(request) {
   const csp = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline'",
+    `script-src 'self' 'unsafe-inline'${DEV_EVAL}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data: https://fonts.gstatic.com",

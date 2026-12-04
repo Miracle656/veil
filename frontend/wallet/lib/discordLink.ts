@@ -200,6 +200,29 @@ export interface LinkResult {
   inServer: boolean
 }
 
+export type LinkScreen =
+  | 'loading'
+  | 'success'
+  | 'no-wallet'
+  | 'wrong-network'
+  | 'confirm'
+  | 'code'
+
+/** Select the page screen without performing side effects. */
+export function linkScreen(state: {
+  accounts: LinkableAccounts | undefined
+  result: LinkResult | null
+  info: LinkCodeInfo | null
+  onMainnet: boolean
+}): LinkScreen {
+  if (!state.accounts) return 'loading'
+  if (state.result) return 'success'
+  if (!state.accounts.wallet && !state.accounts.spending) return 'no-wallet'
+  if (!state.onMainnet) return 'wrong-network'
+  if (state.info) return 'confirm'
+  return 'code'
+}
+
 /** Null means the passkey prompt was dismissed: nothing was sent. */
 export async function linkDiscord(info: LinkCodeInfo, accounts: LinkableAccounts): Promise<LinkResult | null> {
   if (!accounts.wallet && !accounts.spending) {

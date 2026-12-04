@@ -50,7 +50,7 @@ export function SiteJsonLd() {
             url: SITE_URL,
             name: SITE_NAME,
             description:
-              'A passkey-powered smart wallet on Stellar. No seed phrases, no private keys — your fingerprint or face signs every transaction.',
+              'A passkey-powered smart wallet on Stellar. No seed phrases, no private keys — your passkey signs every transaction.',
             publisher: { '@id': `${SITE_URL}/#organization` },
             inLanguage: ['en', 'es'],
           },

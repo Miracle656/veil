@@ -1,5 +1,6 @@
 'use client'
 
+import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
 import { spendableNativeXlm } from '@/lib/reserves'
 import { getUsdcIssuer } from '@/lib/network'
 import { inclusionFee } from '@/lib/fees'
@@ -155,8 +156,10 @@ export default function SwapPage() {
       const res = await fetch(`${network.horizonUrl}/accounts/${accountAddr}`)
       if (res.ok) {
         const data = await res.json()
-        const assets: StellarAsset[] = data.balances.map((b: any) => ({
-          code: b.asset_code || 'XLM',
+        const assets: StellarAsset[] = filterPlainAssetBalances(
+          (data.balances ?? []) as HorizonBalanceEntry[],
+        ).map((b) => ({
+          code: b.asset_type === 'native' ? 'XLM' : (b.asset_code as string),
           issuer: b.asset_issuer,
           balance: b.balance,
         }))
@@ -799,7 +802,7 @@ export default function SwapPage() {
             </div>
             <p className="font-medium">Waiting for passkey…</p>
             <p className="text-[13px] text-[rgba(246,247,248,0.4)] mt-2">
-              Approve with Face ID / fingerprint to continue
+              Approve with your passkey to continue
             </p>
           </Card>
         )}
