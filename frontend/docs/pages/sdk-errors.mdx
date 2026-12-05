@@ -30,7 +30,8 @@ These classes are thrown by methods in `invisible-wallet-sdk`. They extend the n
 import { NoGuardianSet } from 'invisible-wallet-sdk'
 
 try {
-  await wallet.initiateRecovery(guardianKeypair)
+  // guardianSigner is a TransactionSigner; a secret or Keypair is refused.
+  await wallet.initiateRecovery(guardianSigner, newPublicKeyBytes)
 } catch (err) {
   if (err instanceof NoGuardianSet) {
     // prompt user to set a guardian before this flow is reachable
@@ -56,7 +57,7 @@ try {
 import { RecoveryTimelockActive } from 'invisible-wallet-sdk'
 
 try {
-  await wallet.completeRecovery(newPublicKey, guardianKeypair)
+  await wallet.completeRecovery(guardianSigner)
 } catch (err) {
   if (err instanceof RecoveryTimelockActive) {
     const unlockDate = new Date(err.message.split('until ')[1])
@@ -144,7 +145,7 @@ function contractErrorCode(detail: string): number | null {
 }
 
 try {
-  await wallet.send(destination, amount, signerKeypair)
+  await wallet.sendPayment(signer, destination, amount)
 } catch (err) {
   const code = contractErrorCode(err instanceof Error ? err.message : String(err))
   if (code === 25) {

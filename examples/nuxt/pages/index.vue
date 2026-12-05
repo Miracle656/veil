@@ -53,7 +53,7 @@ async function handleCreate() {
 
     // 3. Deploy the wallet contract through the factory.
     step.value = 'deploying'
-    await deploy(feePayer.secret())
+    await deploy(feePayer)
 
     step.value = 'done'
     navigateTo('/dashboard')

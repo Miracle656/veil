@@ -2,6 +2,7 @@ import { readonly, ref } from 'vue'
 // Types only — erased at compile time, so the (CommonJS) SDK never enters the
 // server bundle. The runtime module is pulled in via a client-only dynamic
 // import below, which keeps WebAuthn/localStorage code out of SSR entirely.
+import type { Keypair } from '@stellar/stellar-sdk'
 import type * as Vanilla from 'invisible-wallet-sdk/vanilla'
 
 type InvisibleWallet = Vanilla.InvisibleWallet
@@ -66,10 +67,15 @@ export function useInvisibleWallet(config?: WalletConfig) {
     return result
   }
 
-  /** Deploy the wallet contract via the factory, paying fees with `feePayerSecret`. */
-  async function deploy(feePayerSecret: string): Promise<DeployResult> {
+  /**
+   * Deploy the wallet contract via the factory, paying fees with `feePayer`.
+   * The SDK takes a TransactionSigner, not a secret (#1312), so the keypair is
+   * wrapped here; the SDK is imported lazily for the same SSR reason as above.
+   */
+  async function deploy(feePayer: Keypair): Promise<DeployResult> {
     const w = await getWallet(resolved)
-    const result = await w.deploy(feePayerSecret)
+    const { createKeypairSigner } = await import('invisible-wallet-sdk')
+    const result = await w.deploy(createKeypairSigner(feePayer))
     sync(w)
     return result
   }
