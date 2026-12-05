@@ -102,7 +102,10 @@ pub fn add_signer(env: Env, new_public_key: BytesN<65>) -> Result<u32, WalletErr
 pub fn add_signer(env: Env, new_public_key: BytesN<65>) -> u32
 ```
 
-Adds another passkey public key and returns the index it was given. Indices come from a counter that only goes up, so an index freed by `remove_signer` is never reused.
+Adds another passkey public key and returns the index it was given. The two versions choose that index differently:
+
+- **`main`:** the index comes from `DataKey::NextSignerIndex`, a counter that only goes up, so an index freed by `remove_signer` is never reused.
+- **Mainnet:** there is no counter. `storage::add_signer` uses the current number of signers as the new index. If that number is an index still in use, which is what removing any signer other than the one with the highest index leads to, `add_signer` silently overwrites that signer's key. For example, with signers at 0, 1 and 2, removing 1 leaves two signers, so the next `add_signer` writes to index 2 and replaces the key stored there. The overwritten passkey can no longer sign for the wallet.
 
 **Errors:** on `main`, `SignerAlreadyExists` if the key is already registered. The mainnet version returns a plain `u32` and has no such check, so adding a key twice gives it a second index.
 
@@ -188,7 +191,7 @@ Returns whether `key` is a registered signer.
 pub fn get_signers(env: Env) -> Map<u32, BytesN<65>>
 ```
 
-Returns every signer, keyed by index. Indices can have gaps after a removal.
+Returns every signer, keyed by index. Indices can have gaps after a removal. On mainnet, the next `add_signer` after such a removal overwrites an existing signer instead of using a new index; see [`add_signer`](#add_signer).
 
 ### `execute`
 
@@ -470,7 +473,7 @@ Defined in `contracts/invisible_wallet/src/storage.rs`, `recovery.rs`, `session_
 
 | Data | Storage | Key |
 |---|---|---|
-| Signers, by index | Instance | `DataKey::Signers`, `DataKey::NextSignerIndex` |
+| Signers, by index | Instance | `DataKey::Signers`, `DataKey::NextSignerIndex` (main) |
 | Nonce | Instance | `DataKey::Nonce` |
 | RP ID and origin | Instance | `DataKey::RpId`, `DataKey::Origin` |
 | Guardian | Persistent | `DataKey::Guardian` |
