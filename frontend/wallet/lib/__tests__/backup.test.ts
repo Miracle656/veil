@@ -124,6 +124,31 @@ describe('collectWalletMetadata', () => {
     const md = collectWalletMetadata()
     expect(JSON.stringify(md)).not.toContain('deadbeef')
   })
+
+  it('explicitly excludes the stealth sweep queue from backup metadata', () => {
+    seedWallet()
+    const ephemeralKey = 'd3'.repeat(32)
+    localStorageMock.setItem(
+      'veil_stealth_pending_sweeps',
+      JSON.stringify([
+        {
+          id: 'stealth_sweep_test_1',
+          oneTimePublicKey: 'GDHK5B2U4AAJIEEVI273UXKXP2TVHILIGY6EOZFU24ILVLJZ26QNBSR6',
+          ephemeralPublicKey: ephemeralKey,
+          destinationContractAddress: 'CAUK4MWO3TTFM6PLURSH2GPK3AB747SZGABKTCVLKCU7W2MGKHKP35GA',
+          amount: '10',
+          status: 'pending',
+        },
+      ]),
+    )
+
+    const md = collectWalletMetadata()
+    const serialized = JSON.stringify(md)
+
+    expect(serialized).not.toContain(ephemeralKey)
+    expect(serialized).not.toContain('veil_stealth_pending_sweeps')
+    expect(serialized).not.toContain('stealth_sweep_test_1')
+  })
 })
 
 // ── round-trip ────────────────────────────────────────────────────────────────

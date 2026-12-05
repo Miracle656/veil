@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { ChevronLeft, ShieldCheck, Shield, ArrowRight } from 'lucide-react'
 import { getSentryOptIn, setSentryOptIn, initSentry } from '@/lib/sentry'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
+import { StealthSweepCard } from '@/components/StealthSweepCard'
 
 export default function PrivacySettingsPage() {
   const router = useRouter()
@@ -175,6 +176,10 @@ export default function PrivacySettingsPage() {
               </div>
               <ArrowRight size={18} color="var(--teal)" />
             </button>
+
+            {/* Stealth receipts: delayed sweeps into this wallet. The card also needs
+                the stealth flag (isStealthSweepEnabled) and renders nothing without it. */}
+            <StealthSweepCard />
           </>
         )}
       </div>
