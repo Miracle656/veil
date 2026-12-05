@@ -531,6 +531,11 @@ describe('getStealthLinkageDisclosure', () => {
     expect(JSON.stringify(d)).not.toMatch(/only your passkey/i)
     expect(d.observableLinkage.join(' ')).toMatch(/one-time address to your wallet/)
     expect(d.observableLinkage.join(' ')).toMatch(/Sweep now/)
+    // Sweeping several payments ties them to one wallet and to each other. The
+    // copy has to say so, and must not call the receipt private.
+    expect(d.observableLinkage.join(' ')).toMatch(/become linked to each other/)
+    expect(d.hiddenGuarantees.join(' ')).toMatch(/until a payment is swept/)
+    expect(d.title).not.toMatch(/private/i)
     expect(d.recommendation).toMatch(/shielded pool/)
   })
 })

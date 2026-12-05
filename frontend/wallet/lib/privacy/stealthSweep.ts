@@ -864,15 +864,16 @@ export interface StealthLinkageDisclosure {
 
 export function getStealthLinkageDisclosure(): StealthLinkageDisclosure {
   return {
-    title: 'Private Receipt (Stealth Transfer)',
+    title: 'Stealth receipt',
     summary:
       'Receive only: Veil cannot send to a stealth meta-address yet. A sender who has your meta-address pays a fresh one-time Stellar address instead of your wallet. Your Veil wallet is a smart contract, so the payment has to be moved (swept) into it before you can spend it.',
     hiddenGuarantees: [
       'Until the sweep, nobody, the sender included, can tell from the chain which wallet the one-time address belongs to.',
-      'Your meta-address does not contain your wallet address, so sharing it does not reveal your wallet or its balance.',
+      'Your meta-address does not contain your wallet address, so sharing it does not reveal your wallet or its balance until a payment is swept.',
     ],
     observableLinkage: [
       'The sweep is a public transfer from the one-time address to your wallet. Once it lands, anyone who looks at the one-time address, the sender included, can see your wallet.',
+      'Every stealth payment you sweep ends at the same wallet, so the payments become linked to each other, and each sender can then see your wallet’s balance and your other receipts. Payments that are due together are swept one after another.',
       'The amount is not split or varied: your wallet receives the payment minus the 1 XLM reserve left at the one-time address and the network fee.',
       'The only decorrelation is timing. The sweep waits a random 15 to 45 minutes after you add the payment, and it only runs while Veil is open and unlocked, so its real time also follows when you are online.',
       'Choosing "Sweep now" skips the delay, so the receipt and the sweep can be matched by time as well.',
