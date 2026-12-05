@@ -3,7 +3,7 @@
 **Issue:** [#1296](https://github.com/Miracle656/veil/issues/1296) — *Decide what restaking can mean on Stellar, given bTokens do not transfer*  
 **Status:** Decided, with a hold: the mechanism is chosen, but it is **not shippable today** (see §5)  
 **Decision:** If Veil offers restaking, the mechanism is **the Blend Backstop**. bToken looping and LP-token collateral are rejected.  
-**Date:** 2026-11-29 (mainnet reads at ledgers 65731435–65731443)
+**Date:** 2026-11-29 (mainnet reads at ledgers 65731440–65731443)
 
 ---
 
@@ -20,13 +20,13 @@ Read this first, because #1297 is gated on it.
 | Id | What it is | Source |
 |---|---|---|
 | `CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD` | Blend v2 "Fixed" pool | blend-utils `mainnet.contracts.json` key `FixedV2` ([d5bfbaf](https://github.com/blend-capital/blend-utils/blob/d5bfbaf4fec4df66b35ff52b98b3b2db38a83c9d/mainnet.contracts.json)). On chain: pool instance storage `Name` = `"Fixed"`, `pool_factory.is_pool` = `true` @65731442 |
-| `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` | WASM hash of the Fixed pool | Read from the pool's contract instance entry on chain @65731435 |
+| `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` | WASM hash of the Fixed pool | Read from the pool's contract instance entry on chain in the Appendix A run (latest ledger 65731440) |
 | `CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7` | Blend v2 backstop | Pool instance storage `Backstop`. Also blend-utils key `backstopV2`, and `emitter.get_backstop()` @65731442 |
-| `CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS` | Fixed pool oracle | `pool.get_config().oracle` @65731435 |
-| `bstop_rate: 2000000` (20%) | Fixed pool backstop take rate | `pool.get_config()` @65731435 (SCALAR_7, so 2000000 = 20%) |
-| `CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU` | Blend v2 pool factory | Backstop instance storage `PoolFact` @65731435. Also blend-utils key `poolFactoryV2` |
-| `CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM` | Backstop token (Comet 80:20 BLND:USDC LP) | Backstop instance storage `BToken` @65731435. Also blend-utils key `comet`. `get_tokens` / `get_normalized_weight` @65731436 return BLND at 80% and USDC at 20% |
-| `CCOQM6S7ICIUWA225O5PSJWUBEMXGFSSW2PQFO6FP4DQEKMS5DASRGRR` | BLND emitter | Backstop instance storage `Emitter` @65731435. Also blend-utils key `emitter` |
+| `CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS` | Fixed pool oracle | `pool.get_config().oracle` @65731441 |
+| `bstop_rate: 2000000` (20%) | Fixed pool backstop take rate | `pool.get_config()` @65731441 (SCALAR_7, so 2000000 = 20%) |
+| `CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU` | Blend v2 pool factory | Backstop instance storage `PoolFact` in the Appendix A run (latest ledger 65731440). Also blend-utils key `poolFactoryV2` |
+| `CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM` | Backstop token (Comet 80:20 BLND:USDC LP) | Backstop instance storage `BToken` in the Appendix A run (latest ledger 65731440). Also blend-utils key `comet`. `get_tokens` / `get_normalized_weight` @65731442 return BLND at 80% and USDC at 20% |
+| `CCOQM6S7ICIUWA225O5PSJWUBEMXGFSSW2PQFO6FP4DQEKMS5DASRGRR` | BLND emitter | Backstop instance storage `Emitter` in the Appendix A run (latest ledger 65731440). Also blend-utils key `emitter` |
 | `CCCCIQSDILITHMM7PBSLVDT5MISSY7R26MNZXCX4H7J5JQ5FPIYOGYFS` | Blend v2 "YieldBlox" pool | blend-utils key `YieldBloxV2`. On chain: `Name` = `"YieldBlox"`, `is_pool` = `true` @65731443 |
 | XLM / USDC / EURC and other reserve ids | Pool reserves | `pool.get_reserve_list()` @65731442–65731443. Symbols are from each token contract's `symbol()` |
 
@@ -61,7 +61,7 @@ Soroban AMM LP tokens (Soroswap, Aquarius) **are** transferable SEP-41 tokens, b
 
 ### 2.1 Blend bTokens: Deployed Contract Verification
 
-- **Contract read:** Blend v2 Fixed pool `CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD`. Its contract instance points at WASM hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (@65731435).
+- **Contract read:** Blend v2 Fixed pool `CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD`. Its contract instance points at WASM hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (@65731441).
 - **Deployed interface:** that WASM was fetched from chain (`getContractWasmByHash`) and its contract spec decoded. It exposes exactly 27 functions:
   ```
   __constructor, propose_admin, accept_admin, update_pool, queue_set_reserve,
@@ -96,7 +96,7 @@ Soroban AMM LP tokens (Soroswap, Aquarius) **are** transferable SEP-41 tokens, b
 
 - **Soroswap:** each pair contract is its own SEP-41 share token. See `contracts/pair/src/soroswap_pair_token/` in [`soroswap/core`](https://github.com/soroswap/core): `transfer`, `transfer_from`, `approve`, `balance`, `allowance`. Checked from source, not on chain.
 - **Aquarius:** Aquarius runs Soroban AMM pools as well as classic SDEX liquidity. Each Soroban pool issues its own share token, which is a SEP-41 token. Checked from Aquarius's documentation, not on chain or from source.
-- **Comet (the backstop token):** read on chain. `CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM` exposes all ten SEP-41 functions (@65731436).
+- **Comet (the backstop token):** read on chain. `CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM` exposes all ten SEP-41 functions (in the Appendix A run (latest ledger 65731440)).
 - **Finding:** **Soroban AMM LP tokens are transferable.** The question is whether anything accepts them as collateral.
 
 ---
@@ -168,11 +168,13 @@ All values below are from `scripts/restaking-mainnet-read.mjs` (Appendix A).
 
 ### 5.1 What chain says
 
-- **Both Blend v2 pools are status 3, "on ice"** (Fixed @65731435, YieldBlox @65731443). From `pool/src/pool/status.rs`, a pool without an admin-set status goes on ice when **30% or more of its backstop is queued for withdrawal, or when the backstop is under its minimum size** (`blnd^4 * usdc` under a 100k product-constant threshold). It goes frozen at 60% queued. On ice, **new borrowing is disabled**. Supplying, repaying and withdrawing still work.
-- **Why the Fixed pool is on ice:** only 8.30% of its backstop shares are queued (`q4w_pct: 829581` @65731435), so it is not the queue. It is the minimum size. `backstop.pool_data(Fixed)` reports the backstop's backing as **0 BLND and 0 USDC**, with an LP spot price of 0.
-- **Why the backing is zero:** the Comet LP token holds **427.44 BLND and 0.435 USDC** in total (`get_balance` @65731436), against a total supply of `1862083261311633634135993981` raw units (@65731436). Per LP token, that rounds to zero. The Fixed pool's backstop holds `3944127078775764177` raw LP units, about 2×10⁻⁹ of the supply, which is worth under a millionth of a BLND.
+- **Both Blend v2 pools are status 3, "on ice"** (Fixed @65731441, YieldBlox @65731443). From `pool/src/pool/status.rs`, a pool without an admin-set status goes on ice when **30% or more of its backstop is queued for withdrawal, or when the backstop is under its minimum size** (`blnd^4 * usdc` under a 100k product-constant threshold). It goes frozen at 60% queued. On ice, **new borrowing is disabled**. Supplying, repaying and withdrawing still work.
+- **Why the Fixed pool is on ice:** only 8.30% of its backstop shares are queued (`q4w_pct: 829581` @65731441), so it is not the queue. It is the minimum size. `backstop.pool_data(Fixed)` reports the backstop's backing as **0 BLND and 0 USDC**, with an LP spot price of 0.
+- **Why the backing is zero:** the Comet LP token holds **427.44 BLND and 0.435 USDC** in total (`get_balance` @65731442), against a total supply of `1862083261311633634135993981` raw units (@65731441). Per LP token, that rounds to zero. The Fixed pool's backstop holds `3944127078775764177` raw LP units, about 2×10⁻⁹ of the supply, which is worth under a millionth of a BLND.
 - **YieldBlox** is on ice with **42.40%** of its backstop queued, also 0 BLND / 0 USDC backing, and a 0% backstop take rate.
 - **No emissions:** the backstop's `reward_zone()` is empty (@65731442), and the emitter last distributed to this backstop at `1787770407` = **2026-08-26T18:53:27Z** (@65731442).
+- **Not the February 2026 exploit, as far as this document can tell:** that oracle exploit hit the YieldBlox pool, a different pool from Fixed. Whether it explains the state of the Comet LP was not established.
+- **Read again on 2026-12-05 at ledger 65834903:** `pool.get_config()` on Fixed still returns `status: 3`, and `backstop.pool_data(Fixed)` still returns `blnd: 0`, `usdc: 0` and `q4w_pct: 829581`.
 
 This document does not say how the Comet pool came to this state (an exploit, a migration, or something else). That was not established from chain reads. It needs to be answered before anything is built on it (§5.3).
 
@@ -245,11 +247,11 @@ Veil's product invariants for restaking:
 
 | Claim | Evidence | Kind |
 |---|---|---|
-| The deployed pool has no token interface | Deployed WASM spec, @65731435 | Mainnet read |
-| Backstop shares are not a token | Deployed backstop spec has no SEP-41 functions, @65731435 | Mainnet read |
-| The backstop token is the Comet BLND:USDC 80:20 LP, and it is a SEP-41 token | Backstop storage, Comet spec, `get_tokens` / `get_normalized_weight`, @65731435–65731436 | Mainnet read |
+| The deployed pool has no token interface | Deployed WASM spec, in the Appendix A run (latest ledger 65731440) | Mainnet read |
+| Backstop shares are not a token | Deployed backstop spec has no SEP-41 functions, in the Appendix A run (latest ledger 65731440) | Mainnet read |
+| The backstop token is the Comet BLND:USDC 80:20 LP, and it is a SEP-41 token | Backstop storage, Comet spec, `get_tokens` / `get_normalized_weight`, @65731441–65731442 | Mainnet read |
 | No Blend-published pool lists an LP token | `get_reserve_list` + `symbol()`, @65731442–65731443 | Mainnet read |
-| Pools are on ice, backstop backing is ~0, no emissions | `get_config`, `pool_data`, Comet balances, `reward_zone`, `get_last_distro`, @65731435–65731443 | Mainnet read |
+| Pools are on ice, backstop backing is ~0, no emissions | `get_config`, `pool_data`, Comet balances, `reward_zone`, `get_last_distro`, @65731441–65731443 | Mainnet read |
 | `draw` dilutes all shares, queued ones included; 17-day queue | `blend-contracts-v2` source at `0bf9b74` | Source reading |
 | Classic pool shares cannot be paid or traded | Stellar XDR / CAP-0038 | Protocol spec |
 | Soroswap / Aquarius LP tokens are SEP-41 | `soroswap/core` source; Aquarius docs | Source / docs, not on chain |
@@ -285,7 +287,7 @@ Veil's restaking mechanism, if it ships, is the Blend Backstop. This document ch
 ## Appendix A: Output of `scripts/restaking-mainnet-read.mjs` (2026-11-29)
 
 ```
-RPC https://rpc.lightsail.network, mainnet, latest ledger 65731440
+RPC rpc.lightsail.network, mainnet, latest ledger 65731440
 
 1. Pool CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD
    name (instance storage): Fixed

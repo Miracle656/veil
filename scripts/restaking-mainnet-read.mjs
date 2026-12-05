@@ -28,6 +28,9 @@ const { rpc, xdr, contract, scValToNative, nativeToScVal, Address, Contract, Tra
   require('@stellar/stellar-sdk')
 
 const RPC_URL = process.argv[2] ?? 'https://rpc.lightsail.network'
+// Only the host is ever printed. Some providers put the API key in the path of
+// the URL, and this script's output is meant to be pasted into a document.
+const RPC_HOST = new URL(RPC_URL).host
 
 // The two ids that are the starting point. Everything else is read from chain.
 // Pool: the Blend v2 "Fixed" pool. Backstop: the Blend v2 backstop (also read
@@ -92,8 +95,8 @@ const json = (v) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toStr
 async function main() {
   const latest = await server.getLatestLedger()
   const net = await server.getNetwork()
-  if (net.passphrase !== Networks.PUBLIC) throw new Error(`${RPC_URL} is not mainnet: ${net.passphrase}`)
-  console.log(`RPC ${RPC_URL}, mainnet, latest ledger ${latest.sequence}\n`)
+  if (net.passphrase !== Networks.PUBLIC) throw new Error(`${RPC_HOST} is not mainnet: ${net.passphrase}`)
+  console.log(`RPC ${RPC_HOST}, mainnet, latest ledger ${latest.sequence}\n`)
 
   // 1. The pool: is a bToken a token?
   const pool = await instance(POOL_ID)
