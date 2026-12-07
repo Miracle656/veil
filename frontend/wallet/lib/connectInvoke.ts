@@ -34,6 +34,9 @@ function scalarScVal(type: InvokeArgType, value: string): xdr.ScVal {
   if (type === 'string') return nativeToScVal(value, { type: 'string' })
   if (type === 'symbol') return nativeToScVal(value, { type: 'symbol' })
   if (type === 'bytes') return nativeToScVal(Buffer.from(value, 'hex'), { type: 'bytes' })
+  // A 32-bit value must be a number: given a BigInt, stellar-sdk builds the ScVal but cannot
+  // write it ("XDR Write Error: invalid u32 value"), so the transaction never gets built.
+  if (type === 'u32' || type === 'i32') return nativeToScVal(Number(value), { type })
   return nativeToScVal(BigInt(value), { type })
 }
 

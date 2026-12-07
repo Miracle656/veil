@@ -93,6 +93,21 @@ describe('invokeArgsToScVals', () => {
     expect(scValToNative(vals[4])).toBe(18446744073709551615n)
     expect(Buffer.from(vals[7].bytes()).toString('hex')).toBe('deadbeef')
   })
+
+  it('writes every type to XDR, as building the transaction does', () => {
+    const vals = invokeArgsToScVals([
+      { type: 'u32', value: '4294967295' },
+      { type: 'i32', value: '-2147483648' },
+      { type: 'u64', value: '7' },
+      { type: 'i64', value: '-7' },
+      { type: 'u128', value: '7' },
+      { type: 'i128', value: '-7' },
+      { type: 'struct', fields: [{ name: 'domain', type: 'u32', value: '26' }] },
+    ])
+    for (const v of vals) expect(() => v.toXDR('base64')).not.toThrow()
+    expect(scValToNative(vals[0])).toBe(4294967295)
+    expect(scValToNative(vals[1])).toBe(-2147483648)
+  })
 })
 
 describe('invokeArgsToScVals: structs', () => {
