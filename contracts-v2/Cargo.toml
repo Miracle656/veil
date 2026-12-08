@@ -1,0 +1,31 @@
+# Veil contracts v2.
+#
+# A separate workspace from ../contracts (the v1 wallet, on soroban-sdk 22).
+# The account, factory and passkey verifier are thin wrappers over
+# OpenZeppelin's audited smart-account library, pinned to the audited release.
+# The ML-DSA verifier is Veil's own code and needs Protocol 30 host functions.
+[workspace]
+resolver = "2"
+members = ["account", "factory", "webauthn-verifier", "ed25519-verifier", "mldsa-verifier", "tests"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "2.0.0"
+publish = false
+
+[workspace.dependencies]
+# OpenZeppelin stellar-contracts v0.8.0: the release covered by
+# "Stellar Contracts Library v0.8.0 Audit.pdf". Exact pins, never ranges.
+stellar-accounts = "=0.8.0"
+stellar-contract-utils = "=0.8.0"
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

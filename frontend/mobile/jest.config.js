@@ -50,5 +50,6 @@ module.exports = {
     // an assertion, it kills the worker before a single test runs.
     '^@stellar/stellar-sdk(.*)$': '<rootDir>/node_modules/@stellar/stellar-sdk$1',
     '^axios(.*)$': '<rootDir>/node_modules/axios$1',
+    '^@veil/v2$': '<rootDir>/../../sdk/src/v2/index.ts',
   },
 };
