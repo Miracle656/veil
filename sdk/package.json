@@ -143,7 +143,8 @@
     "stryker": "stryker run",
     "storybook": "storybook dev -p 6006 -c react/.storybook",
     "build-storybook": "storybook build -c react/.storybook -o react/storybook-static",
-    "test-d": "npm run build && tsd"
+    "test-d": "npm run build && tsd",
+    "v2:fixture": "esbuild scripts/v2-interop-fixture.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/v2-interop-fixture.cjs --log-level=warning && node node_modules/.cache/v2-interop-fixture.cjs"
   },
   "keywords": [
     "stellar",
@@ -168,15 +169,15 @@
     "@stellar/stellar-sdk": "^15.1.0"
   },
   "peerDependencies": {
+    "@angular/core": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0",
     "@tanstack/react-query": "^5.0.0",
     "react": ">=18.0.0",
     "react-dom": ">=18.0.0",
     "react-native": ">=0.72.0",
     "react-native-passkeys": ">=0.4.0",
-    "vue": "^3.0.0",
-    "svelte": ">=4.0.0",
     "solid-js": "^1.8.0",
-    "@angular/core": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0"
+    "svelte": ">=4.0.0",
+    "vue": "^3.0.0"
   },
   "peerDependenciesMeta": {
     "@tanstack/react-query": {
@@ -208,6 +209,9 @@
     }
   },
   "devDependencies": {
+    "@angular/compiler": "^18.0.0",
+    "@angular/core": "^18.0.0",
+    "@noble/post-quantum": "0.7.1",
     "@playwright/test": "^1.61.1",
     "@size-limit/preset-small-lib": "^12.1.0",
     "@storybook/addon-essentials": "^8.6.0",
@@ -225,8 +229,6 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.3.4",
     "@vitest/coverage-v8": "^5.1.1",
-    "@angular/compiler": "^18.0.0",
-    "@angular/core": "^18.0.0",
     "esbuild": "0.28.1",
     "fast-check": "^4.8.0",
     "jest": "^29.7.0",
@@ -235,7 +237,6 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "rxjs": "^7.8.0",
-    "zone.js": "~0.16.3",
     "size-limit": "^12.1.0",
     "solid-js": "^1.8.0",
     "storybook": "^8.6.0",
@@ -245,7 +246,8 @@
     "typescript": "^6.0.3",
     "vite": "^6.4.6",
     "vitest": "^5.1.1",
-    "vue": "^3.5.0"
+    "vue": "^3.5.0",
+    "zone.js": "~0.16.3"
   },
   "jest": {
     "preset": "ts-jest",

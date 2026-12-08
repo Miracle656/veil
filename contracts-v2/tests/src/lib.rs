@@ -4,5 +4,6 @@
 
 mod harness;
 mod hybrid;
+mod interop;
 mod upgrade;
 mod verifier;
