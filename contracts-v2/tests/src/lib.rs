@@ -1,0 +1,8 @@
+#![cfg(test)]
+//! End-to-end tests of the v2 wallet: OpenZeppelin's smart account with a
+//! passkey signer and an ML-DSA-65 signer that must both sign.
+
+mod harness;
+mod hybrid;
+mod upgrade;
+mod verifier;
