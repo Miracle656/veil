@@ -141,10 +141,28 @@ impl World {
         let mldsa_verifier = e.register(mldsa_verifier::WASM, ());
         let account_hash = e.deployer().upload_contract_wasm(account::WASM);
         let factory = e.register(factory::WASM, (account_hash,));
+        Self::assemble(
+            e,
+            webauthn_verifier,
+            mldsa_verifier,
+            factory,
+            Passkey::new(7),
+            QuantumKey::new(9),
+        )
+    }
 
-        let passkey = Passkey::new(7);
-        let quantum = QuantumKey::new(9);
-
+    /// Deploys a wallet for the given keys through an already registered
+    /// factory, and funds it with 1,000 units of a test token.
+    pub fn assemble(
+        e: Env,
+        webauthn_verifier: Address,
+        mldsa_verifier: Address,
+        factory: Address,
+        passkey: Passkey,
+        quantum: QuantumKey,
+    ) -> Self {
+        let admin = Address::generate(&e);
+        let token = e.register_stellar_asset_contract_v2(admin).address();
         let mut w = Self {
             account: factory.clone(),
             e,
@@ -153,13 +171,9 @@ impl World {
             factory,
             passkey,
             quantum,
-            token: Address::generate(&Env::default()),
+            token,
         };
         w.account = w.deploy(0);
-
-        let admin = Address::generate(&w.e);
-        let sac = w.e.register_stellar_asset_contract_v2(admin);
-        w.token = sac.address();
         w.e.mock_all_auths();
         StellarAssetClient::new(&w.e, &w.token).mint(&w.account, &1_000);
         w.e.set_auths(&[]);
