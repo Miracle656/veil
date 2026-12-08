@@ -377,6 +377,75 @@ export async function evaluatePrf(credentialId: string, salt: Uint8Array): Promi
   }
 }
 
+/** One assertion that both signs `challenge` and evaluates PRF. */
+export type PrfAssertion = {
+  authenticatorData: Uint8Array;
+  clientDataJSON: Uint8Array;
+  /** Raw r ‖ s, low-S. */
+  signature: Uint8Array;
+  /** PRF output for the first salt, or null when the passkey manager has no PRF. */
+  prfFirst: Uint8Array | null;
+  /** PRF output for the second salt; null when not asked for or not returned. */
+  prfSecond: Uint8Array | null;
+};
+
+function parsePrfResult(value: unknown): Uint8Array | null {
+  if (!value) return null;
+  if (typeof value === 'string') return base64UrlToUint8Array(value);
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer as ArrayBuffer);
+  return null;
+}
+
+/**
+ * Sign `challenge` with one credential and evaluate PRF for one or two salts
+ * in the same prompt. The v2 wallet needs this: the passkey signs the
+ * transaction and the same prompt yields the secret its post-quantum key is
+ * derived from. Throws a {@link PasskeyCeremonyError} when the prompt is closed
+ * or refused, like `signPayloadWithPasskey`.
+ */
+export async function assertWithPrf(
+  credentialId: string,
+  challenge: Uint8Array,
+  salts: { first: Uint8Array; second?: Uint8Array },
+): Promise<PrfAssertion> {
+  let assertion: Awaited<ReturnType<typeof PasskeysModule.get>>;
+  try {
+    assertion = await passkeys().get({
+      challenge: uint8ArrayToBase64Url(challenge),
+      rpId: getRelyingPartyId(),
+      allowCredentials: [{ id: credentialId, type: 'public-key' }],
+      userVerification: 'required',
+      timeout: 60_000,
+      extensions: {
+        prf: {
+          eval: {
+            first: uint8ArrayToBase64Url(salts.first),
+            ...(salts.second ? { second: uint8ArrayToBase64Url(salts.second) } : {}),
+          },
+        },
+      },
+    });
+  } catch (error: unknown) {
+    if (isPasskeyCancellation(error)) {
+      throw new PasskeyCeremonyError('cancelled', PASSKEY_CANCELLED_MESSAGE);
+    }
+    throw toPasskeyCeremonyError(error);
+  }
+  if (!assertion) throw new PasskeyCeremonyError('cancelled', PASSKEY_CANCELLED_MESSAGE);
+
+  const results = (
+    assertion as { clientExtensionResults?: { prf?: { results?: { first?: unknown; second?: unknown } } } }
+  ).clientExtensionResults?.prf?.results;
+  return {
+    authenticatorData: base64UrlToUint8Array(assertion.response.authenticatorData),
+    clientDataJSON: base64UrlToUint8Array(assertion.response.clientDataJSON),
+    signature: derToRawSignature(base64UrlToUint8Array(assertion.response.signature)),
+    prfFirst: parsePrfResult(results?.first),
+    prfSecond: parsePrfResult(results?.second),
+  };
+}
+
 export function nativePrfEvaluator(credentialId: string): (salt: Uint8Array) => Promise<Uint8Array | null> {
   return async (salt: Uint8Array) => (await evaluatePrf(credentialId, salt)).output;
 }

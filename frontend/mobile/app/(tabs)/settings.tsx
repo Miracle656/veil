@@ -32,6 +32,7 @@ import {
 import { requestNotificationPermissions } from '../../lib/notifications';
 import { TRUSTLINE_RESERVE_COST_XLM } from '../../lib/reserves';
 import { walletKind } from '../../lib/secretExport';
+import { isV2PreviewOffered } from '../../lib/v2/config';
 
 type Row = {
   key: string;
@@ -132,6 +133,9 @@ export default function SettingsScreen() {
     ...revealRow,
     { key: 'lock', title: 'Security & lock', subtitle: 'Auto-lock after inactivity', onPress: () => router.push('/settings/security') },
     { key: 'privacy', title: 'Privacy', subtitle: 'Private payments and crash reporting', onPress: () => router.push('/settings/privacy') },
+    ...(isV2PreviewOffered()
+      ? [{ key: 'v2-preview', title: 'Quantum-ready wallet (preview)', subtitle: 'Internal test on testnet, with test funds', onPress: () => router.push('/settings/v2-preview') }]
+      : []),
     { key: 'discover-dapps', title: 'Discover dApps', subtitle: 'Browse the Stellar apps Veil can open', onPress: () => router.push('/dapps') },
     { key: 'dapps', title: 'Connected dApps', subtitle: 'Sites with permission, and revoke them', onPress: () => router.push('/settings/permissions') },
     // Reset lives on its own screen now, reachable on BOTH networks. It used to

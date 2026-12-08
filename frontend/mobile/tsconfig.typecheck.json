@@ -21,6 +21,7 @@
       "@/components/*": ["./components/*"],
       "@/assets/*": ["./assets/*"],
       "@veil/sdk": ["../../sdk/src/index"],
+      "@veil/v2": ["../../sdk/src/v2/index"],
       "@veil/events": ["../../sdk/src/events"],
       "@veil/utils": ["../../sdk/src/utils"],
       "@veil/recovery": ["../../sdk/src/recovery/sep30"],
