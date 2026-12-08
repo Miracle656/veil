@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { createHash } from 'node:crypto';
+import { createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -12,6 +12,8 @@ import {
     deriveDirectoryKey,
     derivePrivateAccountSeeds,
     discoverPrivateAccounts,
+    hkdfSha256,
+    hmacSha256,
     nextPrivateAccountIndex,
     openDirectory,
     predictAccountAddress,
@@ -99,6 +101,23 @@ describe('private account key derivation (frozen: these values decide addresses)
     });
 });
 
+describe('HKDF without WebCrypto', () => {
+    it('agrees with Node for many inputs and lengths', () => {
+        for (let i = 0; i < 40; i++) {
+            const ikm = new Uint8Array(randomBytes(32 + (i % 5) * 20));
+            const info = new Uint8Array(randomBytes(i * 3));
+            const length = [16, 32, 33, 64, 100][i % 5]!;
+            const want = new Uint8Array(hkdfSync('sha256', ikm, new Uint8Array(0), info, length));
+            expect(hex(hkdfSha256(ikm, info, length))).toBe(hex(want));
+        }
+    });
+
+    it('matches the RFC 4231 HMAC test case 2', () => {
+        const mac = hmacSha256(new TextEncoder().encode('Jefe'), new TextEncoder().encode('what do ya want for nothing?'));
+        expect(hex(mac)).toBe('5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
+    });
+});
+
 describe('signPrivateAuthEntry', () => {
     const token = contract(9);
 
@@ -168,17 +187,17 @@ describe('account directory', () => {
     };
 
     it('round-trips, and only with the right key', async () => {
-        const key = await deriveDirectoryKey(prf(5));
+        const key = deriveDirectoryKey(prf(5));
         const blob = await sealDirectory(key, directory);
         expect(await openDirectory(key, blob)).toEqual(directory);
-        await expect(openDirectory(await deriveDirectoryKey(prf(6)), blob)).rejects.toThrow();
+        await expect(openDirectory(deriveDirectoryKey(prf(6)), blob)).rejects.toThrow();
         const tampered = new Uint8Array(blob);
         tampered[40]! ^= 1;
         await expect(openDirectory(key, tampered)).rejects.toThrow();
     });
 
     it('does not show how many accounts there are, or repeat itself', async () => {
-        const key = await deriveDirectoryKey(prf(5));
+        const key = deriveDirectoryKey(prf(5));
         const one = await sealDirectory(key, { version: 1, accounts: directory.accounts.slice(0, 1) });
         const three = await sealDirectory(key, directory);
         expect(one.length).toBe(three.length);

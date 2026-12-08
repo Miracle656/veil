@@ -1,6 +1,7 @@
 import { Keypair, xdr } from '@stellar/stellar-sdk';
 
 import { authDigest, authPayload, encodeMlDsaSigData, quantumSigner, type ExternalSigner } from './encoding';
+import { hkdfSha256 } from './hkdf';
 import { quantumKeyFromSeed, type MlDsa65, type QuantumKey } from './quantumKey';
 import { signaturePayload } from './signAuthEntry';
 
@@ -61,22 +62,16 @@ const ED25519_INFO = utf8(`${PRIVATE_ACCOUNT_SCHEME}/ed25519`);
 const ML_DSA_INFO = utf8(`${PRIVATE_ACCOUNT_SCHEME}/ml-dsa-65`);
 const DIRECTORY_INFO = utf8('veil/account-directory/v1/aes-256-gcm');
 
-async function hkdf(ikm: Uint8Array, info: Uint8Array): Promise<Uint8Array> {
+function hkdf(ikm: Uint8Array, info: Uint8Array): Uint8Array {
     if (ikm.length < 32) throw new Error('PRF output must be at least 32 bytes.');
-    const base = await globalThis.crypto.subtle.importKey('raw', new Uint8Array(ikm), 'HKDF', false, ['deriveBits']);
-    const bits = await globalThis.crypto.subtle.deriveBits(
-        { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new Uint8Array(info) },
-        base,
-        256,
-    );
-    return new Uint8Array(bits);
+    return hkdfSha256(ikm, info);
 }
 
 /** The two 32-byte seeds of a private account, from its own PRF output. */
 export async function derivePrivateAccountSeeds(
     prfOutput: Uint8Array,
 ): Promise<{ ed25519Seed: Uint8Array; mlDsaSeed: Uint8Array }> {
-    return { ed25519Seed: await hkdf(prfOutput, ED25519_INFO), mlDsaSeed: await hkdf(prfOutput, ML_DSA_INFO) };
+    return { ed25519Seed: hkdf(prfOutput, ED25519_INFO), mlDsaSeed: hkdf(prfOutput, ML_DSA_INFO) };
 }
 
 export type PrivateAccountKeys = {
@@ -213,12 +208,36 @@ export type AccountDirectoryEntry = {
 
 export type AccountDirectory = { version: 1; accounts: AccountDirectoryEntry[] };
 
-/** The AES-256-GCM key for the directory, from the directory PRF output. */
-export async function deriveDirectoryKey(prfOutput: Uint8Array): Promise<CryptoKey> {
-    const raw = await hkdf(prfOutput, DIRECTORY_INFO);
-    const key = await globalThis.crypto.subtle.importKey('raw', new Uint8Array(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
-    raw.fill(0);
-    return key;
+/**
+ * AES-256-GCM, supplied by the app: WebCrypto in a browser ({@link webCryptoAead}),
+ * `gcm` from @noble/ciphers on React Native, which has no `crypto.subtle`.
+ * `encrypt` returns ciphertext with the 16-byte tag appended.
+ */
+export interface Aead {
+    encrypt(key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array> | Uint8Array;
+    decrypt(key: Uint8Array, nonce: Uint8Array, ciphertext: Uint8Array): Promise<Uint8Array> | Uint8Array;
+    /** Defaults to `crypto.getRandomValues`. */
+    randomBytes?(length: number): Uint8Array;
+}
+
+export const webCryptoAead: Aead = {
+    async encrypt(key, nonce, plaintext) {
+        const k = await globalThis.crypto.subtle.importKey('raw', new Uint8Array(key), 'AES-GCM', false, ['encrypt']);
+        return new Uint8Array(
+            await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: new Uint8Array(nonce) }, k, new Uint8Array(plaintext)),
+        );
+    },
+    async decrypt(key, nonce, ciphertext) {
+        const k = await globalThis.crypto.subtle.importKey('raw', new Uint8Array(key), 'AES-GCM', false, ['decrypt']);
+        return new Uint8Array(
+            await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(nonce) }, k, new Uint8Array(ciphertext)),
+        );
+    },
+};
+
+/** The 32-byte AES-256-GCM key for the directory, from the directory PRF output. */
+export function deriveDirectoryKey(prfOutput: Uint8Array): Uint8Array {
+    return hkdf(prfOutput, DIRECTORY_INFO);
 }
 
 const DIRECTORY_FORMAT = 1;
@@ -230,14 +249,17 @@ const DIRECTORY_BLOCK = 1024;
  * backup: it is `0x01 ‖ 12-byte nonce ‖ ciphertext`, and its length says only
  * how many kilobytes of accounts there are.
  */
-export async function sealDirectory(key: CryptoKey, directory: AccountDirectory): Promise<Uint8Array> {
+export async function sealDirectory(
+    key: Uint8Array,
+    directory: AccountDirectory,
+    aead: Aead = webCryptoAead,
+): Promise<Uint8Array> {
     const json = utf8(JSON.stringify(directory));
     const padded = new Uint8Array(Math.ceil((json.length + 1) / DIRECTORY_BLOCK) * DIRECTORY_BLOCK).fill(0x20);
     padded.set(json);
-    const nonce = globalThis.crypto.getRandomValues(new Uint8Array(12));
-    const sealed = new Uint8Array(
-        await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, padded),
-    );
+    const nonce = aead.randomBytes ? aead.randomBytes(12) : globalThis.crypto.getRandomValues(new Uint8Array(12));
+    if (nonce.length !== 12) throw new Error('The nonce must be 12 bytes.');
+    const sealed = await aead.encrypt(key, nonce, padded);
     const out = new Uint8Array(1 + nonce.length + sealed.length);
     out[0] = DIRECTORY_FORMAT;
     out.set(nonce, 1);
@@ -246,15 +268,15 @@ export async function sealDirectory(key: CryptoKey, directory: AccountDirectory)
 }
 
 /** Decrypt a directory. Throws if the key is wrong or the blob was altered. */
-export async function openDirectory(key: CryptoKey, blob: Uint8Array): Promise<AccountDirectory> {
+export async function openDirectory(
+    key: Uint8Array,
+    blob: Uint8Array,
+    aead: Aead = webCryptoAead,
+): Promise<AccountDirectory> {
     if (blob.length < 1 + 12 + 16 || blob[0] !== DIRECTORY_FORMAT) {
         throw new Error('Not an account directory this version can read.');
     }
-    const plain = await globalThis.crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: new Uint8Array(blob.slice(1, 13)) },
-        key,
-        new Uint8Array(blob.slice(13)),
-    );
+    const plain = await aead.decrypt(key, blob.slice(1, 13), blob.slice(13));
     const directory = JSON.parse(new TextDecoder().decode(plain)) as AccountDirectory;
     if (directory.version !== 1 || !Array.isArray(directory.accounts)) {
         throw new Error('Not an account directory this version can read.');
