@@ -1,4 +1,5 @@
 import { ML_DSA_65_PUBLIC_KEY_LENGTH, ML_DSA_65_SIGNATURE_LENGTH } from './encoding';
+import { hkdfSha256 } from './hkdf';
 
 /**
  * The ML-DSA-65 implementation the app supplies. The SDK does not bundle one:
@@ -44,15 +45,7 @@ const QUANTUM_HKDF_INFO = new TextEncoder().encode('veil/ml-dsa-65/seed/v1');
  */
 export async function deriveQuantumSeedFromPrf(prfOutput: Uint8Array): Promise<Uint8Array> {
     if (prfOutput.length < 32) throw new Error('PRF output must be at least 32 bytes.');
-    const baseKey = await globalThis.crypto.subtle.importKey(
-        'raw', new Uint8Array(prfOutput), 'HKDF', false, ['deriveBits'],
-    );
-    const bits = await globalThis.crypto.subtle.deriveBits(
-        { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: QUANTUM_HKDF_INFO },
-        baseKey,
-        256,
-    );
-    return new Uint8Array(bits);
+    return hkdfSha256(prfOutput, QUANTUM_HKDF_INFO);
 }
 
 export type QuantumKey = {
