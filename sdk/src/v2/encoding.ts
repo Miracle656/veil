@@ -149,6 +149,11 @@ export function authPayload(
  * `predict_address`: the salt is SHA-256 of `(signers, policies, salt)` with
  * the signers de-duplicated and sorted. Only wallets with no policies (the
  * hybrid wallet) are supported.
+ *
+ * Veil always deploys with salt 0. A second wallet from the same signers and
+ * another salt would carry the same public keys, so anyone could tie the two
+ * together and even compute the address. A user's other accounts get keys of
+ * their own instead: see `privateAccount.ts` and ADR 0007.
  */
 export function predictAccountAddress(opts: {
     networkPassphrase: string;

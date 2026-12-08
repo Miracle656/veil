@@ -187,7 +187,7 @@ funded by the award.
 
 ## 9. Decision: build v2 on OpenZeppelin smart accounts
 
-**Status:** adopted 2026-12-08; built in `contracts-v2/` with a passkey + ML-DSA-65 hybrid (see `contracts-v2/README.md`), not yet deployed · **Assessed:** 2026-09-22 against
+**Status:** adopted 2026-12-08; built in `contracts-v2/` with a passkey + ML-DSA-65 hybrid (see `contracts-v2/README.md`) and private accounts (ADR 0007); on testnet since 2026-12-08, not on mainnet · **Assessed:** 2026-09-22 against
 `OpenZeppelin/stellar-contracts@a5bd8cb` (v0.7.1) and `stellar/smart-account-kit@9d22a96`.
 
 Every finding in §6 needs a new contract anyway, and the old wallets can never be patched, so

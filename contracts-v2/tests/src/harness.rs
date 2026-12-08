@@ -29,6 +29,12 @@ pub mod mldsa_verifier {
     soroban_sdk::contractimport!(file = "../target/wasm32v1-none/release/veil_mldsa_verifier.wasm");
 }
 
+pub mod ed25519_verifier {
+    soroban_sdk::contractimport!(
+        file = "../target/wasm32v1-none/release/veil_ed25519_verifier.wasm"
+    );
+}
+
 pub use account::{AuthDigestPreimage, AuthPayload, Signer};
 
 /// Must match `CONTEXT` in the ML-DSA verifier.

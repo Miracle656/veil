@@ -1,0 +1,224 @@
+/**
+ * End-to-end run of the v2 wallet on a live network (testnet by default).
+ *
+ *   VEIL_V2_FACTORY=C... VEIL_V2_WEBAUTHN=C... VEIL_V2_ED25519=C... VEIL_V2_MLDSA=C... \
+ *     npm run v2:e2e                    (from sdk/)
+ *
+ * It creates one main account (passkey + ML-DSA-65) and one private account
+ * (per-account Ed25519 + ML-DSA-65), funds each, and has each pay a third
+ * party. Every transaction is submitted and paid for by a throwaway "relayer"
+ * account that owns neither wallet, which is how a private account must run:
+ * it never has a G account of its own.
+ *
+ * The passkey here is a software P-256 key and the PRF output is random bytes:
+ * this proves the contracts and the SDK on a real network, not a phone.
+ * Nothing secret is printed, and nothing here is reused.
+ */
+import { createECDH, createHash, createPrivateKey, randomBytes, sign as nodeSign } from 'node:crypto';
+
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import {
+    Address, Asset, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr,
+} from '@stellar/stellar-sdk';
+
+import {
+    deriveQuantumSeedFromPrf, nobleMlDsa65, passkeySigner, predictAccountAddress, privateAccountKeys,
+    privateAccountSigners, quantumKeyFromSeed, quantumSigner, signHybridAuthEntry, signPrivateAuthEntry, signerToScVal,
+    type ExternalSigner,
+} from '../src/v2';
+
+const env = (k: string) => {
+    const v = process.env[k];
+    if (!v) throw new Error(`Set ${k}.`);
+    return v;
+};
+const rpcUrl = process.env.VEIL_RPC_URL ?? 'https://soroban-testnet.stellar.org';
+const networkPassphrase = process.env.VEIL_NETWORK_PASSPHRASE ?? Networks.TESTNET;
+if (networkPassphrase === Networks.PUBLIC) throw new Error('This script is for test networks only.');
+const factory = env('VEIL_V2_FACTORY');
+const webauthnVerifier = env('VEIL_V2_WEBAUTHN');
+const ed25519Verifier = env('VEIL_V2_ED25519');
+const mldsaVerifier = env('VEIL_V2_MLDSA');
+
+const server = new rpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith('http://') });
+const mlDsa = nobleMlDsa65(ml_dsa65);
+const xlm = Asset.native().contractId(networkPassphrase);
+const sha256 = (b: Uint8Array) => new Uint8Array(createHash('sha256').update(b).digest());
+const stroops = (n: number) => nativeToScVal(BigInt(Math.round(n * 1e7)), { type: 'i128' });
+
+type Receipt = { hash: string; feeXlm: number; instructions: number; txBytes: number };
+type AuthSigner = (entry: xdr.SorobanAuthorizationEntry, expiration: number) => Promise<xdr.SorobanAuthorizationEntry>;
+
+async function friendbot(address: string): Promise<void> {
+    const res = await fetch(`https://friendbot.stellar.org/?addr=${address}`);
+    if (!res.ok) throw new Error(`Friendbot refused: ${res.status}`);
+}
+
+/** Submit one contract call from `relayer`. Wallet entries are signed by `signAuth`. */
+async function invoke(
+    relayer: Keypair,
+    call: { contract: string; fn: string; args: xdr.ScVal[] },
+    signAuth?: AuthSigner,
+): Promise<Receipt & { returnValue?: xdr.ScVal }> {
+    const build = async (auth?: xdr.SorobanAuthorizationEntry[]) =>
+        new TransactionBuilder(await server.getAccount(relayer.publicKey()), { fee: BASE_FEE, networkPassphrase })
+            .addOperation(Operation.invokeContractFunction({ contract: call.contract, function: call.fn, args: call.args, auth }))
+            .setTimeout(120)
+            .build();
+
+    let tx = await build();
+    let sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`);
+
+    const entries = sim.result?.auth ?? [];
+    const isWallet = (e: xdr.SorobanAuthorizationEntry) =>
+        e.credentials().switch().value === xdr.SorobanCredentialsType.sorobanCredentialsAddress().value;
+    if (signAuth && entries.some(isWallet)) {
+        const expiration = sim.latestLedger + 200;
+        const signed = await Promise.all(entries.map((e) => (isWallet(e) ? signAuth(e, expiration) : e)));
+        // Simulate again with the real signatures, so the footprint and the
+        // budget include what the account's own check costs.
+        tx = await build(signed);
+        sim = await server.simulateTransaction(tx);
+        if (rpc.Api.isSimulationError(sim)) throw new Error(`Simulation with signatures failed: ${sim.error}`);
+    }
+
+    const prepared = rpc.assembleTransaction(tx, sim).build();
+    prepared.sign(relayer);
+    const sent = await server.sendTransaction(prepared);
+    if (sent.status !== 'PENDING') throw new Error(`Not accepted: ${sent.status} ${sent.errorResult?.toXDR('base64') ?? ''}`);
+    const done = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });
+    if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new Error(`Transaction ${sent.hash} ended as ${done.status}`);
+    return {
+        hash: sent.hash,
+        feeXlm: Number(done.resultXdr.feeCharged().toString()) / 1e7,
+        instructions: sim.transactionData.build().resources().instructions(),
+        txBytes: prepared.toEnvelope().toXDR().length,
+        returnValue: done.returnValue,
+    };
+}
+
+async function read(relayer: Keypair, contract: string, fn: string, args: xdr.ScVal[]): Promise<unknown> {
+    const tx = new TransactionBuilder(await server.getAccount(relayer.publicKey()), { fee: BASE_FEE, networkPassphrase })
+        .addOperation(Operation.invokeContractFunction({ contract, function: fn, args }))
+        .setTimeout(60)
+        .build();
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) throw new Error(`Read failed: ${sim.error}`);
+    return scValToNative(sim.result!.retval);
+}
+
+const balance = async (relayer: Keypair, who: string) =>
+    Number(await read(relayer, xlm, 'balance', [Address.fromString(who).toScVal()])) / 1e7;
+
+const deployArgs = (signers: ExternalSigner[]) => [
+    xdr.ScVal.scvVec(signers.map(signerToScVal)),
+    xdr.ScVal.scvMap([]),
+    nativeToScVal(0, { type: 'u32' }),
+];
+
+/** A software stand-in for a platform passkey: P-256, WebAuthn-shaped assertions. */
+function softwarePasskey() {
+    const ecdh = createECDH('prime256v1');
+    ecdh.generateKeys();
+    const publicKey = new Uint8Array(ecdh.getPublicKey());
+    const key = createPrivateKey({
+        format: 'jwk',
+        key: {
+            kty: 'EC', crv: 'P-256',
+            d: ecdh.getPrivateKey().toString('base64url'),
+            x: Buffer.from(publicKey.slice(1, 33)).toString('base64url'),
+            y: Buffer.from(publicKey.slice(33)).toString('base64url'),
+        },
+    });
+    const N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+    return {
+        publicKey,
+        assert(digest: Uint8Array) {
+            const clientDataJSON = new TextEncoder().encode(JSON.stringify({
+                type: 'webauthn.get', challenge: Buffer.from(digest).toString('base64url'),
+                origin: 'https://app.useveilapp.xyz', crossOrigin: false,
+            }));
+            const authenticatorData = new Uint8Array([...sha256(new TextEncoder().encode('app.useveilapp.xyz')), 0x05, 0, 0, 0, 0]);
+            const raw = new Uint8Array(nodeSign('sha256', new Uint8Array([...authenticatorData, ...sha256(clientDataJSON)]), { key, dsaEncoding: 'ieee-p1363' }));
+            let s = BigInt('0x' + Buffer.from(raw.slice(32)).toString('hex'));
+            if (s > N / 2n) s = N - s;
+            const signature = new Uint8Array([...raw.slice(0, 32), ...Buffer.from(s.toString(16).padStart(64, '0'), 'hex')]);
+            return { authenticatorData, clientDataJSON, signature };
+        },
+    };
+}
+
+async function main(): Promise<void> {
+    const relayer = Keypair.random();
+    const merchant = Keypair.random();
+    await Promise.all([friendbot(relayer.publicKey()), friendbot(merchant.publicKey())]);
+    const report: Record<string, unknown> = { network: networkPassphrase, factory, relayer: relayer.publicKey() };
+
+    // ---- Main account: passkey + ML-DSA-65 ----
+    const passkey = softwarePasskey();
+    const quantum = quantumKeyFromSeed(mlDsa, await deriveQuantumSeedFromPrf(new Uint8Array(randomBytes(32))));
+    const mainSigners = [passkeySigner(webauthnVerifier, passkey.publicKey), quantumSigner(mldsaVerifier, quantum.publicKey)];
+    const main = predictAccountAddress({ networkPassphrase, factory, signers: mainSigners });
+    const mainDeploy = await invoke(relayer, { contract: factory, fn: 'deploy', args: deployArgs(mainSigners) });
+    const mainDeployed = Address.fromScVal(mainDeploy.returnValue!).toString();
+    if (mainDeployed !== main) throw new Error('The factory deployed the main account somewhere the SDK did not predict.');
+    await invoke(relayer, { contract: xlm, fn: 'transfer', args: [Address.fromString(relayer.publicKey()).toScVal(), Address.fromString(main).toScVal(), stroops(50)] });
+
+    const signMain: AuthSigner = (entry, expiration) =>
+        signHybridAuthEntry(entry, {
+            networkPassphrase, account: main, signatureExpirationLedger: expiration,
+            signers: { webauthnVerifier, mldsaVerifier, passkeyPublicKey: passkey.publicKey, quantumPublicKey: quantum.publicKey },
+            sign: async (digest) => ({ passkey: passkey.assert(digest), quantumSignature: quantum.sign(digest) }),
+        });
+    const pay = (from: string) => ({ contract: xlm, fn: 'transfer', args: [Address.fromString(from).toScVal(), Address.fromString(merchant.publicKey()).toScVal(), stroops(10)] });
+    const mainPay = await invoke(relayer, pay(main), signMain);
+
+    // The same payment signed with somebody else's quantum key must not pass.
+    const stranger = quantumKeyFromSeed(mlDsa, new Uint8Array(randomBytes(32)));
+    let wrongKeyRefused = false;
+    try {
+        await invoke(relayer, pay(main), (entry, expiration) =>
+            signHybridAuthEntry(entry, {
+                networkPassphrase, account: main, signatureExpirationLedger: expiration,
+                signers: { webauthnVerifier, mldsaVerifier, passkeyPublicKey: passkey.publicKey, quantumPublicKey: stranger.publicKey },
+                sign: async (digest) => ({ passkey: passkey.assert(digest), quantumSignature: stranger.sign(digest) }),
+            }));
+    } catch {
+        wrongKeyRefused = true;
+    }
+    report.main = { account: main, deploy: mainDeploy.hash, deployFeeXlm: mainDeploy.feeXlm, pay: mainPay.hash, payFeeXlm: mainPay.feeXlm, payInstructions: mainPay.instructions, payTxBytes: mainPay.txBytes, balanceXlm: await balance(relayer, main), wrongKeyRefused };
+
+    // ---- Private account: its own Ed25519 + ML-DSA-65, no G account ----
+    const verifiers = { ed25519Verifier, mldsaVerifier };
+    const keys = await privateAccountKeys(mlDsa, new Uint8Array(randomBytes(32)));
+    const privateSigners = privateAccountSigners(verifiers, keys);
+    const priv = predictAccountAddress({ networkPassphrase, factory, signers: privateSigners });
+    const privDeploy = await invoke(relayer, { contract: factory, fn: 'deploy', args: deployArgs(privateSigners) });
+    if (Address.fromScVal(privDeploy.returnValue!).toString() !== priv) throw new Error('The factory deployed the private account somewhere the SDK did not predict.');
+    await invoke(relayer, { contract: xlm, fn: 'transfer', args: [Address.fromString(relayer.publicKey()).toScVal(), Address.fromString(priv).toScVal(), stroops(50)] });
+    const privPay = await invoke(relayer, pay(priv), async (entry, expiration) =>
+        signPrivateAuthEntry(entry, { networkPassphrase, account: priv, signatureExpirationLedger: expiration, verifiers, keys }));
+    keys.destroy();
+    quantum.destroy();
+    report.private = { account: priv, deploy: privDeploy.hash, deployFeeXlm: privDeploy.feeXlm, pay: privPay.hash, payFeeXlm: privPay.feeXlm, payInstructions: privPay.instructions, payTxBytes: privPay.txBytes, balanceXlm: await balance(relayer, priv) };
+
+    // ---- What the ledger shows about the two accounts ----
+    const stored = async (account: string) => {
+        const rule = (await read(relayer, account, 'get_context_rule', [nativeToScVal(0, { type: 'u32' })])) as { signers: unknown[][] };
+        return rule.signers.map((s) => Buffer.from(s[2] as Uint8Array).toString('hex'));
+    };
+    const [a, b] = [await stored(main), await stored(priv)];
+    report.storedSignerDataInCommon = a.filter((x) => b.includes(x)).length;
+    report.merchantReceivedXlm = (await balance(relayer, merchant.publicKey())) - 10000;
+
+    console.log(JSON.stringify(report, null, 2));
+    const ok = report.storedSignerDataInCommon === 0 && wrongKeyRefused && report.merchantReceivedXlm === 20;
+    if (!ok) throw new Error('End-to-end checks did not all pass.');
+    console.log('OK');
+}
+
+main().catch((e) => {
+    console.error(String(e instanceof Error ? e.message : e));
+    process.exit(1);
+});

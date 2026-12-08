@@ -1,0 +1,13 @@
+{
+  "_comment": "v2 deployments. Testnet only so far; nothing here is on mainnet. Regenerate by running scripts/deploy.sh.",
+  "testnet": {
+    "network_passphrase": "Test SDF Network ; September 2015",
+    "deployed": "2026-12-08",
+    "deployer": "GCUDJVB7XYPYOX6QUJVQSVWFX35FUTBKDCFEOJVJ6AI2DMGGDFXMPGMK",
+    "account_wasm_hash": "35c073bdf645ce73089e92804085ae2ed3e2a79f215bf20a9c98a4a1118c91e5",
+    "webauthn_verifier": "CCVDH26B5FAZJZ6AOLTJN3IQ73VJC4I3LXUCJIEH3MNHHEYAH4R7FXUO",
+    "ed25519_verifier": "CCBOPMTDGUKCQLVJHOL4KVAH6PID4AYM7GZ4JLKKEEJUKTBBLJHEYNPD",
+    "mldsa_verifier": "CAWZUF7MHV7BFP4ALC6XE2R3BODOXHAVSHNDNKVRQFOVS7JZERYU2RBF",
+    "factory": "CC3GFER4VCPVFK6E6BHJRO3WTKYFI4E2NBOUPABL47R65ST6SLPLOOIJ"
+  }
+}
