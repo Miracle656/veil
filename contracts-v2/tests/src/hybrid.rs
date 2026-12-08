@@ -17,7 +17,8 @@ fn factory_deploys_at_the_predicted_address_once() {
 
     // The same signers and salt cannot be deployed twice.
     assert!(w.factory_client().try_deploy(&w.factory_signers(), &Map::new(&w.e), &0).is_err());
-    // A different salt gives the same owner a second wallet.
+    // A different salt deploys elsewhere. Veil never uses this for a user's
+    // second account: both would store the same keys and be publicly linked.
     let second = w.deploy(1);
     assert_ne!(second, w.account);
 }

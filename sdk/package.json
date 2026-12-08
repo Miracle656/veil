@@ -126,7 +126,8 @@
     "storybook": "storybook dev -p 6006 -c react/.storybook",
     "build-storybook": "storybook build -c react/.storybook -o react/storybook-static",
     "test-d": "npm run build && tsd",
-    "v2:fixture": "esbuild scripts/v2-interop-fixture.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/v2-interop-fixture.cjs --log-level=warning && node node_modules/.cache/v2-interop-fixture.cjs"
+    "v2:fixture": "esbuild scripts/v2-interop-fixture.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/v2-interop-fixture.cjs --log-level=warning && node node_modules/.cache/v2-interop-fixture.cjs",
+    "v2:e2e": "esbuild scripts/v2-testnet-e2e.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/v2-testnet-e2e.cjs --log-level=warning && node node_modules/.cache/v2-testnet-e2e.cjs"
   },
   "keywords": [
     "stellar",

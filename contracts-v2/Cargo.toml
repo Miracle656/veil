@@ -6,7 +6,7 @@
 # The ML-DSA verifier is Veil's own code and needs Protocol 30 host functions.
 [workspace]
 resolver = "2"
-members = ["account", "factory", "webauthn-verifier", "mldsa-verifier", "tests"]
+members = ["account", "factory", "webauthn-verifier", "ed25519-verifier", "mldsa-verifier", "tests"]
 
 [workspace.package]
 edition = "2021"

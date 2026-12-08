@@ -5,8 +5,8 @@ that must both sign, a passkey and a post-quantum ML-DSA-65 key. It replaces
 our own v1 wallet contract (`../contracts/invisible_wallet`), which cannot be
 upgraded and only knows passkey keys. Background: `../docs/CONTRACTS_V2.md`.
 
-**Status: built and tested locally. Not deployed anywhere, not wired into the
-apps.**
+**Status: built, tested, and deployed on testnet (2026-12-08, addresses in
+`deployments.json`). Not on mainnet, not wired into the apps.**
 
 ## What is here
 
@@ -15,8 +15,9 @@ apps.**
 | `account` | The wallet | OpenZeppelin `stellar-accounts` 0.8.0, wrapper copied from their `multisig-smart-account` example. One change: the rule name. | Library: yes. The ~90-line wrapper: no (examples are outside the audit's scope). |
 | `factory` | Deploys wallets at predictable addresses | OpenZeppelin example, unchanged | No (example) |
 | `webauthn-verifier` | Checks passkey signatures | OpenZeppelin library, example wrapper unchanged | Library: yes. Wrapper: no. |
+| `ed25519-verifier` | Checks Ed25519 signatures, for private accounts (ADR 0007) | OpenZeppelin library, example wrapper unchanged | Library: yes. Wrapper: no. |
 | `mldsa-verifier` | Checks ML-DSA-65 signatures with the Protocol 30 host function (CAP-87) | **Veil's own code**, about 60 lines of logic | **No** |
-| `tests` | 24 tests that run the built Wasm in a Protocol 30 host | Veil | n/a |
+| `tests` | 29 tests that run the built Wasm in a Protocol 30 host | Veil | n/a |
 
 "Audited" means OpenZeppelin's own audits of their library, most recently
 `Stellar Contracts Library v0.8.0 Audit.pdf` in their repository. The
@@ -62,6 +63,11 @@ have no owner, no storage and no upgrade function.
   `app.useveilapp.xyz` by the platform.
 - **Deployed at creation.** The address depends on both keys, so a wallet is
   deployed when it is made, not on first spend.
+- **Several accounts under one passkey, unlinkable.** Each further account
+  gets its own pair of keys, derived from the passkey, and is submitted
+  through a shared relayer. See `../docs/adr/0007-private-accounts.md`,
+  including what that gives up. A second wallet is never made from the same
+  keys with another factory salt: the two would be publicly linked.
 - **No guardian recovery with a timelock.** It is not in the library. A second
   device is a second rule with its own two keys.
 
@@ -80,7 +86,12 @@ have no owner, no storage and no upgrade function.
 
 A hybrid token transfer in the test host: about 8.3 M instructions (the limit
 per transaction is 400 M). Wasm sizes: account 47.5 KB, webauthn verifier
-12.3 KB, factory 7.1 KB, ML-DSA verifier 2.2 KB.
+12.3 KB, factory 7.1 KB, ML-DSA verifier 2.2 KB, Ed25519 verifier 1.8 KB.
+
+On testnet (2026-12-08, `npm run v2:e2e` in `sdk/`): deploying all five
+contracts cost 7.0 XLM. Creating a wallet cost 0.03 XLM. A payment cost
+0.064 XLM from the main account (9.1 M instructions, 7.4 KB transaction) and
+0.062 XLM from a private account (6.2 M instructions, 7.1 KB).
 
 ## Build and test
 
@@ -104,10 +115,15 @@ A deployment is permanent. See the checklist in `../docs/CONTRACTS_V2.md`.
 
 ## Before mainnet
 
-- [ ] Testnet deployment and an end-to-end run with a real passkey: create,
-      receive, send, swap, cash out, upgrade.
-- [ ] Independent review of `mldsa-verifier` and the three wrappers.
-- [ ] Reproducible build in CI; record the four hashes in
+- [x] Testnet deployment and a scripted end-to-end run with software keys:
+      create, fund, pay, for both account kinds, through a relayer account.
+- [ ] The same run with a real passkey on a phone: create, receive, send,
+      swap, cash out, upgrade.
+- [ ] The rules in ADR 0007 that live outside the contracts: shared relayer,
+      no public breadcrumbs, random customer reference, no record holding a
+      wallet address and a fee-payer address together.
+- [ ] Independent review of `mldsa-verifier` and the four wrappers.
+- [ ] Reproducible build in CI; record the five hashes in
       `../contracts/expected-hashes.json`.
 - [ ] App integration: create v2 wallet, one-prompt hybrid signing, the
       "move my funds" screen, fallback for no-PRF passkey managers.
