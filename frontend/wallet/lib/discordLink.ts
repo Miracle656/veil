@@ -22,6 +22,7 @@ import { ensureFeePayer, getFeePayerMode, peekFeePayerSecret } from './feePayer'
 import { getNetworkName } from './network'
 import { buildSignAuthEntry } from './passkeySigner'
 import { walletLocal, walletSession } from './walletStorage'
+import { wraithBase, wraithReady } from './wraithBase'
 
 const TIMEOUT_MS = 30_000
 
@@ -82,7 +83,8 @@ export class DiscordLinkError extends Error {
 }
 
 async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const base = (process.env.NEXT_PUBLIC_WRAITH_URL ?? '').replace(/\/+$/, '')
+  await wraithReady()
+  const base = wraithBase()
   if (!base) throw new DiscordLinkError('Discord linking is not available here.', 'not_configured')
 
   const controller = new AbortController()

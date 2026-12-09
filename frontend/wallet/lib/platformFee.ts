@@ -1,3 +1,4 @@
+import { WRAITH_DIRECT_URL, wraithBase, wraithReady } from './wraithBase'
 /**
  * The Veil fee: what we charge, and where it goes.
  *
@@ -37,7 +38,7 @@
  * dyno — would be holding someone's money hostage to our billing.
  */
 
-const BASE_URL = process.env.NEXT_PUBLIC_WRAITH_URL?.replace(/\/+$/, '') ?? ''
+const BASE_URL = WRAITH_DIRECT_URL
 
 /** Short, because the user is waiting on a transaction behind it. */
 const TIMEOUT_MS = 4_000
@@ -102,13 +103,14 @@ function parseFee(raw: unknown, destination: string): PlatformFee | null {
 export async function fetchPlatformFee(assetCode: string, amount?: number): Promise<PlatformFee | null> {
   if (!BASE_URL) return null
 
+  await wraithReady()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
     const query = amount !== undefined && Number.isFinite(amount) && amount > 0
       ? `?amount=${encodeURIComponent(String(amount))}`
       : ''
-    const res = await fetch(`${BASE_URL}/fees${query}`, { signal: controller.signal })
+    const res = await fetch(`${wraithBase()}/fees${query}`, { signal: controller.signal })
     if (!res.ok) return null
     const data = (await res.json()) as Record<string, unknown>
     if (data['enabled'] !== true) return null

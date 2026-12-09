@@ -60,6 +60,7 @@ import { mergeAssetBalances, readContractAssetBalances } from '@/lib/contractAss
 import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { wraithBase, wraithReady } from '@/lib/wraithBase'
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
@@ -379,7 +380,8 @@ function DashboardPageContent() {
     }
 
     // ── 3. Wraith: incoming SAC transfers to the wallet contract ────────────
-    const wraithUrl = process.env.NEXT_PUBLIC_WRAITH_URL
+    await wraithReady()
+    const wraithUrl = wraithBase()
     let localInCursor: string | null = null
     let localOutCursor: string | null = null
     if (wraithUrl) {
@@ -507,7 +509,8 @@ function DashboardPageContent() {
         } catch { /* Horizon unavailable */ }
       }
 
-      const wraithUrl = process.env.NEXT_PUBLIC_WRAITH_URL
+      await wraithReady()
+      const wraithUrl = wraithBase()
       let newInCursor: string | null = null
       let newOutCursor: string | null = null
 
