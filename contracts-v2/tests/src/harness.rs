@@ -35,6 +35,12 @@ pub mod ed25519_verifier {
     );
 }
 
+pub mod spending_limit_policy {
+    soroban_sdk::contractimport!(
+        file = "../target/wasm32v1-none/release/veil_spending_limit_policy.wasm"
+    );
+}
+
 pub use account::{AuthDigestPreimage, AuthPayload, Signer};
 
 /// Must match `CONTEXT` in the ML-DSA verifier.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the five v2 contracts and prints their ids.
+# Deploys the six v2 contracts and prints their ids.
 #
 #   scripts/deploy.sh testnet <identity>
 #   CONFIRM_MAINNET=yes scripts/deploy.sh mainnet <identity>
@@ -35,7 +35,7 @@ OUT=target/wasm32v1-none/release
 say() { printf '%-22s %s\n' "$1" "$2"; }
 common=(--source-account "$IDENTITY" --network "${VEIL_CLI_NETWORK:-$NETWORK}")
 
-for name in veil_account_v2 veil_factory_v2 veil_webauthn_verifier veil_ed25519_verifier veil_mldsa_verifier; do
+for name in veil_account_v2 veil_factory_v2 veil_webauthn_verifier veil_ed25519_verifier veil_mldsa_verifier veil_spending_limit_policy; do
   say "$name sha256" "$(shasum -a 256 "$OUT/$name.wasm" | cut -d' ' -f1)"
 done
 
@@ -51,6 +51,9 @@ say "ed25519 verifier" "$ED25519"
 MLDSA="$(stellar contract deploy --wasm "$OUT/veil_mldsa_verifier.wasm" "${common[@]}")"
 say "ml-dsa verifier" "$MLDSA"
 
+POLICY="$(stellar contract deploy --wasm "$OUT/veil_spending_limit_policy.wasm" "${common[@]}")"
+say "spending-limit policy" "$POLICY"
+
 FACTORY="$(stellar contract deploy --wasm "$OUT/veil_factory_v2.wasm" "${common[@]}" -- --account_wasm_hash "$ACCOUNT_HASH")"
 say "factory" "$FACTORY"
 
@@ -62,6 +65,7 @@ Record in contracts-v2/deployments.json under "$NETWORK":
     "webauthn_verifier": "$WEBAUTHN",
     "ed25519_verifier": "$ED25519",
     "mldsa_verifier": "$MLDSA",
+    "spending_limit_policy": "$POLICY",
     "factory": "$FACTORY"
   }
 JSON
