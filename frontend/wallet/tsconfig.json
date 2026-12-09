@@ -33,6 +33,9 @@
       "@veil/sdk": [
         "../../sdk/src/index"
       ],
+      "@veil/v2": [
+        "../../sdk/src/v2/index"
+      ],
       "@veil/agent-core": [
         "../../packages/agent/src/handler"
       ],
