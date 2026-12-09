@@ -77,7 +77,7 @@ export const metadata: Metadata = {
     siteName: "Veil",
     images: [
       {
-        url: "/og.png",
+        url: "/og-passkey.png",
         width: 1200,
         height: 630,
         alt: "Veil — a passkey smart wallet on Stellar.",
@@ -89,7 +89,7 @@ export const metadata: Metadata = {
     title: "Veil Wallet",
     description:
       "Passkey-powered Stellar smart wallet. No seed phrases. No private keys.",
-    images: ["/og.png"],
+    images: ["/og-passkey.png"],
   },
 };
 
