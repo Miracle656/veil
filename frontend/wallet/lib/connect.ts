@@ -81,6 +81,17 @@ export const CONNECT_APPS: Record<string, ConnectApp> = {
     contracts: { mainnet: ['CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR'] },
     spenders: { mainnet: ['CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL'] },
   },
+  // Santa, gift giveaways: a host funds a giveaway with pay(), guests share
+  // their wallet address with connect() and are paid there. Registered
+  // 2026-12-09 for sign-in and payments only. It has no contract list, so it
+  // cannot ask for a contract call. Its old address santa-rouge.vercel.app is
+  // left out on purpose: it redirects to santadrop.xyz, and a vercel.app name
+  // can be taken by someone else if the project is ever removed.
+  santa: {
+    id: 'santa',
+    name: 'Santa',
+    origins: ['https://santadrop.xyz', 'https://www.santadrop.xyz'],
+  },
 }
 
 /**
@@ -105,6 +116,11 @@ export const CONNECT_TEST_APPS: Record<string, ConnectApp> = {
     origins: ['http://localhost:3000'],
     contracts: { testnet: ['CBFPNKGW74AVIC6JKUABIRWI2B4ZJWPSJTVGQD2VTMGCK3BSRR2AW7JC'] },
     spenders: { testnet: ['CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP'] },
+  },
+  'santa-test': {
+    id: 'santa-test',
+    name: 'Santa (test)',
+    origins: ['http://localhost:8791'],
   },
 }
 
