@@ -7,6 +7,8 @@ describe('proxiedPath', () => {
     expect(proxiedPath(['offramp', 'orders', 'abc'])).toBe('/offramp/orders/abc')
     expect(proxiedPath(['transfers', 'incoming', 'GABC'])).toBe('/transfers/incoming/GABC')
     expect(proxiedPath(['discord', 'link'])).toBe('/discord/link')
+    // The Android app's activity feed.
+    expect(proxiedPath(['accounts', 'GABC', 'transfers'])).toBe('/accounts/GABC/transfers')
   })
 
   it('refuses the operator and webhook routes', () => {

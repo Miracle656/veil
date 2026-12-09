@@ -9,12 +9,17 @@
  * those.
  */
 
-/** Backend paths the wallet calls. A path is allowed if it equals one or sits under it. */
+/**
+ * Backend paths the wallet and the Android app call. A path is allowed if it
+ * equals one or sits under it. The app falls back to this proxy too (see
+ * frontend/mobile/lib/wraithBase.ts), so a path only it uses belongs here.
+ */
 const ALLOWED_PREFIXES = [
   '/ngn',
   '/offramp',
   '/fees',
   '/transfers',
+  '/accounts',
   '/nfts',
   '/names',
   '/price',
