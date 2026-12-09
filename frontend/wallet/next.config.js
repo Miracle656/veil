@@ -74,6 +74,15 @@ const nextConfig = {
       path.resolve(__dirname, "node_modules"),
       ...config.resolve.modules,
     ];
+    // The line above makes every import look in the wallet's node_modules
+    // first, which is wrong for a package that ships its own, newer copy of a
+    // dependency. @noble/post-quantum (ML-DSA-65, the v2 wallet) needs
+    // @noble/hashes 2.x; given the wallet's 1.x its signing throws. Inside that
+    // package, resolve the ordinary way: nearest node_modules first.
+    config.module.rules.push({
+      test: /[\\/]node_modules[\\/]@noble[\\/]post-quantum[\\/]/,
+      resolve: { modules: ["node_modules"] },
+    });
     // The agent package (packages/agent) is ESM TypeScript that imports its own
     // modules as './network.js' — the extension TypeScript emits. When webpack
     // compiles that source directly, those files only exist as .ts; try .ts first.
