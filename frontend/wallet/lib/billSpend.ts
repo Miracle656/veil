@@ -6,6 +6,7 @@ import type { NairaCoin } from '@/lib/ngn'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { fetchPlatformFee, type PlatformFee } from '@/lib/platformFee'
 import { spendableNativeXlm } from '@/lib/reserves'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const Server = Horizon.Server
 
@@ -125,7 +126,7 @@ export async function sendBillPayment(params: {
       asset,
       amount: String(amountNumber),
     }))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
 
   // Append platform fee if affordable
   const platformFee = params.noVeilFee ? null : await fetchPlatformFee(coin.toUpperCase(), amountNumber)

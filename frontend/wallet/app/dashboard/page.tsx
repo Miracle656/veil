@@ -59,6 +59,7 @@ import type { WalletAsset } from '@/lib/walletTypes'
 import { mergeAssetBalances, readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
@@ -275,7 +276,7 @@ function DashboardPageContent() {
         fee: inclusionFee(), networkPassphrase: network.networkPassphrase,
       })
         .addOperation(sacContract.call('balance', nativeToScVal(walletAddress, { type: 'address' })))
-        .setTimeout(30)
+        .setTimeout(TX_VALID_SECONDS)
         .build()
 
       const sim = await rpcServer.simulateTransaction(balanceTx)

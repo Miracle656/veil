@@ -30,6 +30,7 @@ import {
   type HorizonBalanceEntry,
   type PoolLookupEntry,
 } from '@/lib/lpPositions'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const Server = Horizon.Server
 const network = getNetwork()
@@ -489,7 +490,7 @@ export default function PoolsPage() {
         )
       }
 
-      txBuilder.setTimeout(30)
+      txBuilder.setTimeout(TX_VALID_SECONDS)
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
       const result = await server.submitTransaction(tx)

@@ -30,6 +30,7 @@ import {
 import { inclusionFee } from './fees'
 import { getNetwork, getUsdcIssuer } from './network'
 import type { WalletAsset } from './walletTypes'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /** Assets worth checking even when the fee-payer holds none of them. */
 function baselineAssets(): { code: string; issuer: string }[] {
@@ -49,7 +50,7 @@ async function sacBalance(
       networkPassphrase,
     })
       .addOperation(new Contract(sacId).call('balance', nativeToScVal(address, { type: 'address' })))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
 
     const sim = await rpc.simulateTransaction(tx)

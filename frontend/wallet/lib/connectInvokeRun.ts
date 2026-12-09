@@ -35,6 +35,7 @@ import { requirePasskey } from './passkeyAuth'
 import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
 import { getDeploymentState } from './walletDeployment'
 import { invokeAsWallet } from './walletInvoke'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 export type InvokeRequest = Extract<ConnectRequest, { type: 'invoke' }>
 
@@ -112,7 +113,7 @@ export async function previewInvoke(request: InvokeRequest, wallet: string, app:
     networkPassphrase: network.networkPassphrase,
   })
     .addOperation(new Contract(request.contract).call(request.method, ...invokeArgsToScVals(request.args)))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const sim = await rpc.simulateTransaction(tx)

@@ -36,6 +36,7 @@ import { invokeAsFeePayer, invokeAsWallet, type AuthEntrySigner } from './wallet
 import { fetchContractOrigin, isWrongPlatformOrigin } from './platformLimitation'
 import { getNetwork } from './network'
 import { probeAccount, simulateRead } from './sorobanRead'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /** The registry on whichever network the browser is pointed at. */
 function namesContractId(): string | null {
@@ -266,7 +267,7 @@ export async function checkNameAvailability(
           nativeToScVal(years, { type: 'u32' }),
         ),
       )
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
 
     const sim = await rpc.simulateTransaction(tx)

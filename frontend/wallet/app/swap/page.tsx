@@ -45,6 +45,7 @@ import { VeilMark } from '@/components/ui/VeilMark'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { getNetwork } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
+import { applyTxDeadline } from '@/lib/txValidity'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
@@ -376,7 +377,9 @@ export default function SwapPage() {
       const txBuilder = new TransactionBuilder(account, {
         fee: inclusionFee(),
         networkPassphrase: network.networkPassphrase,
-      }).setTimeout(30)
+      })
+      // No deadline here. It is set last, just before build(), so the fee
+      // lookup below cannot use up the time the transaction has to land.
 
       const accountLike = account as unknown as Parameters<typeof spendableNativeXlm>[0]
       const addsTrustline = !hasTrustline
@@ -434,6 +437,7 @@ export default function SwapPage() {
         )
       }
 
+      await applyTxDeadline(txBuilder, server)
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
       const result = await server.submitTransaction(tx)

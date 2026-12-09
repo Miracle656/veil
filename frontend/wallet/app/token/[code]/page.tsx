@@ -13,6 +13,7 @@ const Server = Horizon.Server
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { getNativeAssetContractId, getNetwork } from '@/lib/network'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const network = getNetwork()
 
@@ -103,7 +104,7 @@ export default function TokenPage() {
             const dummyAcct   = new Account(dummyKp.publicKey(), '0')
             const balanceTx   = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: network.networkPassphrase })
               .addOperation(sacContract.call('balance', nativeToScVal(walletAddress, { type: 'address' })))
-              .setTimeout(30).build()
+              .setTimeout(TX_VALID_SECONDS).build()
             const sim = await rpcServer.simulateTransaction(balanceTx)
             if (!SorobanRpc.Api.isSimulationError(sim)) {
               const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result

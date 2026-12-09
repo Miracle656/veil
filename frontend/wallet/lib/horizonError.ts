@@ -74,7 +74,8 @@ const TRANSACTION_CODES: Record<string, string> = {
   tx_bad_auth: 'This transaction was not signed by a key the account accepts.',
   tx_bad_auth_extra: 'This transaction carried a signature the account does not need.',
   tx_no_source_account: 'The account paying for this transaction does not exist on this network yet.',
-  tx_too_late: 'This transaction expired before it reached the network. Try again.',
+  tx_too_late:
+    'This transaction expired before it reached the network. Nothing was sent. Try again; if it keeps happening, check that your phone’s date and time are set automatically.',
   tx_too_early: 'This transaction was submitted before its valid-from time.',
   tx_failed: 'One of the operations in this transaction failed.',
 }

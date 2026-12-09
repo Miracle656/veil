@@ -9,6 +9,7 @@ import {
   type Transaction,
 } from '@stellar/stellar-sdk'
 import { TRUSTLINE_RESERVE_COST_XLM } from './reserves'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /**
  * Trustline management helpers (issue #343).
@@ -131,7 +132,7 @@ export function buildChangeTrustTx(params: {
     .addOperation(
       Operation.changeTrust(limit !== undefined ? { asset, limit } : { asset }),
     )
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 }
 
