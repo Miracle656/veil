@@ -31,8 +31,10 @@
 
 import { walletLocal } from './walletStorage'
 import { getNetworkName } from './network'
+import { WRAITH_DIRECT_URL, wraithBase, wraithReady } from './wraithBase'
 
-const BASE_URL = process.env.NEXT_PUBLIC_WRAITH_URL?.replace(/\/+$/, '') ?? ''
+// Direct, or through this site when the backend's host cannot be reached: see wraithBase.ts.
+const BASE_URL = WRAITH_DIRECT_URL
 
 /** Matches wraith's own per-operation ceiling, retries included. */
 const TIMEOUT_MS = 40_000
@@ -192,7 +194,9 @@ async function attempt<T>(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const res = await fetch(`${BASE_URL}${path}`, {
+    // Which way to go is settled before the request, never by sending it twice.
+    await wraithReady()
+    const res = await fetch(`${wraithBase()}${path}`, {
       method: init.method ?? 'GET',
       signal: controller.signal,
       headers: {

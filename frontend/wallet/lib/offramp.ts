@@ -1,3 +1,4 @@
+import { WRAITH_DIRECT_URL, wraithBase, wraithReady } from './wraithBase'
 /**
  * Offramp client — USDC on Stellar to a Nigerian bank account, via Linq.
  *
@@ -16,7 +17,8 @@
  * the user halfway through a flow.
  */
 
-const BASE_URL = process.env.NEXT_PUBLIC_WRAITH_URL?.replace(/\/+$/, '') ?? ''
+// Direct, or through this site when the backend's host cannot be reached: see wraithBase.ts.
+const BASE_URL = WRAITH_DIRECT_URL
 const TIMEOUT_MS = 20_000
 
 /** Remembers whether the offramp answered last time, to avoid a layout jump. */
@@ -156,7 +158,9 @@ async function attempt<T>(path: string, init: { method?: string; body?: unknown 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const res = await fetch(`${BASE_URL}${path}`, {
+    // Which way to go is settled before the request, never by sending it twice.
+    await wraithReady()
+    const res = await fetch(`${wraithBase()}${path}`, {
       method: init.method ?? 'GET',
       signal: controller.signal,
       headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
