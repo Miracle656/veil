@@ -22,8 +22,8 @@ import {
 } from '@stellar/stellar-sdk';
 
 import {
-    deriveQuantumSeedFromPrf, nobleMlDsa65, passkeySigner, predictAccountAddress, privateAccountKeys,
-    privateAccountSigners, quantumKeyFromSeed, quantumSigner, signHybridAuthEntry, signPrivateAuthEntry, signerToScVal,
+    allowanceGrantArgs, deriveQuantumSeedFromPrf, ed25519Signer, nobleMlDsa65, passkeySigner, predictAccountAddress, privateAccountKeys,
+    privateAccountSigners, quantumKeyFromSeed, quantumSigner, signAllowanceAuthEntry, signHybridAuthEntry, signPrivateAuthEntry, signerToScVal,
     type ExternalSigner,
 } from '../src/v2';
 
@@ -38,6 +38,8 @@ if (networkPassphrase === Networks.PUBLIC) throw new Error('This script is for t
 const factory = env('VEIL_V2_FACTORY');
 const webauthnVerifier = env('VEIL_V2_WEBAUTHN');
 const ed25519Verifier = env('VEIL_V2_ED25519');
+/** Optional: with it set, the run also grants, uses, exceeds and revokes an allowance. */
+const spendingLimitPolicy = process.env.VEIL_V2_SPENDING_LIMIT;
 const mldsaVerifier = env('VEIL_V2_MLDSA');
 
 const server = new rpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith('http://') });
@@ -150,6 +152,8 @@ function softwarePasskey() {
 }
 
 async function main(): Promise<void> {
+    let allowanceOk = true;
+    let allowancePaidXlm = 0;
     const relayer = Keypair.random();
     const merchant = Keypair.random();
     await Promise.all([friendbot(relayer.publicKey()), friendbot(merchant.publicKey())]);
@@ -189,6 +193,50 @@ async function main(): Promise<void> {
     }
     report.main = { account: main, deploy: mainDeploy.hash, deployFeeXlm: mainDeploy.feeXlm, pay: mainPay.hash, payFeeXlm: mainPay.feeXlm, payInstructions: mainPay.instructions, payTxBytes: mainPay.txBytes, balanceXlm: await balance(relayer, main), wrongKeyRefused };
 
+    // ---- Allowance: one limited key, 15 XLM per day, on the main account ----
+    if (spendingLimitPolicy) {
+        const helper = Keypair.random();
+        const helperSigner = ed25519Signer(ed25519Verifier, new Uint8Array(helper.rawPublicKey()));
+        const grantArgs = allowanceGrantArgs({ token: xlm, signer: helperSigner, policy: spendingLimitPolicy, limit: 150_000_000n, periodLedgers: 17_280, name: 'assistant' });
+        const grant = await invoke(relayer, { contract: main, fn: 'add_context_rule', args: grantArgs }, signMain);
+        const ruleId = (scValToNative(grant.returnValue!) as { id: number }).id;
+        const signHelper: AuthSigner = (entry, expiration) =>
+            signAllowanceAuthEntry(entry, {
+                networkPassphrase, account: main, signatureExpirationLedger: expiration, ruleId, signer: helperSigner,
+                sign: (digest) => new Uint8Array(helper.sign(Buffer.from(digest))),
+            });
+        const within = await invoke(relayer, pay(main), signHelper);
+        let overLimitRefused = false;
+        try {
+            await invoke(relayer, pay(main), signHelper);
+        } catch {
+            overLimitRefused = true;
+        }
+        // The helper key must not be able to widen its own powers.
+        let selfGrantRefused = false;
+        try {
+            await invoke(relayer, { contract: main, fn: 'add_context_rule', args: grantArgs }, signHelper);
+        } catch {
+            selfGrantRefused = true;
+        }
+        // The owner is not limited, and takes the allowance away.
+        const ownerPay = await invoke(relayer, pay(main), signMain);
+        const revoke = await invoke(relayer, { contract: main, fn: 'remove_context_rule', args: [nativeToScVal(ruleId, { type: 'u32' })] }, signMain);
+        let afterRevokeRefused = false;
+        try {
+            await invoke(relayer, { contract: xlm, fn: 'transfer', args: [Address.fromString(main).toScVal(), Address.fromString(merchant.publicKey()).toScVal(), stroops(1)] }, signHelper);
+        } catch {
+            afterRevokeRefused = true;
+        }
+        report.allowance = {
+            ruleId, limitXlm: 15, grant: grant.hash, grantFeeXlm: grant.feeXlm,
+            pay: within.hash, payFeeXlm: within.feeXlm, payInstructions: within.instructions, payTxBytes: within.txBytes,
+            overLimitRefused, selfGrantRefused, ownerPay: ownerPay.hash, revoke: revoke.hash, revokeFeeXlm: revoke.feeXlm, afterRevokeRefused,
+        };
+        allowanceOk = overLimitRefused && selfGrantRefused && afterRevokeRefused;
+        allowancePaidXlm = 20;
+    }
+
     // ---- Private account: its own Ed25519 + ML-DSA-65, no G account ----
     const verifiers = { ed25519Verifier, mldsaVerifier };
     const keys = await privateAccountKeys(mlDsa, new Uint8Array(randomBytes(32)));
@@ -213,7 +261,7 @@ async function main(): Promise<void> {
     report.merchantReceivedXlm = (await balance(relayer, merchant.publicKey())) - 10000;
 
     console.log(JSON.stringify(report, null, 2));
-    const ok = report.storedSignerDataInCommon === 0 && wrongKeyRefused && report.merchantReceivedXlm === 20;
+    const ok = report.storedSignerDataInCommon === 0 && wrongKeyRefused && allowanceOk && report.merchantReceivedXlm === 20 + allowancePaidXlm;
     if (!ok) throw new Error('End-to-end checks did not all pass.');
     console.log('OK');
 }
