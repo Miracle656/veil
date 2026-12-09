@@ -59,7 +59,7 @@ fn wallet_in(env: Env) -> Wallet {
     let id = env.register_contract(None, InvisibleWallet);
     let w = Wallet { env, id };
     let c = w.client();
-    c.init(&key(&w.env, OWNER), &Bytes::new(&w.env), &Bytes::new(&w.env));
+    c.init(&key(&w.env, OWNER), &Bytes::new(&w.env), &soroban_sdk::vec![&w.env, soroban_sdk::Bytes::from_slice(&w.env, b"https://test.example")]);
     c.add_signer(&key(&w.env, SECOND_DEVICE));
     c.add_signer(&key(&w.env, THIRD_DEVICE));
     c.set_guardian(&Address::generate(&w.env));

@@ -18,7 +18,7 @@ fn _cover_all_variants(key: &DataKey) {
         DataKey::Signers => (),
         DataKey::Guardian => (),
         DataKey::RpId => (),
-        DataKey::Origin => (),
+        DataKey::Origins => (),
         DataKey::RecoveryPending => (),
         DataKey::Nonce => (),
         DataKey::Allowance(_) => (),
@@ -67,12 +67,13 @@ fn rp_id_key_tag() {
     assert_eq!(actual, unit_key_scval("RpId"));
 }
 
-// Guards authorisation: origin is checked against the passkey assertion; a tag
-// change makes every existing assertion fail origin validation.
+// Guards authorisation: the origin list is checked against the passkey assertion;
+// a tag change makes every existing assertion fail origin validation. Wallets
+// deployed before the list existed run their own older code and keep "Origin".
 #[test]
-fn origin_key_tag() {
-    let actual: ScVal = (&DataKey::Origin).try_into().unwrap();
-    assert_eq!(actual, unit_key_scval("Origin"));
+fn origins_key_tag() {
+    let actual: ScVal = (&DataKey::Origins).try_into().unwrap();
+    assert_eq!(actual, unit_key_scval("Origins"));
 }
 
 // Guards recovery: a pending recovery must be found at this key, or a recovery
