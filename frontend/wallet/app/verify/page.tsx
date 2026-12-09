@@ -28,7 +28,11 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
 import { ninFailureFor, isNinSpent, type NinFailure } from '@/lib/ninFailure'
 import {
+  NairaTimeout,
+  NairaUnavailable,
+  NairaUnreachable,
   getCustomerRef,
+  getCustomerStatus,
   isNairaKycMismatch,
   isNairaNetwork,
   loadVerifyDetails,
@@ -66,6 +70,9 @@ export default function VerifyPage() {
    * about a step that did not happen.
    */
   const [failedPhase, setFailedPhase] = useState<'provision' | 'kyc'>('kyc')
+  // The request got no answer (offline, dropped, backend restarting). That is
+  // not a verdict on the details or the NIN, and must not be shown as one.
+  const [noAnswer, setNoAnswer] = useState(false)
   /** What the provider's code says this failure was, when it sent one. */
   const [failure, setFailure] = useState<NinFailure | null>(null)
   const [customerRef, setCustomerRef] = useState<string | null>(null)
@@ -102,6 +109,7 @@ export default function VerifyPage() {
     setStranded(false)
     setFailure(null)
     setFailedPhase('provision')
+    setNoAnswer(false)
     try {
       // Ask Linq what it already thinks of this reference before spending a NIN
       // attempt on it. Provisioning is idempotent, so this is a read we were
@@ -136,6 +144,11 @@ export default function VerifyPage() {
       }
     } catch (err) {
       setNin('')
+      if (err instanceof NairaUnreachable || err instanceof NairaTimeout || err instanceof NairaUnavailable) {
+        setNoAnswer(true)
+        setStage('rejected')
+        return
+      }
       const message = err instanceof Error ? err.message : String(err)
       // The code when there is one, the prose only when there is not. A
       // reworded provider message must not send someone whose NIN is spent to
@@ -161,6 +174,28 @@ export default function VerifyPage() {
       setBusy(false)
     }
   }, [customerRef, nin, firstName, lastName, email, phone, mainnetOnly])
+
+  // After a dropped connection mid-check: ask what the service recorded,
+  // without sending the NIN again.
+  const recheck = useCallback(async () => {
+    if (!customerRef) return
+    setBusy(true)
+    try {
+      const status = await getCustomerStatus(customerRef)
+      if (status.verified) {
+        setNairaVerified(true)
+        setNairaKycMismatch(false)
+        setStage('done')
+      } else {
+        setNoAnswer(false)
+        setStage('nin')
+      }
+    } catch {
+      // Still no answer: stay on this card.
+    } finally {
+      setBusy(false)
+    }
+  }, [customerRef])
 
   return (
     <>
@@ -240,7 +275,7 @@ export default function VerifyPage() {
           </Card>
         )}
 
-        {stage === 'rejected' && stranded && (
+        {stage === 'rejected' && !noAnswer && stranded && (
           // Not a rejection at all: the digits are right and the name matches.
           // Linq has this NIN against another reference, so there is nothing to
           // correct and nothing to retry.
@@ -263,7 +298,37 @@ export default function VerifyPage() {
           </Card>
         )}
 
-        {stage === 'rejected' && !stranded && failedPhase === 'provision' && (
+        {stage === 'rejected' && noAnswer && failedPhase === 'provision' && (
+          <Card className="border-[rgba(220,38,38,0.35)]">
+            <p className="text-[15px] font-semibold text-off-white mb-2">
+              Couldn&apos;t reach the naira service
+            </p>
+            <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+              The connection failed before anything was sent. Your NIN was never checked and
+              nothing has been used up. Your details are fine as far as we know. Check your
+              internet connection and try again in a moment.
+            </p>
+            <PrimaryAction onClick={() => setStage('nin')}>Try again</PrimaryAction>
+          </Card>
+        )}
+
+        {stage === 'rejected' && noAnswer && failedPhase === 'kyc' && (
+          <Card className="border-[rgba(220,38,38,0.35)]">
+            <p className="text-[15px] font-semibold text-off-white mb-2">
+              The connection dropped while your NIN was being checked
+            </p>
+            <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+              We do not know whether the check finished. Wait a minute, then tap the button
+              below. If it went through, you will be marked as verified. If it did not, you
+              can enter your NIN again. Please do not type it again before checking.
+            </p>
+            <PrimaryAction onClick={recheck} disabled={busy}>
+              {busy ? 'Checking...' : 'Check whether it went through'}
+            </PrimaryAction>
+          </Card>
+        )}
+
+        {stage === 'rejected' && !noAnswer && !stranded && failedPhase === 'provision' && (
           <Card className="border-[rgba(220,38,38,0.35)]">
             <p className="text-[15px] font-semibold text-off-white mb-2">
               Couldn&apos;t set up your details
@@ -282,7 +347,7 @@ export default function VerifyPage() {
           </Card>
         )}
 
-        {stage === 'rejected' && !stranded && failedPhase === 'kyc' && (
+        {stage === 'rejected' && !noAnswer && !stranded && failedPhase === 'kyc' && (
           <Card className="border-[rgba(220,38,38,0.35)]">
             {/* The provider's own code when it sent one, and only then a generic
                 line. Guessing is how this screen came to tell people their name
