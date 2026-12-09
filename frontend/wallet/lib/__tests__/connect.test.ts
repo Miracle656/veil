@@ -411,6 +411,34 @@ describe('contract calls (invoke)', () => {
   })
 })
 
+describe('Santa registration', () => {
+  it('answers only to its own two addresses, and its test entry only to the developer machine', () => {
+    const live = getConnectApp('santa')!
+    const test = getConnectApp('santa-test')!
+    expect(live.name).toBe('Santa')
+    expect(test.name).toBe('Santa (test)')
+    expect(isAllowedOrigin(live, 'https://santadrop.xyz')).toBe(true)
+    expect(isAllowedOrigin(live, 'https://www.santadrop.xyz')).toBe(true)
+    expect(isAllowedOrigin(live, 'http://santadrop.xyz')).toBe(false)
+    expect(isAllowedOrigin(live, 'https://santa-rouge.vercel.app')).toBe(false)
+    expect(isAllowedOrigin(live, 'http://localhost:8791')).toBe(false)
+    expect(isAllowedOrigin(test, 'http://localhost:8791')).toBe(true)
+    expect(isAllowedOrigin(test, 'https://santadrop.xyz')).toBe(false)
+  })
+
+  it('cannot ask for a contract call or an allowance on either network', () => {
+    const usdc = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'
+    for (const id of ['santa', 'santa-test']) {
+      const app = getConnectApp(id)!
+      expect(app.anyContract).toBeUndefined()
+      for (const net of ['mainnet', 'testnet'] as const) {
+        expect(isAllowedContract(app, net, usdc)).toBe(false)
+        expect(isAllowedSpender(app, net, usdc)).toBe(false)
+      }
+    }
+  })
+})
+
 describe('Xebra registration', () => {
   it('answers only to its own site, exactly', () => {
     const app = getConnectApp('xebra')!

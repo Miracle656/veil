@@ -202,12 +202,17 @@ USDC with `transfer_from`) also lists that spender, per network.
 Before adding an app, know who runs it and what it does. The app's users
 become Veil users, and their naira moves through Veil's payment provider.
 
-## Testing from your own machine (Stake-Sync)
+## Testing from your own machine
 
-While you build, use the app id `stakesync-test` from a page on
-`http://localhost:3000`. It talks to the live wallet, so payments are real:
-use small amounts. People see the name "Stake-Sync (test)". On your live site
-use `stakesync`. The test id is removed when the pilot goes live.
+While you build, use your test app id from a page on your own machine. It
+talks to the live wallet on mainnet, so payments are real: use small amounts.
+People see "(test)" after the app's name. On your live site use the live id.
+A test id is removed when the partner goes live.
+
+| Partner | Live id | Test id | Test page |
+|---|---|---|---|
+| Stake-Sync | `stakesync` | `stakesync-test` | `http://localhost:3000` |
+| Santa | `santa` | `santa-test` | `http://localhost:8791` |
 
 ## Trying it locally
 
