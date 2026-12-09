@@ -44,6 +44,14 @@ export class NairaUnavailable extends Error {}
 export class NairaTimeout extends Error {}
 
 /**
+ * Thrown when the request never got an answer at all: the phone was offline,
+ * the connection dropped, or the backend was restarting. The browser reports
+ * all of these as a bare `TypeError: Failed to fetch`. It says nothing about
+ * what was sent, so a screen must not present it as a rejection of it.
+ */
+export class NairaUnreachable extends Error {}
+
+/**
  * Strip the provider's name out of anything a user will read.
  *
  * "Linq" means nothing to someone buying airtime, and naming a third party in
@@ -162,7 +170,7 @@ async function call<T>(
     try {
       return await attempt<T>(path, init)
     } catch (err) {
-      const transient = err instanceof NairaUnavailable
+      const transient = err instanceof NairaUnavailable || err instanceof NairaUnreachable
       const delay = RETRY_DELAYS_MS[i]
       if (
         !repeatable
@@ -215,6 +223,10 @@ async function attempt<T>(
     if (err instanceof NairaUnavailable) throw err
     if ((err as Error)?.name === 'AbortError') {
       throw new NairaTimeout('The service did not respond in time.')
+    }
+    // fetch rejects with a TypeError only when no response arrived.
+    if (err instanceof TypeError) {
+      throw new NairaUnreachable('Could not reach the service.')
     }
     throw err
   } finally {
