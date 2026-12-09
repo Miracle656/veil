@@ -427,12 +427,15 @@ describe('Xebra registration', () => {
     }
   })
 
-  it('cannot ask for a contract call until its contract has been read and listed', () => {
+  it('may call only its own wrapper, on mainnet', () => {
     const app = getConnectApp('xebra')!
     const bridge = 'CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR'
     expect(app.anyContract).toBeUndefined()
-    expect(isAllowedContract(app, 'mainnet', bridge)).toBe(false)
+    expect(isAllowedContract(app, 'mainnet', bridge)).toBe(true)
     expect(isAllowedContract(app, 'testnet', bridge)).toBe(false)
+    // The USDC contract and Circle's messenger are not Xebra's to call.
+    expect(isAllowedContract(app, 'mainnet', 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75')).toBe(false)
+    expect(isAllowedContract(app, 'mainnet', 'CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL')).toBe(false)
   })
 
   it('has a test entry for the developer’s own machine, kept apart from the real one', () => {
@@ -461,11 +464,14 @@ describe('Xebra test entry: testnet only', () => {
     for (const sp of [CIRCLE_TESTNET, CIRCLE_MAINNET]) expect(isAllowedSpender(test, 'mainnet', sp)).toBe(false)
   })
 
-  it('leaves the real Xebra entry with no contract and no spender on either network', () => {
-    for (const net of ['mainnet', 'testnet'] as const) {
-      for (const c of [WRAPPER, MAINNET_WRAPPER]) expect(isAllowedContract(live, net, c)).toBe(false)
-      for (const sp of [CIRCLE_TESTNET, CIRCLE_MAINNET]) expect(isAllowedSpender(live, net, sp)).toBe(false)
-    }
+  it('lists the real Xebra entry on mainnet only: its wrapper, and Circle’s messenger as the one spender', () => {
+    expect(isAllowedContract(live, 'mainnet', MAINNET_WRAPPER)).toBe(true)
+    expect(isAllowedSpender(live, 'mainnet', CIRCLE_MAINNET)).toBe(true)
+    for (const c of [WRAPPER, MAINNET_WRAPPER]) expect(isAllowedContract(live, 'testnet', c)).toBe(false)
+    for (const sp of [CIRCLE_TESTNET, CIRCLE_MAINNET]) expect(isAllowedSpender(live, 'testnet', sp)).toBe(false)
+    expect(isAllowedContract(live, 'mainnet', WRAPPER)).toBe(false)
+    expect(isAllowedSpender(live, 'mainnet', CIRCLE_TESTNET)).toBe(false)
+    expect(isAllowedSpender(live, 'mainnet', MAINNET_WRAPPER)).toBe(false)
   })
 
   it('does not let the wrapper itself, or anything else, be the spender', () => {
