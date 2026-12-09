@@ -9,10 +9,11 @@
  * events and lib/connectInvoke.ts for what is refused outright.
  */
 import { useEffect, useState } from 'react'
+import { useInvisibleWallet } from '@veil/sdk'
 
 import type { ConnectApp, ConnectResult } from '@/lib/connect'
 import { InvokeRefused, previewInvoke, runInvoke, type InvokePreview, type InvokeRequest } from '@/lib/connectInvokeRun'
-import { getNetworkName } from '@/lib/network'
+import { getNetworkName, walletConfig } from '@/lib/network'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 
 type Stage =
@@ -58,6 +59,7 @@ export function ConnectInvoke({
   onCancel: () => void
 }) {
   const [stage, setStage] = useState<Stage>({ at: 'reading' })
+  const { deploy } = useInvisibleWallet(walletConfig)
 
   useEffect(() => {
     let live = true
@@ -98,7 +100,7 @@ export function ConnectInvoke({
   const approve = async () => {
     setStage({ at: 'sending', preview })
     try {
-      const done = await runInvoke(request, wallet, preview, app)
+      const done = await runInvoke(request, wallet, preview, app, deploy)
       onDone({
         ok: true,
         type: 'invoke',
@@ -192,6 +194,12 @@ export function ConnectInvoke({
           </div>
         ))}
         <p style={label}>Network fee: about {preview.feeXlm} XLM, paid from your spending account.</p>
+        {preview.needsSetup && (
+          <p style={label}>
+            This is your wallet&apos;s first action, so Veil will set it up on the network first. That has a
+            one-time fee, also paid in XLM from your spending account.
+          </p>
+        )}
       </div>
 
       {preview.approvals.length > 0 && (
