@@ -25,6 +25,7 @@
  * enforce-mode re-simulation to drift.
  */
 
+import { TX_VALID_SECONDS } from './txValidity'
 import {
   Account,
   Contract,
@@ -50,7 +51,7 @@ import { walletContractErrorMessage } from './walletContractError'
  * failed that way on 2026-11-30. Ninety seconds leaves room, and an expired
  * transaction still cannot be replayed later.
  */
-export const TX_VALID_SECONDS = 90
+export { TX_VALID_SECONDS }
 
 /**
  * How many times to ask whether the transaction landed, a second apart.

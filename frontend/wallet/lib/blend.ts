@@ -16,6 +16,7 @@ import {
   RequestType,
   type Network,
 } from '@blend-capital/blend-sdk'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const net = getNetwork()
 
@@ -279,7 +280,7 @@ async function buildBlendSubmitXdr(params: {
       }
     )
       .addOperation(operation)
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
 
     const sim = await rpc.simulateTransaction(tx)

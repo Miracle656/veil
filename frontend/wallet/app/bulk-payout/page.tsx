@@ -22,6 +22,7 @@ import {
   type RowOutcome,
 } from '@/lib/bulkPayoutWeb'
 import { submitPayoutRows } from '@/lib/bulkPayoutSubmit'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const Server = Horizon.Server
 
@@ -69,7 +70,7 @@ export default function BulkPayoutPage() {
         amount: row.amount,
       }))
       if (row.memo) builder.addMemo(Memo.text(row.memo))
-      const tx = builder.setTimeout(30).build()
+      const tx = builder.setTimeout(TX_VALID_SECONDS).build()
       tx.sign(feePayerKp)
       const result = await horizonServer.submitTransaction(tx)
       return result.hash
@@ -98,7 +99,7 @@ export default function BulkPayoutPage() {
     // non-native asset row, which is exactly the kind of per-row loss the
     // per-row reporting in this flow exists to prevent.
     if (row.memo) sacBuilder.addMemo(Memo.text(row.memo))
-    const tx = sacBuilder.setTimeout(30).build()
+    const tx = sacBuilder.setTimeout(TX_VALID_SECONDS).build()
 
     const sim = await rpcServer.simulateTransaction(tx)
     if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`)

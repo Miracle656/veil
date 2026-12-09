@@ -35,6 +35,7 @@ import { validateMemoText } from '@/lib/memo'
 
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
+import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
@@ -561,7 +562,8 @@ export default function SendPage() {
           // #704: attach the memo (with its kind) on review-confirmed submit;
           // without it, exchange deposits arrive uncredited.
           .addMemo(memo.trim() ? buildStellarMemo(memo, memoType) ?? Memo.none() : Memo.none())
-          .setTimeout(30)
+        // No deadline here. It is set last, just before build(), so the fee
+        // lookup below cannot use up the time the transaction has to land.
 
         // The Veil fee, appended after the user's own payment so theirs applies
         // first — if the balance only covers one of them, the one they asked for
@@ -608,6 +610,7 @@ export default function SendPage() {
           }
         }
 
+        await applyTxDeadline(builder, horizonServer)
         const tx = builder.build()
         tx.sign(feePayerKp)
         const result = await horizonServer.submitTransaction(tx)
@@ -634,7 +637,7 @@ export default function SendPage() {
           // The memo rides on this path too. It used to be dropped here, so a
           // payment to a contract address lost the reference it was sent with.
           .addMemo(memo.trim() ? buildStellarMemo(memo, memoType) ?? Memo.none() : Memo.none())
-          .setTimeout(30)
+          .setTimeout(TX_VALID_SECONDS)
           .build()
 
         const sim = await rpcServer.simulateTransaction(tx)
@@ -648,7 +651,9 @@ export default function SendPage() {
         if (sendResult.status === 'ERROR') {
           throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
         }
-        for (let i = 0; i < 30; i++) {
+        // Waits a little longer than the transaction is valid, so "not seen"
+        // means it did not happen.
+        for (let i = 0; i < TX_VALID_SECONDS + 15; i++) {
           const result = await rpcServer.getTransaction(sendResult.hash)
           if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
             if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {

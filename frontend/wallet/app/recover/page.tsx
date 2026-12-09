@@ -14,6 +14,7 @@ import {
 } from '@stellar/stellar-sdk'
 import { deriveP256KeyPair } from '@/lib/recovery'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const network = getNetwork()
 
@@ -50,7 +51,7 @@ export default function RecoverPage() {
         networkPassphrase: network.networkPassphrase,
       })
         .addOperation(walletContract.call('get_signers'))
-        .setTimeout(30)
+        .setTimeout(TX_VALID_SECONDS)
         .build()
 
       const sim = await server.simulateTransaction(tx)
@@ -208,7 +209,7 @@ export default function RecoverPage() {
         networkPassphrase: network.networkPassphrase,
       })
         .addOperation(walletContract.call('get_signers'))
-        .setTimeout(30)
+        .setTimeout(TX_VALID_SECONDS)
         .build()
 
       const sim = await server.simulateTransaction(tx)

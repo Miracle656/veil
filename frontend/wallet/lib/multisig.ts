@@ -21,6 +21,7 @@ import { getNetwork } from './network';
 import { getMultisigWasmHash } from './multisigConfig';
 import { xlmToStroops } from './vault';
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const network = getNetwork();
 const RPC_URL = network.rpcUrl;
@@ -148,7 +149,7 @@ async function readContract(server: SorobanRpc.Server, contract: Contract, metho
   const source = new Account(Keypair.random().publicKey(), '0');
   const tx = new TransactionBuilder(source, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
   const sim = await server.simulateTransaction(tx);
   if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Could not read ${method} from the multisig.`);
@@ -366,7 +367,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
   // Query owners
   const ownersTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(contract.call('get_owners'))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
   const ownersSim = await server.simulateTransaction(ownersTx);
   if (SorobanRpc.Api.isSimulationError(ownersSim)) throw new Error("Could not simulate get_owners");
@@ -375,7 +376,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
   // Query threshold
   const thresholdTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(contract.call('get_threshold'))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
   const thresholdSim = await server.simulateTransaction(thresholdTx);
   if (SorobanRpc.Api.isSimulationError(thresholdSim)) throw new Error("Could not simulate get_threshold");
@@ -386,7 +387,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
   const sac = new Contract(nativeTokenAddress);
   const balanceTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(sac.call('balance', nativeToScVal(contractId, { type: 'address' })))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
   const balanceSim = await server.simulateTransaction(balanceTx);
   let balanceXlm = "0.0000000";
@@ -510,7 +511,7 @@ export async function getProposalsOnChain(contractId: string): Promise<ProposalD
   // Query proposal count
   const countTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(contract.call('get_proposal_count'))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
 
   const sim = await server.simulateTransaction(countTx);
@@ -521,7 +522,7 @@ export async function getProposalsOnChain(contractId: string): Promise<ProposalD
   for (let id = 1; id <= proposalCount; id++) {
     const propTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
       .addOperation(contract.call('get_proposal', nativeToScVal(id, { type: 'u64' })))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build();
 
     const propSim = await server.simulateTransaction(propTx);

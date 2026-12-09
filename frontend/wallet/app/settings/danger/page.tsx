@@ -17,6 +17,7 @@ import { VeilMark } from '@/components/ui/VeilMark'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { useInvisibleWallet } from '@veil/sdk'
 import { walletLocal, walletSession, clearActiveNetworkWallet } from '@/lib/walletStorage'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const Server = Horizon.Server
 const network = getNetwork()
@@ -168,7 +169,7 @@ export default function DangerPage() {
             destination: destinationAddress,
           })
         )
-        .setTimeout(30)
+        .setTimeout(TX_VALID_SECONDS)
         .build()
 
       transaction.sign(sourceKeypair)
