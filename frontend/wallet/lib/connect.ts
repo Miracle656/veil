@@ -62,15 +62,24 @@ export const CONNECT_APPS: Record<string, ConnectApp> = {
     origins: ['https://usestakesync.xyz', 'https://www.usestakesync.xyz'],
   },
   // Xebra, a USDC bridge over Circle's CCTP. Registered 2026-12-01 for sign-in
-  // and payments. It has NO contract list yet, on purpose: its bridge contract
-  // CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR was checked on
-  // mainnet (it is configured with Circle's TokenMessengerMinter and the real
-  // USDC contract), but its source has not been read against the deployed
-  // code, and the rule above is to read a contract before listing it.
+  // and payments; its bridge contract and Circle's token messenger were listed
+  // after the deployed code was read against the source (Veil PR #1539).
+  //
+  // contracts: Xebra's wrapper v2, code hash
+  // b5227c305b916c80a81d675dd8fbd8103e7d62e91c501e044ec93e365e686cd8, rebuilt
+  // from source (xebra-org/xebra, contracts/stellar-cctp-wrapper-v2 at 077bcbe).
+  // It has no upgrade function. Its `bridge()` burns the person's USDC through
+  // Circle and forwards it to the destination chain.
+  // spenders: Circle's CCTP V2 TokenMessengerMinter on mainnet. The wrapper
+  // stores this address as its token messenger, and it is the one Circle lists.
+  // The wrapper approves it for exactly the amount it burns, for 60 ledgers, and
+  // the burn takes it in the same transaction.
   xebra: {
     id: 'xebra',
     name: 'Xebra',
     origins: ['https://xebra.exchange'],
+    contracts: { mainnet: ['CCPVTWII2TW6VVSVA4JQ2KFHICGBG4QVAHPIGUPSIW3E4VNPUI4Y2WQR'] },
+    spenders: { mainnet: ['CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL'] },
   },
 }
 
