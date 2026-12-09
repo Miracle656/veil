@@ -13,8 +13,10 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { wraithBase, wraithDirectUrl, wraithReady } from './wraithBase';
 
-const BASE_URL = process.env['EXPO_PUBLIC_WRAITH_URL']?.replace(/\/+$/, '') ?? '';
+// Direct, or through the web wallet when the backend's host cannot be reached: see wraithBase.ts.
+const BASE_URL = wraithDirectUrl();
 /** Remembers whether the offramp answered last time, to avoid a layout jump. */
 const AVAILABILITY_KEY = 'veil_offramp_available';
 const TIMEOUT_MS = 20_000;
@@ -149,10 +151,13 @@ async function call<T>(
   init: { method?: string; body?: unknown; timeoutMs?: number; token?: string } = {},
 ): Promise<T> {
   if (!BASE_URL) throw new OfframpUnavailable('No backend configured for offramp.');
+  // Which way to go is settled before the request and before its clock
+  // starts, never by sending it twice.
+  await wraithReady();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? TIMEOUT_MS);
   try {
-    const res = await fetch(`${BASE_URL}${path}`, {
+    const res = await fetch(`${wraithBase()}${path}`, {
       method: init.method ?? 'GET',
       signal: controller.signal,
       headers: {
