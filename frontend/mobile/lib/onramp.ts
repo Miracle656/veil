@@ -29,8 +29,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { getWalletAddress } from './walletStore';
 import { OfframpTimeout, OfframpUnavailable, withoutProviderName } from './offramp';
+import { wraithBase, wraithDirectUrl, wraithReady } from './wraithBase';
 
-const BASE_URL = process.env['EXPO_PUBLIC_WRAITH_URL']?.replace(/\/+$/, '') ?? '';
+// Direct, or through the web wallet when the backend's host cannot be reached: see wraithBase.ts.
+const BASE_URL = wraithDirectUrl();
 
 /** Matches wraith's own per-operation ceiling, retries included. */
 const TIMEOUT_MS = 40_000;
@@ -47,10 +49,13 @@ async function call<T>(
 ): Promise<T> {
   if (!BASE_URL) throw new NairaUnavailable('No backend configured for naira rails.');
 
+  // Which way to go is settled before the request and before its clock
+  // starts, never by sending it twice.
+  await wraithReady();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? TIMEOUT_MS);
   try {
-    const res = await fetch(`${BASE_URL}${path}`, {
+    const res = await fetch(`${wraithBase()}${path}`, {
       method: init.method ?? 'GET',
       signal: controller.signal,
       headers: {

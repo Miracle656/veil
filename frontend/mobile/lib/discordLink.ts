@@ -27,6 +27,7 @@ import { getOwnAddresses } from './ownAddresses';
 import { loadOwnedNames } from './ownedNames';
 import { signPayloadWithPasskey } from './passkey';
 import { getSignerSecret } from './walletStore';
+import { wraithBase, wraithReady } from './wraithBase';
 
 /** Read when used, not when loaded, so a missing value is one clear error. */
 function baseUrl(): string {
@@ -97,7 +98,8 @@ export class DiscordLinkError extends Error {
 }
 
 async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const base = baseUrl();
+  await wraithReady();
+  const base = baseUrl() ? wraithBase() : '';
   if (!base) {
     throw new DiscordLinkError('Discord linking is not available in this build.', 'not_configured');
   }

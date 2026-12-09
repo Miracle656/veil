@@ -15,6 +15,7 @@
  */
 
 import { getNetworkName } from './network';
+import { wraithBase, wraithReady } from './wraithBase';
 
 export interface NFTAttribute {
   trait_type: string;
@@ -292,7 +293,11 @@ export async function fetchWalletNFTs(
 
   const includeFixtures = options.includeFixtures ?? envFixtures;
   const doFetch = options.fetchImpl ?? fetch;
-  const base = options.wraithUrl ?? getWraithUrl();
+  let base = options.wraithUrl ?? null;
+  if (!base && getWraithUrl()) {
+    await wraithReady();
+    base = wraithBase() || null;
+  }
 
   const items: NFTItem[] = [];
 

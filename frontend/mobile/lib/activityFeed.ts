@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { AppState, type NativeEventSubscription } from 'react-native';
 
 import { getNetwork } from './network';
+import { routedWraithUrl } from './wraithBase';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -162,7 +163,7 @@ async function fetchTransfers(
   // indexer does not serve is a deployment fact, not a fault: it is reported as
   // its own error so the caller can fall back to Horizon quietly.
   const network = getNetwork().name;
-  const base = wraithUrl.replace(/\/+$/, '');
+  const base = await routedWraithUrl(wraithUrl);
   const url = `${base}/accounts/${encodeURIComponent(address)}/transfers?limit=50&network=${network}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
   if (res.status === 400 || res.status === 404) {
