@@ -63,9 +63,10 @@ describe('planMove — the account from the incident', () => {
       ok: true,
       createsAccount: true,
       xlmStroops: INCIDENT_MOVABLE,
-      assets: [{ code: 'USDC', issuer: USDC_ISSUER, amount: '31.0700000', needsTrustline: true }],
+      assets: [{ code: 'USDC', issuer: USDC_ISSUER, amount: '31.0700000', needsTrustline: true, empty: false }],
       // One trustline closes on the old account, releasing one base reserve.
       freedStroops: 5_000_000n,
+      emptyFreedStroops: 0n,
     });
   });
 
@@ -77,10 +78,40 @@ describe('planMove — the account from the incident', () => {
     expect(plan.ok && plan.assets[0]!.needsTrustline).toBe(false);
   });
 
-  it('ignores a trustline with nothing in it', () => {
-    const from: MoveAccount = { balances: [usdc('0.0000000'), native('7.8776763')], subentry_count: 3 };
-    const plan = planMove({ from, to: null, xlmStroops: INCIDENT_MOVABLE, hasDestinationKey: true });
-    expect(plan).toMatchObject({ ok: true, assets: [], freedStroops: 0n });
+  // 2026-12-10: an account with an empty USDC line was moved, the line stayed
+  // on the old address, and the next four purchases were delivered there.
+  // These are its figures: 1.2056120 XLM movable behind two subentries.
+  const EMPTY_LINE: MoveAccount = { balances: [usdc('0.0000000'), native('3.3057020')], subentry_count: 2 };
+  const EMPTY_LINE_MOVABLE = toStroops('1.2056120');
+
+  it('carries an empty trustline across, so the new address can receive and the old one cannot', () => {
+    const plan = planMove({ from: EMPTY_LINE, to: null, xlmStroops: EMPTY_LINE_MOVABLE, hasDestinationKey: true });
+    expect(plan).toMatchObject({
+      ok: true,
+      assets: [{ code: 'USDC', empty: true, needsTrustline: true }],
+      freedStroops: 0n,
+      emptyFreedStroops: toStroops('0.5'),
+    });
+  });
+
+  it('counts the reserve an empty line frees towards what the new account needs', () => {
+    // 1.2 XLM alone cannot hold an account and a trustline (1.5). With the
+    // 0.5 released by closing the old line, it can.
+    const plan = planMove({ from: EMPTY_LINE, to: null, xlmStroops: EMPTY_LINE_MOVABLE, hasDestinationKey: true });
+    expect(plan.ok).toBe(true);
+  });
+
+  it('still closes an empty line when it cannot open one on the new account', () => {
+    const plan = planMove({ from: EMPTY_LINE, to: null, xlmStroops: EMPTY_LINE_MOVABLE, hasDestinationKey: false });
+    expect(plan).toMatchObject({ ok: true, assets: [{ empty: true, needsTrustline: false }] });
+  });
+
+  it('leaves an empty line alone when closing it is not certain, and does not refuse the move', () => {
+    for (const extra of [{ is_authorized: false }, { buying_liabilities: '1.0000000' }]) {
+      const from: MoveAccount = { balances: [usdc('0.0000000', extra), native('7.8776763')], subentry_count: 3 };
+      const plan = planMove({ from, to: null, xlmStroops: INCIDENT_MOVABLE, hasDestinationKey: true });
+      expect(plan).toMatchObject({ ok: true, assets: [], emptyFreedStroops: 0n });
+    }
   });
 });
 
@@ -254,6 +285,39 @@ describe('submitMove', () => {
     expect(payFreed).toMatchObject({ destination: TO.publicKey(), amount: '0.5000000' });
 
     // Both keys sign: the old one for the payments, the new one for its trustline.
+    expect(tx.signatures).toHaveLength(2);
+  });
+
+  it('closes an empty line first, then opens it on the new account', async () => {
+    mockLoadAccount.mockImplementation(async (address: string) => {
+      if (address === FROM.publicKey()) {
+        return horizonAccount(address, {
+          balances: [usdc('0.0000000'), native('3.3057020')],
+          subentry_count: 2,
+        });
+      }
+      throw notFound();
+    });
+
+    await submitMove({
+      fromSecret: FROM.secret(),
+      to: TO.publicKey(),
+      toSecret: TO.secret(),
+      xlmAmount: '1.2056120',
+      net,
+      fee: '100',
+    });
+
+    const tx = mockSubmit.mock.calls[0][0] as Transaction;
+    expect(tx.operations.map((op) => op.type)).toEqual(['changeTrust', 'createAccount', 'changeTrust']);
+    const [closeLine, create, openLine] = tx.operations as unknown as Array<
+      Record<string, unknown> & { source?: string }
+    >;
+    expect(closeLine!.source).toBeUndefined();
+    expect(closeLine).toMatchObject({ limit: '0.0000000' });
+    // The movable XLM plus the 0.5 the closed line released.
+    expect(create).toMatchObject({ destination: TO.publicKey(), startingBalance: '1.7056120' });
+    expect(openLine!.source).toBe(TO.publicKey());
     expect(tx.signatures).toHaveLength(2);
   });
 

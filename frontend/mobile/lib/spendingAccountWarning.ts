@@ -42,7 +42,7 @@ export function spendingAccountWarning(
       title: 'This address is not backed up',
       body:
         'Your spending account lives only on this phone. If you delete Veil or lose the phone, ' +
-        'the money in it cannot be recovered, by you or by us. Securing it takes one fingerprint.',
+        'the money in it cannot be recovered, by you or by us. Securing it takes one passkey check.',
       primary: 'Secure it with my passkey',
       secondary: 'Save the key instead',
     };
@@ -53,7 +53,7 @@ export function spendingAccountWarning(
       title: 'Check that this address is backed up',
       body:
         'This wallet was set up before Veil recorded how its spending account was made. One ' +
-        'fingerprint check tells you whether it would survive deleting the app.',
+        'passkey check tells you whether it would survive deleting the app.',
       primary: 'Check now',
       secondary: null,
     };
