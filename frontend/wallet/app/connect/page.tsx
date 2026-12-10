@@ -112,6 +112,12 @@ function Connect() {
       return
     }
 
+    // The timeout below is only for an app that never sends anything. Once a
+    // request has been accepted it must not fire: the person may read the
+    // screen for as long as they like.
+    let timer: number | undefined
+    let accepted = false
+
     const onMessage = (event: MessageEvent) => {
       // The browser vouches for `origin`. Nothing else in the message does.
       if (event.source !== opener || !isAllowedOrigin(found, event.origin)) return
@@ -120,6 +126,8 @@ function Connect() {
       const parsed = parseConnectRequest(raw)
       if (!parsed.ok) { setProblem(parsed.reason); return }
       const next: PendingConnect = { appId: found.id, origin: event.origin, request: parsed.request }
+      accepted = true
+      window.clearTimeout(timer)
       writePending(next)
       setPending(next)
     }
@@ -131,7 +139,8 @@ function Connect() {
       try { opener.postMessage(readyMessage(), origin) } catch { /* not that origin */ }
     }
 
-    const timer = window.setTimeout(() => {
+    timer = window.setTimeout(() => {
+      if (accepted) return
       setProblem((current) => current ?? `${found.name} did not send a request. Close this window and try again.`)
     }, REQUEST_TIMEOUT_MS)
 
