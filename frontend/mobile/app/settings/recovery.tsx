@@ -30,6 +30,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
 import { FlowHeader } from '../../components/FlowHeader';
+import { OldAddressCard } from '../../components/OldAddressCard';
 import { useTheme } from '../../hooks/useTheme';
 import { getLastBackupExportedAt } from '../../lib/backupFile';
 import * as Clipboard from 'expo-clipboard';
@@ -255,6 +256,8 @@ export default function RecoverySettingsScreen() {
         )}
 
         {error && <Text style={styles.error}>{error}</Text>}
+
+        <OldAddressCard />
       </ScrollView>
     </SafeAreaView>
   );
