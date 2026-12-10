@@ -51,6 +51,7 @@ export type MoveBalance = {
   asset_issuer?: string;
   balance: string;
   selling_liabilities?: string;
+  buying_liabilities?: string;
   is_authorized?: boolean;
 };
 
@@ -85,6 +86,11 @@ export type MoveAsset = {
   amount: string;
   /** False when the new account already trusts this asset. */
   needsTrustline: boolean;
+  /**
+   * A trustline with nothing in it. No payment is made for it, but it is still
+   * closed on the old account and opened on the new one. See `planMove`.
+   */
+  empty: boolean;
 };
 
 export type MovePlan =
@@ -95,8 +101,14 @@ export type MovePlan =
       /** XLM sent first, in stroops. Zero means no native payment is made. */
       xlmStroops: bigint;
       assets: MoveAsset[];
-      /** Reserve released by the closed trustlines, in stroops. */
+      /** Reserve released by the closed trustlines that held a balance, in stroops. */
       freedStroops: bigint;
+      /**
+       * Reserve released by closing the empty trustlines, in stroops. These are
+       * closed first, so this goes across with the first XLM and helps the new
+       * account afford its own trustlines.
+       */
+      emptyFreedStroops: bigint;
     }
   | {
       ok: false;
@@ -163,7 +175,31 @@ export function planMove(input: {
   for (const balance of from.balances) {
     if (balance.asset_type === 'native') continue;
     const held = toStroops(balance.balance);
-    if (held === 0n) continue;
+    if (held === 0n) {
+      // An empty trustline used to be left alone. That left the old address
+      // able to receive the asset after the app had moved off it, and the new
+      // address unable to. One user's next four purchases landed on the old
+      // address that way. So the line moves with the wallet: closed there,
+      // opened here. Anything that makes closing it uncertain is left as it
+      // is, because an empty line is never a reason to refuse the whole move.
+      if (!isCredit(balance) || !balance.asset_code || !balance.asset_issuer) continue;
+      if (toStroops(balance.selling_liabilities ?? '0') > 0n) continue;
+      if (toStroops(balance.buying_liabilities ?? '0') > 0n) continue;
+      if (balance.is_authorized === false) continue;
+      const trusted = !!to?.balances.some(
+        (b) => b.asset_code === balance.asset_code && b.asset_issuer === balance.asset_issuer,
+      );
+      assets.push({
+        code: balance.asset_code,
+        issuer: balance.asset_issuer,
+        amount: balance.balance,
+        // Without the new account's key the line cannot be opened there. It is
+        // still closed here, so nothing can arrive where the app no longer looks.
+        needsTrustline: !trusted && input.hasDestinationKey,
+        empty: true,
+      });
+      continue;
+    }
     if (!isCredit(balance) || !balance.asset_code || !balance.asset_issuer) {
       return { ok: false, reason: 'pool-shares' };
     }
@@ -177,6 +213,7 @@ export function planMove(input: {
       issuer: balance.asset_issuer,
       amount: balance.balance,
       needsTrustline: !alreadyTrusted,
+      empty: false,
     });
   }
   if (assets.length > MAX_ASSETS) return { ok: false, reason: 'too-many-assets' };
@@ -187,14 +224,15 @@ export function planMove(input: {
   // The new account must be able to hold what arrives: two base reserves for
   // itself and one for every trustline, old and new.
   const xlm = input.xlmStroops > 0n ? input.xlmStroops : 0n;
+  const emptyFreed = BigInt(assets.filter((a) => a.empty).length) * BASE_RESERVE;
   let needed: bigint;
   let have: bigint;
   if (to === null) {
     needed = (2n + newTrustlines) * BASE_RESERVE;
-    have = xlm;
+    have = xlm + emptyFreed;
   } else {
     const native = to.balances.find((b) => b.asset_type === 'native');
-    have = toStroops(native?.balance ?? '0') + xlm;
+    have = toStroops(native?.balance ?? '0') + xlm + emptyFreed;
     needed = (2n + BigInt(to.subentry_count) + newTrustlines) * BASE_RESERVE;
   }
   if (have < needed) {
@@ -217,7 +255,8 @@ export function planMove(input: {
     createsAccount: to === null,
     xlmStroops: xlm,
     assets,
-    freedStroops: BigInt(assets.length) * BASE_RESERVE,
+    freedStroops: BigInt(assets.filter((a) => !a.empty).length) * BASE_RESERVE,
+    emptyFreedStroops: emptyFreed,
   };
 }
 
@@ -284,18 +323,27 @@ export async function submitMove(params: {
     fee: params.fee,
     networkPassphrase: params.net.networkPassphrase,
   });
+  // Empty trustlines close first: that releases their reserve on the old
+  // account, so it can go across with the first XLM and pay for the new
+  // account's own trustlines.
+  for (const item of plan.assets) {
+    if (!item.empty) continue;
+    builder.addOperation(Operation.changeTrust({ asset: new Asset(item.code, item.issuer), limit: '0' }));
+  }
+  const firstXlm = plan.xlmStroops + plan.emptyFreedStroops;
   if (plan.createsAccount) {
     builder.addOperation(
-      Operation.createAccount({ destination: params.to, startingBalance: fromStroops(plan.xlmStroops) }),
+      Operation.createAccount({ destination: params.to, startingBalance: fromStroops(firstXlm) }),
     );
-  } else if (plan.xlmStroops > 0n) {
+  } else if (firstXlm > 0n) {
     builder.addOperation(
-      Operation.payment({ destination: params.to, asset: Asset.native(), amount: fromStroops(plan.xlmStroops) }),
+      Operation.payment({ destination: params.to, asset: Asset.native(), amount: fromStroops(firstXlm) }),
     );
   }
   for (const item of plan.assets) {
     const asset = new Asset(item.code, item.issuer);
     if (item.needsTrustline) builder.addOperation(Operation.changeTrust({ asset, source: params.to }));
+    if (item.empty) continue;
     builder.addOperation(Operation.payment({ destination: params.to, asset, amount: item.amount }));
     // Limit 0 removes the trustline. The network refuses it unless the balance
     // is exactly zero, which the payment above has just made true.
