@@ -299,7 +299,12 @@ export async function retryRecoveryBinding(): Promise<RecoveryRetry> {
     }
   }
 
-  await Promise.all([setSignerSecret(derived.secret()), recordFeePayerSource(derived.publicKey(), 'prf')]);
+  await setSignerSecret(derived.secret());
+  // Read it back before calling this address the wallet's own. A write that
+  // silently did nothing would leave the app spending from, and being paid
+  // at, the old address while every screen said it was passkey-backed.
+  if ((await getSignerSecret()) !== derived.secret()) return { bound: false, issue: 'failed' };
+  await recordFeePayerSource(derived.publicKey(), 'prf');
   const pubHex = await getPasskeyPublicKey().catch(() => null);
   const pub = pubHex && /^[0-9a-fA-F]{130}$/.test(pubHex) ? new Uint8Array(Buffer.from(pubHex, 'hex')) : null;
   void writeBreadcrumbs(derived.secret(), walletAddress, pub).catch(() => undefined);

@@ -72,8 +72,10 @@ beforeEach(() => {
   calls.length = 0;
   mockEvaluatePrf.mockReset().mockResolvedValue({ outcome: 'ok', output: PRF_OUTPUT });
   mockGetSignerSecret.mockReset().mockResolvedValue(OLD.secret());
-  mockSetSignerSecret.mockReset().mockImplementation(async () => {
+  // A working store: what is written is what the next read returns.
+  mockSetSignerSecret.mockReset().mockImplementation(async (secret: string) => {
     calls.push('set');
+    mockGetSignerSecret.mockResolvedValue(secret);
   });
   mockRetire.mockReset().mockImplementation(async () => {
     calls.push('retire');
@@ -142,6 +144,17 @@ it('does not switch while the old account holds a collectible', async () => {
   await expect(retryRecoveryBinding()).resolves.toEqual({ bound: false, issue: 'funded' });
   expect(mockMigrate).not.toHaveBeenCalled();
   expect(mockSetSignerSecret).not.toHaveBeenCalled();
+});
+
+it('does not call the new address the wallet\'s own when the write did not take', async () => {
+  mockMigrate.mockResolvedValue({ swept: true, amount: '1', txHash: 'h', from: 'a', to: 'b' });
+  // The store accepts the write and keeps the old value.
+  mockSetSignerSecret.mockImplementation(async () => {
+    calls.push('set');
+  });
+
+  await expect(retryRecoveryBinding()).resolves.toEqual({ bound: false, issue: 'failed' });
+  expect(mockRecordSource).not.toHaveBeenCalled();
 });
 
 it('still keeps the old key when there was nothing to move', async () => {
