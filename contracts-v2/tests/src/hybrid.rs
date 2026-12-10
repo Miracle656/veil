@@ -3,7 +3,9 @@ extern crate std;
 
 use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN, IntoVal, Map, Vec};
 
-use crate::harness::{Passkey, QuantumKey, Signer, Who, World, MLDSA_CONTEXT};
+use crate::harness::{
+    Passkey, QuantumKey, Signer, Who, World, ANDROID_ORIGIN, MLDSA_CONTEXT, WEB_ORIGIN,
+};
 
 #[test]
 fn factory_deploys_at_the_predicted_address_once() {
@@ -33,6 +35,51 @@ fn both_signatures_authorize() {
         (w.quantum_signer(), w.quantum.sign(&w.e, &digest)),
     ];
     assert!(w.check_auth(&payload, &sigs, &w.transfer_context()));
+}
+
+/// The v1 wallet stored one origin when it was deployed and refused every
+/// assertion from anywhere else, so a wallet first deployed by the Android app
+/// could never approve a contract call in a browser. v2 stores no origin: one
+/// wallet, made once, takes the same passkey from the website, the Android app
+/// (whichever key the build was signed with) and an iPhone.
+#[test]
+fn one_wallet_signs_from_the_website_the_android_app_and_an_iphone() {
+    let w = World::new();
+    let android = r#","androidPackageName":"xyz.useveilapp.app""#;
+    let platforms = [
+        ("website", WEB_ORIGIN, ""),
+        ("android app", ANDROID_ORIGIN, android),
+        ("android app, another signing key", "android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", android),
+        ("iphone app", WEB_ORIGIN, ""),
+    ];
+    for (i, (name, origin, extra)) in platforms.iter().enumerate() {
+        let payload = BytesN::from_array(&w.e, &[i as u8 + 1; 32]);
+        let digest = w.digest(&payload);
+        let sigs = [
+            (w.passkey_signer(), w.passkey.sign_as(&w.e, &digest, origin, extra)),
+            (w.quantum_signer(), w.quantum.sign(&w.e, &digest)),
+        ];
+        assert!(w.check_auth(&payload, &sigs, &w.transfer_context()), "{name} was refused");
+    }
+
+    // Nothing about the platform goes into the address either: the factory is
+    // given the two keys and a salt, and no origin.
+    let predicted = w.factory_client().predict_address(&w.factory_signers(), &Map::new(&w.e), &0);
+    assert_eq!(predicted, w.account);
+}
+
+/// Dropping the origin check does not loosen what the passkey signs: an
+/// Android assertion over one payload is still refused for another.
+#[test]
+fn an_android_assertion_does_not_replay_on_another_payload() {
+    let w = World::new();
+    let payload = BytesN::from_array(&w.e, &[5; 32]);
+    let other = BytesN::from_array(&w.e, &[6; 32]);
+    let sigs = [
+        (w.passkey_signer(), w.passkey.sign_as(&w.e, &w.digest(&payload), ANDROID_ORIGIN, "")),
+        (w.quantum_signer(), w.quantum.sign(&w.e, &w.digest(&other))),
+    ];
+    assert!(!w.check_auth(&other, &sigs, &w.transfer_context()));
 }
 
 #[test]

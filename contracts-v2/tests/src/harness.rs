@@ -63,6 +63,11 @@ pub struct MlDsa65SigData {
     pub signature: BytesN<3309>,
 }
 
+/// The origin a browser on Veil's website puts in an assertion.
+pub const WEB_ORIGIN: &str = "https://app.useveilapp.xyz";
+/// The origin Veil's Android app puts in an assertion (its signing-key hash).
+pub const ANDROID_ORIGIN: &str = "android:apk-key-hash:D9qli1VVzfL7b5X0pddQcUG1tB6298g7VBbxvJkJV0Q";
+
 /// A stand-in for a user's passkey.
 pub struct Passkey(SigningKey);
 
@@ -75,11 +80,19 @@ impl Passkey {
         self.0.verifying_key().to_encoded_point(false).as_bytes().try_into().unwrap()
     }
 
-    /// A WebAuthn assertion over `digest`, encoded as the verifier expects.
+    /// A WebAuthn assertion over `digest`, encoded as the verifier expects,
+    /// as the website produces it.
     pub fn sign(&self, e: &Env, digest: &BytesN<32>) -> Bytes {
+        self.sign_as(e, digest, WEB_ORIGIN, "")
+    }
+
+    /// The same assertion as another platform writes it. `origin` is what the
+    /// platform puts in clientDataJSON; `extra` is any further members it adds
+    /// (Android adds `"androidPackageName"`), written as `,"name":"value"`.
+    pub fn sign_as(&self, e: &Env, digest: &BytesN<32>, origin: &str, extra: &str) -> Bytes {
         let challenge = URL_SAFE_NO_PAD.encode(digest.to_array());
         let client_data = std::format!(
-            r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"https://app.useveilapp.xyz","crossOrigin":false}}"#
+            r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"{origin}","crossOrigin":false{extra}}}"#
         );
         let mut authenticator_data = StdVec::new();
         authenticator_data.extend_from_slice(&Sha256::digest(b"app.useveilapp.xyz"));
