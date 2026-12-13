@@ -19,10 +19,12 @@ export interface BlendReserve {
   asset: string
   /** The asset's code when the contract id is one Veil has verified, else null. */
   code: string | null
-  /** Estimated yearly supply rate, e.g. 0.0647 for 6.47%. */
-  supplyApy: number
+  /** Estimated yearly supply rate, e.g. 0.0647 for 6.47%, or null when Blend has none. */
+  supplyApy: number | null
   /** Total supplied, in whole units of the asset. */
   totalSupplied: number
+  /** This reserve's runtime Blend utilization, between 0 and 1 when available. */
+  utilization?: number | null
 }
 
 /**
