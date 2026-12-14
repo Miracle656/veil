@@ -4,8 +4,10 @@
  * Portfolio summary card (issue #740).
  *
  * Displays the wallet's holdings across cash, lending, and invest assets.
- * Each line shows the asset, its value in the user's chosen currency, and its
- * share of the total as a bar and percentage. Unverified assets (including
+ * Each line shows the asset, how much of it is held and its value in the
+ * user's chosen currency, and opens the asset's page when the caller says
+ * where to. No allocation bar or percentage: the plate above already splits
+ * the total by bucket, and the bars only repeated it. Unverified assets (including
  * counterfeit code collisions) are labelled, unpriced lines show a warning
  * with an em dash rather than a zero, and the footer notes when the total
  * excludes unpriced assets. Stale quotes are not yet distinguished from
@@ -19,12 +21,13 @@ import {
   formatUnderlyingValue,
   type LpPosition,
 } from '@/lib/lpPositions'
-import { Amount, Label, Row, TokenIcon } from '@/components/ui/primitives'
+import { Amount, Row, TokenIcon } from '@/components/ui/primitives'
 import { formatFiat, type CurrencyCode } from '@/lib/currency'
 import { useState, type FormEvent } from 'react'
 import { walletLocal } from '@/lib/walletStorage'
 import { compareCostBasis, readRecordedCostBasis, writeRecordedCostBasis, type RecordedCostBasis } from '@/lib/costBasis'
-import { ETHERFUSE_MAINNET_ISSUER, USDY_MAINNET_ISSUER } from '@/lib/assets'
+import { ETHERFUSE_MAINNET_ISSUER, USDY_MAINNET_ISSUER, getRegisteredAsset } from '@/lib/assets'
+import { formatTokenAmount } from '@/lib/formatTxAmount'
 import { AlertTriangle } from 'lucide-react'
 
 // Holdings that accrue through price rather than balance, where a manually
@@ -61,51 +64,15 @@ function SectionHeader({ label, valueUsd, currencyCode, fxRate, hideAmounts }: {
       padding: '14px 0 4px',
     }}>
       <span style={{
-        fontSize: '11px',
-        fontWeight: 700,
-        letterSpacing: '0.12em',
-        textTransform: 'uppercase',
-        color: 'rgba(246,247,248,0.45)',
+        fontSize: '13px',
+        fontWeight: 600,
+        color: 'rgba(246,247,248,0.6)',
       }}>
         {label}
       </span>
       <Amount className="text-[13px] font-semibold text-[rgba(246,247,248,0.55)]">
         {hideAmounts ? '••••' : (valueUsd !== null ? formatFiat(valueUsd, currencyCode, fxRate) : '—')}
       </Amount>
-    </div>
-  )
-}
-
-// ── Share bar ─────────────────────────────────────────────────────────────────
-
-function ShareBar({ share }: { share: number | null }) {
-  if (share === null) return null
-  const pct = Math.max(0, Math.min(1, share)) * 100
-
-  return (
-    <div
-      role="progressbar"
-      aria-valuenow={Math.round(pct)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      title={`${pct.toFixed(1)}% of total`}
-      style={{
-        height: '3px',
-        background: 'rgba(255,255,255,0.08)',
-        borderRadius: '2px',
-        overflow: 'hidden',
-        marginTop: '4px',
-      }}
-    >
-      <div
-        style={{
-          height: '100%',
-          width: `${pct}%`,
-          background: 'var(--gold)',
-          borderRadius: '2px',
-          transition: 'width 0.4s ease',
-        }}
-      />
     </div>
   )
 }
@@ -117,15 +84,15 @@ function AssetLine({
   hideAmounts,
   currencyCode,
   fxRate,
-  last,
   walletAddress,
+  onOpen,
 }: {
   line: PortfolioLine
   hideAmounts: boolean
   currencyCode: CurrencyCode
   fxRate: number
-  last: boolean
   walletAddress?: string | null
+  onOpen?: () => void
 }) {
   const basisIssuer = walletAddress ? recordedBasisIssuer(line.code, line.issuer) : null
   const basisKey = basisIssuer && walletAddress
@@ -156,9 +123,11 @@ function AssetLine({
     ? formatFiat(line.valueUsd, currencyCode, fxRate)
     : '—'
 
-  const shareLabel = line.share !== null
-    ? `${(line.share * 100).toFixed(1)}%`
-    : null
+  // The registry name only for a line that matched the registry, so a
+  // counterfeit "USDC" is never introduced as "USD Coin".
+  const name = line.verification === 'unverified'
+    ? null
+    : getRegisteredAsset(line.code, line.issuer)?.name ?? null
 
   const warningLabel =
     line.status === 'unavailable'
@@ -168,13 +137,13 @@ function AssetLine({
         : null
 
   return (
-    <div style={{ paddingBottom: last ? 0 : undefined }}>
-      <Row last={last} className="vw-listrow">
+    <div className="vw-assetline">
+      <Row last onClick={onOpen} className="vw-assetrow">
         <span style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
-          <TokenIcon code={line.code} size={36} />
-          <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-            <span style={{ fontSize: '15px', fontWeight: 600 }}>
-              {line.code}
+          <TokenIcon code={line.code} size={38} verified={line.verification !== 'unverified'} />
+          <span style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
+            <span className="vw-assetrow__name">
+              {name ?? line.code}
               {line.verification === 'unverified' && (
                 <span
                   title="Not in the verified asset registry — its issuer could not be confirmed"
@@ -195,16 +164,16 @@ function AssetLine({
                 </span>
               )}
             </span>
-            <span className="vw-meta">
+            <span className="vw-assetrow__sub">
               {hideAmounts
                 ? '••••'
                 : line.status === 'unresolved'
                   ? 'Unknown contract'
-                  : `${parseFloat(line.amount).toFixed(4)} ${line.code}`}
+                  : `${formatTokenAmount(line.amount)} ${line.code}`}
             </span>
           </span>
         </span>
-        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', flexShrink: 0 }}>
+        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '3px', flexShrink: 0 }}>
           <Amount className="text-[15px] font-semibold">
             {hideAmounts ? '••••' : fiatLabel}
           </Amount>
@@ -223,50 +192,44 @@ function AssetLine({
               {warningLabel}
             </span>
           )}
-          {!hideAmounts && shareLabel && (
-            <span style={{ fontSize: '11px', color: 'rgba(246,247,248,0.4)' }}>
-              {shareLabel}
-            </span>
-          )}
-          {!hideAmounts && basisKey && (
-            <div style={{ fontSize: '11px', color: 'rgba(246,247,248,0.55)', textAlign: 'right', maxWidth: 250 }}>
-              <div>Current value: {line.valueUsd === null ? '—' : `${formatFiat(line.valueUsd, 'USD', 1)} USDC`}</div>
-              {basisResult?.status === 'known' ? (
-                <>
-                  <div>Cost: {formatFiat(basisResult.costUsdc, 'USD', 1)} USDC</div>
-                  <div aria-label="Change in value" style={{ color: basisResult.changeUsdc < 0 ? '#F08A8A' : '#79C99E' }}>
-                    Change in value: {basisResult.changeUsdc < 0 ? '−' : '+'}{formatFiat(Math.abs(basisResult.changeUsdc), 'USD', 1)} USDC
-                  </div>
-                </>
-              ) : (
-                <div title={basisResult?.reason === 'holding-changed' ? 'The balance changed since this basis was recorded.' : undefined}>
-                  Change in value unknown — record your USDC cost.
-                </div>
-              )}
-              <div>Basis is stored on this device and applies only while the holding amount stays the same.</div>
-              {editingBasis ? (
-                <form onSubmit={saveBasis} style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', marginTop: 5 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    Total USDC cost
-                    <input autoFocus type="number" min="0" step="any" inputMode="decimal" aria-label="Total USDC cost" value={basisInput}
-                      onChange={(event) => setBasisInput(event.target.value)}
-                      style={{ width: 84, background: 'transparent', color: 'inherit', border: '1px solid rgba(246,247,248,0.3)', borderRadius: 4, padding: '2px 4px' }} />
-                  </label>
-                  <button type="submit" style={{ color: 'var(--gold)', background: 'none', border: 0, cursor: 'pointer' }}>Save</button>
-                  <button type="button" onClick={() => setEditingBasis(false)} style={{ color: 'inherit', background: 'none', border: 0, cursor: 'pointer' }}>Cancel</button>
-                </form>
-              ) : (
-                <button type="button" onClick={() => { setBasisInput(basis?.costUsdc ?? ''); setEditingBasis(true) }}
-                  style={{ color: 'var(--gold)', background: 'none', border: 0, padding: 0, marginTop: 3, cursor: 'pointer', fontSize: '11px' }}>
-                  {basisResult?.status === 'known' ? 'Edit recorded cost' : 'Record cost'}
-                </button>
-              )}
-              {basisError && <div role="alert" style={{ color: '#F08A8A' }}>{basisError}</div>}
-            </div>
-          )}
         </span>
       </Row>
-      {!hideAmounts && <ShareBar share={line.share} />}
+      {!hideAmounts && basisKey && (
+        <div className="vw-assetline__basis">
+          <div>Current value: {line.valueUsd === null ? '—' : `${formatFiat(line.valueUsd, 'USD', 1)} USDC`}</div>
+          {basisResult?.status === 'known' ? (
+            <>
+              <div>Cost: {formatFiat(basisResult.costUsdc, 'USD', 1)} USDC</div>
+              <div aria-label="Change in value" style={{ color: basisResult.changeUsdc < 0 ? '#F08A8A' : '#79C99E' }}>
+                Change in value: {basisResult.changeUsdc < 0 ? '−' : '+'}{formatFiat(Math.abs(basisResult.changeUsdc), 'USD', 1)} USDC
+              </div>
+            </>
+          ) : (
+            <div title={basisResult?.reason === 'holding-changed' ? 'The balance changed since this basis was recorded.' : undefined}>
+              Change in value unknown — record your USDC cost.
+            </div>
+          )}
+          <div>Basis is stored on this device and applies only while the holding amount stays the same.</div>
+          {editingBasis ? (
+            <form onSubmit={saveBasis} style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', marginTop: 5 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                Total USDC cost
+                <input autoFocus type="number" min="0" step="any" inputMode="decimal" aria-label="Total USDC cost" value={basisInput}
+                  onChange={(event) => setBasisInput(event.target.value)}
+                  style={{ width: 84, background: 'transparent', color: 'inherit', border: '1px solid rgba(246,247,248,0.3)', borderRadius: 4, padding: '2px 4px' }} />
+              </label>
+              <button type="submit" style={{ color: 'var(--gold)', background: 'none', border: 0, cursor: 'pointer' }}>Save</button>
+              <button type="button" onClick={() => setEditingBasis(false)} style={{ color: 'inherit', background: 'none', border: 0, cursor: 'pointer' }}>Cancel</button>
+            </form>
+          ) : (
+            <button type="button" onClick={() => { setBasisInput(basis?.costUsdc ?? ''); setEditingBasis(true) }}
+              style={{ color: 'var(--gold)', background: 'none', border: 0, padding: 0, marginTop: 3, cursor: 'pointer', fontSize: '11px' }}>
+              {basisResult?.status === 'known' ? 'Edit recorded cost' : 'Record cost'}
+            </button>
+          )}
+          {basisError && <div role="alert" style={{ color: '#F08A8A' }}>{basisError}</div>}
+        </div>
+      )}
     </div>
   )
 }
@@ -281,6 +244,8 @@ function Bucket({
   currencyCode,
   fxRate,
   walletAddress,
+  showHeader,
+  onOpenLine,
 }: {
   label: string
   lines: PortfolioLine[]
@@ -289,26 +254,30 @@ function Bucket({
   currencyCode: CurrencyCode
   fxRate: number
   walletAddress?: string | null
+  showHeader: boolean
+  onOpenLine?: (line: PortfolioLine) => void
 }) {
   if (lines.length === 0) return null
   return (
     <section aria-label={label}>
-      <SectionHeader
-        label={label}
-        valueUsd={bucketUsd}
-        currencyCode={currencyCode}
-        fxRate={fxRate}
-        hideAmounts={hideAmounts}
-      />
-      {lines.map((line, i) => (
+      {showHeader && (
+        <SectionHeader
+          label={label}
+          valueUsd={bucketUsd}
+          currencyCode={currencyCode}
+          fxRate={fxRate}
+          hideAmounts={hideAmounts}
+        />
+      )}
+      {lines.map((line) => (
         <AssetLine
           key={line.code + '-' + (line.issuer ?? 'native')}
           line={line}
           hideAmounts={hideAmounts}
           currencyCode={currencyCode}
           fxRate={fxRate}
-          last={i === lines.length - 1}
           walletAddress={walletAddress}
+          onOpen={onOpenLine ? () => onOpenLine(line) : undefined}
         />
       ))}
     </section>
@@ -453,9 +422,9 @@ function LpPositionsSection({
 }) {
   if (positions.length === 0) return null
   return (
-    <section aria-label="LP Positions">
+    <section aria-label="LP positions">
       <SectionHeader
-        label="LP Positions"
+        label="LP positions"
         valueUsd={lpUsd}
         currencyCode={currencyCode}
         fxRate={fxRate}
@@ -487,15 +456,21 @@ export interface PortfolioSummaryProps {
   /** Mask all amounts behind ••••. */
   hideAmounts?: boolean
   walletAddress?: string | null
+  /** Holdings are still loading: say so rather than "No assets yet". */
+  loading?: boolean
+  /** Opens an asset's own page. Rows are plain when this is left out. */
+  onOpenLine?: (line: PortfolioLine) => void
+  /** Where "Manage" goes. The link is left out without it. */
+  onManage?: () => void
 }
 
 /**
- * Portfolio summary card.
+ * The Assets card: the home screen's one list of holdings.
  *
  * Renders a bucketed view of what the user holds: cash (verified dollar pegs
  * + XLM), lending (Blend supply positions), and invest (yield-bearing tokens
- * and everything unverified — those lines are labelled). Each line shows its
- * share of the portfolio total via an inline bar.
+ * and everything unverified — those lines are labelled). A wallet holding only
+ * cash gets no group titles: the one title would just repeat the total.
  *
  * Unpriced lines show a warning and an em dash rather than zero, so a Lens
  * outage reads as "price unavailable", and the footer says the total excludes
@@ -508,6 +483,9 @@ export function PortfolioSummary({
   fxRate,
   hideAmounts = false,
   walletAddress,
+  loading = false,
+  onOpenLine,
+  onManage,
 }: PortfolioSummaryProps) {
   const { lines, lpPositions = [], totalUsd, cashUsd, lendingUsd, investUsd, lpUsd = null, pricedAt } = portfolio
   const unpricedCount =
@@ -516,17 +494,19 @@ export function PortfolioSummary({
 
   if (lines.length === 0 && lpPositions.length === 0) {
     return (
-      <div className="vw-panel" style={{ padding: '8px 28px 18px' }} aria-label="Portfolio">
+      <div className="vw-panel" style={{ padding: '8px 28px 18px' }} aria-label="Assets">
         <div style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'baseline',
+          gap: '12px',
           padding: '20px 0 6px',
         }}>
-          <Label>Portfolio</Label>
+          <div className="vw-label">Assets</div>
+          {onManage && <button type="button" className="vw-link" onClick={onManage}>Manage</button>}
         </div>
         <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '14px 0' }}>
-          No assets yet.
+          {loading ? 'Loading…' : 'No assets yet. Add money to get started.'}
         </p>
       </div>
     )
@@ -536,25 +516,28 @@ export function PortfolioSummary({
   const lending = lines.filter((l) => l.kind === 'lending')
   const invest  = lines.filter((l) => l.kind === 'invest')
 
+  // Group titles say where the money sits. Cash alone is one group whose
+  // title would only repeat the total above it.
+  const showGroups = lending.length > 0 || invest.length > 0 || lpPositions.length > 0
+
   const totalLabel = totalUsd !== null
     ? formatFiat(totalUsd, currencyCode, fxRate)
     : '—'
 
   return (
-    <div className="vw-panel" style={{ padding: '8px 28px 18px' }} aria-label="Portfolio summary">
+    <div className="vw-panel" style={{ padding: '8px 28px 18px' }} aria-label="Assets">
       {/* Card header: title + total */}
       <div style={{
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'baseline',
+        gap: '12px',
         padding: '20px 0 6px',
       }}>
-        <Label>Portfolio</Label>
-        <span style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-          <Amount className="text-[15px] font-semibold">
-            {hideAmounts ? '••••' : totalLabel}
-          </Amount>
-        </span>
+        <div className="vw-label">Assets</div>
+        <Amount className="text-[15px] font-semibold">
+          {hideAmounts ? '••••' : totalLabel}
+        </Amount>
       </div>
 
       {/* Buckets */}
@@ -566,6 +549,8 @@ export function PortfolioSummary({
         currencyCode={currencyCode}
         fxRate={fxRate}
         walletAddress={walletAddress}
+        showHeader={showGroups}
+        onOpenLine={onOpenLine}
       />
       <Bucket
         label="Lending"
@@ -575,6 +560,8 @@ export function PortfolioSummary({
         currencyCode={currencyCode}
         fxRate={fxRate}
         walletAddress={walletAddress}
+        showHeader={showGroups}
+        onOpenLine={onOpenLine}
       />
       <Bucket
         label="Invest"
@@ -584,6 +571,8 @@ export function PortfolioSummary({
         currencyCode={currencyCode}
         fxRate={fxRate}
         walletAddress={walletAddress}
+        showHeader={showGroups}
+        onOpenLine={onOpenLine}
       />
       <LpPositionsSection
         positions={lpPositions}
@@ -593,15 +582,26 @@ export function PortfolioSummary({
         fxRate={fxRate}
       />
 
-      {/* Footer: priced-at timestamp + partial-pricing warning. "Priced at"
-          only shows when at least one line is priced — a card full of em
-          dashes has no quote time to show. */}
+      {/* Footer: "Manage" on the left; priced-at timestamp and the
+          partial-pricing warning on the right. "Priced at" only shows when at
+          least one line is priced — a card full of em dashes has no quote
+          time to show. */}
       <div style={{
         paddingTop: '14px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'flex-start',
+        gap: '12px',
+      }}>
+      {onManage ? (
+        <button type="button" className="vw-link" onClick={onManage}>Manage assets</button>
+      ) : <span />}
+      <div style={{
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-end',
         gap: '4px',
+        textAlign: 'right',
       }}>
         {totalUsd !== null && (
           <span style={{ fontSize: '11px', color: 'rgba(246,247,248,0.3)' }}>
@@ -626,6 +626,7 @@ export function PortfolioSummary({
             {unpricedCount} {unpricedCount === 1 ? 'asset' : 'assets'} could not be priced — excluded from the total.
           </span>
         )}
+      </div>
       </div>
     </div>
   )

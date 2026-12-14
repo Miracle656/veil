@@ -357,7 +357,7 @@ export default function BillsPage() {
   if (mainnetOnly) {
     return (
       <>
-        <PageHeader eyebrow="Everyday" title="Bills & airtime" />
+        <PageHeader title="Bills & airtime" />
         <div className="flex gap-5 mt-[26px] items-start max-xl:flex-col">
           <Card className="flex-1 max-w-[560px]">
             <p className="text-[15px] font-semibold text-off-white mb-2">Switch to mainnet to buy airtime</p>
@@ -373,7 +373,7 @@ export default function BillsPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Everyday" title="Bills & airtime" />
+      <PageHeader title="Bills & airtime" />
 
       <div className="flex gap-5 mt-[26px] items-start max-xl:flex-col">
         <div className="flex-1 min-w-0 flex flex-col gap-5 w-full">
@@ -420,7 +420,7 @@ export default function BillsPage() {
           {feeFree && step === 'form' && (
             <AccentCard tone="gold">
               <SectionLabel>{AIRTIME_CAMPAIGN.eyebrow}</SectionLabel>
-              <p className="font-lora italic text-[22px] text-off-white mt-1 mb-2">{AIRTIME_CAMPAIGN.title}</p>
+              <p className="font-lora text-[22px] text-off-white mt-1 mb-2">{AIRTIME_CAMPAIGN.title}</p>
               <p className="text-[13px] leading-relaxed text-white/65">{AIRTIME_CAMPAIGN.body}</p>
               <p className="text-[13px] leading-relaxed text-white/65 mt-1">{AIRTIME_CAMPAIGN.reward}</p>
             </AccentCard>
@@ -625,8 +625,8 @@ export default function BillsPage() {
                       {ord.token && (
                         <div className="bg-[rgba(255,255,255,0.03)] border border-border-dim rounded-[10px] p-2.5 flex justify-between items-center mt-1">
                           <div>
-                            <div className="text-[10px] uppercase tracking-wider text-white/40">
-                              Prepaid Token
+                            <div className="text-[12px] font-medium text-white/60">
+                              Prepaid token
                             </div>
                             <div className="text-[13px] font-mono font-bold text-gold tracking-wide mt-0.5 select-all">
                               {ord.token}
@@ -728,13 +728,13 @@ export default function BillsPage() {
 
                 <div className="w-full bg-[rgba(255,255,255,0.03)] border border-border-dim rounded-[14px] p-4 flex justify-between text-left">
                   <div>
-                    <div className="text-[11px] uppercase tracking-wider text-white/40">Airtime</div>
+                    <div className="text-[12px] font-medium text-white/60">Airtime</div>
                     <div className="text-[14px] font-medium text-off-white mt-0.5">
                       {naira(ngn)} · {provider}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[11px] uppercase tracking-wider text-white/40">You spend</div>
+                    <div className="text-[12px] font-medium text-white/60">You spend</div>
                     <div className="text-[14px] font-mono font-semibold text-gold mt-0.5">
                       {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code}
                     </div>
@@ -782,8 +782,8 @@ export default function BillsPage() {
                 <Card data-testid="success-prepaid-token-card">
                   <div className="flex justify-between items-center">
                     <div>
-                      <div className="text-[11px] uppercase tracking-wider text-white/40">
-                        Prepaid Token
+                      <div className="text-[12px] font-medium text-white/60">
+                        Prepaid token
                       </div>
                       <div className="text-[18px] font-mono font-bold text-gold tracking-wide mt-1 select-all">
                         {prepaidToken}
@@ -919,8 +919,8 @@ export default function BillsPage() {
               </Card>
 
               <div className="bg-[rgba(255,255,255,0.03)] border border-border-dim rounded-[18px] p-5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-gold mb-3">
-                  WHAT IS KNOWN
+                <div className="text-[14px] font-semibold text-off-white mb-3">
+                  What is known
                 </div>
                 <div className="flex flex-col gap-2 text-[13px] text-white/70 leading-relaxed">
                   <div>• Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} left this wallet.</div>
@@ -960,7 +960,7 @@ export default function BillsPage() {
         <div className="w-[400px] max-xl:w-full shrink-0 flex flex-col gap-5">
           <AccentCard tone="gold">
             <SectionLabel>Live on mainnet</SectionLabel>
-            <p className="font-lora italic font-semibold text-[21px] leading-[1.45] mt-3 text-off-white">
+            <p className="font-lora font-semibold text-[21px] leading-[1.45] mt-3 text-off-white">
               Pay Nigerian bills straight from your crypto.
             </p>
             <p className="text-[13px] text-[rgba(246,247,248,0.65)] leading-[1.75] mt-3">

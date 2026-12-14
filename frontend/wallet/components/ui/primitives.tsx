@@ -1,11 +1,12 @@
 /**
- * Shared visual primitives for the revamped web wallet.
+ * Shared visual primitives for the web wallet.
  *
- * Every value here is taken from the `Veil Web` design: 26px card radii, the
- * 11px/0.14em uppercase section labels, Lora italic for anything numeric or
- * headline, Inconsolata for addresses and machine values. The colour tokens
- * (gold, teal, lilac, surface, border-dim) already exist in tailwind.config.js,
- * so components reference those rather than re-declaring hex values.
+ * The type follows the website (useveilapp.xyz): page titles in upright Lora,
+ * section and field labels in sentence-case Inter, Inconsolata only for
+ * addresses and machine values, and italics only for the balance figure. 26px
+ * card radii. The colour tokens (gold, teal, lilac, surface, border-dim) already
+ * exist in tailwind.config.js, so components reference those rather than
+ * re-declaring hex values.
  *
  * These are presentation only — no data fetching, no wallet logic — so a screen
  * can adopt the new look without touching the Stellar code underneath it.
@@ -37,13 +38,13 @@ export function Nav({
           Back
         </button>
       ) : <span />}
-      {title ? <div className="font-anton text-[1.25rem] tracking-[0.08em] text-gold">{title}</div> : null}
+      {title ? <div className="text-[15px] font-semibold text-off-white">{title}</div> : null}
       <div className="flex items-center gap-2">{actions}</div>
     </nav>
   )
 }
 
-/** Anton uppercase metadata label used throughout wallet panels and forms. */
+/** The small label above a value or a field, in sentence case. */
 export function Label({
   children,
   className = '',
@@ -51,7 +52,7 @@ export function Label({
   children: ReactNode
   className?: string
 }) {
-  return <div className={`font-anton text-xs uppercase tracking-[0.08em] text-[rgba(246,247,248,0.7)] ${className}`}>{children}</div>
+  return <div className={`text-[13px] font-medium text-[rgba(246,247,248,0.6)] ${className}`}>{children}</div>
 }
 
 /** Inconsolata value display for balances, addresses, and transaction amounts. */
@@ -124,17 +125,23 @@ function UsdyMark({ size }: { size: number }) {
   )
 }
 
-/** Circular token mark with a branded image or a token-code fallback. */
-export function TokenIcon({ code, size = 32 }: { code: string; size?: number }) {
+/**
+ * Circular token mark with a branded image or a token-code fallback.
+ *
+ * Logos are keyed by code, and anyone can issue an asset with any code. Pass
+ * `verified={false}` for an asset whose issuer Veil does not recognise: it then
+ * gets the plain letter mark, never the logo of the token it imitates.
+ */
+export function TokenIcon({ code, size = 32, verified = true }: { code: string; size?: number; verified?: boolean }) {
   const normalized = code.toUpperCase()
-  if (normalized === 'USDY') {
+  if (verified && normalized === 'USDY') {
     return (
       <div className="rounded-full overflow-hidden shrink-0 flex items-center justify-center" style={{ width: size, height: size }}>
         <UsdyMark size={size} />
       </div>
     )
   }
-  const src = TOKEN_LOGOS[normalized]
+  const src = verified ? TOKEN_LOGOS[normalized] : undefined
   if (src) {
     return (
       <div className="rounded-full overflow-hidden shrink-0 flex items-center justify-center" style={{ width: size, height: size, background: normalized === 'XLM' ? 'var(--near-black)' : 'transparent' }}>
@@ -196,58 +203,50 @@ export function AccentCard({
 
 // ── Labels and headings ──────────────────────────────────────────────────────
 
-/** The small uppercase label that titles every card. Gold by default. */
+/**
+ * The title of a card or a group of fields, in sentence case. Off-white by
+ * default; a colour only where it carries meaning.
+ */
 export function SectionLabel({
   children,
-  tone = 'gold',
+  tone = 'default',
   className = '',
 }: {
   children: ReactNode
-  tone?: 'gold' | 'teal' | 'lilac' | 'dim'
+  tone?: 'default' | 'gold' | 'teal' | 'lilac' | 'dim'
   className?: string
 }) {
   const tones = {
+    default: 'text-off-white',
     gold: 'text-gold',
     teal: 'text-teal',
     lilac: 'text-lilac',
-    dim: 'text-[rgba(246,247,248,0.7)]',
+    dim: 'text-[rgba(246,247,248,0.6)]',
   } as const
-  return (
-    <div
-      className={`text-[11px] font-bold uppercase ${tones[tone]} ${className}`}
-      style={{ letterSpacing: '0.14em' }}
-    >
-      {children}
-    </div>
-  )
+  return <div className={`text-[14px] font-semibold leading-snug ${tones[tone]} ${className}`}>{children}</div>
 }
 
 /**
- * Page heading — a dim uppercase eyebrow above a Lora italic title. Every
- * screen in the design opens with this pair.
+ * Page heading: the screen's name in upright Lora. It says what the screen is
+ * and nothing else, so there is no label above it.
  */
 export function PageHeader({
-  eyebrow,
   title,
   action,
 }: {
-  eyebrow: string
   title: string
   /** Optional right-aligned controls, kept top-aligned with the title. */
   action?: ReactNode
 }) {
   return (
-    <div className="flex justify-between items-start">
-      <div className="flex flex-col gap-[3px]">
-        <SectionLabel tone="dim">{eyebrow}</SectionLabel>
-        <h1 className="font-lora italic font-semibold text-[30px] text-off-white">{title}</h1>
-      </div>
+    <div className="flex justify-between items-start gap-4">
+      <h1 className="font-lora font-semibold text-[30px] leading-[1.15] tracking-[-0.02em] text-off-white">{title}</h1>
       {action ? <div className="flex items-center gap-[10px]">{action}</div> : null}
     </div>
   )
 }
 
-/** Lora italic, the design's voice for any number that matters. */
+/** Lora italic, kept for the one number on a screen that matters most. */
 export function DisplayNumber({
   children,
   size = 44,
@@ -375,7 +374,7 @@ export function StatCard({
 }) {
   const body = (
     <>
-      <SectionLabel tone={tone}>{label}</SectionLabel>
+      <SectionLabel tone={tone === 'teal' ? 'teal' : 'default'}>{label}</SectionLabel>
       <DisplayNumber size={44} tone={tone === 'teal' ? 'teal' : 'default'} className="mt-[14px]">
         {value}
       </DisplayNumber>

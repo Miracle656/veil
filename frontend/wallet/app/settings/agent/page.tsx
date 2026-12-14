@@ -40,7 +40,7 @@ import { walletSession } from '@/lib/walletStorage'
 
 const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--warm-grey)', display: 'block', marginBottom: '0.5rem' }
 const small: React.CSSProperties = { fontSize: '0.75rem', color: 'rgba(214,210,196,0.6)', lineHeight: 1.5 }
-const heading: React.CSSProperties = { fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)', marginBottom: '0.9rem' }
+const heading: React.CSSProperties = { fontSize: '0.9375rem', fontWeight: 600, color: 'var(--off-white)', marginBottom: '0.9rem' }
 const mono: React.CSSProperties = { fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', wordBreak: 'break-all', opacity: 0.75 }
 
 const every = (days: number) => (days === 1 ? 'Every day' : days === 7 ? 'Every week' : 'Every 30 days')
@@ -208,7 +208,7 @@ export default function AssistantAllowancePage() {
         )}
 
         <div className="card">
-          <div style={heading}>THE ALLOWANCE</div>
+          <div style={heading}>The allowance</div>
           {loadProblem && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>{loadProblem}</p>}
           {!loadProblem && allowance === undefined && <p style={small}>Reading it from the network…</p>}
           {!loadProblem && allowance === null && <p style={small}>The assistant has no allowance. It cannot pay for anything on its own.</p>}
@@ -250,7 +250,7 @@ export default function AssistantAllowancePage() {
         </div>
 
         <div className="card">
-          <div style={heading}>AIRTIME TOP-UPS</div>
+          <div style={heading}>Airtime top-ups</div>
           {!isNairaNetwork() && <p style={small}>Airtime is available on mainnet only.</p>}
           {plans.length === 0 && <p style={small}>No top-ups yet.</p>}
           {plans.map((plan) => (

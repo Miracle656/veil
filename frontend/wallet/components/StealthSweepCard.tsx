@@ -205,7 +205,7 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
               ))}
             </ul>
           </div>
-          <p style={{ margin: 0, fontStyle: 'italic', color: 'var(--gold, #c5a059)', fontSize: '0.75rem' }}>
+          <p style={{ margin: 0, color: 'var(--gold, #c5a059)', fontSize: '0.75rem' }}>
             {disclosure.recommendation}
           </p>
         </div>

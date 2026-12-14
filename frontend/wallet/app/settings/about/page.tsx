@@ -43,7 +43,7 @@ export default function AboutPage() {
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <PageHeader eyebrow="Veil" title="About" />
+          <PageHeader title="About" />
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>

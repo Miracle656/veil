@@ -77,7 +77,7 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
 
   return (
     <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--border-dim)" }}>
-      <h3 style={{ fontFamily: "Lora, serif", fontStyle: "italic", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
+      <h3 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
         Step 1: Configure M-of-N Signers
       </h3>
       
@@ -152,7 +152,7 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
 
       <div style={{ display: "flex", gap: "1rem", marginBottom: "1.5rem", flexWrap: "wrap" }}>
         <div style={{ flex: 1, minWidth: "120px" }}>
-          <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", textTransform: "uppercase", marginBottom: "0.375rem" }}>
+          <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.375rem" }}>
             Threshold (M)
           </label>
           <input
@@ -175,8 +175,8 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
         </div>
 
         <div style={{ flex: 2, minWidth: "220px" }}>
-          <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", textTransform: "uppercase", marginBottom: "0.375rem" }}>
-            Optional Custom Gas Secret (S...)
+          <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.375rem" }}>
+            Optional custom gas secret (S...)
           </label>
           <input
             type="password"

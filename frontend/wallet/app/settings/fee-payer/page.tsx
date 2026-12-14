@@ -98,8 +98,8 @@ export default function FeePayerSettingsPage() {
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.375rem', color: 'var(--off-white)' }}>
-            Fee Payer
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--off-white)' }}>
+            Spending account
           </h1>
         </div>
 
@@ -196,8 +196,8 @@ export default function FeePayerSettingsPage() {
         {/* Active fee payer */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.625rem' }}>
           <Fuel size={16} color="var(--gold)" strokeWidth={1.75} />
-          <p style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)' }}>
-            ACTIVE FEE PAYER
+          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+            Active fee payer
           </p>
         </div>
 
@@ -231,8 +231,8 @@ export default function FeePayerSettingsPage() {
 
         {/* Diagnostics */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.625rem' }}>
-          <p style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)' }}>
-            DERIVATION LOG
+          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+            Derivation log
           </p>
           {diagnostics && (
             <button

@@ -42,7 +42,7 @@ export function ContactPicker({ onSelect, onClose }: ContactPickerProps) {
       }}>
         <div style={{ padding: '1.5rem', borderBottom: '1px solid var(--border-dim)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem' }}>
+            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem' }}>
               Contacts
             </h3>
             <button

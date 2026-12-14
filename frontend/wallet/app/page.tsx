@@ -14,8 +14,6 @@ import { isIOSInAppBrowser, passkeyFailureMessage } from '@/lib/iosBrowser'
 // TODO(#1003): remove platform limitation warning when multi-origin contract ships
 import { WALLET_CREATION_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
 
-const network = getNetwork()
-
 type Step = 'landing' | 'registering' | 'deploying' | 'done'
 
 export default function OnboardingPage() {
@@ -142,59 +140,34 @@ export default function OnboardingPage() {
         className="wallet-shell"
         style={{ justifyContent: 'center', alignItems: 'center', padding: '2rem 1.25rem', minHeight: '100dvh' }}
       >
-        <div style={{ maxWidth: 400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+        <div style={{ maxWidth: 420, width: '100%', display: 'flex', flexDirection: 'column' }}>
 
-          {/* ── Hero ── */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2rem', marginBottom: '3rem', textAlign: 'center' }}>
-
-            {/* Biometric pulse ring */}
-            <div className="biometric-pulse" style={{ width: 96, height: 96 }}>
-              <VeilMark size={64} />
-            </div>
-
-            {/* Headline + lede */}
-            <div>
-              <h1
-                style={{
-                  fontFamily: 'Lora, Georgia, serif',
-                  fontWeight: 600,
-                  fontStyle: 'italic',
-                  fontSize: 'clamp(1.75rem, 6vw, 2.25rem)',
-                  lineHeight: 1.25,
-                  color: 'var(--off-white)',
-                  marginBottom: '1rem',
-                }}
-              >
-                Your passkey is{' '}
-                <span className="hl" style={{ color: 'var(--gold)', fontStyle: 'italic' }}>
-                  your wallet.
-                </span>
-              </h1>
-              <p style={{ fontSize: '0.9375rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.6 }}>
-                No seed phrase. No password. Just your passkey, securing a smart contract wallet on Stellar.
-              </p>
-            </div>
+          {/* ── What this is. The same first line as the website, so a visitor
+              who tapped "Create a wallet" there lands on the same promise. ── */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginBottom: '2.25rem' }}>
+            <VeilMark size={40} />
+            <h1
+              style={{
+                fontFamily: 'var(--font-lora), Lora, Georgia, serif',
+                fontWeight: 600,
+                fontSize: 'clamp(1.875rem, 7vw, 2.5rem)',
+                lineHeight: 1.12,
+                letterSpacing: '-0.02em',
+                color: 'var(--off-white)',
+                textWrap: 'balance',
+              }}
+            >
+              The passkey wallet for everyday money on Stellar
+            </h1>
+            <p style={{ fontSize: '1rem', color: 'rgba(246,247,248,0.7)', lineHeight: 1.6 }}>
+              Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank.
+              There is no seed phrase. You unlock it the way you unlock your phone.
+            </p>
           </div>
 
-          {/* ── CTAs ── */}
+          {/* ── Actions ── */}
           {step === 'landing' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', width: '100%' }}>
-              {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
-              <div
-                id="platform-limitation-notice"
-                style={{
-                  fontSize: '0.8125rem',
-                  lineHeight: 1.5,
-                  color: 'rgba(246,247,248,0.7)',
-                  backgroundColor: 'rgba(255, 255, 255, 0.04)',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  borderRadius: 10,
-                  padding: '0.75rem 1rem',
-                  textAlign: 'center',
-                }}
-              >
-                {WALLET_CREATION_LIMITATION_MESSAGE}
-              </div>
               {inAppBrowser && (
                 <div
                   role="status"
@@ -203,8 +176,9 @@ export default function OnboardingPage() {
                     background: 'rgba(253,218,36,0.08)',
                     borderRadius: '0.75rem',
                     padding: '0.75rem 1rem',
-                    textAlign: 'center',
-                    marginBottom: '0.75rem',
+                    marginBottom: '0.25rem',
+                    fontSize: '0.875rem',
+                    lineHeight: 1.5,
                   }}
                 >
                   You&rsquo;re in another app&rsquo;s browser, which can&rsquo;t create a passkey.
@@ -217,7 +191,19 @@ export default function OnboardingPage() {
               <button id="onboarding-recover" className="btn-ghost" onClick={() => router.push('/recover')}>
                 Recover existing wallet
               </button>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', marginTop: '0.5rem', lineHeight: 1.5 }}>
+              {error && (
+                <p role="alert" style={{ fontSize: '0.875rem', color: 'var(--teal)', marginTop: '0.25rem', lineHeight: 1.5 }}>
+                  {error}
+                </p>
+              )}
+              {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
+              <p
+                id="platform-limitation-notice"
+                style={{ fontSize: '0.8125rem', lineHeight: 1.55, color: 'rgba(246,247,248,0.6)', marginTop: '0.75rem' }}
+              >
+                {WALLET_CREATION_LIMITATION_MESSAGE}
+              </p>
+              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', lineHeight: 1.55 }}>
                 By creating or recovering a wallet you agree to our{' '}
                 {/* Underlined: a link told apart from its sentence by colour alone
                     fails the accessibility audit, and is invisible to anyone
@@ -226,27 +212,22 @@ export default function OnboardingPage() {
                 {' '}and{' '}
                 <a href="https://www.useveilapp.xyz/privacy" target="_blank" rel="noreferrer" style={{ color: 'var(--gold)', textDecoration: 'underline' }}>Privacy Policy</a>.
               </p>
-              {error && (
-                <p style={{ fontSize: '0.8125rem', color: 'var(--teal)', textAlign: 'center', marginTop: '0.5rem' }}>
-                  {error}
-                </p>
-              )}
             </div>
           )}
 
           {/* ── In-progress states ── */}
           {(step === 'registering' || step === 'deploying') && (
-            <div className="card" style={{ textAlign: 'center', width: '100%' }}>
-              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
+            <div className="card" style={{ width: '100%' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem' }}>
                 <div className="spinner spinner-light" />
+                <p style={{ fontWeight: 500, color: 'var(--off-white)' }}>
+                  {step === 'registering' ? 'Waiting for your passkey...' : 'Setting up your wallet...'}
+                </p>
               </div>
-              <p style={{ fontFamily: 'Inter', fontWeight: 500, color: 'var(--off-white)' }}>
-                {step === 'registering' ? 'Waiting for your passkey...' : 'Setting up your wallet...'}
-              </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
+              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.6)', marginTop: '0.625rem', lineHeight: 1.5 }}>
                 {step === 'registering'
-                  ? 'Approve the passkey prompt on your device'
-                  : `Broadcasting to ${network.displayName}`}
+                  ? 'Approve the passkey prompt on your device.'
+                  : 'This takes a few seconds.'}
               </p>
             </div>
           )}
@@ -254,19 +235,19 @@ export default function OnboardingPage() {
           {/* ── Success ── */}
           {step === 'done' && address && (
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', width: '100%' }}>
-              <div style={{ textAlign: 'center' }}>
-                <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto 0.75rem' }}>
-                  <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
-                  <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <svg width="28" height="28" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                  <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="2" />
+                  <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem', color: 'var(--off-white)' }}>
+                <p style={{ fontFamily: 'var(--font-lora), Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--off-white)' }}>
                   Wallet created
                 </p>
               </div>
 
               <div>
-                <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  YOUR WALLET ADDRESS
+                <p style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'rgba(246,247,248,0.6)', marginBottom: '0.5rem' }}>
+                  Your wallet address
                 </p>
                 <div className="address-chip" style={{ width: '100%', justifyContent: 'center', borderRadius: 12, padding: '0.75rem 1rem' }}>
                   {address.slice(0, 8)}...{address.slice(-8)}
@@ -278,18 +259,6 @@ export default function OnboardingPage() {
               </button>
             </div>
           )}
-
-          {/* ── WebAuthn footnote. The 0.6 floor keeps every part of the
-              line above WCAG AA 4.5:1 on near-black (0.3 was 2.56:1). */}
-          <p
-            id="webauthn-footnote"
-            style={{ textAlign: 'center', fontSize: '0.75rem', color: 'rgba(246,247,248,0.6)', marginTop: '2.5rem' }}
-          >
-            Secured by{' '}
-            <span style={{ color: 'rgba(246,247,248,0.9)' }}>WebAuthn</span>
-            {' '}on{' '}
-            <span style={{ color: 'rgba(246,247,248,0.9)' }}>Stellar</span>
-          </p>
 
         </div>
       </div>

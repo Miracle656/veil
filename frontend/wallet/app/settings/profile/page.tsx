@@ -106,7 +106,7 @@ export default function ProfileSettingsPage() {
               <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
               <circle cx="12" cy="7" r="4" stroke="var(--gold)" strokeWidth="2"/>
             </svg>
-            <span style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>YOUR NAME</span>
+            <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>Your name</span>
           </div>
           <input
             className="input-field"
@@ -127,7 +127,7 @@ export default function ProfileSettingsPage() {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
-            <span style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>WALLET ROLE</span>
+            <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>Wallet role</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             {ROLES.map(r => (
@@ -171,7 +171,7 @@ export default function ProfileSettingsPage() {
               <circle cx="12" cy="12" r="10" stroke="var(--teal)" strokeWidth="2"/>
               <path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" stroke="var(--teal)" strokeWidth="2"/>
             </svg>
-            <span style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>LANGUAGE</span>
+            <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>Language</span>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
             {LANGUAGES.map(lang => (
@@ -205,7 +205,7 @@ export default function ProfileSettingsPage() {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
               <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
-            <span style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>AGENT PERSONALITY</span>
+            <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>Agent personality</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             {PERSONAS.map(p => (

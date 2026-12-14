@@ -741,7 +741,7 @@ export default function AgentPage() {
               answering two more questions happened on a screen with no title
               on it, which reads as having fallen out of the app. */}
           <div style={{ marginBottom: '1.25rem' }}>
-            <PageHeader eyebrow="Assistant" title="Agent" />
+            <PageHeader title="Agent" />
           </div>
 
           {/* Progress dots */}
@@ -783,7 +783,7 @@ export default function AgentPage() {
           {/* Step 1: Role */}
           {onboardingStep === 1 && (
             <>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', textAlign: 'center' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', textAlign: 'center' }}>
                 How do you use your wallet?
               </h2>
               <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
@@ -839,7 +839,7 @@ export default function AgentPage() {
           {/* Step 2: Language */}
           {onboardingStep === 2 && (
             <>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', textAlign: 'center' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', textAlign: 'center' }}>
                 Preferred language
               </h2>
               <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', lineHeight: 1.6 }}>

@@ -3,7 +3,9 @@ import { walletLocal } from '@/lib/walletStorage'
 
 /**
  * The desktop app shell from the `Veil Web` design: a fixed 248px sidebar
- * beside a scrolling content column.
+ * beside a scrolling content column. The sidebar's head and account card stay
+ * put while the links between them scroll, and it collapses to a 76px icon
+ * rail (lib/sidebarState.ts), remembered across visits.
  *
  * The wallet previously had no shared chrome — every route painted its own
  * header and there was no persistent navigation — so this is additive. A page
@@ -27,38 +29,54 @@ import {
   useRef,
   useState,
   useCallback,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { Menu, X } from 'lucide-react'
+import { Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react'
 
 import { isMultisigAvailable } from '@/lib/multisigConfig'
+import { isSidebarCollapsed, setSidebarCollapsed, subscribeSidebar } from '@/lib/sidebarState'
 
 import { CurrencyPicker } from './CurrencyPicker'
 import { NetworkSwitcher } from './NetworkSwitcher'
 import { NAV_MAIN, NAV_FOOT, NAV_MULTISIG, type NavItem } from './navItems'
 import { TabBar, showsTabBar } from './ui/TabBar'
-import { VeilWordmark } from './ui/VeilMark'
+import { VeilMark, VeilWordmark } from './ui/VeilMark'
 
 /** Shorten a Stellar address for the sidebar chip: `GDKF…9QX3`. */
 function shortAddress(addr: string): string {
   return addr.length > 12 ? `${addr.slice(0, 4)}…${addr.slice(-4)}` : addr
 }
 
+/**
+ * Collapsed or not, read from <html> (see lib/sidebarState.ts). The server and
+ * the hydrating client both report "expanded", so they agree; the real value
+ * follows a moment later. The layout itself never waits on this: CSS reads the
+ * attribute directly, so only tooltips and the toggle's label depend on it.
+ */
+function useSidebarCollapsed(): boolean {
+  return useSyncExternalStore(subscribeSidebar, isSidebarCollapsed, () => false)
+}
+
 function NavRow({
   item,
   active,
   onClick,
+  collapsed = false,
 }: {
   item: NavItem
   active: boolean
   onClick?: () => void
+  /** In the icon rail the label is hidden, so the row names itself on hover. */
+  collapsed?: boolean
 }) {
   return (
     <Link
       href={item.href}
       aria-current={active ? 'page' : undefined}
       onClick={onClick}
-      className="flex items-center justify-between rounded-xl px-[14px] py-[11px] transition-colors duration-150"
+      title={collapsed ? item.label : undefined}
+      className="veil-nav-row flex items-center justify-between rounded-xl px-[14px] py-[11px] transition-colors duration-150"
       style={{
         background: active ? 'var(--surface-md)' : 'transparent',
         border: `1px solid ${active ? 'var(--gold)' : 'transparent'}`,
@@ -70,10 +88,10 @@ function NavRow({
         {/* The link's accessible name is the visible text label, so the icon is
             decorative to a screen reader — same convention as TabBar. */}
         <item.Icon size={18} strokeWidth={1.5} aria-hidden="true" />
-        <span className="text-sm whitespace-nowrap">{item.label}</span>
+        <span className="veil-nav-label text-sm whitespace-nowrap">{item.label}</span>
       </span>
       {item.badge ? (
-        <span className="font-mono text-[11px] text-teal bg-[rgba(0,167,181,0.1)] rounded-pill px-2 py-[2px] whitespace-nowrap">
+        <span className="veil-hide-collapsed font-mono text-[11px] text-teal bg-[rgba(0,167,181,0.1)] rounded-pill px-2 py-[2px] whitespace-nowrap">
           {item.badge}
         </span>
       ) : null}
@@ -179,8 +197,10 @@ function NavDrawer({
         // `inert` removes all descendants from the tab order when the drawer is
         // closed, without hiding the panel from the DOM (which would break the
         // CSS transition). Broadly supported as of Chrome 102 / Firefox 112.
-        // @ts-expect-error — inert is not yet in React's HTML attribute types.
-        inert={open ? undefined : ''}
+        // The App Router runs React 19, which treats `inert` as a boolean: the
+        // empty string used before counted as false and left the closed
+        // drawer's links reachable by keyboard.
+        inert={!open}
       >
         <div className="flex items-center justify-between px-2 mb-[34px]">
           <Link href="/dashboard" aria-label="Veil home" onClick={onClose}>
@@ -216,6 +236,7 @@ export function AppShell({
   const [address, setAddress] = useState<string | null>(null)
   const [showMultisig, setShowMultisig] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const collapsed = useSidebarCollapsed()
 
   // The hamburger button — used to restore focus when the drawer closes.
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -265,8 +286,9 @@ export function AppShell({
 
   const initial = (profileName?.trim()?.[0] ?? 'V').toUpperCase()
 
-  // The nav tree is shared between the desktop sidebar and the mobile drawer.
-  const navContent = (onLinkClick?: () => void) => (
+  // The nav tree is shared between the desktop sidebar and the mobile drawer;
+  // only the sidebar ever collapses.
+  const navContent = (onLinkClick?: () => void, inRail = false) => (
     <nav className="flex flex-col gap-[2px]">
       {mainItems.map((item) => (
         <NavRow
@@ -274,6 +296,7 @@ export function AppShell({
           item={item}
           active={isActive(item.href)}
           onClick={onLinkClick}
+          collapsed={inRail}
         />
       ))}
 
@@ -285,6 +308,7 @@ export function AppShell({
           item={item}
           active={isActive(item.href)}
           onClick={onLinkClick}
+          collapsed={inRail}
         />
       ))}
     </nav>
@@ -293,35 +317,65 @@ export function AppShell({
   return (
     <div className="veil-app-shell min-h-screen flex bg-near-black text-off-white">
       {/* ── Desktop sidebar (lg and above) ───────────────────────────────── */}
-      <aside className="hidden lg:flex w-[248px] shrink-0 border-r border-border-dim px-5 pt-7 pb-6 flex-col sticky top-0 h-screen">
-        <div className="px-2">
-          <Link href="/dashboard" aria-label="Veil home">
-            <VeilWordmark />
+      <aside
+        id="veil-sidebar"
+        aria-label="Sidebar"
+        className="veil-sidebar hidden lg:flex shrink-0 flex-col sticky top-0 h-screen border-r border-border-dim"
+      >
+        <div className="veil-sidebar__head">
+          <Link href="/dashboard" aria-label="Veil home" className="flex items-center gap-[11px]">
+            <VeilMark size={26} />
+            <span
+              aria-hidden="true"
+              className="veil-hide-collapsed font-anton text-gold"
+              style={{ fontSize: 19, letterSpacing: '0.08em' }}
+            >
+              VEIL
+            </span>
           </Link>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(!isSidebarCollapsed())}
+            aria-controls="veil-sidebar"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="veil-sidebar__toggle"
+          >
+            {/* Both icons render and CSS picks one, so the right one shows
+                from first paint rather than after hydration. */}
+            <PanelLeftClose className="veil-hide-collapsed" size={18} strokeWidth={1.5} aria-hidden="true" />
+            <PanelLeftOpen className="veil-show-collapsed" size={18} strokeWidth={1.5} aria-hidden="true" />
+          </button>
         </div>
 
-        <div className="mt-[34px]">{navContent()}</div>
+        {/* The links scroll between the fixed head and account card, so the
+            last of them can be reached however short the window is. */}
+        <div className="veil-sidebar__scroll">{navContent(undefined, collapsed)}</div>
 
-        <div className="flex-1" />
-
-        <div className="bg-surface border border-border-dim rounded-2xl px-4 py-[14px] flex flex-col gap-[10px]">
-          <div className="flex items-center gap-[10px]">
-            <div className="w-[30px] h-[30px] rounded-full bg-surface-md border border-border-dim flex items-center justify-center text-xs text-gold font-bold shrink-0">
-              {initial}
-            </div>
-            <div className="flex flex-col gap-px min-w-0">
-              <div className="text-[13px] font-semibold whitespace-nowrap truncate">
-                {profileName ?? 'Your wallet'}
+        <div className="veil-sidebar__foot">
+          <div className="veil-sidebar__card bg-surface border border-border-dim rounded-2xl px-4 py-[14px] flex flex-col gap-[10px]">
+            <div className="flex items-center gap-[10px]">
+              <div
+                title={collapsed ? `${profileName ?? 'Your wallet'}${address ? ` · ${shortAddress(address)}` : ''}` : undefined}
+                className="w-[30px] h-[30px] rounded-full bg-surface-md border border-border-dim flex items-center justify-center text-xs text-gold font-bold shrink-0"
+              >
+                {initial}
               </div>
-              {address ? (
-                <div className="font-mono text-[11px] text-[rgba(246,247,248,0.45)] whitespace-nowrap">
-                  {shortAddress(address)}
+              <div className="veil-hide-collapsed flex flex-col gap-px min-w-0">
+                <div className="text-[13px] font-semibold whitespace-nowrap truncate">
+                  {profileName ?? 'Your wallet'}
                 </div>
-              ) : null}
+                {address ? (
+                  <div className="font-mono text-[11px] text-[rgba(246,247,248,0.45)] whitespace-nowrap">
+                    {shortAddress(address)}
+                  </div>
+                ) : null}
+              </div>
             </div>
+            <NetworkSwitcher className="veil-hide-collapsed" />
+            <CurrencyPicker className="veil-hide-collapsed" />
           </div>
-          <NetworkSwitcher />
-          <CurrencyPicker />
         </div>
       </aside>
 

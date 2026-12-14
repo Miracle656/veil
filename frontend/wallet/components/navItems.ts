@@ -18,7 +18,7 @@ import {
   Bot,
   CircleDollarSign,
   CreditCard,
-  Fingerprint,
+  KeyRound,
   LayoutGrid,
   House,
   Settings,
@@ -55,13 +55,13 @@ export const NAV_MAIN: NavItem[] = [
   { href: '/agent',     label: 'Agent',           Icon: Bot               },
   // In the menu so someone trying it can find it: its only way in used to be
   // a link at the bottom of Settings → Assistant allowance.
-  { href: '/pay-per-use', label: 'Pay per use',   Icon: Zap, badge: 'New' },
+  { href: '/pay-per-use', label: 'Pay per use',   Icon: Zap               },
   { href: '/names',     label: 'Names',           Icon: AtSign            },
 ]
 
 export const NAV_FOOT: NavItem[] = [
   { href: '/contacts',          label: 'Contacts', Icon: Users       },
-  { href: '/settings/passkeys', label: 'Passkeys', Icon: Fingerprint },
+  { href: '/settings/passkeys', label: 'Passkeys', Icon: KeyRound    },
   { href: '/settings',          label: 'Settings', Icon: Settings    },
 ]
 

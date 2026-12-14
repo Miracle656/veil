@@ -169,10 +169,10 @@ export default function BulkPayoutPage() {
 
   return (
     <div className="wallet-shell" style={{ padding: '1.5rem 1.25rem 4rem' }}>
-      <Nav title="Bulk Payout" onBack={() => router.push('/dashboard')} />
+      <Nav title="Bulk payout" onBack={() => router.push('/dashboard')} />
       <div style={{ maxWidth: 560, width: '100%', margin: '0 auto' }}>
         <div style={{ marginBottom: '1.5rem' }}>
-          <PageHeader eyebrow="Payroll" title="Bulk payout" />
+          <PageHeader title="Bulk payout" />
         </div>
 
         {step === 'input' && (
@@ -212,8 +212,8 @@ export default function BulkPayoutPage() {
         {step === 'review' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <Card>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', marginBottom: '0.625rem' }}>
-                {rows.length} RECIPIENT{rows.length === 1 ? '' : 'S'}
+              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', fontWeight: 500, marginBottom: '0.625rem' }}>
+                {rows.length} recipient{rows.length === 1 ? '' : 's'}
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 {Object.entries(totals).map(([key, amt]) => (

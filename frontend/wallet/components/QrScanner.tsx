@@ -153,7 +153,7 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
           <span style={{
-            fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic',
+            fontFamily: 'Lora, Georgia, serif', fontWeight: 600,
             fontSize: '1.125rem', color: 'var(--off-white)',
           }}>
             Scan Recipient QR

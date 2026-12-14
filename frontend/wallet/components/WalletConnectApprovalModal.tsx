@@ -191,7 +191,7 @@ export function WalletConnectApprovalModal() {
           overflowY: 'auto',
         }}
       >
-        <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem', marginBottom: '1rem' }}>
+        <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem', marginBottom: '1rem' }}>
           Transaction approval
         </h3>
 

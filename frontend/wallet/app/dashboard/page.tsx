@@ -33,7 +33,9 @@ import { derToRawSignature, hexToUint8Array } from '@veil/utils'
 import { useInvisibleWallet, type WebAuthnSignature } from '@veil/sdk'
 import { ensureWalletDeployed } from '@/lib/walletDeployment'
 import { getDueSchedules, updateSchedule, advanceNextRun, type PaymentSchedule } from '@/lib/schedules'
-import { Amount, Row, TokenIcon } from '@/components/ui/primitives'
+import { Eye, EyeOff } from 'lucide-react'
+import { formatTxAmount } from '@/lib/formatTxAmount'
+import { Amount, Row } from '@/components/ui/primitives'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { useActivityFeed, initActivityFeed, hydrateActivityFeed, appendActivityFeed } from '@/lib/activityFeed'
 import { mapOperations, mergeHistory, HISTORY_MAX_ROWS, HISTORY_PAGE_SIZE, type HorizonOperation } from '@/lib/walletHistory'
@@ -149,14 +151,6 @@ function DashboardPageContent() {
     if (!hideLoaded.current) return
     try { localStorage.setItem('veil_hide_amounts', hideAmounts ? '1' : '0') } catch { /* blocked storage */ }
   }, [hideAmounts])
-
-  // Time-of-day greeting is resolved after mount: the server's clock and the
-  // viewer's are not the same, and a mismatch breaks hydration.
-  const [greeting, setGreeting] = useState('Welcome back')
-  useEffect(() => {
-    const h = new Date().getHours()
-    setGreeting(h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening')
-  }, [])
 
   const priceOf = useCallback(
     (a: { code: string; issuer?: string | null }) =>
@@ -798,20 +792,26 @@ function DashboardPageContent() {
       <main className="wallet-main wallet-main--wide" style={{ paddingTop: '3rem', paddingBottom: '3rem' }}>
 
 
-        {/* ── Header row: greeting, hide-amounts, add money, send ── */}
+        {/* ── Header row: the screen's name, then the three things people
+            come here to do. Hiding balances is a setting of the view, so it
+            is an icon beside the title rather than a fourth action. ── */}
         <div className="vw-head">
-          <div>
-            <div className="vw-eyebrow">{greeting}</div>
-            <div className="vw-title">Your wallet</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <h1 className="vw-title">Your wallet</h1>
+            <button
+              type="button"
+              className="vw-iconbtn"
+              onClick={() => setHideAmounts(v => !v)}
+              aria-label={hideAmounts ? 'Show balances' : 'Hide balances'}
+              title={hideAmounts ? 'Show balances' : 'Hide balances'}
+            >
+              {hideAmounts ? <EyeOff size={18} strokeWidth={1.75} /> : <Eye size={18} strokeWidth={1.75} />}
+            </button>
           </div>
           <div className="vw-actions">
-            <button className="vw-pill" onClick={() => setHideAmounts(v => !v)}>
-              {hideAmounts ? 'Show balances' : 'Hide balances'}
-            </button>
-            <button className="vw-pill" onClick={() => setSep24Modal('deposit')}>Add money</button>
-            <button className="vw-pill" onClick={() => router.push('/send')}>
-              <span aria-hidden="true">↗</span> Send
-            </button>
+            <button className="vw-pill vw-pill--gold" onClick={() => setSep24Modal('deposit')}>Add money</button>
+            <button className="vw-pill" onClick={() => router.push('/send')}>Send</button>
+            <button className="vw-pill" onClick={() => router.push('/receive')}>Receive</button>
           </div>
         </div>
 
@@ -1007,7 +1007,7 @@ function DashboardPageContent() {
               </div>
               {reserveInfo && !hideAmounts && (
                 <div style={{ position: 'relative', marginTop: '10px', fontSize: '11px', color: '#0F0F0F', opacity: 0.8, lineHeight: 1.4 }}>
-                  Reserved: <strong>{reserveInfo.totalReserve.toFixed(1)} XLM</strong> ({reserveInfo.reason})
+                  <strong>{reserveInfo.totalReserve.toFixed(1)} XLM</strong> is set aside as the network&apos;s reserve for this account, so it can&apos;t be spent.
                 </div>
               )}
             </div>
@@ -1015,11 +1015,11 @@ function DashboardPageContent() {
             <div className="vw-panel" style={{ flex: 1, minWidth: 0, padding: '26px 28px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
                 <div className="vw-label">Earning</div>
-                <div className="vw-meta">Blend USDC pool</div>
+                <div className="vw-sub">Blend USDC pool</div>
               </div>
-              <p style={{ fontSize: '14px', color: 'rgba(246,247,248,0.6)', lineHeight: 1.7, marginTop: '16px' }}>
-                Idle USDC can earn in the Blend pool. Nothing is deposited automatically —
-                you approve every move with your passkey.
+              <p style={{ fontSize: '14px', color: 'rgba(246,247,248,0.6)', lineHeight: 1.7, marginTop: '12px' }}>
+                Idle USDC can earn interest in the Blend pool. Nothing is deposited
+                unless you approve it with your passkey.
               </p>
               <div style={{ flex: 1 }} />
               <button className="vw-pill" style={{ alignSelf: 'flex-start', marginTop: '18px' }} onClick={() => router.push('/earn')}>
@@ -1041,17 +1041,6 @@ function DashboardPageContent() {
             preview, gated on the privacy flag and the stealth flag. */}
         {isPrivacyEnabled() && isStealthEnabled() && <StealthSweepCard />}
 
-        {/* ── Portfolio summary: total value split by cash, lending, invest, and LP positions ── */}
-        {(assets.length > 0 || blendPositions.length > 0 || lpPositions.length > 0) && (
-          <PortfolioSummary
-            portfolio={portfolio}
-            currencyCode={currencyCode}
-            fxRate={fxRate}
-            hideAmounts={hideAmounts}
-            walletAddress={walletAddress}
-          />
-        )}
-
         {/* ── Two columns below the balance: assets wide on the left,
             activity and the agent narrow on the right, as the design has it.
             `.vw-center-col` and `.vw-rail` were written as flex children and
@@ -1064,7 +1053,7 @@ function DashboardPageContent() {
           <div className="vw-panel" style={{ padding: '8px 26px 16px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px', padding: '20px 0 4px' }}>
               <div className="vw-label">Activity</div>
-              <button className="vw-meta" style={{ background: 'none', border: 0, cursor: 'pointer' }} onClick={() => router.push('/activity')}>See all</button>
+              <button className="vw-link" onClick={() => router.push('/activity')}>See all</button>
             </div>
             {recent.length === 0 ? (
               <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '14px 0' }}>
@@ -1085,7 +1074,7 @@ function DashboardPageContent() {
                 <Amount className={`text-sm font-semibold shrink-0 ${tx.type === 'received' ? 'text-teal' : 'text-off-white'}`}>
                   {hideAmounts
                     ? '••••'
-                    : (tx.type === 'sent' ? '-' : tx.type === 'received' ? '+' : '') + tx.amount + ' ' + tx.asset}
+                    : (tx.type === 'sent' ? '-' : tx.type === 'received' ? '+' : '') + formatTxAmount(tx.amount) + ' ' + tx.asset}
                 </Amount>
               </Row>
             ))}
@@ -1093,69 +1082,37 @@ function DashboardPageContent() {
 
           {/* ── Agent card (center bottom) ── */}
           <div className="vw-agent">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: 'rgba(183,172,232,0.16)', border: '1px solid rgba(183,172,232,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px', color: '#B7ACE8', flexShrink: 0 }}>✦</div>
-              <div className="vw-label vw-label--lilac">Agent</div>
-            </div>
-            <div style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontWeight: 600, fontSize: '19px', lineHeight: 1.4 }}>
-              &ldquo;Swap 10 XLM to USDC and send it to Ada.&rdquo;
-            </div>
-            <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.55)', lineHeight: 1.6 }}>
-              It builds the transactions. You sign each one with your passkey.
+            <div className="vw-label">Agent</div>
+            <p style={{ fontSize: '14px', color: 'rgba(246,247,248,0.6)', lineHeight: 1.7 }}>
+              Type what you want done, for example &ldquo;swap 10 XLM to USDC and send it to
+              Ada&rdquo;. It prepares the transactions and you approve each one with your passkey.
             </p>
-            <button
-              onClick={() => router.push('/agent')}
-              style={{ border: '1px solid rgba(183,172,232,0.35)', color: '#B7ACE8', background: 'none', borderRadius: '100px', padding: '10px 20px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', marginTop: '4px' }}
-            >
+            <button className="vw-pill" style={{ alignSelf: 'flex-start', marginTop: '6px' }} onClick={() => router.push('/agent')}>
               Open agent
             </button>
           </div>
         </div>
 
-        {/* ── Right rail: the single asset list. Fed by the same portfolio
-            lines the buckets above use — one implementation, one source of
-            truth (#740). */}
+        {/* ── Assets: the home screen's one list of holdings, wide on the
+            left. It is the same buildPortfolio result the plate reads (#740),
+            so the two never disagree. A second, plainer "Assets" list used to
+            sit here under a full-width "Portfolio" card, which showed every
+            token twice on one screen; this card replaced both. */}
         <div className="vw-rail">
-          <div className="vw-panel" style={{ padding: '8px 28px 18px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px', padding: '20px 0 6px' }}>
-              <div className="vw-label">Assets</div>
-              <button className="vw-meta" style={{ background: 'none', border: 0, cursor: 'pointer' }} onClick={() => router.push('/assets')}>Manage</button>
-            </div>
-            {loading && portfolio.lines.length === 0 ? (
-              <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '16px 0' }}>Loading…</p>
-            ) : portfolio.lines.length === 0 ? (
-              <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '16px 0' }}>
-                No assets yet. Fund this address to get started.
-              </p>
-            ) : portfolio.lines.map((line) => (
-              <Row
-                key={line.code + '-' + (line.issuer ?? 'native')}
-                className="vw-listrow"
-                onClick={() => router.push(
-                  line.issuer && line.status !== 'unresolved'
-                    ? '/token/' + line.code + '?issuer=' + line.issuer
-                    : '/token/' + line.code,
-                )}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
-                  <TokenIcon code={line.code} size={38} />
-                  <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-                    <span style={{ fontSize: '15px', fontWeight: 600 }}>{line.code}</span>
-                    <span className="vw-meta">
-                      {hideAmounts
-                        ? '••••'
-                        : line.status === 'unresolved'
-                          ? 'Unknown contract'
-                          : parseFloat(line.amount).toFixed(4) + ' ' + line.code}
-                    </span>
-                  </span>
-                </span>
-                <Amount className="text-[15px] font-semibold shrink-0">
-                  {hideAmounts ? '••••' : (line.valueUsd !== null ? usd(line.valueUsd) : '—')}
-                </Amount>
-              </Row>
-            ))}
-          </div>
+          <PortfolioSummary
+            portfolio={portfolio}
+            currencyCode={currencyCode}
+            fxRate={fxRate}
+            hideAmounts={hideAmounts}
+            walletAddress={walletAddress}
+            loading={loading}
+            onManage={() => router.push('/assets')}
+            onOpenLine={(line) => router.push(
+              line.issuer && line.status !== 'unresolved'
+                ? '/token/' + line.code + '?issuer=' + line.issuer
+                : '/token/' + line.code,
+            )}
+          />
         </div>
         </div>
 

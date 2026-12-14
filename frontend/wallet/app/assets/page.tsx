@@ -304,7 +304,7 @@ export default function AssetsPage() {
           </svg>
           Dashboard
         </button>
-        <p style={navTitleStyle}>ASSETS</p>
+        <p style={navTitleStyle}>Assets</p>
         <button onClick={() => void loadAccount()} title="Refresh" style={{ ...backButtonStyle, color: 'rgba(246,247,248,0.55)' }}>
           Refresh
         </button>
@@ -312,7 +312,6 @@ export default function AssetsPage() {
 
       <main className="wallet-main">
         <div style={{ marginBottom: '1.5rem' }}>
-          <p style={eyebrowStyle}>TRUSTLINES &amp; RESERVES</p>
           <h1 style={headingStyle}>Manage the assets you hold</h1>
           <p style={{ color: 'rgba(246,247,248,0.52)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 460 }}>
             Classic Stellar assets need a trustline before they can be received. {TRUSTLINE_RESERVE_EXPLANATION}
@@ -379,7 +378,7 @@ export default function AssetsPage() {
             <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
               <RegisteredAssetMark code="USDT0" meta={issuerMeta[`USDT0:${USDT0_MAINNET_ISSUER}`]} />
               <div style={{ minWidth: 0 }}>
-                <h2 style={{ ...sectionHeadingStyle, color: '#26A17B' }}>Featured Asset: USDT0 (Tether USD)</h2>
+                <h2 style={{ ...sectionHeadingStyle, color: '#26A17B' }}>Featured asset: USDT0 (Tether USD)</h2>
                 <p style={{ color: 'rgba(246,247,248,0.7)', fontSize: '0.85rem', marginBottom: '0.75rem' }}>
                   Tether&apos;s USD stablecoin bridged to Stellar. Adding a USDT0 trustline requires locking <strong>0.5 XLM</strong> of refundable reserve upfront.
                 </p>
@@ -463,7 +462,7 @@ export default function AssetsPage() {
             <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
               <RegisteredAssetMark code="USDY" meta={issuerMeta[`USDY:${USDY_MAINNET_ISSUER}`]} />
               <div style={{ minWidth: 0 }}>
-                <h2 style={{ ...sectionHeadingStyle, color: 'var(--gold)' }}>Featured Asset: USDY (Ondo US Dollar Yield)</h2>
+                <h2 style={{ ...sectionHeadingStyle, color: 'var(--gold)' }}>Featured asset: USDY (Ondo US Dollar Yield)</h2>
                 <p style={{ color: 'rgba(246,247,248,0.7)', fontSize: '0.85rem', marginBottom: '0.5rem' }}>
                   Ondo&apos;s US Treasuries-backed, yield-bearing token.
                 </p>
@@ -681,24 +680,14 @@ const backButtonStyle: CSSProperties = {
 }
 
 const navTitleStyle: CSSProperties = {
-  fontSize: '0.75rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  letterSpacing: '0.08em',
-  color: 'var(--warm-grey)',
-}
-
-const eyebrowStyle: CSSProperties = {
-  fontSize: '0.75rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  color: 'var(--warm-grey)',
-  letterSpacing: '0.08em',
-  marginBottom: '0.5rem',
+  fontSize: '0.875rem',
+  fontWeight: 600,
+  color: 'var(--off-white)',
 }
 
 const headingStyle: CSSProperties = {
   fontFamily: 'Lora, Georgia, serif',
   fontWeight: 600,
-  fontStyle: 'italic',
   fontSize: '1.9rem',
   lineHeight: 1.1,
   marginBottom: '0.5rem',
@@ -767,7 +756,10 @@ function primaryButtonStyle(disabled: boolean): CSSProperties {
     fontWeight: 600,
     fontSize: '0.875rem',
     cursor: disabled ? 'not-allowed' : 'pointer',
-    whiteSpace: 'nowrap',
+    // Wraps rather than running past the card when the label is long, as
+    // "Insufficient XLM (needs 0.5 XLM reserve plus fee)" does on a phone.
+    maxWidth: '100%',
+    textAlign: 'center',
   }
 }
 

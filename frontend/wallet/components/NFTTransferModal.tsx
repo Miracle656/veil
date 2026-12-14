@@ -85,8 +85,8 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
           <div>
-            <span style={{ fontSize: '0.75rem', color: 'var(--gold, #FDDA24)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              CAP-46 Transfer
+            <span style={{ fontSize: '0.8125rem', color: 'var(--gold, #FDDA24)', fontWeight: 600 }}>
+              CAP-46 transfer
             </span>
             <h2 id="nft-transfer-title" style={{ margin: '0.25rem 0 0', fontSize: '1.25rem', fontWeight: 600, color: 'var(--off-white)' }}>
               Transfer Token #{token.tokenId}

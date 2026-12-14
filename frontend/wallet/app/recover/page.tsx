@@ -281,7 +281,7 @@ export default function RecoverPage() {
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', marginBottom: '2.5rem' }}>
           <VeilMark size={48} />
           <div style={{ textAlign: 'center' }}>
-            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem' }}>
+            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem' }}>
               Recover wallet
             </h1>
             <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.375rem', lineHeight: 1.6 }}>
@@ -329,8 +329,8 @@ export default function RecoverPage() {
             </div>
 
             <div>
-              <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                WALLET ADDRESS
+              <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                Wallet address
               </label>
               <input
                 className="input-field mono"
@@ -348,8 +348,8 @@ export default function RecoverPage() {
 
             {tab === 'paper' && (
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  12-WORD RECOVERY PHRASE
+                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  12-word recovery phrase
                 </label>
                 <textarea
                   className="input-field mono"

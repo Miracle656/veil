@@ -247,9 +247,8 @@ export default function PrivateSendPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <span
               style={{
-                fontFamily: 'Anton, Impact, sans-serif',
+                fontWeight: 600,
                 fontSize: '0.6875rem',
-                letterSpacing: '0.08em',
                 background: 'rgba(0,167,181,0.15)',
                 color: 'var(--teal)',
                 padding: '0.2rem 0.5rem',
@@ -257,7 +256,7 @@ export default function PrivateSendPage() {
                 border: '1px solid rgba(0,167,181,0.3)',
               }}
             >
-              TESTNET POOL
+              Testnet pool
             </span>
           </div>
         </div>
@@ -270,7 +269,6 @@ export default function PrivateSendPage() {
               style={{
                 fontFamily: 'Lora, Georgia, serif',
                 fontWeight: 600,
-                fontStyle: 'italic',
                 fontSize: '1.5rem',
                 color: 'var(--off-white)',
               }}
@@ -320,13 +318,12 @@ export default function PrivateSendPage() {
                 <label
                   htmlFor="private-recipient-input"
                   style={{
-                    fontFamily: 'Anton, Impact, sans-serif',
-                    fontSize: '0.75rem',
-                    letterSpacing: '0.06em',
-                    color: 'rgba(246,247,248,0.5)',
+                    fontWeight: 500,
+                    fontSize: '0.8125rem',
+                    color: 'rgba(246,247,248,0.6)',
                   }}
                 >
-                  RECIPIENT (CONTACT OR ADDRESS)
+                  Recipient (contact or address)
                 </label>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <button
@@ -538,7 +535,7 @@ export default function PrivateSendPage() {
                 }}
               >
                 <div>
-                  <span style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', textTransform: 'uppercase' }}>To</span>
+                  <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>To</span>
                   <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--off-white)' }}>
                     {recipient.slice(0, 10)}...{recipient.slice(-8)}
                   </p>
@@ -555,8 +552,8 @@ export default function PrivateSendPage() {
               {/* Balance display. The shielded balance is unknown until the pool
                   syncs; the row says so rather than showing a confident zero. */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '0.75rem', letterSpacing: '0.06em', color: 'rgba(246,247,248,0.5)' }}>
-                  SHIELDED PRIVATE BALANCE (XLM)
+                <span style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+                  Shielded private balance (XLM)
                 </span>
                 <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', color: 'var(--teal)' }}>
                   {balanceSyncing ? 'Syncing…' : privateBalanceStroops === null ? 'Unavailable' : `${stroopsToXlm(privateBalanceStroops)} XLM`}
@@ -605,7 +602,7 @@ export default function PrivateSendPage() {
                     borderRadius: '0.375rem',
                     padding: '0.25rem 0.5rem',
                     fontSize: '0.6875rem',
-                    fontFamily: 'Anton, Impact, sans-serif',
+                    fontWeight: 600,
                     cursor: 'pointer',
                   }}
                 >
@@ -657,8 +654,8 @@ export default function PrivateSendPage() {
                 marginBottom: '1.25rem',
               }}
             >
-              <h3 style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)', marginBottom: '1rem' }}>
-                TRANSFER SUMMARY
+              <h3 style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', marginBottom: '1rem' }}>
+                Transfer summary
               </h3>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0', borderBottom: '1px solid var(--border-dim)' }}>
@@ -753,7 +750,7 @@ export default function PrivateSendPage() {
             }}
           >
             <Loader2 size={36} color="var(--gold)" className="animate-spin" style={{ margin: '0 auto 1.25rem' }} />
-            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontSize: '1.25rem', color: 'var(--off-white)', marginBottom: '0.5rem' }}>
+            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.25rem', color: 'var(--off-white)', marginBottom: '0.5rem' }}>
               Proving and submitting…
             </h3>
             <p style={{ fontSize: '0.8125rem', color: 'var(--gold)', fontFamily: 'Inconsolata, monospace', marginBottom: '1.5rem' }}>
@@ -780,7 +777,7 @@ export default function PrivateSendPage() {
               }}
             >
               <CheckCircle2 size={44} color="var(--teal)" style={{ margin: '0 auto 1rem' }} />
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontSize: '1.375rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.375rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
                 Private send submitted
               </h2>
               <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', marginBottom: '1.5rem' }}>
@@ -800,8 +797,8 @@ export default function PrivateSendPage() {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                  <span style={{ fontSize: '0.6875rem', color: 'rgba(246,247,248,0.4)', textTransform: 'uppercase' }}>
-                    TRANSACTION HASH
+                  <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+                    Transaction hash
                   </span>
                   <button
                     type="button"

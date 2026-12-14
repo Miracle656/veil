@@ -187,7 +187,7 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
       >
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-          <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontSize: '1.25rem', color: 'var(--off-white)', margin: 0 }}>
+          <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.25rem', color: 'var(--off-white)', margin: 0 }}>
             {title}
           </h2>
           <button
@@ -202,8 +202,8 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
         {/* Anchor selector */}
         {anchors.length > 1 && (
           <div style={{ marginBottom: '1rem' }}>
-            <label style={{ fontSize: '0.75rem', color: 'var(--warm-grey)', fontFamily: 'Anton, sans-serif', letterSpacing: '0.08em', display: 'block', marginBottom: '0.375rem' }}>
-              ANCHOR
+            <label style={{ fontSize: '0.8125rem', color: 'var(--warm-grey)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
+              Anchor
             </label>
             <select
               value={anchor}
@@ -222,8 +222,8 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
 
         {/* Asset selector */}
         <div style={{ marginBottom: '1.25rem' }}>
-          <label style={{ fontSize: '0.75rem', color: 'var(--warm-grey)', fontFamily: 'Anton, sans-serif', letterSpacing: '0.08em', display: 'block', marginBottom: '0.375rem' }}>
-            ASSET
+          <label style={{ fontSize: '0.8125rem', color: 'var(--warm-grey)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
+            Asset
           </label>
           <select
             value={assetCode}

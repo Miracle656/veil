@@ -16,14 +16,25 @@
  */
 
 import { useMemo, useState } from 'react'
+import Image from 'next/image'
 import { useRouter } from 'next/navigation'
-import { ExternalLink } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 
 import { ConnectDAppModal } from '@/components/ConnectDAppModal'
 import { VeilMark } from '@/components/ui/VeilMark'
-import { Card, Glyph, Mono, PageHeader, SectionLabel } from '@/components/ui/primitives'
+import { Card, PageHeader } from '@/components/ui/primitives'
 import { openDappInNewTab } from '@/lib/dapps'
+import { dappLogo } from '@/lib/dappLogos'
 import { filterDapps, type DappEntry } from '@veil/dapps'
+
+/** The host people recognise, without the scheme in front of it. */
+function hostOf(origin: string): string {
+  try {
+    return new URL(origin).host
+  } catch {
+    return origin
+  }
+}
 
 export default function DappsPage() {
   const router = useRouter()
@@ -63,7 +74,6 @@ export default function DappsPage() {
 
       <main className="wallet-main">
         <PageHeader
-          eyebrow="Discover"
           title="dApps"
           action={
             <button
@@ -76,60 +86,35 @@ export default function DappsPage() {
           }
         />
 
-        <Card className="mt-5">
-          <SectionLabel>Discovery, not embedding</SectionLabel>
-          <p style={{ marginTop: '0.625rem', fontSize: '0.875rem', lineHeight: 1.6, color: 'rgba(246,247,248,0.72)' }}>
-            Veil never hosts a browser inside the wallet — that would put a
-            signing surface inside a signing surface with none of the isolation.
-            Every dApp below opens in <strong style={{ color: 'var(--off-white)' }}>its own browser tab</strong>,
-            from the curated allow-list shared with the mobile app. When one
-            asks to connect, approve it here through WalletConnect — the
-            wallet, not the page, does the signing.
-          </p>
-          <p style={{ marginTop: '0.625rem', fontSize: '0.875rem', lineHeight: 1.6, color: 'rgba(246,247,248,0.72)' }}>
-            A dApp you approved to spend your tokens keeps that permission after you disconnect.{' '}
-            <button
-              type="button"
-              onClick={() => router.push('/settings/allowances')}
-              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--gold)', fontSize: 'inherit', textDecoration: 'underline' }}
-            >
-              See spending permissions
-            </button>
-          </p>
-        </Card>
+        <p className="vw-dapps-intro">
+          Apps built on Stellar that work with Veil. Each one opens in its own
+          tab. When it asks to connect, you approve it here, and only the wallet
+          can sign for you.
+        </p>
+        <p className="vw-dapps-note">
+          Apps you let spend your tokens keep that permission after you disconnect.{' '}
+          <button type="button" className="vw-dapps-note__link" onClick={() => router.push('/settings/allowances')}>
+            See spending permissions
+          </button>
+        </p>
 
         {/* Search — matches name and category, like the mobile directory. */}
         <input
           type="search"
+          className="vw-dapps-search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search by name or category"
           aria-label="Search dApps"
-          style={{
-            marginTop: '1.5rem',
-            width: '100%',
-            maxWidth: 420,
-            padding: '0.625rem 0.875rem',
-            borderRadius: 8,
-            border: '1px solid rgba(246,247,248,0.16)',
-            background: 'rgba(246,247,248,0.04)',
-            color: 'var(--off-white)',
-            fontSize: '0.875rem',
-            outline: 'none',
-          }}
         />
-
-        <p style={{ marginTop: '1rem', fontSize: '0.75rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'rgba(246,247,248,0.45)' }}>
-          {isEmpty ? 'No matches' : `${results.length} ${results.length === 1 ? 'dApp' : 'dApps'}`}
-        </p>
 
         {isEmpty ? (
           <Card className="mt-4 text-center">
-            <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.0625rem', color: 'var(--off-white)' }}>
+            <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--off-white)' }}>
               No dApps match &ldquo;{query.trim()}&rdquo;
             </p>
             <p style={{ marginTop: '0.5rem', fontSize: '0.8125rem', lineHeight: 1.6, color: 'rgba(246,247,248,0.6)' }}>
-              Try a category like Swap, Trade or Learn — or clear the search to
+              Try a category like Swap, Trade or Learn, or clear the search to
               see everything Veil supports.
             </p>
             <button
@@ -141,38 +126,30 @@ export default function DappsPage() {
             </button>
           </Card>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2" style={{ marginTop: '0.75rem' }}>
-            {results.map((dapp) => (
-              <Card key={dapp.id} className="flex flex-col gap-3.5">
-                <div className="flex items-center gap-3">
-                  <Glyph tone="gold">{dapp.name.slice(0, 1)}</Glyph>
-                  <div className="min-w-0">
-                    <div style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.0625rem', color: 'var(--off-white)' }}>
-                      {dapp.name}
-                    </div>
-                    <Mono>{dapp.origin}</Mono>
-                  </div>
-                </div>
-
-                <p style={{ fontSize: '0.8125rem', lineHeight: 1.55, color: 'rgba(246,247,248,0.6)', flex: 1 }}>
-                  {dapp.description}
-                </p>
-
-                <div className="flex items-center justify-between gap-3">
-                  <span style={{ fontSize: '0.6875rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'rgba(246,247,248,0.4)' }}>
-                    {dapp.category}
+          <div className="vw-dapps">
+            {results.map((dapp) => {
+              const logo = dappLogo(dapp.id)
+              return (
+                <button key={dapp.id} type="button" className="vw-dapp" onClick={() => handleOpen(dapp)}>
+                  <span className="vw-dapp__head">
+                    <span className="vw-dapp__logo">
+                      {logo ? (
+                        <Image src={logo} alt="" width={44} height={44} />
+                      ) : (
+                        <span className="vw-dapp__initial" aria-hidden="true">{dapp.name.slice(0, 1)}</span>
+                      )}
+                    </span>
+                    <span className="vw-dapp__title">
+                      <span className="vw-dapp__name">{dapp.name}</span>
+                      <span className="vw-dapp__meta">{dapp.category} · {hostOf(dapp.origin)}</span>
+                    </span>
+                    <ArrowUpRight className="vw-dapp__open" size={18} strokeWidth={1.75} aria-hidden="true" />
                   </span>
-                  <button
-                    className="btn-ghost"
-                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', fontSize: '0.8125rem' }}
-                    onClick={() => handleOpen(dapp)}
-                  >
-                    <ExternalLink size={15} strokeWidth={1.5} aria-hidden="true" />
-                    Open in new tab
-                  </button>
-                </div>
-              </Card>
-            ))}
+                  <span className="vw-dapp__desc">{dapp.description}</span>
+                  <span className="sr-only">Opens in a new tab.</span>
+                </button>
+              )
+            })}
           </div>
         )}
 
@@ -180,10 +157,8 @@ export default function DappsPage() {
           <p style={{ marginTop: '1rem', fontSize: '0.8125rem', color: 'var(--teal)' }}>{error}</p>
         )}
 
-        <p style={{ marginTop: '1.5rem', fontSize: '0.75rem', lineHeight: 1.6, color: 'rgba(246,247,248,0.4)' }}>
-          The directory is curated — every origin is vetted before it lands here.
-          Prefer not to open anything? Use <strong style={{ color: 'rgba(246,247,248,0.6)' }}>Connect dApp</strong> to
-          pair with a WalletConnect QR code or URI directly.
+        <p className="vw-dapps-note" style={{ marginTop: '1.5rem' }}>
+          Have a connection code from an app instead? Use <strong style={{ color: 'rgba(246,247,248,0.75)', fontWeight: 600 }}>Connect dApp</strong>.
         </p>
 
         <ConnectDAppModal

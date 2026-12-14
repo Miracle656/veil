@@ -73,7 +73,6 @@ export function MultisigGate({ children }: { children: ReactNode }) {
               style={{
                 fontFamily: 'Lora, Georgia, serif',
                 fontWeight: 600,
-                fontStyle: 'italic',
                 fontSize: '1.25rem',
                 color: 'var(--off-white)',
                 marginBottom: '0.5rem',

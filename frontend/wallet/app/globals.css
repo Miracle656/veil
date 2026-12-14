@@ -117,7 +117,9 @@ body {
 }
 .btn-gold:hover   { filter: brightness(0.95); }
 .btn-gold:active  { transform: scale(0.98); }
-.btn-gold:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+/* Not yet: a muted surface. Gold at 40% turns olive on a dark ground and reads
+   as a different button rather than this one unavailable. */
+.btn-gold:disabled { background: rgba(255,255,255,0.06); color: rgba(246,247,248,0.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08); filter: none; cursor: not-allowed; transform: none; }
 
 .btn-ghost {
   display: inline-flex;
@@ -348,39 +350,6 @@ body {
   border-top-color: var(--off-white);
 }
 
-/* ── Biometric pulse ring (landing / create screen) ─────────────────── */
-@keyframes pulse-ring {
-  0%   { transform: scale(0.92); opacity: 0.7; }
-  70%  { transform: scale(1.18); opacity: 0;   }
-  100% { transform: scale(0.92); opacity: 0;   }
-}
-@keyframes pulse-ring-2 {
-  0%   { transform: scale(0.92); opacity: 0.4; }
-  70%  { transform: scale(1.36); opacity: 0;   }
-  100% { transform: scale(0.92); opacity: 0;   }
-}
-.biometric-pulse {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.biometric-pulse::before,
-.biometric-pulse::after {
-  content: '';
-  position: absolute;
-  inset: -12px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(253, 218, 36, 0.55);
-  pointer-events: none;
-}
-.biometric-pulse::before {
-  animation: pulse-ring 2.4s var(--ease) infinite;
-}
-.biometric-pulse::after {
-  animation: pulse-ring-2 2.4s var(--ease) 0.8s infinite;
-}
-
 /* ── Wallet shell layout ─────────────────────────────────────────────── */
 .wallet-shell {
   min-height: 100dvh;
@@ -463,6 +432,89 @@ body {
    than deleted from 24 page files. .wallet-main keeps its centred measure but
    drops the horizontal padding the shell already provides. */
 .veil-app-shell .wallet-nav { display: none; }
+
+/* ── Desktop sidebar ─────────────────────────────────────────────────────
+   Head and account card stay put; the links between them scroll, so every
+   destination is reachable on a short window. Collapsing to an icon rail is a
+   stored choice that the root layout's script puts on <html> before first
+   paint (lib/sidebarState.ts), so a collapsed sidebar never flashes open. */
+.veil-sidebar {
+  width: 248px;
+  overflow: hidden;
+  transition: width 180ms ease;
+}
+.veil-sidebar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 28px 16px 0 28px;
+}
+.veil-sidebar__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: rgba(246,247,248,0.55);
+  transition: color 150ms ease, background 150ms ease;
+}
+.veil-sidebar__toggle:hover { color: var(--off-white); background: var(--surface-md); }
+.veil-sidebar__toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.veil-sidebar__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 26px 20px 16px;
+  /* Soft top and bottom edges: a link scrolled under the head or down to the
+     account card fades out instead of being cut in half. The padding keeps
+     the first and last links clear of the fade when nothing is scrolled. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+}
+.veil-sidebar__foot { padding: 4px 20px 24px; }
+.veil-show-collapsed { display: none; }
+
+html[data-sidebar='collapsed'] .veil-sidebar { width: 76px; }
+html[data-sidebar='collapsed'] .veil-sidebar__head {
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px 0 0;
+}
+html[data-sidebar='collapsed'] .veil-sidebar__scroll { padding: 20px 14px 16px; }
+html[data-sidebar='collapsed'] .veil-sidebar__foot { padding: 4px 14px 20px; }
+html[data-sidebar='collapsed'] .veil-sidebar .veil-hide-collapsed { display: none; }
+html[data-sidebar='collapsed'] .veil-sidebar .veil-show-collapsed { display: block; }
+html[data-sidebar='collapsed'] .veil-sidebar .veil-nav-row {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+/* Hidden from sight but still the link's accessible name. */
+html[data-sidebar='collapsed'] .veil-sidebar .veil-nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+html[data-sidebar='collapsed'] .veil-sidebar__card {
+  align-items: center;
+  padding: 8px 0;
+  background: transparent;
+  border-color: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .veil-sidebar { transition: none; }
+}
+
 .veil-app-shell .wallet-shell { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .veil-app-shell .wallet-main { padding-left: 0; padding-right: 0; }
 
@@ -485,16 +537,21 @@ body {
 .wallet-main--wide { max-width: none; }
 
 .vw-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
-.vw-eyebrow { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(246,247,248,0.4); font-weight: 700; }
-.vw-title { font-family: var(--font-lora), 'Lora', Georgia, serif; font-style: italic; font-weight: 600; font-size: 30px; margin-top: 3px; }
+.vw-title { font-family: var(--font-lora), 'Lora', Georgia, serif; font-weight: 600; font-size: 30px; line-height: 1.15; letter-spacing: -0.02em; }
 .vw-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .vw-pill { border: 1px solid rgba(255,255,255,0.1); background: var(--surface-md); border-radius: 100px; padding: 9px 18px; font-size: 13px; font-weight: 500; color: rgba(246,247,248,0.72); cursor: pointer; white-space: nowrap; }
 .vw-pill:hover { border-color: var(--gold); color: var(--off-white); }
 .vw-pill--gold { background: var(--gold); color: var(--near-black); border-color: var(--gold); font-weight: 600; padding: 10px 22px; display: inline-flex; align-items: center; gap: 7px; }
 .vw-pill--gold:hover { filter: brightness(0.95); color: var(--near-black); }
+.vw-iconbtn { width: 34px; height: 34px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid rgba(255,255,255,0.1); background: var(--surface-md); color: rgba(246,247,248,0.7); cursor: pointer; }
+.vw-iconbtn:hover { color: var(--off-white); border-color: rgba(255,255,255,0.25); }
 
 .vw-row { display: flex; gap: 20px; margin-top: 20px; align-items: stretch; }
 .vw-row--first { margin-top: 26px; }
+/* Top-aligned columns side by side. Stacked on a narrow screen they must
+   stretch, or each one shrinks to its own content's width. */
+.vw-row--top { align-items: flex-start; }
+@media (max-width: 1023px) { .vw-row--top { align-items: stretch; } }
 .vw-panel { background: rgba(255,255,255,0.03); border: 1px solid var(--border-dim); border-radius: 26px; box-sizing: border-box; display: flex; flex-direction: column; }
 .vw-grow { flex: 1; min-width: 0; }
 .vw-side { width: 420px; flex-shrink: 0; display: flex; flex-direction: column; gap: 20px; }
@@ -622,13 +679,286 @@ body {
 .vw-silver__delta--down { color: #9E332B; background: rgba(158,51,43,0.13); }
 .vw-silver__sub { font-family: var(--font-inconsolata), 'Inconsolata', monospace; font-size: 13px; color: rgba(15,15,15,0.6); }
 
-.vw-label { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold); }
-.vw-label--lilac { color: #B7ACE8; }
+/* Card titles: sentence case, readable size, the card's own colour. */
+.vw-label { font-size: 15px; font-weight: 600; letter-spacing: -0.005em; color: var(--off-white); }
+/* Machine values only: addresses and hashes. */
 .vw-meta { font-family: var(--font-inconsolata), 'Inconsolata', monospace; font-size: 12px; color: rgba(246,247,248,0.4); }
+/* Plain text links beside a card title ("See all", "Manage"). */
+.vw-link { background: none; border: 0; padding: 0; cursor: pointer; font-size: 13px; font-weight: 500; color: rgba(246,247,248,0.6); }
+.vw-link:hover { color: var(--gold); }
+.vw-sub { font-size: 13px; color: rgba(246,247,248,0.5); }
 .vw-listrow { display: flex; justify-content: space-between; align-items: center; padding: 16px 0; border-bottom: 1px solid rgba(255,255,255,0.06); width: 100%; background: none; border-left: 0; border-right: 0; border-top: 0; color: var(--off-white); cursor: pointer; text-align: left; transition: transform 160ms var(--ease-out); }
 .vw-listrow:last-child { border-bottom: none; }
+/* Assets card rows (components/PortfolioSummary.tsx). The row is the button;
+   the cost recorder some lines carry sits under it, outside the button, so the
+   line wrapper owns the divider. The row bleeds 10px past the card's text edge
+   so its hover fill does not touch the words. */
+.vw-assetline { border-bottom: 1px solid rgba(255,255,255,0.06); }
+.vw-assetline:last-child { border-bottom: none; }
+.vw-assetrow { color: var(--off-white); gap: 16px; }
+button.vw-assetrow {
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  padding: 14px 10px;
+  border-radius: 14px;
+  transition: background 150ms ease;
+}
+button.vw-assetrow:hover { background: rgba(255,255,255,0.035); }
+button.vw-assetrow:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.vw-assetrow__name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-assetrow__sub { font-size: 13px; color: rgba(246,247,248,0.5); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-assetline__basis { margin: -4px 0 14px auto; max-width: 320px; font-size: 11px; line-height: 1.5; color: rgba(246,247,248,0.55); text-align: right; }
+
+/* ── dApps directory (app/dapps/page.tsx) ───────────────────────────────────
+   Each card is one button: the whole card opens the app in a new tab. */
+.vw-dapps-intro { margin-top: 0.75rem; max-width: 640px; font-size: 0.9375rem; line-height: 1.6; color: rgba(246,247,248,0.68); }
+.vw-dapps-note { margin-top: 0.5rem; max-width: 640px; font-size: 0.8125rem; line-height: 1.6; color: rgba(246,247,248,0.5); }
+.vw-dapps-note__link { background: none; border: 0; padding: 0; cursor: pointer; font-size: inherit; color: var(--gold); }
+.vw-dapps-note__link:hover { text-decoration: underline; }
+.vw-dapps-search {
+  display: block;
+  margin-top: 1.5rem;
+  width: 100%;
+  max-width: 420px;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--border-dim);
+  background: rgba(255,255,255,0.03);
+  color: var(--off-white);
+  font-size: 0.875rem;
+  outline: none;
+}
+.vw-dapps-search:focus { border-color: rgba(253,218,36,0.5); }
+.vw-dapps { display: grid; grid-template-columns: 1fr; gap: 16px; margin-top: 1.25rem; }
+@media (min-width: 640px) { .vw-dapps { grid-template-columns: 1fr 1fr; } }
+.vw-dapp {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  padding: 22px 24px;
+  border-radius: 22px;
+  border: 1px solid var(--border-dim);
+  background: rgba(255,255,255,0.03);
+  color: var(--off-white);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.vw-dapp:hover { border-color: rgba(255,255,255,0.18); background: rgba(255,255,255,0.045); }
+.vw-dapp:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.vw-dapp__head { display: flex; align-items: center; gap: 14px; }
+.vw-dapp__logo {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--surface-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.vw-dapp__logo img { width: 100%; height: 100%; object-fit: cover; }
+.vw-dapp__initial { font-weight: 700; color: var(--gold); }
+.vw-dapp__title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vw-dapp__name { font-size: 15px; font-weight: 600; }
+.vw-dapp__meta { font-size: 13px; color: rgba(246,247,248,0.5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-dapp__open { margin-left: auto; flex-shrink: 0; color: rgba(246,247,248,0.35); transition: color 150ms ease; }
+.vw-dapp:hover .vw-dapp__open { color: var(--gold); }
+.vw-dapp__desc { font-size: 13.5px; line-height: 1.55; color: rgba(246,247,248,0.62); }
+
+/* ── Two columns: a main one and a 340px side one (Earn, asset pages) ───────
+   The side column comes first in the page, so a phone shows it first;
+   row-reverse puts it on the right on a wide screen. */
+.vw-split { display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 20px; margin-top: 20px; }
+.vw-split__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.vw-split__side { width: 340px; flex-shrink: 0; display: flex; flex-direction: column; gap: 20px; }
+@media (max-width: 1180px) {
+  .vw-split { flex-direction: column; align-items: stretch; }
+  .vw-split__side { width: 100%; }
+}
+
+/* ── Earn (app/earn/page.tsx) ─────────────────────────────────────────────── */
+.vw-earn-lede { margin-top: 0.5rem; max-width: 640px; font-size: 0.9375rem; line-height: 1.6; color: rgba(246,247,248,0.68); }
+.vw-earn-lede + .vw-split { margin-top: 26px; }
+.vw-earn-card { padding: 22px 26px; }
+.vw-earn-card__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.vw-earn-row { display: flex; align-items: center; gap: 16px; padding: 14px 0; }
+.vw-earn-row:not(:last-child) { border-bottom: 1px solid rgba(255,255,255,0.06); }
+.vw-earn-row__asset { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+.vw-earn-row__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vw-earn-row__name { font-size: 15px; font-weight: 600; }
+.vw-earn-row__sub { font-size: 13px; color: rgba(246,247,248,0.5); font-variant-numeric: tabular-nums; }
+.vw-earn-row__sub--id { font-size: 11px; overflow-wrap: anywhere; }
+.vw-earn-row__figure { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; text-align: right; }
+.vw-earn-row__rate { font-size: 15px; font-weight: 600; color: var(--teal); font-variant-numeric: tabular-nums; }
+.vw-earn-row__value { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.vw-earn-row__gain { font-size: 13px; color: var(--teal); font-variant-numeric: tabular-nums; }
+.vw-earn-best { padding: 22px 26px; gap: 4px; }
+.vw-earn-best__rate { margin-top: 4px; font-size: 44px; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; color: var(--teal); font-variant-numeric: tabular-nums; }
+.vw-earn-best__note { margin-top: 4px; font-size: 13px; line-height: 1.55; color: rgba(246,247,248,0.55); }
+.vw-earn-disclosure { padding: 22px 26px; gap: 10px; }
+.vw-earn-disclosure p { font-size: 13.5px; line-height: 1.6; color: rgba(246,247,248,0.62); }
+.vw-earn-disclosure__link { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 500; color: var(--gold); text-decoration: none; }
+.vw-earn-disclosure__link:hover { text-decoration: underline; }
+.vw-earn-empty { margin-top: 6px; font-size: 13.5px; line-height: 1.6; color: rgba(246,247,248,0.55); }
+.vw-earn-loading { display: flex; align-items: center; gap: 12px; font-size: 13.5px; color: rgba(246,247,248,0.55); }
+.vw-earn-form { display: flex; flex-direction: column; gap: 14px; }
+.vw-earn-amount { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
+.vw-earn-note { margin-top: 8px; font-size: 13px; line-height: 1.55; color: rgba(246,247,248,0.55); }
+.vw-earn-state { align-items: center; text-align: center; gap: 12px; padding: 32px 26px; }
+.vw-tokenchip--static { cursor: default; }
+.vw-tokenchip--static:hover { border-color: var(--border-dim); }
+.vw-pill:disabled { opacity: 0.4; cursor: not-allowed; }
+.vw-earn-balance { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 13px; color: rgba(246,247,248,0.55); font-variant-numeric: tabular-nums; }
+.vw-earn-balance--over { color: var(--gold); }
+.vw-earn-row__rate--inline { display: none; }
+/* A phone: the rate moves under the asset name and the pool total drops out,
+   as in the mobile app, and a deposit's Withdraw button takes its own line. */
+@media (max-width: 560px) {
+  .vw-earn-card, .vw-earn-best, .vw-earn-disclosure { padding: 20px 18px; }
+  .vw-earn-row { gap: 12px; }
+  .vw-earn-row--reserve .vw-earn-row__figure,
+  .vw-earn-row--reserve .vw-earn-row__supplied { display: none; }
+  .vw-earn-row__rate--inline { display: block; font-size: 13.5px; }
+  .vw-earn-row--position { flex-wrap: wrap; }
+  .vw-earn-row--position .vw-pill { flex: 1 0 100%; }
+}
+/* ── Cash out (app/cashout/page.tsx) ─────────────────────────────────────
+   The flow first and the summary beside it; on a narrow screen the summary
+   follows the flow instead of squeezing it. */
+.vw-split--main-first { flex-direction: row; }
+@media (max-width: 1180px) { .vw-split--main-first { flex-direction: column; } }
+.vw-cashout-card { padding: 24px 26px 26px; gap: 0; }
+.vw-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 26px; padding: 0; list-style: none; }
+.vw-steps li { font-size: 12.5px; font-weight: 500; color: rgba(246,247,248,0.45); }
+.vw-steps li::before { content: ''; display: block; height: 3px; margin-bottom: 9px; border-radius: 2px; background: rgba(255,255,255,0.1); }
+.vw-steps li.is-reached { color: rgba(246,247,248,0.75); }
+.vw-steps li.is-reached::before { background: var(--gold); }
+.vw-steps li[aria-current='step'] { color: var(--off-white); font-weight: 600; }
+.vw-cashout-error { margin-bottom: 18px; padding: 12px 14px; border: 1px solid rgba(224,106,91,0.6); border-radius: 12px; font-size: 14px; line-height: 1.55; }
+.vw-cashout-amount { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 8px 0 4px; }
+.vw-cashout-amount__cur { font-size: 28px; font-weight: 500; color: rgba(246,247,248,0.45); }
+.vw-cashout-amount__input { flex: 1; width: 100%; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--off-white); font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.vw-cashout-amount__input::placeholder { color: rgba(246,247,248,0.3); }
+.vw-cashout-muted { font-size: 13px; line-height: 1.55; color: rgba(246,247,248,0.55); }
+.vw-cashout-strong { font-size: 15px; font-weight: 600; }
+.vw-cashout-sub { margin: 16px 0 8px; font-size: 12.5px; font-weight: 500; color: rgba(246,247,248,0.5); }
+.vw-cashout-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 10px; }
+.vw-chip { padding: 8px 14px; border: 1px solid rgba(255,255,255,0.12); border-radius: 999px; background: rgba(255,255,255,0.04); color: var(--off-white); font-size: 13.5px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
+.vw-chip:hover { border-color: rgba(255,255,255,0.25); }
+.vw-chip[aria-pressed='true'] { border-color: rgba(253,218,36,0.5); background: rgba(253,218,36,0.1); color: var(--gold); }
+.vw-cashout-move { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--border-dim); border-radius: 14px; font-size: 13.5px; line-height: 1.55; }
+.vw-cashout-move__error { font-size: 12.5px; color: var(--teal); }
+.vw-cashout-note { margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 13px; line-height: 1.6; color: rgba(246,247,248,0.55); }
+.vw-cashout-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.06); }
+.vw-cashout-field + .vw-cashout-field { margin-top: 22px; }
+.vw-cashout-field__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.vw-cashout-counter { font-size: 12.5px; color: rgba(246,247,248,0.45); font-variant-numeric: tabular-nums; }
+.vw-field { width: 100%; margin-top: 8px; padding: 12px 14px; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; background: var(--surface); color: var(--off-white); font-size: 16px; letter-spacing: 0.02em; outline: none; font-variant-numeric: tabular-nums; }
+.vw-field:focus { border-color: rgba(253,218,36,0.5); }
+.vw-bank-search { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 0 10px 0 14px; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; background: var(--surface); color: rgba(246,247,248,0.45); }
+.vw-bank-search:focus-within { border-color: rgba(253,218,36,0.5); }
+.vw-bank-search input { flex: 1; min-width: 0; padding: 12px 0; border: 0; outline: none; background: none; color: var(--off-white); font-size: 16px; }
+.vw-bank-search button { display: inline-flex; padding: 6px; border: 0; border-radius: 999px; background: rgba(255,255,255,0.08); color: rgba(246,247,248,0.7); cursor: pointer; }
+.vw-bank-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.vw-bank-chip { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 12px 7px 7px; border: 1px solid rgba(255,255,255,0.1); border-radius: 999px; background: rgba(255,255,255,0.04); color: var(--off-white); font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.vw-bank-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-bank-chip:hover { border-color: rgba(255,255,255,0.25); }
+.vw-bank-results { display: flex; flex-direction: column; margin-top: 8px; }
+.vw-bank-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 8px; border: 0; border-radius: 12px; background: none; color: rgba(246,247,248,0.8); font-size: 15px; text-align: left; cursor: pointer; }
+.vw-bank-row:hover { background: rgba(255,255,255,0.04); }
+.vw-bank-row strong { color: var(--off-white); font-weight: 700; }
+.vw-bank-chosen { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; padding: 9px 14px 9px 10px; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; }
+.vw-bank-chosen__name { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 15px; font-weight: 500; }
+.vw-bankmark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; border-radius: 50%; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.06); color: rgba(246,247,248,0.6); font-weight: 600; line-height: 1; }
+.vw-bankmark__logo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.vw-cashout-verified { display: flex; flex-direction: column; gap: 3px; margin-top: 20px; padding: 14px 16px; border: 1px solid rgba(0,167,181,0.4); border-radius: 14px; }
+.vw-cashout-verified--pending { border-color: var(--border-dim); }
+.vw-cashout-verified__label { font-size: 12.5px; font-weight: 600; color: var(--teal); }
+.vw-cashout-verified--pending .vw-cashout-verified__label { color: rgba(246,247,248,0.6); }
+.vw-cashout-verified strong { font-size: 15px; letter-spacing: 0.02em; overflow-wrap: anywhere; }
+.vw-cashout-figure { display: flex; flex-direction: column; gap: 4px; }
+.vw-cashout-figure__big { font-size: 34px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vw-cashout-details { display: flex; flex-direction: column; gap: 10px; }
+.vw-cashout-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; }
+.vw-cashout-row > span:first-child { flex-shrink: 0; color: rgba(246,247,248,0.5); }
+.vw-cashout-row > span:last-child { min-width: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.vw-cashout-row > span.is-pending { font-weight: 400; color: rgba(246,247,248,0.3); }
+.vw-cashout-row--detail { align-items: center; font-size: 14px; }
+.vw-cashout-row__bank { display: inline-flex; align-items: center; gap: 8px; }
+.vw-cashout-address { margin-top: 8px; font-family: Inconsolata, monospace; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; color: rgba(246,247,248,0.85); }
+.vw-cashout-summary { padding: 22px 26px; gap: 12px; }
+/* Full-width actions. The text never wraps, so a button never turns into a circle. */
+.vw-cta { width: 100%; padding: 14px 24px; border: 1px solid transparent; border-radius: 999px; background: var(--gold); color: #0F0F0F; font-size: 15px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.vw-cta:hover:not(:disabled) { filter: brightness(1.05); }
+.vw-cta:disabled { border-color: rgba(255,255,255,0.08); background: rgba(255,255,255,0.06); color: rgba(246,247,248,0.35); cursor: not-allowed; }
+.vw-cta--ghost { border-color: rgba(255,255,255,0.15); background: transparent; color: var(--off-white); font-weight: 500; }
+.vw-cta--ghost:hover:not(:disabled) { border-color: rgba(255,255,255,0.3); filter: none; }
+.vw-cta:focus-visible, .vw-chip:focus-visible, .vw-bank-chip:focus-visible, .vw-bank-row:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.vw-cta-row { display: flex; gap: 10px; margin-top: 24px; }
+.vw-cta-row .vw-cta { flex: 1; }
+.vw-cta-row .vw-cta--ghost { flex: 0 0 auto; width: auto; padding-left: 24px; padding-right: 24px; }
+.vw-cta-row--stack .vw-cta--ghost { flex: 1; }
+@media (max-width: 480px) {
+  .vw-cta-row--stack { flex-direction: column; }
+}
+@media (max-width: 560px) {
+  .vw-cashout-card, .vw-cashout-summary { padding: 20px 18px; }
+  .vw-cashout-figure__big { font-size: 28px; }
+}
+
+/* ── Asset page (app/token/[code]/page.tsx) ──────────────────────────────── */
+.vw-backlink { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 14px; padding: 6px 2px; font-size: 13.5px; font-weight: 500; color: rgba(246,247,248,0.6); background: none; border: 0; cursor: pointer; }
+.vw-backlink:hover { color: var(--off-white); }
+.vw-token-hero { padding: 24px 26px; gap: 20px; }
+.vw-token-hero__id { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.vw-token-hero__names { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.vw-token-hero__name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-family: Lora, Georgia, serif; font-weight: 600; font-size: 22px; line-height: 1.2; }
+.vw-token-hero__sub { font-size: 13px; color: rgba(246,247,248,0.5); }
+.vw-token-hero__figures { min-width: 0; }
+.vw-token-hero__balance { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vw-token-hero__unit { margin-left: 10px; font-size: 20px; font-weight: 500; letter-spacing: 0; color: rgba(246,247,248,0.55); }
+.vw-token-hero__fiat { margin-top: 6px; font-size: 14px; color: rgba(246,247,248,0.55); font-variant-numeric: tabular-nums; }
+.vw-token-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.vw-token-actions .vw-pill { display: inline-flex; align-items: center; gap: 6px; }
+@media (min-width: 760px) {
+  .vw-token-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'id id' 'figures actions'; align-items: end; column-gap: 24px; }
+  .vw-token-hero__id { grid-area: id; }
+  .vw-token-hero__figures { grid-area: figures; }
+  .vw-token-actions { grid-area: actions; }
+}
+.vw-token-badge { font-family: Inter, system-ui, sans-serif; font-size: 11px; font-weight: 600; color: rgba(212,175,55,0.85); border: 1px solid rgba(212,175,55,0.35); border-radius: 6px; padding: 1px 6px; }
+.vw-token-card { padding: 22px 26px; gap: 10px; }
+.vw-token-kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; }
+.vw-token-kv > span:first-child { color: rgba(246,247,248,0.55); }
+.vw-token-kv > span:last-child { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.vw-token-note { margin-top: 2px; font-size: 13px; line-height: 1.55; color: rgba(246,247,248,0.55); }
+.vw-token-note--warn { color: var(--gold); }
+.vw-token-issuer { font-family: Inconsolata, monospace; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; color: rgba(246,247,248,0.8); }
+.vw-token-link { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 500; color: var(--gold); text-decoration: none; }
+.vw-token-link:hover { text-decoration: underline; }
+.vw-token-activity { padding: 8px 26px 16px; }
+.vw-token-activity__head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 16px 0 6px; }
+.vw-token-activity__tools { display: flex; align-items: center; gap: 8px; }
+.vw-token-filter { display: inline-flex; padding: 3px; border: 1px solid var(--border-dim); border-radius: 999px; }
+.vw-token-filter button { padding: 5px 12px; border: 0; border-radius: 999px; background: none; font-size: 12.5px; font-weight: 500; color: rgba(246,247,248,0.55); cursor: pointer; }
+.vw-token-filter button[aria-pressed='true'] { background: rgba(253,218,36,0.14); color: var(--gold); }
+.vw-token-filter button:focus-visible, .vw-token-refresh:focus-visible, .vw-backlink:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.vw-token-refresh { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-dim); border-radius: 999px; background: none; color: rgba(246,247,248,0.6); cursor: pointer; }
+.vw-token-refresh:hover { color: var(--off-white); }
+.vw-token-empty { padding: 14px 0; font-size: 13px; color: rgba(246,247,248,0.45); }
+@media (max-width: 560px) {
+  .vw-token-hero, .vw-token-card { padding: 20px 18px; }
+  .vw-token-activity { padding: 4px 18px 12px; }
+  .vw-token-hero__balance { font-size: 34px; }
+  .vw-token-actions .vw-pill { flex: 1; justify-content: center; }
+}
+
+.vw-pill:disabled:hover { border-color: rgba(255,255,255,0.1); color: rgba(246,247,248,0.72); }
 .vw-listrow:active { transform: scale(0.97); }
-.vw-agent { background: rgba(183,172,232,0.06); border: 1px solid rgba(183,172,232,0.22); border-radius: 26px; padding: 22px 26px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; }
+.vw-agent { background: rgba(255,255,255,0.03); border: 1px solid var(--border-dim); border-radius: 26px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; }
 
 @media (max-width: 1180px) {
   .vw-row { flex-direction: column; }
@@ -642,6 +972,140 @@ body {
 .vw-chip--active { color: var(--gold); border-color: var(--gold); background: var(--surface-md); font-weight: 600; }
 /* Swap is the one other two-column screen in the design: a fixed 560px
    exchange card beside a flexible route/details column. */
+/* ── Token picker list (components/AssetMenu.tsx) ─────────────────────────
+   Inline under Send's asset card; a floating popover under Swap's chips. The
+   popover lays its surface over the page colour so it is opaque in both
+   themes: --surface alone is translucent and the field below would show. */
+.vw-assetmenu {
+  border: 1px solid var(--border-dim);
+  border-radius: 16px;
+  padding: 6px;
+  max-height: 340px;
+  overflow-y: auto;
+  background: var(--surface);
+  transform-origin: 50% 0;
+  animation: vw-send-pop 200ms var(--ease-out);
+}
+.vw-assetmenu--inline { margin-top: 8px; }
+.vw-assetmenu--popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: 340px;
+  max-width: calc(100vw - 48px);
+  background: linear-gradient(var(--surface-md), var(--surface-md)), var(--near-black);
+  box-shadow: 0 18px 44px rgba(0,0,0,0.5);
+  transform-origin: 100% 0;
+}
+.vw-assetmenu__option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--off-white);
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+.vw-assetmenu__option:hover { background: rgba(255,255,255,0.05); }
+.vw-assetmenu__option:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px rgba(253,218,36,0.6); }
+.vw-assetmenu__option[aria-selected="true"] { background: rgba(253,218,36,0.06); }
+.vw-assetmenu__option[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.vw-assetmenu__text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.vw-assetmenu__code { font-size: 15px; font-weight: 600; }
+.vw-assetmenu__sub { font-size: 12.5px; color: rgba(246,247,248,0.5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-assetmenu__bal { flex-shrink: 0; font-size: 14px; font-variant-numeric: tabular-nums; color: rgba(246,247,248,0.8); }
+.vw-assetmenu__option[aria-selected="true"] .vw-assetmenu__bal { color: var(--gold); }
+.vw-assetmenu__check { flex-shrink: 0; color: var(--gold); }
+
+/* ── Swap pair (app/swap/page.tsx) ───────────────────────────────────────
+   Pay over receive with the direction toggle on the seam, as the mobile app
+   draws it: the two cards meet with small inner corners, each names its token
+   with a logo chip, and the amount is the largest thing on the card. */
+.vw-swappair { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.vw-swapleg { padding: 20px 22px 22px; background: var(--surface); border: 1px solid var(--border-dim); }
+.vw-swapleg--top { border-radius: 22px 22px 8px 8px; }
+.vw-swapleg--bottom { border-radius: 8px 8px 22px 22px; }
+.vw-swapleg__head { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 22px; }
+.vw-swapleg__label { font-size: 13px; font-weight: 500; color: rgba(246,247,248,0.6); }
+.vw-swapleg__bal { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: rgba(246,247,248,0.5); font-variant-numeric: tabular-nums; }
+.vw-swapleg__max { background: none; border: 0; padding: 0; font-size: 12.5px; font-weight: 600; color: var(--gold); cursor: pointer; }
+.vw-swapleg__max:hover { text-decoration: underline; }
+.vw-swapleg__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.vw-swapleg__amount {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--off-white);
+  font-family: var(--font-inter), 'Inter', system-ui, sans-serif;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vw-swapleg__amount::placeholder { color: rgba(246,247,248,0.25); }
+.vw-swapleg__amount::-webkit-outer-spin-button,
+.vw-swapleg__amount::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.vw-swapleg__amount[type=number] { -moz-appearance: textfield; appearance: textfield; }
+.vw-swapleg__amount--out { color: var(--teal); }
+.vw-swapleg__amount--empty { color: rgba(246,247,248,0.25); }
+.vw-tokenchip-wrap { position: relative; flex-shrink: 0; }
+.vw-tokenchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-dim);
+  background: var(--surface-md);
+  color: var(--off-white);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 150ms ease;
+}
+.vw-tokenchip:hover { border-color: rgba(255,255,255,0.25); }
+.vw-tokenchip:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.vw-tokenchip svg { color: rgba(246,247,248,0.5); transition: transform 200ms var(--ease-in-out); }
+.vw-tokenchip[aria-expanded="true"] svg { transform: rotate(180deg); }
+.vw-swapflip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 5px solid var(--near-black);
+  background: var(--gold);
+  color: #0F0F0F;
+  cursor: pointer;
+  transition: transform 200ms var(--ease-out);
+}
+.vw-swapflip:hover:not(:disabled) { transform: rotate(180deg); }
+.vw-swapflip:disabled { opacity: 0.4; cursor: not-allowed; }
+.vw-swapflip:focus-visible { outline: 2px solid var(--off-white); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .vw-assetmenu { animation: none; }
+  .vw-swapflip, .vw-tokenchip svg { transition: none; }
+}
+
 .vw-swapcol { width: 560px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1rem; }
 .vw-swapside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
 @media (max-width: 1180px) { .vw-swapcol { width: 100%; } }
@@ -653,13 +1117,15 @@ body {
    column somewhere to scroll to. */
 .vw-sendcol { width: 600px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1rem; padding-bottom: 96px; }
 @media (max-width: 1180px) { .vw-sendcol { width: 100%; } }
+/* Stacked, the summary follows the form: the room kept under the sticky
+   button on a wide screen is only a gap here. */
+@media (max-width: 1023px) { .vw-sendcol { padding-bottom: 0; } }
+.vw-assetcard__sub { font-size: 12.5px; color: rgba(246,247,248,0.5); font-variant-numeric: tabular-nums; }
 
 .vw-fieldlabel {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: rgba(246,247,248,0.4);
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(246,247,248,0.6);
   margin-bottom: 8px;
 }
 
@@ -756,9 +1222,9 @@ body {
 }
 .vw-feerow__label { color: var(--text-muted); }
 .vw-feerow__value {
-  font-family: var(--font-inconsolata), 'Inconsolata', monospace;
   font-variant-numeric: tabular-nums;
-  color: var(--teal);
+  color: rgba(246,247,248,0.8);
+  text-align: right;
 }
 
 .vw-sendcta {
@@ -800,13 +1266,13 @@ body {
 .vw-send-stage .btn-ghost:active { transform: scale(0.97); }
 
 .vw-amountcard { background: rgba(255,255,255,0.04); border: 1px solid var(--border-dim); border-radius: 16px; padding: 26px 22px 18px; display: flex; flex-direction: column; align-items: center; }
-.vw-amountinput { font-family: var(--font-inconsolata), 'Inconsolata', monospace; font-style: normal; font-weight: 500; font-size: 56px; line-height: 1; text-align: center; width: 100%; background: none; border: 0; color: var(--off-white); outline: none; font-variant-numeric: tabular-nums; }
+.vw-amountinput { font-family: var(--font-inter), 'Inter', sans-serif; font-style: normal; font-weight: 600; font-size: 52px; letter-spacing: -0.02em; line-height: 1.1; text-align: center; width: 100%; background: none; border: 0; color: var(--off-white); outline: none; font-variant-numeric: tabular-nums; }
 .vw-amountinput::placeholder { color: rgba(246,247,248,0.25); }
 /* Chrome/Safari spinners wreck the centred display type. */
 .vw-amountinput::-webkit-outer-spin-button,
 .vw-amountinput::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .vw-amountinput { -moz-appearance: textfield; appearance: textfield; }
-.vw-amountsub { font-family: var(--font-inconsolata), 'Inconsolata', monospace; font-size: 14px; color: rgba(246,247,248,0.5); margin-top: 10px; min-height: 1em; font-variant-numeric: tabular-nums; }
+.vw-amountsub { font-size: 14px; color: rgba(246,247,248,0.5); margin-top: 10px; min-height: 1em; font-variant-numeric: tabular-nums; }
 .vw-amountfoot { align-self: stretch; display: flex; justify-content: space-between; align-items: center; margin-top: 18px; gap: 10px; flex-wrap: wrap; }
 .vw-amountbal { font-size: 12px; color: rgba(246,247,248,0.45); }
 .vw-chips { display: flex; gap: 7px; }
@@ -1019,10 +1485,8 @@ body {
   margin-bottom: 0.5rem;
 }
 .agent-tx-card__label {
-  font-size: 0.6875rem;
-  font-family: 'Anton', Impact, sans-serif;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 600;
   color: var(--warm-grey);
 }
 .agent-tx-card__summary {
@@ -1142,18 +1606,6 @@ body {
   .vw-contract-row:hover { border-color: var(--lilac); }
 }
 
-/* An infinite ring pulse is the first thing a new user sees, and continuous
-   motion is exactly what this preference exists to suppress. The rings stay
-   visible as a static outline rather than disappearing. */
-@media (prefers-reduced-motion: reduce) {
-  .biometric-pulse::before,
-  .biometric-pulse::after {
-    animation: none;
-    opacity: 0.35;
-    transform: scale(1);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .vw-assetlist,
   .vw-send-stage,
@@ -1179,11 +1631,9 @@ body {
   align-items: center;
 }
 .vw-spendcard__label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--gold);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--off-white);
   text-align: center;
 }
 .vw-spendcard__sub {
@@ -1310,11 +1760,6 @@ body {
   .vw-contract-row:active { transform: none; }
 }
 
-/* Cash out puts the flow beside a live summary. Below the breakpoint the rail
-   would be a column of dashes squeezed to nothing, so it stacks under instead. */
-@media (max-width: 900px) {
-  .cashout-grid { grid-template-columns: 1fr !important; }
-}
 
 /* ── Receive: address on the left, what it does on the right ───────────── */
 .vw-recv-row { display: flex; gap: 20px; align-items: flex-start; }
@@ -1331,7 +1776,6 @@ body {
 }
 .vw-recv-auto__head {
   font-family: var(--font-lora), 'Lora', Georgia, serif;
-  font-style: italic;
   font-weight: 600;
   font-size: 19px;
   line-height: 1.35;

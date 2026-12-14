@@ -60,12 +60,11 @@ function ConnectedApps() {
       {/* Section header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.625rem' }}>
         <p style={{
-          fontSize: '0.75rem',
-          color: 'color-mix(in srgb, var(--off-white) 40%, transparent)',
-          fontFamily: 'Anton, Impact, sans-serif',
-          letterSpacing: '0.06em',
+          fontSize: '0.8125rem',
+          color: 'color-mix(in srgb, var(--off-white) 60%, transparent)',
+          fontWeight: 500,
         }}>
-          CONNECTED APPS
+          Connected apps
         </p>
         {sessions.length > 1 && (
           <button
@@ -504,19 +503,16 @@ export default function SettingsPage() {
         {section === 'overview' && (
           <>
             <div style={{ marginBottom: '1.75rem' }}>
-          <PageHeader eyebrow="Preferences" title="Settings" />
+          <PageHeader title="Settings" />
         </div>
-            <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginBottom: '2rem' }}>
-              Manage signers, recovery, and wallet settings
-            </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {/* Wallet address */}
               <div className="card">
-                <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', marginBottom: '0.625rem' }}>
-                  WALLET
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.5rem' }}>
+                  Wallet address
                 </p>
-                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', wordBreak: 'break-all', color: 'var(--gold)' }}>
+                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', wordBreak: 'break-all', color: 'var(--off-white)' }}>
                   {shortAddr}
                 </p>
               </div>
@@ -567,9 +563,9 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Trustlines &amp; Reserves</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Assets and reserves</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
-                      Manage enabled assets, view locked reserves ({TRUSTLINE_RESERVE_COST_XLM} XLM each), and reclaim reserves from empty trustlines
+                      Turn assets on or off, see the {TRUSTLINE_RESERVE_COST_XLM} XLM held for each, and get it back from empty ones
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
@@ -588,7 +584,7 @@ export default function SettingsPage() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Fee Payer</p>
+                      <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Spending account</p>
                       {prfDowngraded && (
                         <span
                           title="PRF was requested but is unavailable on this device — fee payer may differ on other clients"
@@ -604,8 +600,8 @@ export default function SettingsPage() {
                     </div>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       {prfDowngraded
-                        ? 'PRF unavailable — using legacy derivation'
-                        : 'View active fee-payer address and derivation mode'}
+                        ? 'Made the older way on this device, so it may differ on your other devices'
+                        : 'The account that pays your network fees'}
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
@@ -641,7 +637,7 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Paper Backup (Recovery Phrase)</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Paper backup</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       Generate an offline 12-word recovery phrase for emergencies
                     </p>
@@ -660,7 +656,7 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Profile & AI</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Profile</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       Name, language, and agent personality
                     </p>
@@ -679,7 +675,7 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Agent Settings</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Agent</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       Spending limits and allowed services
                     </p>
@@ -698,7 +694,7 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Security &amp; Lock</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Security and lock</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       Auto-lock the wallet after inactivity
                     </p>
@@ -736,7 +732,7 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Address Book</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Contacts</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       Save and manage frequently used Stellar addresses
                     </p>
@@ -757,7 +753,7 @@ export default function SettingsPage() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div>
-                      <p style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'var(--gold)' }}>DAO Multisig Wallet</p>
+                      <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Multisig wallet</p>
                       <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                         Configure M-of-N signers, deploy wallet contract, and track pending tx approvals
                       </p>
@@ -777,7 +773,7 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Bulk Payout</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Bulk payout</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       Pay many recipients from one CSV
                     </p>
@@ -795,7 +791,7 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'var(--gold)' }}>Time-Locked Vault</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Time-locked vault</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       Protect long-term XLM with queued, cancellable withdrawals
                     </p>
@@ -832,7 +828,7 @@ export default function SettingsPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'rgba(220, 38, 38, 0.9)' }}>Danger Zone</p>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'rgba(220, 38, 38, 0.9)' }}>Danger zone</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
                       Irreversible actions: account merge and permanent wallet deletion
                     </p>
@@ -845,8 +841,8 @@ export default function SettingsPage() {
 
               {/* Signers list */}
               <div style={{ marginTop: '2rem' }}>
-                <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', marginBottom: '0.625rem' }}>
-                  REGISTERED SIGNERS
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.5rem' }}>
+                  Registered signers
                 </p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
                   {signers.map(s => {
@@ -892,7 +888,7 @@ export default function SettingsPage() {
         {/* Add signer */}
         {section === 'add-signer' && (
           <>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', marginBottom: '0.75rem' }}>
               Add signer
             </h2>
             <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginBottom: '2rem', lineHeight: 1.6 }}>
@@ -917,7 +913,7 @@ export default function SettingsPage() {
         {/* Guardian */}
         {section === 'guardian' && (
           <>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', marginBottom: '0.75rem' }}>
               Guardian recovery
             </h2>
             <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginBottom: '1.5rem', lineHeight: 1.6 }}>
@@ -967,8 +963,8 @@ export default function SettingsPage() {
 
               {/* Current guardian */}
               <div className="card-md" data-testid="current-guardian">
-                <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', marginBottom: '0.375rem' }}>
-                  CURRENT GUARDIAN
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
+                  Current guardian
                 </p>
                 {currentGuardian === undefined ? (
                   <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)' }}>Checking on-chain…</p>
@@ -986,16 +982,16 @@ export default function SettingsPage() {
 
               {/* What the trust means — consequences, not mechanism. */}
               <div className="card-md" data-testid="guardian-powers">
-                <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', marginBottom: '0.375rem' }}>
-                  WHAT A GUARDIAN CAN DO
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
+                  What a guardian can do
                 </p>
                 {GUARDIAN_CAN.map((line) => (
                   <p key={line} style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.6, marginTop: '0.25rem' }}>
                     • {line}
                   </p>
                 ))}
-                <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', margin: '0.75rem 0 0.375rem' }}>
-                  WHAT A GUARDIAN CANNOT DO
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, margin: '0.75rem 0 0.375rem' }}>
+                  What a guardian cannot do
                 </p>
                 {GUARDIAN_CANNOT.map((line) => (
                   <p key={line} style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.6, marginTop: '0.25rem' }}>
@@ -1014,8 +1010,8 @@ export default function SettingsPage() {
 
               {/* Nominate / change */}
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  {currentGuardian ? 'CHANGE GUARDIAN TO' : 'GUARDIAN STELLAR ADDRESS'}
+                <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  {currentGuardian ? 'Change guardian to' : 'Guardian Stellar address'}
                 </label>
                 <input
                   className="input-field mono"
@@ -1042,8 +1038,8 @@ export default function SettingsPage() {
 
               {/* Acting as someone else's guardian */}
               <div className="card-md" data-testid="act-as-guardian" style={{ marginTop: '1rem' }}>
-                <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', marginBottom: '0.375rem' }}>
-                  SOMEONE NOMINATED YOU?
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
+                  Someone nominated you?
                 </p>
                 <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: '0.75rem' }}>
                   Start a recovery for a wallet that nominated this account
@@ -1084,7 +1080,7 @@ export default function SettingsPage() {
         {/* Paper Backup */}
         {section === 'recovery-backup' && (
           <>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', marginBottom: '0.75rem' }}>
               Paper Backup (Recovery Phrase)
             </h2>
             <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginBottom: '2rem', lineHeight: 1.6 }}>
@@ -1121,22 +1117,22 @@ export default function SettingsPage() {
               {backupStep === 'generated' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                   <div>
-                    <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                      YOUR 12-WORD RECOVERY PHRASE
+                    <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                      Your 12-word recovery phrase
                     </label>
                     <div className="card-md" style={{ background: 'var(--surface)', border: '1px dashed var(--gold)', padding: '1rem', textAlign: 'center' }}>
                       <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.05rem', wordSpacing: '0.5em', letterSpacing: '0.03em', color: 'var(--off-white)', lineHeight: 1.8 }}>
                         {backupMnemonic}
                       </p>
                     </div>
-                    <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 35%, transparent)', marginTop: '0.5rem', fontStyle: 'italic' }}>
+                    <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 35%, transparent)', marginTop: '0.5rem' }}>
                       Write down these 12 words in order and keep them offline.
                     </p>
                   </div>
 
                   <div>
-                    <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                      ENCRYPTION PASSPHRASE
+                    <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                      Encryption passphrase
                     </label>
                     <input
                       className="input-field"
@@ -1179,8 +1175,8 @@ export default function SettingsPage() {
 
                   {backupMnemonic ? (
                     <div>
-                      <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                        YOUR RECOVERY PHRASE
+                      <label style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                        Your recovery phrase
                       </label>
                       <div className="card-md" style={{ background: 'var(--surface)', border: '1px dashed var(--teal)', padding: '1rem', textAlign: 'center' }}>
                         <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.05rem', wordSpacing: '0.5em', letterSpacing: '0.03em', color: 'var(--off-white)', lineHeight: 1.8 }}>
@@ -1197,8 +1193,8 @@ export default function SettingsPage() {
                     </div>
                   ) : (
                     <div>
-                      <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                        REVEAL RECOVERY PHRASE
+                      <label style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                        Reveal recovery phrase
                       </label>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
                         <input

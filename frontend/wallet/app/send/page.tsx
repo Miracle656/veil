@@ -3,7 +3,8 @@
 import { useActivityFeed } from '@/lib/activityFeed'
 import { inclusionFee } from '@/lib/fees'
 import { maxSendable as libMaxSendable } from '@/lib/sendable'
-import { Nav, PageHeader } from '@/components/ui/primitives'
+import { Nav, PageHeader, TokenIcon } from '@/components/ui/primitives'
+import { AssetMenu } from '@/components/AssetMenu'
 import { Shield } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
@@ -50,6 +51,7 @@ import {
   isFirstSpend,
   markFirstSpendCompleted,
 } from '@/lib/platformLimitation'
+import { formatTokenAmount, formatTxAmount } from '@/lib/formatTxAmount'
 
 const network = getNetwork()
 
@@ -270,6 +272,8 @@ export default function SendPage() {
   const [assets, setAssets]               = useState<WalletAsset[]>([])
   const [selectedAsset, setSelectedAsset] = useState<WalletAsset | null>(null)
   const [showAssets, setShowAssets]       = useState(false)
+  // The asset card, so the picker can hand focus back to it when it closes.
+  const assetTriggerRef = useRef<HTMLButtonElement>(null)
   const [prices, setPrices]               = useState<Record<string, number | null>>({})
   const { code: currencyCode, rate: fxRate } = useCurrency()
 
@@ -694,7 +698,7 @@ export default function SendPage() {
     unitUsd != null && Number.isFinite(amtNum) && amtNum > 0
       ? `≈ ${formatFiat(amtNum * unitUsd, currencyCode, fxRate)}`
       : '\u00a0'
-  const feeXlm = (Number(inclusionFee()) / 10_000_000).toFixed(7)
+  const feeXlm = formatTxAmount((Number(inclusionFee()) / 10_000_000).toFixed(7))
 
   return (
     <div className="wallet-shell">
@@ -702,7 +706,7 @@ export default function SendPage() {
 
       <main className="wallet-main wallet-main--wide">
         <div style={{ marginBottom: '1.75rem' }}>
-          <PageHeader eyebrow="Transfer" title="Send money" />
+          <PageHeader title="Send money" />
           {connectAppName && connectPay?.request.type === 'pay' && step !== 'done' && (
             <p className="card" style={{ fontSize: '0.85rem', padding: '0.75rem 1rem' }}>
               {connectAppName} asked for this payment (reference {connectPay.request.reference}). Check the address and the amount before you confirm.
@@ -751,7 +755,7 @@ export default function SendPage() {
         )}
 
         {step === 'form' && (
-          <div className="vw-send-stage vw-row vw-row--first" style={{ alignItems: 'flex-start' }}>
+          <div className="vw-send-stage vw-row vw-row--first vw-row--top">
             <div className="vw-sendcol">
 
             {requestError && (
@@ -787,6 +791,7 @@ export default function SendPage() {
             <div>
               <div className="vw-fieldlabel">Asset</div>
               <button
+                ref={assetTriggerRef}
                 type="button"
                 className="vw-assetcard"
                 onClick={() => !assetLocked && assets.length > 1 && setShowAssets((open) => !open)}
@@ -795,14 +800,16 @@ export default function SendPage() {
               >
                 <span className="vw-assetcard__left">
                   <span className="vw-send-swap" key={selectedAsset ? assetKey(selectedAsset) : 'none'}>
-                    <span className="vw-avatar">{selectedAsset?.code.slice(0, 1) ?? '?'}</span>
+                    {selectedAsset
+                      ? <TokenIcon code={selectedAsset.code} size={36} verified={getRegisteredAsset(selectedAsset.code, selectedAsset.issuer) !== null} />
+                      : <span className="vw-avatar">?</span>}
                     <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
                       <span style={{ fontSize: 15, fontWeight: 600 }}>{selectedAsset?.code ?? '—'}</span>
-                      <span className="vw-meta">
+                      <span className="vw-assetcard__sub">
                         {selectedAsset
                           // "Available" said the balance, which for XLM is not
                           // available: part of it is locked as the reserve.
-                          ? `${maxSendable(selectedAsset).toFixed(4)} available${selectedAsset.issuer ? ` · ${shortIssuer(selectedAsset.issuer)}` : ''}`
+                          ? `${formatTokenAmount(maxSendable(selectedAsset).toFixed(7))} available${selectedAsset.issuer ? ` · ${shortIssuer(selectedAsset.issuer)}` : ''}`
                           : 'Loading…'}
                       </span>
                     </span>
@@ -820,27 +827,17 @@ export default function SendPage() {
                 </p>
               )}
               {showAssets && !assetLocked && assets.length > 1 && (
-                <div className="vw-assetlist" role="listbox" aria-label="Select asset">
-                  {assets.map((a) => (
-                    <button
-                      key={assetKey(a)}
-                      type="button"
-                      role="option"
-                      aria-selected={selectedAsset ? assetKey(a) === assetKey(selectedAsset) : false}
-                      onClick={() => { setSelectedAsset(a); setShowAssets(false) }}
-                    >
-                      <span className="vw-assetcard__left">
-                        <span className="vw-avatar">{a.code.slice(0, 1)}</span>
-                        <span>
-                          <span style={{ display: 'block', fontSize: 15, fontWeight: 600 }}>{a.code}</span>
-                          <span className="vw-meta">
-                            {parseFloat(a.balance).toFixed(4)}{a.issuer ? ` · ${shortIssuer(a.issuer)}` : ''}
-                          </span>
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                <AssetMenu
+                  label="Select asset"
+                  anchorRef={assetTriggerRef}
+                  options={assets.map((a) => ({ key: assetKey(a), code: a.code, issuer: a.issuer, balance: a.balance }))}
+                  selectedKey={selectedAsset ? assetKey(selectedAsset) : null}
+                  onSelect={(option) => {
+                    const picked = assets.find((a) => assetKey(a) === option.key)
+                    if (picked) setSelectedAsset(picked)
+                  }}
+                  onClose={() => setShowAssets(false)}
+                />
               )}
             </div>
 
@@ -861,7 +858,7 @@ export default function SendPage() {
                 <div className="vw-amountsub">{fiatLabel}</div>
                 <div className="vw-amountfoot">
                   <span className="vw-amountbal">
-                    {selectedAsset ? `Balance ${parseFloat(selectedAsset.balance).toFixed(2)} ${selectedAsset.code}` : ''}
+                    {selectedAsset ? `Balance ${formatTokenAmount(selectedAsset.balance)} ${selectedAsset.code}` : ''}
                     {selectedAsset && parseFloat(selectedAsset.balance) - maxSendable(selectedAsset) > 0.00001
                       // Naming the locked part, because otherwise the two
                       // numbers on this screen simply disagree.
@@ -1000,7 +997,7 @@ export default function SendPage() {
             </div>
 
             <div>
-              <label htmlFor="send-memo" className="vw-fieldlabel">Memo · optional</label>
+              <label htmlFor="send-memo" className="vw-fieldlabel">Memo (optional)</label>
               <input
                 id="send-memo"
                 className="input-field"
@@ -1027,7 +1024,7 @@ export default function SendPage() {
 
             <div className="vw-feerow">
               <span className="vw-feerow__label">Network fee</span>
-              <span className="vw-feerow__value">{feeXlm} XLM · paid by fee-payer</span>
+              <span className="vw-feerow__value">{feeXlm} XLM</span>
             </div>
 
             <div className="vw-sendcta">
@@ -1046,17 +1043,17 @@ export default function SendPage() {
                 <div className="vw-label">Summary</div>
                 <div className="vw-sumrow">
                   <span>They receive</span>
-                  <strong>{amount ? `${amount} ${selectedAsset?.code ?? ''}` : '—'}</strong>
+                  <strong>{amount && Number.isFinite(parseFloat(amount)) ? `${formatTokenAmount(amount)} ${selectedAsset?.code ?? ''}` : '—'}</strong>
                 </div>
                 <div className="vw-sumrow">
                   <span>Debited</span>
-                  <strong className="font-mono">{amount ? `${amount} ${selectedAsset?.code ?? ''}` : '—'}</strong>
+                  <strong>{amount && Number.isFinite(parseFloat(amount)) ? `${formatTokenAmount(amount)} ${selectedAsset?.code ?? ''}` : '—'}</strong>
                 </div>
                 <div className="vw-sumrow vw-sumrow--last">
                   <span>Remaining</span>
-                  <strong className="font-mono">
+                  <strong>
                     {selectedAsset && amount && Number.isFinite(parseFloat(amount))
-                      ? `${Math.max(0, parseFloat(selectedAsset.balance) - parseFloat(amount)).toFixed(4)} ${selectedAsset.code}`
+                      ? `${formatTokenAmount(Math.max(0, parseFloat(selectedAsset.balance) - parseFloat(amount)))} ${selectedAsset.code}`
                       : '—'}
                   </strong>
                 </div>
@@ -1159,7 +1156,7 @@ export default function SendPage() {
               <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
             <div>
-              <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem' }}>
+              <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem' }}>
                 Sent successfully
               </p>
               {txHash && (
