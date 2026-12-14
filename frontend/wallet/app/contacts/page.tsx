@@ -55,7 +55,7 @@ export default function ContactsPage() {
       <main className="wallet-main">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.75rem' }}>
           <div style={{ marginBottom: '1.75rem' }}>
-          <PageHeader eyebrow="Address book" title="Contacts" />
+          <PageHeader title="Contacts" />
         </div>
           {!showAddForm && (
             <button
@@ -72,8 +72,8 @@ export default function ContactsPage() {
           <form className="card" onSubmit={handleAddSubmit} style={{ marginBottom: '2rem' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  NAME
+                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Name
                 </label>
                 <input
                   className="input-field"
@@ -86,8 +86,8 @@ export default function ContactsPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  STELLAR ADDRESS
+                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Stellar address
                 </label>
                 <input
                   className="input-field mono"

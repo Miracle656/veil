@@ -1,13 +1,16 @@
 'use client'
 
-import { PageHeader } from '@/components/ui/primitives'
-import { useState, useEffect } from 'react'
+import { PageHeader, TokenIcon } from '@/components/ui/primitives'
+import { useState, useEffect, useMemo } from 'react'
+import { ArrowUpRight } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Asset, Keypair } from '@stellar/stellar-sdk'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { PoolStatusNotice } from '@/components/PoolStatusNotice'
-import { formatApy, reserveFor, reserveLabel, yearlyEarnings } from '@/lib/blendReserves'
+import { formatApy, reserveFor, reserveLabel, yearlyEarnings, type BlendReserve } from '@/lib/blendReserves'
+import { formatTokenAmount } from '@/lib/formatTxAmount'
+import { spendableNativeXlm } from '@/lib/reserves'
 import { poolStatusInfo } from '@/lib/blendStatus'
 import { getNetwork } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
@@ -15,6 +18,7 @@ import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
 import {
+  configuredPoolIds,
   loadBlendPools,
   loadBlendPositions,
   buildBlendSupplyXdr,
@@ -26,6 +30,29 @@ import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { parseInvestPrefill } from './prefill'
 
 const network = getNetwork()
+
+/** Pool totals read best short: 382.1M, 68.5K. */
+const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+
+type HorizonBalance = { asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }
+
+/** The token contract a Horizon balance line is held through, or null. */
+function balanceContractId(line: HorizonBalance): string | null {
+  try {
+    if (line.asset_type === 'native') return Asset.native().contractId(network.networkPassphrase)
+    if ((line.asset_type === 'credit_alphanum4' || line.asset_type === 'credit_alphanum12') && line.asset_code && line.asset_issuer) {
+      return new Asset(line.asset_code, line.asset_issuer).contractId(network.networkPassphrase)
+    }
+  } catch {
+    // Not a valid asset: it cannot be the one being deposited.
+  }
+  return null
+}
+
+/** A Stellar amount string without trailing zeros, for the amount field. */
+function trimAmount(raw: string): string {
+  return raw.includes('.') ? raw.replace(/\.?0+$/, '') : raw
+}
 
 type EarnStep = 'pools' | 'deposit-form' | 'depositing' | 'deposit-done' | 'withdraw-form' | 'withdrawing' | 'withdraw-done' | 'error'
 
@@ -47,9 +74,64 @@ export default function EarnPage() {
   const selectedReserve = selectedPool ? reserveFor(selectedPool.reserves, selectedAssetContract) : null
   const [depositAmount, setDepositAmount] = useState('')
   const [selectedPosition, setSelectedPosition] = useState<BlendPosition | null>(null)
+  // What the spending account holds of the asset being deposited. Blend is
+  // called by that account, so that is all a deposit can use.
+  const [depositBalance, setDepositBalance] = useState<
+    { status: 'loading' } | { status: 'ready'; raw: string } | { status: 'error' }
+  >({ status: 'loading' })
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<string | null>(null)
+
+  // No pools configured for this network is a different message from pools
+  // that would not load.
+  const hasConfiguredPools = useMemo(() => configuredPoolIds().length > 0, [])
+
+  // The best rate someone could actually take: a verified asset in a pool
+  // that is accepting deposits.
+  const bestReserve = pools
+    .filter((pool) => poolStatusInfo(pool.status).canSupply)
+    .flatMap((pool) => pool.reserves.filter((reserve) => reserve.code !== null))
+    .reduce<BlendReserve | null>((best, r) => (!best || r.supplyApy > best.supplyApy ? r : best), null)
+
+  /** A deposit's asset code, from the verified codes the pool list resolved. */
+  const positionCode = (pos: BlendPosition): string | null =>
+    pools.find((pool) => pool.id === pos.poolId)?.reserves.find((r) => r.asset === pos.asset)?.code ?? null
+  const poolName = (poolId: string): string =>
+    pools.find((pool) => pool.id === poolId)?.name ?? `${poolId.slice(0, 6)}…`
+
+  useEffect(() => {
+    if (step !== 'deposit-form' || !accountAddress || !selectedAssetContract) return
+    let cancelled = false
+    setDepositBalance({ status: 'loading' })
+    ;(async () => {
+      try {
+        const res = await fetch(`${network.horizonUrl}/accounts/${accountAddress}`)
+        if (res.status === 404) {
+          // The spending account is not on the network yet: it holds nothing.
+          if (!cancelled) setDepositBalance({ status: 'ready', raw: '0' })
+          return
+        }
+        if (!res.ok) throw new Error(`Horizon answered ${res.status}`)
+        const data = await res.json()
+        // Matched by token contract, which comes from code and issuer
+        // together, so a look-alike asset with the same code never counts.
+        const line = ((data.balances ?? []) as HorizonBalance[]).find(
+          (b) => balanceContractId(b) === selectedAssetContract,
+        )
+        const raw = !line ? '0' : line.asset_type === 'native' ? spendableNativeXlm(data) : line.balance
+        if (!cancelled) setDepositBalance({ status: 'ready', raw })
+      } catch (err) {
+        console.warn('[earn] could not read the spending account balance', err)
+        if (!cancelled) setDepositBalance({ status: 'error' })
+      }
+    })()
+    return () => { cancelled = true }
+  }, [step, accountAddress, selectedAssetContract])
+
+  const overBalance =
+    depositBalance.status === 'ready' &&
+    parseFloat(depositAmount) > Number(depositBalance.raw) + 1e-7
 
   // ── Load session ──
   useEffect(() => {
@@ -232,378 +314,315 @@ export default function EarnPage() {
         <div style={{ width: 40 }} />
       </nav>
 
-      <main className="wallet-main">
-        <div style={{ marginBottom: '1.75rem' }}>
-          <PageHeader eyebrow="Yield" title="Earn" />
-        </div>
-        <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginBottom: '1.25rem' }}>
-          Deposit XLM or USDC into Blend Protocol to earn yield on-chain.
+      <main className="wallet-main wallet-main--wide">
+        <PageHeader title="Earn" />
+        <p className="vw-earn-lede">
+          Lend what you hold to Blend, a lending app on Stellar, and earn interest
+          paid by borrowers.
         </p>
 
-        {/* ── Invest & Yield Disclosures ── */}
-        <div
-          className="card"
-          style={{
-            marginBottom: '1.75rem',
-            padding: '1rem',
-            border: '1px solid var(--border-dim)',
-            background: 'rgba(255,255,255,0.02)',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-            <div style={{ flex: '1 1 240px' }}>
-              <p
-                style={{
-                  fontSize: '0.6875rem',
-                  fontFamily: 'Anton, Impact, sans-serif',
-                  letterSpacing: '0.06em',
-                  color: 'var(--gold)',
-                  marginBottom: '0.25rem',
-                }}
-              >
-                INVEST &amp; YIELD DISCLOSURES
-              </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', lineHeight: 1.4, margin: 0 }}>
+        <div className="vw-split">
+          {/* First in page order, so on a phone the disclosures and the best
+              rate come before the pools, as in the mobile app. On a wide screen
+              it is the right-hand column. */}
+          <aside className="vw-split__side">
+            {step === 'pools' && bestReserve && (
+              <div className="vw-panel vw-earn-best">
+                <div className="vw-sub">Best rate today</div>
+                <div className="vw-earn-best__rate">{formatApy(bestReserve.supplyApy)}</div>
+                <p className="vw-earn-best__note">
+                  A year on {bestReserve.code}, paid by borrowers. The rate moves with demand.
+                </p>
+              </div>
+            )}
+            <div className="vw-panel vw-earn-disclosure">
+              <div className="vw-label">Invest and yield disclosures</div>
+              <p>
                 Veil is a self-custody wallet, not a broker. Veil never takes custody, never performs KYC, and never gives advice.
               </p>
-            </div>
-            <a
-              href="https://docs.useveilapp.xyz/invest"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-ghost"
-              style={{
-                fontSize: '0.75rem',
-                padding: '0.4rem 0.75rem',
-                border: '1px solid var(--border-dim)',
-                textDecoration: 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.25rem',
-                color: 'var(--off-white)',
-                flexShrink: 0,
-              }}
-            >
-              How it works &amp; risks ↗
-            </a>
-          </div>
-        </div>
-
-        {/* ── Existing Positions ── */}
-        {positions.length > 0 && (
-          <div style={{ marginBottom: '1.5rem' }}>
-            <p
-              style={{
-                fontSize: '0.75rem',
-                fontFamily: 'Anton, Impact, sans-serif',
-                letterSpacing: '0.06em',
-                color: 'rgba(246,247,248,0.4)',
-                marginBottom: '0.75rem',
-              }}
-            >
-              YOUR POSITIONS
-            </p>
-            {positions.map((pos) => (
-              <div
-                key={`${pos.poolId}-${pos.asset}`}
-                className="card"
-                style={{ marginBottom: '0.75rem', padding: '1rem' }}
+              <a
+                href="https://docs.useveilapp.xyz/invest"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="vw-earn-disclosure__link"
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <span style={{ fontWeight: 500 }}>{pos.asset.slice(0, 8)}…</span>
-                  <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)' }}>
-                    Pool: {pos.poolId.slice(0, 6)}…
-                  </span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem' }}>
-                  <span style={{ color: 'rgba(246,247,248,0.5)' }}>Deposited</span>
-                  <span style={{ fontFamily: 'Inconsolata, monospace' }}>
-                    {(Number(pos.deposited) / 1e7).toFixed(4)}
-                  </span>
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: '0.8125rem',
-                    marginTop: '0.25rem',
-                  }}
-                >
-                  <span style={{ color: 'rgba(246,247,248,0.5)' }}>Accrued interest</span>
-                  <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--teal)' }}>
-                    +{(Number(pos.accruedInterest) / 1e7).toFixed(6)}
-                  </span>
-                </div>
-                <button
-                  className="btn-ghost"
-                  style={{ marginTop: '0.75rem', width: '100%', fontSize: '0.8125rem', padding: '0.5rem' }}
-                  onClick={() => { setSelectedPosition(pos); setStep('withdraw-form') }}
-                >
-                  Withdraw
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+                How it works and risks
+                <ArrowUpRight size={14} strokeWidth={2} aria-hidden="true" />
+              </a>
+            </div>
+          </aside>
 
-        {/* ── Pool list ── */}
-        {step === 'pools' && (
-          <>
-            <p
-              style={{
-                fontSize: '0.75rem',
-                fontFamily: 'Anton, Impact, sans-serif',
-                letterSpacing: '0.06em',
-                color: 'rgba(246,247,248,0.4)',
-                marginBottom: '0.75rem',
-              }}
-            >
-              AVAILABLE POOLS
-            </p>
-
-            {loadingPools ? (
-              <div style={{ textAlign: 'center', padding: '2rem 0' }}>
-                <div className="spinner spinner-light" />
-              </div>
-            ) : pools.length === 0 ? (
-              <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>
-                <p style={{ color: 'rgba(246,247,248,0.4)', fontSize: '0.875rem' }}>Coming soon</p>
-                <p style={{ color: 'rgba(246,247,248,0.25)', fontSize: '0.8125rem', marginTop: '0.5rem' }}>
-                  No Blend pools available on this network.
-                </p>
-              </div>
-            ) : (
-              pools.map((pool) => (
-                <div
-                  key={pool.id}
-                  className="card"
-                  style={{
-                    marginBottom: '0.75rem',
-                    padding: '1rem',
-                    border:
-                      selectedPool?.id === pool.id
-                        ? '1px solid var(--gold)'
-                        : '1px solid var(--border-dim)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                    <span style={{ fontWeight: 500 }}>{pool.name}</span>
-                  </div>
-                  <PoolStatusNotice status={pool.status} />
-                  {pool.reserves.length === 0 && (
-                    <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)' }}>
-                      This pool is not lending any asset right now.
-                    </p>
-                  )}
-                  {/* One row per asset: each has its own rate, and you deposit that asset. */}
-                  {pool.reserves.map((reserve) => (
-                    <div
-                      key={reserve.asset}
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem',
-                        padding: '0.625rem 0',
-                        borderTop: '1px solid var(--border-dim)',
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: '1 1 8rem' }}>
-                        <div style={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
-                          {reserve.code ?? 'Unverified asset'}
-                        </div>
-                        {!reserve.code && (
-                          <div style={{ fontSize: '0.6875rem', color: 'rgba(246,247,248,0.4)', overflowWrap: 'anywhere' }}>
-                            {reserve.asset}
-                          </div>
+          <div className="vw-split__main">
+            {/* ── Your deposits ── */}
+            {step === 'pools' && positions.length > 0 && (
+              <section className="vw-panel vw-earn-card" aria-label="Your deposits">
+                <div className="vw-earn-card__head">
+                  <div className="vw-label">Your deposits</div>
+                </div>
+                {positions.map((pos) => {
+                  const code = positionCode(pos)
+                  const interest = Number(pos.accruedInterest) / 1e7
+                  return (
+                    <div key={`${pos.poolId}-${pos.asset}`} className="vw-earn-row vw-earn-row--position">
+                      <span className="vw-earn-row__asset">
+                        <TokenIcon code={code ?? '?'} size={36} />
+                        <span className="vw-earn-row__text">
+                          <span className="vw-earn-row__name">{code ?? `${pos.asset.slice(0, 6)}…`}</span>
+                          <span className="vw-earn-row__sub">{poolName(pos.poolId)} pool</span>
+                        </span>
+                      </span>
+                      <span className="vw-earn-row__figure">
+                        <span className="vw-earn-row__value">
+                          {formatTokenAmount(Number(pos.deposited) / 1e7)} {code ?? ''}
+                        </span>
+                        {interest > 0 && (
+                          <span className="vw-earn-row__gain">+{formatTokenAmount(interest)} earned</span>
                         )}
-                        <div style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)' }}>
-                          {reserve.totalSupplied.toLocaleString('en-US', { maximumFractionDigits: 0 })} supplied
-                        </div>
-                      </div>
-                      <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--teal)', fontWeight: 600 }}>
-                        {formatApy(reserve.supplyApy)} APY
                       </span>
                       <button
-                        className="btn-secondary"
-                        style={{ fontSize: '0.875rem', padding: '0.5rem 0.75rem' }}
-                        disabled={!poolStatusInfo(pool.status).canSupply}
-                        onClick={() => { setSelectedPool(pool); setSelectedAssetContract(reserve.asset); setStep('deposit-form') }}
+                        type="button"
+                        className="vw-pill"
+                        onClick={() => { setSelectedPosition(pos); setStep('withdraw-form') }}
                       >
-                        Deposit {reserve.code ?? ''}
+                        Withdraw
                       </button>
                     </div>
-                  ))}
-                </div>
-              ))
+                  )
+                })}
+              </section>
             )}
-          </>
-        )}
 
-        {/* ── Deposit form ── */}
-        {step === 'deposit-form' && selectedPool && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1rem' }}>
-            <div className="card" style={{ padding: '1.25rem' }}>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.5rem' }}>
-                Pool: {selectedPool.name} · {selectedReserve ? reserveLabel(selectedReserve) : 'asset'} · Est. APY{' '}
-                {formatApy(selectedReserve?.supplyApy)}
-              </p>
-              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-                <input
-                  className="input-field"
-                  type="number"
-                  placeholder="Amount"
-                  value={depositAmount}
-                  onChange={(e) => setDepositAmount(e.target.value)}
-                  style={{ flex: 1, fontSize: '1.5rem', background: 'none', border: 'none', padding: 0 }}
-                />
-                <span style={{ color: 'rgba(246,247,248,0.4)', fontSize: '0.875rem' }}>
-                  {selectedReserve?.code ?? 'asset'}
-                </span>
-              </div>
-              {yearlyEarnings(depositAmount, selectedReserve?.supplyApy) !== null && (
-                <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', marginTop: '0.5rem' }}>
-                  Est. earned in 1 year:{' '}
-                  <span style={{ color: 'var(--teal)' }}>
-                    {yearlyEarnings(depositAmount, selectedReserve?.supplyApy)} {selectedReserve?.code ?? ''}
-                  </span>
-                </p>
-              )}
-              {selectedReserve && selectedReserve.supplyApy === 0 && (
-                <p style={{ fontSize: '0.75rem', color: 'var(--gold)', marginTop: '0.5rem' }}>
-                  {reserveLabel(selectedReserve)} is earning nothing in this pool right now.
-                </p>
-              )}
-            </div>
-            <PoolStatusNotice status={selectedPool.status} />
-            <button
-              className="btn-gold"
-              onClick={handleDeposit}
-              disabled={!depositAmount || parseFloat(depositAmount) <= 0 || !poolStatusInfo(selectedPool.status).canSupply}
-            >
-              Deposit &amp; earn
-            </button>
-            <button className="btn-ghost" onClick={() => setStep('pools')}>
-              Cancel
-            </button>
-          </div>
-        )}
+            {/* ── Pools ── */}
+            {step === 'pools' && (
+              loadingPools ? (
+                <div className="vw-panel vw-earn-card" aria-busy="true">
+                  <div className="vw-earn-loading">
+                    <div className="spinner spinner-light" />
+                    <span>Loading pools…</span>
+                  </div>
+                </div>
+              ) : pools.length === 0 ? (
+                <div className="vw-panel vw-earn-card">
+                  <div className="vw-label">
+                    {hasConfiguredPools ? 'Couldn’t load the pools' : 'No pools here yet'}
+                  </div>
+                  <p className="vw-earn-empty">
+                    {hasConfiguredPools
+                      ? `The lending pools on ${network.displayName} did not answer. Try again in a moment.`
+                      : `There are no Blend pools on ${network.displayName} yet.`}
+                  </p>
+                  {hasConfiguredPools && accountAddress && (
+                    <button
+                      type="button"
+                      className="vw-pill"
+                      style={{ alignSelf: 'flex-start', marginTop: '14px' }}
+                      onClick={() => loadData(accountAddress)}
+                    >
+                      Try again
+                    </button>
+                  )}
+                </div>
+              ) : (
+                pools.map((pool) => (
+                  <section key={pool.id} className="vw-panel vw-earn-card" aria-label={`${pool.name} pool`}>
+                    <div className="vw-earn-card__head">
+                      <div className="vw-label">{pool.name} pool</div>
+                      <span className="vw-sub">Blend</span>
+                    </div>
+                    <PoolStatusNotice status={pool.status} />
+                    {pool.reserves.length === 0 && (
+                      <p className="vw-earn-empty">This pool is not lending any asset right now.</p>
+                    )}
+                    {/* One row per asset: each has its own rate, and you deposit that asset. */}
+                    {pool.reserves.map((reserve) => (
+                      <div key={reserve.asset} className="vw-earn-row vw-earn-row--reserve">
+                        <span className="vw-earn-row__asset">
+                          <TokenIcon code={reserve.code ?? '?'} size={36} />
+                          <span className="vw-earn-row__text">
+                            <span className="vw-earn-row__name">{reserve.code ?? 'Unverified asset'}</span>
+                            <span className="vw-earn-row__sub vw-earn-row__supplied">
+                              {compactNumber.format(reserve.totalSupplied)} supplied
+                            </span>
+                            <span className="vw-earn-row__rate vw-earn-row__rate--inline">
+                              {formatApy(reserve.supplyApy)} a year
+                            </span>
+                            {!reserve.code && (
+                              <span className="vw-earn-row__sub vw-earn-row__sub--id">{reserve.asset}</span>
+                            )}
+                          </span>
+                        </span>
+                        <span className="vw-earn-row__figure">
+                          <span className="vw-earn-row__rate">{formatApy(reserve.supplyApy)}</span>
+                          <span className="vw-earn-row__sub">a year</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="vw-pill"
+                          disabled={!poolStatusInfo(pool.status).canSupply}
+                          aria-label={`Deposit ${reserve.code ?? 'this asset'} in the ${pool.name} pool`}
+                          onClick={() => { setSelectedPool(pool); setSelectedAssetContract(reserve.asset); setStep('deposit-form') }}
+                        >
+                          Deposit
+                        </button>
+                      </div>
+                    ))}
+                  </section>
+                ))
+              )
+            )}
 
-        {/* ── Withdraw form ── */}
-        {step === 'withdraw-form' && selectedPosition && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1rem' }}>
-            <div className="card" style={{ padding: '1.25rem' }}>
-              <p style={{ fontSize: '0.875rem', marginBottom: '0.75rem', fontWeight: 500 }}>
-                Withdraw from pool {selectedPosition.poolId.slice(0, 8)}…
-              </p>
-              <Row
-                label="Deposited"
-                value={(Number(selectedPosition.deposited) / 1e7).toFixed(4)}
-              />
-              <div style={{ marginTop: '0.5rem' }}>
-                <Row
-                  label="Accrued interest"
-                  value={`+${(Number(selectedPosition.accruedInterest) / 1e7).toFixed(6)}`}
-                />
-              </div>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', marginTop: '0.75rem' }}>
-                All bTokens will be redeemed for the underlying asset.
-              </p>
-            </div>
-            <button className="btn-gold" onClick={handleWithdraw}>
-              Withdraw all
-            </button>
-            <button className="btn-ghost" onClick={() => setStep('pools')}>
-              Cancel
-            </button>
-          </div>
-        )}
-
-        {/* ── Loading states ── */}
-        {(step === 'depositing' || step === 'withdrawing') && (
-          <div className="card" style={{ textAlign: 'center' }}>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
-              <div className="spinner spinner-light" />
-            </div>
-            <p style={{ fontWeight: 500 }}>Waiting for passkey…</p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
-              Approve with your passkey to continue
-            </p>
-          </div>
-        )}
-
-        {/* ── Success ── */}
-        {(step === 'deposit-done' || step === 'withdraw-done') && (
-          <div
-            className="card"
-            style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', textAlign: 'center' }}
-          >
-            <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto' }}>
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
-              <path
-                d="M13 20.5l5 5 9-9"
-                stroke="var(--teal)"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <div>
-              <p
-                style={{
-                  fontFamily: 'Lora, Georgia, serif',
-                  fontWeight: 600,
-                  fontStyle: 'italic',
-                  fontSize: '1.25rem',
-                }}
-              >
-                {step === 'deposit-done' ? 'Deposit successful' : 'Withdrawal successful'}
-              </p>
-              {txHash && (
-                <p
-                  style={{
-                    fontSize: '0.75rem',
-                    color: 'rgba(246,247,248,0.35)',
-                    fontFamily: 'Inconsolata, monospace',
-                    marginTop: '0.5rem',
-                    wordBreak: 'break-all',
-                  }}
+            {/* ── Deposit form ── */}
+            {step === 'deposit-form' && selectedPool && (
+              <div className="vw-earn-form">
+                <div className="vw-panel vw-earn-card">
+                  <div className="vw-earn-card__head">
+                    <div className="vw-label">
+                      Deposit {selectedReserve ? reserveLabel(selectedReserve) : 'asset'}
+                    </div>
+                    <span className="vw-earn-row__rate">{formatApy(selectedReserve?.supplyApy)} a year</span>
+                  </div>
+                  <div className="vw-earn-amount">
+                    <input
+                      className="vw-swapleg__amount"
+                      type="number"
+                      inputMode="decimal"
+                      placeholder="0"
+                      aria-label="Amount to deposit"
+                      value={depositAmount}
+                      onChange={(e) => setDepositAmount(e.target.value)}
+                    />
+                    <span className="vw-tokenchip vw-tokenchip--static">
+                      <TokenIcon code={selectedReserve?.code ?? '?'} size={26} />
+                      <span>{selectedReserve?.code ?? 'Asset'}</span>
+                    </span>
+                  </div>
+                  {depositBalance.status === 'loading' && (
+                    <p className="vw-earn-balance">Checking your spending account…</p>
+                  )}
+                  {depositBalance.status === 'ready' && (
+                    Number(depositBalance.raw) > 0 ? (
+                      <p className={`vw-earn-balance${overBalance ? ' vw-earn-balance--over' : ''}`}>
+                        <span>
+                          {overBalance ? 'More than your spending account holds · ' : ''}
+                          {formatTokenAmount(depositBalance.raw)} {selectedReserve?.code ?? ''} available
+                        </span>
+                        <button
+                          type="button"
+                          className="vw-swapleg__max"
+                          onClick={() => setDepositAmount(trimAmount(depositBalance.raw))}
+                        >
+                          Max
+                        </button>
+                      </p>
+                    ) : (
+                      <p className="vw-earn-balance">
+                        Your spending account has no {selectedReserve?.code ?? 'of this asset'} to deposit.
+                      </p>
+                    )
+                  )}
+                  {!overBalance && yearlyEarnings(depositAmount, selectedReserve?.supplyApy) !== null && (
+                    <p className="vw-earn-note">
+                      About{' '}
+                      <span style={{ color: 'var(--teal)' }}>
+                        {yearlyEarnings(depositAmount, selectedReserve?.supplyApy)} {selectedReserve?.code ?? ''}
+                      </span>{' '}
+                      a year at today&apos;s rate.
+                    </p>
+                  )}
+                  {selectedReserve && selectedReserve.supplyApy === 0 && (
+                    <p className="vw-earn-note" style={{ color: 'var(--gold)' }}>
+                      {reserveLabel(selectedReserve)} is earning nothing in this pool right now.
+                    </p>
+                  )}
+                  <p className="vw-earn-note">
+                    In the {selectedPool.name} pool on Blend. Withdrawals go back to your spending account.
+                  </p>
+                </div>
+                <PoolStatusNotice status={selectedPool.status} />
+                <button
+                  className="btn-gold"
+                  onClick={handleDeposit}
+                  disabled={!depositAmount || parseFloat(depositAmount) <= 0 || overBalance || !poolStatusInfo(selectedPool.status).canSupply}
                 >
-                  {txHash.slice(0, 20)}...
-                </p>
-              )}
-            </div>
-            <button className="btn-gold" onClick={() => { setStep('pools'); setTxHash(null) }}>
-              Back to Earn
-            </button>
-          </div>
-        )}
+                  Deposit
+                </button>
+                <button className="btn-ghost" onClick={() => setStep('pools')}>
+                  Cancel
+                </button>
+              </div>
+            )}
 
-        {/* ── Error ── */}
-        {step === 'error' && (
-          <div
-            className="card"
-            style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', textAlign: 'center' }}
-          >
-            <div style={{ color: 'var(--teal)', fontSize: '2.5rem' }}>!</div>
-            <div>
-              <p style={{ fontWeight: 500 }}>Transaction failed</p>
-              <p
-                style={{
-                  fontSize: '0.8125rem',
-                  color: 'rgba(246,247,248,0.4)',
-                  marginTop: '0.5rem',
-                }}
-              >
-                {errorMsg}
-              </p>
-            </div>
-            <button className="btn-ghost" onClick={() => setStep('pools')}>
-              Try again
-            </button>
+            {/* ── Withdraw form ── */}
+            {step === 'withdraw-form' && selectedPosition && (
+              <div className="vw-earn-form">
+                <div className="vw-panel vw-earn-card">
+                  <div className="vw-earn-card__head">
+                    <div className="vw-label">Withdraw {positionCode(selectedPosition) ?? ''}</div>
+                    <span className="vw-sub">{poolName(selectedPosition.poolId)} pool</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', marginTop: '0.5rem' }}>
+                    <Row
+                      label="Deposited"
+                      value={formatTokenAmount(Number(selectedPosition.deposited) / 1e7)}
+                    />
+                    <Row
+                      label="Interest earned"
+                      value={`+${formatTokenAmount(Number(selectedPosition.accruedInterest) / 1e7)}`}
+                    />
+                  </div>
+                  <p className="vw-earn-note">
+                    Everything you deposited comes back with its interest, to your spending account.
+                  </p>
+                </div>
+                <button className="btn-gold" onClick={handleWithdraw}>
+                  Withdraw all
+                </button>
+                <button className="btn-ghost" onClick={() => setStep('pools')}>
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {/* ── Waiting for the passkey ── */}
+            {(step === 'depositing' || step === 'withdrawing') && (
+              <div className="vw-panel vw-earn-card vw-earn-state">
+                <div className="spinner spinner-light" />
+                <p style={{ fontWeight: 600 }}>Waiting for passkey…</p>
+                <p className="vw-earn-note" style={{ marginTop: 0 }}>Approve with your passkey to continue.</p>
+              </div>
+            )}
+
+            {/* ── Success ── */}
+            {(step === 'deposit-done' || step === 'withdraw-done') && (
+              <div className="vw-panel vw-earn-card vw-earn-state">
+                <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                  <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
+                  <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <p className="font-lora font-semibold text-[1.25rem]">
+                  {step === 'deposit-done' ? 'Deposit complete' : 'Withdrawal complete'}
+                </p>
+                {txHash && (
+                  <p className="font-mono text-[12px] text-[rgba(246,247,248,0.35)] break-all">{txHash.slice(0, 20)}…</p>
+                )}
+                <button className="btn-gold" onClick={() => { setStep('pools'); setTxHash(null) }}>
+                  Back to Earn
+                </button>
+              </div>
+            )}
+
+            {/* ── Error ── */}
+            {step === 'error' && (
+              <div className="vw-panel vw-earn-card vw-earn-state">
+                <p style={{ fontWeight: 600 }}>Transaction failed</p>
+                <p className="vw-earn-note" style={{ marginTop: 0 }}>{errorMsg}</p>
+                <button className="btn-ghost" onClick={() => setStep('pools')}>
+                  Try again
+                </button>
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </main>
     </div>
   )

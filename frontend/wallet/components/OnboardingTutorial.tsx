@@ -89,7 +89,7 @@ export function OnboardingTutorial({ onComplete }: OnboardingTutorialProps) {
           
           <h2 
           id='tutorial-title'
-          style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontWeight: 600, fontSize: '1.75rem',  color: '#d4d4d4', }}>
+          style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem',  color: '#d4d4d4', }}>
             {steps[step].title}
           </h2>
 

@@ -222,7 +222,7 @@ export default function NFTGalleryPage() {
         <div style={{ marginBottom: '2rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem' }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.375rem' }}>
-              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '2rem', color: 'var(--off-white)' }}>
+              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '2rem', color: 'var(--off-white)' }}>
                 NFT Gallery
               </h1>
               <span style={{ background: 'linear-gradient(135deg, var(--teal), var(--navy))', color: '#FFF', fontSize: '0.75rem', fontWeight: 600, padding: '0.2rem 0.6rem', borderRadius: '12px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -476,7 +476,7 @@ export default function NFTGalleryPage() {
                 <polyline points="21 15 16 10 5 21" />
               </svg>
             </div>
-            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontSize: '1.375rem', marginBottom: '0.5rem', color: 'var(--off-white)' }}>
+            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.375rem', marginBottom: '0.5rem', color: 'var(--off-white)' }}>
               {/* An indexer that is not running has not told us the wallet is
                   empty. It has told us nothing, and the two must not share a
                   headline — this one said "No NFTs Found" to the owner of a
@@ -590,7 +590,7 @@ export default function NFTGalleryPage() {
                 <div style={{ padding: '1.25rem', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                   <div>
                     {nft.collectionName && (
-                      <p style={{ fontSize: '0.75rem', color: 'var(--teal)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.25rem' }}>
+                      <p style={{ fontSize: '0.8125rem', color: 'var(--teal)', fontWeight: 600, marginBottom: '0.25rem' }}>
                         {nft.collectionName}
                       </p>
                     )}
@@ -670,7 +670,7 @@ export default function NFTGalleryPage() {
           >
             <div style={{ padding: '1.5rem 2rem', borderBottom: '1px solid var(--border-dim)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <span style={{ fontSize: '0.75rem', color: 'var(--teal)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--teal)', fontWeight: 600 }}>
                   {selectedNFT.collectionName || 'Soroban CAP-46 NFT'}
                 </span>
                 <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)' }}>
@@ -716,15 +716,15 @@ export default function NFTGalleryPage() {
               {/* Metadata Details */}
               <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                 <div>
-                  <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.5rem' }}>
+                  <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--off-white)', marginBottom: '0.5rem' }}>
                     Description
                   </h4>
                   <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: '1.5rem' }}>
                     {selectedNFT.description}
                   </p>
 
-                  <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.75rem' }}>
-                    Contract Properties
+                  <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+                    Contract properties
                   </h4>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '1.5rem', background: 'var(--surface)', padding: '1rem', borderRadius: '10px', border: '1px solid var(--border-dim)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem' }}>
@@ -742,8 +742,8 @@ export default function NFTGalleryPage() {
                   </div>
 
                   {/* Attributes */}
-                  <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.75rem' }}>
-                    Traits & Attributes
+                  <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+                    Traits and attributes
                   </h4>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem', marginBottom: '1.5rem' }}>
                     {selectedNFT.attributes.map((attr, idx) => (

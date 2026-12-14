@@ -35,7 +35,7 @@ export default function PrivacySettingsPage() {
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.375rem', color: 'var(--off-white)' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--off-white)' }}>
             Privacy
           </h1>
         </div>
@@ -43,8 +43,8 @@ export default function PrivacySettingsPage() {
         {/* Error reporting section */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.5rem' }}>
           <ShieldCheck size={16} color="var(--gold)" strokeWidth={1.75} />
-          <p style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)' }}>
-            ERROR REPORTING
+          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+            Error reporting
           </p>
         </div>
         <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', lineHeight: 1.6, marginBottom: '1rem' }}>
@@ -113,8 +113,8 @@ export default function PrivacySettingsPage() {
                 what a private send does and does not promise. */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.5rem' }}>
               <Shield size={16} color="var(--teal)" strokeWidth={1.75} />
-              <p style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)' }}>
-                PRIVATE PAYMENTS (SPP)
+              <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+                Private payments (SPP)
               </p>
             </div>
             <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', lineHeight: 1.6, marginBottom: '1rem' }}>

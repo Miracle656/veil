@@ -171,11 +171,11 @@ export default function UnshieldPage() {
             {/* Balance Overview Card */}
             <div className="rounded-2xl bg-[var(--surface-md)] border border-[var(--border-dim)] p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs uppercase font-anton tracking-wider text-[rgba(246,247,248,0.5)]">
-                  Available in Shielded Pool
+                <span className="text-[13px] font-medium text-[rgba(246,247,248,0.6)]">
+                  Available in the shielded pool
                 </span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-[rgba(0,167,181,0.15)] text-[var(--teal)] border border-[rgba(0,167,181,0.3)]">
-                  ZK Private
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[rgba(0,167,181,0.15)] text-[var(--teal)] border border-[rgba(0,167,181,0.3)]">
+                  ZK private
                 </span>
               </div>
 
@@ -287,7 +287,7 @@ export default function UnshieldPage() {
                   }}
                   className="text-xs text-[var(--teal)] hover:underline cursor-pointer"
                 >
-                  {isCustomRecipient ? 'Use My Spending Account' : 'Send to other address'}
+                  {isCustomRecipient ? 'Use my spending account' : 'Send to other address'}
                 </button>
               </div>
 
@@ -295,9 +295,9 @@ export default function UnshieldPage() {
                 <div className="rounded-xl border border-[var(--border-dim)] bg-[var(--surface)] p-3 flex flex-col gap-1">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-[var(--off-white)]">
-                      My Spending Account
+                      My spending account
                     </span>
-                    <span className="text-[10px] uppercase tracking-wider text-[var(--teal)] bg-[rgba(0,167,181,0.1)] px-2 py-0.5 rounded">
+                    <span className="text-[11px] font-medium text-[var(--teal)] bg-[rgba(0,167,181,0.1)] px-2 py-0.5 rounded">
                       Default
                     </span>
                   </div>
@@ -322,10 +322,10 @@ export default function UnshieldPage() {
               type="button"
               disabled={!canProceedToReview}
               onClick={() => setStep('review')}
-              className="mt-4 w-full py-3.5 rounded-xl font-anton uppercase tracking-wider text-base transition-all disabled:opacity-40 disabled:cursor-not-allowed bg-[var(--gold)] text-[var(--near-black)] hover:brightness-105 active:scale-[0.99]"
+              className="mt-4 w-full py-3.5 rounded-xl font-semibold text-base transition-all disabled:opacity-40 disabled:cursor-not-allowed bg-[var(--gold)] text-[var(--near-black)] hover:brightness-105 active:scale-[0.99]"
               data-testid="btn-review-unshield"
             >
-              Review Unshield
+              Review unshield
             </button>
           </div>
         )}
@@ -340,8 +340,8 @@ export default function UnshieldPage() {
             >
               <div className="text-xl">👁️</div>
               <div className="flex flex-col gap-1 text-xs">
-                <span className="font-bold text-[var(--gold)] uppercase tracking-wider">
-                  Withdrawal Visible On-Chain
+                <span className="font-semibold text-[var(--gold)]">
+                  This withdrawal is visible on-chain
                 </span>
                 <p className="text-[rgba(246,247,248,0.8)] leading-relaxed">
                   Moving funds out of the private pool to a public address is recorded on the public
@@ -380,8 +380,8 @@ export default function UnshieldPage() {
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-[rgba(246,247,248,0.6)]">Destination</span>
                   {destinationAddress === ownSpendingAddress && (
-                    <span className="text-[10px] uppercase tracking-wider text-[var(--teal)] font-bold">
-                      My Spending Account
+                    <span className="text-[12px] text-[var(--teal)] font-semibold">
+                      My spending account
                     </span>
                   )}
                 </div>
@@ -403,10 +403,10 @@ export default function UnshieldPage() {
               <button
                 type="button"
                 onClick={handleStartUnshield}
-                className="w-full py-3.5 rounded-xl font-anton uppercase tracking-wider text-base bg-[var(--gold)] text-[var(--near-black)] hover:brightness-105 active:scale-[0.99] transition-all"
+                className="w-full py-3.5 rounded-xl font-semibold text-base bg-[var(--gold)] text-[var(--near-black)] hover:brightness-105 active:scale-[0.99] transition-all"
                 data-testid="btn-confirm-unshield"
               >
-                Confirm & Unshield
+                Confirm and unshield
               </button>
 
               <button
@@ -429,8 +429,8 @@ export default function UnshieldPage() {
             </div>
 
             <div className="flex flex-col gap-2 max-w-xs">
-              <h2 className="font-anton text-xl uppercase tracking-wider text-[var(--gold)]">
-                Unshielding Funds
+              <h2 className="font-lora font-semibold text-2xl text-[var(--off-white)]">
+                Unshielding funds
               </h2>
               <p className="text-xs text-[rgba(246,247,248,0.6)] animate-pulse font-mono">
                 {provingStatus}
@@ -446,8 +446,8 @@ export default function UnshieldPage() {
               <div className="w-16 h-16 rounded-full bg-[rgba(0,167,181,0.15)] border border-[rgba(0,167,181,0.4)] flex items-center justify-center text-3xl">
                 ✓
               </div>
-              <h2 className="font-anton text-2xl uppercase tracking-wider text-[var(--gold)]">
-                Unshield Complete
+              <h2 className="font-lora font-semibold text-2xl text-[var(--off-white)]">
+                Unshield complete
               </h2>
               <p className="text-xs text-[rgba(246,247,248,0.6)]">
                 Funds have been withdrawn from the private pool to your public account.
@@ -478,8 +478,8 @@ export default function UnshieldPage() {
               </div>
 
               <div className="pt-2 border-t border-[rgba(255,255,255,0.06)] flex flex-col gap-1">
-                <span className="text-[10px] uppercase font-anton tracking-wider text-[rgba(246,247,248,0.4)]">
-                  Transaction Hash
+                <span className="text-[13px] font-medium text-[rgba(246,247,248,0.6)]">
+                  Transaction hash
                 </span>
                 <a
                   href={`https://stellar.expert/explorer/${explorerNetworkSegment()}/tx/${txHash}`}
@@ -496,9 +496,9 @@ export default function UnshieldPage() {
               <button
                 type="button"
                 onClick={() => router.push('/dashboard')}
-                className="w-full py-3.5 rounded-xl font-anton uppercase tracking-wider text-base bg-[var(--gold)] text-[var(--near-black)] hover:brightness-105 transition-all"
+                className="w-full py-3.5 rounded-xl font-semibold text-base bg-[var(--gold)] text-[var(--near-black)] hover:brightness-105 transition-all"
               >
-                Back to Dashboard
+                Back to dashboard
               </button>
 
               <button
@@ -520,8 +520,8 @@ export default function UnshieldPage() {
             </div>
 
             <div className="flex flex-col gap-2 max-w-sm">
-              <h2 className="font-anton text-xl uppercase tracking-wider text-red-400">
-                Unshield Failed
+              <h2 className="font-lora font-semibold text-2xl text-red-400">
+                Unshield failed
               </h2>
               <p className="text-xs text-[rgba(246,247,248,0.7)] leading-relaxed">
                 {errorMessage || 'An unexpected error occurred during unshield.'}
@@ -534,9 +534,9 @@ export default function UnshieldPage() {
                 setErrorMessage(null)
                 setStep('amount')
               }}
-              className="mt-4 px-6 py-3 rounded-xl font-anton uppercase tracking-wider text-sm bg-[var(--surface-md)] border border-[var(--border-dim)] hover:bg-[var(--surface)] text-[var(--off-white)] transition-all"
+              className="mt-4 px-6 py-3 rounded-xl font-semibold text-sm bg-[var(--surface-md)] border border-[var(--border-dim)] hover:bg-[var(--surface)] text-[var(--off-white)] transition-all"
             >
-              Try Again
+              Try again
             </button>
           </div>
         )}

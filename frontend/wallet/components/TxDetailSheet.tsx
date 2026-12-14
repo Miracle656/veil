@@ -3,6 +3,7 @@
 import { useEffect } from 'react'
 import { getNetwork } from '@/lib/network'
 import { useReverseName } from '@/hooks/useReverseName'
+import { formatTxAmount } from '@/lib/formatTxAmount'
 
 export interface TxRecord {
   id: string
@@ -71,7 +72,7 @@ export function TxDetailSheet({ tx, onClose }: TxDetailSheetProps) {
         }} />
 
         <h3 style={{
-          fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic',
+          fontFamily: 'Lora, Georgia, serif', fontWeight: 600,
           fontSize: '1.25rem', marginBottom: '1.5rem',
         }}>
           Transaction Details
@@ -81,11 +82,11 @@ export function TxDetailSheet({ tx, onClose }: TxDetailSheetProps) {
           <DetailRow label="Type" value={tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swap' : 'Received'} />
           {tx.type === 'swapped' ? (
             <>
-              <DetailRow label="Sent" value={`${tx.amount} ${tx.asset}`} />
+              <DetailRow label="Sent" value={`${formatTxAmount(tx.amount)} ${tx.asset}`} />
               <DetailRow label="Received" value={`${tx.destAmount ?? '?'} ${tx.destAsset ?? ''}`} />
             </>
           ) : (
-            <DetailRow label="Amount" value={`${tx.amount} ${tx.asset}`} />
+            <DetailRow label="Amount" value={`${formatTxAmount(tx.amount)} ${tx.asset}`} />
           )}
           <DetailRow
             label={tx.type === 'sent' ? 'To' : tx.type === 'swapped' ? 'Via' : 'From'}

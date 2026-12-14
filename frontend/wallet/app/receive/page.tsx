@@ -351,7 +351,7 @@ export default function ReceivePage() {
 
       <main className="wallet-main" style={{ paddingTop: '3rem', paddingBottom: '3rem' }}>
         <div style={{ marginBottom: '2rem' }}>
-          <PageHeader eyebrow="Deposit" title="Receive" />
+          <PageHeader title="Receive" />
           <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginTop: '0.5rem' }}>
             Share the spending address with most senders. The contract address is for Soroban wallets only.
           </p>
@@ -359,8 +359,8 @@ export default function ReceivePage() {
 
         {/* Asset Request Controls */}
         <div className="card" style={{ marginBottom: '2rem' }}>
-          <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-            REQUEST ASSET &amp; AMOUNT (OPTIONAL)
+          <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+            Request an asset and amount (optional)
           </label>
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
             <select

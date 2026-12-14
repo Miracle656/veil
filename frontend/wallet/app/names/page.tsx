@@ -296,13 +296,14 @@ export default function NamesPage() {
         </div>
 
         <div className="relative mx-auto max-w-[760px] text-center">
-          <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-gold">
+          <p className="text-[14px] font-semibold text-gold">
             Veil Names
           </p>
-          {/* Lora italic 600 for the whole line, not just the highlighted word:
-              the display face *is* the design here, and setting only "name" in
-              it left the headline reading as ordinary bold sans. */}
-          <h1 className="mt-5 font-lora text-[clamp(48px,7.2vw,86px)] font-semibold italic leading-[1.02] tracking-[-0.025em] text-balance">
+          {/* Lora 600 for the whole line, not just the highlighted word: the
+              display face *is* the design here, and setting only "name" in it
+              left the headline reading as ordinary bold sans. Upright, as on
+              the website. */}
+          <h1 className="mt-5 font-lora text-[clamp(48px,7.2vw,86px)] font-semibold leading-[1.02] tracking-[-0.025em] text-balance">
             Get paid by{' '}
             {/* A highlighter band across the lower half of the word rather than
                 a rule under it. As a background gradient it needs no stacking
@@ -579,10 +580,10 @@ export default function NamesPage() {
       >
         <div className="mx-auto grid max-w-[1200px] items-center gap-[clamp(48px,6vw,96px)] [grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))]">
           <div className="flex max-w-[520px] flex-col gap-[22px]">
-            <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-gold">
+            <p className="text-[14px] font-semibold text-gold">
               What a name does
             </p>
-            <h2 className="font-lora text-[clamp(36px,4.2vw,56px)] font-semibold italic leading-[1.06] tracking-[-0.02em] text-balance">
+            <h2 className="font-lora text-[clamp(36px,4.2vw,56px)] font-semibold leading-[1.06] tracking-[-0.02em] text-balance">
               Send to a name instead of an address.
             </h2>
             <p className="text-[17px] leading-[1.65] text-off-white/[0.64] text-pretty">
@@ -598,7 +599,7 @@ export default function NamesPage() {
             }}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="font-anton text-[13px] uppercase tracking-[0.14em] text-off-white/[0.58]">
+              <p className="text-[13px] font-semibold text-off-white/[0.58]">
                 Send
               </p>
               <div role="tablist" aria-label="Send to an address or a name" className="flex gap-[2px] rounded-pill border border-white/[0.08] bg-[#0F0F0F] p-1">
@@ -704,8 +705,8 @@ export default function NamesPage() {
         <div className="mx-auto flex max-w-[1200px] flex-col gap-12">
           <div className="flex flex-wrap items-end justify-between gap-6">
             <div className="flex flex-col gap-5">
-              <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-gold">Pricing</p>
-              <h2 className="font-lora text-[clamp(36px,4.2vw,56px)] font-semibold italic leading-[1.06] tracking-[-0.02em]">
+              <p className="text-[14px] font-semibold text-gold">Pricing</p>
+              <h2 className="font-lora text-[clamp(36px,4.2vw,56px)] font-semibold leading-[1.06] tracking-[-0.02em]">
                 Mid-length names cost the most.
               </h2>
             </div>
@@ -724,7 +725,7 @@ export default function NamesPage() {
                 style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05)' }}
               >
                 <div className="flex items-center justify-between gap-3">
-                  <span className="font-anton text-[13px] uppercase tracking-[0.12em] text-gold">
+                  <span className="text-[13px] font-semibold text-gold">
                     {row.label}
                   </span>
                   <span className="truncate font-mono text-[15px] text-off-white/[0.55]">

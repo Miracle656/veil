@@ -19,6 +19,7 @@ import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useActivityFeed } from '@/lib/activityFeed'
 import { StellarIdenticon } from '@/components/StellarIdenticon'
 import { useReverseName } from '@/hooks/useReverseName'
+import { formatTxAmount } from '@/lib/formatTxAmount'
 
 type Filter = 'all' | 'sent' | 'received' | 'swapped'
 
@@ -69,7 +70,7 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
         {tx.type === 'swapped' ? (
           <>
             <span className="font-mono" style={{ fontSize: '14px' }}>
-              -{tx.amount} {tx.asset}
+              -{formatTxAmount(tx.amount)} {tx.asset}
             </span>
             <span className="font-mono" style={{ fontSize: '13px', color: 'var(--teal)' }}>
               +{tx.destAmount} {tx.destAsset}
@@ -80,7 +81,7 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
             className="font-mono"
             style={{ fontSize: '14px', color: tx.type === 'received' ? 'var(--teal)' : 'var(--off-white)' }}
           >
-            {tx.type === 'sent' ? '-' : '+'}{tx.amount} {tx.asset}
+            {tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
           </span>
         )}
         <span className="vw-meta">{when(tx.timestamp)}</span>
@@ -98,7 +99,7 @@ export default function ActivityPage() {
 
   return (
     <>
-      <PageHeader eyebrow="History" title="Activity" />
+      <PageHeader title="Activity" />
 
       <div className="vw-more" style={{ marginTop: '18px' }}>
         {FILTERS.map((f) => (

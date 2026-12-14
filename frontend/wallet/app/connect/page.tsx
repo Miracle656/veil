@@ -54,7 +54,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem 1rem' }}>
       <div className="card" style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
-        <p style={{ fontSize: '0.75rem', letterSpacing: '0.08em', textTransform: 'uppercase', opacity: 0.55 }}>
+        <p style={{ fontSize: '0.8125rem', fontWeight: 600, opacity: 0.6 }}>
           Veil Connect
         </p>
         {children}

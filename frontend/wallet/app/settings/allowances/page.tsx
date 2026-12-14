@@ -32,17 +32,16 @@ const mono: React.CSSProperties = {
 }
 const muted: React.CSSProperties = { fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', lineHeight: 1.6 }
 const fieldLabel: React.CSSProperties = {
-  fontFamily: 'Anton, Impact, sans-serif',
-  letterSpacing: '0.06em',
-  fontSize: '0.6875rem',
-  color: 'rgba(246,247,248,0.45)',
+  fontWeight: 500,
+  fontSize: '0.8125rem',
+  color: 'rgba(246,247,248,0.6)',
   marginBottom: '0.25rem',
 }
 
 const STATUS_STYLE: Record<Allowance['status'], { label: string; color: string }> = {
-  active: { label: 'ACTIVE', color: 'var(--gold)' },
-  expired: { label: 'EXPIRED', color: 'rgba(246,247,248,0.5)' },
-  'used-up': { label: 'USED UP', color: 'rgba(246,247,248,0.5)' },
+  active: { label: 'Active', color: 'var(--gold)' },
+  expired: { label: 'Expired', color: 'rgba(246,247,248,0.5)' },
+  'used-up': { label: 'Used up', color: 'rgba(246,247,248,0.5)' },
 }
 
 function formatDate(secs: bigint): string {
@@ -131,7 +130,7 @@ export default function AllowancesPage() {
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.375rem', color: 'var(--off-white)' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--off-white)' }}>
             Spending permissions
           </h1>
         </div>
@@ -221,17 +220,17 @@ function AllowanceCard(props: {
     <div className="card" style={{ border: `1px solid ${a.status === 'active' ? 'var(--border-dim)' : 'rgba(246,247,248,0.08)'}` }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
         <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>{spenderLabel ?? 'Spender'}</p>
-        <span style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.6875rem', color: badge.color }}>
+        <span style={{ fontWeight: 600, fontSize: '0.8125rem', color: badge.color }}>
           {badge.label}
         </span>
       </div>
 
-      <p style={fieldLabel}>SPENDER</p>
+      <p style={fieldLabel}>Spender</p>
       <a href={explorerUrl(a.spender)} target="_blank" rel="noreferrer" style={{ ...mono, display: 'block', marginBottom: '0.75rem', color: 'var(--gold)' }}>
         {a.spender}
       </a>
 
-      <p style={fieldLabel}>TOKEN</p>
+      <p style={fieldLabel}>Token</p>
       <p style={{ ...mono, marginBottom: '0.75rem' }}>
         {token ? <span style={{ fontWeight: 600 }}>{token.code} </span> : null}
         {a.token}
@@ -239,11 +238,11 @@ function AllowanceCard(props: {
 
       <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
         <div>
-          <p style={fieldLabel}>{a.status === 'active' ? 'CAN STILL MOVE' : 'REMAINING'}</p>
+          <p style={fieldLabel}>{a.status === 'active' ? 'Can still move' : 'Remaining'}</p>
           <p style={{ fontSize: '0.9375rem' }}>{amountText}</p>
         </div>
         <div>
-          <p style={fieldLabel}>EXPIRES</p>
+          <p style={fieldLabel}>Expires</p>
           <p style={{ fontSize: '0.9375rem' }}>
             {a.expiry === null ? 'Never' : a.status === 'expired' ? `Expired ${formatDate(a.expiry)}` : formatDate(a.expiry)}
           </p>
@@ -280,7 +279,7 @@ function AllowanceCard(props: {
 
       {actions.includes('reduce') && mode === 'reduce' && (
         <div style={{ marginTop: '0.75rem' }}>
-          <label style={fieldLabel} htmlFor={`reduce-${a.spender}-${a.token}`}>NEW LIMIT</label>
+          <label style={fieldLabel} htmlFor={`reduce-${a.spender}-${a.token}`}>New limit</label>
           <input
             id={`reduce-${a.spender}-${a.token}`}
             inputMode="decimal"
@@ -351,7 +350,7 @@ function CheckSpender(props: {
       <p style={{ ...muted, marginBottom: '0.75rem' }}>
         Paste the full address of an app or contract you may have approved.
       </p>
-      <label style={fieldLabel} htmlFor="check-spender">SPENDER ADDRESS</label>
+      <label style={fieldLabel} htmlFor="check-spender">Spender address</label>
       <input
         id="check-spender"
         value={spender}
@@ -359,7 +358,7 @@ function CheckSpender(props: {
         placeholder="C… or G…"
         style={{ width: '100%', marginBottom: '0.5rem', fontFamily: 'Inconsolata, monospace' }}
       />
-      <label style={fieldLabel} htmlFor="check-token">TOKEN</label>
+      <label style={fieldLabel} htmlFor="check-token">Token</label>
       <select id="check-token" value={token} onChange={(e) => setToken(e.target.value)} style={{ width: '100%', marginBottom: '0.5rem' }}>
         {props.tokens.map((t) => (
           <option key={t.contractId} value={t.contractId}>{t.code}</option>

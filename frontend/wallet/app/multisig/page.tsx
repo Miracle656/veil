@@ -64,7 +64,6 @@ export default function MultisigPage() {
             <h1 style={{
               fontFamily: "Lora, Georgia, serif",
               fontWeight: 600,
-              fontStyle: "italic",
               fontSize: "1.75rem",
               color: "var(--off-white)",
               marginBottom: "0.25rem"

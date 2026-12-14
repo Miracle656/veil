@@ -94,8 +94,8 @@ export function V2Test() {
   return (
     <div className="wallet-shell" style={{ padding: '1.5rem 1.25rem 4rem' }}>
       <div style={{ maxWidth: 560, width: '100%', margin: '0 auto' }}>
-        <p className="vw-label" style={{ color: 'var(--gold)' }}>TESTNET ONLY</p>
-        <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.625rem', color: 'var(--off-white)', margin: '0.375rem 0 0.75rem' }}>
+        <p className="vw-label" style={{ color: 'var(--gold)' }}>Testnet only</p>
+        <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.625rem', color: 'var(--off-white)', margin: '0.375rem 0 0.75rem' }}>
           Quantum-ready wallet test
         </h1>
         <p style={muted}>

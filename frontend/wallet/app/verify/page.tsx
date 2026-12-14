@@ -199,7 +199,7 @@ export default function VerifyPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Verify once" title="Nigerian identity" />
+      <PageHeader title="Nigerian identity" />
 
       <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
         {mainnetOnly && (

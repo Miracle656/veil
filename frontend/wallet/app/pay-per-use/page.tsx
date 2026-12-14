@@ -141,7 +141,7 @@ export default function PayPerUsePage() {
 
   return (
     <>
-      <PageHeader eyebrow="Assistant" title="Pay per use" />
+      <PageHeader title="Pay per use" />
 
       <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
         <Card>
@@ -271,7 +271,7 @@ export default function PayPerUsePage() {
           <Card>
             <SectionLabel tone="teal">What it sent back</SectionLabel>
             {shown.message ? (
-              <p className="font-lora italic text-[19px] leading-snug text-off-white mt-3">{shown.message}</p>
+              <p className="font-lora text-[19px] leading-snug text-off-white mt-3">{shown.message}</p>
             ) : null}
             {shown.rows.length > 0 && (
               <div className="flex flex-col divide-y divide-border-dim mt-3">

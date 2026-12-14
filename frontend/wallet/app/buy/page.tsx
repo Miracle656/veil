@@ -218,7 +218,7 @@ export default function BuyPage() {
         {step === 'select' && (
           <>
             <div style={{ marginBottom: '2rem' }}>
-              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
+              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
                 Buy crypto
               </h1>
               <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)' }}>
@@ -283,7 +283,7 @@ export default function BuyPage() {
             >
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                  <span style={{ fontSize: '0.6875rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--gold)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--gold)' }}>
                     Tokenized US Treasuries
                   </span>
                 </div>
@@ -313,8 +313,8 @@ export default function BuyPage() {
             {/* SEP-24 domain input */}
             {selectedAnchor?.id === 'sep24' && (
               <div className="card" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
-                <label style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--warm-grey)', letterSpacing: '0.08em', display: 'block', marginBottom: '0.625rem' }}>
-                  ANCHOR DOMAIN
+                <label style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)', display: 'block', marginBottom: '0.625rem' }}>
+                  Anchor domain
                 </label>
                 <input
                   type="text"
@@ -346,7 +346,7 @@ export default function BuyPage() {
               </svg>
             </div>
             <div>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
                 Transak is open
               </h2>
               <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.6, maxWidth: '280px' }}>
@@ -437,7 +437,7 @@ export default function BuyPage() {
                 <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             </div>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
               Deposit confirmed
             </h2>
             <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginBottom: '2rem', lineHeight: 1.5 }}>
@@ -463,7 +463,7 @@ export default function BuyPage() {
                 <path d="M12 8v4M12 16h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
               </svg>
             </div>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
               Something went wrong
             </h2>
             {error && (

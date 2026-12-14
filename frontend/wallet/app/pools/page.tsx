@@ -546,8 +546,8 @@ export default function PoolsPage() {
           Dashboard
         </button>
         <div style={{ textAlign: 'center' }}>
-          <p style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>
-            POOLS
+          <p style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>
+            Pools
           </p>
         </div>
         <button
@@ -573,10 +573,10 @@ export default function PoolsPage() {
 
       <main className="wallet-main">
         <div style={{ marginBottom: '1.5rem' }}>
-          <p style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--warm-grey)', letterSpacing: '0.08em', marginBottom: '0.5rem' }}>
-            LIQUIDITY POOLS
+          <p style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)', marginBottom: '0.5rem' }}>
+            Liquidity pools
           </p>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.9rem', lineHeight: 1.1, marginBottom: '0.5rem' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.9rem', lineHeight: 1.1, marginBottom: '0.5rem' }}>
             Put capital to work in the AMM
           </h1>
           <p style={{ color: 'rgba(246,247,248,0.52)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 460 }}>
@@ -603,8 +603,8 @@ export default function PoolsPage() {
 
         <section style={{ marginBottom: '1.5rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.75rem' }}>
-            <h2 style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--warm-grey)', letterSpacing: '0.08em' }}>
-              AVAILABLE POOLS
+            <h2 style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>
+              Available pools
             </h2>
             <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
               {loadingPools ? 'Loading...' : `${pools.length} found`}
@@ -643,7 +643,7 @@ export default function PoolsPage() {
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.65rem' }}>
                       <div>
-                        <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.1rem', marginBottom: '0.3rem', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.1rem', marginBottom: '0.3rem', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                           <span>{pool.reserves[0].meta.code} / {pool.reserves[1].meta.code}</span>
                           {heldInPool && (
                             <span style={{
@@ -700,7 +700,7 @@ export default function PoolsPage() {
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.9rem' }}>
                 <div>
                   <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', marginBottom: '0.25rem' }}>Selected pool</p>
-                  <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.4rem' }}>
+                  <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.4rem' }}>
                     {selectedPool.reserves[0].meta.code} / {selectedPool.reserves[1].meta.code}
                   </h2>
                   <p style={{ fontSize: '0.7rem', fontFamily: 'Inconsolata, monospace', color: 'rgba(246,247,248,0.48)', marginTop: '0.3rem', wordBreak: 'break-all' }}>
@@ -749,8 +749,8 @@ export default function PoolsPage() {
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.4rem' }}>
-                    <label style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>
-                      DEPOSIT AMOUNT
+                    <label style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>
+                      Deposit amount
                     </label>
                     <span style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
                       In {selectedPool.reserves[0].meta.code}
@@ -802,8 +802,8 @@ export default function PoolsPage() {
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.4rem' }}>
-                    <label style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>
-                      LP SHARES
+                    <label style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>
+                      LP shares
                     </label>
                     <span style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
                       {selectedPoolHasPosition ? `You hold ${formatAmount(selectedPosition!.shares)} shares` : 'No position found'}
@@ -851,8 +851,8 @@ export default function PoolsPage() {
 
         <section aria-label="Your LP positions">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.75rem' }}>
-            <h2 style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--warm-grey)', letterSpacing: '0.08em' }}>
-              YOUR LP POSITIONS
+            <h2 style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)' }}>
+              Your LP positions
             </h2>
             <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
               {loadingAccount ? 'Loading...' : signerAddress ? shortHash(signerAddress) : 'No signer'}
@@ -890,7 +890,7 @@ export default function PoolsPage() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '1rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <span style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.1rem' }}>
+                      <span style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.1rem' }}>
                         {pos.pair}
                       </span>
                       <span style={{

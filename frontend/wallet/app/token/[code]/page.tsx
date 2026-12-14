@@ -3,49 +3,56 @@
 import { inclusionFee } from '@/lib/fees'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter, useParams, useSearchParams } from 'next/navigation'
-import Image from 'next/image'
+import { ArrowDownLeft, ArrowDownUp, ArrowLeft, ArrowUpRight, RefreshCw } from 'lucide-react'
 import {
   Horizon, Keypair, rpc as SorobanRpc, Contract, Account,
-  TransactionBuilder, BASE_FEE, Asset, nativeToScVal, scValToNative,
+  TransactionBuilder, nativeToScVal, scValToNative,
 } from '@stellar/stellar-sdk'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
-const Server = Horizon.Server
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { getNativeAssetContractId, getNetwork } from '@/lib/network'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { Amount, Row, TokenIcon } from '@/components/ui/primitives'
+import { shortIssuer } from '@/components/AssetMenu'
+import { getRegisteredAsset } from '@/lib/assets'
+import { explorerAddressUrl } from '@/lib/about'
+import { formatFiat, useCurrency } from '@/lib/currency'
+import { fetchPrice, usdValue } from '@/lib/fetchPrice'
+import { formatTokenAmount, formatTxAmount } from '@/lib/formatTxAmount'
 
+const Server = Horizon.Server
 const network = getNetwork()
 
-// ── Token metadata ────────────────────────────────────────────────────────────
-const TOKEN_META: Record<string, { name: string; logo: string; color: string; bg: string }> = {
-  XLM:  { name: 'Stellar Lumens', logo: '/tokens/xlm.png', color: '#fff',    bg: '#000' },
-  USDC: { name: 'USD Coin',       logo: '/tokens/usdc.png', color: '#2775CA', bg: '#EEF4FF' },
+type Filter = 'all' | 'received' | 'sent'
+
+/** One entry in this asset's history: the record, and which way this asset moved. */
+interface Movement {
+  tx: TxRecord
+  dir: 'in' | 'out'
+  amount: string
 }
 
-// ── Simple SVG sparkline ──────────────────────────────────────────────────────
-function Sparkline({ points, color }: { points: number[]; color: string }) {
-  if (points.length < 2) return null
-  const min = Math.min(...points)
-  const max = Math.max(...points)
-  const range = max - min || 1
-  const w = 300, h = 64
-  const xs = points.map((_, i) => (i / (points.length - 1)) * w)
-  const ys = points.map(p => h - ((p - min) / range) * (h - 8) - 4)
-  const d = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x},${ys[i]}`).join(' ')
-  const fill = `${d} L${w},${h} L0,${h} Z`
-  return (
-    <svg width="100%" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ display: 'block' }}>
-      <defs>
-        <linearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.25" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={fill} fill="url(#sg)" />
-      <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
+type HorizonOp = {
+  id: string; type: string
+  from?: string; to?: string; funder?: string
+  amount?: string; starting_balance?: string
+  asset_type?: string; asset_code?: string; asset_issuer?: string
+  source_amount?: string; source_asset_type?: string; source_asset_code?: string; source_asset_issuer?: string
+  created_at: string; transaction_hash: string
+}
+
+/** Today shows a time; anything older shows a date. Timestamps are seconds. */
+function formatWhen(seconds: number): string {
+  const d = new Date(seconds * 1000)
+  if (!Number.isFinite(d.getTime())) return ''
+  return d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+function shortAddress(address: string): string {
+  return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-6)}` : address
 }
 
 // ── Token Page ────────────────────────────────────────────────────────────────
@@ -54,21 +61,26 @@ export default function TokenPage() {
   const params       = useParams()
   const searchParams = useSearchParams()
   useInactivityLock()
+  const { code: currencyCode, rate: fxRate } = useCurrency()
 
   const code   = (params.code as string).toUpperCase()
   const issuer = searchParams.get('issuer') ?? null
-  const meta   = TOKEN_META[code] ?? { name: code, logo: '', color: 'var(--gold)', bg: 'rgba(253,218,36,0.12)' }
+  // Native XLM has no issuer. An issued asset that calls itself XLM is not it.
+  const isNative = code === 'XLM' && !issuer
+  // The registry entry only when the issuer is the registered one, so an asset
+  // that copies a code never borrows that token's name or logo.
+  const registered = getRegisteredAsset(code, issuer)
+  const verified   = registered !== null
+  const name       = registered?.name ?? code
 
   const [balance,         setBalance]         = useState<string | null>(null)
   const [contractBalance, setContractBalance] = useState<string | null>(null)
   const [feePayerBalance, setFeePayerBalance] = useState<string | null>(null)
-  const [transactions, setTransactions] = useState<TxRecord[]>([])
-  const [selectedTx,   setSelectedTx]   = useState<TxRecord | null>(null)
-  const [loading,      setLoading]      = useState(true)
-  const [sparkPoints,  setSparkPoints]  = useState<number[]>([])
-  const [allSparkPoints, setAllSparkPoints] = useState<number[]>([])
-  const [priceChange,  setPriceChange]  = useState<number | null>(null)
-  const [rangeTab, setRangeTab] = useState<'1D' | '1W' | '1M' | 'ALL'>('1W')
+  const [history,    setHistory]    = useState<Movement[]>([])
+  const [selectedTx, setSelectedTx] = useState<TxRecord | null>(null)
+  const [loading,    setLoading]    = useState(true)
+  const [price,      setPrice]      = useState<number | null>(null)
+  const [filter,     setFilter]     = useState<Filter>('all')
 
   const fetchData = useCallback(async () => {
     const signerSecret = walletSession.getItem('veil_signer_secret')
@@ -90,7 +102,7 @@ export default function TokenPage() {
     setLoading(true)
     try {
       // ── Balance ────────────────────────────────────────────────────────────
-      if (code === 'XLM') {
+      if (isNative) {
         // Query contract XLM (C... via Soroban RPC) and fee-payer XLM (G... via Horizon) separately
         let contractXlm = 0
         let fpXlm = 0
@@ -115,7 +127,7 @@ export default function TokenPage() {
 
         try {
           const account = await horizonServer.loadAccount(signerPublicKey)
-          const native  = account.balances.find((b: any) => b.asset_type === 'native')
+          const native  = account.balances.find((b) => b.asset_type === 'native')
           fpXlm = native ? parseFloat(native.balance) : 0
         } catch {}
 
@@ -124,342 +136,274 @@ export default function TokenPage() {
         setBalance((contractXlm + fpXlm).toFixed(7))
       } else {
         const account = await horizonServer.loadAccount(signerPublicKey)
-        const b = (account.balances as any[]).find(b =>
+        const b = (account.balances as Array<{ asset_code?: string; asset_issuer?: string; balance: string }>).find(b =>
           b.asset_code === code && (!issuer || b.asset_issuer === issuer)
         )
         setBalance(b ? b.balance : '0.0000000')
       }
 
-      // ── Transaction history for this asset ────────────────────────────────
-      type HorizonOp = {
-        id: string; type: string
-        from?: string; to?: string; funder?: string
-        amount?: string; starting_balance?: string
-        asset_type?: string; asset_code?: string
-        source_amount?: string; source_asset_type?: string; source_asset_code?: string
-        created_at: string; transaction_hash: string
-      }
+      // ── History of this asset ──────────────────────────────────────────────
+      // This asset exactly: native by type, an issued one by code AND issuer,
+      // so a look-alike's payments never show on the real asset's page.
+      const isThis = (type?: string, assetCode?: string, assetIssuer?: string) =>
+        isNative
+          ? type === 'native'
+          : type !== 'native' && assetCode === code && (!issuer || assetIssuer === issuer)
+      const codeOf = (type?: string, assetCode?: string) => (type === 'native' ? 'XLM' : (assetCode ?? ''))
+      const when = (createdAt: string) => Math.floor(new Date(createdAt).getTime() / 1000)
+
       const payments = await horizonServer.payments().forAccount(signerPublicKey).limit(50).order('desc').call()
-      const filtered: TxRecord[] = (payments.records as HorizonOp[])
-        .filter(p => {
-          if (p.type === 'create_account' && code === 'XLM') return true
-          if (p.type === 'payment') {
-            const assetCode = p.asset_type === 'native' ? 'XLM' : (p.asset_code ?? '')
-            return assetCode === code
+      const moves: Movement[] = []
+      for (const p of payments.records as HorizonOp[]) {
+        if (p.type === 'create_account') {
+          if (!isNative) continue
+          const amount = p.starting_balance ?? '0'
+          moves.push({
+            tx: { id: p.id, type: 'received', amount, asset: 'XLM', counterparty: p.funder ?? 'Friendbot', timestamp: when(p.created_at), hash: p.transaction_hash },
+            dir: 'in',
+            amount,
+          })
+        } else if (p.type === 'payment') {
+          if (!isThis(p.asset_type, p.asset_code, p.asset_issuer)) continue
+          const sent = p.from === signerPublicKey
+          const amount = p.amount ?? '0'
+          moves.push({
+            tx: {
+              id: p.id, type: sent ? 'sent' : 'received', amount, asset: codeOf(p.asset_type, p.asset_code),
+              counterparty: sent ? (p.to ?? '') : (p.from ?? ''), timestamp: when(p.created_at), hash: p.transaction_hash,
+            },
+            dir: sent ? 'out' : 'in',
+            amount,
+          })
+        } else if (p.type === 'path_payment_strict_send') {
+          const srcIsThis = isThis(p.source_asset_type, p.source_asset_code, p.source_asset_issuer)
+          const dstIsThis = isThis(p.asset_type, p.asset_code, p.asset_issuer)
+          if (!srcIsThis && !dstIsThis) continue
+          const srcCode = codeOf(p.source_asset_type, p.source_asset_code)
+          const dstCode = codeOf(p.asset_type, p.asset_code)
+          const fromMe = p.from === signerPublicKey
+          const toMe = p.to === signerPublicKey
+          if (fromMe && toMe) {
+            // A swap: this asset went out if it was the one sold.
+            moves.push({
+              tx: {
+                id: p.id, type: 'swapped', amount: p.source_amount ?? '0', asset: srcCode,
+                destAmount: p.amount ?? '0', destAsset: dstCode, counterparty: 'Stellar DEX',
+                timestamp: when(p.created_at), hash: p.transaction_hash,
+              },
+              dir: srcIsThis ? 'out' : 'in',
+              amount: srcIsThis ? (p.source_amount ?? '0') : (p.amount ?? '0'),
+            })
+          } else if (fromMe) {
+            // Paid someone else, converting on the way: only the sold side was ours.
+            if (!srcIsThis) continue
+            const amount = p.source_amount ?? '0'
+            moves.push({
+              tx: { id: p.id, type: 'sent', amount, asset: srcCode, counterparty: p.to ?? '', timestamp: when(p.created_at), hash: p.transaction_hash },
+              dir: 'out',
+              amount,
+            })
+          } else {
+            // Someone paid us, converting on the way: only what arrived is ours.
+            if (!dstIsThis) continue
+            const amount = p.amount ?? '0'
+            moves.push({
+              tx: { id: p.id, type: 'received', amount, asset: dstCode, counterparty: p.from ?? '', timestamp: when(p.created_at), hash: p.transaction_hash },
+              dir: 'in',
+              amount,
+            })
           }
-          if (p.type === 'path_payment_strict_send') {
-            const srcCode = p.source_asset_type === 'native' ? 'XLM' : (p.source_asset_code ?? '')
-            const dstCode = p.asset_type === 'native' ? 'XLM' : (p.asset_code ?? '')
-            return srcCode === code || dstCode === code
-          }
-          return false
-        })
-        .map(p => {
-          if (p.type === 'create_account') {
-            return { id: p.id, type: 'received' as const, amount: p.starting_balance ?? '0', asset: 'XLM', counterparty: p.funder ?? 'Friendbot', timestamp: Math.floor(new Date(p.created_at).getTime() / 1000), hash: p.transaction_hash }
-          }
-          if (p.type === 'path_payment_strict_send') {
-            const srcCode = p.source_asset_type === 'native' ? 'XLM' : (p.source_asset_code ?? 'XLM')
-            const dstCode = p.asset_type === 'native' ? 'XLM' : (p.asset_code ?? '')
-            return { id: p.id, type: 'swapped' as const, amount: p.source_amount ?? '0', asset: srcCode, destAmount: p.amount ?? '0', destAsset: dstCode, counterparty: 'Stellar DEX', timestamp: Math.floor(new Date(p.created_at).getTime() / 1000), hash: p.transaction_hash }
-          }
-          return {
-            id: p.id,
-            type: p.from === signerPublicKey ? 'sent' as const : 'received' as const,
-            amount: p.amount ?? '0', asset: p.asset_type === 'native' ? 'XLM' : (p.asset_code ?? ''),
-            counterparty: p.from === signerPublicKey ? (p.to ?? '') : (p.from ?? ''),
-            timestamp: Math.floor(new Date(p.created_at).getTime() / 1000),
-            hash: p.transaction_hash,
-          }
-        })
-      setTransactions(filtered)
-
-      // ── Sparkline from balance history ────────────────────────────────────
-      // Build running balance backwards from current
-      const current = parseFloat(balance ?? '0')
-      const pts = [current]
-      let running = current
-      for (const tx of filtered.slice(0, 30).reverse()) {
-        const amt = parseFloat(tx.amount)
-        if (tx.type === 'received') running -= amt
-        else if (tx.type === 'sent') running += amt
-        pts.unshift(Math.max(0, running))
+        }
       }
-      setAllSparkPoints(pts)
-      setSparkPoints(pts)
-
-      // Price change: first tx vs current
-      if (pts.length > 1) {
-        const first = pts[0], last = pts[pts.length - 1]
-        setPriceChange(first > 0 ? ((last - first) / first) * 100 : null)
-      }
+      setHistory(moves)
     } catch (err) {
       console.error('[token]', err)
     } finally {
       setLoading(false)
     }
-  }, [code, issuer, router])
+  }, [code, issuer, isNative, router])
 
   useEffect(() => { fetchData() }, [fetchData])
 
-  // Filter sparkline points based on selected range tab
   useEffect(() => {
-    if (allSparkPoints.length === 0) return
-    const len = allSparkPoints.length
-    switch (rangeTab) {
-      case '1D': setSparkPoints(allSparkPoints.slice(Math.max(0, len - 5)))
-        break
-      case '1W': setSparkPoints(allSparkPoints.slice(Math.max(0, len - 10)))
-        break
-      case '1M': setSparkPoints(allSparkPoints.slice(Math.max(0, len - 20)))
-        break
-      case 'ALL': setSparkPoints(allSparkPoints)
-        break
-    }
-  }, [rangeTab, allSparkPoints])
+    let cancelled = false
+    fetchPrice(isNative ? 'XLM' : code, isNative ? null : issuer)
+      .then((p) => { if (!cancelled) setPrice(p) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [code, issuer, isNative])
 
-  const swapHref = code === 'XLM'
-    ? `/swap`
-    : `/swap?from=${code}${issuer ? `&issuer=${issuer}` : ''}`
+  const fiat = balance !== null ? usdValue(balance, price) : null
 
-  const sendHref = `/send`
+  // Send opens on this asset when Veil knows it; the send screen refuses an
+  // asset it cannot verify, so anything else opens plain.
+  const sendHref = !isNative && verified && issuer
+    ? `/send?asset=${encodeURIComponent(code)}&issuer=${encodeURIComponent(issuer)}`
+    : '/send'
+  const swapHref = isNative
+    ? '/swap'
+    : `/swap?from=${encodeURIComponent(code)}${issuer ? `&issuer=${encodeURIComponent(issuer)}` : ''}`
+  // Swap only routes registered assets.
+  const canSwap = isNative || verified
+
+  const visible = history.filter((m) =>
+    filter === 'all' ? true : filter === 'received' ? m.dir === 'in' : m.dir === 'out',
+  )
+  const contractXlm = contractBalance !== null ? parseFloat(contractBalance) : 0
+  const issuerUrl = issuer ? explorerAddressUrl(issuer) : null
+
+  const goBack = () => {
+    if (window.history.length > 1) router.back()
+    else router.push('/dashboard')
+  }
 
   return (
     <div className="wallet-shell">
-      {/* Nav */}
-      <nav className="wallet-nav">
-        <button onClick={() => router.back()}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--warm-grey)', display: 'flex', padding: '0.25rem' }}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
+      <main className="wallet-main wallet-main--wide">
+        <button type="button" className="vw-backlink" onClick={goBack}>
+          <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
+          Back
         </button>
-        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '0.875rem', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>
-          {code}
-        </span>
-        <div style={{ width: 28 }} />
-      </nav>
 
-      <main className="wallet-main">
-
-        {/* ── Token header: balance + fiat + 24h chip ── */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', paddingTop: '1rem', paddingBottom: '1.5rem' }}>
-          {meta.logo ? (
-            <div style={{ width: 56, height: 56, borderRadius: '50%', overflow: 'hidden', background: meta.bg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Image src={meta.logo} alt={code} width={56} height={56}
-                style={{ objectFit: 'contain', ...(code === 'XLM' ? { filter: 'invert(1)', padding: '8px' } : {}) }} />
+        {/* ── The asset and what you hold of it ── */}
+        <section className="vw-panel vw-token-hero" aria-labelledby="token-title">
+          <div className="vw-token-hero__id">
+            <TokenIcon code={code} size={48} verified={verified} />
+            <div className="vw-token-hero__names">
+              <h1 id="token-title" className="vw-token-hero__name">
+                {name}
+                {!verified && <span className="vw-token-badge">Unverified</span>}
+              </h1>
+              <span className="vw-token-hero__sub">
+                {isNative ? 'XLM · Stellar' : `${code} · ${issuer ? shortIssuer(issuer) : 'Unknown issuer'}`}
+              </span>
             </div>
-          ) : (
-            <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'rgba(253,218,36,0.12)', border: '1px solid rgba(253,218,36,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem', fontWeight: 700, color: 'var(--gold)' }}>
-              {code[0]}
-            </div>
-          )}
+          </div>
 
-          <div style={{ textAlign: 'center' }}>
-            {loading ? (
-              <>
-                <div className="skeleton" style={{ width: 140, height: '2.25rem', borderRadius: 8, margin: '0 auto 0.375rem' }} />
-                <div className="skeleton" style={{ width: 80, height: '1rem', borderRadius: 6, margin: '0 auto' }} />
-              </>
+          <div className="vw-token-hero__figures">
+            {loading && balance === null ? (
+              <div className="skeleton" style={{ width: 180, height: 44, borderRadius: 10 }} />
             ) : (
-              <>
-                <div style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '2.25rem', color: 'var(--off-white)', lineHeight: 1.1 }}>
-                  {balance !== null ? parseFloat(balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : '—'}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginTop: '6px' }}>
-                  <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)' }}>{meta.name}</span>
-                  {priceChange !== null && (
-                    <span style={{
-                      display: 'inline-flex', alignItems: 'center', gap: '3px',
-                      padding: '2px 8px', borderRadius: '100px',
-                      fontSize: '0.6875rem', fontWeight: 600,
-                      background: priceChange >= 0 ? 'rgba(0,167,181,0.12)' : 'rgba(255,107,107,0.12)',
-                      color: priceChange >= 0 ? 'var(--teal)' : '#FF6B6B',
-                      border: `1px solid ${priceChange >= 0 ? 'rgba(0,167,181,0.25)' : 'rgba(255,107,107,0.25)'}`,
-                    }}>
-                      {priceChange >= 0 ? '▲' : '▼'} {Math.abs(priceChange).toFixed(1)}%
-                    </span>
-                  )}
-                </div>
-              </>
+              <div className="vw-token-hero__balance">
+                {formatTokenAmount(balance ?? '0')}
+                <span className="vw-token-hero__unit">{code}</span>
+              </div>
+            )}
+            <div className="vw-token-hero__fiat">
+              {fiat !== null ? `≈ ${formatFiat(fiat, currencyCode, fxRate)}` : 'No price yet'}
+              {price !== null && price >= 0.01 && ` · ${formatFiat(price, currencyCode, fxRate)} per ${code}`}
+            </div>
+          </div>
+
+          <div className="vw-token-actions">
+            <button type="button" className="vw-pill" onClick={() => router.push(sendHref)}>
+              <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
+              Send
+            </button>
+            <button type="button" className="vw-pill" onClick={() => router.push('/receive')}>
+              <ArrowDownLeft size={16} strokeWidth={2} aria-hidden="true" />
+              Receive
+            </button>
+            {canSwap && (
+              <button type="button" className="vw-pill" onClick={() => router.push(swapHref)}>
+                <ArrowDownUp size={16} strokeWidth={2} aria-hidden="true" />
+                Swap
+              </button>
             )}
           </div>
-        </div>
-
-        {/* ── Sparkline chart with range tabs ── */}
-        {!loading && allSparkPoints.length > 1 && (
-          <div className="card" style={{ padding: '1rem 1rem 0.5rem', marginBottom: '1.5rem', overflow: 'hidden' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-              <div style={{ fontSize: '0.6875rem', fontFamily: 'Anton, Impact, sans-serif', color: 'rgba(246,247,248,0.3)', letterSpacing: '0.08em' }}>
-                BALANCE HISTORY
-              </div>
-              <div style={{ display: 'flex', gap: '4px' }}>
-                {(['1D', '1W', '1M', 'ALL'] as const).map(tab => (
-                  <button
-                    key={tab}
-                    onClick={() => setRangeTab(tab)}
-                    style={{
-                      padding: '3px 10px', borderRadius: '100px', fontSize: '0.625rem', fontWeight: 600,
-                      border: '1px solid', cursor: 'pointer', transition: 'all 120ms var(--ease)',
-                      ...(rangeTab === tab
-                        ? { background: 'rgba(253,218,36,0.15)', borderColor: 'rgba(253,218,36,0.35)', color: 'var(--gold)' }
-                        : { background: 'transparent', borderColor: 'var(--border-dim)', color: 'rgba(246,247,248,0.4)' }),
-                    }}
-                  >
-                    {tab}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <Sparkline points={sparkPoints} color={meta.color === 'var(--gold)' ? '#FDDA24' : (code === 'USDC' ? '#2775CA' : '#FFFFFF')} />
-          </div>
-        )}
-
-        {/* ── Where it lives: smart-wallet vs fee-payer split ── */}
-        {!loading && code === 'XLM' && (contractBalance !== null || feePayerBalance !== null) && (
-          <div className="card" style={{ marginBottom: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0' }}>
-            <div style={{ fontSize: '0.6875rem', fontFamily: 'Anton, Impact, sans-serif', color: 'rgba(246,247,248,0.3)', letterSpacing: '0.08em', marginBottom: '1rem' }}>
-              WHERE IT LIVES
-            </div>
-            {/* Visual split bar */}
-            {(() => {
-              const cAmt = contractBalance ? parseFloat(contractBalance) : 0
-              const fAmt = feePayerBalance ? parseFloat(feePayerBalance) : 0
-              const total = cAmt + fAmt
-              const cPct = total > 0 ? (cAmt / total) * 100 : 50
-              return (
-                <div style={{ display: 'flex', height: '6px', borderRadius: '3px', overflow: 'hidden', marginBottom: '14px', background: 'rgba(255,255,255,0.06)' }}>
-                  <div style={{ width: `${cPct}%`, background: 'var(--teal)', borderRadius: '3px 0 0 3px', transition: 'width 300ms var(--ease)' }} />
-                  <div style={{ width: `${100 - cPct}%`, background: 'var(--gold)', borderRadius: '0 3px 3px 0', transition: 'width 300ms var(--ease)' }} />
-                </div>
-              )
-            })()}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 0' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--teal)', flexShrink: 0 }} />
-                <div>
-                  <p style={{ fontSize: '0.8125rem', color: 'var(--off-white)', fontWeight: 500 }}>Smart wallet</p>
-                  <p style={{ fontSize: '0.625rem', color: 'rgba(246,247,248,0.35)', fontFamily: 'Inconsolata, monospace', marginTop: '2px' }}>
-                    Soroban contract (C…)
-                  </p>
-                </div>
-              </div>
-              <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.9375rem', fontWeight: 600 }}>
-                {contractBalance !== null ? parseFloat(contractBalance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : '—'} XLM
-              </span>
-            </div>
-            <div style={{ height: '1px', background: 'var(--border-dim)' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 0' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--gold)', flexShrink: 0 }} />
-                <div>
-                  <p style={{ fontSize: '0.8125rem', color: 'var(--off-white)', fontWeight: 500 }}>Fee-payer</p>
-                  <p style={{ fontSize: '0.625rem', color: 'rgba(246,247,248,0.35)', fontFamily: 'Inconsolata, monospace', marginTop: '2px' }}>
-                    Classic account (G…)
-                  </p>
-                </div>
-              </div>
-              <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.9375rem', fontWeight: 600 }}>
-                {feePayerBalance !== null ? parseFloat(feePayerBalance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : '—'} XLM
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* ── Action row: Send / Receive / Swap ── */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '2rem' }}>
-          <ActionBtn label="Send" onClick={() => router.push(sendHref)}
-            icon={<path d="M5 12h14M12 5l7 7-7 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>} />
-          <ActionBtn label="Receive" onClick={() => router.push('/receive')}
-            icon={<path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>} />
-          <ActionBtn label="Swap" onClick={() => router.push(swapHref)}
-            icon={<path d="M7 16l-4-4 4-4M17 8l4 4-4 4M3 12h18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>} />
-        </div>
-
-        {/* ── Transactions ── */}
-        <section>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-            <h2 style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--warm-grey)', letterSpacing: '0.08em' }}>
-              ACTIVITY
-            </h2>
-            <button onClick={() => fetchData()}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(246,247,248,0.4)', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
-                <path d="M1 4v6h6M23 20v-6h-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10M23 14l-4.64 4.36A9 9 0 0 1 3.51 15" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-              Refresh
-            </button>
-          </div>
-
-          {loading ? (
-            <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-              {[1, 2, 3].map(i => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.875rem 1rem', borderBottom: i < 3 ? '1px solid var(--border-dim)' : 'none' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
-                    <div className="skeleton" style={{ width: 48, height: '0.875rem' }} />
-                    <div className="skeleton" style={{ width: 96, height: '0.75rem' }} />
-                  </div>
-                  <div className="skeleton" style={{ width: 72, height: '0.9375rem' }} />
-                </div>
-              ))}
-            </div>
-          ) : transactions.length === 0 ? (
-            <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.4)' }}>No {code} transactions yet.</p>
-            </div>
-          ) : (
-            <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-              {transactions.map((tx, i) => (
-                <button key={tx.id} onClick={() => setSelectedTx(tx)}
-                  style={{
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    width: '100%', padding: '0.875rem 1rem', background: 'none', border: 'none',
-                    cursor: 'pointer', color: 'var(--off-white)', textAlign: 'left',
-                    borderBottom: i < transactions.length - 1 ? '1px solid var(--border-dim)' : 'none',
-                  }}
-                >
-                  <div>
-                    <p style={{ fontSize: '0.875rem', fontWeight: 500 }}>
-                      {tx.type === 'sent' ? '↑ Sent' : tx.type === 'swapped' ? '⇄ Swap' : '↓ Received'}
-                    </p>
-                    <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.125rem', fontFamily: 'Inconsolata, monospace' }}>
-                      {tx.counterparty.length > 12
-                        ? `${tx.counterparty.slice(0, 6)}…${tx.counterparty.slice(-6)}`
-                        : tx.counterparty}
-                    </p>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    {tx.type === 'swapped' ? (
-                      <>
-                        <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem' }}>-{tx.amount} {tx.asset}</p>
-                        <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', color: 'var(--teal)', marginTop: '0.125rem' }}>+{tx.destAmount} {tx.destAsset}</p>
-                      </>
-                    ) : (
-                      <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.9375rem' }}>
-                        {tx.amount} {tx.asset}
-                      </p>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
         </section>
 
+        <div className="vw-split">
+          {/* First in page order, so a phone shows it before the history; the
+              right-hand column on a wide screen. */}
+          {(isNative || issuer) && (
+            <aside className="vw-split__side">
+              {isNative && (contractBalance !== null || feePayerBalance !== null) && (
+                <div className="vw-panel vw-token-card">
+                  <div className="vw-label">Where it is</div>
+                  <div className="vw-token-kv">
+                    <span>Spending account</span>
+                    <span>{formatTokenAmount(feePayerBalance ?? '0')} XLM</span>
+                  </div>
+                  <div className="vw-token-kv">
+                    <span>Contract address</span>
+                    <span>{formatTokenAmount(contractBalance ?? '0')} XLM</span>
+                  </div>
+                  <p className="vw-token-note">
+                    Your spending account pays the network fees.
+                    {contractXlm > 0 && ' XLM at your contract address can’t be spent until it’s moved to your spending account.'}
+                  </p>
+                </div>
+              )}
+
+              {!isNative && issuer && (
+                <div className="vw-panel vw-token-card">
+                  <div className="vw-label">Issuer</div>
+                  <p className="vw-token-issuer">{issuer}</p>
+                  {!verified && (
+                    <p className="vw-token-note vw-token-note--warn">
+                      Veil doesn’t recognise this issuer. Anyone can create an asset called {code}, so
+                      check where this one came from before you accept or trade it.
+                    </p>
+                  )}
+                  {issuerUrl && (
+                    <a className="vw-token-link" href={issuerUrl} target="_blank" rel="noopener noreferrer">
+                      View the issuer on Stellar Expert
+                      <ArrowUpRight size={14} strokeWidth={2} aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+              )}
+            </aside>
+          )}
+
+          {/* ── Activity ── */}
+          <section className="vw-split__main" aria-label={`${code} activity`}>
+            <div className="vw-panel vw-token-activity">
+              <div className="vw-token-activity__head">
+                <div className="vw-label">Activity</div>
+                <div className="vw-token-activity__tools">
+                  <div className="vw-token-filter" role="group" aria-label="Show">
+                    {(['all', 'received', 'sent'] as const).map((f) => (
+                      <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                        {f === 'all' ? 'All' : f === 'received' ? 'Received' : 'Sent'}
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" className="vw-token-refresh" aria-label="Refresh" onClick={() => fetchData()}>
+                    <RefreshCw size={15} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {loading && history.length === 0 ? (
+                <p className="vw-token-empty">Loading…</p>
+              ) : visible.length === 0 ? (
+                <p className="vw-token-empty">
+                  {filter === 'all' ? `No ${code} activity yet.` : `No ${filter} ${code} yet.`}
+                </p>
+              ) : visible.map(({ tx, dir, amount }) => (
+                <Row key={tx.id} className="vw-listrow" onClick={() => setSelectedTx(tx)}>
+                  <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                    <span style={{ fontSize: '14px', fontWeight: 500 }}>
+                      {tx.type === 'swapped' ? 'Swapped' : dir === 'in' ? 'Received' : 'Sent'}
+                    </span>
+                    <span className="vw-meta">
+                      {tx.type === 'swapped' ? `${tx.asset} → ${tx.destAsset}` : shortAddress(tx.counterparty)}
+                      {formatWhen(tx.timestamp) ? ` · ${formatWhen(tx.timestamp)}` : ''}
+                    </span>
+                  </span>
+                  <Amount className={`text-sm font-semibold shrink-0 ${dir === 'in' ? 'text-teal' : 'text-off-white'}`}>
+                    {(dir === 'in' ? '+' : '-') + formatTxAmount(amount) + ' ' + code}
+                  </Amount>
+                </Row>
+              ))}
+            </div>
+          </section>
+        </div>
       </main>
 
       {selectedTx && <TxDetailSheet tx={selectedTx} onClose={() => setSelectedTx(null)} />}
     </div>
-  )
-}
-
-function ActionBtn({ label, onClick, icon }: { label: string; onClick: () => void; icon: React.ReactNode }) {
-  return (
-    <button onClick={onClick} className="card"
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', padding: '1rem 0.5rem', cursor: 'pointer', background: 'var(--surface)', transition: 'all 0.2s ease', border: '1px solid var(--border-dim)', borderRadius: 16 }}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--gold)' }}>{icon}</svg>
-      <span style={{ fontSize: '0.8125rem', fontWeight: 500 }}>{label}</span>
-    </button>
   )
 }

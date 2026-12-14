@@ -391,7 +391,7 @@ export default function WithdrawPage() {
         {step === 'form' && (
           <>
             <div style={{ marginBottom: '1.75rem' }}>
-              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
+              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
                 Cash out
               </h1>
               <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)' }}>
@@ -405,8 +405,8 @@ export default function WithdrawPage() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  ASSET
+                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Asset
                 </label>
                 <select
                   value={selectedAsset ? `${selectedAsset.code}|${selectedAsset.issuer ?? ''}` : ''}
@@ -426,8 +426,8 @@ export default function WithdrawPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  AMOUNT{selectedAsset ? ` (${selectedAsset.code})` : ''}
+                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Amount{selectedAsset ? ` (${selectedAsset.code})` : ''}
                 </label>
                 <input
                   className="input-field"
@@ -442,8 +442,8 @@ export default function WithdrawPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  ANCHOR
+                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Anchor
                 </label>
                 <input
                   className="input-field mono"
@@ -515,7 +515,7 @@ export default function WithdrawPage() {
         {step === 'awaiting-pay' && txnStatus && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             <div>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.5rem' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.5rem' }}>
                 Send {txnStatus.amount_in ?? amount} {selectedAsset?.code}
               </h2>
               <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.55)', lineHeight: 1.5 }}>
@@ -564,7 +564,7 @@ export default function WithdrawPage() {
               <div className="spinner spinner-light" />
             </div>
             <div>
-              <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem' }}>
+              <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem' }}>
                 Payment sent — waiting for anchor
               </p>
               <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
@@ -586,7 +586,7 @@ export default function WithdrawPage() {
                 <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             </div>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
               Withdrawal complete
             </h2>
             <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginBottom: '2rem', lineHeight: 1.5 }}>
@@ -611,7 +611,7 @@ export default function WithdrawPage() {
                 <path d="M12 8v4M12 16h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
               </svg>
             </div>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
               Something went wrong
             </h2>
             {error && (

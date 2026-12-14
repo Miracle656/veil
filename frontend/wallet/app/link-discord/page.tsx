@@ -141,7 +141,7 @@ function LinkDiscord() {
   } else if (screen === 'success' && result) {
     body = (
       <>
-        <h2 className="mt-6 font-lora text-2xl font-semibold italic">
+        <h2 className="mt-6 font-lora text-2xl font-semibold">
           Linked to {info?.discordUsername ?? 'your Discord account'}.
         </h2>
         {!result.inServer ? (
@@ -178,7 +178,7 @@ function LinkDiscord() {
   } else if (screen === 'no-wallet') {
     body = (
       <>
-        <h2 className="mt-6 font-lora text-2xl font-semibold italic">Is your wallet in the Veil app?</h2>
+        <h2 className="mt-6 font-lora text-2xl font-semibold">Is your wallet in the Veil app?</h2>
         <p className="mt-3 text-sm leading-relaxed text-off-white/70">
           There is no wallet in this browser. If yours is in the Veil app on this phone, open the app to finish.
         </p>
@@ -213,7 +213,7 @@ function LinkDiscord() {
   } else if (screen === 'wrong-network') {
     body = (
       <>
-        <h2 className="mt-6 font-lora text-2xl font-semibold italic">Roles are for mainnet wallets.</h2>
+        <h2 className="mt-6 font-lora text-2xl font-semibold">Roles are for mainnet wallets.</h2>
         <p className="mt-3 text-sm leading-relaxed text-off-white/70">
           This wallet is on the test network. Switch to mainnet in Settings, then open the link from Discord again.
         </p>
@@ -222,13 +222,13 @@ function LinkDiscord() {
   } else if (screen === 'confirm' && info && accounts) {
     body = (
       <>
-        <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.14em] text-off-white/40">Discord account</p>
+        <p className="mt-6 text-[13px] font-medium text-off-white/60">Discord account</p>
         <div className="card mt-2">
           <p className="text-lg font-semibold text-off-white">{info.discordUsername}</p>
           <p className="mt-1 text-sm text-off-white/50">Check this is your own account. If it is not, close this page.</p>
         </div>
 
-        <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.14em] text-off-white/40">
+        <p className="mt-5 text-[13px] font-medium text-off-white/60">
           What will be linked
         </p>
         <div className="card mt-2 space-y-3">
@@ -305,7 +305,7 @@ function LinkDiscord() {
   } else {
     body = (
       <>
-        <h2 className="mt-6 font-lora text-2xl font-semibold italic">Get your roles in the Veil Discord server.</h2>
+        <h2 className="mt-6 font-lora text-2xl font-semibold">Get your roles in the Veil Discord server.</h2>
         <p className="mt-3 text-sm leading-relaxed text-off-white/70">
           In Discord, press <strong>Verify wallet</strong>. The bot gives you a code. Type it here.
         </p>
@@ -346,7 +346,7 @@ function LinkDiscord() {
     <main className="min-h-screen bg-near-black px-4 pb-16 pt-12 text-off-white">
       <div className="mx-auto max-w-[480px]">
         <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-gold">Veil</p>
-        <h1 className="mt-2 font-lora text-4xl font-semibold italic">Link Discord</h1>
+        <h1 className="mt-2 font-lora text-4xl font-semibold">Link Discord</h1>
         {body}
         <p className="mt-10 border-t border-border-dim pt-5 text-xs leading-relaxed text-off-white/40">{NEVER_ASKED}</p>
       </div>

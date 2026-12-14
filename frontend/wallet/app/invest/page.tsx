@@ -168,7 +168,7 @@ export default function InvestPage() {
           </svg>
           Dashboard
         </button>
-        <p style={navTitleStyle}>INVEST & ANCHORS</p>
+        <p style={navTitleStyle}>Invest and anchors</p>
         <button onClick={() => void handleDiscover(domainInput)} style={{ ...backButtonStyle, color: 'rgba(246,247,248,0.55)' }}>
           Refresh
         </button>
@@ -176,8 +176,7 @@ export default function InvestPage() {
 
       <main className="wallet-main">
         <div style={{ marginBottom: '1.5rem' }}>
-          <p style={eyebrowStyle}>ANCHOR DIRECTORY</p>
-          <h1 style={headingStyle}>Discover & Invest Assets</h1>
+          <h1 style={headingStyle}>Discover and invest in assets</h1>
           <p style={{ color: 'rgba(246,247,248,0.52)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 480 }}>
             Read an issuer&apos;s stellar.toml (SEP-1) for verified assets and endpoints. Connect to hosted deposit and withdrawal flows authenticated with SEP-10.
           </p>
@@ -249,7 +248,7 @@ export default function InvestPage() {
             </div>
 
             <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--warm-grey)', marginBottom: '0.75rem' }}>
-              OFFERED ASSETS ({anchorInfo.currencies.length})
+              Offered assets ({anchorInfo.currencies.length})
             </h4>
 
             {anchorInfo.currencies.length === 0 ? (
@@ -369,24 +368,14 @@ const backButtonStyle: CSSProperties = {
 }
 
 const navTitleStyle: CSSProperties = {
-  fontSize: '0.75rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  letterSpacing: '0.08em',
-  color: 'var(--warm-grey)',
-}
-
-const eyebrowStyle: CSSProperties = {
-  fontSize: '0.75rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  color: 'var(--warm-grey)',
-  letterSpacing: '0.08em',
-  marginBottom: '0.5rem',
+  fontSize: '0.875rem',
+  fontWeight: 600,
+  color: 'var(--off-white)',
 }
 
 const headingStyle: CSSProperties = {
   fontFamily: 'Lora, Georgia, serif',
   fontWeight: 600,
-  fontStyle: 'italic',
   fontSize: '1.9rem',
   lineHeight: 1.1,
   marginBottom: '0.5rem',

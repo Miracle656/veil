@@ -81,20 +81,9 @@ export function InstallBanner() {
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
-          <span style={{ 
-            fontFamily: 'Anton, Impact, sans-serif', 
-            fontSize: '0.75rem', 
-            letterSpacing: '0.08em', 
-            color: 'var(--gold)',
-            display: 'block',
-            marginBottom: '0.25rem'
-          }}>
-            MOBILE APP
-          </span>
           <h3 style={{ 
             fontFamily: 'Lora, Georgia, serif', 
             fontWeight: 600, 
-            fontStyle: 'italic', 
             color: 'var(--off-white)',
             fontSize: '1.125rem'
           }}>

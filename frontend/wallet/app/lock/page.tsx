@@ -3,7 +3,7 @@
 import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { LockKeyhole, Fingerprint, AlertCircle } from 'lucide-react'
+import { LockKeyhole, KeyRound, AlertCircle } from 'lucide-react'
 import { computeWalletAddress, useInvisibleWallet } from '@veil/sdk'
 import { ensureFeePayer } from '@/lib/feePayer'
 import { FEE_PAYER_PRF_SALT, type PrfEvaluator } from '@veil/prf'
@@ -207,7 +207,7 @@ export default function LockPage() {
         {/* Lock card */}
         <div
           className="card"
-          style={{ maxWidth:400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2.5rem'}}
+          style={{ maxWidth:400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1.75rem'}}
         >
           {/* Lock icon */}
           <div style={{
@@ -218,15 +218,15 @@ export default function LockPage() {
             <LockKeyhole size={28} color="rgba(246,247,248,0.6)" strokeWidth={1.5} />
           </div>
 
-          {/* Copy — heading uses Lora SemiBold Italic per brand */}
-          <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
-            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem', color: 'var(--off-white)' }}>
-              Wallet locked
+          {/* Copy. This screen is both the way back in after the inactivity
+              lock and the first screen for anyone returning with a wallet, so
+              it does not claim either reason. */}
+          <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', letterSpacing: '-0.01em', color: 'var(--off-white)' }}>
+              Unlock your wallet
             </h1>
-            <p className='text-muted'>
-              Your session was locked after a period of inactivity.
-              <br />
-              Verify your identity to continue.
+            <p className='text-muted' style={{ lineHeight: 1.55 }}>
+              Use your passkey to open it. Veil also locks itself after a while with no activity.
             </p>
           </div>
 
@@ -249,14 +249,9 @@ export default function LockPage() {
             disabled={isUnlocking || wallet.isPending}
             className="btn-gold"
           >
-            <Fingerprint size={20} strokeWidth={1.5} />
+            <KeyRound size={18} strokeWidth={1.75} />
             {isUnlocking || wallet.isPending ? 'Verifying…' : 'Unlock with passkey'}
           </button>
-
-          {/* Subtle hint */}
-          <p style={{ fontSize: '0.75rem', color: 'var(--color-muted)', textAlign: 'center' }}>
-            Your passkey is your key. No password needed.
-          </p>
         </div>
         </main>
       </div>

@@ -312,7 +312,7 @@ export default function BuyWithNairaPage() {
   if (mainnetOnly) {
     return (
       <>
-        <PageHeader eyebrow="Add money" title="Buy with naira" />
+        <PageHeader title="Buy with naira" />
         <Card className="mt-[26px] max-w-[560px]">
           <p className="text-[15px] font-semibold text-off-white mb-2">Switch to mainnet to buy</p>
           <p className="text-[13px] leading-relaxed text-white/55">
@@ -326,7 +326,7 @@ export default function BuyWithNairaPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Add money" title="Buy with naira" />
+      <PageHeader title="Buy with naira" />
 
       <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
         {mismatch && (

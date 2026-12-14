@@ -251,15 +251,14 @@ export default function DangerPage() {
               style={{
                 fontFamily: 'Lora, Georgia, serif',
                 fontWeight: 600,
-                fontStyle: 'italic',
                 fontSize: '1.75rem',
                 color: 'rgba(220, 38, 38, 0.95)',
                 marginBottom: '0.5rem',
               }}
             >
-              Account Merge
+              Account merge
             </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246, 247, 248, 0.4)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'rgba(246, 247, 248, 0.6)' }}>
               Step {step === 'address' ? '1' : step === 'preview' ? '2' : '3'} of 3
             </p>
 
@@ -323,15 +322,14 @@ export default function DangerPage() {
             <div>
               <label
                 style={{
-                  fontSize: '0.75rem',
-                  color: 'rgba(246, 247, 248, 0.4)',
+                  fontSize: '0.8125rem',
+                  color: 'rgba(246, 247, 248, 0.6)',
                   display: 'block',
                   marginBottom: '0.5rem',
-                  fontFamily: 'Anton, Impact, sans-serif',
-                  letterSpacing: '0.06em',
+                  fontWeight: 500,
                 }}
               >
-                Destination Address
+                Destination address
               </label>
               <input
                 className="input-field mono"
@@ -347,15 +345,14 @@ export default function DangerPage() {
             <div>
               <label
                 style={{
-                  fontSize: '0.75rem',
-                  color: 'rgba(246, 247, 248, 0.4)',
+                  fontSize: '0.8125rem',
+                  color: 'rgba(246, 247, 248, 0.6)',
                   display: 'block',
                   marginBottom: '0.5rem',
-                  fontFamily: 'Anton, Impact, sans-serif',
-                  letterSpacing: '0.06em',
+                  fontWeight: 500,
                 }}
               >
-                Re-enter Destination Address
+                Re-enter destination address
               </label>
               <input
                 className="input-field mono"
@@ -374,7 +371,7 @@ export default function DangerPage() {
                 style={{ flex: 1, backgroundColor: 'rgba(220, 38, 38, 0.85)', color: 'var(--off-white)' }}
                 onClick={handleAddressNext}
               >
-                Next Step
+                Next step
               </button>
               <button
                 className="btn-ghost"
@@ -393,14 +390,13 @@ export default function DangerPage() {
             <div style={{ borderBottom: '1px solid var(--border-dim)', paddingBottom: '1rem' }}>
               <p
                 style={{
-                  fontSize: '0.75rem',
-                  color: 'rgba(246,247,248,0.4)',
-                  fontFamily: 'Anton, Impact, sans-serif',
-                  letterSpacing: '0.06em',
+                  fontSize: '0.8125rem',
+                  color: 'rgba(246,247,248,0.6)',
+                  fontWeight: 500,
                   marginBottom: '0.25rem',
                 }}
               >
-                ACCOUNT TO MERGE
+                Account to merge
               </p>
               <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--off-white)', wordBreak: 'break-all' }}>
                 {feePayerAddress}
@@ -410,14 +406,13 @@ export default function DangerPage() {
             <div style={{ borderBottom: '1px solid var(--border-dim)', paddingBottom: '1rem' }}>
               <p
                 style={{
-                  fontSize: '0.75rem',
-                  color: 'rgba(246,247,248,0.4)',
-                  fontFamily: 'Anton, Impact, sans-serif',
-                  letterSpacing: '0.06em',
+                  fontSize: '0.8125rem',
+                  color: 'rgba(246,247,248,0.6)',
+                  fontWeight: 500,
                   marginBottom: '0.25rem',
                 }}
               >
-                TRANSFERRING BALANCE
+                Transferring balance
               </p>
               <p style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--gold)' }}>
                 {loading ? 'Fetching...' : `${currentBalance} XLM`}
@@ -427,14 +422,13 @@ export default function DangerPage() {
             <div style={{ borderBottom: '1px solid var(--border-dim)', paddingBottom: '1rem' }}>
               <p
                 style={{
-                  fontSize: '0.75rem',
-                  color: 'rgba(246,247,248,0.4)',
-                  fontFamily: 'Anton, Impact, sans-serif',
-                  letterSpacing: '0.06em',
+                  fontSize: '0.8125rem',
+                  color: 'rgba(246,247,248,0.6)',
+                  fontWeight: 500,
                   marginBottom: '0.25rem',
                 }}
               >
-                RECIPIENT ADDRESS
+                Recipient address
               </p>
               <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--off-white)', wordBreak: 'break-all' }}>
                 {destinationAddress}
@@ -454,7 +448,7 @@ export default function DangerPage() {
                 onClick={() => setStep('confirm')}
                 disabled={loading || !!error}
               >
-                Next Step
+                Next step
               </button>
               <button
                 className="btn-ghost"
@@ -497,12 +491,11 @@ export default function DangerPage() {
             <div>
               <label
                 style={{
-                  fontSize: '0.75rem',
-                  color: 'rgba(246, 247, 248, 0.4)',
+                  fontSize: '0.8125rem',
+                  color: 'rgba(246, 247, 248, 0.6)',
                   display: 'block',
                   marginBottom: '0.5rem',
-                  fontFamily: 'Anton, Impact, sans-serif',
-                  letterSpacing: '0.06em',
+                  fontWeight: 500,
                 }}
               >
                 Type &quot;MERGE&quot; to confirm
@@ -571,7 +564,7 @@ export default function DangerPage() {
               </div>
             </div>
 
-            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--teal)' }}>
+            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--teal)' }}>
               Merge Successful
             </h3>
 
@@ -581,8 +574,8 @@ export default function DangerPage() {
 
             {txHash && (
               <div className="card-md" style={{ background: 'rgba(255,255,255,0.02)', padding: '0.75rem', wordBreak: 'break-all' }}>
-                <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.25rem' }}>
-                  TRANSACTION HASH
+                <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', marginBottom: '0.25rem' }}>
+                  Transaction hash
                 </p>
                 <a
                   href={`https://stellar.expert/explorer/${network.name === 'mainnet' ? 'public' : 'testnet'}/tx/${txHash}`}

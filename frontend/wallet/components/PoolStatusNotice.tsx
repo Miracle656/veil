@@ -14,11 +14,12 @@ export function PoolStatusNotice({ status }: { status: number | null }) {
       style={{
         fontSize: '0.8125rem',
         lineHeight: 1.45,
-        padding: '0.625rem 0.75rem',
-        marginBottom: '0.75rem',
-        borderRadius: 8,
-        border: '1px solid var(--gold)',
-        color: 'rgba(246,247,248,0.85)',
+        padding: '0.75rem 0.875rem',
+        marginBottom: '0.5rem',
+        borderRadius: 12,
+        border: '1px solid rgba(253,218,36,0.35)',
+        background: 'rgba(253,218,36,0.05)',
+        color: 'rgba(246,247,248,0.8)',
       }}
     >
       <strong style={{ display: 'block', marginBottom: '0.25rem' }}>{info.label}</strong>

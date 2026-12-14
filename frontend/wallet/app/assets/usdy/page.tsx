@@ -40,13 +40,12 @@ export default function UsdyExplainerPage() {
         </button>
         <span
           style={{
-            fontFamily: 'Anton, Impact, sans-serif',
+            fontWeight: 500,
             fontSize: '0.875rem',
-            letterSpacing: '0.08em',
             color: 'var(--warm-grey)',
           }}
         >
-          ASSET DETAIL · USDY
+          Asset detail · USDY
         </span>
         <div style={{ width: 28 }} />
       </nav>
@@ -75,7 +74,6 @@ export default function UsdyExplainerPage() {
               justifyContent: 'center',
               fontSize: '1.5rem',
               fontWeight: 700,
-              fontFamily: 'Anton, Impact, sans-serif',
               color: 'var(--gold)',
               letterSpacing: '0.05em',
             }}
@@ -120,11 +118,9 @@ export default function UsdyExplainerPage() {
         <div className="card" style={{ marginBottom: '1.25rem' }}>
           <h2
             style={{
-              fontSize: '0.75rem',
-              fontFamily: 'Anton, Impact, sans-serif',
-              letterSpacing: '0.08em',
-              color: 'rgba(246,247,248,0.4)',
-              textTransform: 'uppercase',
+              fontSize: '0.9375rem',
+              fontWeight: 600,
+              color: 'var(--off-white)',
               marginBottom: '0.5rem',
             }}
           >
@@ -151,15 +147,13 @@ export default function UsdyExplainerPage() {
         <div className="card" style={{ marginBottom: '1.25rem' }}>
           <h2
             style={{
-              fontSize: '0.75rem',
-              fontFamily: 'Anton, Impact, sans-serif',
-              letterSpacing: '0.08em',
-              color: 'rgba(246,247,248,0.4)',
-              textTransform: 'uppercase',
+              fontSize: '0.9375rem',
+              fontWeight: 600,
+              color: 'var(--off-white)',
               marginBottom: '0.5rem',
             }}
           >
-            Issuer & Disclosures
+            Issuer and disclosures
           </h2>
           <p style={{ fontSize: '0.875rem', color: 'var(--off-white)', marginBottom: '0.5rem' }}>
             Issued by <strong style={{ color: 'var(--gold)' }}>{USDY_EXPLAINER.issuerName}</strong>
@@ -222,15 +216,13 @@ export default function UsdyExplainerPage() {
         <div className="card" style={{ marginBottom: '1.25rem' }}>
           <h2
             style={{
-              fontSize: '0.75rem',
-              fontFamily: 'Anton, Impact, sans-serif',
-              letterSpacing: '0.08em',
-              color: 'rgba(246,247,248,0.4)',
-              textTransform: 'uppercase',
+              fontSize: '0.9375rem',
+              fontWeight: 600,
+              color: 'var(--off-white)',
               marginBottom: '0.5rem',
             }}
           >
-            How Value Accrues
+            How value accrues
           </h2>
           <p style={{ fontSize: '0.9375rem', lineHeight: 1.55, color: 'var(--off-white)' }}>
             {USDY_EXPLAINER.howValueAccrues}
@@ -250,15 +242,13 @@ export default function UsdyExplainerPage() {
             <span style={{ color: '#FF6B6B', fontSize: '1rem' }}>⚠</span>
             <h2
               style={{
-                fontSize: '0.75rem',
-                fontFamily: 'Anton, Impact, sans-serif',
-                letterSpacing: '0.08em',
+                fontSize: '0.9375rem',
+                fontWeight: 600,
                 color: '#FF6B6B',
-                textTransform: 'uppercase',
                 margin: 0,
               }}
             >
-              Key Risks (What Can Go Wrong)
+              Key risks (what can go wrong)
             </h2>
           </div>
 

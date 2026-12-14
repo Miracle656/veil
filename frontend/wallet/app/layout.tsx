@@ -41,6 +41,7 @@ import { InstallBanner } from "./InstallBanner";
 import { SentryInit } from "./SentryInit";
 import { BootnodeBanner } from "./BootnodeBanner";
 import { ConnectResume } from "@/components/ConnectResume";
+import { SIDEBAR_BOOT_SCRIPT } from "@/lib/sidebarState";
 
 export const metadata: Metadata = {
   // Absolute URLs for og:image and friends. Never derived from the deployment:
@@ -108,12 +109,13 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className={fontVars} suppressHydrationWarning>
-      {/* Inline script runs before first paint to apply stored theme and prevent flash */}
+      {/* Inline script runs before first paint to apply the stored theme and
+          sidebar width, so neither flashes. Storage can throw when blocked. */}
       <head>
         <script
           nonce={nonce}
           dangerouslySetInnerHTML={{
-            __html: `(function(){var t=localStorage.getItem('veil_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');})();`,
+            __html: `(function(){try{var t=localStorage.getItem('veil_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');${SIDEBAR_BOOT_SCRIPT}}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`,
           }}
         />
       </head>

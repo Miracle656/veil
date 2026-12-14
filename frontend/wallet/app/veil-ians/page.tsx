@@ -230,7 +230,7 @@ export default function VeilIansPage() {
         <div className="mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-[clamp(40px,6vw,88px)] lg:grid-cols-2">
           <div className="flex max-w-[540px] flex-col gap-6">
             <p className="font-anton text-[14px] tracking-[0.14em] text-gold">VEIL-IANS</p>
-            <h1 className="font-lora text-[clamp(48px,6.4vw,88px)] font-semibold italic leading-[1.02] tracking-[-0.025em] text-balance">
+            <h1 className="font-lora text-[clamp(48px,6.4vw,88px)] font-semibold leading-[1.02] tracking-[-0.025em] text-balance">
               Own a{' '}
               <span
                 className="px-[0.06em]"
@@ -366,7 +366,7 @@ export default function VeilIansPage() {
       >
         <div className="mx-auto flex max-w-[1200px] flex-col gap-9">
           <div className="flex flex-wrap items-end justify-between gap-5">
-            <h2 className="font-lora text-[clamp(34px,4vw,52px)] font-semibold italic leading-[1.06] tracking-[-0.02em]">
+            <h2 className="font-lora text-[clamp(34px,4vw,52px)] font-semibold leading-[1.06] tracking-[-0.02em]">
               The collection
             </h2>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -519,7 +519,7 @@ export default function VeilIansPage() {
                   <p className="font-anton text-[12px] tracking-[0.14em] text-gold">
                     VEIL-IANS · {pad(chosen.id)} / {COLLECTION_SIZE}
                   </p>
-                  <h3 className="mt-1.5 font-lora text-[30px] font-semibold italic leading-tight">
+                  <h3 className="mt-1.5 font-lora text-[30px] font-semibold leading-tight">
                     Veil-ian #{pad(chosen.id)}
                   </h3>
                   <StatusLine shelf={chosenShelf} />

@@ -124,7 +124,7 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
         <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--border-dim)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "1rem", alignItems: "center", marginBottom: "1rem" }}>
             <div>
-              <h2 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontStyle: "italic", fontSize: "1.5rem", color: "var(--off-white)" }}>
+              <h2 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: "1.5rem", color: "var(--off-white)" }}>
                 Active Multisig Wallet
               </h2>
               <p style={{ fontFamily: "Inconsolata, monospace", fontSize: "0.8125rem", color: "var(--gold)", wordBreak: "break-all", marginTop: "0.25rem" }}>
@@ -159,17 +159,17 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "1rem", background: "var(--surface)", padding: "1rem", borderRadius: "8px", border: "1px solid var(--border-dim)" }}>
             <div>
-              <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase", display: "block" }}>Contract Balance</span>
+              <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", display: "block" }}>Contract balance</span>
               <span style={{ fontFamily: "Inconsolata, monospace", fontSize: "1.125rem", fontWeight: 600, color: "var(--teal)" }}>{details.balanceXlm} XLM</span>
             </div>
             <div>
-              <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase", display: "block" }}>Threshold</span>
+              <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", display: "block" }}>Threshold</span>
               <span style={{ fontSize: "1.125rem", fontWeight: 600, color: "var(--off-white)" }}>{details.threshold} of {details.owners.length}</span>
             </div>
           </div>
 
           <div style={{ marginTop: "1rem" }}>
-            <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", textTransform: "uppercase", display: "block", marginBottom: "0.375rem" }}>Registered Owners</span>
+            <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", display: "block", marginBottom: "0.375rem" }}>Registered owners</span>
             <div style={{ display: "flex", flexDirection: "column", gap: "0.375rem" }}>
               {details.owners.map((owner, i) => (
                 <div key={i} style={{ fontFamily: "Inconsolata, monospace", fontSize: "0.75rem", color: "var(--off-white)", background: "var(--surface)", padding: "4px 8px", borderRadius: "4px" }}>
@@ -191,13 +191,13 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
         
         {/* 2. Propose New Transaction Form */}
         <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--border-dim)" }}>
-          <h3 style={{ fontFamily: "Lora, serif", fontStyle: "italic", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
+          <h3 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
             Propose XLM Transfer
           </h3>
           <form onSubmit={handlePropose} style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
             <div>
-              <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", textTransform: "uppercase", marginBottom: "0.25rem" }}>
-                To (Stellar Address)
+              <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.25rem" }}>
+                To (Stellar address)
               </label>
               <input
                 className="input-field"
@@ -209,7 +209,7 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", textTransform: "uppercase", marginBottom: "0.25rem" }}>
+              <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.25rem" }}>
                 Amount (XLM)
               </label>
               <input
@@ -240,7 +240,7 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
 
         {/* 3. Pending Proposals Queue */}
         <div>
-          <h3 style={{ fontFamily: "Lora, serif", fontStyle: "italic", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
+          <h3 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
             Proposals Queue
           </h3>
 
@@ -288,15 +288,15 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
 
                     <div style={{ display: "flex", flexDirection: "column", gap: "0.375rem", marginBottom: "1rem" }}>
                       <div>
-                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase" }}>Destination</span>
+                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)" }}>Destination</span>
                         <p style={{ fontFamily: "Inconsolata, monospace", fontSize: "0.8125rem", wordBreak: "break-all" }}>{tx.to}</p>
                       </div>
                       <div>
-                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase" }}>Amount</span>
+                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)" }}>Amount</span>
                         <p style={{ fontSize: "1rem", fontWeight: 600 }}>{tx.amount} XLM</p>
                       </div>
                       <div>
-                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase" }}>Approvals ({tx.approvals.length}/{threshold})</span>
+                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)" }}>Approvals ({tx.approvals.length}/{threshold})</span>
                         {tx.approvals.length > 0 ? (
                           <div style={{ display: "flex", flexDirection: "column", gap: "2px", marginTop: "4px" }}>
                             {tx.approvals.map((app, idx) => (
