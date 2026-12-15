@@ -9,12 +9,12 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@stellar/stellar-sdk": "^15.1.0",
     "invisible-wallet-sdk": "file:../sdk",
     "lucide-react": "^1.6.0",
     "next": "16.4.6",
     "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "stellar-sdk": "^13.3.0"
+    "react-dom": "19.2.4"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
