@@ -264,17 +264,37 @@ describe('encryptMnemonic / decryptMnemonic', () => {
     await expect(decryptMnemonic(enc, passphrase)).resolves.toBe(VECTOR_MNEMONIC)
   })
 
+  // Twelve recovery-phrase words, among them "salt" and "text", which also
+  // appear in the stored field names ("salt", "ciphertext").
+  const PHRASE_WITH_FIELD_WORDS = 'salt text abandon ability able about above absent absorb abstract absurd abuse'
+
   it('stores only salt, iv and ciphertext — never the phrase or any word of it', async () => {
     // Breaks: the "encrypted" backup leaks the recovery phrase to anyone who
     // can read IndexedDB.
-    const phrase = generateMnemonicPhrase()
-    const enc = await encryptMnemonic(phrase, passphrase)
-    const payload = JSON.parse(enc)
-    expect(Object.keys(payload).sort()).toEqual(['ciphertext', 'iv', 'salt'])
-    expect(Buffer.from(payload.salt, 'base64')).toHaveLength(16)
-    expect(Buffer.from(payload.iv, 'base64')).toHaveLength(12)
-    for (const word of phrase.split(' ')) expect(enc).not.toContain(word)
-    expect(enc).not.toContain(passphrase)
+    //
+    // The words are looked for in the stored values, not in the whole JSON.
+    // "salt" and "text" are recovery-phrase words that also appear in the field
+    // names, so a check that included the names failed whenever the random
+    // phrase held either one, about one run in 85. The second phrase pins
+    // that case down.
+    for (const phrase of [generateMnemonicPhrase(), PHRASE_WITH_FIELD_WORDS]) {
+      const enc = await encryptMnemonic(phrase, passphrase)
+      const payload = JSON.parse(enc)
+      expect(Object.keys(payload).sort()).toEqual(['ciphertext', 'iv', 'salt'])
+      expect(Buffer.from(payload.salt, 'base64')).toHaveLength(16)
+      expect(Buffer.from(payload.iv, 'base64')).toHaveLength(12)
+      const values: string[] = [payload.salt, payload.iv, payload.ciphertext]
+      // Whole words only: random base64 can spell a short word by chance.
+      for (const word of phrase.split(' ')) {
+        for (const value of values) {
+          expect(value).not.toMatch(new RegExp(`(^|[^A-Za-z0-9])${word}($|[^A-Za-z0-9])`))
+        }
+      }
+      // Decoded as well, so a "ciphertext" that is only the phrase in base64 fails.
+      const decoded = Buffer.concat(values.map((value) => Buffer.from(value, 'base64')))
+      expect(decoded.includes(phrase)).toBe(false)
+      expect(enc).not.toContain(passphrase)
+    }
   })
 
   it('uses a fresh salt and iv every time', async () => {
