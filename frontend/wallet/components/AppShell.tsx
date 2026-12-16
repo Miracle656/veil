@@ -291,10 +291,9 @@ export function AppShell({
   // only the sidebar ever collapses.
   const navContent = (onLinkClick?: () => void, inRail = false) => (
     <nav className="flex flex-col gap-[2px]">
-      {/* DeFi mode only, first in the list: right under the switch, so turning
-          it on shows at once what it adds. Always rendered and shown by CSS
-          from the attribute on <html> (lib/walletMode.ts), so it is there
-          from first paint. */}
+      {/* DeFi mode only, first in the list, so turning it on shows at once
+          what it adds. Always rendered and shown by CSS from the attribute
+          on <html> (lib/walletMode.ts), so it is there from first paint. */}
       <div className="veil-defi-only veil-nav-group">
         <div className="veil-nav-section veil-hide-collapsed">DeFi</div>
         {NAV_DEFI.map((item) => (
