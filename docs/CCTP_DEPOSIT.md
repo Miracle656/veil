@@ -1,0 +1,142 @@
+# Deposits from another chain
+
+A person with USDC on another chain can move it into their Veil wallet without
+holding any XLM. Their own EVM wallet, such as MetaMask, burns the USDC on the
+source chain through Circle's CCTP V2. Circle attests the burn. Veil hands the
+attested message to Circle's `CctpForwarder` on Stellar, which mints the USDC
+and pays it to the wallet. Veil pays that last transaction's fee.
+
+Testnet only, from Base Sepolia. The page is `/receive/other-chain`, linked from
+Receive on testnet.
+
+## How a deposit travels
+
+1. **On Base Sepolia**, the person's EVM wallet approves Circle's
+   `TokenMessengerV2` to take the USDC, then calls `depositForBurnWithHook`:
+   destination domain 27 (Stellar), and Circle's `CctpForwarder` as both the
+   mint recipient and the destination caller. The hook data names the Stellar
+   address to pay: 24 zero bytes, a 4-byte version (0), a 4-byte length, then
+   the address as text (G, M or C).
+2. **Circle attests** the burn. Fast transfers (finality 1000) are attested
+   quickly for a fee that Circle quotes in basis points: 1.3 from Base Sepolia
+   when this was built. Standard transfers (2000) are free and wait for the
+   source chain's blocks to be final.
+3. **On Stellar**, Veil calls `CctpForwarder.mint_and_forward(message,
+   attestation)`. Anyone may call it, and whoever does pays the fee. The
+   forwarder mints the USDC and pays the address in the hook, in the same
+   transaction, so nothing stays with it.
+
+USDC has 6 decimals in a CCTP message and 7 on Stellar, so the amount that
+arrives is `(amount - feeExecuted) × 10` Stellar units.
+
+Circle's Stellar guide sets both the mint recipient and the destination caller
+to the forwarder, and Veil delivers only messages that do. The page always
+builds the burn itself, so a person never types these fields.
+
+## Where it lands
+
+The page chooses before the burn, and shows the choice:
+
+- **The spending account (G…)**, if it already trusts testnet USDC
+  (`GBBD47IF…LFLA5`). Send, Swap and Pay spend from there.
+- **Otherwise the wallet address (C…)**, which needs no trustline. The
+  dashboard shows USDC held there and offers to move it to the spending
+  account.
+
+Paying a G account without the trustline would fail, and the transfer would
+wait undelivered, so the page never aims at one.
+
+## What Veil checks before it pays
+
+`POST /api/cctp/deliver` with `{ sourceDomain: 6, transactionHash }`:
+
+| Check | If it fails |
+|---|---|
+| The body names a source chain Veil delivers from, and a transaction hash | 400 |
+| Circle has seen the burn, and attested it | 202 `waiting`, with Circle's reason. The page asks again every 5 seconds |
+| The message is a CCTP V2 burn (`lib/cctp.ts` reads it) | 422 |
+| It goes to Stellar: destination domain 27, Stellar's token messenger as the header's recipient | 422 |
+| Its mint recipient and destination caller are both the forwarder | 422 |
+| Its hook names a valid Stellar address | 422 |
+| Its nonce is unused on Stellar (`MessageTransmitter.is_nonce_used`) | 200 `already-delivered`: nothing is sent, nothing is paid |
+| It has not expired (`expirationBlock`, a Stellar ledger) | 422: Circle must attest it again |
+| The simulation succeeds in enforce mode, so the call needs no one's signature | 422 |
+| The fee is at most 1 XLM | 422 |
+| Limits: 30 deliveries an hour from one caller, 300 an hour from everyone, and 1,200 lookups an hour from one caller | 429 |
+
+A delivery answers `{ status: 'delivered', hash, recipient, amount, feeXlm }`.
+
+`GET /api/cctp/deliver` gives the fee payer's address, the source chains and
+Circle's current Fast fee. The page asks Veil rather than Circle for the fee:
+the wallet's security policy lets its pages reach only a fixed list of hosts,
+and Circle's is not one of them.
+
+## Turning it on
+
+Set `CCTP_RELAYER_SECRET_KEY` (server only) to a funded testnet account. Use a
+different account from `V2_RELAYER_SECRET_KEY`, so the two never race for a
+sequence number. `CCTP_RELAYER_RPC_URL` is optional. Unset, the route answers
+503 and the page says Veil is not delivering here.
+
+## The code
+
+| File | What it does |
+|---|---|
+| `frontend/wallet/lib/cctp.ts` | Shared by both sides: Circle's addresses, the hook data, reading a message, the deposit check, the burn's calldata, Circle's fee quote |
+| `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the burn, where it lands, asking Veil to deliver |
+| `frontend/wallet/app/api/cctp/deliver/route.ts` | The delivery route |
+| `frontend/wallet/app/receive/other-chain/page.tsx` | The page |
+| `frontend/wallet/spikes/cctpDeliver.manual.ts` | The route against live testnets, delivering nothing new |
+| `frontend/wallet/spikes/cctpDeposit.manual.ts` | A real deposit, Base Sepolia to Stellar, signed with a test key (`spikes/evmSigner.ts`) |
+
+## Testnet proof
+
+Contracts, from Circle's Stellar reference:
+
+| | Testnet |
+|---|---|
+| `CctpForwarder` | `CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ` |
+| `MessageTransmitter` | `CBJ6MTCKKZG73PMDZCJMSFRD7DQEMI4FKDH7CGDSV4W6FHCRBCQAVVJY` |
+| `TokenMessengerMinter` | `CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP` |
+| USDC (SAC) | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
+| Base Sepolia `TokenMessengerV2` | `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` |
+| Base Sepolia USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+
+What was checked, on 16 December:
+
+- **Reading messages.** A real Base Sepolia to Stellar message, delivered in
+  Stellar transaction `9e796ecf…cb03`, is the test fixture
+  (`lib/__tests__/fixtures/cctp-base-sepolia-to-stellar.json`). Every field
+  reads as expected, and the hook the page builds for that address is
+  byte-for-byte the one the real transfer carried.
+- **The amount.** For the delivered Base Sepolia burn `0x7349296e…fe27`, the
+  route answered `already-delivered` with 15.000001 USDC. The recipient's USDC
+  transfer in the delivery transaction (`d5183b16…7542`) was 150,000,010 units:
+  the same.
+- **The burn's encoding.** `depositForBurnWithHook` built by the page, called
+  on Base Sepolia from an unfunded address, reverts with
+  `ERC20: transfer amount exceeds allowance`: the contract read the call and
+  reached the token transfer. The same bytes with a wrong selector revert with
+  no reason.
+- **Circle's fee quote.** `GET /v2/burn/USDC/fees/6/27` answered 1.3 bps for
+  Fast and 0 for Standard.
+- **The spike's signer.** Its transactions recover to the test key, and Base
+  Sepolia decodes them; unfunded, the node refused one for lack of funds only.
+
+Not yet run: a deposit made by Veil end to end. `spikes/cctpDeposit.manual.ts`
+does it as soon as the test address holds Base Sepolia USDC and a little ETH.
+
+## Not built
+
+- **Mainnet.** It needs Circle's mainnet attestation service and forwarder
+  (`CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T`), a minimum
+  amount, and deliveries limited to Veil wallets, so that strangers' tiny
+  transfers cannot spend the fee payer's XLM.
+- **More source chains.** Each EVM chain needs its domain, chain id, USDC and
+  token messenger addresses in `lib/cctp.ts`, checked as above. Solana needs a
+  different wallet and burn.
+- **Attesting again.** An expired message (past its `expirationBlock`) is
+  refused with a plain explanation; asking Circle to attest it again is not
+  built.
+- **Leaving Stellar.** Sending USDC out of Veil to another chain is the same
+  protocol in reverse and is not built.

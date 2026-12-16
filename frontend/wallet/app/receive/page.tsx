@@ -1,6 +1,7 @@
 'use client'
 
 import { PageHeader } from '@/components/ui/primitives'
+import Link from 'next/link'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
@@ -412,6 +413,21 @@ export default function ReceivePage() {
 
             <div className="vw-recv-side">
               {contractAddress && <ContractRow address={contractAddress} />}
+
+              {/* Testnet only, like the page it opens (docs/CCTP_DEPOSIT.md). */}
+              {networkName === 'testnet' && (
+                <Link
+                  href="/receive/other-chain"
+                  className="vw-recv-auto"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border-dim)', textDecoration: 'none' }}
+                >
+                  <p className="vw-label" style={{ color: 'var(--gold)' }}>From another chain</p>
+                  <p className="vw-recv-auto__head">Bring USDC from Base Sepolia.</p>
+                  <p className="vw-recv-auto__body">
+                    Circle moves it across and Veil pays the Stellar fee, so you need no XLM.
+                  </p>
+                </Link>
+              )}
 
               {/* A pointer, not a promise. This used to say incoming funds start
                   earning immediately, but nothing deposits on its own — idle USDC
