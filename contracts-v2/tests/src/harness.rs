@@ -41,6 +41,12 @@ pub mod spending_limit_policy {
     );
 }
 
+pub mod recipient_allowlist_policy {
+    soroban_sdk::contractimport!(
+        file = "../target/wasm32v1-none/release/veil_recipient_allowlist_policy.wasm"
+    );
+}
+
 pub use account::{AuthDigestPreimage, AuthPayload, Signer};
 
 /// Must match `CONTEXT` in the ML-DSA verifier.

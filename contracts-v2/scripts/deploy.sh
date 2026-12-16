@@ -54,6 +54,9 @@ say "ml-dsa verifier" "$MLDSA"
 POLICY="$(stellar contract deploy --wasm "$OUT/veil_spending_limit_policy.wasm" "${common[@]}")"
 say "spending-limit policy" "$POLICY"
 
+ALLOWLIST="$(stellar contract deploy --wasm "$OUT/veil_recipient_allowlist_policy.wasm" "${common[@]}")"
+say "recipient allowlist policy" "$ALLOWLIST"
+
 FACTORY="$(stellar contract deploy --wasm "$OUT/veil_factory_v2.wasm" "${common[@]}" -- --account_wasm_hash "$ACCOUNT_HASH")"
 say "factory" "$FACTORY"
 
@@ -66,6 +69,7 @@ Record in contracts-v2/deployments.json under "$NETWORK":
     "ed25519_verifier": "$ED25519",
     "mldsa_verifier": "$MLDSA",
     "spending_limit_policy": "$POLICY",
+    "recipient_allowlist_policy": "$ALLOWLIST",
     "factory": "$FACTORY"
   }
 JSON
