@@ -93,6 +93,12 @@ What follows from that:
 - **A wallet creation that must restore them still fits** under the 20 XLM cap.
 - **A payment that must restore them does not**, so it is refused until something restores them.
 
+**Done for the hackathon, on 16 December.** The deployer:
+- restored the spending-limit policy's instance, which had been archived;
+- extended the factory's, the three verifiers' and the policy's instances, and their six Wasms, by 518,400 ledgers (30 days), to about 15 January 2027.
+
+The four verifier and policy instances and the six Wasms cost 75.6 test XLM.
+
 ## Not built
 
 - Mainnet. The route signs only testnet transactions, and the v2 wallet is not on mainnet.
