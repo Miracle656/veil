@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '../../lib/errorMessage';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 
@@ -17,6 +17,9 @@ import { ServicesDrawer } from '../../components/ServicesDrawer';
 import { AssetsList } from '../../components/AssetsList';
 import { WalletAddressChip } from '../../components/WalletAddressChip';
 import { SpendingAccountWarning } from '../../components/SpendingAccountWarning';
+import { FloatingModeSwitch, MODE_SWITCH_HEIGHT } from '../../components/ModeSwitch';
+import { DefiPanel } from '../../components/DefiPanel';
+import { useWalletMode } from '../../hooks/useWalletMode';
 import { fontFamily } from '../../theme/typography';
 import { useTheme } from '../../hooks/useTheme';
 import type { ThemeColors } from '../../lib/theme';
@@ -113,6 +116,16 @@ export default function DashboardTab() {
   const [totalUsd, setTotalUsd] = useState<number | null>(() => lastKnown.totalUsd);
   const [breakdown, setBreakdown] = useState<string | null>(() => lastKnown.breakdown);
   const [refreshing, setRefreshing] = useState(false);
+  // The Basic | DeFi switch floats over the page (FloatingModeSwitch). It
+  // follows the scroll position on the native driver, rests where the page
+  // keeps a gap for it, and is not drawn until that gap has been measured.
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const onScroll = useMemo(
+    () => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }),
+    [scrollY],
+  );
+  const [switchY, setSwitchY] = useState<number | null>(null);
+  const [switchHeight, setSwitchHeight] = useState(MODE_SWITCH_HEIGHT);
   // Whether the Horizon activity load has finished once. On testnet the Wraith
   // feed is deliberately skipped, so `loading` below reports false immediately
   // and the feed rendered "No transactions yet" while Horizon — the source that
@@ -143,6 +156,7 @@ export default function DashboardTab() {
   // which activity source is used.
   const { networkName } = useNetwork();
   const onTestnet = networkName === 'testnet';
+  const { isDefi } = useWalletMode();
 
   // Refetch balance + price and rebuild the activity feed from Horizon + SAC
   // events — on EVERY network (Wraith, when configured, only supplements).
@@ -289,7 +303,15 @@ export default function DashboardTab() {
 
   return (
     <SafeAreaView style={themedStyles.screen} edges={['top']} testID="dashboard-screen">
-      <ScrollView showsVerticalScrollIndicator={false}
+      {/* A plain box below the safe area, so the floating switch is placed
+          from where the page starts rather than from behind the status bar. */}
+      <View style={themedStyles.body}>
+      {switchY !== null ? (
+        <FloatingModeSwitch scrollY={scrollY} restY={switchY} onHeight={setSwitchHeight} />
+      ) : null}
+      <Animated.ScrollView showsVerticalScrollIndicator={false}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={themedStyles.scrollContent}
         refreshControl={
           <RefreshControl
@@ -302,22 +324,39 @@ export default function DashboardTab() {
             tintColor={themeColors.accent}
             colors={[themeColors.accent]}
             progressBackgroundColor={themeColors.surfaceMd}
+            // Android's ring stops 64pt below this offset, which left it on top
+            // of the floating switch. Lift it into the empty middle of the
+            // header row, clear of the switch. iOS draws its spinner above the
+            // page instead, and the switch moves down with the page there.
+            progressViewOffset={switchY !== null ? switchY - 70 : undefined}
           />
         }
       >
-      {/* Header — Drape logo + wordmark, and the wallet address chip */}
-      <View style={themedStyles.homeHeader}>
-        <Pressable
-          onPress={() => setServicesOpen(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Open services menu"
-          hitSlop={10}
-          style={({ pressed }) => [themedStyles.brand, pressed && { opacity: 0.6 }]}
-        >
-          <VeilLogo size={22} color={themeColors.accent} />
-          <Text style={themedStyles.wordmark}>VEIL</Text>
-        </Pressable>
-        {walletAddress ? <WalletAddressChip contractAddress={walletAddress} /> : null}
+      {/* Header — Drape logo + wordmark and the wallet address chip, then the
+          gap the floating Basic | DeFi switch rests in. Grouped so the switch
+          sits closer to the header than to the cards below. */}
+      <View
+        style={themedStyles.top}
+        onLayout={(e) => {
+          // The gap is the last thing in the group.
+          const { y, height } = e.nativeEvent.layout;
+          setSwitchY(y + height - switchHeight);
+        }}
+      >
+        <View style={themedStyles.homeHeader}>
+          <Pressable
+            onPress={() => setServicesOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Open services menu"
+            hitSlop={10}
+            style={({ pressed }) => [themedStyles.brand, pressed && { opacity: 0.6 }]}
+          >
+            <VeilLogo size={22} color={themeColors.accent} />
+            <Text style={themedStyles.wordmark}>VEIL</Text>
+          </Pressable>
+          {walletAddress ? <WalletAddressChip contractAddress={walletAddress} /> : null}
+        </View>
+        <View style={{ height: switchHeight }} />
       </View>
 
       <SilverBalanceCard
@@ -333,6 +372,9 @@ export default function DashboardTab() {
           survives the phone. Renders nothing for a wallet that is not at risk. */}
       <SpendingAccountWarning />
 
+      {/* DeFi mode only, straight under the balance: someone who switched to
+          DeFi did it to reach these, so they come before everyday payments. */}
+      {isDefi ? <DefiPanel /> : null}
 
       {/* Cash out is hidden unless the backend answers AND we are on mainnet.
           The Linq key lives on the backend, so without it there is no order to
@@ -405,7 +447,8 @@ export default function DashboardTab() {
 
       {/* Opened by tapping a row in the activity feed. */}
       <TxDetailSheet ref={detailSheetRef} tx={selectedTx} />
-      </ScrollView>
+      </Animated.ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -465,12 +508,17 @@ const createThemedStyles = (themeColors: ThemeColors) =>
       // Breathing room between the card, Pay-for, Assets, and Activity.
       gap: 22,
     },
+    body: {
+      flex: 1,
+    },
+    top: {
+      gap: 14,
+    },
     homeHeader: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: 4,
-      marginBottom: 6,
     },
     brand: {
       flexDirection: 'row',
