@@ -21,7 +21,7 @@ const SEEN_WELCOME_KEY = 'veil_seen_welcome';
 const WALLET_NOTES = [
   'Send and receive USDC — settles in seconds',
   'Swap and earn without leaving the wallet',
-  'Ask the agent; approve with your fingerprint',
+  'Ask the agent; approve with your passkey',
   'Balances in your local currency',
 ];
 
@@ -198,7 +198,12 @@ const createStyles = (colors: ThemeColors) =>
       letterSpacing: 0.5,
       textTransform: 'uppercase',
       color: colors.textPrimary,
-      marginTop: 24,
+      // Anton's round letters (G, C, S) rise above a 47pt line box, and the
+      // first line has nothing above it to draw into, so their tops were cut
+      // flat. The padding gives them room; the margin shrinks by the same
+      // amount so the headline does not move.
+      paddingTop: 6,
+      marginTop: 18,
     },
     statementGold: {
       color: colors.accent,
