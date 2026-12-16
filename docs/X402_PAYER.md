@@ -17,7 +17,7 @@ On Stellar the scheme is called "exact" (x402 version 2):
 `frontend/wallet/lib/x402.ts` is a payer written directly against the specification. It does three things:
 
 1. **Reads the price** from the `PAYMENT-REQUIRED` header.
-2. **Checks it against limits the person set**, before anything is signed: the network, the one token allowed (USDC, by contract id, never by name), and the most one request may cost. It also refuses a recipient that is not a normal account, a price that is not a positive whole number, and a signature asked to stay valid for more than five minutes.
+2. **Checks it against limits the person set**, before anything is signed: the network, the one token the person chose to pay in (USDC, or on testnet EURC; by contract id, never by name), and the most one request may cost. It also refuses a recipient that is not a normal account, a price that is not a positive whole number, and a signature asked to stay valid for more than five minutes.
 3. **Builds and signs** the permission for exactly that price, checks its own work by decoding what it built, confirms on the network that the payment would go through, and sends it in the `PAYMENT-SIGNATURE` header.
 
 It pays once per request at most. It sends no cookies and does not follow a redirect with a payment attached. It only pays `https` addresses.
@@ -51,12 +51,30 @@ Testnet is reset from time to time; after a reset these will no longer be found.
 
 To have something to pay, Veil runs a small paid endpoint of its own.
 
-- **`GET /api/x402/demo`** (`frontend/wallet/app/api/x402/demo/route.ts`, logic in `lib/x402Seller.ts`). Asked without a payment it answers 402 with a price of 0.001 testnet USDC. Asked with a payment it has the facilitator verify and settle it, and only then returns the content with a receipt.
-- It is **testnet only**. The price is in testnet USDC, and the facilitator and the network cannot be changed from configuration. No real money can be spent on it. `X402_DEMO=off` switches it off.
+- **`GET /api/x402/demo`** (`frontend/wallet/app/api/x402/demo/route.ts`, logic in `lib/x402Seller.ts`). Asked without a payment it answers 402 with a price of 0.001 US dollars, payable in testnet USDC or in testnet EURC (see "Paying in euros" below). Asked with a payment it has the facilitator verify and settle it, and only then returns the content with a receipt.
+- It is **testnet only**. The prices are in testnet tokens, and the facilitator and the network cannot be changed from configuration. No real money can be spent on it. `X402_DEMO=off` switches it off; `X402_DEMO_EURC=off` takes USDC only.
 - The server holds no key. It always sends the facilitator **its own** price, never the copy the payer says it accepted.
-- By default it is paid into `GBTB4CT7MFEEWZAEPFU7K7DA5W466HLE6BSRGPD6B4KMEBRIG5P4RZMV`, a testnet account made for this whose key was not kept. A testnet reset removes it; set `X402_DEMO_PAY_TO` to a new testnet account with a USDC trustline when that happens.
+- By default it is paid into `GB2PUUEB5HUJDAA4MTX4AW54S7MFRJOKIZBYERKZHQTUHXX5JSDH32Y2`, a testnet account made on 2026-12-16 with USDC and EURC trustlines, whose key was not kept. (Before that it was `GBTB4CT7…RZMV`, which can hold USDC only.) A testnet reset removes it; set `X402_DEMO_PAY_TO` to a new testnet account with both trustlines when that happens.
 
-**The screen** is `/pay-per-use` (linked from Assistant allowance): choose a limit per request, enter an address, see the price and who is paid, pay, and see what came back. Everything paid is listed with its full transaction hash. On testnet a button buys 0.05 test USDC for the spending account.
+**The screen** is `/pay-per-use` (linked from Assistant allowance): choose what to pay in, choose a limit per request, enter an address, see the price and who is paid, pay, and see what came back. Everything paid is listed with its full transaction hash and currency. On testnet a button buys 0.05 test USDC for the spending account; for EURC the screen adds an EURC trustline and points to Circle's faucet.
+
+### Paying in euros
+
+The demo's price is 0.001 US dollars. It can be paid in testnet EURC (Circle's, contract `CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ`) as well as USDC:
+
+- **The euro price comes from Veil's price guard** (`contracts-defi/price-guard`, ADR 0010, read through `lib/priceGuard.ts`). The guard answers only when independent oracles agree on EUR/USD. 0.001 dollars is turned into EURC at that rate and rounded up to the next unit (0.0000001 EURC).
+- **When the guard has no agreed rate**, because its oracles disagree, are out of date or cannot be reached within five seconds, the 402 offers USDC only. It never prices EURC from an old reading. One reading lasts a minute.
+- **The rate can move between the price and the payment**, so a payment in EURC is taken if it is within 0.5% of the euro price when it arrives. That is the guard's own tolerance for EURC. The facilitator settles exactly the amount signed. USDC stays an exact price.
+- **On the payer side nothing new is signed:** the person chooses EURC, the policy allows only EURC's contract, and the limit is in euros. Mainnet stays USDC only, because mainnet payments are drawn from the assistant's USDC allowance.
+- **Getting test EURC.** Testnet has no market that sells it (checked 2026-12-16: no order book and no pool with any depth). It comes from Circle's faucet at `https://faucet.circle.com` (Stellar Testnet, EURC), after the spending account has an EURC trustline.
+
+`frontend/wallet/spikes/x402EurcDemo.manual.ts` runs the whole EURC loop against the real route handler. It needs a testnet payer holding test EURC.
+
+| Step, 2026-12-16 on testnet | Result |
+|---|---|
+| Asked with no payment | 402 with two prices to `GB2PUUEB…32Y2`: `10000` units of USDC, and `9347` units of EURC at the guard's rate |
+| The public facilitator's `/verify`, payer without funds | `invalid_exact_stellar_payload_simulation_failed`, the same answer as for USDC: EURC got as far as the balance check |
+| Paid and settled in EURC | Not yet: the payer is waiting for test EURC from Circle's faucet |
 
 ### Proof of the whole loop
 

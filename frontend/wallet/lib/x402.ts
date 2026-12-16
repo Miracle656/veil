@@ -108,8 +108,10 @@ export interface SettlementResponse {
 /** What the person allows. Nothing outside it is ever signed. */
 export interface X402Policy {
   network: X402StellarNetwork
-  /** The one token that may be spent, by contract id (USDC's, from the verified registry). */
+  /** The one token that may be spent, by contract id (USDC's or EURC's, from the verified registry). */
   asset: string
+  /** The token's name, for people: "USDC". */
+  assetName?: string
   /** The most one request may cost, in the token's smallest unit. */
   maxAmountUnits: bigint
 }
@@ -214,7 +216,7 @@ export function offerProblem(offer: PaymentRequirements, policy: X402Policy): { 
     return { code: 'network', message: 'It asks to be paid on a different network from the one this wallet is on.' }
   }
   if (!StrKey.isValidContract(offer.asset) || offer.asset !== policy.asset) {
-    return { code: 'asset', message: 'It asks to be paid in a token other than USDC.' }
+    return { code: 'asset', message: `It asks to be paid in a token other than ${policy.assetName ?? 'the one you chose'}.` }
   }
   // A classic account only. A contract as the recipient is not what this scheme pays.
   if (!StrKey.isValidEd25519PublicKey(offer.payTo)) {
@@ -456,7 +458,10 @@ export async function preparePayment(input: {
   // the balance for real. A payment that would fail is stopped here.
   const sim = await input.server.simulateTransaction(transaction)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new X402Refused('The payment would not go through. Check the spending account has enough USDC.', 'would_fail')
+    throw new X402Refused(
+      `The payment would not go through. Check the spending account has enough ${input.policy.assetName ?? 'of that token'}.`,
+      'would_fail',
+    )
   }
   const assembled = SorobanRpc.assembleTransaction(transaction, sim).build()
   assertMatchesOffer(assembled.toEnvelope().toXDR('base64'), offer, input.payer.publicKey(), input.networkPassphrase)
