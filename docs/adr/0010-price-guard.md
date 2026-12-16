@@ -69,8 +69,12 @@ Veil's own contract, not audited. It holds no funds and has no admin.
   - USDC: 0.99987391, the median of three.
   - EURC: 1.07039645, the mean of two.
 
+- Named in the Stellar Registry on testnet as `unverified/veil-price-guard` (wasm 0.1.0) on 16 December 2026. `contracts-defi/scripts/verify.sh` rebuilds the wasm and checks it against `expected-hashes.json`, the deployed guard and the Registry.
+
 ## Not built
 
 - A screen in the app that shows guarded prices.
 - The perps market that uses it.
 - Pyth as a fourth source.
+- A CI job that rebuilds the wasm on every change and compares it with `expected-hashes.json`.
+- A SEP-55 build attestation from GitHub Actions, which explorers show as a verified build.
