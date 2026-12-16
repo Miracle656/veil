@@ -11,6 +11,8 @@
 
 export type V2Deployment = {
   factory: string
+  /** The wallet contract's Wasm, which every wallet the factory creates runs. */
+  accountWasmHash: string
   webauthnVerifier: string
   ed25519Verifier: string
   mldsaVerifier: string
@@ -20,6 +22,7 @@ export type V2Deployment = {
 /** Mirrors contracts-v2/deployments.json. */
 export const V2_TESTNET: V2Deployment = {
   factory: 'CC3GFER4VCPVFK6E6BHJRO3WTKYFI4E2NBOUPABL47R65ST6SLPLOOIJ',
+  accountWasmHash: '35c073bdf645ce73089e92804085ae2ed3e2a79f215bf20a9c98a4a1118c91e5',
   webauthnVerifier: 'CCVDH26B5FAZJZ6AOLTJN3IQ73VJC4I3LXUCJIEH3MNHHEYAH4R7FXUO',
   ed25519Verifier: 'CCBOPMTDGUKCQLVJHOL4KVAH6PID4AYM7GZ4JLKKEEJUKTBBLJHEYNPD',
   mldsaVerifier: 'CAWZUF7MHV7BFP4ALC6XE2R3BODOXHAVSHNDNKVRQFOVS7JZERYU2RBF',

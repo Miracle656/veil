@@ -6,17 +6,20 @@
  * point: it never has a G account of its own, because the source of a
  * transaction is public and would tie its accounts together.
  *
- * In the test page the submitter is a throwaway testnet account. In production
- * it is a shared relayer.
+ * `submitThrough` submits from a key held here, such as the test page's
+ * throwaway testnet account. `./relay.ts` hands the same signed call to Veil's
+ * fee payer instead.
  */
 
 import {
+  Account,
   BASE_FEE,
   Operation,
   TransactionBuilder,
   rpc,
   xdr,
   type Keypair,
+  type Transaction,
 } from '@stellar/stellar-sdk';
 
 export type Receipt = {
@@ -25,6 +28,8 @@ export type Receipt = {
   instructions: number;
   txBytes: number;
   returnValue?: xdr.ScVal;
+  /** The account that paid the fee, when it was Veil's fee payer. */
+  paidBy?: string;
 };
 
 /** Signs one wallet authorization entry, valid until `expirationLedger`. */
@@ -38,15 +43,28 @@ export type Call = { contract: string; fn: string; args: xdr.ScVal[] };
 const isWalletEntry = (entry: xdr.SorobanAuthorizationEntry) =>
   entry.credentials().switch().value === xdr.SorobanCredentialsType.sorobanCredentialsAddress().value;
 
-export async function submitThrough(
+export type PreparedCall = {
+  tx: Transaction;
+  sim: rpc.Api.SimulateTransactionSuccessResponse;
+  /** The call's authorizations: the wallet's signed, any others as simulated. */
+  auth: xdr.SorobanAuthorizationEntry[];
+};
+
+/**
+ * Simulate `call` from `source`, have the wallet sign its authorizations, and
+ * simulate again with the signatures so the footprint and budget include what
+ * the wallet's own signature check costs.
+ */
+export async function prepareCall(
   server: rpc.Server,
   networkPassphrase: string,
-  submitter: Keypair,
+  source: string,
   call: Call,
   signAuth?: AuthSigner,
-): Promise<Receipt> {
-  const build = async (auth?: xdr.SorobanAuthorizationEntry[]) =>
-    new TransactionBuilder(await server.getAccount(submitter.publicKey()), {
+): Promise<PreparedCall> {
+  const account = await server.getAccount(source);
+  const build = (auth?: xdr.SorobanAuthorizationEntry[]) =>
+    new TransactionBuilder(new Account(account.accountId(), account.sequenceNumber()), {
       fee: BASE_FEE,
       networkPassphrase,
     })
@@ -56,22 +74,31 @@ export async function submitThrough(
       .setTimeout(180)
       .build();
 
-  let tx = await build();
+  let tx = build();
   let sim = await server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) throw new Error(`The network refused this call: ${sim.error}`);
 
-  const entries = sim.result?.auth ?? [];
-  if (signAuth && entries.some(isWalletEntry)) {
+  let auth = sim.result?.auth ?? [];
+  if (signAuth && auth.some(isWalletEntry)) {
     const expiration = sim.latestLedger + 200;
     const signed: xdr.SorobanAuthorizationEntry[] = [];
-    for (const entry of entries) signed.push(isWalletEntry(entry) ? await signAuth(entry, expiration) : entry);
-    // Simulate again with the real signatures, so the footprint and budget
-    // include what the wallet's own signature check costs.
-    tx = await build(signed);
+    for (const entry of auth) signed.push(isWalletEntry(entry) ? await signAuth(entry, expiration) : entry);
+    tx = build(signed);
     sim = await server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) throw new Error(`The wallet's signatures were refused: ${sim.error}`);
+    auth = signed;
   }
+  return { tx, sim, auth };
+}
 
+export async function submitThrough(
+  server: rpc.Server,
+  networkPassphrase: string,
+  submitter: Keypair,
+  call: Call,
+  signAuth?: AuthSigner,
+): Promise<Receipt> {
+  const { tx, sim } = await prepareCall(server, networkPassphrase, submitter.publicKey(), call, signAuth);
   const prepared = rpc.assembleTransaction(tx, sim).build();
   prepared.sign(submitter);
   const sent = await server.sendTransaction(prepared);

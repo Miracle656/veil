@@ -11,9 +11,12 @@
  *   7. createPrivateAccount  an account with keys of its own
  *   8. payFromPrivate
  *
- * Every transaction is submitted by a throwaway testnet account made for the
- * session, standing in for the shared relayer. Nothing is stored: closing the
- * page forgets the accounts. Test funds only.
+ * When the server offers Veil's fee payer (app/api/v2/relay), it pays the fee
+ * for every wallet transaction, so the wallets never spend XLM on fees.
+ * Otherwise a throwaway testnet account made for the session pays them. That
+ * account always sends each new wallet its test XLM and receives its
+ * payments. Nothing is stored: closing the page forgets the accounts. Test
+ * funds only.
  */
 import {
   Address,
@@ -53,6 +56,7 @@ import {
 import { NETWORKS } from '@/lib/network'
 import { V2_TESTNET, type V2Deployment } from './config'
 import { assertWithPrf, type TestPasskey } from './passkey'
+import { fetchRelayInfo, submitViaRelay, type RelayInfo } from './relay'
 import { submitThrough, type AuthSigner, type Call, type Receipt } from './submit'
 
 const PASSPHRASE = Networks.TESTNET
@@ -65,14 +69,23 @@ export class V2TestError extends Error {}
 
 export type PasskeyCheck = { prf: boolean; twoOutputs: boolean; promptMs: number }
 export type AccountResult = { address: string; deploy: Receipt; keygenMs: number }
-export type PayResult = { receipt: Receipt; signMs: number; balanceXlm: number }
+export type PayResult = {
+  receipt: Receipt
+  signMs: number
+  balanceXlm: number
+  /** How much the wallet's balance went down. The 1 XLM sent, if the wallet paid no fee. */
+  spentXlm: number
+}
 export type AllowanceUse = { receipt: Receipt; overLimitRefused: boolean; selfGrantRefused: boolean }
 export type Revocation = { receipt: Receipt; helperRefusedAfter: boolean }
 
 export type Session = {
   deployment: V2Deployment
   server: rpc.Server
+  /** Sends each new wallet its test XLM and receives its payments. */
   submitter: Keypair
+  /** Veil's fee payer, when this server offers one. */
+  relay: RelayInfo | null
   passkey: TestPasskey
   mlDsa: MlDsa65
   main?: { address: string; quantumPublicKey: Uint8Array }
@@ -83,6 +96,7 @@ export type Session = {
 const now = () => performance.now()
 const xlmContract = () => Asset.native().contractId(PASSPHRASE)
 const stroops = (xlm: number) => BigInt(Math.round(xlm * 1e7))
+const toXlm = (units: bigint) => Number(units) / 1e7
 const amount = (xlm: number) => nativeToScVal(stroops(xlm), { type: 'i128' })
 const addr = (a: string) => Address.fromString(a).toScVal()
 const randomChallenge = () => crypto.getRandomValues(new Uint8Array(32))
@@ -107,12 +121,16 @@ export async function startSession(passkey: TestPasskey): Promise<Session> {
   const testnet = NETWORKS.testnet
   if (testnet.networkPassphrase !== PASSPHRASE) throw new V2TestError('This test only runs on testnet.')
   const submitter = Keypair.random()
-  const funded = await fetch(`https://friendbot.stellar.org/?addr=${submitter.publicKey()}`)
+  const [funded, relay] = await Promise.all([
+    fetch(`https://friendbot.stellar.org/?addr=${submitter.publicKey()}`),
+    fetchRelayInfo(),
+  ])
   if (!funded.ok) throw new V2TestError('Could not get test funds from Friendbot. Try again in a moment.')
   return {
     deployment: V2_TESTNET,
     server: new rpc.Server(testnet.rpcUrl, { allowHttp: testnet.rpcUrl.startsWith('http://') }),
     submitter,
+    relay,
     passkey,
     mlDsa: await loadMlDsa(),
     privates: {},
@@ -133,8 +151,11 @@ export async function checkPasskey(session: Session): Promise<PasskeyCheck> {
   }
 }
 
+/** A wallet transaction: Veil pays the fee when it offers to, else the test account. */
 const submit = (session: Session, call: Call, sign?: AuthSigner) =>
-  submitThrough(session.server, PASSPHRASE, session.submitter, call, sign)
+  session.relay
+    ? submitViaRelay(session.server, PASSPHRASE, session.relay, call, sign)
+    : submitThrough(session.server, PASSPHRASE, session.submitter, call, sign)
 
 async function refused(run: () => Promise<unknown>): Promise<boolean> {
   try {
@@ -157,7 +178,8 @@ async function deployAndFund(session: Session, signers: ExternalSigner[]): Promi
   if (!deploy.returnValue || Address.fromScVal(deploy.returnValue).toString() !== address) {
     throw new V2TestError('The wallet was created at an address this page did not expect. Stop and report this.')
   }
-  await submit(session, {
+  // The test account sends the new wallet its test XLM, and pays that fee itself.
+  await submitThrough(session.server, PASSPHRASE, session.submitter, {
     contract: xlmContract(),
     fn: 'transfer',
     args: [addr(session.submitter.publicKey()), addr(address), amount(FUND_XLM)],
@@ -165,15 +187,24 @@ async function deployAndFund(session: Session, signers: ExternalSigner[]): Promi
   return { address, deploy }
 }
 
-async function balanceXlm(session: Session, address: string): Promise<number> {
+async function balanceUnits(session: Session, address: string): Promise<bigint | null> {
   const account = await session.server.getAccount(session.submitter.publicKey())
   const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
     .addOperation(Operation.invokeContractFunction({ contract: xlmContract(), function: 'balance', args: [addr(address)] }))
     .setTimeout(60)
     .build()
   const sim = await session.server.simulateTransaction(tx)
-  if (rpc.Api.isSimulationError(sim) || !sim.result) return Number.NaN
-  return Number(scValToNative(sim.result.retval)) / 1e7
+  if (rpc.Api.isSimulationError(sim) || !sim.result) return null
+  return BigInt(scValToNative(sim.result.retval))
+}
+
+/** Pay PAY_XLM from `from`, and measure exactly how much its balance went down. */
+async function payMeasured(session: Session, from: string, sign: AuthSigner) {
+  const before = await balanceUnits(session, from)
+  const receipt = await submit(session, payCall(session, from), sign)
+  const after = await balanceUnits(session, from)
+  const spentXlm = before === null || after === null ? Number.NaN : toXlm(before - after)
+  return { receipt, balanceXlm: after === null ? Number.NaN : toXlm(after), spentXlm }
 }
 
 const payCall = (session: Session, from: string, xlm = PAY_XLM): Call => ({
@@ -232,8 +263,8 @@ export async function payFromMain(session: Session): Promise<PayResult> {
   const main = session.main
   if (!main) throw new V2TestError('Create the main account first.')
   const timing = { signMs: 0 }
-  const receipt = await submit(session, payCall(session, main.address), ownerSigner(session, timing))
-  return { receipt, signMs: timing.signMs, balanceXlm: await balanceXlm(session, main.address) }
+  const paid = await payMeasured(session, main.address, ownerSigner(session, timing))
+  return { ...paid, signMs: timing.signMs }
 }
 
 // ---- Allowance: a helper key with a daily limit (ADR 0008) ----
@@ -338,7 +369,7 @@ export async function payFromPrivate(session: Session, index: number): Promise<P
   const account = session.privates[index]
   if (!account) throw new V2TestError('Create the private account first.')
   let signMs = 0
-  const receipt = await submit(session, payCall(session, account.address), async (entry, expiration) => {
+  const paid = await payMeasured(session, account.address, async (entry, expiration) => {
     const assertion = await assertWithPrf(session.passkey.credentialId, randomChallenge(), {
       first: privateAccountPrfSalt(index),
     })
@@ -355,7 +386,7 @@ export async function payFromPrivate(session: Session, index: number): Promise<P
     signMs = Math.round(now() - started)
     return signed
   })
-  return { receipt, signMs, balanceXlm: await balanceXlm(session, account.address) }
+  return { ...paid, signMs }
 }
 
 /** What the ledger stores for the two accounts: true when they share nothing. */

@@ -16,6 +16,7 @@ import {
   shareNothing,
   startSession,
   useAllowance,
+  type PayResult,
   type Session,
 } from '@/lib/v2/test'
 import type { Receipt } from '@/lib/v2/submit'
@@ -41,16 +42,26 @@ const account = (address: string) => `https://stellar.expert/explorer/testnet/co
 const short = (s: string) => `${s.slice(0, 6)}...${s.slice(-6)}`
 const yes = (ok: boolean, good: string, bad: string): Pick<Line, 'value' | 'good'> => ({ value: ok ? good : bad, good: ok })
 
+/** Whether the payment took anything from the wallet besides the 1 XLM sent. */
+function spentLine(r: PayResult): Line {
+  const fee = Math.round((r.spentXlm - 1) * 1e7) / 1e7
+  return { label: 'Fee taken from the wallet', ...yes(fee === 0, 'None', `${fee} XLM: report this`) }
+}
+
 function receiptLines(receipt: Receipt, what = 'Transaction'): Line[] {
   return [
     { label: what, value: short(receipt.hash), href: explorer(receipt.hash) },
-    { label: 'Network fee', value: `${receipt.feeXlm.toFixed(4)} XLM` },
+    {
+      label: 'Network fee',
+      value: `${receipt.feeXlm.toFixed(4)} XLM, ${receipt.paidBy ? 'paid by Veil' : 'paid by the test account'}`,
+    },
     { label: 'Size', value: `${(receipt.txBytes / 1024).toFixed(1)} KB, ${(receipt.instructions / 1e6).toFixed(1)} M instructions` },
   ]
 }
 
 export function V2Test() {
   const [passkey, setPasskey] = useState<TestPasskey | null>(null)
+  const [veilPays, setVeilPays] = useState(false)
   const [hasWalletPasskey, setHasWalletPasskey] = useState(false)
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
@@ -71,6 +82,7 @@ export function V2Test() {
       const chosen = await pick()
       if (!chosen) throw new Error('No Veil wallet passkey was found in this browser.')
       session.current = await startSession(chosen)
+      setVeilPays(session.current.relay !== null)
       setPasskey(chosen)
     } catch (error: unknown) {
       setStartError(passkeyErrorMessage(error))
@@ -127,7 +139,10 @@ export function V2Test() {
           </div>
         ) : (
           <p style={{ ...muted, marginTop: '1rem' }} data-testid="session-ready">
-            Testing with {passkey.source === 'wallet' ? 'your Veil passkey' : 'a test passkey made for this page'}.
+            Testing with {passkey.source === 'wallet' ? 'your Veil passkey' : 'a test passkey made for this page'}.{' '}
+            {veilPays
+              ? 'Veil pays the network fees, so the new wallets never spend XLM on them.'
+              : 'This server does not pay fees, so a test account pays them.'}
           </p>
         )}
 
@@ -170,8 +185,9 @@ export function V2Test() {
         </ol>
 
         <p style={{ ...muted, marginTop: '1.25rem', fontSize: '0.75rem' }}>
-          Fees are paid by a throwaway testnet account standing in for the shared relayer. The helper key in steps 4
-          to 6 is an ordinary Ed25519 key, so that part is limited but not quantum-safe.
+          Each new wallet gets its test XLM from a throwaway testnet account, which also receives its payments.
+          {veilPays ? " Veil's fee payer pays the fees." : ' That account pays the fees too.'} The helper key in steps
+          4 to 6 is an ordinary Ed25519 key, so that part is limited but not quantum-safe.
         </p>
       </div>
     </div>
@@ -218,6 +234,7 @@ async function perform(id: StepId, s: Session): Promise<Line[]> {
         ...receiptLines(r.receipt, 'Paid 1 XLM in'),
         { label: 'Post-quantum signing took', value: `${r.signMs} ms` },
         { label: 'Balance now', value: `${r.balanceXlm} XLM` },
+        spentLine(r),
       ]
     }
     case 'grant':
@@ -252,6 +269,7 @@ async function perform(id: StepId, s: Session): Promise<Line[]> {
         ...receiptLines(r.receipt, 'Paid 1 XLM in'),
         { label: 'Signing took', value: `${r.signMs} ms` },
         { label: 'Balance now', value: `${r.balanceXlm} XLM` },
+        spentLine(r),
       ]
     }
   }

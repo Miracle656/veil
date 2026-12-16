@@ -25,6 +25,7 @@ describe('v2 test page settings', () => {
     expect(Object.keys(recorded).filter((k) => !k.startsWith('_'))).toEqual(['testnet'])
     expect(V2_TESTNET).toEqual({
       factory: recorded.testnet.factory,
+      accountWasmHash: recorded.testnet.account_wasm_hash,
       webauthnVerifier: recorded.testnet.webauthn_verifier,
       ed25519Verifier: recorded.testnet.ed25519_verifier,
       mldsaVerifier: recorded.testnet.mldsa_verifier,
