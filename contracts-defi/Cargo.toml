@@ -1,0 +1,25 @@
+# Veil's DeFi contracts for the Full Orbit build, on the hackathon toolchain
+# (soroban-sdk 30, Protocol 30). Separate from contracts-v2, which pins
+# soroban-sdk 28 for OpenZeppelin's smart-account crates.
+[workspace]
+resolver = "2"
+members = ["price-guard"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+soroban-sdk = "=30.0.0"
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
