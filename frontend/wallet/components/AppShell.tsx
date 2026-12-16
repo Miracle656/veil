@@ -38,8 +38,9 @@ import { isMultisigAvailable } from '@/lib/multisigConfig'
 import { isSidebarCollapsed, setSidebarCollapsed, subscribeSidebar } from '@/lib/sidebarState'
 
 import { CurrencyPicker } from './CurrencyPicker'
+import { ModeSwitch } from './ModeSwitch'
 import { NetworkSwitcher } from './NetworkSwitcher'
-import { NAV_MAIN, NAV_FOOT, NAV_MULTISIG, type NavItem } from './navItems'
+import { NAV_DEFI, NAV_MAIN, NAV_FOOT, NAV_MULTISIG, type NavItem } from './navItems'
 import { TabBar, showsTabBar } from './ui/TabBar'
 import { VeilMark, VeilWordmark } from './ui/VeilMark'
 
@@ -274,8 +275,8 @@ export function AppShell({
   // `/settings` would otherwise light up for `/settings/passkeys` too, so the
   // settings root matches exactly while every other route matches by prefix.
   const isActive = (href: string) =>
-    href === '/settings'
-      ? pathname === '/settings'
+    href === '/settings' || href === '/defi'
+      ? pathname === href
       : pathname === href || pathname.startsWith(`${href}/`)
 
   const mainItems = NAV_MAIN.map((item) =>
@@ -290,6 +291,24 @@ export function AppShell({
   // only the sidebar ever collapses.
   const navContent = (onLinkClick?: () => void, inRail = false) => (
     <nav className="flex flex-col gap-[2px]">
+      {/* DeFi mode only, first in the list: right under the switch, so turning
+          it on shows at once what it adds. Always rendered and shown by CSS
+          from the attribute on <html> (lib/walletMode.ts), so it is there
+          from first paint. */}
+      <div className="veil-defi-only veil-nav-group">
+        <div className="veil-nav-section veil-hide-collapsed">DeFi</div>
+        {NAV_DEFI.map((item) => (
+          <NavRow
+            key={item.href}
+            item={item}
+            active={isActive(item.href)}
+            onClick={onLinkClick}
+            collapsed={inRail}
+          />
+        ))}
+        <div className="h-px bg-border-dim mx-2 my-[14px]" />
+      </div>
+
       {mainItems.map((item) => (
         <NavRow
           key={item.href}
@@ -391,6 +410,10 @@ export function AppShell({
           <VeilWordmark size={22} fontSize={16} />
         </Link>
 
+        {/* Basic | DeFi on a narrow screen: centred on the bar whatever the
+            widths either side of it, and fixed with it. */}
+        <ModeSwitch className="veil-mode-switch--header" />
+
         <button
           ref={triggerRef}
           type="button"
@@ -417,6 +440,13 @@ export function AppShell({
           showsTabBar(pathname) ? ' max-lg:pb-[calc(72px+env(safe-area-inset-bottom))]' : ''
         }`}
       >
+        {/* Basic | DeFi on a wide screen: a small pill floating at the top of
+            the page, centred on it, that stays put while the page scrolls
+            under it. Here rather than in the sidebar, so it is still there
+            when the sidebar folds to icons. */}
+        <div className="veil-mode-float">
+          <ModeSwitch className="veil-mode-switch--float" />
+        </div>
         {children}
       </main>
 
