@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { derToRawSignature, bufferToHex, hexToUint8Array } from '@veil/utils'
-import { ensureFeePayer, resetFeePayer } from '@/lib/feePayer'
+import { PHRASE_KEY_ID, adoptPhraseFeePayer, ensureFeePayer, resetFeePayer } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import {
   rpc as SorobanRpc, Contract, TransactionBuilder, BASE_FEE,
@@ -247,7 +247,7 @@ export default function RecoverPage() {
 
       // Store in storage
       walletLocal.setItem('invisible_wallet_address',    walletAddress)
-      walletLocal.setItem('invisible_wallet_key_id',     'recovery')
+      walletLocal.setItem('invisible_wallet_key_id',     PHRASE_KEY_ID)
       walletLocal.setItem('invisible_wallet_public_key', matchedHex)
       walletSession.setItem('invisible_wallet_address', walletAddress)
       walletSession.setItem('invisible_wallet_recovery_private_key', bufferToHex(privateKey))
@@ -255,9 +255,7 @@ export default function RecoverPage() {
       // Derive deterministic fee-payer from the mnemonic seed
       const seed = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(mnemonic))
       const derivedFeePayer = Keypair.fromRawEd25519Seed(Buffer.from(new Uint8Array(seed).slice(0, 32)))
-      walletLocal.setItem('veil_signer_secret', derivedFeePayer.secret())
-      walletLocal.setItem('veil_signer_public_key', derivedFeePayer.publicKey())
-      walletSession.setItem('veil_signer_secret', derivedFeePayer.secret())
+      adoptPhraseFeePayer(derivedFeePayer)
 
       setStep('done')
       setTimeout(() => router.push('/dashboard'), 800)

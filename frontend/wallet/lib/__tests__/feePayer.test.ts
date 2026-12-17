@@ -21,6 +21,8 @@ Object.assign(globalThis, { TextEncoder, TextDecoder })
 import { Keypair } from '@stellar/stellar-sdk'
 import type { PrfEvaluator } from '@veil/prf'
 import {
+  PHRASE_KEY_ID,
+  adoptPhraseFeePayer,
   ensureFeePayer,
   peekFeePayerSecret,
   getFeePayerMode,
@@ -524,3 +526,65 @@ describe('finding the spending account a wallet was moved off', () => {
   })
 })
 
+describe('a wallet recovered from its paper phrase', () => {
+  const phraseKey = (fill: number) => Keypair.fromRawEd25519Seed(Buffer.alloc(32, fill))
+  const neverAsked = jest.fn<ReturnType<PrfEvaluator>, Parameters<PrfEvaluator>>(async () => null)
+
+  /** What app/recover stores for it. */
+  const recover = (key: Keypair) => {
+    localStorage.setItem(KEY_ID, PHRASE_KEY_ID)
+    adoptPhraseFeePayer(key)
+  }
+
+  beforeEach(() => neverAsked.mockClear())
+
+  it.each([
+    ['as the page loads', { passive: true }],
+    ['from a tap', {}],
+  ])('keeps the key made from the phrase after a lock, asked %s', async (_when, options) => {
+    const addresses: string[] = []
+    for (const key of [phraseKey(1), phraseKey(2)]) {
+      recover(key)
+      clearFeePayer()
+      const used = await ensureFeePayer(neverAsked, options)
+      expect(used!.secret()).toBe(key.secret())
+      expect(localStorage.getItem(SECRET)).toBe(key.secret())
+      expect(getFeePayerMode()).toBe('phrase')
+      addresses.push(used!.publicKey())
+    }
+    // Two phrases, two accounts: never one key for everyone.
+    expect(new Set(addresses).size).toBe(2)
+    expect(neverAsked).not.toHaveBeenCalled()
+  })
+
+  it('has no key, rather than one made from the word it stores, when the phrase’s is missing', async () => {
+    const shared = (await deriveFeePayerKeypair(PHRASE_KEY_ID)).secret()
+    // Pinned as older versions left it, or not pinned: switching network carries the id across without a key.
+    for (const mode of [null, 'legacy', 'random', 'phrase', 'prf-raw']) {
+      resetFeePayer()
+      localStorage.setItem(KEY_ID, PHRASE_KEY_ID)
+      if (mode) localStorage.setItem('veil_feepayer_mode', mode)
+      expect(await ensureFeePayer(neverAsked)).toBeNull()
+      expect(peekFeePayerSecret()).toBeNull()
+      expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain(shared)
+    }
+    expect(neverAsked).not.toHaveBeenCalled()
+  })
+
+  it('is never moved onto a passkey, because it has none here', async () => {
+    recover(phraseKey(1))
+    const result = await retryPrfFeePayer(withPrf)
+    expect(result).toMatchObject({ ok: false, reason: 'no-passkey' })
+    expect(peekFeePayerSecret()).toBe(phraseKey(1).secret())
+    expect(getFeePayerMode()).toBe('phrase')
+  })
+
+  it('takes nothing from the wallet this device had before', async () => {
+    localStorage.setItem(KEY_ID, CRED)
+    const before = await ensureFeePayer(withPrf)
+    recover(phraseKey(3))
+    const after = await ensureFeePayer(neverAsked, { passive: true })
+    expect(after!.publicKey()).toBe(phraseKey(3).publicKey())
+    expect(after!.publicKey()).not.toBe(before!.publicKey())
+  })
+})
