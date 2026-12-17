@@ -46,6 +46,8 @@ export function describeAnswer(raw: string): ShownAnswer {
   if (units && /^\d{1,19}$/.test(units)) {
     rows.push({ label: 'Paid', value: `${unitsToUsdc(BigInt(units))} ${asset ?? 'USDC'}` })
   }
+  const rate = text(paid.rate, 80)
+  if (rate) rows.push({ label: 'Rate', value: rate })
   const payTo = text(paid.payTo, 80)
   if (payTo) rows.push({ label: 'Paid to', value: payTo, mono: true })
   const tx = text(paid.transaction, 80)

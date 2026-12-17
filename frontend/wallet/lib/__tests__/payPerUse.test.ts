@@ -28,20 +28,25 @@ import { Keypair } from '@stellar/stellar-sdk'
 import {
   DEFAULT_LIMIT_USDC,
   checkPrice,
+  currenciesFor,
   entryFor,
   limitUnits,
+  loadCurrency,
   loadLimit,
   loadPaid,
   payPerUseAvailable,
   policyFor,
   recordPaid,
+  saveCurrency,
   saveLimit,
+  testnetEurcContract,
   whereOf,
   type PaidEntry,
 } from '../payPerUse'
 import { HEADER_PAYMENT_REQUIRED, encodeX402Header, type X402FetchResult } from '../x402'
 
 const USDC = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
+const EURC = 'CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ'
 const seller = Keypair.random().publicKey()
 const WALLET = 'C' + 'A'.repeat(55)
 
@@ -50,7 +55,7 @@ function store(initial: Record<string, string> = {}) {
   return { data, getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => { data[k] = v } }
 }
 
-const offer = (amount = '10000') => ({ scheme: 'exact', network: 'stellar:testnet', amount, asset: USDC, payTo: seller, maxTimeoutSeconds: 60 })
+const offer = (amount = '10000', asset = USDC) => ({ scheme: 'exact', network: 'stellar:testnet', amount, asset, payTo: seller, maxTimeoutSeconds: 60 })
 const reply = (status: number, headers: Record<string, string> = {}) => ({ status, headers: new Headers(headers) }) as unknown as Response
 
 describe('the limit', () => {
@@ -79,9 +84,35 @@ describe('the limit', () => {
   })
 
   it('builds the policy from the active network and USDC by contract id', () => {
-    expect(policyFor('0.01')).toEqual({ network: 'stellar:testnet', asset: USDC, maxAmountUnits: 100_000n })
+    expect(policyFor('0.01')).toEqual({ network: 'stellar:testnet', asset: USDC, assetName: 'USDC', maxAmountUnits: 100_000n })
     // An unknown choice can never widen the limit.
     expect(policyFor('999').maxAmountUnits).toBe(100_000n)
+  })
+})
+
+describe('the currency', () => {
+  it('is USDC or EURC on testnet, and USDC alone on mainnet', () => {
+    expect(currenciesFor('testnet')).toEqual(['USDC', 'EURC'])
+    expect(currenciesFor('mainnet')).toEqual(['USDC'])
+  })
+
+  it('knows testnet EURC by its contract id', () => {
+    expect(testnetEurcContract()).toBe(EURC)
+  })
+
+  it('builds an EURC policy with the same limit, in euros', () => {
+    expect(policyFor('0.01', 'EURC')).toEqual({ network: 'stellar:testnet', asset: EURC, assetName: 'EURC', maxAmountUnits: 100_000n })
+  })
+
+  it('remembers the choice, and never brings EURC back on mainnet', () => {
+    const s = store()
+    expect(loadCurrency(s, 'testnet')).toBe('USDC')
+    saveCurrency(s, 'EURC')
+    expect(loadCurrency(s, 'testnet')).toBe('EURC')
+    expect(loadCurrency(s, 'mainnet')).toBe('USDC')
+    saveCurrency(s, 'XLM' as never)
+    expect(loadCurrency(s, 'testnet')).toBe('EURC')
+    expect(loadCurrency(store({ veil_x402_currency: 'BTC' }), 'testnet')).toBe('USDC')
   })
 })
 
@@ -98,32 +129,46 @@ describe('where paying is switched on', () => {
 describe('checkPrice', () => {
   it('reports an address that does not ask for payment', async () => {
     const f = jest.fn(async () => reply(200)) as unknown as typeof fetch
-    expect(await checkPrice('https://api.example/free', '0.01', f)).toEqual({ kind: 'free', status: 200 })
+    expect(await checkPrice('https://api.example/free', '0.01', 'USDC', f)).toEqual({ kind: 'free', status: 200 })
   })
 
   it('reports the price when it is inside the limit', async () => {
     const header = encodeX402Header({ x402Version: 2, resource: { url: 'x', description: 'Weather' }, accepts: [offer()] })
     const f = jest.fn(async () => reply(402, { [HEADER_PAYMENT_REQUIRED]: header })) as unknown as typeof fetch
-    expect(await checkPrice('https://api.example/paid', '0.01', f)).toEqual({ kind: 'priced', offer: offer(), description: 'Weather' })
+    expect(await checkPrice('https://api.example/paid', '0.01', 'USDC', f)).toEqual({ kind: 'priced', offer: offer(), description: 'Weather' })
   })
 
   it('says why it will not pay, without throwing, when the price is over the limit', async () => {
     const header = encodeX402Header({ x402Version: 2, accepts: [offer('5000000')] })
     const f = jest.fn(async () => reply(402, { [HEADER_PAYMENT_REQUIRED]: header })) as unknown as typeof fetch
-    const got = await checkPrice('https://api.example/paid', '0.01', f)
+    const got = await checkPrice('https://api.example/paid', '0.01', 'USDC', f)
     expect(got.kind).toBe('refused')
     expect((got as { message: string }).message).toMatch(/more than your limit/)
   })
 
   it('sends no cookies when asking', async () => {
     const f = jest.fn(async () => reply(200)) as unknown as typeof fetch
-    await checkPrice('https://api.example/x', '0.01', f)
+    await checkPrice('https://api.example/x', '0.01', 'USDC', f)
     expect((f as unknown as jest.Mock).mock.calls[0][1]).toEqual({ credentials: 'omit', redirect: 'error' })
+  })
+
+  it('picks the offer in the chosen currency when an address takes both', async () => {
+    const both = encodeX402Header({ x402Version: 2, accepts: [offer('10000'), offer('9346', EURC)] })
+    const f = jest.fn(async () => reply(402, { [HEADER_PAYMENT_REQUIRED]: both })) as unknown as typeof fetch
+    expect(await checkPrice('https://api.example/paid', '0.01', 'EURC', f)).toMatchObject({ kind: 'priced', offer: offer('9346', EURC) })
+    expect(await checkPrice('https://api.example/paid', '0.01', 'USDC', f)).toMatchObject({ kind: 'priced', offer: offer('10000') })
+  })
+
+  it('says so when an address does not take the chosen currency', async () => {
+    const usdcOnly = encodeX402Header({ x402Version: 2, accepts: [offer()] })
+    const f = jest.fn(async () => reply(402, { [HEADER_PAYMENT_REQUIRED]: usdcOnly })) as unknown as typeof fetch
+    const got = await checkPrice('https://api.example/paid', '0.01', 'EURC', f)
+    expect(got).toEqual({ kind: 'refused', message: 'It asks to be paid in a token other than EURC.' })
   })
 
   it('refuses an address that is not https before asking', async () => {
     const f = jest.fn() as unknown as typeof fetch
-    await expect(checkPrice('http://api.example/x', '0.01', f)).rejects.toThrow(/https/)
+    await expect(checkPrice('http://api.example/x', '0.01', 'USDC', f)).rejects.toThrow(/https/)
     expect(f).not.toHaveBeenCalled()
   })
 })
@@ -146,7 +191,19 @@ describe('the record of what was paid', () => {
       payTo: seller,
       transaction: tx,
       confirmed: true,
+      currency: 'USDC',
     })
+  })
+
+  it('records a payment in EURC as EURC', () => {
+    const result = { response: { status: 200 } as Response, paid: { offer: offer('9346', EURC), settlement: { success: true, transaction: 'cd'.repeat(32) } } }
+    expect(entryFor('https://a.example/', result as unknown as X402FetchResult, 1)).toMatchObject({ amountUnits: '9346', currency: 'EURC' })
+  })
+
+  it('keeps rows from before EURC, which were all USDC, and drops an unknown currency', () => {
+    const row = { at: 1, where: 'a.example/', amountUnits: '10000', payTo: seller, transaction: null, confirmed: true }
+    const s = store({ [`veil_x402_paid:${WALLET}`]: JSON.stringify([row, { ...row, at: 2, currency: 'EURC' }, { ...row, at: 3, currency: 'BTC' }]) })
+    expect(loadPaid(s, WALLET).map((e) => [e.at, e.currency])).toEqual([[1, undefined], [2, 'EURC']])
   })
 
   it('marks a payment as not confirmed when there is no receipt, a failed receipt, or a non-200 answer', () => {

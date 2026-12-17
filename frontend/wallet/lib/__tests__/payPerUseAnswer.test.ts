@@ -53,6 +53,16 @@ describe('describeAnswer', () => {
     expect(shown.rows).toEqual([])
   })
 
+  it('shows the rate a payment in euros was priced at', () => {
+    const shown = describeAnswer(
+      JSON.stringify({ paid: { amountUnits: '9346', asset: 'EURC (testnet)', rate: "1 EURC = 1.0700 USD, from Veil's price guard" } }),
+    )
+    expect(shown.rows).toEqual([
+      { label: 'Paid', value: '0.0009346 EURC (testnet)' },
+      { label: 'Rate', value: "1 EURC = 1.0700 USD, from Veil's price guard" },
+    ])
+  })
+
   it('caps a very long message from someone else\u2019s server', () => {
     const shown = describeAnswer(JSON.stringify({ message: 'x'.repeat(5000) }))
     expect(shown.message).toHaveLength(300)
