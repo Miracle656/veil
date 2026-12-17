@@ -8,9 +8,9 @@ still decide every payment: the daily spending limit and the list of shops
 (ADR 0009). Veil's x402 facilitator settles what the wallet allows
 (docs/X402_FACILITATOR.md).
 
-Built on 17 December 2026, during the hackathon. The agent key, the limit, the
-list, the shops' paid API and the facilitator were built earlier the same day
-(#1610, #1612).
+Built on 17 December 2026, during the hackathon. It builds on two pieces made
+earlier the same day: the screen that gives the agent its key, limit and list
+(#1610), and the shops' paid API with Veil's x402 facilitator (#1612).
 
 ## How it works
 
@@ -34,7 +34,7 @@ the model being careful.
 | Check | Why |
 |---|---|
 | The conversation is sealed with an HMAC keyed from the server's Anthropic key, and expires after 15 minutes | The page can add results only where Claude asked for them. It cannot rewrite what Claude said, or the thinking blocks, which go back exactly as they came. |
-| What a result tells Claude is built on the server from checked fields: an item of at most 200 characters, a 64-character hash, or one of four refusal codes | Words sent by the page never reach Claude as the wallet's reason. |
+| What a result tells Claude is built on the server from checked fields: an item of at most 200 characters, a 64-character hash, one of four refusal codes, or an error of at most 160 characters | Words sent by the page never reach Claude as the wallet's reason. A refusal's reason is the server's own text for its code. |
 | A question is 1 to 300 characters, and starts a new conversation | No history to pile up. |
 | At most 4 purchases and 6 calls to the model for one question | A confused conversation cannot loop or overspend. Calls past the cap, and calls to a shop that does not exist, are answered by the server without asking the page. |
 | 60 calls an hour per caller, and 1,000 a day per server instance | The facilitator's limit per caller, plus a daily ceiling on what the assistant can cost. |
@@ -79,8 +79,8 @@ send 3 XLM a day, to the Cafe and the Bookshop only. Veil's fee payer
 | Ask: "Get me two more lunches from the Cafe." | The first, the third XLM of the day: `3eb3374c0d7f3198548ffa2461f169bee1f4be0806acbc577148eed607826fde`, 0.0189 XLM. The wallet refused the second: over the limit. |
 
 Claude's answers named what it bought, what each item was, and which purchase
-the wallet refused and why. A question took 7 to 29 seconds, most of it the
-purchases.
+the wallet refused and why. A question took 7 to 29 seconds, longer when more
+purchases settled.
 
 ## Not built
 
