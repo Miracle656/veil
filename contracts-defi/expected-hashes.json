@@ -4,9 +4,9 @@
     "stellar_cli": "30.0.1",
     "soroban_sdk": "30.0.0",
     "target": "wasm32v1-none",
-    "build": "stellar contract build --locked"
+    "build": "scripts/build.sh"
   },
   "wasm": {
-    "veil_price_guard.wasm": "3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430"
+    "veil_price_guard.wasm": "4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43"
   }
 }
