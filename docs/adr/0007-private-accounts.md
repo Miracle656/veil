@@ -2,7 +2,7 @@
 
 | Field     | Value |
 |-----------|-------|
-| Status    | Accepted for v2. Contracts and SDK built and run on testnet 2026-12-08; app, relayer and backend work not started |
+| Status    | Accepted for v2. Contracts and SDK built and run on testnet 2026-12-08; shared relayer (fee payer) built on testnet 2026-12-16, docs/V2_FEE_RELAY.md; app and backend work not started |
 | Date      | 2026-12-08 |
 | Relates   | `docs/CONTRACTS_V2.md`, `contracts-v2/README.md`, ADR 0005 (superseded for v2 by this record) |
 
@@ -102,8 +102,10 @@ Testnet, 2026-12-08: a payment from a private account cost 0.0616 XLM
 
 ## Not built yet
 
-- The shared relayer itself (the live run used a throwaway account standing in
-  for one), its abuse controls, and who pays storage rent.
+- The shared relayer on mainnet. On testnet it is built (docs/V2_FEE_RELAY.md):
+  Veil's fee payer submits a wallet's calls, pays their fees and the rent
+  they owe, and refuses calls outside the v2 wallet's own. Its limits are per
+  server instance.
 - App screens: add a private account, switch accounts, link warnings.
 - Real-device PRF tests on iPhone and Android, including two PRF outputs in
   one prompt. Platform support was read from secondary sources only.
