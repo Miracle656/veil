@@ -34,7 +34,8 @@ jest.mock('../../lib/perps', () => ({
 }))
 jest.mock('../../lib/perpsMarketData', () => ({
   ...jest.requireActual('../../lib/perpsMarketData'),
-  readCandles: async () => [],
+  readPrices: async () => [],
+  readDayChange: async () => null,
   readTrades: async () => [],
 }))
 jest.mock('../../lib/priceGuard', () => ({

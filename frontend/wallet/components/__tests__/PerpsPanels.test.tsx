@@ -3,7 +3,7 @@ import { TextDecoder, TextEncoder } from 'util'
 // @stellar/stellar-sdk needs these at module load; jsdom omits them.
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { GuardPanel } from '../perps/GuardPanel'
 import { MarketBar } from '../perps/MarketBar'
@@ -25,7 +25,7 @@ const BTC: PerpsMarketInfo = {
   code: 'BTC',
   name: 'Bitcoin',
   digits: 2,
-  chart: { pair: 'BTC/USD', venue: 'Kraken', kraken: 'XBTUSD' },
+  chart: { source: 'reflector', asset: 'BTC' },
 }
 
 const market: PerpsMarket = {
@@ -218,12 +218,14 @@ describe('PriceChart', () => {
       unobserve() {}
       disconnect() {}
     }
-    const candles = averages.map((average, i) => ({
-      time: i * 900_000, open: average, high: average, low: average, close: average, average, volume: 1, trades: 1,
-    }))
-    render(<PriceChart market={info} candles={candles} intervalMs={900_000} error={null} onRetry={jest.fn()} lines={lines} />)
+    // Reflector publishes prices without volume; Stellar's exchange has both.
+    const volume = info.chart.source === 'reflector' ? null : 1
+    const points = averages.map((average, i) => ({ time: i * 900_000, average, volume, trades: volume }))
+    render(<PriceChart market={info} points={points} intervalMs={900_000} error={null} onRetry={jest.fn()} lines={lines} />)
     act(() => report())
   }
+  /** The volume bars: unrounded rectangles, unlike the price chips. */
+  const bars = () => [...document.querySelectorAll('svg rect')].filter((r) => !r.hasAttribute('rx'))
   const line = (price: number, label: string): ChartLine => ({ price, label, tone: 'dim' })
 
   it('points up to a price above those shown, however far a nearer line stretched the range', () => {
@@ -234,10 +236,21 @@ describe('PriceChart', () => {
 
   it('writes the prices of a dear asset in full, and gives them the room', () => {
     draw(BTC, [45_600, 45_700, 45_800, 45_750], [line(45_763.56, 'Guard price'), line(39_000, 'Liq. #1')])
-    const chart = screen.getByRole('img', { name: /^BTC’s average price on Kraken .* latest 45,750\.00 US dollars$/ })
+    const chart = screen.getByRole('img', { name: /^BTC’s average price on major exchanges, from Reflector over 4 periods, latest 45,750\.00 US dollars$/ })
     const price = [...chart.querySelectorAll('text')].find((t) => t.textContent === '45,763.56')!
     // The axis begins 10px before its text: nine characters need more than the usual 72px.
     expect(700 - Number(price.getAttribute('x')) + 10).toBeGreaterThan(80)
     screen.getByText('↓ Liq. #1 39,000.00')
+  })
+
+  it('draws volume where the source has it, and gives the line the room where it has none', () => {
+    draw(XLM, [0.118, 0.1195, 0.121, 0.122], [])
+    expect(bars()).toHaveLength(4)
+    expect(document.body.textContent).toContain('Vol 1 XLM')
+    cleanup()
+    draw(BTC, [45_600, 45_700, 45_800, 45_750], [])
+    expect(bars()).toHaveLength(0)
+    expect(document.body.textContent).not.toContain('Vol')
+    expect(document.body.textContent).not.toContain('trades')
   })
 })

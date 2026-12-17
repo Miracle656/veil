@@ -5,18 +5,18 @@ import { useReads } from './useReads'
 import type { VeilNetwork } from '@/lib/network'
 import { spendingUnits } from '@/lib/payPerUse'
 import { parseUsdc, readHoldings, readMarket, type PerpsHolding, type PerpsMarket } from '@/lib/perps'
-import { HOUR_MS, readCandles, readTrades, type Candle, type MarketTrade } from '@/lib/perpsMarketData'
+import { readDayChange, readPrices, readTrades, type MarketTrade, type PricePoint } from '@/lib/perpsMarketData'
 import { PERPS_MARKETS, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import { readGuardInspection, type GuardInspection } from '@/lib/priceGuard'
 
 /** How often prices, positions and balances are read again while the screen is open. */
 const REFRESH_MS = 30_000
 const CHART_REFRESH_MS = 60_000
-/** The day's change moves slowly: it is read from hourly prices. */
+/** The day's change moves slowly. */
 const CHANGE_REFRESH_MS = 5 * 60_000
 
 /** The name a market's prices for a period are kept under. */
-export const candlesKey = (market: PerpsMarketInfo, periodMs: number) => `${market.slug}:${periodMs}`
+export const pricesKey = (market: PerpsMarketInfo, periodMs: number) => `${market.slug}:${periodMs}`
 
 /** The spending account's XLM in stroops, which has seven decimals like USDC. */
 async function readXlm(horizonUrl: string, account: string): Promise<bigint | null> {
@@ -63,7 +63,8 @@ export function usePerps({
   const [guards, loadGuard] = useReads<GuardInspection>()
   const [trades, loadTrades] = useReads<MarketTrade[]>()
   const [balances, loadBalance] = useReads<bigint | null>()
-  const [candles, loadCandles] = useReads<Candle[]>()
+  const [prices, loadPrices] = useReads<PricePoint[]>()
+  const [changes, loadChange] = useReads<number | null>()
 
   const readMarkets = useCallback(() => {
     for (const m of PERPS_MARKETS) void loadMarket(m.slug, readMarket(network, m.contract))
@@ -82,13 +83,13 @@ export function usePerps({
   }, [network, current, loadGuard, loadTrades])
 
   const readChart = useCallback(
-    () => void loadCandles(candlesKey(current, periodMs), readCandles(current, periodMs)),
-    [current, periodMs, loadCandles],
+    () => void loadPrices(pricesKey(current, periodMs), readPrices(current, periodMs)),
+    [current, periodMs, loadPrices],
   )
 
   const readChanges = useCallback(() => {
-    for (const m of PERPS_MARKETS) void loadCandles(candlesKey(m, HOUR_MS), readCandles(m, HOUR_MS))
-  }, [loadCandles])
+    for (const m of PERPS_MARKETS) void loadChange(m.slug, readDayChange(m))
+  }, [loadChange])
 
   // A trade reads everything again when it ends, so the timers wait for it.
   const on = enabled && !busy
@@ -98,5 +99,5 @@ export function usePerps({
   useEvery(CHART_REFRESH_MS, enabled ? readChart : null)
   useEvery(CHANGE_REFRESH_MS, enabled ? readChanges : null)
 
-  return { markets, holdings, guards, trades, balances, candles, readChart }
+  return { markets, holdings, guards, trades, balances, prices, changes, readChart }
 }

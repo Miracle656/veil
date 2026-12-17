@@ -9,6 +9,7 @@
  * lib/__tests__/perpsMarkets.test.ts checks this list against it.
  */
 import type { GuardAsset } from './priceGuard'
+import type { ReflectorAsset } from './reflectorHistory'
 
 export interface PerpsMarketInfo {
   /** Its name in an address: /perps?market=btc. */
@@ -26,11 +27,11 @@ export interface PerpsMarketInfo {
   /** How many decimals its price is shown with. */
   digits: number
   /**
-   * What its chart draws, and where that trades. Kraken's is read by its name
-   * there; without one the prices are from Stellar's own exchange
-   * (lib/perpsMarketData.ts).
+   * Where its chart's prices come from: trades on Stellar's own exchange,
+   * read through Horizon, or the records Reflector publishes on Stellar
+   * testnet (lib/perpsMarketData.ts).
    */
-  chart: { pair: string; venue: string; kraken?: string }
+  chart: { source: 'horizon'; pair: string; venue: string } | { source: 'reflector'; asset: ReflectorAsset }
 }
 
 const ORACLES = ['Reflector', 'RedStone', 'Chainlink'] as const
@@ -46,7 +47,7 @@ export const PERPS_MARKETS: readonly PerpsMarketInfo[] = [
     sources: ORACLES,
     toleranceBps: 150,
     digits: 5,
-    chart: { pair: 'XLM/USDC', venue: 'Stellar’s mainnet exchange' },
+    chart: { source: 'horizon', pair: 'XLM/USDC', venue: 'Stellar’s mainnet exchange' },
   },
 ]
 

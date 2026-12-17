@@ -4,17 +4,31 @@
 import { nativeToScVal, xdr } from '@stellar/stellar-sdk'
 
 import fixtures from './fixtures/perps-market-data-testnet.json'
+import reflectorFixture from './fixtures/reflector-records-testnet.json'
+
+const mockEntries = jest.fn()
+// Reflector's records come from this instead of the RPC.
+jest.mock('../reflectorHistory', () => ({
+  ...jest.requireActual('../reflectorHistory'),
+  rpcEntries: () => (keys: unknown) => mockEntries(keys),
+}))
+
 import {
   DAY_MS,
+  REFLECTOR_FAILED,
   candlesUrl,
   change24h,
+  chartWords,
   cursorLedger,
   joinTrades,
   parseCandles,
   parseTradeEvent,
+  periodsFor,
+  readDayChange,
+  readPrices,
   type RawMarketEvent,
 } from '../perpsMarketData'
-import { DEFAULT_MARKET } from '../perpsMarkets'
+import { DEFAULT_MARKET, type PerpsMarketInfo } from '../perpsMarkets'
 import { parseInspection } from '../priceGuard'
 
 const HOUR_MS = 60 * 60_000
@@ -158,5 +172,43 @@ describe('the guard’s working, from a real inspect()', () => {
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('verdict'), val: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Maybe')]) }),
     ])
     expect(() => parseInspection(wrongVerdict, DEFAULT_MARKET.sources)).toThrow('(verdict)')
+  })
+})
+
+describe('BTC and ETH, from Reflector’s records', () => {
+  const BTC: PerpsMarketInfo = { ...DEFAULT_MARKET, slug: 'btc', code: 'BTC', name: 'Bitcoin', digits: 2, chart: { source: 'reflector', asset: 'BTC' } }
+  afterEach(() => jest.restoreAllMocks())
+
+  it('offers no daily periods, since the records reach back two days', () => {
+    expect(periodsFor(BTC).map((p) => p.label)).toEqual(['5m', '15m', '1h'])
+    expect(periodsFor(DEFAULT_MARKET).map((p) => p.label)).toEqual(['5m', '15m', '1h', '1D'])
+  })
+
+  it('says where each chart’s prices come from', () => {
+    expect(chartWords(BTC).about).toBe('BTC’s average price on major exchanges, published on Stellar testnet by Reflector every 5 minutes.')
+    expect(chartWords(DEFAULT_MARKET).about).toBe('XLM/USDC average trade price on Stellar’s mainnet exchange.')
+  })
+
+  it('says plainly when the records cannot be read', async () => {
+    mockEntries.mockRejectedValue(new Error('fetch failed'))
+    await expect(readPrices(BTC, 5 * 60_000)).rejects.toThrow(REFLECTOR_FAILED)
+    await expect(readDayChange(BTC)).rejects.toThrow(REFLECTOR_FAILED)
+  })
+
+  it('draws real records, each the five minutes before its time', async () => {
+    const newest = Math.max(...reflectorFixture.records.map((r) => r.time))
+    jest.spyOn(Date, 'now').mockReturnValue(newest + 60_000)
+    mockEntries.mockImplementation(async (keys: xdr.LedgerKey[]) => {
+      const wanted = new Set(keys.map((k) => k.toXDR('base64')))
+      return reflectorFixture.records
+        .filter((r) => wanted.has(r.lookup))
+        .map((r) => ({ val: xdr.LedgerEntryData.fromXDR(r.entry, 'base64') }))
+    })
+    const points = await readPrices(BTC, 5 * 60_000)
+    const oldestFirst = [...reflectorFixture.records].sort((a, b) => a.time - b.time)
+    expect(points.map((p) => p.time)).toEqual(oldestFirst.map((r) => r.time - 5 * 60_000))
+    expect(points.map((p) => p.average)).toEqual(oldestFirst.map((r) => Number(BigInt(r.prices.BTC)) / 1e14))
+    // The third record is 12 hours old: there is none a day before the newest.
+    expect(await readDayChange(BTC)).toBeNull()
   })
 })

@@ -2,8 +2,8 @@
 
 /**
  * An asset in US dollars over time, drawn in SVG: the wallet has no chart
- * library. The line is each period's average trade price where the asset
- * trades; lib/perpsMarketData.ts says where, and why it is not candles. The
+ * library. The line is each period's average price: lib/perpsMarketData.ts
+ * says where it comes from, and why it is not candles. The
  * gold line is the price guard's price, the one every trade uses, and the other
  * lines are the trader's positions and the order being set up.
  *
@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
-import { DAY_MS, type Candle } from '@/lib/perpsMarketData'
+import { DAY_MS, chartWords, type PricePoint } from '@/lib/perpsMarketData'
 import type { PerpsMarketInfo } from '@/lib/perpsMarkets'
 
 import { grouped } from './ui'
@@ -38,7 +38,7 @@ const CHAR_W = 7.5
 const TIME_H = 24
 const TOP = 38
 const INSET = 6
-/** The share of the plot's height for prices; volume has the rest, below. */
+/** The share of the plot's height for prices where there is volume to show; volume has the rest, below. */
 const PRICE_SHARE = 0.82
 /**
  * How far past the prices shown a line may sit and still be drawn, as a share
@@ -101,14 +101,14 @@ const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSig
 
 export function PriceChart({
   market,
-  candles,
+  points,
   intervalMs,
   lines,
   error,
   onRetry,
 }: {
   market: PerpsMarketInfo
-  candles: Candle[] | null
+  points: PricePoint[] | null
   intervalMs: number
   lines: ChartLine[]
   error: string | null
@@ -116,7 +116,7 @@ export function PriceChart({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const { code, digits: priceDigits } = market
-  const { venue } = market.chart
+  const words = chartWords(market)
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [hover, setHover] = useState<{ i: number; y: number } | null>(null)
 
@@ -131,9 +131,9 @@ export function PriceChart({
   }, [])
 
   const layout = useMemo(() => {
-    if (!candles || candles.length === 0) return null
-    const n = candles.length
-    const values = candles.map((c) => c.average)
+    if (!points || points.length === 0) return null
+    const n = points.length
+    const values = points.map((p) => p.average)
     const last = values[n - 1]
     const show = (price: number) => grouped(price.toFixed(priceDigits))
 
@@ -154,13 +154,14 @@ export function PriceChart({
     if (size.w < axisW + 60 || size.h < TIME_H + TOP + 60) return null
     const plotW = size.w - axisW
     const plotH = size.h - TIME_H
-    const priceBottom = TOP + (plotH - TOP) * PRICE_SHARE
+    const hasVolume = points.every((p) => p.volume !== null)
+    const priceBottom = hasVolume ? TOP + (plotH - TOP) * PRICE_SHARE : plotH - 8
 
     const y = (price: number) => TOP + ((hi - price) / (hi - lo)) * (priceBottom - TOP)
     const x = (i: number) => (n === 1 ? plotW / 2 : INSET + ((plotW - 2 * INSET) * i) / (n - 1))
     const path = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')
     const bar = Math.max(1, Math.min(10, (plotW / n) * 0.6))
-    const maxVolume = Math.max(...candles.map((c) => c.volume)) || 1
+    const maxVolume = Math.max(...points.map((p) => p.volume ?? 0)) || 1
 
     const step = niceStep((hi - lo) / 5)
     const digits = decimalsFor(step)
@@ -180,8 +181,8 @@ export function PriceChart({
     for (let i = (n - 1) % every; i < n; i += every) {
       const at = x(i)
       if (at < 28 || at > plotW - 28) continue
-      const today = day(candles[i].time)
-      const text = intervalMs >= DAY_MS || (shownDay !== '' && today !== shownDay) ? today : clock(candles[i].time)
+      const today = day(points[i].time)
+      const text = intervalMs >= DAY_MS || (shownDay !== '' && today !== shownDay) ? today : clock(points[i].time)
       shownDay = today
       times.push({ x: at, text })
     }
@@ -201,6 +202,7 @@ export function PriceChart({
 
     return {
       n,
+      hasVolume,
       show,
       axisW,
       plotW,
@@ -220,7 +222,7 @@ export function PriceChart({
       edges,
       ...nameLines(near, y, show),
     }
-  }, [candles, size, lines, intervalMs, priceDigits])
+  }, [points, size, lines, intervalMs, priceDigits])
 
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     if (!layout) return
@@ -232,11 +234,11 @@ export function PriceChart({
     setHover({ i: Math.min(layout.n - 1, Math.max(0, i)), y: py })
   }
 
-  const shownIndex = candles && candles.length > 0 ? (hover?.i ?? candles.length - 1) : null
-  const shown = shownIndex !== null && candles ? candles[shownIndex] : null
-  const previous = shownIndex !== null && shownIndex > 0 && candles ? candles[shownIndex - 1] : null
+  const shownIndex = points && points.length > 0 ? (hover?.i ?? points.length - 1) : null
+  const shown = shownIndex !== null && points ? points[shownIndex] : null
+  const previous = shownIndex !== null && shownIndex > 0 && points ? points[shownIndex - 1] : null
   const step = shown && previous ? ((shown.average - previous.average) / previous.average) * 100 : null
-  const latest = candles && candles.length > 0 ? candles[candles.length - 1] : null
+  const latest = points && points.length > 0 ? points[points.length - 1] : null
 
   return (
     <div ref={box} className="absolute inset-0 select-none" style={{ touchAction: 'pan-y' }}>
@@ -254,21 +256,25 @@ export function PriceChart({
               {step.toFixed(2)}%
             </span>
           )}
-          <span className="text-muted">
-            Vol {compact.format(shown.volume)} {code}
-          </span>
-          <span className="text-muted max-sm:hidden">{shown.trades.toLocaleString()} trades</span>
+          {shown.volume !== null && (
+            <span className="text-muted">
+              Vol {compact.format(shown.volume)} {code}
+            </span>
+          )}
+          {shown.trades !== null && (
+            <span className="text-muted max-sm:hidden">{shown.trades.toLocaleString('en-US')} trades</span>
+          )}
         </div>
       )}
 
-      {layout && candles && latest && (
+      {layout && points && latest && (
         <svg
           width={size.w}
           height={size.h}
           className="absolute inset-0 block font-sans"
           style={{ fontVariantNumeric: 'tabular-nums' }}
           role="img"
-          aria-label={`${code}’s average price on ${venue} over ${candles.length} periods, latest ${layout.show(latest.average)} US dollars`}
+          aria-label={`${words.drawing} over ${points.length} periods, latest ${layout.show(latest.average)} US dollars`}
           onPointerMove={onMove}
           onPointerLeave={() => setHover(null)}
         >
@@ -282,8 +288,8 @@ export function PriceChart({
           ))}
           <line x1={0} x2={size.w} y1={layout.plotH} y2={layout.plotH} stroke="var(--line)" />
 
-          {candles.map((c, i) => {
-            const height = (c.volume / layout.maxVolume) * (layout.plotH - layout.priceBottom - 6)
+          {layout.hasVolume && points.map((c, i) => {
+            const height = ((c.volume ?? 0) / layout.maxVolume) * (layout.plotH - layout.priceBottom - 6)
             return (
               <rect
                 key={`v${c.time}`}
@@ -379,8 +385,8 @@ export function PriceChart({
                 Try again
               </button>
             </>
-          ) : candles && candles.length === 0 ? (
-            `No trades on ${venue} in this stretch.`
+          ) : points && points.length === 0 ? (
+            words.none
           ) : (
             <>
               <span aria-hidden="true" className="absolute inset-x-0 bottom-8 top-6 flex items-end gap-[1%]">

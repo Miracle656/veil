@@ -3,42 +3,54 @@
  * prices for the chart, and the market's recent trades.
  *
  * XLM's chart comes from Stellar's own exchange on mainnet: XLM/USDC trades,
- * grouped by Horizon into periods. Bitcoin and ether do not trade there, so
- * theirs come from Kraken, through this app's own server (lib/krakenCandles.ts).
+ * grouped by Horizon into periods. Bitcoin and ether have no deep market on
+ * Stellar, so theirs are the prices Reflector publishes on Stellar testnet
+ * every five minutes, its average over major exchanges (lib/reflectorHistory.ts).
  * The testnet markets have no price history of their own, and the testnet
  * exchange trades at made-up prices. Trades never use the chart: they use the
  * price guard's price (lib/perps.ts).
  *
- * The chart draws each period's volume-weighted average price, not its open,
- * high, low and close. On 16 December 2026 a third of the 15-minute periods on
- * Stellar's exchange had a low more than 10% under the day's prices: small
- * trades against stale offers. Candles drawn from those show the stray trades,
- * not the market.
+ * The chart draws each period's average price, not its open, high, low and
+ * close. On 16 December 2026 a third of the 15-minute periods on Stellar's
+ * exchange had a low more than 10% under the day's prices: small trades
+ * against stale offers. Candles drawn from those show the stray trades, not
+ * the market.
  */
 import { rpc as SorobanRpc, scValToNative, type xdr } from '@stellar/stellar-sdk'
 
 import { USDC_MAINNET_ISSUER } from './assets'
+import { NETWORKS } from './network'
 import type { PerpsMarketInfo } from './perpsMarkets'
+import { ReflectorRecords, rpcEntries } from './reflectorHistory'
 
 // ---- The chart: an asset's prices by period ----
 
-export interface Candle {
+/** A period on the chart. */
+export interface PricePoint {
   /** When the period starts, in Unix milliseconds. */
   time: number
+  /** The period's average price, in US dollars. */
+  average: number
+  /** How much of the asset traded in the period, and in how many trades: null where the source does not say. */
+  volume: number | null
+  trades: number | null
+}
+
+/** A period of trades on Stellar's exchange, as Horizon groups them. */
+export interface Candle extends PricePoint {
   open: number
   high: number
   low: number
   close: number
   /** The volume-weighted average price of the period's trades. */
   average: number
-  /** How much of the asset traded in the period. */
   volume: number
   trades: number
 }
 
 export const HOUR_MS = 60 * 60_000
 export const DAY_MS = 24 * HOUR_MS
-/** The periods the chart offers. Horizon and Kraken both group trades into these. */
+/** The periods a chart can offer. */
 export const CANDLE_INTERVALS = [
   { label: '5m', ms: 5 * 60_000 },
   { label: '15m', ms: 15 * 60_000 },
@@ -46,12 +58,30 @@ export const CANDLE_INTERVALS = [
   { label: '1D', ms: DAY_MS },
 ] as const
 
+/** The periods a market's chart offers. Reflector's records reach back two days: too short to draw days. */
+export function periodsFor(market: PerpsMarketInfo): readonly { label: string; ms: number }[] {
+  return market.chart.source === 'reflector' ? CANDLE_INTERVALS.filter((p) => p.ms < DAY_MS) : CANDLE_INTERVALS
+}
+
+/** What a market's chart shows, in words. */
+export function chartWords({ code, chart }: PerpsMarketInfo): { about: string; drawing: string; none: string } {
+  if (chart.source === 'reflector') {
+    return {
+      about: `${code}’s average price on major exchanges, published on Stellar testnet by Reflector every 5 minutes.`,
+      drawing: `${code}’s average price on major exchanges, from Reflector`,
+      none: `Reflector has published no ${code} prices in this stretch.`,
+    }
+  }
+  return {
+    about: `${chart.pair} average trade price on ${chart.venue}.`,
+    drawing: `${code}’s average price on ${chart.venue}`,
+    none: `No trades on ${chart.venue} in this stretch.`,
+  }
+}
+
 const MAINNET_HORIZON = 'https://horizon.stellar.org'
 /** The most periods the chart draws, and the most Horizon gives in one answer. */
 export const MAX_CANDLES = 200
-
-/** This app's route for the prices that come from Kraken (app/api/perps/candles). */
-export const CANDLES_PATH = '/api/perps/candles'
 
 /** Horizon's trade aggregations for XLM against Circle's USDC on mainnet, newest first. */
 export function candlesUrl(intervalMs: number, limit = MAX_CANDLES): string {
@@ -89,14 +119,40 @@ export function parseCandles(body: unknown): Candle[] {
     .sort((a, b) => a.time - b.time)
 }
 
+/** Shown, word for word, whatever stopped Reflector's records being read. */
+export const REFLECTOR_FAILED = 'Reflector’s prices could not be read from Stellar testnet.'
+
+let reflectorRecords: ReflectorRecords | null = null
+/** Reflector's records on testnet, read once for every screen that shows them. */
+function reflector(): ReflectorRecords {
+  if (!reflectorRecords) reflectorRecords = new ReflectorRecords(rpcEntries(NETWORKS.testnet.rpcUrl))
+  return reflectorRecords
+}
+
+async function readReflector(): Promise<ReflectorRecords> {
+  const records = reflector()
+  try {
+    await records.read()
+  } catch {
+    throw new Error(REFLECTOR_FAILED)
+  }
+  return records
+}
+
 /** A market's recent prices, oldest first, from wherever its chart's are. */
-export async function readCandles({ slug, chart }: PerpsMarketInfo, intervalMs: number): Promise<Candle[]> {
-  const response = await fetch(
-    chart.kraken ? `${CANDLES_PATH}?${new URLSearchParams({ market: slug, interval: String(intervalMs) })}` : candlesUrl(intervalMs),
-  )
+export async function readPrices(market: PerpsMarketInfo, intervalMs: number): Promise<PricePoint[]> {
+  const { chart } = market
+  if (chart.source === 'reflector') return (await readReflector()).points(chart.asset, intervalMs).slice(-MAX_CANDLES)
+  const response = await fetch(candlesUrl(intervalMs))
   if (!response.ok) throw new Error(`Prices from ${chart.venue} could not be read (${response.status}).`)
-  const body: unknown = await response.json()
-  return chart.kraken ? (body as Candle[]) : parseCandles(body)
+  return parseCandles(await response.json())
+}
+
+/** A market's change over the last day, in percent: null when it is not known. */
+export async function readDayChange(market: PerpsMarketInfo): Promise<number | null> {
+  const { chart } = market
+  if (chart.source === 'reflector') return (await readReflector()).dayChange(chart.asset)
+  return change24h(await readPrices(market, HOUR_MS))
 }
 
 /**
@@ -104,13 +160,13 @@ export async function readCandles({ slug, chart }: PerpsMarketInfo, intervalMs: 
  * price against that of the last period that started a day or more ago. Null
  * when the periods do not reach back a day.
  */
-export function change24h(candles: Candle[], now = Date.now()): number | null {
-  if (candles.length < 2) return null
-  const last = candles[candles.length - 1]
-  let base: Candle | undefined
-  for (let i = candles.length - 1; i >= 0; i--) {
-    if (candles[i].time <= now - DAY_MS) {
-      base = candles[i]
+export function change24h(points: PricePoint[], now = Date.now()): number | null {
+  if (points.length < 2) return null
+  const last = points[points.length - 1]
+  let base: PricePoint | undefined
+  for (let i = points.length - 1; i >= 0; i--) {
+    if (points[i].time <= now - DAY_MS) {
+      base = points[i]
       break
     }
   }

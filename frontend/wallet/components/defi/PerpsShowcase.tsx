@@ -21,7 +21,7 @@ import { Pending } from '@/components/ui/primitives'
 import { isPending, useReads, type Read } from '@/hooks/useReads'
 import { NETWORKS } from '@/lib/network'
 import { percentFrom, previewOpen, readMarket, type PerpsMarket } from '@/lib/perps'
-import { change24h, readCandles, type Candle } from '@/lib/perpsMarketData'
+import { readDayChange, readPrices, type PricePoint } from '@/lib/perpsMarketData'
 import { DEFAULT_MARKET, PERPS_MARKETS, pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import { readGuardInspection, type GuardInspection } from '@/lib/priceGuard'
 import { timeLabel } from '@/lib/timeLabel'
@@ -40,14 +40,15 @@ const EXAMPLE_MARGIN = 20_000_000n
 
 type Reads<T> = Record<string, Read<T>>
 interface Live {
-  /** By market, as are the candles. */
+  /** By market, as are the prices and the day's change. */
   markets: Reads<PerpsMarket>
-  candles: Reads<Candle[]>
+  prices: Reads<PricePoint[]>
+  changes: Reads<number | null>
   /** The oracles' readings, by market. Only the first one's are read. */
   guards: Reads<GuardInspection>
 }
 
-const EMPTY: Live = { markets: {}, candles: {}, guards: {} }
+const EMPTY: Live = { markets: {}, prices: {}, changes: {}, guards: {} }
 const LiveContext = createContext<Live>(EMPTY)
 
 // What was read last. Only the browser's effects below write it, so the first
@@ -63,27 +64,29 @@ const inTime = async <T,>(work: Promise<T>): Promise<T> => {
 
 export function PerpsLiveProvider({ children }: { children: ReactNode }) {
   const [markets, loadMarket] = useReads<PerpsMarket>(lastRead.markets)
-  const [candles, loadCandles] = useReads<Candle[]>(lastRead.candles)
+  const [prices, loadPrices] = useReads<PricePoint[]>(lastRead.prices)
+  const [changes, loadChange] = useReads<number | null>(lastRead.changes)
   const [guards, loadGuard] = useReads<GuardInspection>(lastRead.guards)
 
   useEffect(() => {
     const load = () => {
       for (const info of PERPS_MARKETS) {
         void loadMarket(info.slug, inTime(readMarket(NETWORKS.testnet, info.contract)))
-        void loadCandles(info.slug, inTime(readCandles(info, PERIOD_MS)))
+        void loadPrices(info.slug, inTime(readPrices(info, PERIOD_MS)))
+        void loadChange(info.slug, inTime(readDayChange(info)))
       }
       void loadGuard(DEFAULT_MARKET.slug, inTime(readGuardInspection(DEFAULT_MARKET, NETWORKS.testnet)))
     }
     load()
     const timer = setInterval(load, REFRESH_MS)
     return () => clearInterval(timer)
-  }, [loadMarket, loadCandles, loadGuard])
+  }, [loadMarket, loadPrices, loadChange, loadGuard])
 
   useEffect(() => {
-    lastRead = { markets, candles, guards }
-  }, [markets, candles, guards])
+    lastRead = { markets, prices, changes, guards }
+  }, [markets, prices, changes, guards])
 
-  return <LiveContext.Provider value={{ markets, candles, guards }}>{children}</LiveContext.Provider>
+  return <LiveContext.Provider value={{ markets, prices, changes, guards }}>{children}</LiveContext.Provider>
 }
 
 const useLive = () => useContext(LiveContext)
@@ -103,7 +106,7 @@ const readAt = (read: Read<unknown> | undefined) =>
   read?.at !== undefined && Date.now() - read.at > OLD_MS ? timeLabel(read.at) : null
 
 /** A market's last day, drawn once from left to right, to the edges of its box. */
-function PriceLine({ candles }: { candles: Candle[] | undefined }) {
+function PriceLine({ points }: { points: PricePoint[] | undefined }) {
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
 
@@ -117,7 +120,7 @@ function PriceLine({ candles }: { candles: Candle[] | undefined }) {
     return () => observer.disconnect()
   }, [])
 
-  const values = candles?.slice(-LINE_POINTS).map((c) => c.average) ?? []
+  const values = points?.slice(-LINE_POINTS).map((p) => p.average) ?? []
   const ready = values.length > 1 && size.w > 0 && size.h > 0
   let line = ''
   let end = { x: 0, y: 0 }
@@ -148,11 +151,11 @@ function PriceLine({ candles }: { candles: Candle[] | undefined }) {
 
 /** The gold block: a market's price now, large, over its last day. */
 export function PerpsPanel({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
-  const { markets, candles } = useLive()
+  const { markets, prices, changes } = useLive()
   const [info, setInfo] = useState(DEFAULT_MARKET)
   const market = markets[info.slug]
-  const line = candles[info.slug]
-  const change = line?.value ? change24h(line.value) : null
+  const line = prices[info.slug]
+  const change = changes[info.slug]?.value ?? null
   const old = readAt(market)
 
   return (
@@ -185,7 +188,7 @@ export function PerpsPanel({ title, text, children }: { title: string; text: str
           </p>
         </div>
       </div>
-      <PriceLine candles={line?.value} />
+      <PriceLine points={line?.value} />
     </section>
   )
 }

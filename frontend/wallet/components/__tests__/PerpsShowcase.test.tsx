@@ -6,14 +6,19 @@ Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 const mockMarket = jest.fn()
-const mockCandles = jest.fn()
+const mockPrices = jest.fn()
+const mockChange = jest.fn()
 const mockGuard = jest.fn()
 jest.mock('../../lib/perps', () => ({ ...jest.requireActual('../../lib/perps'), readMarket: () => mockMarket() }))
-jest.mock('../../lib/perpsMarketData', () => ({ ...jest.requireActual('../../lib/perpsMarketData'), readCandles: () => mockCandles() }))
+jest.mock('../../lib/perpsMarketData', () => ({
+  ...jest.requireActual('../../lib/perpsMarketData'),
+  readPrices: () => mockPrices(),
+  readDayChange: () => mockChange(),
+}))
 jest.mock('../../lib/priceGuard', () => ({ ...jest.requireActual('../../lib/priceGuard'), readGuardInspection: () => mockGuard() }))
 
 import type { PerpsMarket } from '../../lib/perps'
-import type { Candle } from '../../lib/perpsMarketData'
+import type { PricePoint } from '../../lib/perpsMarketData'
 
 const market = {
   config: { maxLeverage: 10, feeBps: 10n, holdBpsPerDay: 3n, maintBps: 100n, liqFeeBps: 20n, minCollateral: 1_000_000n, maxPositions: 10 },
@@ -22,12 +27,9 @@ const market = {
 } as PerpsMarket
 const never = () => new Promise(() => {})
 
-/** Two days of hourly prices, up 10% over the last one. */
-const candles = (): Candle[] =>
-  Array.from({ length: 49 }, (_, i) => {
-    const average = i < 48 ? 0.1 : 0.11
-    return { time: Date.now() - (48 - i) * 3_600_000, open: average, high: average, low: average, close: average, average, volume: 1, trades: 1 }
-  })
+/** A day of 15-minute prices. */
+const prices = (): PricePoint[] =>
+  Array.from({ length: 96 }, (_, i) => ({ time: Date.now() - (96 - i) * 900_000, average: 0.1 + i / 10_000, volume: 1, trades: 1 }))
 
 /** A first visit each time, since the module keeps what it last read. It shares this file's React. */
 function showcase() {
@@ -51,7 +53,8 @@ const tryout = () => screen.getByRole('region', { name: 'Try one before you open
 
 beforeEach(() => {
   mockMarket.mockReset().mockImplementation(never)
-  mockCandles.mockReset().mockImplementation(never)
+  mockPrices.mockReset().mockImplementation(never)
+  mockChange.mockReset().mockImplementation(never)
   mockGuard.mockReset().mockImplementation(never)
   globalThis.ResizeObserver = class {
     observe() {}
@@ -72,10 +75,19 @@ describe('the perps showcase', () => {
     expect(panel().textContent).not.toContain('in 24 hours')
   })
 
-  it('gives the day’s change from the chart’s prices', async () => {
-    mockCandles.mockResolvedValue(candles())
+  it('gives the day’s change once it is read, and draws the day', async () => {
+    mockChange.mockResolvedValue(10)
+    mockPrices.mockResolvedValue(prices())
     showcase()
     await waitFor(() => expect(panel().textContent).toContain('+10.00% in 24 hours'))
+  })
+
+  it('says nothing of the day’s change when it is not known', async () => {
+    mockMarket.mockResolvedValue(market)
+    mockChange.mockResolvedValue(null)
+    showcase()
+    await waitFor(() => expect(panel().textContent).toContain('$300.05 in the pool'))
+    expect(panel().textContent).not.toContain('in 24 hours')
   })
 
   it('says a market is paused when the oracles give no price, and works nothing out from it', async () => {

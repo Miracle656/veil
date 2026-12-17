@@ -26,7 +26,7 @@ import { Row, explorer, shortAddress } from '@/components/defi/screen'
 import { priceNumber } from '@/components/perps/ui'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
-import { candlesKey, usePerps } from '@/hooks/usePerps'
+import { pricesKey, usePerps } from '@/hooks/usePerps'
 import { isPending } from '@/hooks/useReads'
 import { getNetwork } from '@/lib/network'
 import { passkeyErrorMessage, requirePasskey } from '@/lib/passkeyAuth'
@@ -44,7 +44,7 @@ import {
   readReturned,
   wholeCents,
 } from '@/lib/perps'
-import { CANDLE_INTERVALS, HOUR_MS, change24h } from '@/lib/perpsMarketData'
+import { HOUR_MS, chartWords, periodsFor } from '@/lib/perpsMarketData'
 import { PERPS_MARKETS, marketBySlug, pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
 import { beginTx, endTx } from '@/lib/txState'
@@ -85,11 +85,16 @@ export default function PerpsPage() {
   const [notice, setNotice] = useState<Notice>(null)
   const [tab, setTab] = useState<PositionsTab>('positions')
 
-  const { markets, holdings, guards, trades, balances, candles, readChart } = usePerps({
+  // A period this market's chart does not offer (days, where the prices reach
+  // back two days) shows hours instead, and the choice is kept for the next.
+  const periods = periodsFor(current)
+  const periodMs = periods.some((p) => p.ms === chartMs) ? chartMs : HOUR_MS
+
+  const { markets, holdings, guards, trades, balances, prices, changes, readChart } = usePerps({
     network,
     owner,
     current,
-    periodMs: chartMs,
+    periodMs,
     enabled: account !== null,
     busy: busy !== null,
   })
@@ -169,11 +174,11 @@ export default function PerpsPage() {
 
   /** A market's change over the last day: undefined while it is read, null when it could not be. */
   const changeOf = (info: PerpsMarketInfo) => {
-    const hourly = candles[candlesKey(info, HOUR_MS)]
-    if (hourly?.value) return change24h(hourly.value)
-    return isPending(hourly) ? undefined : null
+    const read = changes[info.slug]
+    if (read?.value !== undefined) return read.value
+    return isPending(read) ? undefined : null
   }
-  const chart = candles[candlesKey(current, chartMs)]
+  const chart = prices[pricesKey(current, periodMs)]
 
   const collateral = parseUsdc(amount)
   const preview =
@@ -275,12 +280,12 @@ export default function PerpsPage() {
           <section aria-label="Price chart" data-area="chart" className="veil-perps-chart">
             <div className="veil-perps-chart__top">
               <div role="radiogroup" aria-label="Chart period" className="veil-seg">
-                {CANDLE_INTERVALS.map((i) => (
+                {periods.map((i) => (
                   <button
                     key={i.label}
                     type="button"
                     role="radio"
-                    aria-checked={chartMs === i.ms}
+                    aria-checked={periodMs === i.ms}
                     onClick={() => setChartMs(i.ms)}
                   >
                     {i.label}
@@ -288,15 +293,14 @@ export default function PerpsPage() {
                 ))}
               </div>
               <p className="veil-hint">
-                {current.chart.pair} average trade price on {current.chart.venue}. The gold line is the guard&apos;s price, used
-                for every trade.
+                {chartWords(current).about} The gold line is the guard&apos;s price, used for every trade.
               </p>
             </div>
             <div className="veil-perps-chart__plot">
               <PriceChart
                 market={current}
-                candles={chart?.value ?? null}
-                intervalMs={chartMs}
+                points={chart?.value ?? null}
+                intervalMs={periodMs}
                 lines={lines}
                 error={chart?.error === undefined ? null : explain(chart.error)}
                 onRetry={readChart}
