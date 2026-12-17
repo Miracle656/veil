@@ -71,10 +71,11 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 - Named in the Stellar Registry on testnet as `unverified/veil-price-guard` (wasm 0.1.0) on 16 December 2026. `contracts-defi/scripts/verify.sh` rebuilds the wasm and checks it against `expected-hashes.json`, the deployed guard and the Registry.
 
+- A CI job, `.github/workflows/contracts-defi.yml`, added on 17 December 2026. On every change to `contracts-defi/` it runs the tests, rebuilds the wasm with rustc 1.100.1 and stellar-cli 30.0.1, and fails if the wasm's SHA-256 is not the one in `expected-hashes.json`.
+
 ## Not built
 
 - A screen in the app that shows guarded prices.
 - The perps market that uses it.
 - Pyth as a fourth source.
-- A CI job that rebuilds the wasm on every change and compares it with `expected-hashes.json`.
 - A SEP-55 build attestation from GitHub Actions, which explorers show as a verified build.

@@ -2,6 +2,7 @@
 
 [![Stellar Registry: unverified/veil-price-guard](https://img.shields.io/badge/Stellar%20Registry-unverified%2Fveil--price--guard-1f6feb)](https://testnet.rgstry.xyz/contracts/unverified)
 [![Build: check it yourself](https://img.shields.io/badge/testnet%20build-check%20it%20yourself-2ea44f)](#prove-it)
+[![DeFi contracts CI](https://github.com/Miracle656/veil/actions/workflows/contracts-defi.yml/badge.svg)](https://github.com/Miracle656/veil/actions/workflows/contracts-defi.yml)
 
 Veil's DeFi contracts, built for the Full Orbit hackathon on soroban-sdk 30
 (Protocol 30). They are kept apart from `contracts-v2`, which pins soroban-sdk
@@ -93,3 +94,9 @@ scripts/deploy.sh <testnet identity>        # deploys with scripts/testnet-feeds
 
 `Cargo.lock` is committed here (the repository ignores it elsewhere), so the
 build uses the same dependencies every time.
+
+CI does this on every change to `contracts-defi/`
+([workflow](../.github/workflows/contracts-defi.yml)). It runs the tests,
+builds the wasm with rustc 1.100.1 and stellar-cli 30.0.1, and fails if the
+wasm's SHA-256 is not the one in `expected-hashes.json`. So a change to the
+contract has to update that file in the same pull request.
