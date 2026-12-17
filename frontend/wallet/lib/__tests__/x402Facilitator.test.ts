@@ -24,8 +24,8 @@ import {
 } from '../x402Facilitator'
 
 const XLM = Asset.native().contractId(Networks.TESTNET)
-// Mainnet USDC: a real token id, and one this facilitator does not settle.
-const OTHER_TOKEN = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'
+// A token this facilitator does not settle, made up for this file.
+const OTHER_ASSET = StrKey.encodeContract(Buffer.alloc(32, 11))
 const LATEST = 5_000_000
 const PRICE_UNITS = 10_000_000n
 
@@ -113,7 +113,7 @@ describe('reading a payment', () => {
 
   it('refuses a price it does not settle', async () => {
     const tx = await payment()
-    expect(reason(request(tx, price({ asset: OTHER_TOKEN })))).toBe(REASONS.wrongAsset)
+    expect(reason(request(tx, price({ asset: OTHER_ASSET })))).toBe(REASONS.wrongAsset)
     expect(reason(request(tx, price({ payTo: 'not an address' })))).toBe(REASONS.malformed)
     for (const amount of ['0', '1.5', '-1', '']) expect(reason(request(tx, price({ amount })))).toBe(REASONS.malformed)
     for (const maxTimeoutSeconds of [0, 301, 1.5]) {
@@ -124,7 +124,7 @@ describe('reading a payment', () => {
   it('refuses a payment of another amount, to another address or in another token than the price', async () => {
     expect(reason(request(await payment({ offer: price({ amount: '10000001' }) })))).toBe(REASONS.wrongAmount)
     expect(reason(request(await payment({ offer: price({ payTo: Keypair.random().publicKey() }) })))).toBe(REASONS.wrongRecipient)
-    expect(reason(request(await payment({ offer: price({ asset: OTHER_TOKEN }) })))).toBe(REASONS.wrongAsset)
+    expect(reason(request(await payment({ offer: price({ asset: OTHER_ASSET }) })))).toBe(REASONS.wrongAsset)
   })
 
   // Breaks: Veil's fee payer would pay for payments from any account, or for one it signs itself.
@@ -242,7 +242,7 @@ describe('the token events a payment may cause (x402 PR #3399)', () => {
 
   it("reads only the payment token's events, from calls that succeeded", () => {
     const notThePayment = [
-      transfer(wallet, shop, PRICE_UNITS, OTHER_TOKEN),
+      transfer(wallet, shop, PRICE_UNITS, OTHER_ASSET),
       event(XLM, [sym('transfer'), at(wallet), at(shop)], units(PRICE_UNITS), { ok: false }),
       event(XLM, [sym('transfer'), at(wallet), at(shop)], units(PRICE_UNITS), { diagnostic: true }),
       event(XLM, [sym('approve'), at(wallet), at(shop)], units(PRICE_UNITS)),
