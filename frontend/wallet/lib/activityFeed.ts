@@ -12,7 +12,9 @@ type ActivityListener = (records: TxRecord[]) => void
 let _records: TxRecord[] = []
 let _feed: ActivityFeed | null = null
 let _currentAccountId: string | null = null
+let _wallet: string | null = null
 const _listeners = new Set<ActivityListener>()
+const _liveListeners = new Set<() => void>()
 
 function notify(): void {
   for (const listener of _listeners) listener([..._records])
@@ -56,6 +58,7 @@ export function initActivityFeed(accountId: string): void {
       if (_records.some(r => r.id === record.id)) return
       _records = [record, ..._records].slice(0, 200)
       notify()
+      for (const listener of _liveListeners) listener()
     },
   })
 }
@@ -64,6 +67,27 @@ export function stopActivityFeed(): void {
   _feed?.stop()
   _feed = null
   _currentAccountId = null
+}
+
+/**
+ * Show a wallet's remembered rows until its history is read again. Rows already
+ * here stay if they are that wallet's, and are replaced if they are another's.
+ */
+export function openActivityFeed(wallet: string, remembered: TxRecord[]): void {
+  if (_wallet === wallet) return
+  _wallet = wallet
+  hydrateActivityFeed(remembered)
+}
+
+/** Told when the live stream reports a payment, not when history is loaded. */
+export function onLiveActivity(listener: () => void): () => void {
+  _liveListeners.add(listener)
+  return () => _liveListeners.delete(listener)
+}
+
+/** The rows shown now, newest first. */
+export function activityRows(): TxRecord[] {
+  return _records
 }
 
 export function hydrateActivityFeed(records: TxRecord[]): void {

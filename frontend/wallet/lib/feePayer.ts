@@ -128,6 +128,14 @@ export function peekFeePayerKeypair(): Keypair | null {
 }
 
 /**
+ * The fee-payer's G… address, as far as this device knows it: the key itself
+ * may still have to be established for the session. Null when there is none.
+ */
+export function peekFeePayerAddress(): string | null {
+  return peekFeePayerKeypair()?.publicKey() ?? (hasWindow() ? walletLocal.getItem(PUBKEY) : null)
+}
+
+/**
  * The diagnostic record from the last time {@link ensureFeePayer} ran in this
  * session — which candidates were derived, which existed on-chain, and whether
  * a PRF ceremony was attempted/failed. Falls back to the persisted copy in

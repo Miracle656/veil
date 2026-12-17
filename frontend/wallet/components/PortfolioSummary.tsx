@@ -21,13 +21,14 @@ import {
   formatUnderlyingValue,
   type LpPosition,
 } from '@/lib/lpPositions'
-import { Amount, Row, TokenIcon } from '@/components/ui/primitives'
+import { Amount, Pending, PendingRows, Row, TokenIcon } from '@/components/ui/primitives'
 import { formatFiat, type CurrencyCode } from '@/lib/currency'
 import { useState, type FormEvent } from 'react'
 import { walletLocal } from '@/lib/walletStorage'
 import { compareCostBasis, readRecordedCostBasis, writeRecordedCostBasis, type RecordedCostBasis } from '@/lib/costBasis'
 import { ETHERFUSE_MAINNET_ISSUER, USDY_MAINNET_ISSUER, getRegisteredAsset } from '@/lib/assets'
 import { formatTokenAmount } from '@/lib/formatTxAmount'
+import { timeLabel } from '@/lib/timeLabel'
 import { AlertTriangle } from 'lucide-react'
 
 // Holdings that accrue through price rather than balance, where a manually
@@ -49,12 +50,13 @@ function recordedBasisIssuer(code: string, issuer: string | null): string | null
 
 // ── Section header ────────────────────────────────────────────────────────────
 
-function SectionHeader({ label, valueUsd, currencyCode, fxRate, hideAmounts }: {
+function SectionHeader({ label, valueUsd, currencyCode, fxRate, hideAmounts, pricing }: {
   label: string
   valueUsd: number | null
   currencyCode: CurrencyCode
   fxRate: number
   hideAmounts: boolean
+  pricing: boolean
 }) {
   return (
     <div style={{
@@ -71,7 +73,7 @@ function SectionHeader({ label, valueUsd, currencyCode, fxRate, hideAmounts }: {
         {label}
       </span>
       <Amount className="text-[13px] font-semibold text-[rgba(246,247,248,0.55)]">
-        {hideAmounts ? '••••' : (valueUsd !== null ? formatFiat(valueUsd, currencyCode, fxRate) : '—')}
+        {hideAmounts ? '••••' : valueUsd !== null ? formatFiat(valueUsd, currencyCode, fxRate) : pricing ? <Pending /> : '—'}
       </Amount>
     </div>
   )
@@ -85,6 +87,7 @@ function AssetLine({
   currencyCode,
   fxRate,
   walletAddress,
+  pricing,
   onOpen,
 }: {
   line: PortfolioLine
@@ -92,6 +95,8 @@ function AssetLine({
   currencyCode: CurrencyCode
   fxRate: number
   walletAddress?: string | null
+  /** Its price has been asked for and is not in yet. */
+  pricing: boolean
   onOpen?: () => void
 }) {
   const basisIssuer = walletAddress ? recordedBasisIssuer(line.code, line.issuer) : null
@@ -121,7 +126,7 @@ function AssetLine({
   }
   const fiatLabel = line.valueUsd !== null
     ? formatFiat(line.valueUsd, currencyCode, fxRate)
-    : '—'
+    : pricing && line.status === 'unavailable' ? <Pending /> : '—'
 
   // The registry name only for a line that matched the registry, so a
   // counterfeit "USDC" is never introduced as "USD Coin".
@@ -131,7 +136,7 @@ function AssetLine({
 
   const warningLabel =
     line.status === 'unavailable'
-      ? 'Price unavailable'
+      ? pricing ? null : 'Price unavailable'
       : line.status === 'unresolved'
         ? 'Unrecognized'
         : null
@@ -244,6 +249,7 @@ function Bucket({
   currencyCode,
   fxRate,
   walletAddress,
+  pricing,
   showHeader,
   onOpenLine,
 }: {
@@ -254,6 +260,7 @@ function Bucket({
   currencyCode: CurrencyCode
   fxRate: number
   walletAddress?: string | null
+  pricing: boolean
   showHeader: boolean
   onOpenLine?: (line: PortfolioLine) => void
 }) {
@@ -267,6 +274,7 @@ function Bucket({
           currencyCode={currencyCode}
           fxRate={fxRate}
           hideAmounts={hideAmounts}
+          pricing={pricing}
         />
       )}
       {lines.map((line) => (
@@ -277,6 +285,7 @@ function Bucket({
           currencyCode={currencyCode}
           fxRate={fxRate}
           walletAddress={walletAddress}
+          pricing={pricing}
           onOpen={onOpenLine ? () => onOpenLine(line) : undefined}
         />
       ))}
@@ -291,20 +300,24 @@ function LpPositionRow({
   hideAmounts,
   currencyCode,
   fxRate,
+  pricing,
   last,
 }: {
   position: LpPosition
   hideAmounts: boolean
   currencyCode: CurrencyCode
   fxRate: number
+  pricing: boolean
   last: boolean
 }) {
   const fiatLabel = !position.hasUnverifiedLeg && position.valueUsd !== null
     ? formatFiat(position.valueUsd, currencyCode, fxRate)
-    : '—'
+    : pricing && !position.hasUnverifiedLeg ? <Pending /> : '—'
 
   const warningLabel =
-    position.status === 'load_failed'
+    pricing && !position.hasUnverifiedLeg
+      ? null
+      : position.status === 'load_failed'
       ? 'Could not load pool'
       : position.status === 'unknown_pair'
         ? 'Unknown pair'
@@ -413,12 +426,14 @@ function LpPositionsSection({
   hideAmounts,
   currencyCode,
   fxRate,
+  pricing,
 }: {
   positions: LpPosition[]
   lpUsd: number | null
   hideAmounts: boolean
   currencyCode: CurrencyCode
   fxRate: number
+  pricing: boolean
 }) {
   if (positions.length === 0) return null
   return (
@@ -429,6 +444,7 @@ function LpPositionsSection({
         currencyCode={currencyCode}
         fxRate={fxRate}
         hideAmounts={hideAmounts}
+        pricing={pricing}
       />
       {positions.map((pos, i) => (
         <LpPositionRow
@@ -437,6 +453,7 @@ function LpPositionsSection({
           hideAmounts={hideAmounts}
           currencyCode={currencyCode}
           fxRate={fxRate}
+          pricing={pricing}
           last={i === positions.length - 1}
         />
       ))}
@@ -456,8 +473,12 @@ export interface PortfolioSummaryProps {
   /** Mask all amounts behind ••••. */
   hideAmounts?: boolean
   walletAddress?: string | null
-  /** Holdings are still loading: say so rather than "No assets yet". */
+  /** Holdings are being read for the first time: show skeleton rows rather than "No assets yet". */
   loading?: boolean
+  /** Holdings have never been read and could not be now, so nothing is known about them. */
+  unread?: boolean
+  /** Some prices are not in yet, so what they leave out is still to come. */
+  pricing?: boolean
   /** Opens an asset's own page. Rows are plain when this is left out. */
   onOpenLine?: (line: PortfolioLine) => void
   /** Where "Manage" goes. The link is left out without it. */
@@ -484,6 +505,8 @@ export function PortfolioSummary({
   hideAmounts = false,
   walletAddress,
   loading = false,
+  unread = false,
+  pricing = false,
   onOpenLine,
   onManage,
 }: PortfolioSummaryProps) {
@@ -505,9 +528,11 @@ export function PortfolioSummary({
           <div className="vw-label">Assets</div>
           {onManage && <button type="button" className="vw-link" onClick={onManage}>Manage</button>}
         </div>
-        <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '14px 0' }}>
-          {loading ? 'Loading…' : 'No assets yet. Add money to get started.'}
-        </p>
+        {loading ? <PendingRows count={2} className="vw-assetline" icon={38} /> : (
+          <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '14px 0' }}>
+            {unread ? 'Your assets could not be read.' : 'No assets yet. Add money to get started.'}
+          </p>
+        )}
       </div>
     )
   }
@@ -536,7 +561,7 @@ export function PortfolioSummary({
       }}>
         <div className="vw-label">Assets</div>
         <Amount className="text-[15px] font-semibold">
-          {hideAmounts ? '••••' : totalLabel}
+          {hideAmounts ? '••••' : pricing ? <Pending /> : totalLabel}
         </Amount>
       </div>
 
@@ -549,6 +574,7 @@ export function PortfolioSummary({
         currencyCode={currencyCode}
         fxRate={fxRate}
         walletAddress={walletAddress}
+        pricing={pricing}
         showHeader={showGroups}
         onOpenLine={onOpenLine}
       />
@@ -560,6 +586,7 @@ export function PortfolioSummary({
         currencyCode={currencyCode}
         fxRate={fxRate}
         walletAddress={walletAddress}
+        pricing={pricing}
         showHeader={showGroups}
         onOpenLine={onOpenLine}
       />
@@ -571,6 +598,7 @@ export function PortfolioSummary({
         currencyCode={currencyCode}
         fxRate={fxRate}
         walletAddress={walletAddress}
+        pricing={pricing}
         showHeader={showGroups}
         onOpenLine={onOpenLine}
       />
@@ -580,6 +608,7 @@ export function PortfolioSummary({
         hideAmounts={hideAmounts}
         currencyCode={currencyCode}
         fxRate={fxRate}
+        pricing={pricing}
       />
 
       {/* Footer: "Manage" on the left; priced-at timestamp and the
@@ -605,13 +634,10 @@ export function PortfolioSummary({
       }}>
         {totalUsd !== null && (
           <span style={{ fontSize: '11px', color: 'rgba(246,247,248,0.3)' }}>
-            Priced at {new Date(pricedAt).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
+            Priced at {timeLabel(pricedAt)}
           </span>
         )}
-        {unpricedCount > 0 && (
+        {unpricedCount > 0 && !pricing && (
           <span
             role="status"
             style={{
