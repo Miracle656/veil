@@ -15,16 +15,26 @@ const read = (path: string) => JSON.parse(readFileSync(join(contractsDefi, path)
 const { testnet } = read('deployments.json')
 
 describe('the perps markets', () => {
-  it('lists the deployed XLM market, with its guard and what the guard reads', () => {
-    expect(DEFAULT_MARKET.contract).toBe(testnet.perps.contract)
-    expect(DEFAULT_MARKET.guard).toBe(testnet.perps.guard)
-    expect(TESTNET_PRICE_GUARD).toBe(testnet.price_guard)
+  it('lists each market as deployed, with its guard and what the guard reads', () => {
+    const settings = read('scripts/testnet-perps.json')
+    const feeds: { asset: object; sources: unknown[]; max_dev_bps: number }[] = read('scripts/testnet-feeds.json')
+    for (const m of PERPS_MARKETS) {
+      const record = testnet.perps.markets[m.code]
+      expect(record).toBeDefined()
+      expect(m.contract).toBe(record.contract)
+      expect(m.guard).toBe(record.guard)
 
-    const { asset } = read('scripts/testnet-perps.json')
-    expect(DEFAULT_MARKET.asset).toEqual({ stellar: asset.Stellar })
-    const feed = read('scripts/testnet-feeds.json').find((f: { asset: object }) => JSON.stringify(f.asset) === JSON.stringify(asset))
-    expect(DEFAULT_MARKET.sources).toHaveLength(feed.sources.length)
-    expect(DEFAULT_MARKET.toleranceBps).toBe(feed.max_dev_bps)
+      const { asset } = settings[m.code]
+      expect(m.asset).toEqual(asset.Stellar ? { stellar: asset.Stellar } : { symbol: asset.Other })
+      const feed = feeds.find((f) => JSON.stringify(f.asset) === JSON.stringify(asset))
+      expect(feed).toBeDefined()
+      expect(m.sources).toHaveLength(feed!.sources.length)
+      expect(m.toleranceBps).toBe(feed!.max_dev_bps)
+    }
+  })
+
+  it('prices what it shows from the guard the XLM market reads', () => {
+    expect(TESTNET_PRICE_GUARD).toBe(testnet.perps.markets.XLM.guard)
   })
 
   it('gives every market its own name and contract', () => {
