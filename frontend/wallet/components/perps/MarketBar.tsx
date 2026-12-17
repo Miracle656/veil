@@ -6,9 +6,16 @@
 import { Stat, panel } from '@/components/defi/screen'
 import { Pending, Tag, TokenIcon } from '@/components/ui/primitives'
 import { formatUsdc, type PerpsMarket } from '@/lib/perps'
-import type { GuardInspection } from '@/lib/priceGuard'
+import type { GuardInspection, GuardVerdict } from '@/lib/priceGuard'
 
 import { DOWN_TEXT, UP_TEXT, bpsPercent, usd } from './ui'
+
+/** Why the guard gives no price, in the space a number has. */
+const REFUSED: Record<Exclude<GuardVerdict, 'Accepted'>, string> = {
+  TooFewFreshFeeds: 'Out of date',
+  FeedsDisagree: 'Disagree',
+  UnknownAsset: 'Not priced',
+}
 
 export function MarketBar({
   market,
@@ -20,6 +27,7 @@ export function MarketBar({
   market: PerpsMarket | null
   /** The market is being read for the first time. */
   pending: boolean
+  /** The guard's working now: null while it is read, and when it could not be. */
   inspection: GuardInspection | null
   /** The guard is being read for the first time. */
   guardPending: boolean
@@ -27,8 +35,12 @@ export function MarketBar({
   change: number | null | undefined
 }) {
   const price = market?.price ?? null
-  const fresh = inspection?.readings.filter((r) => r.state === 'Fresh').length ?? 0
-  const agreed = inspection ? inspection.verdict === 'Accepted' : price !== null
+  const agreed = inspection?.verdict === 'Accepted'
+  const oracles =
+    inspection &&
+    (inspection.verdict === 'Accepted'
+      ? `${inspection.readings.filter((r) => r.state === 'Fresh').length} of ${inspection.readings.length} agree`
+      : REFUSED[inspection.verdict])
   const none = pending ? <Pending /> : '—'
 
   return (
@@ -56,8 +68,8 @@ export function MarketBar({
         <Stat label="24h change" className={change == null ? 'text-white/50' : change >= 0 ? UP_TEXT : DOWN_TEXT}>
           {change === undefined ? <Pending /> : change === null ? '—' : `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`}
         </Stat>
-        <Stat label="Oracles" className={agreed ? UP_TEXT : 'text-gold'}>
-          {inspection ? (agreed ? `${fresh} of ${inspection.readings.length} agree` : 'Disagree') : guardPending ? <Pending /> : '—'}
+        <Stat label="Oracles" className={!inspection ? 'text-white/50' : agreed ? UP_TEXT : 'text-gold'}>
+          {oracles ?? (guardPending ? <Pending /> : '—')}
         </Stat>
         <Stat label="Open interest">{market ? `${formatUsdc(market.longSize + market.shortSize, 2)} USDC` : none}</Stat>
         <Stat label="Long / short">

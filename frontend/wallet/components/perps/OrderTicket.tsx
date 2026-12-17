@@ -6,7 +6,7 @@
  */
 import { Row, panel, tabularNums } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
-import { formatUsdc, percentFrom, type OpenPreview } from '@/lib/perps'
+import { formatUsdc, percentFrom, wholeCents, type OpenPreview } from '@/lib/perps'
 
 import { usd } from './ui'
 
@@ -125,7 +125,7 @@ export function OrderTicket({
         <span className="text-white/45">
           Available{' '}
           <span className={`text-off-white ${tabularNums}`}>
-            {heldPending ? <Pending width="2.8em" /> : held === undefined ? '—' : held === null ? '0.00' : formatUsdc(held, 2)} USDC
+            {heldPending ? <Pending width="2.8em" /> : held === undefined ? '—' : held === null ? '0.00' : formatUsdc(wholeCents(held), 2)} USDC
           </span>
         </span>
       </div>

@@ -19,6 +19,7 @@ import {
   previewOpen,
   readHoldings,
   readReturned,
+  wholeCents,
   type PerpsMarket,
 } from '../perps'
 
@@ -225,5 +226,9 @@ describe('amounts for people', () => {
     expect(formatPnl(-10_800_000n)).toBe('-1.08')
     expect(formatPnl(0n)).toBe('0.00')
     expect(formatPrice(11_963_246_771_929n)).toBe('$0.1196')
+    // To the cent, money held or due is rounded down.
+    expect(formatUsdc(12_374_999n, 2)).toBe('1.24')
+    expect(formatUsdc(wholeCents(12_374_999n), 2)).toBe('1.23')
+    expect(wholeCents(12_300_000n)).toBe(12_300_000n)
   })
 })

@@ -18,7 +18,8 @@ export function AgentBar({
   /** The test wallet's XLM: null while it is read, undefined when it could not be. */
   balance: number | null | undefined
   agentKey: AgentKey | null
-  spent: number
+  /** What the agent has paid the shops, in XLM: null when it is not known. */
+  spent: number | null
   /** Who pays the network's fees: null before the visit has started. */
   veilPays: boolean | null
 }) {
@@ -53,7 +54,7 @@ export function AgentBar({
           )}
         </Stat>
         <Stat label="Daily limit">{agentKey ? `${agentKey.limitXlm} XLM` : '—'}</Stat>
-        <Stat label="Spent by the agent">{agentKey ? `${spent} XLM` : '—'}</Stat>
+        <Stat label="Spent by the agent">{agentKey && spent !== null ? `${spent} XLM` : '—'}</Stat>
         <Stat label="Network fees">{veilPays === null ? '—' : veilPays ? 'Paid by Veil' : 'Paid by a test account'}</Stat>
       </div>
     </header>

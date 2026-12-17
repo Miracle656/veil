@@ -41,6 +41,7 @@ import {
   readHoldings,
   readMarket,
   readReturned,
+  wholeCents,
   type PerpsHolding,
   type PerpsMarket,
 } from '@/lib/perps'
@@ -236,6 +237,8 @@ export default function PerpsPage() {
       ? (Number(preview.size) / 1e7 / priceNumber(price)).toLocaleString(undefined, { maximumFractionDigits: 2 })
       : null
   const change = useMemo(() => hourly && change24h(hourly), [hourly])
+  // Nor are the oracles known to agree because they did before the last read failed.
+  const guardNow = failed.guard ? null : inspection
 
   const lines: ChartLine[] = []
   for (const h of holdings ?? []) {
@@ -248,8 +251,7 @@ export default function PerpsPage() {
   /** A share of the spending account's USDC as the margin, rounded down to the cent. */
   const onShare = (percent: number) => {
     if (!spendable) return
-    const units = (spendable * BigInt(percent)) / 100n
-    setAmount(formatUsdc(units - (units % 100_000n), 2))
+    setAmount(formatUsdc(wholeCents((spendable * BigInt(percent)) / 100n), 2))
   }
 
   const onOpen = () =>
@@ -302,7 +304,7 @@ export default function PerpsPage() {
 
   return (
     <div className="flex flex-col gap-3 w-full max-w-[1440px]">
-      <MarketBar market={market} pending={marketPending} inspection={inspection} guardPending={!inspection && !failed.guard} change={change} />
+      <MarketBar market={market} pending={marketPending} inspection={guardNow} guardPending={!inspection && !failed.guard} change={change} />
 
       {readError !== undefined && (
         <p className="text-[12px] text-[#FF8A80]" role="alert">
@@ -385,7 +387,7 @@ export default function PerpsPage() {
         />
 
         <div data-area="side" className="flex flex-col gap-3 min-w-0">
-          <GuardPanel inspection={inspection} failed={!!failed.guard} />
+          <GuardPanel inspection={guardNow} failed={!!failed.guard} />
 
           <section aria-label="Your spending account" className={`${panel} p-4`}>
             <div className="flex items-center justify-between gap-3">
@@ -403,10 +405,10 @@ export default function PerpsPage() {
             </div>
             <div className="mt-2">
               <Row label="USDC">
-                {heldPending ? <Pending /> : spendable === undefined ? 'could not be read' : spendable === null ? 'none yet' : formatUsdc(spendable, 2)}
+                {heldPending ? <Pending /> : spendable === undefined ? 'could not be read' : spendable === null ? 'none yet' : formatUsdc(wholeCents(spendable), 2)}
               </Row>
               <Row label="XLM, for network fees">
-                {failed.xlm ? 'could not be read' : xlm === null ? <Pending /> : formatUsdc(xlm, 2)}
+                {failed.xlm ? 'could not be read' : xlm === null ? <Pending /> : formatUsdc(wholeCents(xlm), 2)}
               </Row>
             </div>
             <button

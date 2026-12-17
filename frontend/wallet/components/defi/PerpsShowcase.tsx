@@ -335,8 +335,8 @@ export function PerpsHowItWorks() {
           </div>
           <h3>One price from three oracles</h3>
           <p>
-            Opening, closing and liquidation all use the middle of Reflector, RedStone and Chainlink. When fewer than two
-            are fresh, or they are more than 1.5% apart, nothing trades.
+            Opening, closing and liquidation all use the middle of Reflector, RedStone and Chainlink. Nothing trades unless
+            at least two are fresh and agree within 1.5%.
           </p>
         </article>
 

@@ -69,8 +69,8 @@ export function GuardPanel({ inspection, failed }: { inspection: GuardInspection
       )}
 
       <p className="mt-3 text-[11px] leading-relaxed text-white/40">
-        Reflector, RedStone and Chainlink, read on chain. When fewer than two are up to date, or they are more than {tolerance}{' '}
-        apart, nothing opens, closes or is liquidated.
+        Reflector, RedStone and Chainlink, read on chain. Nothing opens, closes or is liquidated unless at least two are up to
+        date and agree within {tolerance}.
       </p>
     </section>
   )

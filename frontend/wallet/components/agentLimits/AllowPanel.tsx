@@ -109,11 +109,12 @@ export function AllowPanel({
   onReadAgain,
 }: {
   agentKey: AgentKey
-  spent: number
+  /** What the agent has spent, in XLM: null when it is not known. */
+  spent: number | null
   shops: Shop[]
   /** The addresses on the list, as the contract holds it. Null while it is read. */
   list: string[] | null
-  /** The last try to read it failed. */
+  /** The last try to read the list and what was spent failed, or got only part of it. */
   unread: boolean
   listContract: string
   busy: string | null
@@ -152,11 +153,11 @@ export function AllowPanel({
         <p className="flex items-baseline justify-between gap-3 text-[13px]">
           <span className="text-white/55">Daily limit</span>
           <span className={`text-off-white ${tabularNums}`}>
-            {spent} of {agentKey.limitXlm} XLM spent
+            {spent === null ? '—' : spent} of {agentKey.limitXlm} XLM spent
           </span>
         </p>
         <span className="veil-agent-meter" aria-hidden="true">
-          <span style={{ width: `${Math.min(100, (spent / agentKey.limitXlm) * 100)}%` }} />
+          <span style={{ width: `${Math.min(100, ((spent ?? 0) / agentKey.limitXlm) * 100)}%` }} />
         </span>
       </div>
 
@@ -167,15 +168,16 @@ export function AllowPanel({
         </a>
       </p>
 
-      {list === null && unread ? (
-        <p className="flex items-center justify-between gap-3 py-4 text-[13px] text-white/60">
-          The list could not be read.
-          <button type="button" onClick={onReadAgain} className="py-2 text-gold hover:underline">
+      {unread && (
+        <p className="flex items-center justify-between gap-3 py-4 text-[13px] text-white/60" role="status">
+          {list === null ? 'The list could not be read.' : 'This could not all be read just now, so it may be out of date.'}
+          <button type="button" onClick={onReadAgain} className="shrink-0 py-2 text-gold hover:underline">
             Try again
           </button>
         </p>
-      ) : list === null ? (
-        <PendingRows count={3} className="is-dense" />
+      )}
+      {list === null ? (
+        !unread && <PendingRows count={3} className="is-dense" />
       ) : (
         <>
           <ul className="mt-1" data-testid="recipient-list">

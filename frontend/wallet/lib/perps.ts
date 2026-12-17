@@ -464,6 +464,14 @@ export function formatUsdc(units: bigint, digits = 4): string {
   return `${negative && rounded > 0n ? '-' : ''}${whole}.${frac}`
 }
 
+/**
+ * Rounded down to the cent. For what a person holds or will be paid, shown to
+ * two decimals: the nearest cent could be more than there is.
+ */
+export function wholeCents(units: bigint): bigint {
+  return units - (units % 10n ** BigInt(USDC_DECIMALS - 2))
+}
+
 /** A gain or loss in USDC with its sign: "+0.42", "-1.08". */
 export function formatPnl(units: bigint): string {
   const shown = formatUsdc(units)

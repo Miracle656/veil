@@ -52,7 +52,8 @@ const briefly = (error: unknown) => passkeyErrorMessage(error).split('\n')[0].sl
 function refusalText(refusal: Refusal, payee: string | null, limitXlm: number | null): string {
   switch (refusal) {
     case 'not-listed':
-      return `${payee ?? 'That address'} is not on the list.`
+      // It stays on the shop's card, and in the log, after the shop is added.
+      return `${payee ?? 'That address'} was not on the list.`
     case 'over-limit':
       return `Paying ${payee ?? 'it'} would pass the daily limit${limitXlm === null ? '' : ` of ${limitXlm} XLM`}.`
     case 'wrong-key':
@@ -263,16 +264,21 @@ export function AgentLimits() {
       ),
     )
 
-  const received = view?.received ?? {}
-  // Only the agent ever pays these shops: they were opened for this visit.
-  const spent = Math.round(Object.values(received).reduce((sum, xlm) => sum + xlm, 0) * 1e7) / 1e7
+  // Amounts read before the last try failed are not what they are now.
+  const received = unread ? {} : (view?.received ?? {})
+  // Only the agent ever pays these shops: they were opened for this visit. The
+  // sum is known once each of them has been read.
+  const spent = shops.every(({ address }) => received[address] !== undefined)
+    ? Math.round(Object.values(received).reduce((sum, xlm) => sum + xlm, 0) * 1e7) / 1e7
+    : null
   const list = view?.list ?? null
+  const incomplete = unread || (view !== null && spent === null)
 
   return (
     <div className="veil-agent flex flex-col gap-3 w-full max-w-[1440px]" data-busy={busy !== null || starting}>
       <AgentBar
         wallet={wallet}
-        balance={view?.walletXlm ?? (unread || view ? undefined : null)}
+        balance={unread ? undefined : view && (view.walletXlm ?? undefined)}
         agentKey={key}
         spent={spent}
         veilPays={testing?.veilPays ?? null}
@@ -284,6 +290,7 @@ export function AgentLimits() {
             shops={shops}
             list={list}
             received={received}
+            unread={unread}
             keyRemoved={key.removed}
             log={log}
             busy={busy}
@@ -312,12 +319,13 @@ export function AgentLimits() {
             spent={spent}
             shops={shops}
             list={list}
-            unread={unread}
+            unread={incomplete}
             listContract={sessionRef.current?.deployment.recipientAllowlistPolicy ?? ''}
             busy={busy}
             onChange={change}
             onTakeAway={removeKey}
             onReadAgain={() => {
+              setView(null)
               setUnread(false)
               void refresh()
             }}

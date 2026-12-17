@@ -6,7 +6,15 @@
  */
 import { explorer, panel, shortAddress, tabularNums } from '@/components/defi/screen'
 import { PendingRows } from '@/components/ui/primitives'
-import { TESTNET_PERPS_MARKET, formatPnl, formatUsdc, leverageOf, type PerpsHolding, type PerpsMarket } from '@/lib/perps'
+import {
+  TESTNET_PERPS_MARKET,
+  formatPnl,
+  formatUsdc,
+  leverageOf,
+  wholeCents,
+  type PerpsHolding,
+  type PerpsMarket,
+} from '@/lib/perps'
 import type { MarketTrade } from '@/lib/perpsMarketData'
 
 import { DOWN_TEXT, SideBadge, bpsPercent, signTone, usd } from './ui'
@@ -131,6 +139,7 @@ function Positions({
 
   const closeLabel = (h: PerpsHolding) => (busy === `close-${h.position.id}` ? 'Closing…' : 'Close')
   const leverage = (h: PerpsHolding) => (market ? leverageOf(h.position, market.config) : undefined)
+  const due = holdings.filter((h) => h.quote?.liquidatable).map((h) => `#${h.position.id}`)
 
   return (
     <>
@@ -158,7 +167,9 @@ function Positions({
               return (
                 <tr key={position.id.toString()} className="border-b border-[rgba(255,255,255,0.04)] last:border-b-0">
                   <td className={cell}>
-                    <span className="mr-2">XLM-USD</span>
+                    <span className="mr-2">
+                      XLM-USD <span className="text-white/45">#{position.id.toString()}</span>
+                    </span>
                     <SideBadge long={position.long} leverage={leverage(h)} />
                   </td>
                   <td className={cell}>{dollars(position.size)}</td>
@@ -169,7 +180,7 @@ function Positions({
                   <td className={`${cell} ${signTone(quote?.pnl ?? null)}`}>
                     {quote ? `${signedDollars(quote.pnl)} (${roe(quote.pnl, position.collateral)})` : 'No price'}
                   </td>
-                  <td className={cell}>{quote ? dollars(quote.equity) : '—'}</td>
+                  <td className={cell}>{quote ? dollars(wholeCents(quote.equity)) : '—'}</td>
                   <td className={`${cell} ${pinned} text-right`}>
                     <button
                       type="button"
@@ -196,7 +207,10 @@ function Positions({
             <div key={position.id.toString()} className="px-4 py-3 border-b border-[rgba(255,255,255,0.05)] last:border-b-0">
               <div className="flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2 text-[13px] text-off-white">
-                  XLM-USD <SideBadge long={position.long} leverage={leverage(h)} />
+                  <span>
+                    XLM-USD <span className="text-white/45">#{position.id.toString()}</span>
+                  </span>
+                  <SideBadge long={position.long} leverage={leverage(h)} />
                 </span>
                 <span className={`text-[13px] ${tabularNums} ${signTone(quote?.pnl ?? null)}`}>
                   {quote ? `${signedDollars(quote.pnl)} (${roe(quote.pnl, position.collateral)})` : 'No price'}
@@ -225,7 +239,7 @@ function Positions({
                 </div>
                 <div>
                   <dt className="text-white/40">Close pays</dt>
-                  <dd className="text-off-white">{quote ? dollars(quote.equity) : '—'}</dd>
+                  <dd className="text-off-white">{quote ? dollars(wholeCents(quote.equity)) : '—'}</dd>
                 </div>
               </dl>
               <button
@@ -242,10 +256,11 @@ function Positions({
         })}
       </div>
 
-      {holdings.some((h) => h.quote?.liquidatable) && (
+      {due.length > 0 && (
         <p className={`px-4 pb-3 text-[12px] ${DOWN_TEXT}`} role="alert">
-          A position in red has reached its liquidation price: anyone can now close it for a small reward, and most of what
-          is left goes to the pool.
+          {due.length === 1 ? `Position ${due[0]} has reached its` : `Positions ${due.join(', ')} have reached their`} liquidation
+          price: anyone can now close {due.length === 1 ? 'it' : 'them'} for a small reward, and most of what is left goes to
+          the pool.
         </p>
       )}
     </>
@@ -289,7 +304,7 @@ function Trades({ trades, failed, owner }: { trades: MarketTrade[] | null; faile
               <td className={cell}>{usd(t.price)}</td>
               <td className={`${cell} ${t.kind === 'closed' ? signTone(t.pnl) : t.kind === 'liquidated' ? DOWN_TEXT : 'text-white/45'}`}>
                 {t.kind === 'closed' && t.amount !== null
-                  ? `${signedDollars(t.pnl ?? 0n)}, paid ${dollars(t.amount)}`
+                  ? `${signedDollars(t.pnl ?? 0n)}, paid ${dollars(wholeCents(t.amount))}`
                   : t.kind === 'liquidated'
                     ? 'Liquidated'
                     : '—'}

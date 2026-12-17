@@ -132,6 +132,7 @@ export function PriceChart({
 
     let lo = Math.min(...values)
     let hi = Math.max(...values)
+    const top = hi
     const reach = Math.max((hi - lo) * LINE_REACH, last * 0.015)
     const near = lines.filter((l) => l.price >= lo - reach && l.price <= hi + reach)
     for (const l of near) {
@@ -174,10 +175,12 @@ export function PriceChart({
     }
 
     const chipDigits = Math.max(4, digits + 1)
+    // Compared with the prices themselves: the range above may have been
+    // stretched past a line that is out of reach.
     const beyond = lines.filter((l) => !near.includes(l))
     const edges = beyond.map((l) => {
-      const above = l.price > hi
-      const k = beyond.filter((e) => e.price > hi === above).indexOf(l)
+      const above = l.price > top
+      const k = beyond.filter((e) => e.price > top === above).indexOf(l)
       return {
         y: above ? TOP + 4 + k * 20 : priceBottom - 20 - k * 20,
         tone: l.tone,

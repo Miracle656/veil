@@ -97,6 +97,15 @@ describe('AllowPanel', () => {
     expect(onReadAgain).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the list it last read, says it may be old, and claims no amount', () => {
+    const { container, onReadAgain } = open({ unread: true, spent: null })
+    screen.getByText(/may be out of date/)
+    expect(container.textContent).toContain('— of 3 XLM spent')
+    expect(within(screen.getByTestId('recipient-list')).getAllByRole('listitem')).toHaveLength(1)
+    fireEvent.click(button('Try again'))
+    expect(onReadAgain).toHaveBeenCalledTimes(1)
+  })
+
   it('refuses a muxed address on the page, before any passkey prompt', () => {
     const { onChange } = open()
     const muxed = StrKey.encodeMed25519PublicKey(
@@ -133,15 +142,15 @@ describe('AgentPanel', () => {
   function open(props: Partial<React.ComponentProps<typeof AgentPanel>> = {}) {
     const onTry = jest.fn()
     const onSelfAdd = jest.fn()
-    render(
+    const { unmount } = render(
       <AgentPanel
-        shops={shops} list={[cafe.address]} received={{}} keyRemoved={false} log={[]} busy={null} step={null}
+        shops={shops} list={[cafe.address]} received={{}} unread={false} keyRemoved={false} log={[]} busy={null} step={null}
         onTry={onTry} onSelfAdd={onSelfAdd} {...props}
       >
         {null}
       </AgentPanel>,
     )
-    return { onTry, onSelfAdd }
+    return { onTry, onSelfAdd, unmount }
   }
   const card = (name: string) => screen.getByText(name, { selector: '.veil-shop__name' }).closest('li')!
 
@@ -155,20 +164,25 @@ describe('AgentPanel', () => {
     expect(onTry.mock.calls).toEqual([[market, 'x402'], [market, 'direct']])
   })
 
-  it('says nothing about the list before it is read', () => {
-    open({ list: null })
+  it('says nothing about the list before it is read, or when it could not be', () => {
+    const { unmount } = open({ list: null })
     expect(card('Cafe').textContent).not.toMatch(/on your list/i)
+    expect(card('Cafe').querySelector('.skeleton')).not.toBeNull()
+    unmount()
+    open({ list: null, unread: true })
+    expect(card('Cafe').textContent).toContain('List not read')
+    expect(card('Cafe').querySelector('.skeleton')).toBeNull()
   })
 
   it("shows each shop's latest outcome on its own card", () => {
     open({
       received: { [cafe.address]: 1 },
       log: [
-        entry(2, { about: cafe.address, tone: 'refused', text: 'Cafe is not on the list.' }),
+        entry(2, { about: cafe.address, tone: 'refused', text: 'Cafe was not on the list.' }),
         entry(1, { about: cafe.address, text: 'Paid Cafe 1 XLM.' }),
       ],
     })
-    expect(card('Cafe').textContent).toContain('Refused by the wallet. Cafe is not on the list.')
+    expect(card('Cafe').textContent).toContain('Refused by the wallet. Cafe was not on the list.')
     expect(card('Cafe').textContent).toContain('got 1 XLM')
     expect(card('Cafe').textContent).not.toContain('Paid Cafe')
     expect(card('Cafe').dataset.tone).toBe('refused')
@@ -229,14 +243,14 @@ describe('AgentBar and ActivityLog', () => {
     render(
       <ActivityLog
         log={[
-          { id: 2, who: 'Agent', tone: 'refused', text: 'Cafe is not on the list.' },
+          { id: 2, who: 'Agent', tone: 'refused', text: 'Cafe was not on the list.' },
           { id: 1, who: 'You', tone: 'failed', text: 'Adding Cafe failed: timeout' },
           { id: 0, who: 'You', tone: 'done', text: 'Added Cafe.', proof: { hash, feeXlm: 0.0127, byVeil: true } },
         ]}
       />,
     )
     const [refused, failed, done] = screen.getAllByRole('listitem')
-    expect(refused.textContent).toBe('Agent: Refused by the wallet. Cafe is not on the list.')
+    expect(refused.textContent).toBe('Agent: Refused by the wallet. Cafe was not on the list.')
     expect(failed.textContent).not.toContain('Refused')
     expect(within(done).getByRole('link').getAttribute('href')).toBe(`https://stellar.expert/explorer/testnet/tx/${hash}`)
     expect(done.textContent).toContain('fee 0.0127 XLM, paid by Veil')

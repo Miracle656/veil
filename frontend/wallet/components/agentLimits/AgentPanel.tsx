@@ -24,6 +24,7 @@ export function AgentPanel({
   shops,
   list,
   received,
+  unread,
   keyRemoved,
   log,
   busy,
@@ -33,9 +34,12 @@ export function AgentPanel({
   children,
 }: {
   shops: Shop[]
+  /** The addresses on the list. Null while it is read, and when it could not be. */
   list: string[] | null
   /** What each shop has received, by address. */
   received: Record<string, number>
+  /** The last try to read the network failed. */
+  unread: boolean
   keyRemoved: boolean
   log: Entry[]
   busy: string | null
@@ -97,7 +101,11 @@ export function AgentPanel({
                     {keyRemoved ? (
                       'Key taken away'
                     ) : list === null ? (
-                      <Pending label="Reading the list" />
+                      unread ? (
+                        'List not read'
+                      ) : (
+                        <Pending label="Reading the list" />
+                      )
                     ) : list.includes(shop.address) ? (
                       'On your list'
                     ) : (
