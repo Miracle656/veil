@@ -138,6 +138,17 @@ wallet, and the delivery route runs in-process, as the page calls it.
 
 The two Base Sepolia transactions cost about 0.000001 ETH in gas.
 
+Then through the page itself: `/receive/other-chain` on a phone-sized screen,
+with a stand-in EVM wallet signing with the same test key, where MetaMask
+would. The page allowed and burned 1 USDC (`0xa9abd466…3f2f`,
+`0x494e9918…c457`). 25 seconds after Send it said "Delivered 0.99987 USDC to
+your wallet address. Veil paid the Stellar fee of 0.0092853 XLM." The delivery
+is `27026a79…3261` (ledger 6293304), and the wallet then held 1.99974 USDC.
+
+The first delivery cost 0.0564025 XLM and the second 0.0092853 XLM. The first
+also created the wallet's USDC balance on Stellar, a new persistent entry.
+Every delivery creates one entry, which marks Circle's nonce as used.
+
 ## Not built
 
 - **Mainnet.** It needs Circle's mainnet attestation service and forwarder
