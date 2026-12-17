@@ -3,6 +3,7 @@
 //! passkey signer and an ML-DSA-65 signer that must both sign.
 
 mod allowance;
+mod allowlist;
 mod harness;
 mod hybrid;
 mod interop;

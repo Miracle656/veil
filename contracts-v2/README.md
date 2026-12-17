@@ -18,7 +18,8 @@ upgraded and only knows passkey keys. Background: `../docs/CONTRACTS_V2.md`.
 | `ed25519-verifier` | Checks Ed25519 signatures, for private accounts (ADR 0007) | OpenZeppelin library, example wrapper unchanged | Library: yes. Wrapper: no. |
 | `mldsa-verifier` | Checks ML-DSA-65 signatures with the Protocol 30 host function (CAP-87) | **Veil's own code**, about 60 lines of logic | **No** |
 | `spending-limit-policy` | Caps what one limited key may send per period, for allowances (ADR 0008) | OpenZeppelin library, example wrapper unchanged | Library: yes. Wrapper: no. |
-| `tests` | 37 tests that run the built Wasm in a Protocol 30 host | Veil | n/a |
+| `recipient-allowlist-policy` | Lets an allowance pay listed recipients only (ADR 0009) | **Veil's own code**, written against the OpenZeppelin 0.8.0 `Policy` trait | **No** |
+| `tests` | 49 tests that run the built Wasm in a Protocol 30 host | Veil | n/a |
 
 "Audited" means OpenZeppelin's own audits of their library, most recently
 `Stellar Contracts Library v0.8.0 Audit.pdf` in their repository. The
@@ -72,7 +73,9 @@ have no owner, no storage and no upgrade function.
 - **Allowances.** The owner can give one limited key (the assistant, a
   subscription) a budget in one token per rolling period, with no passkey
   prompt. The owner's own two keys are never limited by it and are the only
-  thing that can grant or remove it. See `../docs/adr/0008-allowances.md`,
+  thing that can grant or remove it. An allowance can also be limited to a
+  list of recipients, which only those two keys can change. See
+  `../docs/adr/0008-allowances.md` and `../docs/adr/0009-recipient-allowlist.md`,
   including what a limit does not protect against.
 - **No guardian recovery with a timelock.** It is not in the library. A second
   device is a second rule with its own two keys.
@@ -93,7 +96,7 @@ have no owner, no storage and no upgrade function.
 A hybrid token transfer in the test host: about 8.3 M instructions (the limit
 per transaction is 400 M). Wasm sizes: account 47.5 KB, webauthn verifier
 12.3 KB, factory 7.1 KB, ML-DSA verifier 2.2 KB, Ed25519 verifier 1.8 KB, spending-limit policy
-16.4 KB.
+16.4 KB, recipient allowlist policy 13.9 KB.
 
 On testnet (2026-12-08, `npm run v2:e2e` in `sdk/`): deploying all five
 contracts cost 7.0 XLM. Creating a wallet cost 0.03 XLM. A payment cost
@@ -105,6 +108,13 @@ granting one cost 0.036 XLM, the first payment under it 0.09 XLM (3.3 M
 instructions, 1.7 KB; it writes the policy's record for the first time), and
 removing it 0.003 XLM. A payment over the limit, an attempt by the allowance
 key to grant itself more, and a payment after removal were all refused.
+
+Recipient lists (2026-12-15, the same script with `VEIL_V2_RECIPIENT_ALLOWLIST`
+also set): granting an allowance with both policies cost 0.093 XLM, the first
+payment to a listed merchant 0.159 XLM (4.0 M instructions, 2.0 KB) against
+0.137 XLM (3.4 M, 1.7 KB) without a list in the same run, and the owner adding
+a recipient 0.009 XLM. A payment to an unlisted address, and an
+attempt by the allowance key to add a recipient itself, were both refused.
 
 ## Build and test
 
@@ -136,8 +146,9 @@ A deployment is permanent. See the checklist in `../docs/CONTRACTS_V2.md`.
       no public breadcrumbs, random customer reference, no record holding a
       wallet address and a fee-payer address together.
 - [x] Allowances on testnet: grant, spend, over-limit refusal, revoke.
-- [ ] Independent review of `mldsa-verifier` and the five wrappers.
-- [ ] Reproducible build in CI; record the six hashes in
+- [ ] Independent review of `mldsa-verifier`, `recipient-allowlist-policy`
+      and the five wrappers.
+- [ ] Reproducible build in CI; record the seven hashes in
       `../contracts/expected-hashes.json`.
 - [ ] App integration: create v2 wallet, one-prompt hybrid signing, the
       "move my funds" screen, fallback for no-PRF passkey managers.

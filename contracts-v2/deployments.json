@@ -10,6 +10,9 @@
     "mldsa_verifier": "CAWZUF7MHV7BFP4ALC6XE2R3BODOXHAVSHNDNKVRQFOVS7JZERYU2RBF",
     "spending_limit_policy": "CBG7FI7SAMPTGHHDPELVBXX5WGKABBOGVFUZIQPMGIX5U3UXRMIN6WG6",
     "spending_limit_policy_deployed": "2026-12-09",
+    "recipient_allowlist_policy": "CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC",
+    "recipient_allowlist_policy_deployed": "2026-12-15",
+    "recipient_allowlist_policy_wasm_hash": "157b8d38e557f6f0d0dfaf2e2eac264e1fb56aaee81abc38e139c1cfb506ac7c",
     "factory": "CC3GFER4VCPVFK6E6BHJRO3WTKYFI4E2NBOUPABL47R65ST6SLPLOOIJ"
   }
 }
