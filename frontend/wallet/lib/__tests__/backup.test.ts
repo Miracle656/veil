@@ -178,7 +178,8 @@ describe('backupWallet / restoreWallet round-trip', () => {
     const blob = await backend.get(id)
     expect(blob).not.toBeNull()
     expect(blob!).not.toContain(ADDRESS)
-    expect(blob!).not.toContain('USD')
+    // A whole word: the ciphertext is random base64, which can hold three letters like 'USD' by chance.
+    expect(blob!).not.toContain('currency')
     const env = deserializeBackup(blob!)
     expect(env.algorithm).toBe('AES-GCM')
     expect(env.kdf).toBe('PBKDF2')

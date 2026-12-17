@@ -48,10 +48,7 @@ export function TabBar() {
   return (
     <nav
       aria-label="Primary"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-30 flex items-stretch border-t border-border-dim bg-near-black/95 backdrop-blur"
-      // The inset reads 0 until the document opts into `viewport-fit=cover`;
-      // the floor keeps the row off the very edge of a device without one.
-      style={{ paddingBottom: 'max(6px, env(safe-area-inset-bottom))' }}
+      className="veil-tabbar"
     >
       {TABS.map(({ href, label, Icon }) => {
         const active = pathname === href
@@ -60,18 +57,11 @@ export function TabBar() {
             key={href}
             href={href}
             aria-current={active ? 'page' : undefined}
-            className="flex-1 flex flex-col items-center gap-[3px] pt-[10px] pb-[6px] transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gold"
-            style={{ color: active ? 'var(--gold)' : 'rgba(246,247,248,0.55)' }}
           >
             {/* The link's accessible name is the visible label below it, so the
                 glyph is decorative to a screen reader. */}
-            <Icon size={20} strokeWidth={1.5} aria-hidden="true" />
-            <span
-              className="text-[10.5px] leading-none"
-              style={{ fontWeight: active ? 600 : 500, letterSpacing: '0.01em' }}
-            >
-              {label}
-            </span>
+            <Icon size={22} strokeWidth={1.75} aria-hidden="true" />
+            <span>{label}</span>
           </Link>
         )
       })}

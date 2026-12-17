@@ -1,0 +1,79 @@
+/* Agent limits (app/agent-limits/AgentLimits.tsx). What to do next is the block
+   of colour: first the test wallet, then the agent's key, then the shops it
+   tries. What stands beside it is a plain surface until its turn comes. */
+
+.veil-agent { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; }
+.veil-agent__top { display: grid; gap: 28px; }
+
+/* Where you are: a line over each step, in colour as far as you have come. */
+.veil-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; list-style: none; }
+.veil-steps li { padding-top: 14px; border-top: 3px solid var(--line); font-size: 1rem; font-weight: 600; line-height: 1.35; color: var(--muted); }
+.veil-steps li > :is(span, svg) { display: inline; margin-right: 9px; vertical-align: -0.15em; }
+.veil-steps li > span { vertical-align: baseline; }
+.veil-steps li[data-state='now'] { border-color: var(--lilac); color: var(--fg); }
+.veil-steps li[data-state='done'] { border-color: var(--lilac); }
+
+.veil-agent-grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'stage' 'allow' 'log'; }
+.veil-agent-grid > [data-area='stage'] { grid-area: stage; }
+.veil-agent-grid > [data-area='allow'] { grid-area: allow; }
+.veil-agent-grid > [data-area='log'] { grid-area: log; padding-top: 24px; }
+@container (min-width: 860px) {
+  .veil-agent-grid { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr; grid-template-areas: 'stage allow' 'log allow'; }
+  .veil-agent-grid > [data-area='allow'] { align-self: start; }
+}
+
+/* Before the agent has its key. */
+.veil-agent-stage { gap: 16px; transition: background 400ms var(--ease); }
+.veil-agent-title { max-width: 16ch; font-family: var(--font-anton), Anton, Impact, sans-serif; font-size: clamp(2.25rem, 6.4cqi, 4.5rem); line-height: 1.02; letter-spacing: 0.005em; text-transform: uppercase; }
+.veil-agent-stage__go { display: grid; justify-items: start; gap: 14px; margin-top: 10px; }
+.veil-agent-stage__go .veil-small { max-width: 60ch; }
+
+/* With its key: each thing it can try, and what the wallet said. */
+.veil-agent-does { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; width: 100%; }
+.veil-shops { width: 100%; margin-top: 8px; border-block: 1px solid var(--line); list-style: none; }
+.veil-shop { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 6px 14px; padding: 16px 0; }
+.veil-shop + .veil-shop { border-top: 1px solid var(--line); }
+.veil-shop.is-self { grid-template-columns: minmax(0, 1fr) auto; }
+.veil-shop__name { font-size: 1.0625rem; font-weight: 600; line-height: 1.35; }
+.veil-shop__name small { display: block; font-size: 0.9375rem; font-weight: 400; color: var(--muted); }
+.veil-shop__last { grid-column: 2 / -1; animation: veil-enter 450ms var(--ease) backwards; }
+.veil-shop.is-self .veil-shop__last { grid-column: 1 / -1; }
+.veil-shop .veil-btn { min-width: 108px; }
+
+.veil-outcome { display: flex; gap: 10px; font-size: 0.9375rem; line-height: 1.5; }
+.veil-outcome > svg { flex: none; margin-top: 2px; }
+.veil-outcome b { font-weight: 600; }
+.veil-outcome[data-tone='done'] > svg { color: var(--up); }
+.veil-outcome[data-tone='refused'] > svg, .veil-outcome[data-tone='refused'] b { color: var(--down); }
+
+.veil-assistant { display: grid; gap: 14px; width: 100%; margin-top: 20px; }
+.veil-assistant form { display: flex; gap: 8px; }
+.veil-assistant form .input-field { min-width: 0; }
+.veil-assistant__said { display: grid; gap: 12px; font-size: 1rem; line-height: 1.55; }
+.veil-assistant__said p > span { font-weight: 600; }
+
+/* What you allow. */
+.veil-meter { display: block; height: 8px; margin-top: 12px; overflow: hidden; border-radius: 100px; background: var(--track); }
+.veil-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--lilac); transition: width 600ms var(--ease); }
+.veil-payees { list-style: none; }
+.veil-payees li { display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.veil-payees li > span { display: grid; flex: 1; gap: 1px; min-width: 0; font-size: 0.9375rem; color: var(--muted); }
+.veil-payees li > span > strong { font-size: 1rem; font-weight: 600; color: var(--fg); }
+.veil-payees li > span > a { font-size: 0.875rem; }
+.veil-payees li > span > a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.veil-payees.is-off li, .veil-payees.is-off li > span > strong { color: var(--muted); }
+.veil-unread { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; font-size: 0.9375rem; line-height: 1.5; color: var(--muted); }
+.veil-unread > button { flex-shrink: 0; padding: 8px 0; }
+
+.veil-log { margin-top: 12px; list-style: none; border-top: 1px solid var(--line); }
+.veil-log li { display: grid; gap: 4px 24px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.veil-log__proof { padding-left: 28px; font-size: 0.9375rem; color: var(--muted); }
+@container (min-width: 860px) {
+  .veil-log li { grid-template-columns: minmax(0, 1fr) auto; }
+  .veil-log__proof { padding-left: 0; text-align: right; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veil-shop__last { animation: none; }
+  .veil-meter > span, .veil-agent-stage { transition: none; }
+}

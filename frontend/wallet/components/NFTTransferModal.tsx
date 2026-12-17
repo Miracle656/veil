@@ -70,7 +70,7 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
       <div
         style={{
           background: 'var(--surface-md, #16181b)',
-          border: '1px solid var(--border-dim, rgba(246, 247, 248, 0.12))',
+          border: '1px solid var(--line)',
           borderRadius: '16px',
           maxWidth: '520px',
           width: '100%',
@@ -88,7 +88,7 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
             <span style={{ fontSize: '0.8125rem', color: 'var(--gold, #FDDA24)', fontWeight: 600 }}>
               CAP-46 transfer
             </span>
-            <h2 id="nft-transfer-title" style={{ margin: '0.25rem 0 0', fontSize: '1.25rem', fontWeight: 600, color: 'var(--off-white)' }}>
+            <h2 id="nft-transfer-title" style={{ margin: '0.25rem 0 0', fontSize: '1.25rem', fontWeight: 600, color: 'var(--fg)' }}>
               Transfer Token #{token.tokenId}
             </h2>
           </div>
@@ -98,7 +98,7 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
             style={{
               background: 'var(--surface, #1e2024)',
               border: 'none',
-              color: 'var(--text-muted, rgba(246,247,248,0.6))',
+              color: 'var(--muted)',
               width: '32px',
               height: '32px',
               borderRadius: '50%',
@@ -115,9 +115,9 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           {/* Token Summary */}
-          <div style={{ background: 'var(--surface, #1e2024)', padding: '0.875rem 1rem', borderRadius: '10px', border: '1px solid var(--border-dim)' }}>
-            <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Item</div>
-            <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--off-white)' }}>{token.name}</div>
+          <div style={{ background: 'var(--surface, #1e2024)', padding: '0.875rem 1rem', borderRadius: '10px', border: '1px solid var(--line)' }}>
+            <div style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginBottom: '0.2rem' }}>Item</div>
+            <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--fg)' }}>{token.name}</div>
             {boundName && (
               <div style={{ marginTop: '0.35rem', fontSize: '0.8125rem', color: 'var(--teal, #00FFC8)' }}>
                 Bound name: <strong>{boundName}</strong>
@@ -127,7 +127,7 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
 
           {/* Recipient Address */}
           <div>
-            <label htmlFor="nft-recipient-input" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+            <label htmlFor="nft-recipient-input" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--muted)', marginBottom: '0.5rem' }}>
               Recipient Stellar Address
             </label>
             <input
@@ -143,10 +143,10 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
               style={{
                 width: '100%',
                 background: 'var(--surface, #1e2024)',
-                border: '1px solid var(--border-dim, rgba(246, 247, 248, 0.2))',
+                border: '1px solid var(--line)',
                 borderRadius: '8px',
                 padding: '0.75rem 1rem',
-                color: 'var(--off-white)',
+                color: 'var(--fg)',
                 fontSize: '0.875rem',
                 fontFamily: 'Inconsolata, monospace',
                 boxSizing: 'border-box',
@@ -174,7 +174,7 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
                   {warningCopy.title}
                 </span>
               </div>
-              <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--off-white)', lineHeight: 1.5 }}>
+              <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--fg)', lineHeight: 1.5 }}>
                 {warningCopy.consequence}
               </p>
               <label
@@ -183,7 +183,7 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
                   alignItems: 'flex-start',
                   gap: '0.625rem',
                   fontSize: '0.8125rem',
-                  color: 'var(--off-white)',
+                  color: 'var(--fg)',
                   cursor: 'pointer',
                   marginTop: '0.25rem',
                   userSelect: 'none',
@@ -231,8 +231,8 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
                 flex: 1,
                 padding: '0.75rem',
                 background: 'var(--surface, #1e2024)',
-                border: '1px solid var(--border-dim)',
-                color: 'var(--off-white)',
+                border: '1px solid var(--line)',
+                color: 'var(--fg)',
                 borderRadius: '8px',
                 fontSize: '0.875rem',
                 fontWeight: 500,
@@ -250,7 +250,7 @@ export function NFTTransferModal({ token, isOpen, onClose, onTransfer }: NFTTran
                 padding: '0.75rem',
                 background: hasName && !warningConfirmed ? 'var(--surface-md, #2a2e35)' : 'var(--teal, #00FFC8)',
                 border: 'none',
-                color: hasName && !warningConfirmed ? 'var(--text-muted, rgba(246,247,248,0.4))' : '#000',
+                color: hasName && !warningConfirmed ? 'var(--muted)' : '#000',
                 borderRadius: '8px',
                 fontSize: '0.875rem',
                 fontWeight: 600,

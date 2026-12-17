@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 
-import { BASE_SEPOLIA, SELECTORS, parseForwardRecipient, hexToBytes } from '../cctp'
+import { BASE_SEPOLIA, SELECTORS, SOURCE_CHAINS, parseForwardRecipient, hexToBytes } from '../cctp'
 import {
   askDelivery,
   depositRecipient,
@@ -13,10 +13,12 @@ import {
   waitForDelivery,
   type Eip1193,
 } from '../cctpDeposit'
+import { forgetAllUnfinished, unfinishedTransfers } from '../unfinishedTransfers'
 
 const FROM = '0x2fd58815305aae7a561bcf01f9262972531f7b13'
 const WALLET = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'
 const noSleep = async () => undefined
+const ASKED = { domain: 6, hash: '0xab' }
 
 /** An EVM wallet holding `allowance` for Circle's token messenger, whose transactions end with `status`. */
 function fakeWallet(allowance: bigint, status = '0x1') {
@@ -45,7 +47,7 @@ describe('sendDeposit', () => {
     const { provider, sent } = fakeWallet(0n)
     const steps: string[] = []
     const hash = await sendDeposit({
-      provider, chain: BASE_SEPOLIA, from: FROM, recipient: WALLET, amount: 2_000_000n, feeBps: 1.3,
+      provider, chain: BASE_SEPOLIA, from: FROM, wallet: WALLET, recipient: WALLET, amount: 2_000_000n, feeBps: 1.3,
       onStep: (step) => steps.push(step), sleep: noSleep,
     })
     expect(steps).toEqual(['approving', 'burning'])
@@ -60,7 +62,7 @@ describe('sendDeposit', () => {
 
   it('skips the approval when Circle may already take enough, and burns Standard without a fee', async () => {
     const { provider, sent } = fakeWallet(5_000_000n)
-    await sendDeposit({ provider, chain: BASE_SEPOLIA, from: FROM, recipient: WALLET, amount: 2_000_000n, feeBps: null, onStep: () => undefined, sleep: noSleep })
+    await sendDeposit({ provider, chain: BASE_SEPOLIA, from: FROM, wallet: WALLET, recipient: WALLET, amount: 2_000_000n, feeBps: null, onStep: () => undefined, sleep: noSleep })
     expect(sent).toHaveLength(1)
     const words = sent[0].data.slice(10).match(/.{64}/g) ?? []
     expect(BigInt('0x' + words[5])).toBe(0n)
@@ -70,23 +72,62 @@ describe('sendDeposit', () => {
   it('stops when a transaction fails on the source chain', async () => {
     const { provider } = fakeWallet(5_000_000n, '0x0')
     await expect(
-      sendDeposit({ provider, chain: BASE_SEPOLIA, from: FROM, recipient: WALLET, amount: 1n, feeBps: null, onStep: () => undefined, sleep: noSleep }),
+      sendDeposit({ provider, chain: BASE_SEPOLIA, from: FROM, wallet: WALLET, recipient: WALLET, amount: 1n, feeBps: null, onStep: () => undefined, sleep: noSleep }),
     ).rejects.toThrow('The transaction failed on Base Sepolia.')
   })
 })
 
-describe('the EVM wallet', () => {
-  it('switches to the source chain, and adds it first if the wallet does not know it', async () => {
-    const calls: string[] = []
-    const provider: Eip1193 = {
-      request: async ({ method }) => {
-        calls.push(method)
-        if (method === 'wallet_switchEthereumChain' && calls.length === 1) throw Object.assign(new Error('unknown chain'), { code: 4902 })
+/** An EVM wallet on Ethereum Sepolia that knows `known`, and either moves to a chain it adds or stays put. */
+function chainWallet(known: number[], { movesOnAdd = false, obeys = true } = {}) {
+  const added: { chainName: string; nativeCurrency: { symbol: string } }[] = []
+  const knows = new Set(known)
+  let on = 11155111
+  const provider: Eip1193 = {
+    request: async ({ method, params }) => {
+      const [first] = (params as { chainId: string }[] | undefined) ?? []
+      if (method === 'eth_chainId') return '0x' + on.toString(16)
+      const to = Number(first.chainId)
+      if (method === 'wallet_addEthereumChain') {
+        added.push(first as never)
+        knows.add(to)
+        if (movesOnAdd) on = to
         return null
-      },
-    }
-    await switchToChain(provider, BASE_SEPOLIA)
-    expect(calls).toEqual(['wallet_switchEthereumChain', 'wallet_addEthereumChain'])
+      }
+      if (method !== 'wallet_switchEthereumChain') throw new Error(`unexpected ${method}`)
+      if (!knows.has(to)) throw Object.assign(new Error('unknown chain'), { code: 4902 })
+      if (obeys) on = to
+      return null
+    },
+  }
+  return { provider, added, where: () => on }
+}
+
+describe('the EVM wallet', () => {
+  const polygon = SOURCE_CHAINS.find((c) => c.name === 'Polygon Amoy')!
+
+  it('moves to a source chain it knows, without adding it', async () => {
+    const wallet = chainWallet([BASE_SEPOLIA.chainId])
+    await switchToChain(wallet.provider, BASE_SEPOLIA)
+    expect(wallet.where()).toBe(BASE_SEPOLIA.chainId)
+    expect(wallet.added).toEqual([])
+  })
+
+  // Breaks: the burn is asked for on whatever chain the wallet was left on.
+  it.each([
+    ['moves there by itself', true],
+    ['stays where it was', false],
+  ])('adds a chain it does not know, with its own gas coin, when adding one %s', async (_case, movesOnAdd) => {
+    const wallet = chainWallet([], { movesOnAdd })
+    await switchToChain(wallet.provider, polygon)
+    expect(wallet.where()).toBe(polygon.chainId)
+    expect(wallet.added).toEqual([expect.objectContaining({ chainName: 'Polygon Amoy', nativeCurrency: { name: 'POL', symbol: 'POL', decimals: 18 } })])
+  })
+
+  it('stops when the wallet says yes and stays on another chain', async () => {
+    const wallet = chainWallet([BASE_SEPOLIA.chainId], { obeys: false })
+    await expect(switchToChain(wallet.provider, BASE_SEPOLIA)).rejects.toThrow(
+      'Your EVM wallet is on another chain. Switch it to Base Sepolia and try again.',
+    )
   })
 
   it('explains a declined request plainly', () => {
@@ -120,17 +161,40 @@ describe('asking Veil to deliver', () => {
       return new Response(JSON.stringify(next.body), { status: next.status })
     })
     const seen: string[] = []
-    const done = await waitForDelivery(6, '0xab', (d) => seen.push(d), { fetchImpl, sleep: noSleep })
+    const done = await waitForDelivery(WALLET, ASKED, (d) => seen.push(d), { fetchImpl, sleep: noSleep })
     expect(seen).toEqual(['one', 'two'])
-    expect(done.status).toBe('already-delivered')
+    expect(done?.status).toBe('already-delivered')
   })
 
-  it('gives up after its time is up', async () => {
+  const stillWaiting = () =>
+    jest.fn(async () => new Response(JSON.stringify({ status: 'waiting', detail: 'still' }), { status: 202 }))
+
+  it('stops asking after its time is up, which is not an error', async () => {
     let clock = 0
-    const fetchImpl = jest.fn(async () => new Response(JSON.stringify({ status: 'waiting', detail: 'still' }), { status: 202 }))
+    const fetchImpl = stillWaiting()
     await expect(
-      waitForDelivery(6, '0xab', () => undefined, { fetchImpl, sleep: async () => { clock += 10_000 }, now: () => clock, timeoutMs: 25_000 }),
-    ).rejects.toThrow(/has not attested it yet/)
+      waitForDelivery(WALLET, ASKED, () => undefined, { fetchImpl, sleep: async () => { clock += 10_000 }, now: () => clock, timeoutMs: 25_000 }),
+    ).resolves.toBeNull()
+    expect(fetchImpl).toHaveBeenCalledTimes(4)
+  })
+
+  it('stops between two questions as soon as it is told to', async () => {
+    const stop = new AbortController()
+    const fetchImpl = stillWaiting()
+    // The real pause of five seconds: the test would time out if it were sat through.
+    const wait = waitForDelivery(WALLET, ASKED, () => setTimeout(() => stop.abort(), 10), { fetchImpl, signal: stop.signal })
+    await expect(wait).resolves.toBeNull()
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  }, 2000)
+
+  it('still says so when the question it was stopped in delivered it', async () => {
+    const stop = new AbortController()
+    const fetchImpl = jest.fn(async () => {
+      stop.abort()
+      return new Response(JSON.stringify({ status: 'already-delivered', recipient: WALLET, amount: '2' }), { status: 200 })
+    })
+    const done = await waitForDelivery(WALLET, ASKED, () => undefined, { fetchImpl, signal: stop.signal })
+    expect(done?.status).toBe('already-delivered')
   })
 })
 
@@ -171,5 +235,91 @@ describe("this server's delivery", () => {
 
   it('is off when the server says so', async () => {
     await expect(fetchDeliveryInfo(jest.fn(async () => new Response('{}', { status: 503 })))).resolves.toBeNull()
+  })
+})
+
+describe('a transfer that has not arrived yet', () => {
+  const stored: Record<string, string> = {}
+  beforeAll(() => {
+    // Enough of localStorage for this: its keys are its own properties, as in a browser.
+    const methods = {
+      getItem: (key: string) => stored[key] ?? null,
+      setItem: (key: string, value: string) => void (stored[key] = value),
+      removeItem: (key: string) => void delete stored[key],
+    }
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: Object.setPrototypeOf(stored, methods) as Storage,
+    })
+  })
+  beforeEach(() => {
+    for (const key of Object.keys(stored)) delete stored[key]
+  })
+  afterAll(() => {
+    delete (globalThis as { localStorage?: unknown }).localStorage
+  })
+
+  const OTHER_WALLET = WALLET.replace('CDS2', 'CDS3')
+  const LINEA = SOURCE_CHAINS.find((c) => c.name === 'Linea Sepolia')!
+  const burnHash = (pair: string) => '0x' + pair.repeat(32)
+  const FIRST = { domain: LINEA.domain, hash: burnHash('aa') }
+  const SECOND = { domain: BASE_SEPOLIA.domain, hash: burnHash('bb') }
+
+  /** An EVM wallet whose burn is `hash`, and whose chain answers `receipt`. */
+  const burnWith = (hash: string, receipt: () => unknown = () => ({ status: '0x1' })): Eip1193 => ({
+    request: async ({ method }) => {
+      if (method === 'eth_call') return '0x' + (10n ** 12n).toString(16).padStart(64, '0')
+      if (method === 'eth_sendTransaction') return hash
+      return receipt()
+    },
+  })
+  const send = (provider: Eip1193, chain = BASE_SEPOLIA) =>
+    sendDeposit({
+      provider, chain, from: FROM, wallet: WALLET, recipient: WALLET, amount: 1_000_000n, feeBps: null,
+      onStep: () => undefined, sleep: noSleep,
+    })
+  const answer = (status: string) => (async () =>
+    new Response(JSON.stringify({ status, recipient: WALLET, amount: '1' }), { status: 200 })) as typeof fetch
+  const deliver = (transfer: { domain: number; hash: string }) =>
+    waitForDelivery(WALLET, transfer, () => undefined, { fetchImpl: answer('already-delivered') })
+
+  it('is kept once it leaves, whatever is sent after it, until it is delivered itself', async () => {
+    await send(burnWith(FIRST.hash), LINEA)
+    await send(burnWith(SECOND.hash))
+    expect(unfinishedTransfers(WALLET)).toEqual([SECOND, FIRST])
+    await deliver(SECOND)
+    expect(unfinishedTransfers(WALLET)).toEqual([FIRST])
+    await deliver(FIRST)
+    expect(unfinishedTransfers(WALLET)).toEqual([])
+    expect(Object.keys(stored)).toEqual([])
+  })
+
+  it('is kept when its chain cannot be read, because it may still have left', async () => {
+    const failing = burnWith(SECOND.hash, () => { throw new Error('offline') })
+    await expect(send(failing)).rejects.toThrow('offline')
+    expect(unfinishedTransfers(WALLET)).toEqual([SECOND])
+  })
+
+  it('is forgotten when it failed there, because nothing left, and the others are kept', async () => {
+    await send(burnWith(FIRST.hash), LINEA)
+    await expect(send(burnWith(SECOND.hash, () => ({ status: '0x0' })))).rejects.toThrow('failed on Base Sepolia')
+    expect(unfinishedTransfers(WALLET)).toEqual([FIRST])
+  })
+
+  it('belongs to the wallet that sent it, and goes with it', async () => {
+    await send(burnWith(FIRST.hash), LINEA)
+    expect(unfinishedTransfers(OTHER_WALLET)).toEqual([])
+    stored.unrelated = 'kept'
+    forgetAllUnfinished()
+    expect(Object.keys(stored)).toEqual(['unrelated'])
+  })
+
+  it('is ignored when what was stored is not one', async () => {
+    await send(burnWith(FIRST.hash), LINEA)
+    const [key] = Object.keys(stored)
+    for (const bad of ['{', '{}', 'null', '[null]', '[{"domain":6}]', '[{"domain":6,"hash":"0x12"}]', '[{"domain":"6","hash":"' + FIRST.hash + '"}]']) {
+      stored[key] = bad
+      expect(unfinishedTransfers(WALLET)).toEqual([])
+    }
   })
 })

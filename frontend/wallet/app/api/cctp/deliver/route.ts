@@ -9,8 +9,9 @@
  * USDC and hands it to the address in the burn's hook data.
  *
  * GET { relayer, network, sources: [{ name, domain, fastFeeBps }] }: whether
- * this server delivers, and Circle's current Fast fee (the wallet's pages may
- * not call Circle themselves).
+ * this server delivers, the chains it delivers from, and Circle's current Fast
+ * fee for each, null where Circle offers no Fast (the wallet's pages may not
+ * call Circle themselves).
  *
  *   202 { status: 'waiting', detail }    not attested yet: ask again
  *   200 { status: 'delivered', hash, recipient, amount, feeXlm }
@@ -28,9 +29,9 @@
 import { Account, BASE_FEE, Contract, Keypair, Networks, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 
 import {
-  BASE_SEPOLIA,
   CCTP_STELLAR_TESTNET,
   IRIS_SANDBOX,
+  SOURCE_CHAINS,
   checkDeposit,
   fastFeeBps,
   formatStellarUsdc,
@@ -42,7 +43,6 @@ import { createWindowLimiter } from '@/lib/v2/relayPolicy'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-const SOURCES = [BASE_SEPOLIA]
 const MAX_FEE_STROOPS = 10_000_000 // 1 XLM
 /** The page asks every few seconds while Circle attests, so lookups get a loose limit and deliveries a tight one. */
 const LOOKUPS_PER_HOUR = 1_200
@@ -50,6 +50,9 @@ const DELIVERIES_PER_HOUR = 30
 /** Across everyone: what one testnet fee payer will spend in an hour, at most 1 XLM each. */
 const ALL_DELIVERIES_PER_HOUR = 300
 const IRIS_TIMEOUT_MS = 10_000
+/** A visit asks for every chain's fee, and Circle limits how often it may be asked, so an answer is kept. */
+const FEE_KEPT_MS = 5 * 60_000
+const FEE_RETRY_MS = 10_000
 
 const testnet = {
   networkPassphrase: Networks.TESTNET,
@@ -75,11 +78,24 @@ const notOffered = () => json({ error: 'Veil is not delivering cross-chain USDC 
 const callerOf = (req: Request) => req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
 const short = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…` : text)
 
+const fees = new Map<number, { until: number; bps: Promise<number | null> }>()
+/** Circle's Fast fee from `domain`, asked once by everyone who wants it at the same time. */
+function feeFrom(domain: number): Promise<number | null> {
+  const kept = fees.get(domain)
+  if (kept && Date.now() < kept.until) return kept.bps
+  const asked = { until: Date.now() + FEE_KEPT_MS, bps: fastFeeBps(domain) }
+  fees.set(domain, asked)
+  void asked.bps.then((bps) => {
+    if (bps === null) asked.until = Date.now() + FEE_RETRY_MS
+  })
+  return asked.bps
+}
+
 export async function GET() {
   const key = relayerKey()
   if (!key) return notOffered()
   const sources = await Promise.all(
-    SOURCES.map(async ({ name, domain }) => ({ name, domain, fastFeeBps: await fastFeeBps(domain) })),
+    SOURCE_CHAINS.map(async ({ name, domain, fast }) => ({ name, domain, fastFeeBps: fast ? await feeFrom(domain) : null })),
   )
   return json({ relayer: key.publicKey(), network: 'testnet', sources })
 }
@@ -110,10 +126,11 @@ export async function POST(req: Request) {
   if (!key) return notOffered()
 
   const body = (await req.json().catch(() => null)) as { sourceDomain?: unknown; transactionHash?: unknown } | null
-  const source = SOURCES.find((s) => s.domain === body?.sourceDomain)
+  const source = SOURCE_CHAINS.find((s) => s.domain === body?.sourceDomain)
   const hash = typeof body?.transactionHash === 'string' ? body.transactionHash.trim() : ''
   if (!source || !/^0x[0-9a-fA-F]{64}$/.test(hash)) {
-    return json({ error: `Send { sourceDomain, transactionHash }: ${BASE_SEPOLIA.name} is domain ${BASE_SEPOLIA.domain}.` }, 400)
+    const domains = SOURCE_CHAINS.map((s) => `${s.domain} (${s.name})`).join(', ')
+    return json({ error: `Send { sourceDomain, transactionHash }. The domains are ${domains}.` }, 400)
   }
   const caller = callerOf(req)
   if (!lookupsByCaller.take(caller)) return json({ error: 'Too many requests from here. Try again within the hour.' }, 429)

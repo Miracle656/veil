@@ -177,7 +177,7 @@ export default function BulkPayoutPage() {
 
         {step === 'input' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)' }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
               Paste a CSV with columns: recipient, amount, asset, issuer (optional for XLM), memo (optional).
             </p>
             <textarea
@@ -196,7 +196,7 @@ export default function BulkPayoutPage() {
                 </p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
                   {parseErrors.map((e, i) => (
-                    <p key={i} style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+                    <p key={i} style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
                       {e.row > 0 ? `Row ${e.row}: ` : ''}{e.message}
                     </p>
                   ))}
@@ -212,19 +212,19 @@ export default function BulkPayoutPage() {
         {step === 'review' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <Card>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', fontWeight: 500, marginBottom: '0.625rem' }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontWeight: 500, marginBottom: '0.625rem' }}>
                 {rows.length} recipient{rows.length === 1 ? '' : 's'}
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 {Object.entries(totals).map(([key, amt]) => (
                   <div key={key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
-                    <span style={{ color: 'rgba(246,247,248,0.6)' }}>{key.split(':')[0]}</span>
-                    <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--gold)' }}>{amt}</span>
+                    <span style={{ color: 'var(--muted)' }}>{key.split(':')[0]}</span>
+                    <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--accent)' }}>{amt}</span>
                   </div>
                 ))}
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                  <span style={{ color: 'rgba(246,247,248,0.4)' }}>Network fee ({rows.length} tx)</span>
-                  <span style={{ fontFamily: 'Inconsolata, monospace', color: 'rgba(246,247,248,0.6)' }}>{feeXlm} XLM</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid var(--line)' }}>
+                  <span style={{ color: 'var(--muted)' }}>Network fee ({rows.length} tx)</span>
+                  <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--muted)' }}>{feeXlm} XLM</span>
                 </div>
               </div>
             </Card>
@@ -236,7 +236,7 @@ export default function BulkPayoutPage() {
             )}
 
             <div style={{ display: 'flex', gap: '0.75rem' }}>
-              <button className="btn" style={{ flex: 1, border: '1px solid var(--border-dim)' }} onClick={() => setStep('input')}>
+              <button className="btn" style={{ flex: 1, border: '1px solid var(--line)' }} onClick={() => setStep('input')}>
                 Back
               </button>
               <button className="btn-gold" style={{ flex: 2 }} onClick={handleSignAndSubmit} disabled={signing}>
@@ -270,7 +270,7 @@ export default function BulkPayoutPage() {
                     style={{
                       fontSize: '0.8125rem',
                       fontFamily: 'Inconsolata, monospace',
-                      color: o.status === 'success' ? 'var(--teal)' : 'rgba(220,38,38,0.9)',
+                      color: o.status === 'success' ? 'var(--up)' : 'rgba(220,38,38,0.9)',
                     }}
                   >
                     {o.status === 'success' ? `✓ ${o.txHash?.slice(0, 10)}…` : `✗ ${o.error}`}

@@ -16,6 +16,7 @@ import {
   RequestType,
   type Network,
 } from '@blend-capital/blend-sdk'
+import { rpcOptions } from '@/lib/rpcOptions'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const net = getNetwork()
@@ -23,6 +24,7 @@ const net = getNetwork()
 const blendNetwork: Network = {
   rpc: net.rpcUrl,
   passphrase: net.networkPassphrase,
+  opts: rpcOptions(net.rpcUrl),
 }
 
 /**
@@ -143,7 +145,11 @@ export async function loadBlendPools(): Promise<BlendPool[]> {
 }
 
 /** Load supply positions for a user across configured pools. */
-export async function loadBlendPositions(userAddress: string): Promise<BlendPosition[]> {
+export async function loadBlendPositions(
+  userAddress: string,
+  /** Throw when a pool cannot be read, instead of leaving its positions out. */
+  { strict = false }: { strict?: boolean } = {},
+): Promise<BlendPosition[]> {
   const poolIds = configuredPoolIds()
   if (poolIds.length === 0) return []
 
@@ -175,6 +181,7 @@ export async function loadBlendPositions(userAddress: string): Promise<BlendPosi
           })
           .filter((item): item is BlendPosition => item !== null)
       } catch (err) {
+        if (strict) throw err
         console.warn(`[blend] failed loading positions for pool ${poolId}:`, err)
         return []
       }

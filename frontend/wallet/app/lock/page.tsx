@@ -3,7 +3,8 @@
 import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { LockKeyhole, KeyRound, AlertCircle } from 'lucide-react'
+import { Shout } from '@/components/defi/Shout'
+import { Front } from '@/components/ui/Front'
 import { computeWalletAddress, useInvisibleWallet } from '@veil/sdk'
 import { ensureFeePayer } from '@/lib/feePayer'
 import { FEE_PAYER_PRF_SALT, type PrfEvaluator } from '@veil/prf'
@@ -184,78 +185,27 @@ export default function LockPage() {
     }
   }, [wallet, router])
 
+  const busy = isUnlocking || wallet.isPending
+
   return (
-    <div
-      className="wallet-shell"
-      style={{ justifyContent: 'center', alignItems: 'center', padding: '2rem 1.25rem' }}
-    >
-      <div style={{ maxWidth: 400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2.5rem' }}>
-        {/* The switcher must sit inside a landmark (axe "region" rule), so it
-            lives inside the main below rather than above it. */}
-
-        <header style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'center' }}>
-           {/* Veil wordmark — Anton ALL CAPS per Stellar brand manual */}
-        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '2rem', letterSpacing: '0.08em', color: 'var(--gold)', userSelect: 'none' }}>
-          VEIL
-        </span>
-        </header>
-       
-        <main style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: '2rem 1.25rem' }}>
-        <div style={{ width: '100%', maxWidth: 260, margin: '0 auto 1.75rem' }}>
-          <NetworkSwitcher />
-        </div>
-        {/* Lock card */}
-        <div
-          className="card"
-          style={{ maxWidth:400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1.75rem'}}
-        >
-          {/* Lock icon */}
-          <div style={{
-            width: 64, height: 64, borderRadius: '50%',
-            background: 'var(--surface-md)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <LockKeyhole size={28} color="rgba(246,247,248,0.6)" strokeWidth={1.5} />
-          </div>
-
-          {/* Copy. This screen is both the way back in after the inactivity
-              lock and the first screen for anyone returning with a wallet, so
-              it does not claim either reason. */}
-          <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', letterSpacing: '-0.01em', color: 'var(--off-white)' }}>
-              Unlock your wallet
-            </h1>
-            <p className='text-muted' style={{ lineHeight: 1.55 }}>
-              Use your passkey to open it. Veil also locks itself after a while with no activity.
-            </p>
-          </div>
-
-          {/* Error state */}
-          {error && (
-            <div style={{
-              width: '100%', display: 'flex', alignItems: 'flex-start', gap: '0.625rem',
-              borderRadius: 12, background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.20)',
-              padding: '0.75rem 1rem',
-            }}>
-              <AlertCircle size={16} color="rgba(252,165,165,1)" strokeWidth={1.5} style={{ flexShrink: 0, marginTop: 2 }} />
-              <p style={{ fontSize: '0.875rem', color: 'rgba(252,165,165,1)', lineHeight: 1.4 }}>{error}</p>
-            </div>
-          )}
-
-          {/* Unlock button — .btn-gold from globals.css */}
-          <button
-            type="button"
-            onClick={handleUnlock}
-            disabled={isUnlocking || wallet.isPending}
-            className="btn-gold"
-          >
-            <KeyRound size={18} strokeWidth={1.75} />
-            {isUnlocking || wallet.isPending ? 'Verifying…' : 'Unlock with passkey'}
-          </button>
-        </div>
-        </main>
+    <Front action={<NetworkSwitcher className="w-[212px]" />}>
+      <div className="veil-open" data-short>
+        <Shout lines={['Unlock your', 'wallet *']} thing="card" />
+        {/* This screen is both the way back in after the inactivity lock and the
+            first one for anyone returning with a wallet, so it does not claim
+            either reason. */}
+        <p className="veil-lead">
+          Use your passkey to open it. Veil also locks itself after a while with no activity.
+        </p>
+        <button type="button" onClick={handleUnlock} disabled={busy} className="veil-btn">
+          {busy ? 'Verifying…' : 'Unlock with passkey'}
+        </button>
+        {error && (
+          <p role="alert" className="veil-error">
+            {error}
+          </p>
+        )}
       </div>
-    </div>
+    </Front>
   )
 }
-

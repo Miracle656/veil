@@ -182,18 +182,18 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
           background: 'var(--surface-raised)',
           borderRadius: '20px 20px 0 0',
           padding: '1.5rem 1.25rem 2rem',
-          border: '1px solid var(--border-dim)',
+          border: '1px solid var(--line)',
         }}
       >
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-          <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.25rem', color: 'var(--off-white)', margin: 0 }}>
+          <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.25rem', color: 'var(--fg)', margin: 0 }}>
             {title}
           </h2>
           <button
             onClick={handleClose}
             aria-label="Close"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(246,247,248,0.4)', fontSize: '1.25rem', lineHeight: 1, padding: '0.25rem' }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', fontSize: '1.25rem', lineHeight: 1, padding: '0.25rem' }}
           >
             ×
           </button>
@@ -202,7 +202,7 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
         {/* Anchor selector */}
         {anchors.length > 1 && (
           <div style={{ marginBottom: '1rem' }}>
-            <label style={{ fontSize: '0.8125rem', color: 'var(--warm-grey)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
+            <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
               Anchor
             </label>
             <select
@@ -211,8 +211,8 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
               disabled={step !== 'idle' && step !== 'error'}
               style={{
                 width: '100%', padding: '0.625rem 0.875rem',
-                background: 'var(--surface-raised)', border: '1px solid var(--border-dim)',
-                borderRadius: '10px', color: 'var(--off-white)', fontSize: '0.9375rem',
+                background: 'var(--surface-raised)', border: '1px solid var(--line)',
+                borderRadius: '10px', color: 'var(--fg)', fontSize: '0.9375rem',
               }}
             >
               {anchors.map(a => <option key={a} value={a}>{a}</option>)}
@@ -222,7 +222,7 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
 
         {/* Asset selector */}
         <div style={{ marginBottom: '1.25rem' }}>
-          <label style={{ fontSize: '0.8125rem', color: 'var(--warm-grey)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
+          <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontFamily: 'Anton, sans-serif', display: 'block', marginBottom: '0.375rem' }}>
             Asset
           </label>
           <select
@@ -231,8 +231,8 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
             disabled={step !== 'idle' && step !== 'error'}
             style={{
               width: '100%', padding: '0.625rem 0.875rem',
-              background: 'var(--surface-raised)', border: '1px solid var(--border-dim)',
-              borderRadius: '10px', color: 'var(--off-white)', fontSize: '0.9375rem',
+              background: 'var(--surface-raised)', border: '1px solid var(--line)',
+              borderRadius: '10px', color: 'var(--fg)', fontSize: '0.9375rem',
             }}
           >
             <option value="USDC">USDC</option>
@@ -242,14 +242,14 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
 
         {/* Status area */}
         {step === 'auth' && (
-          <div style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.625rem', color: 'rgba(246,247,248,0.6)', fontSize: '0.875rem' }}>
+          <div style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.625rem', color: 'var(--muted)', fontSize: '0.875rem' }}>
             <div className="spinner" style={{ width: '14px', height: '14px', flexShrink: 0 }} />
             Authenticating with passkey…
           </div>
         )}
 
         {step === 'opening' && (
-          <div style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.625rem', color: 'rgba(246,247,248,0.6)', fontSize: '0.875rem' }}>
+          <div style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.625rem', color: 'var(--muted)', fontSize: '0.875rem' }}>
             <div className="spinner" style={{ width: '14px', height: '14px', flexShrink: 0 }} />
             Opening anchor…
           </div>
@@ -262,12 +262,12 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
               <StatusBadge status={txStatus} />
             </div>
             {txMessage && (
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', marginTop: '0.375rem' }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.375rem' }}>
                 {txMessage}
               </p>
             )}
             {txId && (
-              <p style={{ fontSize: '0.6875rem', color: 'rgba(246,247,248,0.3)', fontFamily: 'Inconsolata, monospace', marginTop: '0.25rem' }}>
+              <p style={{ fontSize: '0.6875rem', color: 'var(--faint)', fontFamily: 'Inconsolata, monospace', marginTop: '0.25rem' }}>
                 ID: {txId}
               </p>
             )}
@@ -306,7 +306,7 @@ export function DepositModal({ mode, walletAddress, onClose }: Props) {
         {/* Naming no anchor is the honest answer when none is configured, and
             it points at the route that does work here rather than leaving a
             dead button with no explanation. */}
-        <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.3)', textAlign: 'center', marginTop: '0.875rem' }}>
+        <p style={{ fontSize: '0.75rem', color: 'var(--faint)', textAlign: 'center', marginTop: '0.875rem' }}>
           {anchor
             ? `Powered by ${anchor} · SEP-24`
             : 'This deployment has no SEP-24 anchor. Use Buy with naira, or receive from another wallet.'}

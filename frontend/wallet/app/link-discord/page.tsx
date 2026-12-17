@@ -16,6 +16,7 @@
  * of the whole flow, and it is what fake "verification" sites ask for.
  */
 
+import { Pending } from '@/components/ui/primitives'
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -137,7 +138,12 @@ function LinkDiscord() {
   // TypeScript can see it too.
   let body: ReactNode
   if (screen === 'loading') {
-    body = <p className="mt-6 text-sm text-off-white/50">Loading…</p>
+    body = (
+      <div className="mt-6 flex flex-col gap-3 text-sm">
+        <Pending width="70%" label="Loading" />
+        <Pending width="45%" />
+      </div>
+    )
   } else if (screen === 'success' && result) {
     body = (
       <>
@@ -145,29 +151,29 @@ function LinkDiscord() {
           Linked to {info?.discordUsername ?? 'your Discord account'}.
         </h2>
         {!result.inServer ? (
-          <p className="mt-3 text-sm leading-relaxed text-off-white/70">
+          <p className="mt-3 text-sm leading-relaxed text-muted">
             That Discord account is not in the Veil server yet. Join the server and your roles will be added at the
             next daily check, or press Refresh roles there.
           </p>
         ) : result.roles.length > 0 ? (
           <ul className="card mt-5 space-y-2">
             {result.roles.map((role) => (
-              <li key={role} className="font-semibold text-off-white">
+              <li key={role} className="font-semibold text-fg">
                 {role}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-sm leading-relaxed text-off-white/70">
+          <p className="mt-3 text-sm leading-relaxed text-muted">
             No roles yet. They are given for a Veil wallet, a Veil name, a Veil-ian and for using your wallet.
           </p>
         )}
         {result.incomplete ? (
-          <p className="mt-3 text-sm text-off-white/50">
+          <p className="mt-3 text-sm text-muted">
             Some checks could not be finished just now. They will be tried again.
           </p>
         ) : null}
-        <p className="mt-3 text-sm text-off-white/50">
+        <p className="mt-3 text-sm text-muted">
           Your roles are checked again every day. To undo this, use /unlink in the Veil server.
         </p>
         <Link href="/dashboard" className="btn-gold mt-6 inline-flex">
@@ -179,7 +185,7 @@ function LinkDiscord() {
     body = (
       <>
         <h2 className="mt-6 font-lora text-2xl font-semibold">Is your wallet in the Veil app?</h2>
-        <p className="mt-3 text-sm leading-relaxed text-off-white/70">
+        <p className="mt-3 text-sm leading-relaxed text-muted">
           There is no wallet in this browser. If yours is in the Veil app on this phone, open the app to finish.
         </p>
         {code ? (
@@ -187,23 +193,23 @@ function LinkDiscord() {
             <a href={`veil://link-discord?code=${code}`} className="btn-gold mt-6 inline-flex">
               Open the Veil app
             </a>
-            <p className="mt-5 text-sm leading-relaxed text-off-white/70">
+            <p className="mt-5 text-sm leading-relaxed text-muted">
               If nothing happens, open the app yourself, go to <strong>Settings → Link Discord</strong>, and type this
               code:
             </p>
-            <p className="mt-3 font-mono text-3xl tracking-[0.2em] text-gold">{formatLinkCode(code)}</p>
-            <p className="mt-2 text-sm text-off-white/50">
+            <p className="mt-3 font-mono text-3xl tracking-[0.2em] text-accent">{formatLinkCode(code)}</p>
+            <p className="mt-2 text-sm text-muted">
               Link Discord needs the newest version of the app. Update it first if you do not see it in Settings.
             </p>
           </>
         ) : (
-          <p className="mt-3 text-sm leading-relaxed text-off-white/70">
+          <p className="mt-3 text-sm leading-relaxed text-muted">
             In Discord, press <strong>Verify wallet</strong> to get a link and a code.
           </p>
         )}
-        <p className="mt-6 text-sm text-off-white/70">
+        <p className="mt-6 text-sm text-muted">
           Wallet in this browser instead?{' '}
-          <Link href="/" className="text-gold underline">
+          <Link href="/" className="text-accent underline">
             Sign in
           </Link>
           , then open the link from Discord again.
@@ -214,7 +220,7 @@ function LinkDiscord() {
     body = (
       <>
         <h2 className="mt-6 font-lora text-2xl font-semibold">Roles are for mainnet wallets.</h2>
-        <p className="mt-3 text-sm leading-relaxed text-off-white/70">
+        <p className="mt-3 text-sm leading-relaxed text-muted">
           This wallet is on the test network. Switch to mainnet in Settings, then open the link from Discord again.
         </p>
       </>
@@ -222,46 +228,46 @@ function LinkDiscord() {
   } else if (screen === 'confirm' && info && accounts) {
     body = (
       <>
-        <p className="mt-6 text-[13px] font-medium text-off-white/60">Discord account</p>
+        <p className="mt-6 text-[13px] font-medium text-muted">Discord account</p>
         <div className="card mt-2">
-          <p className="text-lg font-semibold text-off-white">{info.discordUsername}</p>
-          <p className="mt-1 text-sm text-off-white/50">Check this is your own account. If it is not, close this page.</p>
+          <p className="text-lg font-semibold text-fg">{info.discordUsername}</p>
+          <p className="mt-1 text-sm text-muted">Check this is your own account. If it is not, close this page.</p>
         </div>
 
-        <p className="mt-5 text-[13px] font-medium text-off-white/60">
+        <p className="mt-5 text-[13px] font-medium text-muted">
           What will be linked
         </p>
         <div className="card mt-2 space-y-3">
           {accounts.wallet ? (
             <div>
-              <p className="text-sm text-off-white/50">Your wallet</p>
-              <p className="font-mono text-off-white">{short(accounts.wallet)}</p>
+              <p className="text-sm text-muted">Your wallet</p>
+              <p className="font-mono text-fg">{short(accounts.wallet)}</p>
             </div>
           ) : null}
           {accounts.spending ? (
             <div>
-              <p className="text-sm text-off-white/50">Your spending account</p>
-              <p className="font-mono text-off-white">{short(accounts.spending)}</p>
+              <p className="text-sm text-muted">Your spending account</p>
+              <p className="font-mono text-fg">{short(accounts.spending)}</p>
             </div>
           ) : null}
         </div>
         {accounts.spendingLocked ? (
-          <p className="mt-3 text-sm leading-relaxed text-off-white/50">
+          <p className="mt-3 text-sm leading-relaxed text-muted">
             Your spending account can be unlocked in a separate step. Tap Unlock spending account first, then
             approve the link with your passkey. If unlocking does not work, you can retry or link your wallet only.
           </p>
         ) : null}
         {!accounts.wallet ? (
-          <p className="mt-3 text-sm leading-relaxed text-off-white/50">
+          <p className="mt-3 text-sm leading-relaxed text-muted">
             This browser cannot sign for your wallet itself. To link it too, use the Veil app:{' '}
-            <a href={`veil://link-discord?code=${info.code}`} className="text-gold underline">
+            <a href={`veil://link-discord?code=${info.code}`} className="text-accent underline">
               open the app
             </a>
             .
           </p>
         ) : null}
 
-        <p className="mt-4 text-sm leading-relaxed text-off-white/70">
+        <p className="mt-4 text-sm leading-relaxed text-muted">
           Approving proves these are yours. Nothing is sent and nothing is spent. Only Veil keeps the link; your
           address is not posted in Discord.
         </p>
@@ -290,7 +296,7 @@ function LinkDiscord() {
         </button>
         <button
           type="button"
-          className="mt-4 text-sm text-gold underline"
+          className="mt-4 text-sm text-accent underline"
           disabled={busy}
           onClick={() => {
             setInfo(null)
@@ -306,7 +312,7 @@ function LinkDiscord() {
     body = (
       <>
         <h2 className="mt-6 font-lora text-2xl font-semibold">Get your roles in the Veil Discord server.</h2>
-        <p className="mt-3 text-sm leading-relaxed text-off-white/70">
+        <p className="mt-3 text-sm leading-relaxed text-muted">
           In Discord, press <strong>Verify wallet</strong>. The bot gives you a code. Type it here.
         </p>
         <form
@@ -343,12 +349,12 @@ function LinkDiscord() {
   }
 
   return (
-    <main className="min-h-screen bg-near-black px-4 pb-16 pt-12 text-off-white">
+    <main className="min-h-screen bg-near-black px-4 pb-16 pt-12 text-fg">
       <div className="mx-auto max-w-[480px]">
-        <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-gold">Veil</p>
+        <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-accent">Veil</p>
         <h1 className="mt-2 font-lora text-4xl font-semibold">Link Discord</h1>
         {body}
-        <p className="mt-10 border-t border-border-dim pt-5 text-xs leading-relaxed text-off-white/40">{NEVER_ASKED}</p>
+        <p className="mt-10 border-t border-line pt-5 text-xs leading-relaxed text-muted">{NEVER_ASKED}</p>
       </div>
     </main>
   )

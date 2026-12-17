@@ -107,6 +107,48 @@ describe('falls back to the SDEX order book when Lens is unavailable', () => {
     await expect(fetchPrice('XLM', null)).resolves.toBeNull()
   })
 
+  describe('while Lens is silent', () => {
+    let answer: (price: unknown) => void
+    const asked = (spy: jest.Mock) => spy.mock.calls.filter(([u]) => String(u).includes('/order_book')).length
+    const silent = (exchange: unknown) =>
+      jest.fn((url: unknown) =>
+        String(url).includes('/order_book')
+          ? Promise.resolve(exchange)
+          : new Promise((resolve) => {
+              answer = (price) => resolve({ ok: true, json: async () => ({ price }) })
+            }),
+      )
+    beforeEach(() => jest.useFakeTimers())
+    afterEach(() => jest.useRealTimers())
+
+    it('asks the exchange after a second and uses its price', async () => {
+      const spy = silent(book('1.0', '1.1'))
+      global.fetch = spy as unknown as typeof fetch
+      const price = fetchPrice('XLM', null)
+      await jest.advanceTimersByTimeAsync(999)
+      expect(asked(spy)).toBe(0)
+      await jest.advanceTimersByTimeAsync(1)
+      expect(asked(spy)).toBe(1)
+      await expect(price).resolves.toBeCloseTo(1.05, 6)
+    })
+
+    it('still takes a late answer from Lens when the exchange has no price', async () => {
+      global.fetch = silent({ ok: false, status: 404 }) as unknown as typeof fetch
+      const price = fetchPrice('XLM', null)
+      await jest.advanceTimersByTimeAsync(2_000)
+      answer(0.5)
+      await expect(price).resolves.toBe(0.5)
+    })
+
+    it('has no price when neither does', async () => {
+      global.fetch = silent({ ok: false, status: 404 }) as unknown as typeof fetch
+      const price = fetchPrice('XLM', null)
+      await jest.advanceTimersByTimeAsync(2_000)
+      answer('not a number')
+      await expect(price).resolves.toBeNull()
+    })
+  })
+
   it('still prefers Lens when it answers', async () => {
     const spy = jest.fn(async (url: unknown) =>
       String(url).includes('/order_book')

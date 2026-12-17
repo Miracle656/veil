@@ -1,5 +1,6 @@
 'use client'
 
+import { Pending } from '@/components/ui/primitives'
 import { inclusionFee } from '@/lib/fees'
 import { useEffect, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
@@ -218,7 +219,7 @@ export default function DangerPage() {
             background: 'none',
             border: 'none',
             cursor: 'pointer',
-            color: 'var(--off-white)',
+            color: 'var(--fg)',
             display: 'flex',
             alignItems: 'center',
             gap: '0.375rem',
@@ -258,7 +259,7 @@ export default function DangerPage() {
             >
               Account merge
             </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246, 247, 248, 0.6)' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
               Step {step === 'address' ? '1' : step === 'preview' ? '2' : '3'} of 3
             </p>
 
@@ -269,7 +270,7 @@ export default function DangerPage() {
                   width: '6px',
                   height: '6px',
                   borderRadius: '50%',
-                  backgroundColor: step === 'address' ? 'rgba(220,38,38,0.8)' : 'rgba(246,247,248,0.15)',
+                  backgroundColor: step === 'address' ? 'rgba(220,38,38,0.8)' : 'var(--line)',
                   transition: 'background-color 0.2s',
                 }}
               />
@@ -278,7 +279,7 @@ export default function DangerPage() {
                   width: '6px',
                   height: '6px',
                   borderRadius: '50%',
-                  backgroundColor: step === 'preview' ? 'rgba(220,38,38,0.8)' : 'rgba(246,247,248,0.15)',
+                  backgroundColor: step === 'preview' ? 'rgba(220,38,38,0.8)' : 'var(--line)',
                   transition: 'background-color 0.2s',
                 }}
               />
@@ -287,7 +288,7 @@ export default function DangerPage() {
                   width: '6px',
                   height: '6px',
                   borderRadius: '50%',
-                  backgroundColor: step === 'confirm' ? 'rgba(220,38,38,0.8)' : 'rgba(246,247,248,0.15)',
+                  backgroundColor: step === 'confirm' ? 'rgba(220,38,38,0.8)' : 'var(--line)',
                   transition: 'background-color 0.2s',
                 }}
               />
@@ -315,7 +316,7 @@ export default function DangerPage() {
         {/* STEP 1: Address Input */}
         {step === 'address' && (
           <div className="card" style={{ border: '1px solid rgba(220, 38, 38, 0.2)', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246, 247, 248, 0.6)', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.6 }}>
               Provide the destination Stellar account public key where you want all remaining funds transferred.
             </p>
 
@@ -323,7 +324,7 @@ export default function DangerPage() {
               <label
                 style={{
                   fontSize: '0.8125rem',
-                  color: 'rgba(246, 247, 248, 0.6)',
+                  color: 'var(--muted)',
                   display: 'block',
                   marginBottom: '0.5rem',
                   fontWeight: 500,
@@ -346,7 +347,7 @@ export default function DangerPage() {
               <label
                 style={{
                   fontSize: '0.8125rem',
-                  color: 'rgba(246, 247, 248, 0.6)',
+                  color: 'var(--muted)',
                   display: 'block',
                   marginBottom: '0.5rem',
                   fontWeight: 500,
@@ -368,7 +369,7 @@ export default function DangerPage() {
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
               <button
                 className="btn-gold"
-                style={{ flex: 1, backgroundColor: 'rgba(220, 38, 38, 0.85)', color: 'var(--off-white)' }}
+                style={{ flex: 1, backgroundColor: 'rgba(220, 38, 38, 0.85)', color: 'var(--fg)' }}
                 onClick={handleAddressNext}
               >
                 Next step
@@ -387,56 +388,56 @@ export default function DangerPage() {
         {/* STEP 2: Balance Preview */}
         {step === 'preview' && (
           <div className="card" style={{ border: '1px solid rgba(220, 38, 38, 0.2)', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div style={{ borderBottom: '1px solid var(--border-dim)', paddingBottom: '1rem' }}>
+            <div style={{ borderBottom: '1px solid var(--line)', paddingBottom: '1rem' }}>
               <p
                 style={{
                   fontSize: '0.8125rem',
-                  color: 'rgba(246,247,248,0.6)',
+                  color: 'var(--muted)',
                   fontWeight: 500,
                   marginBottom: '0.25rem',
                 }}
               >
                 Account to merge
               </p>
-              <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--off-white)', wordBreak: 'break-all' }}>
+              <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--fg)', wordBreak: 'break-all' }}>
                 {feePayerAddress}
               </p>
             </div>
 
-            <div style={{ borderBottom: '1px solid var(--border-dim)', paddingBottom: '1rem' }}>
+            <div style={{ borderBottom: '1px solid var(--line)', paddingBottom: '1rem' }}>
               <p
                 style={{
                   fontSize: '0.8125rem',
-                  color: 'rgba(246,247,248,0.6)',
+                  color: 'var(--muted)',
                   fontWeight: 500,
                   marginBottom: '0.25rem',
                 }}
               >
                 Transferring balance
               </p>
-              <p style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--gold)' }}>
-                {loading ? 'Fetching...' : `${currentBalance} XLM`}
+              <p style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--accent)' }}>
+                {loading ? <Pending label="Reading the balance" /> : `${currentBalance} XLM`}
               </p>
             </div>
 
-            <div style={{ borderBottom: '1px solid var(--border-dim)', paddingBottom: '1rem' }}>
+            <div style={{ borderBottom: '1px solid var(--line)', paddingBottom: '1rem' }}>
               <p
                 style={{
                   fontSize: '0.8125rem',
-                  color: 'rgba(246,247,248,0.6)',
+                  color: 'var(--muted)',
                   fontWeight: 500,
                   marginBottom: '0.25rem',
                 }}
               >
                 Recipient address
               </p>
-              <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--off-white)', wordBreak: 'break-all' }}>
+              <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--fg)', wordBreak: 'break-all' }}>
                 {destinationAddress}
               </p>
             </div>
 
             <div className="card-md" style={{ borderLeft: '3px solid rgba(220, 38, 38, 0.8)', paddingLeft: '1rem' }}>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246, 247, 248, 0.5)', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                 Stellar native account merge transfers the remaining XLM and closes the account. Any trustlines, open offers, or remaining non-native balances will block the transaction on-chain.
               </p>
             </div>
@@ -444,7 +445,7 @@ export default function DangerPage() {
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
               <button
                 className="btn-gold"
-                style={{ flex: 1, backgroundColor: 'rgba(220, 38, 38, 0.85)', color: 'var(--off-white)' }}
+                style={{ flex: 1, backgroundColor: 'rgba(220, 38, 38, 0.85)', color: 'var(--fg)' }}
                 onClick={() => setStep('confirm')}
                 disabled={loading || !!error}
               >
@@ -469,7 +470,7 @@ export default function DangerPage() {
               <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'rgb(248, 113, 113)', marginBottom: '0.25rem' }}>
                 Irreversible Action
               </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246, 247, 248, 0.5)', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                 You are about to delete this account. You will lose access to its transaction history and address. Ensure the destination address is correct.
               </p>
             </div>
@@ -482,7 +483,7 @@ export default function DangerPage() {
                 onChange={(e) => setUnderstandCheckbox(e.target.checked)}
                 style={{ marginTop: '0.25rem', cursor: 'pointer' }}
               />
-              <span style={{ fontSize: '0.875rem', color: 'rgba(246, 247, 248, 0.8)', lineHeight: 1.5 }}>
+              <span style={{ fontSize: '0.875rem', color: 'var(--fg)', lineHeight: 1.5 }}>
                 I understand that this action is irreversible and the account will be permanently deleted.
               </span>
             </label>
@@ -492,7 +493,7 @@ export default function DangerPage() {
               <label
                 style={{
                   fontSize: '0.8125rem',
-                  color: 'rgba(246, 247, 248, 0.6)',
+                  color: 'var(--muted)',
                   display: 'block',
                   marginBottom: '0.5rem',
                   fontWeight: 500,
@@ -517,7 +518,7 @@ export default function DangerPage() {
                 style={{
                   flex: 1,
                   backgroundColor: 'rgb(220, 38, 38)',
-                  color: 'var(--off-white)',
+                  color: 'var(--fg)',
                 }}
                 onClick={handleMergeSubmit}
                 disabled={loading || !understandCheckbox || confirmText !== 'MERGE'}
@@ -538,7 +539,7 @@ export default function DangerPage() {
 
         {/* SUCCESS STATE */}
         {step === 'success' && (
-          <div className="card" style={{ border: '1px solid var(--teal)', display: 'flex', flexDirection: 'column', gap: '1.25rem', textAlign: 'center' }}>
+          <div className="card" style={{ border: '1px solid var(--up)', display: 'flex', flexDirection: 'column', gap: '1.25rem', textAlign: 'center' }}>
             <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.5rem' }}>
               <div
                 style={{
@@ -549,7 +550,7 @@ export default function DangerPage() {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: 'var(--teal)',
+                  color: 'var(--up)',
                 }}
               >
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
@@ -564,17 +565,17 @@ export default function DangerPage() {
               </div>
             </div>
 
-            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--teal)' }}>
+            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--up)' }}>
               Merge Successful
             </h3>
 
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246, 247, 248, 0.6)', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.6 }}>
               The account has been merged and deleted. All remaining funds have been sent to the destination address. Your local session has been cleared.
             </p>
 
             {txHash && (
-              <div className="card-md" style={{ background: 'rgba(255,255,255,0.02)', padding: '0.75rem', wordBreak: 'break-all' }}>
-                <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', marginBottom: '0.25rem' }}>
+              <div className="card-md" style={{ background: 'var(--card)', padding: '0.75rem', wordBreak: 'break-all' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginBottom: '0.25rem' }}>
                   Transaction hash
                 </p>
                 <a
@@ -584,7 +585,7 @@ export default function DangerPage() {
                   style={{
                     fontFamily: 'Inconsolata, monospace',
                     fontSize: '0.75rem',
-                    color: 'var(--teal)',
+                    color: 'var(--up)',
                     textDecoration: 'underline',
                   }}
                 >

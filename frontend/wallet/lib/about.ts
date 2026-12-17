@@ -72,6 +72,10 @@ export function explorerAddressUrl(address: string): string | null {
   return null
 }
 
+export function explorerTxUrl(hash: string): string {
+  return `https://stellar.expert/explorer/${explorerNetworkSegment()}/tx/${hash}`
+}
+
 export function shortAddress(address: string): string {
   if (address.length <= 16) return address
   return `${address.slice(0, 8)}…${address.slice(-6)}`

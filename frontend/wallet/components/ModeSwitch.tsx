@@ -9,12 +9,12 @@
  * supplies `aria-pressed`, which follows a moment later on hydration.
  */
 import { usePathname, useRouter } from 'next/navigation'
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
+import { isDefiScreen } from '@/components/navItems'
 import {
   getWalletMode,
-  isDefiPath,
-  setWalletMode,
+  requestWalletMode,
   subscribeWalletMode,
   type WalletMode,
 } from '@/lib/walletMode'
@@ -27,13 +27,22 @@ export function useWalletMode(): WalletMode {
 export function ModeSwitch({ className = '' }: { className?: string }) {
   const mode = useWalletMode()
   const router = useRouter()
-  const pathname = usePathname() ?? ''
+  const leavesForHome = isDefiScreen(usePathname() ?? '')
 
+  useEffect(() => {
+    if (leavesForHome) router.prefetch('/dashboard')
+  }, [leavesForHome, router])
+
+  // The change happens under the splash (components/ModeSplash.tsx), which
+  // says what the new mode holds.
   const choose = (next: WalletMode) => {
     if (next === getWalletMode()) return
-    setWalletMode(next)
-    // A DeFi screen belongs to DeFi mode, so leaving DeFi from one goes home.
-    if (next === 'basic' && isDefiPath(pathname)) router.push('/dashboard')
+    requestWalletMode(next, () => {
+      // A DeFi screen belongs to DeFi mode, so leaving DeFi from one goes home.
+      if (next !== 'basic' || !leavesForHome) return
+      router.push('/dashboard')
+      return '/dashboard'
+    })
   }
 
   return (

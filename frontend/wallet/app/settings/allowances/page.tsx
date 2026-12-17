@@ -28,20 +28,20 @@ const mono: React.CSSProperties = {
   fontFamily: 'Inconsolata, monospace',
   fontSize: '0.8125rem',
   wordBreak: 'break-all',
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
 }
-const muted: React.CSSProperties = { fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', lineHeight: 1.6 }
+const muted: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6 }
 const fieldLabel: React.CSSProperties = {
   fontWeight: 500,
   fontSize: '0.8125rem',
-  color: 'rgba(246,247,248,0.6)',
+  color: 'var(--muted)',
   marginBottom: '0.25rem',
 }
 
 const STATUS_STYLE: Record<Allowance['status'], { label: string; color: string }> = {
-  active: { label: 'Active', color: 'var(--gold)' },
-  expired: { label: 'Expired', color: 'rgba(246,247,248,0.5)' },
-  'used-up': { label: 'Used up', color: 'rgba(246,247,248,0.5)' },
+  active: { label: 'Active', color: 'var(--accent)' },
+  expired: { label: 'Expired', color: 'var(--muted)' },
+  'used-up': { label: 'Used up', color: 'var(--muted)' },
 }
 
 function formatDate(secs: bigint): string {
@@ -126,11 +126,11 @@ export default function AllowancesPage() {
             type="button"
             onClick={() => router.push('/settings')}
             aria-label="Back to settings"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', padding: 0 }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', padding: 0 }}
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--off-white)' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--fg)' }}>
             Spending permissions
           </h1>
         </div>
@@ -146,7 +146,7 @@ export default function AllowancesPage() {
         </p>
 
         {status && (
-          <p role="status" style={{ fontSize: '0.8125rem', marginBottom: '1rem', color: status.ok ? 'var(--gold)' : 'rgba(252,165,165,0.9)' }}>
+          <p role="status" style={{ fontSize: '0.8125rem', marginBottom: '1rem', color: status.ok ? 'var(--accent)' : 'rgba(252,165,165,0.9)' }}>
             {status.text}
           </p>
         )}
@@ -217,7 +217,7 @@ function AllowanceCard(props: {
           : null
 
   return (
-    <div className="card" style={{ border: `1px solid ${a.status === 'active' ? 'var(--border-dim)' : 'rgba(246,247,248,0.08)'}` }}>
+    <div className="card" style={{ border: `1px solid ${a.status === 'active' ? 'var(--line)' : 'var(--line)'}` }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
         <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>{spenderLabel ?? 'Spender'}</p>
         <span style={{ fontWeight: 600, fontSize: '0.8125rem', color: badge.color }}>
@@ -226,7 +226,7 @@ function AllowanceCard(props: {
       </div>
 
       <p style={fieldLabel}>Spender</p>
-      <a href={explorerUrl(a.spender)} target="_blank" rel="noreferrer" style={{ ...mono, display: 'block', marginBottom: '0.75rem', color: 'var(--gold)' }}>
+      <a href={explorerUrl(a.spender)} target="_blank" rel="noreferrer" style={{ ...mono, display: 'block', marginBottom: '0.75rem', color: 'var(--accent)' }}>
         {a.spender}
       </a>
 
@@ -311,7 +311,7 @@ function AllowanceCard(props: {
       {actions.includes('stop') && mode === 'stop' && (
         <div style={{ marginTop: '0.75rem' }}>
           <p style={{ ...muted, display: 'flex', gap: '0.5rem' }}>
-            <ShieldAlert size={16} color="var(--gold)" style={{ flexShrink: 0, marginTop: '0.2rem' }} />
+            <ShieldAlert size={16} color="var(--accent)" style={{ flexShrink: 0, marginTop: '0.2rem' }} />
             <span>
               This replaces the permission with the smallest possible amount and an expiry in the
               past, so this spender can no longer move any {token?.code ?? 'of this token'} from

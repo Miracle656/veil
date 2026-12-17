@@ -32,9 +32,16 @@ export interface GuardPrice {
   timestamp: number
 }
 
-/** The guard's key for a Stellar asset: SEP-40 `Asset::Stellar(contract)`. */
-export function stellarAssetKey(contractId: string): xdr.ScVal {
-  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Stellar'), new Address(contractId).toScVal()])
+/** What the guard prices: an asset on Stellar, by its contract, or one that is not, by its symbol. */
+export type GuardAsset = { stellar: string } | { symbol: string }
+
+/** The guard's key for an asset: SEP-40 `Asset::Stellar(contract)` or `Asset::Other(symbol)`. */
+export function guardAssetKey(asset: GuardAsset): xdr.ScVal {
+  return xdr.ScVal.scvVec(
+    'stellar' in asset
+      ? [xdr.ScVal.scvSymbol('Stellar'), new Address(asset.stellar).toScVal()]
+      : [xdr.ScVal.scvSymbol('Other'), xdr.ScVal.scvSymbol(asset.symbol)],
+  )
 }
 
 /** The guard's `Option<PriceData>`, as a price; null for None or anything else. */
@@ -63,12 +70,88 @@ export async function readGuardPrice(
 ): Promise<GuardPrice | null> {
   const server = new SorobanRpc.Server(network.rpcUrl)
   const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), { fee: '100', networkPassphrase: network.networkPassphrase })
-    .addOperation(new Contract(network.guard ?? TESTNET_PRICE_GUARD).call('lastprice', stellarAssetKey(assetContract)))
+    .addOperation(new Contract(network.guard ?? TESTNET_PRICE_GUARD).call('lastprice', guardAssetKey({ stellar: assetContract })))
     .setTimeout(30)
     .build()
   const sim = await server.simulateTransaction(tx)
   if (!SorobanRpc.Api.isSimulationSuccess(sim) || !sim.result) return null
   return parseGuardPrice(sim.result.retval)
+}
+
+/** What one of the guard's sources said, as `inspect` reports it. */
+export type ReadingState = 'Fresh' | 'Outlier' | 'Stale' | 'Missing'
+
+export interface GuardReading {
+  /** The source's name, from the guard's configuration order. */
+  source: string
+  state: ReadingState
+  /** US dollars with GUARD_DECIMALS decimals; null when the source gave nothing. */
+  price: bigint | null
+  /** When the reading is from, in Unix seconds; null when the source gave nothing. */
+  time: number | null
+}
+
+export type GuardVerdict = 'Accepted' | 'TooFewFreshFeeds' | 'FeedsDisagree' | 'UnknownAsset'
+
+/** The guard's answer for an asset with its working shown: what each source said, and the decision. */
+export interface GuardInspection {
+  verdict: GuardVerdict
+  /** The agreed price, or null when the guard has none. */
+  price: bigint | null
+  timestamp: number
+  readings: GuardReading[]
+}
+
+const VERDICTS: readonly string[] = ['Accepted', 'TooFewFreshFeeds', 'FeedsDisagree', 'UnknownAsset']
+const STATES: readonly string[] = ['Fresh', 'Outlier', 'Stale', 'Missing']
+
+/** The guard's `inspect` answer. Throws when it is not the shape the guard gives. */
+export function parseInspection(retval: xdr.ScVal, sources: readonly string[]): GuardInspection {
+  const bad = (what: string) => new Error(`The price guard answered in an unexpected shape (${what}).`)
+  const value = scValToNative(retval) as Record<string, unknown> | null
+  if (!value || typeof value !== 'object') throw bad('inspection')
+  // A unit enum variant arrives as a one-element list: ['Accepted'].
+  const verdict = Array.isArray(value.verdict) ? value.verdict[0] : value.verdict
+  if (typeof verdict !== 'string' || !VERDICTS.includes(verdict)) throw bad('verdict')
+  if (typeof value.timestamp !== 'bigint') throw bad('timestamp')
+  if (!Array.isArray(value.readings)) throw bad('readings')
+  const readings = value.readings.map((raw, i): GuardReading => {
+    // Fresh(price, time), Outlier(…), Stale(…), or Missing.
+    const parts: unknown[] = Array.isArray(raw) ? raw : [raw]
+    const state = parts[0]
+    if (typeof state !== 'string' || !STATES.includes(state)) throw bad('reading')
+    return {
+      source: sources[i] ?? `Source ${i + 1}`,
+      state: state as ReadingState,
+      price: typeof parts[1] === 'bigint' ? parts[1] : null,
+      time: typeof parts[2] === 'bigint' ? Number(parts[2]) : null,
+    }
+  })
+  return {
+    verdict: verdict as GuardVerdict,
+    price: typeof value.price === 'bigint' && value.price > 0n ? value.price : null,
+    timestamp: Number(value.timestamp),
+    readings,
+  }
+}
+
+/**
+ * The guard's working for an asset: each source's reading and the decision. A
+ * simulation, like readGuardPrice. `sources` names the readings, in the guard's
+ * configuration order for that asset.
+ */
+export async function readGuardInspection(
+  { guard, asset, sources }: { guard: string; asset: GuardAsset; sources: readonly string[] },
+  network: { rpcUrl: string; networkPassphrase: string },
+): Promise<GuardInspection> {
+  const server = new SorobanRpc.Server(network.rpcUrl)
+  const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), { fee: '100', networkPassphrase: network.networkPassphrase })
+    .addOperation(new Contract(guard).call('inspect', guardAssetKey(asset)))
+    .setTimeout(30)
+    .build()
+  const sim = await server.simulateTransaction(tx)
+  if (!SorobanRpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error('The price guard did not answer.')
+  return parseInspection(sim.result.retval, sources)
 }
 
 /** A guard price as dollars for people, to `digits` decimals: 107004096129339n → "1.0700". */

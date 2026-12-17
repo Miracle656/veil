@@ -1,74 +1,59 @@
 'use client'
 
 /**
- * Perps, on testnet: go long or short on XLM's price in US dollars, with
- * leverage, using USDC from the spending account. The market contract
- * (contracts-defi/perps) holds the money and does the arithmetic, priced by the
- * price guard; lib/perps.ts reads it and builds the trades. This screen only
- * runs them, after the passkey, and shows what the network answered.
+ * Perps, on testnet: go long or short on an asset's price in US dollars, with
+ * leverage, using USDC from the spending account. Laid out as a trading
+ * screen: the market's numbers across the top, the chart with the order
+ * ticket beside it, and positions below.
+ *
+ * Each market is a contract (contracts-defi/perps) that holds its money and
+ * does the arithmetic, priced by a price guard; lib/perpsMarkets.ts lists them
+ * and lib/perps.ts reads them and builds the trades. hooks/usePerps.ts keeps
+ * what is read of each. This screen only runs the trades, after the passkey,
+ * and shows what the network answered.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { ArrowUpRight, X } from 'lucide-react'
 
-import { Card, DisplayNumber, PageHeader, PrimaryAction, SectionLabel, Tag } from '@/components/ui/primitives'
+import { GuardPanel } from '@/components/perps/GuardPanel'
+import { MarketBar } from '@/components/perps/MarketBar'
+import { MarketPicker } from '@/components/perps/MarketPicker'
+import { OrderTicket, type Side } from '@/components/perps/OrderTicket'
+import { PositionsPanel, closingKey, type HeldPosition, type PositionsTab } from '@/components/perps/PositionsPanel'
+import { PriceChart, type ChartLine } from '@/components/perps/PriceChart'
+import { Row, explorer, shortAddress } from '@/components/defi/screen'
+import { priceNumber } from '@/components/perps/ui'
+import { PageHeader, Pending } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { pricesKey, usePerps } from '@/hooks/usePerps'
+import { isPending } from '@/hooks/useReads'
 import { getNetwork } from '@/lib/network'
 import { passkeyErrorMessage, requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
-import { getTestUsdc, spendingAccountAddress, spendingUnits } from '@/lib/payPerUse'
+import { getTestUsdc, spendingAccountAddress } from '@/lib/payPerUse'
 import {
-  COLLATERAL_CHOICES,
-  LEVERAGE_CHOICES,
-  TESTNET_PERPS_MARKET,
   TEST_USDC_FOR_PERPS,
   buildCloseXdr,
   buildOpenXdr,
-  formatPnl,
-  formatPrice,
   formatUsdc,
-  leverageOf,
   openProblem,
   parseUsdc,
-  percentFrom,
   perpsErrorMessage,
   previewOpen,
-  readHoldings,
-  readMarket,
   readReturned,
-  type PerpsHolding,
-  type PerpsMarket,
+  wholeCents,
 } from '@/lib/perps'
+import { HOUR_MS, chartWords, periodsFor } from '@/lib/perpsMarketData'
+import { PERPS_MARKETS, marketBySlug, pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
 import { beginTx, endTx } from '@/lib/txState'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
-const hint = 'text-[12px] leading-relaxed text-white/45'
-const body = 'text-[13px] leading-relaxed text-white/55'
-const input =
-  'w-full bg-surface-md border border-border-strong rounded-[14px] px-4 py-3 text-off-white text-[14px] outline-none focus:border-gold'
-const quietButton =
-  'px-4 py-2.5 rounded-pill text-[13px] border border-border-strong text-off-white hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
-const choice = (on: boolean) =>
-  `px-4 py-2 rounded-pill text-[13px] border transition-colors ${
-    on ? 'bg-gold text-near-black border-gold font-semibold' : 'border-border-dim text-white/60 hover:text-white/80'
-  }`
-const gain = (units: bigint) => (units > 0n ? 'text-teal' : units < 0n ? 'text-[#FF8A80]' : 'text-off-white')
+/** Where this device keeps the market it last showed. */
+const LAST_MARKET = 'veil_perps_market'
 
-const explorer = (kind: 'tx' | 'contract', id: string) => `https://stellar.expert/explorer/testnet/${kind}/${id}`
-/** How often the market and positions are read again while the screen is open. */
-const REFRESH_MS = 30_000
-
-type Side = 'long' | 'short'
 type Notice = { text: string; ok: boolean; hash?: string } | null
-
-function Line({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex justify-between gap-4 py-[6px] text-[13px]">
-      <span className="text-white/55">{label}</span>
-      <span className="text-off-white text-right">{children}</span>
-    </div>
-  )
-}
 
 /** A sentence for whatever stopped a trade: the passkey, the contract or the network. */
 function explain(e: unknown): string {
@@ -82,29 +67,37 @@ export default function PerpsPage() {
   const network = getNetwork()
   const isTestnet = network.name !== 'mainnet'
 
-  const [owner, setOwner] = useState<string | null>(null)
-  const [market, setMarket] = useState<PerpsMarket | null>(null)
-  const [holdings, setHoldings] = useState<PerpsHolding[] | null>(null)
-  const [held, setHeld] = useState<bigint | null | undefined>(undefined)
-  const [readError, setReadError] = useState<string | null>(null)
+  // The address names the market; without one, the last shown on this device.
+  const asked = useSearchParams().get('market')
+  const [last, setLast] = useState<string | null>(null)
+  const current = marketBySlug(asked ?? last)
+  const [picking, setPicking] = useState(false)
+
+  /** The account that trades, or why there is none. Null until the wallet has been asked, and nothing is read before. */
+  const [account, setAccount] = useState<{ owner: string | null; error?: unknown } | null>(null)
+  const owner = account?.owner ?? null
+
+  const [chartMs, setChartMs] = useState<number>(15 * 60_000)
   const [side, setSide] = useState<Side>('long')
   const [amount, setAmount] = useState<string>('2')
   const [leverage, setLeverage] = useState<number>(5)
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice>(null)
+  const [tab, setTab] = useState<PositionsTab>('positions')
 
-  const refresh = useCallback(
-    async (who: string) => {
-      const [m, h, usdc] = await Promise.allSettled([readMarket(network), readHoldings(network, who), spendingUnits('USDC')])
-      if (m.status === 'fulfilled') setMarket(m.value)
-      if (h.status === 'fulfilled') setHoldings(h.value)
-      // Unknown, not zero.
-      setHeld(usdc.status === 'fulfilled' ? usdc.value : undefined)
-      const failed = [m, h].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
-      setReadError(failed ? explain(failed.reason) : null)
-    },
-    [network],
-  )
+  // A period this market's chart does not offer (days, where the prices reach
+  // back two days) shows hours instead, and the choice is kept for the next.
+  const periods = periodsFor(current)
+  const periodMs = periods.some((p) => p.ms === chartMs) ? chartMs : HOUR_MS
+
+  const { markets, holdings, guards, trades, balances, prices, changes, readChart } = usePerps({
+    network,
+    owner,
+    current,
+    periodMs,
+    enabled: account !== null,
+    busy: busy !== null,
+  })
 
   useEffect(() => {
     if (!walletSession.getItem('invisible_wallet_address')) {
@@ -112,21 +105,20 @@ export default function PerpsPage() {
       return
     }
     if (!isTestnet) return
+    setLast(walletLocal.getItem(LAST_MARKET))
     try {
-      const who = spendingAccountAddress()
-      setOwner(who)
-      void refresh(who)
-    } catch (e) {
-      setReadError(e instanceof Error ? e.message : String(e))
+      setAccount({ owner: spendingAccountAddress() })
+    } catch (error) {
+      setAccount({ owner: null, error })
     }
-  }, [router, isTestnet, refresh])
+  }, [router, isTestnet])
 
-  // Prices move: read the market again every half minute, between trades.
-  useEffect(() => {
-    if (!owner || busy) return
-    const timer = setInterval(() => void refresh(owner), REFRESH_MS)
-    return () => clearInterval(timer)
-  }, [owner, busy, refresh])
+  /** Shows a market, in place: Back still leaves the screen. */
+  const choose = (info: PerpsMarketInfo) => {
+    setPicking(false)
+    walletLocal.setItem(LAST_MARKET, info.slug)
+    window.history.replaceState(null, '', `/perps?market=${info.slug}`)
+  }
 
   const run = async (what: string, work: () => Promise<void>) => {
     setBusy(what)
@@ -138,8 +130,8 @@ export default function PerpsPage() {
       setNotice(isPasskeyCancellation(e) ? { text: 'Cancelled. Nothing was sent.', ok: true } : { text: explain(e), ok: false })
     } finally {
       endTx()
+      // Reads everything again too: hooks/usePerps.ts waits while a trade runs.
       setBusy(null)
-      if (owner) void refresh(owner)
     }
   }
 
@@ -156,37 +148,83 @@ export default function PerpsPage() {
     })
   }
 
+  const market = markets[current.slug]?.value ?? null
+  const marketPending = isPending(markets[current.slug])
+  const price = market?.price ?? null
+
+  // A balance that could not be read again is unknown, not what it was before the last trade.
+  const { usdc, xlm } = balances
+  const noAccount = account?.error !== undefined
+  const heldPending = isPending(usdc) && !noAccount
+  const spendable = usdc?.error === undefined ? usdc?.value : undefined
+
+  // Nor are the oracles known to agree because they did before the last read failed.
+  const guard = guards[current.slug]
+  const guardNow = guard?.error === undefined ? (guard?.value ?? null) : null
+
+  const positions: HeldPosition[] = PERPS_MARKETS.flatMap((info) =>
+    (holdings[info.slug]?.value ?? []).map((held) => ({ ...held, info, market: markets[info.slug]?.value ?? null })),
+  ).sort((a, b) => a.position.openedAt - b.position.openedAt)
+  const here = positions.filter((p) => p.info === current)
+  const positionsUnread = PERPS_MARKETS.filter(
+    ({ slug }) => holdings[slug]?.value === undefined && (noAccount || holdings[slug]?.error !== undefined),
+  )
+  const readError =
+    account?.error ?? markets[current.slug]?.error ?? PERPS_MARKETS.map((m) => holdings[m.slug]?.error).find((e) => e !== undefined)
+
+  /** A market's change over the last day: undefined while it is read, null when it could not be. */
+  const changeOf = (info: PerpsMarketInfo) => {
+    const read = changes[info.slug]
+    if (read?.value !== undefined) return read.value
+    return isPending(read) ? undefined : null
+  }
+  const chart = prices[pricesKey(current, periodMs)]
+
   const collateral = parseUsdc(amount)
   const preview =
-    market?.price && collateral !== null && collateral > 0n
-      ? previewOpen(market.config, collateral, leverage, side === 'long', market.price)
+    market && price !== null && collateral !== null && collateral > 0n
+      ? previewOpen(market.config, collateral, leverage, side === 'long', price)
       : null
-  const problem = market
-    ? openProblem({ market, collateral, leverage, held, openCount: holdings?.length ?? 0 })
-    : null
+  const problem = market ? openProblem({ market, collateral, leverage, held: spendable, openCount: here.length }) : null
+
+  const lines: ChartLine[] = []
+  for (const { position, quote } of here) {
+    lines.push({ price: priceNumber(position.entryPrice), label: `Entry #${position.id}`, tone: 'dim' })
+    if (quote) lines.push({ price: priceNumber(quote.liquidationPrice), label: `Liq. #${position.id}`, tone: 'red' })
+  }
+  if (preview) lines.push({ price: priceNumber(preview.liquidationPrice), label: 'Liq. if opened', tone: 'dim' })
+  if (price !== null) lines.push({ price: priceNumber(price), label: 'Guard price', tone: 'gold' })
+
+  /** A share of the spending account's USDC as the margin, rounded down to the cent. */
+  const onShare = (percent: number) => {
+    if (!spendable) return
+    setAmount(formatUsdc(wholeCents((spendable * BigInt(percent)) / 100n), 2))
+  }
 
   const onOpen = () =>
     run('open', async () => {
       if (!owner || collateral === null) return
-      const hash = await send(() => buildOpenXdr(network, owner, side === 'long', collateral, leverage))
+      const hash = await send(() => buildOpenXdr(network, current.contract, owner, side === 'long', collateral, leverage))
       const id = await readReturned(network, hash)
+      setTab('positions')
       setNotice({
-        text: `Opened ${id === null ? 'a' : `position ${id}, a`} ${leverage}x ${side} with ${formatUsdc(collateral)} USDC.`,
+        text:
+          `Opened a ${leverage}x ${side} on ${pairOf(current)} with ${formatUsdc(collateral)} USDC` +
+          (id === null ? '.' : `, as position ${id}.`),
         ok: true,
         hash,
       })
     })
 
-  const onClose = (holding: PerpsHolding) =>
-    run(`close-${holding.position.id}`, async () => {
+  const onClose = ({ info, position }: HeldPosition) =>
+    run(closingKey(info, position.id), async () => {
       if (!owner) return
-      const hash = await send(() => buildCloseXdr(network, owner, holding.position.id))
+      const hash = await send(() => buildCloseXdr(network, info.contract, owner, position.id))
       const paid = await readReturned(network, hash)
       setNotice({
         text:
-          paid === null
-            ? `Closed position ${holding.position.id}.`
-            : `Closed position ${holding.position.id}. ${formatUsdc(paid)} USDC came back to your spending account.`,
+          `Closed ${pairOf(info)} position ${position.id}.` +
+          (paid === null ? '' : ` ${formatUsdc(paid)} USDC came back to your spending account.`),
         ok: true,
         hash,
       })
@@ -200,256 +238,191 @@ export default function PerpsPage() {
 
   if (!isTestnet) {
     return (
-      <>
-        <PageHeader title="Perps" />
-        <div className="mt-[26px] max-w-[560px]">
-          <Card>
-            <p className={body}>
-              Perps run on testnet only for now. Switch the wallet to testnet in Settings to try them with test money.
-            </p>
-          </Card>
-        </div>
-      </>
+      <PageHeader
+        title="Perps"
+        lead="Perps run on testnet only for now. Switch the wallet to testnet in Settings to try them with test money."
+      />
     )
   }
 
-  const price = market?.price ?? null
-
   return (
     <>
-      <PageHeader title="Perps" action={<Tag tone="teal">Testnet</Tag>} />
+      <div className="veil-perps">
+        <MarketBar
+          info={current}
+          onChoose={() => setPicking(true)}
+          market={market}
+          pending={marketPending}
+          inspection={guardNow}
+          guardPending={isPending(guard)}
+          change={changeOf(current)}
+        />
+        <MarketPicker
+          open={picking}
+          current={current}
+          figures={(info) => ({
+            market: isPending(markets[info.slug]) ? undefined : (markets[info.slug]?.value ?? null),
+            change: changeOf(info),
+          })}
+          onPick={choose}
+          onClose={() => setPicking(false)}
+        />
 
-      <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
-        <Card>
-          <p className="text-[15px] font-semibold text-off-white mb-2">Go long or short on XLM</p>
-          <p className={body}>
-            Go long if you think XLM&apos;s price in dollars will rise, or short if you think it will fall, with up to
-            10x leverage. You put in USDC; a contract on Stellar holds it and pays you back when you close. Every trade
-            uses one price that three oracles agree on, and nothing trades when they don&apos;t.
-          </p>
-          <p className="text-[12px] text-teal mt-3" role="status">
-            You are on testnet. Everything here uses test USDC, which has no value.
-          </p>
-        </Card>
-
-        {notice && (
-          <Card className={notice.ok ? 'border-[rgba(45,212,191,0.35)]' : 'border-[rgba(220,38,38,0.35)]'}>
-            <p
-              className={`text-[13px] leading-relaxed break-words ${notice.ok ? 'text-off-white' : 'text-red-400'}`}
-              role={notice.ok ? 'status' : 'alert'}
-            >
-              {notice.text}
-            </p>
-            {notice.hash && (
-              <a
-                href={explorer('tx', notice.hash)}
-                target="_blank"
-                rel="noreferrer"
-                className="font-mono text-[12px] text-gold hover:underline mt-2 inline-block"
-              >
-                Transaction {notice.hash.slice(0, 8)}…{notice.hash.slice(-8)}
-              </a>
-            )}
-          </Card>
-        )}
-
-        {readError && (
-          <p className="text-[13px] text-[#FF8A80]" role="alert">
-            {readError}
+        {readError !== undefined && (
+          <p className="veil-error" role="alert">
+            {explain(readError)}
           </p>
         )}
 
-        <Card>
-          <div className="flex justify-between items-start gap-4">
-            <div>
-              <SectionLabel>XLM in US dollars</SectionLabel>
-              <DisplayNumber size={40} className="mt-3">
-                {price === null ? (market ? 'No price' : '…') : formatPrice(price)}
-              </DisplayNumber>
-            </div>
-            <Tag tone={price === null ? 'dim' : 'teal'}>{price === null ? 'Paused' : 'Agreed'}</Tag>
-          </div>
-          <p className={`${hint} mt-3`}>
-            From Veil&apos;s price guard: the middle of Reflector, RedStone and Chainlink. When they disagree or are out
-            of date, the guard gives no price and nothing opens or closes.
-          </p>
-          {market && (
-            <div className="mt-4 pt-3 border-t border-border-dim">
-              <Line label="Pool that pays winners">{formatUsdc(market.pool, 2)} USDC</Line>
-              <Line label="Held back for open positions">{formatUsdc(market.reserved, 2)} USDC</Line>
-              <Line label="Open long / short">
-                {formatUsdc(market.longSize, 2)} / {formatUsdc(market.shortSize, 2)} USDC
-              </Line>
-            </div>
-          )}
-        </Card>
-
-        <Card>
-          <SectionLabel>Open a position</SectionLabel>
-          <div className="flex flex-wrap gap-2 mt-3" role="radiogroup" aria-label="Long or short">
-            {(['long', 'short'] as const).map((s) => (
-              <button key={s} type="button" role="radio" aria-checked={side === s} onClick={() => setSide(s)} className={choice(side === s)}>
-                {s === 'long' ? 'Long: XLM goes up' : 'Short: XLM goes down'}
-              </button>
-            ))}
-          </div>
-
-          <label className="block mt-5 text-[13px] text-white/55" htmlFor="perps-collateral">
-            You put in, in USDC
-          </label>
-          <input
-            id="perps-collateral"
-            className={`${input} mt-2`}
-            inputMode="decimal"
-            autoComplete="off"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-          <div className="flex flex-wrap gap-2 mt-2">
-            {COLLATERAL_CHOICES.map((c) => (
-              <button key={c} type="button" onClick={() => setAmount(c)} className={choice(amount === c)}>
-                {c} USDC
-              </button>
-            ))}
-          </div>
-
-          <p className="mt-5 text-[13px] text-white/55">Leverage</p>
-          <div className="flex flex-wrap gap-2 mt-2" role="radiogroup" aria-label="Leverage">
-            {LEVERAGE_CHOICES.map((l) => (
-              <button key={l} type="button" role="radio" aria-checked={leverage === l} onClick={() => setLeverage(l)} className={choice(leverage === l)}>
-                {l}x
-              </button>
-            ))}
-          </div>
-
-          {preview && price !== null && (
-            <div className="mt-5 pt-3 border-t border-border-dim">
-              <Line label="Position size">{formatUsdc(preview.size)} USDC</Line>
-              <Line label="Opening fee, 0.10%">{formatUsdc(preview.openFee)} USDC</Line>
-              <Line label="Stays in the position">{formatUsdc(preview.collateral)} USDC</Line>
-              <Line label="Can be liquidated if XLM reaches">
-                {formatPrice(preview.liquidationPrice)}{' '}
-                <span className="text-white/45">
-                  ({Math.abs(percentFrom(price, preview.liquidationPrice)).toFixed(1)}%{' '}
-                  {side === 'long' ? 'below' : 'above'} now)
-                </span>
-              </Line>
-              <Line label="Holding fee">{formatUsdc(preview.holdFeePerDay)} USDC a day</Line>
-              <Line label="Closing fee, 0.10%">{formatUsdc(preview.closeFee)} USDC</Line>
-            </div>
-          )}
-
-          {market && problem && (
-            <p className="text-[13px] text-[#FF8A80] mt-3" role="alert">
-              {problem}
-            </p>
-          )}
-
-          <PrimaryAction className="mt-5" onClick={onOpen} disabled={!market || !!problem || busy !== null}>
-            {busy === 'open' ? 'Opening…' : `Open ${leverage}x ${side}`}
-          </PrimaryAction>
-          <p className={`${hint} mt-3`}>
-            Your passkey confirms it. The USDC comes from your spending account, which also pays the network fee in test
-            XLM.
-          </p>
-        </Card>
-
-        <Card>
-          <SectionLabel>Your positions</SectionLabel>
-          {holdings === null ? (
-            <p className={`${body} mt-2`}>Reading…</p>
-          ) : holdings.length === 0 ? (
-            <p className={`${body} mt-2`}>None open.</p>
-          ) : (
-            <div className="flex flex-col">
-              {holdings.map((holding, i) => {
-                const { position, quote } = holding
-                const last = i === holdings.length - 1
-                return (
-                  <div
-                    key={position.id.toString()}
-                    className={`py-4 ${last ? '' : 'border-b border-[rgba(255,255,255,0.06)]'}`}
+        {/* Placed by area (app/styles/perps.css): chart and ticket side by side
+            where they fit, the chart across the top where they do not. */}
+        <div className="veil-perps-grid">
+          <section aria-label="Price chart" data-area="chart" className="veil-perps-chart">
+            <div className="veil-perps-chart__top">
+              <div role="radiogroup" aria-label="Chart period" className="veil-seg">
+                {periods.map((i) => (
+                  <button
+                    key={i.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={periodMs === i.ms}
+                    onClick={() => setChartMs(i.ms)}
                   >
-                    <div className="flex justify-between items-center gap-3">
-                      <span className="text-[14px] text-off-white">
-                        {position.long ? 'Long' : 'Short'} {market ? `${leverageOf(position, market.config)}x ` : ''}·{' '}
-                        {formatUsdc(position.size, 2)} USDC
-                      </span>
-                      {quote ? (
-                        <span className={`font-mono text-[14px] ${gain(quote.pnl)}`}>{formatPnl(quote.pnl)} USDC</span>
-                      ) : (
-                        <Tag>No price</Tag>
-                      )}
-                    </div>
-                    <Line label="Opened at">{formatPrice(position.entryPrice)}</Line>
-                    {quote ? (
-                      <>
-                        <Line label="Can be liquidated if XLM reaches">{formatPrice(quote.liquidationPrice)}</Line>
-                        <Line label="Closing now pays you">{formatUsdc(quote.equity > 0n ? quote.equity : 0n)} USDC</Line>
-                        {quote.liquidatable && (
-                          <p className="text-[12px] text-[#FF8A80] mt-1">
-                            It has fallen to its liquidation level: anyone can close it now, and most of what is left goes
-                            to the pool.
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <p className={`${hint} mt-1`}>
-                        The guard has no agreed price right now, so this cannot be valued or closed. It stays open.
-                      </p>
-                    )}
-                    <div className="flex items-center gap-3 mt-3">
-                      <button
-                        type="button"
-                        className={quietButton}
-                        aria-label={`Close position ${position.id}`}
-                        disabled={busy !== null || !quote}
-                        onClick={() => onClose(holding)}
-                      >
-                        {busy === `close-${position.id}` ? 'Closing…' : 'Close'}
-                      </button>
-                      <span className={hint}>Position {position.id.toString()}</span>
-                    </div>
-                  </div>
-                )
-              })}
+                    {i.label}
+                  </button>
+                ))}
+              </div>
+              <p className="veil-hint">
+                {chartWords(current).about} The gold line is the guard&apos;s price, used for every trade.
+              </p>
             </div>
-          )}
-        </Card>
+            <div className="veil-perps-chart__plot">
+              <PriceChart
+                market={current}
+                points={chart?.value ?? null}
+                intervalMs={periodMs}
+                lines={lines}
+                error={chart?.error === undefined ? null : explain(chart.error)}
+                onRetry={readChart}
+              />
+            </div>
+          </section>
 
-        <Card>
-          <SectionLabel>Your spending account</SectionLabel>
-          <Line label="Holds">
-            {held === undefined ? 'could not be read' : held === null ? 'no USDC yet' : `${formatUsdc(held)} USDC`}
-          </Line>
-          <button type="button" className={`${quietButton} mt-3`} disabled={busy !== null} onClick={onTestUsdc}>
-            {busy === 'faucet' ? 'Getting test USDC…' : `Get ${TEST_USDC_FOR_PERPS} test USDC`}
-          </button>
-          <p className={`${hint} mt-3`}>
-            Test USDC is bought on the testnet exchange with your account&apos;s test XLM.
-          </p>
-        </Card>
+          <OrderTicket
+            area="ticket"
+            info={current}
+            side={side}
+            onSide={setSide}
+            leverage={leverage}
+            onLeverage={setLeverage}
+            amount={amount}
+            onAmount={setAmount}
+            held={spendable}
+            heldPending={heldPending}
+            pending={marketPending}
+            onShare={onShare}
+            preview={preview}
+            price={price}
+            problem={problem}
+            busy={busy}
+            ready={market !== null && owner !== null}
+            onOpen={onOpen}
+            onTestUsdc={onTestUsdc}
+            testUsdcLabel={`Get ${TEST_USDC_FOR_PERPS} test USDC`}
+          />
 
-        <Card>
-          <SectionLabel>How it works</SectionLabel>
-          <ul className={`${body} mt-2 list-disc pl-5 flex flex-col gap-1`}>
-            <li>Leverage multiplies both what you win and what you lose.</li>
-            <li>Fees: 0.10% of the size to open and again to close, and 0.03% a day while it is open. They go to the pool.</li>
-            <li>
-              When a position&apos;s value falls to 1% of its size, anyone can liquidate it: close it for a small reward,
-              so the pool can always pay.
-            </li>
-            <li>A win is capped at the position&apos;s size, and paid from the pool.</li>
-          </ul>
-          <p className={`${hint} mt-3`}>
-            The{' '}
-            <a href={explorer('contract', TESTNET_PERPS_MARKET)} target="_blank" rel="noreferrer" className="text-gold hover:underline">
-              market contract
-            </a>{' '}
-            has no owner and cannot be changed. Its code is built and attested in public (SEP-55).
-          </p>
-        </Card>
+          <PositionsPanel
+            area="positions"
+            info={current}
+            tab={tab}
+            onTab={setTab}
+            positions={positions}
+            positionsPending={!noAccount && PERPS_MARKETS.some((m) => isPending(holdings[m.slug]))}
+            positionsUnread={positionsUnread}
+            market={market}
+            busy={busy}
+            onClose={onClose}
+            onMarket={choose}
+            trades={trades[current.slug]?.value ?? null}
+            tradesFailed={trades[current.slug]?.error !== undefined}
+            owner={owner}
+          />
+
+          <div data-area="side" className="veil-perps-side">
+            <GuardPanel info={current} inspection={guardNow} failed={guard?.error !== undefined} />
+
+            <section aria-label="Your spending account" className="veil-perps-part">
+              <header>
+                <h2 className="veil-h3">Spending account</h2>
+                {owner && (
+                  <a
+                    href={explorer('account', owner)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="veil-mono veil-inline text-[0.875rem] text-muted"
+                  >
+                    {shortAddress(owner)}
+                  </a>
+                )}
+              </header>
+              <dl className="veil-rows">
+                <Row label="USDC">
+                  {heldPending ? <Pending /> : spendable === undefined ? 'could not be read' : spendable === null ? 'none yet' : formatUsdc(wholeCents(spendable), 2)}
+                </Row>
+                <Row label="XLM, for network fees">
+                  {isPending(xlm) && !noAccount ? (
+                    <Pending />
+                  ) : xlm?.error === undefined && xlm?.value != null ? (
+                    formatUsdc(wholeCents(xlm.value), 2)
+                  ) : (
+                    'could not be read'
+                  )}
+                </Row>
+              </dl>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={onTestUsdc}
+                className="veil-btn veil-btn--sm veil-btn--line"
+              >
+                {busy === 'faucet' ? 'Getting test USDC…' : `Get ${TEST_USDC_FOR_PERPS} test USDC`}
+              </button>
+              <p className="veil-hint">
+                Bought on the testnet exchange with this account&apos;s test XLM. It has no value.
+              </p>
+            </section>
+          </div>
+        </div>
       </div>
+
+      {notice && (
+        <div
+          role={notice.ok ? 'status' : 'alert'}
+          className={`veil-say ${notice.ok ? 'on-paper' : 'on-coral'}`}
+        >
+          <div className="flex items-start gap-3">
+            <p>{notice.text}</p>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => setNotice(null)}
+              className="veil-say__close"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+          {notice.hash && (
+            <a
+              href={explorer('tx', notice.hash)}
+              target="_blank"
+              rel="noreferrer"
+              className="veil-link"
+            >
+              See the transaction <ArrowUpRight size={18} aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      )}
     </>
   )
 }

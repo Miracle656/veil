@@ -91,9 +91,10 @@ describe('a deposit from Base Sepolia, live', () => {
     const burn = await send(key, BASE_SEPOLIA.tokenMessenger, encodeDepositForBurnWithHook(depositBurn(BASE_SEPOLIA, RECIPIENT, AMOUNT, fast)))
     console.log('burn:', burn)
 
-    const done = await waitForDelivery(BASE_SEPOLIA.domain, burn, (d) => console.log('waiting:', d), { fetchImpl: routeFetch, intervalMs: 3000 })
+    const transfer = { domain: BASE_SEPOLIA.domain, hash: burn }
+    const done = await waitForDelivery(RECIPIENT, transfer, (d) => console.log('waiting:', d), { fetchImpl: routeFetch, intervalMs: 3000 })
     console.log(`after ${Math.round((Date.now() - burned) / 1000)} s:`, JSON.stringify(done))
-    expect(done.status).toBe('delivered')
+    if (done?.status !== 'delivered') throw new Error('It was not delivered.')
     expect(done.recipient).toBe(RECIPIENT)
 
     const after = await usdcOnStellar(RECIPIENT)
@@ -102,7 +103,7 @@ describe('a deposit from Base Sepolia, live', () => {
     expect(after - before).toBeLessThanOrEqual(AMOUNT * 10n)
     expect(after - before).toBeGreaterThanOrEqual((AMOUNT - (fast?.maxFee ?? 0n)) * 10n)
 
-    const again = await waitForDelivery(BASE_SEPOLIA.domain, burn, () => undefined, { fetchImpl: routeFetch })
-    expect(again.status).toBe('already-delivered')
+    const again = await waitForDelivery(RECIPIENT, transfer, () => undefined, { fetchImpl: routeFetch })
+    expect(again?.status).toBe('already-delivered')
   })
 })

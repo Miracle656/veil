@@ -76,7 +76,7 @@ export function InstallBanner() {
       flexDirection: 'column',
       gap: '1rem',
       padding: '1.25rem',
-      border: '1px solid var(--gold)',
+      border: '1px solid var(--accent)',
       boxShadow: '0 8px 32px rgba(0,0,0,0.5)'
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -84,7 +84,7 @@ export function InstallBanner() {
           <h3 style={{ 
             fontFamily: 'Lora, Georgia, serif', 
             fontWeight: 600, 
-            color: 'var(--off-white)',
+            color: 'var(--fg)',
             fontSize: '1.125rem'
           }}>
             Install Veil Wallet
@@ -92,7 +92,7 @@ export function InstallBanner() {
         </div>
         <button 
           onClick={handleDismiss} 
-          style={{ background: 'none', border: 'none', color: 'var(--warm-grey)', cursor: 'pointer', padding: '4px' }}
+          style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '4px' }}
         >
           <X size={20} strokeWidth={1.5} />
         </button>
@@ -100,7 +100,7 @@ export function InstallBanner() {
 
       {platform === 'android' ? (
         <>
-          <p style={{ fontSize: '0.875rem', color: 'var(--warm-grey)', lineHeight: '1.5' }}>
+          <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: '1.5' }}>
             Add Veil to your home screen for a faster, native experience.
           </p>
           <button className="btn-gold" onClick={handleInstall}>
@@ -108,14 +108,14 @@ export function InstallBanner() {
           </button>
         </>
       ) : (
-        <div style={{ fontSize: '0.875rem', color: 'var(--warm-grey)', display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+        <div style={{ fontSize: '0.875rem', color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
           <p>To install on your iPhone:</p>
           <ol style={{ paddingLeft: '1.25rem', margin: 0, display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
             <li>
               Tap the <Share size={16} strokeWidth={1.5} style={{ display: 'inline', verticalAlign: 'text-bottom' }} /> Share icon in Safari.
             </li>
             <li>
-              Scroll down and tap <span style={{ color: 'var(--off-white)' }}>'Add to Home Screen'</span> <SquarePlus size={16} strokeWidth={1.5} style={{ display: 'inline', verticalAlign: 'text-bottom' }} />.
+              Scroll down and tap <span style={{ color: 'var(--fg)' }}>'Add to Home Screen'</span> <SquarePlus size={16} strokeWidth={1.5} style={{ display: 'inline', verticalAlign: 'text-bottom' }} />.
             </li>
           </ol>
         </div>

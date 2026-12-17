@@ -23,7 +23,7 @@ import { MASCOT_BANDS, isLayered, mascotPath, type MascotAperture } from '@/lib/
  */
 export function VeilMascot({
   size = 96,
-  color = 'var(--gold)',
+  color = 'var(--accent)',
   aperture = 'none',
   detail = 'auto',
   className,

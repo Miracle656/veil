@@ -1,3 +1,4 @@
+import { getNetworkName } from './network'
 import { WRAITH_DIRECT_URL, wraithBase, wraithReady } from './wraithBase'
 /**
  * The Veil fee: what we charge, and where it goes.
@@ -102,6 +103,9 @@ function parseFee(raw: unknown, destination: string): PlatformFee | null {
  */
 export async function fetchPlatformFee(assetCode: string, amount?: number): Promise<PlatformFee | null> {
   if (!BASE_URL) return null
+  // Test money is free to send. The account the fee goes to is on mainnet only,
+  // and a testnet payment that carried the fee was refused whole: op_no_destination.
+  if (getNetworkName() !== 'mainnet') return null
 
   await wraithReady()
   const controller = new AbortController()
