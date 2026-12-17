@@ -14,6 +14,7 @@ import {
 } from '@stellar/stellar-sdk'
 const Server = Horizon.Server
 import { ConnectDAppModal } from '@/components/ConnectDAppModal'
+import { DefiTiles } from '@/components/DefiTiles'
 import { WalletConnectApprovalModal } from '@/components/WalletConnectApprovalModal'
 import { DepositModal } from '@/components/DepositModal'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
@@ -1027,6 +1028,19 @@ function DashboardPageContent() {
               </button>
             </div>
           </div>
+
+        {/* ── DeFi, in DeFi mode only (lib/walletMode.ts). Always rendered
+            and shown by CSS from the attribute on <html>, so it is there from
+            first paint instead of popping in after hydration. ── */}
+        <div className="veil-defi-only">
+          <div className="vw-panel vw-defi">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+              <div className="vw-label">DeFi</div>
+              <button type="button" className="vw-link" onClick={() => router.push('/defi')}>See all</button>
+            </div>
+            <DefiTiles />
+          </div>
+        </div>
 
         {/* ── Shielded pool balance. Flag-gated inside the card (V131); the
             scan stub below stands in for the V134 client until it lands. */}

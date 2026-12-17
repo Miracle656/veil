@@ -1,0 +1,60 @@
+'use client'
+
+/**
+ * The Basic | DeFi switch at the top of the wallet: a small pill, in the fixed
+ * header on a phone and floating at the top of the page on a wider screen.
+ *
+ * The highlighted half is drawn by CSS from the `data-wallet-mode` attribute on
+ * <html> (lib/walletMode.ts), so it is right from first paint. React only
+ * supplies `aria-pressed`, which follows a moment later on hydration.
+ */
+import { usePathname, useRouter } from 'next/navigation'
+import { useSyncExternalStore } from 'react'
+
+import {
+  getWalletMode,
+  isDefiPath,
+  setWalletMode,
+  subscribeWalletMode,
+  type WalletMode,
+} from '@/lib/walletMode'
+
+/** The server and the hydrating client both report Basic, so they agree. */
+export function useWalletMode(): WalletMode {
+  return useSyncExternalStore(subscribeWalletMode, getWalletMode, () => 'basic')
+}
+
+export function ModeSwitch({ className = '' }: { className?: string }) {
+  const mode = useWalletMode()
+  const router = useRouter()
+  const pathname = usePathname() ?? ''
+
+  const choose = (next: WalletMode) => {
+    if (next === getWalletMode()) return
+    setWalletMode(next)
+    // A DeFi screen belongs to DeFi mode, so leaving DeFi from one goes home.
+    if (next === 'basic' && isDefiPath(pathname)) router.push('/dashboard')
+  }
+
+  return (
+    <div role="group" aria-label="Wallet mode" className={`veil-mode-switch ${className}`}>
+      <span className="veil-mode-switch__thumb" aria-hidden="true" />
+      <button
+        type="button"
+        className="veil-mode-switch__opt veil-mode-switch__opt--basic"
+        aria-pressed={mode === 'basic'}
+        onClick={() => choose('basic')}
+      >
+        Basic
+      </button>
+      <button
+        type="button"
+        className="veil-mode-switch__opt veil-mode-switch__opt--defi"
+        aria-pressed={mode === 'defi'}
+        onClick={() => choose('defi')}
+      >
+        DeFi
+      </button>
+    </div>
+  )
+}
