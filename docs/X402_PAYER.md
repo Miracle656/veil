@@ -74,7 +74,8 @@ The demo's price is 0.001 US dollars. It can be paid in testnet EURC (Circle's, 
 |---|---|
 | Asked with no payment | 402 with two prices to `GB2PUUEB…32Y2`: `10000` units of USDC, and `9347` units of EURC at the guard's rate |
 | The public facilitator's `/verify`, payer without funds | `invalid_exact_stellar_payload_simulation_failed`, the same answer as for USDC: EURC got as far as the balance check |
-| Paid and settled in EURC | Not yet: the payer is waiting for test EURC from Circle's faucet |
+| Paid and settled in EURC, 2026-12-17 | 200 and a receipt. The 402 asked `9357` units of EURC at the guard's rate of 1 EURC = 1.0687 USD. Transaction `59f52ff19018727e7d5c68f24e7ffdf6bc1080a6b01e8752b0d28400eb29b479` (ledger 6292762) moved 0.0009357 EURC from the payer `GDM7XYA5…ACTX` to `GB2PUUEB…32Y2`, and the facilitator paid the network fee |
+| The same payment sent again | Refused with `invalid_exact_stellar_payload_simulation_failed`. Nothing was charged |
 
 ### Proof of the whole loop
 
