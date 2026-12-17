@@ -4,9 +4,10 @@
  * Agent limits, on testnet: the owner gives an agent a key with a daily limit
  * and a list of shops, edits the list, and watches the wallet refuse what the
  * agent may not do. The agent buys from the shops' paid APIs over x402, settled
- * by Veil's own facilitator, or pays them directly. The work is in
- * lib/v2/agentLimits.ts; this screen only runs it and shows what the network
- * answered.
+ * by Veil's own facilitator, or pays them directly. Or Veil's assistant decides
+ * what to buy from a request in words, and this page pays with the agent's key
+ * (lib/agentAssistant.ts). The work is in lib/v2/agentLimits.ts; this screen
+ * only runs it and shows what the network answered.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
@@ -14,10 +15,14 @@ import { AccentCard, Card, ListRow, PageHeader, Pill, SectionLabel } from '@/com
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import {
   AGENT_PAYMENT_XLM,
+  ASSISTANT_PATH,
+  ASSISTANT_QUESTION_CHARS,
   DEFAULT_LIMIT_XLM,
   agentAddsToList,
   agentBuys,
   agentPays,
+  askAssistant,
+  buyOutcome,
   changeList,
   checkNewRecipient,
   grantAgentKey,
@@ -25,7 +30,9 @@ import {
   parseLimit,
   snapshot,
   takeKeyAway,
+  type AgentBuy,
   type AgentTry,
+  type AssistantStep,
   type Refusal,
   type Shop,
   type Snapshot,
@@ -91,8 +98,18 @@ export function AgentLimits() {
   const [pasteText, setPasteText] = useState('')
   const [pasteError, setPasteError] = useState<string | null>(null)
 
+  /** Whether this server runs the assistant: null until it answers. */
+  const [assistantReady, setAssistantReady] = useState<boolean | null>(null)
+  const [question, setQuestion] = useState('')
+  const [step, setStep] = useState<AssistantStep | null>(null)
+  const [answer, setAnswer] = useState<{ question: string; reply?: string; error?: string } | null>(null)
+
   useEffect(() => {
     setHasWalletPasskey(walletPasskey() !== null)
+    fetch(ASSISTANT_PATH)
+      .then((res) => res.json())
+      .then((status: { ready?: unknown }) => setAssistantReady(status.ready === true))
+      .catch(() => setAssistantReady(false))
   }, [])
 
   const nextId = useRef(0)
@@ -204,20 +221,54 @@ export function AgentLimits() {
       agentResult(await agentPays(s, shop.address), `Paid ${shop.name} ${AGENT_PAYMENT_XLM} XLM.`, shop.name),
     )
 
+  const recordBuy = (shop: Shop, bought: AgentBuy) =>
+    bought.done
+      ? record({
+          who: 'Agent',
+          text: `Bought from ${shop.name} over x402 for ${AGENT_PAYMENT_XLM} XLM: “${bought.item}”`,
+          tone: 'done',
+          ...(bought.hash ? { proof: { hash: bought.hash, feeXlm: bought.feeXlm, byVeil: true, x402: true } } : {}),
+        })
+      : record({ who: 'Agent', text: refusalText(bought.refusal, shop.name, key?.limitXlm ?? null), tone: 'refused' })
+
   const buy = (shop: Shop) =>
-    run(`buy:${shop.address}`, 'Agent', `Buying from ${shop.name} failed`, async (s) => {
-      const bought = await agentBuys(s, shop, window.location.origin)
-      if (!bought.done) {
-        record({ who: 'Agent', text: refusalText(bought.refusal, shop.name, key?.limitXlm ?? null), tone: 'refused' })
-        return
+    run(`buy:${shop.address}`, 'Agent', `Buying from ${shop.name} failed`, async (s) =>
+      recordBuy(shop, await agentBuys(s, shop, window.location.origin)),
+    )
+
+  /** The assistant decides; each purchase it asks for is made here, with the agent's key. */
+  const ask = () => {
+    const asked = question.trim()
+    if (!asked) return
+    return run('ask', 'Agent', 'The assistant could not finish', async (s) => {
+      setAnswer({ question: asked })
+      record({ who: 'You', text: `Asked the assistant: “${asked}”`, tone: 'done' })
+      const buyFor = async (name: string) => {
+        const shop = shopsRef.current.find((each) => each.name === name)
+        if (!shop) throw new Error(`There is no shop called ${name} on this page.`)
+        try {
+          const bought = await agentBuys(s, shop, window.location.origin)
+          recordBuy(shop, bought)
+          return buyOutcome(bought)
+        } catch (error: unknown) {
+          record({ who: 'Agent', text: `Buying from ${shop.name} failed: ${briefly(error)}`, tone: 'failed' })
+          throw error
+        } finally {
+          await refresh()
+        }
       }
-      record({
-        who: 'Agent',
-        text: `Bought from ${shop.name} over x402 for ${AGENT_PAYMENT_XLM} XLM: “${bought.item}”`,
-        tone: 'done',
-        ...(bought.hash ? { proof: { hash: bought.hash, feeXlm: bought.feeXlm, byVeil: true, x402: true } } : {}),
-      })
+      try {
+        const reply = await askAssistant(asked, buyFor, { onStep: setStep })
+        setAnswer({ question: asked, reply })
+        setQuestion('')
+      } catch (error: unknown) {
+        setAnswer({ question: asked, error: briefly(error) })
+        throw error
+      } finally {
+        setStep(null)
+      }
     })
+  }
 
   const list = view?.list ?? null
   const unlisted = shops.filter((shop) => !list?.includes(shop.address))
@@ -526,6 +577,66 @@ export function AgentLimits() {
           </AccentCard>
         )}
 
+        {key && (
+          <AccentCard tone="lilac">
+            <SectionLabel tone="lilac">5. Ask the assistant</SectionLabel>
+            <p className={`${hint} mt-2`}>
+              Say what you want. Veil&apos;s assistant, which runs on Claude, decides which shops to buy from and pays
+              with the agent&apos;s key, so there is no prompt. The key stays in this page, and the wallet still decides
+              what goes through.
+            </p>
+            {assistantReady === false ? (
+              <p className={`${body} mt-3`}>The assistant is not set up on this server.</p>
+            ) : (
+              <form
+                className="flex gap-2 items-center mt-3"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  ask()
+                }}
+              >
+                <input
+                  aria-label="What should the assistant buy?"
+                  autoComplete="off"
+                  maxLength={ASSISTANT_QUESTION_CHARS}
+                  placeholder="Get me lunch and something to read"
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  className={input}
+                  data-testid="assistant-question"
+                />
+                <Pill type="submit" variant="primary" disabled={!free || !question.trim() || assistantReady !== true}>
+                  {working('ask', 'Ask')}
+                </Pill>
+              </form>
+            )}
+            {step && (
+              <p className={`${hint} mt-3`} role="status">
+                {step.kind === 'thinking' ? 'The assistant is thinking…' : `Buying from ${step.shop}…`}
+              </p>
+            )}
+            {answer && (
+              <div className="mt-4 pt-3 border-t border-lilac/20" data-testid="assistant-answer">
+                <p className="text-[13px] leading-relaxed">
+                  <span className="text-white/55">You: </span>
+                  <span className="text-off-white">{answer.question}</span>
+                </p>
+                {answer.reply && (
+                  <p className="text-[13px] leading-relaxed mt-2">
+                    <span className="text-lilac">Assistant: </span>
+                    <span className="text-off-white">{answer.reply}</span>
+                  </p>
+                )}
+                {answer.error && (
+                  <p role="alert" className="text-[13px] text-[#FF8A80] mt-2">
+                    {answer.error}
+                  </p>
+                )}
+              </div>
+            )}
+          </AccentCard>
+        )}
+
         {log.length > 0 && (
           <Card>
             <SectionLabel>What happened</SectionLabel>
@@ -560,8 +671,8 @@ export function AgentLimits() {
 
         <p className={hint}>
           The shops are throwaway testnet accounts made for this visit. The agent&apos;s key is an ordinary Ed25519 key
-          held by this page, so it is limited but not quantum-safe. Veil&apos;s assistant does not use a key like this
-          yet.
+          held by this page, so it is limited but not quantum-safe. Veil&apos;s assistant uses a key like this only
+          here, on testnet. It sees your request and what each purchase returned, never the key.
         </p>
       </div>
     </>

@@ -116,6 +116,6 @@ buying over x402, and a limit of 4 XLM a day. The test wallet is
 
 - **Mainnet.** The facilitator and the fee payer sign only testnet transactions.
 - **Payments from accounts other than Veil v2 wallets.** Sellers taking those can use the reference facilitator.
-- **Veil's assistant buying under a key of its own.** On `/agent-limits` the page plays the agent.
+- **Veil's main assistant buying under a key of its own.** On `/agent-limits`, Veil's assistant decides what to buy and the page pays with the agent's key (docs/AGENT_ASSISTANT.md); the chat at `/agent` holds no such key.
 - **The `upto` scheme, and tokens other than XLM, USDC and EURC.**
 - **Taking the event rule upstream.** x402 PR #3399 is open.
