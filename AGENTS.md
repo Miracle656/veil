@@ -17,6 +17,8 @@ before you assess or change any of that work.
 - `contracts-v2/`: the v2 wallet's contracts, one crate each.
   `recipient-allowlist-policy` is hackathon work.
 - `contracts-defi/price-guard/`: the SEP-40 price guard.
+- `contracts-defi/perps/`: the perps market the guard prices, traded by the
+  web wallet's `app/perps` through `lib/perps.ts`.
 - `contracts/`: the v1 contracts, deployed on mainnet and not upgradeable.
 - `sdk/`: invisible-wallet-sdk. `scripts/v2-testnet-e2e.ts` runs the v2
   contracts end to end on testnet with a software key.
@@ -46,13 +48,16 @@ run".
 - Contracts: `cargo test` in `contracts-defi/`, `stellar contract build &&
   cargo test` in `contracts-v2/` (its tests load the built wasm), and
   `cargo test --workspace` in `contracts/`.
-- The price guard's build: `scripts/verify.sh <testnet identity>` in
-  `contracts-defi/` ends in "All match". It needs the toolchain recorded in
-  `contracts-defi/expected-hashes.json`.
+- The DeFi contracts' builds: `scripts/verify.sh <testnet identity>` (the
+  price guard) and `scripts/verify-perps.sh <testnet identity>` (the perps
+  market) in `contracts-defi/` each end in "All match". They need the
+  toolchain recorded in `contracts-defi/expected-hashes.json`. A change to a
+  contract changes its wasm hash, so record the new hash there in the same
+  change.
 - The v2 contracts on testnet: `npm run v2:e2e` in `sdk/`, with the contract
   ids listed in README.md. Its report ends in `OK`.
 
-CI tests the web wallet, the v1 contracts and the price guard. Run the
+CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
 `contracts-v2` tests yourself.
 
 ## Rules

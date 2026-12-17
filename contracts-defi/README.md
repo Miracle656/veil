@@ -112,7 +112,7 @@ the Registry's governance, so this one carries the prefix.
 ### Build, test, deploy
 
 ```
-cargo test                                  # 25 tests
+cargo test -p veil-price-guard              # 25 tests
 scripts/build.sh                            # prints target/wasm32v1-none/release/veil_price_guard.wasm
 scripts/deploy.sh <testnet identity>        # deploys with scripts/testnet-feeds.json
 ```
@@ -124,8 +124,87 @@ scripts/deploy.sh <testnet identity>        # deploys with scripts/testnet-feeds
 build uses the same dependencies every time.
 
 CI does this on every change to `contracts-defi/`
-([workflow](../.github/workflows/contracts-defi.yml)). It runs the tests,
-builds the wasm with rustc 1.100.1 and stellar-cli 30.0.1, and fails if the
-wasm's SHA-256 is not the one in `expected-hashes.json`. So a change to the
-contract has to update that file in the same pull request. On `main`, it then
-attests the wasm (SEP-55).
+([workflow](../.github/workflows/contracts-defi.yml)), for both contracts. It
+runs the tests, builds each wasm with rustc 1.100.1 and stellar-cli 30.0.1,
+and fails if a wasm's SHA-256 is not the one in `expected-hashes.json`. So a
+change to a contract has to update that file in the same pull request. On
+`main`, it then attests both wasms (SEP-55).
+
+## Perps market
+
+`perps` is a perpetual futures market: a trader goes long or short on an
+asset's price in US dollars, with leverage, against a pool, and closes
+whenever they like. One market per contract. On testnet it trades XLM, with
+Circle's testnet USDC as collateral.
+
+Every open, close and liquidation is priced by the price guard above. When the
+guard has no agreed price, nothing opens, closes or is liquidated, and
+positions wait. The market has no admin and no upgrade: the guard, the asset,
+the collateral and the settings are fixed at deployment. Anyone can add to
+the pool with `fund`; nobody can take it out, except winning traders. The
+design, the arithmetic and what it does not do are in
+[ADR 0011](../docs/adr/0011-perps.md).
+
+| Setting (testnet) | Value |
+|---|---|
+| Leverage | 1x to 10x |
+| Trading fee | 0.10 % of the size, to open and again to close |
+| Holding fee | 0.03 % of the size a day, by the second |
+| Liquidation | when what a position is worth falls to 1 % of its size |
+| Liquidator's reward | 0.20 % of the size, at most what is left |
+| Least collateral | 0.1 USDC, after the opening fee |
+| Positions per trader | 10 |
+
+Fees and losses go to the pool, and wins are paid from it. A win is capped at
+the position's size, and the pool always keeps the open positions' total size
+in reserve, so it can always pay.
+
+### On testnet
+
+`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`
+([deployments.json](deployments.json), settings in
+[scripts/testnet-perps.json](scripts/testnet-perps.json)), deployed on
+17 December 2026 and priced by the guard
+`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`. Its pool was funded
+with 300 test USDC.
+
+Read the market (simulation only, no fee):
+
+```
+stellar contract invoke --network testnet --source <any identity> \
+  --id CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26 -- market
+```
+
+It gives the pool, what it holds back for open positions, the settings, and
+the guard's XLM price (14 decimals), or `null` when the guard has none.
+`quotes --owner <address>` values a trader's open positions at that price.
+
+The web wallet trades it at `/perps` (`frontend/wallet/app/perps`).
+
+### Prove it
+
+```
+scripts/verify-perps.sh <testnet identity>
+```
+
+It rebuilds the market's wasm and compares its SHA-256 with
+`expected-hashes.json` and with the wasm the deployed market runs, checks
+that the market reads the guard in `deployments.json`, and checks GitHub's
+SEP-55 attestation. The market is not in the Registry.
+
+### Build, test, deploy
+
+```
+cargo test -p veil-perps                    # 28 tests
+scripts/build.sh veil-perps                 # prints target/wasm32v1-none/release/veil_perps.wasm
+scripts/deploy-perps.sh <testnet identity>  # deploys with scripts/testnet-perps.json
+```
+
+`deploy-perps.sh` also deploys only the recorded build. The new market's pool
+is empty: fund it with `fund`, as the script says.
+
+One of the 28 tests is a random walk: 300 steps of four traders opening,
+closing and being liquidated while the price moves. After every step it
+checks the books: the market's USDC equals the pool plus the traders'
+collateral, the pool covers what it holds back, and what it holds back equals
+the open positions' total size.

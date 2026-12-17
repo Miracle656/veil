@@ -116,6 +116,12 @@ describe('DeFi screens', () => {
     expect(crossChain?.works?.href).toBe('/receive/other-chain')
   })
 
+  it('send Perps to its testnet screen, which needs no v2 test wallet', () => {
+    const perps = DEFI_FEATURES.find((f) => f.slug === 'perps')!
+    expect(perps.status).toBe('testnet')
+    expect(workingScreen(perps, false)).toBe('/perps')
+  })
+
   it('send Agent limits to its testnet screen', () => {
     const agentLimits = DEFI_FEATURES.find((f) => f.slug === 'agent-limits')
     expect(agentLimits?.status).toBe('testnet')
@@ -126,10 +132,10 @@ describe('DeFi screens', () => {
   it('open a screen on the v2 test wallet only in a build that offers it', () => {
     const agentLimits = DEFI_FEATURES.find((f) => f.slug === 'agent-limits')!
     const crossChain = DEFI_FEATURES.find((f) => f.slug === 'cross-chain')!
-    const perps = DEFI_FEATURES.find((f) => f.slug === 'perps')!
+    const stocks = DEFI_FEATURES.find((f) => f.slug === 'stocks')!
     expect(workingScreen(agentLimits, true)).toBe('/agent-limits')
     expect(workingScreen(agentLimits, false)).toBeNull()
     expect(workingScreen(crossChain, false)).toBe('/receive/other-chain')
-    expect(workingScreen(perps, true)).toBeNull()
+    expect(workingScreen(stocks, true)).toBeNull()
   })
 })

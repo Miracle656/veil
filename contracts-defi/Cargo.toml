@@ -3,7 +3,7 @@
 # soroban-sdk 28 for OpenZeppelin's smart-account crates.
 [workspace]
 resolver = "2"
-members = ["price-guard"]
+members = ["price-guard", "perps"]
 
 [workspace.package]
 edition = "2021"
