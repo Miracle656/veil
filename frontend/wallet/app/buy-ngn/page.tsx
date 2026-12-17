@@ -24,7 +24,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
-import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { Card, PageHeader, Pending, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
 import { ensureFeePayer } from '@/lib/feePayer'
 import {
   createOnrampOrder,
@@ -388,7 +388,7 @@ export default function BuyWithNairaPage() {
             )}
             <p className={`text-[13px] text-white/50 ${want === 'usdc' && rate !== null ? 'mt-1' : 'mt-3'}`}>
               {rate === null
-                ? 'Fetching the current rate…'
+                ? <Pending width="17em" label="Fetching the current rate" />
                 : want === 'usdc'
                   ? `Your naira buys ≈ ${estimated ? estimated.toFixed(4) : '0.00'} XLM first @ ₦${rate.toLocaleString('en-NG')} / XLM`
                   : `You get ≈ ${estimated ? estimated.toFixed(coin === 'xlm' ? 4 : 2) : '0.00'} ${coin.toUpperCase()} @ ₦${rate.toLocaleString('en-NG')} / ${coin.toUpperCase()}`}

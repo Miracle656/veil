@@ -1,5 +1,6 @@
 'use client'
 
+import { PendingRows } from '@/components/ui/primitives'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
@@ -159,8 +160,8 @@ export default function PasskeysPage() {
               forever. On a screen about the keys that control the account, the
               difference between "none" and "we could not tell" matters. */}
           {signers.length === 0 && loadState === 'loading' && (
-            <div className="card-md" style={{ textAlign: 'center', padding: '1.5rem' }}>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.3)' }}>Loading passkeys…</p>
+            <div className="card-md" style={{ padding: '0 1.25rem' }}>
+              <PendingRows count={1} className="" icon={36} />
             </div>
           )}
           {signers.length === 0 && loadState === 'ready' && (

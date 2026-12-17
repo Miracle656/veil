@@ -3,7 +3,7 @@
 import { useActivityFeed } from '@/lib/activityFeed'
 import { inclusionFee } from '@/lib/fees'
 import { maxSendable as libMaxSendable } from '@/lib/sendable'
-import { Nav, PageHeader, TokenIcon } from '@/components/ui/primitives'
+import { Nav, PageHeader, Pending, TokenIcon } from '@/components/ui/primitives'
 import { AssetMenu } from '@/components/AssetMenu'
 import { Shield } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
@@ -802,15 +802,15 @@ export default function SendPage() {
                   <span className="vw-send-swap" key={selectedAsset ? assetKey(selectedAsset) : 'none'}>
                     {selectedAsset
                       ? <TokenIcon code={selectedAsset.code} size={36} verified={getRegisteredAsset(selectedAsset.code, selectedAsset.issuer) !== null} />
-                      : <span className="vw-avatar">?</span>}
+                      : <span className="skeleton veil-pending-row__icon" style={{ width: 36, height: 36 }} />}
                     <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                      <span style={{ fontSize: 15, fontWeight: 600 }}>{selectedAsset?.code ?? '—'}</span>
+                      <span style={{ fontSize: 15, fontWeight: 600 }}>{selectedAsset?.code ?? <Pending width="3em" />}</span>
                       <span className="vw-assetcard__sub">
                         {selectedAsset
                           // "Available" said the balance, which for XLM is not
                           // available: part of it is locked as the reserve.
                           ? `${formatTokenAmount(maxSendable(selectedAsset).toFixed(7))} available${selectedAsset.issuer ? ` · ${shortIssuer(selectedAsset.issuer)}` : ''}`
-                          : 'Loading…'}
+                          : <Pending width="9em" label="Reading your balance" />}
                       </span>
                     </span>
                   </span>

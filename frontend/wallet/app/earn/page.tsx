@@ -1,6 +1,6 @@
 'use client'
 
-import { PageHeader, TokenIcon } from '@/components/ui/primitives'
+import { PageHeader, PendingRows, TokenIcon } from '@/components/ui/primitives'
 import { useState, useEffect, useMemo } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -395,11 +395,8 @@ export default function EarnPage() {
             {/* ── Pools ── */}
             {step === 'pools' && (
               loadingPools ? (
-                <div className="vw-panel vw-earn-card" aria-busy="true">
-                  <div className="vw-earn-loading">
-                    <div className="spinner spinner-light" />
-                    <span>Loading pools…</span>
-                  </div>
+                <div className="vw-panel vw-earn-card">
+                  <PendingRows count={2} className="vw-assetline" icon={38} />
                 </div>
               ) : pools.length === 0 ? (
                 <div className="vw-panel vw-earn-card">

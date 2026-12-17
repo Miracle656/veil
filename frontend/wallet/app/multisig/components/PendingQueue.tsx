@@ -1,4 +1,5 @@
 "use client";
+import { PendingRows } from '@/components/ui/primitives'
 import React, { useState, useEffect, useCallback } from "react";
 import {
   getProposalsOnChain,
@@ -245,9 +246,8 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
           </h3>
 
           {loading ? (
-            <div style={{ textAlign: "center", padding: "2rem" }}>
-              <div className="spinner" style={{ display: "inline-block", width: "24px", height: "24px" }} />
-              <p style={{ fontSize: "0.875rem", color: "var(--text-muted)", marginTop: "0.5rem" }}>Fetching proposals...</p>
+            <div className="card">
+              <PendingRows count={2} className="vw-assetline" />
             </div>
           ) : proposals.length === 0 ? (
             <div className="card" style={{ padding: "2rem", textAlign: "center", border: "1px solid var(--border-dim)" }}>

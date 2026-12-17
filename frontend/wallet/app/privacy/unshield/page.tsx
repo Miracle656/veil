@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Horizon, StrKey } from '@stellar/stellar-sdk'
-import { Nav, Label, Amount as AmountDisplay, TokenIcon } from '@/components/ui/primitives'
+import { Amount as AmountDisplay, Label, Nav, Pending, TokenIcon } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { getNetwork } from '@/lib/network'
@@ -302,7 +302,7 @@ export default function UnshieldPage() {
                     </span>
                   </div>
                   <span className="font-mono text-xs text-[rgba(246,247,248,0.5)] truncate">
-                    {ownSpendingAddress || 'Loading spending account...'}
+                    {ownSpendingAddress || <Pending width="18em" label="Finding your spending account" />}
                   </span>
                 </div>
               ) : (

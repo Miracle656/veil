@@ -16,6 +16,7 @@
  * of the whole flow, and it is what fake "verification" sites ask for.
  */
 
+import { Pending } from '@/components/ui/primitives'
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -137,7 +138,12 @@ function LinkDiscord() {
   // TypeScript can see it too.
   let body: ReactNode
   if (screen === 'loading') {
-    body = <p className="mt-6 text-sm text-off-white/50">Loading…</p>
+    body = (
+      <div className="mt-6 flex flex-col gap-3 text-sm">
+        <Pending width="70%" label="Loading" />
+        <Pending width="45%" />
+      </div>
+    )
   } else if (screen === 'success' && result) {
     body = (
       <>

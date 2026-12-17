@@ -1,5 +1,6 @@
 'use client'
 
+import { Pending, PendingRows } from '@/components/ui/primitives'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useRouter } from 'next/navigation'
 import { Horizon, Keypair } from '@stellar/stellar-sdk'
@@ -289,6 +290,8 @@ export default function AssetsPage() {
   // The issuer the rest of the app already uses, rather than a constant typed
   // here — it is network-aware, so this card is correct on testnet too.
   const usdcIssuer = getUsdcIssuer()
+  // An account always holds an XLM balance, so none at all means it has not been read.
+  const unread = balances.length === 0
   const hasUsdc = hasTrustline(balances, 'USDC', usdcIssuer)
   const hasUsdy = hasTrustline(balances, 'USDY', USDY_MAINNET_ISSUER)
   const hasUsdt0 = hasTrustline(balances, 'USDT0', USDT0_MAINNET_ISSUER)
@@ -318,7 +321,7 @@ export default function AssetsPage() {
           </p>
           <div style={{ marginTop: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(246,247,248,0.06)', padding: '0.375rem 0.75rem', borderRadius: '0.5rem', fontSize: '0.8125rem', color: 'var(--off-white)' }}>
             <span style={{ color: 'var(--warm-grey)' }}>Spendable XLM:</span>
-            <strong>{spendableXlm} XLM</strong>
+            <strong>{!unread ? `${spendableXlm} XLM` : loading ? <Pending label="Reading your balance" /> : '—'}</strong>
           </div>
         </div>
 
@@ -490,10 +493,12 @@ export default function AssetsPage() {
         {/* Existing trustlines */}
         <section style={{ marginBottom: '2rem' }}>
           <h2 style={sectionHeadingStyle}>Your trustlines</h2>
-          {loading ? (
-            <p style={mutedTextStyle}>Loading…</p>
+          {unread && loading ? (
+            <div className="card">
+              <PendingRows count={2} className="vw-assetline" icon={36} />
+            </div>
           ) : trustlines.length === 0 ? (
-            <p style={mutedTextStyle}>No trustlines yet. Add one below.</p>
+            <p style={mutedTextStyle}>{unread ? 'Your trustlines could not be read.' : 'No trustlines yet. Add one below.'}</p>
           ) : (
             trustlines.map((line) => {
               const price = prices[`${line.code}:${line.issuer}`]

@@ -13,7 +13,7 @@ import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { getNativeAssetContractId, getNetwork } from '@/lib/network'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
-import { Amount, Row, TokenIcon } from '@/components/ui/primitives'
+import { Amount, PendingRows, Row, TokenIcon } from '@/components/ui/primitives'
 import { shortIssuer } from '@/components/AssetMenu'
 import { getRegisteredAsset } from '@/lib/assets'
 import { explorerAddressUrl } from '@/lib/about'
@@ -377,7 +377,7 @@ export default function TokenPage() {
               </div>
 
               {loading && history.length === 0 ? (
-                <p className="vw-token-empty">Loading…</p>
+                <PendingRows count={4} className="vw-listrow" />
               ) : visible.length === 0 ? (
                 <p className="vw-token-empty">
                   {filter === 'all' ? `No ${code} activity yet.` : `No ${filter} ${code} yet.`}

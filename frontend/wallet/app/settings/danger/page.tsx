@@ -1,5 +1,6 @@
 'use client'
 
+import { Pending } from '@/components/ui/primitives'
 import { inclusionFee } from '@/lib/fees'
 import { useEffect, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
@@ -415,7 +416,7 @@ export default function DangerPage() {
                 Transferring balance
               </p>
               <p style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--gold)' }}>
-                {loading ? 'Fetching...' : `${currentBalance} XLM`}
+                {loading ? <Pending label="Reading the balance" /> : `${currentBalance} XLM`}
               </p>
             </div>
 

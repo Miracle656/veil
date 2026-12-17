@@ -1,5 +1,6 @@
 'use client'
 
+import { Pending } from '@/components/ui/primitives'
 import { inclusionFee } from '@/lib/fees'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -607,7 +608,7 @@ export default function PoolsPage() {
               Available pools
             </h2>
             <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
-              {loadingPools ? 'Loading...' : `${pools.length} found`}
+              {loadingPools ? <Pending label="Reading the pools" /> : `${pools.length} found`}
             </p>
           </div>
 
@@ -855,7 +856,7 @@ export default function PoolsPage() {
               Your LP positions
             </h2>
             <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
-              {loadingAccount ? 'Loading...' : signerAddress ? shortHash(signerAddress) : 'No signer'}
+              {loadingAccount ? <Pending label="Reading your account" /> : signerAddress ? shortHash(signerAddress) : 'No signer'}
             </p>
           </div>
 
