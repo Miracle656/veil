@@ -55,7 +55,7 @@ export function BridgeRoute({
     },
   ]
   return (
-    <ol data-area="way" className="veil-way" aria-label="The way in">
+    <ol data-area="side" className="veil-way" aria-label="The way in">
       {stops.map(({ mark, name, does }, i) => (
         <li key={i} data-state={now < 0 ? undefined : i < now ? 'done' : i === now ? 'now' : undefined}>
           <span className="veil-way__stop">{mark}</span>

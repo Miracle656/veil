@@ -120,7 +120,7 @@ export function AssetMenu({
       ref={listRef}
       role="listbox"
       aria-label={label}
-      className={`vw-assetmenu vw-assetmenu--${placement}`}
+      className={`vw-assetmenu vw-assetmenu--${placement} on-paper`}
       onKeyDown={onKeyDown}
     >
       {options.map((option) => {
@@ -141,7 +141,7 @@ export function AssetMenu({
               closeAndReturnFocus()
             }}
           >
-            <TokenIcon code={option.code} size={34} verified={getRegisteredAsset(option.code, option.issuer) !== null} />
+            <TokenIcon code={option.code} size={34} alt="" verified={getRegisteredAsset(option.code, option.issuer) !== null} />
             <span className="vw-assetmenu__text">
               <span className="vw-assetmenu__code">{option.code}</span>
               <span className="vw-assetmenu__sub">
@@ -150,7 +150,7 @@ export function AssetMenu({
             </span>
             {hasBalance && <span className="vw-assetmenu__bal">{formatTokenAmount(option.balance!)}</span>}
             {selected && !hasBalance && (
-              <Check className="vw-assetmenu__check" size={16} strokeWidth={2.25} aria-hidden="true" />
+              <Check className="shrink-0" size={18} strokeWidth={2.5} aria-hidden="true" />
             )}
           </button>
         )

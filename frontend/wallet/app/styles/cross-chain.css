@@ -1,16 +1,6 @@
-/* Bring in USDC (app/receive/other-chain/page.tsx). The opening words and the
-   stops on the way in, beside the transfer, which is the one block of colour. */
+/* Bring in USDC (app/receive/other-chain/page.tsx). */
 
-.veil-crossing { display: grid; gap: 32px; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'words' 'form' 'way'; align-items: start; padding-top: 8px; }
-.veil-crossing > [data-area='words'] { grid-area: words; }
-.veil-crossing > [data-area='form'] { grid-area: form; }
-.veil-crossing > [data-area='way'] { grid-area: way; }
-.veil-crossing__words { display: grid; gap: 18px; }
-.veil-crossing .veil-shout { font-size: clamp(3.75rem, 20cqi, 7rem); }
-@container (min-width: 860px) {
-  .veil-crossing { grid-template-columns: minmax(0, 1fr) minmax(380px, 440px); grid-template-rows: auto 1fr; grid-template-areas: 'words form' 'way form'; gap: 40px 56px; padding-top: 20px; }
-  .veil-crossing .veil-shout { font-size: clamp(5.5rem, 11.2cqi, 8.25rem); }
-}
+/* The EVM wallet the money comes from, and what it holds. */
 .veil-crossing__held { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 0.9375rem; color: var(--muted); }
 .veil-crossing__held > span:first-child { margin-right: auto; }
 

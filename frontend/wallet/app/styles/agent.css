@@ -298,25 +298,7 @@
 .agent-send--disabled:active { transform: none; }
 
 @media (hover: hover) and (pointer: fine) {
-  .vw-assetcard:hover { border-color: var(--gold); }
-  .vw-assetlist button:hover { background: var(--field); }
-  .vw-roundbtn:hover { border-color: var(--gold); color: var(--accent); }
-  .vw-amountchip:hover { border-color: rgba(253,218,36,0.35); color: var(--accent); }
   .vw-recv-tile:hover { border-color: var(--gold); color: var(--accent); }
   .vw-recv-tile--gold:hover { color: var(--near-black); }
   .vw-contract-row:hover { border-color: var(--lilac); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .vw-assetlist,
-  .vw-send-stage,
-  .vw-send-swap { animation: none; }
-  .vw-assetcard:active,
-  .vw-assetlist button:active,
-  .vw-roundbtn:active,
-  .vw-amountchip:active,
-  .vw-listrow:active,
-  .vw-sendcta .btn-gold:active,
-  .vw-send-stage .btn-gold:active,
-  .vw-send-stage .btn-ghost:active { transform: none; }
 }

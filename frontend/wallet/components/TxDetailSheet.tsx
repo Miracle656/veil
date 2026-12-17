@@ -1,7 +1,10 @@
 'use client'
 
-import { useEffect } from 'react'
-import { getNetwork } from '@/lib/network'
+/** One payment or swap from the activity list, in full. */
+import type { ReactNode } from 'react'
+
+import { TxLink } from '@/components/ui/Job'
+import { Sheet } from '@/components/ui/Sheet'
 import { useReverseName } from '@/hooks/useReverseName'
 import { formatTxAmount } from '@/lib/formatTxAmount'
 
@@ -19,138 +22,41 @@ export interface TxRecord {
   destAsset?: string
 }
 
-interface TxDetailSheetProps {
-  tx: TxRecord
-  onClose: () => void
-}
+const TITLE = { sent: 'Sent', received: 'Received', swapped: 'Swapped' } as const
+const WITH = { sent: 'To', received: 'From', swapped: 'Through' } as const
 
-export function TxDetailSheet({ tx, onClose }: TxDetailSheetProps) {
-  const { name: reverseName } = useReverseName(tx.counterparty)
-
-  // Close on Escape
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [onClose])
-
-  const date = new Date(tx.timestamp * 1000).toLocaleString()
+export function TxDetailSheet({ tx, onClose }: { tx: TxRecord; onClose: () => void }) {
+  const { name } = useReverseName(tx.counterparty)
+  const other =
+    name ??
+    // An address is in mono and in full, to be read or copied; "Stellar DEX" is words.
+    (tx.counterparty.length > 16 ? <span className="veil-mono">{tx.counterparty}</span> : tx.counterparty)
 
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        onClick={onClose}
-        aria-hidden="true"
-        style={{
-          position: 'fixed', inset: 0, zIndex: 40,
-          background: 'rgba(15,15,15,0.7)',
-        }}
-      />
-
-      {/* Sheet */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Transaction details"
-        style={{
-          position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 50,
-          background: 'var(--near-black)',
-          borderTop: '1px solid var(--line)',
-          borderRadius: '1rem 1rem 0 0',
-          padding: '1.25rem 1.5rem 2rem',
-          maxWidth: 480,
-          margin: '0 auto',
-        }}
-      >
-        {/* Drag handle */}
-        <div style={{
-          width: 40, height: 4,
-          background: 'var(--line)',
-          borderRadius: 2,
-          margin: '0 auto 1.5rem',
-        }} />
-
-        <h3 style={{
-          fontFamily: 'Lora, Georgia, serif', fontWeight: 600,
-          fontSize: '1.25rem', marginBottom: '1.5rem',
-        }}>
-          Transaction Details
-        </h3>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-          <DetailRow label="Type" value={tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swap' : 'Received'} />
-          {tx.type === 'swapped' ? (
-            <>
-              <DetailRow label="Sent" value={`${formatTxAmount(tx.amount)} ${tx.asset}`} />
-              <DetailRow label="Received" value={`${tx.destAmount ?? '?'} ${tx.destAsset ?? ''}`} />
-            </>
-          ) : (
-            <DetailRow label="Amount" value={`${formatTxAmount(tx.amount)} ${tx.asset}`} />
-          )}
-          <DetailRow
-            label={tx.type === 'sent' ? 'To' : tx.type === 'swapped' ? 'Via' : 'From'}
-            value={reverseName ?? (tx.counterparty.length > 16 ? `${tx.counterparty.slice(0, 8)}...${tx.counterparty.slice(-8)}` : tx.counterparty)}
-            mono={!reverseName}
-          />
-          <DetailRow label="Date" value={date} />
-          {tx.memo && <DetailRow label="Memo" value={tx.memo} />}
-          {tx.hash && (
-            <DetailRow
-              label="Tx Hash"
-              value={tx.hash}
-              mono
-              href={`https://stellar.expert/explorer/${getNetwork().name === 'mainnet' ? 'public' : 'testnet'}/tx/${tx.hash}`}
-            />
-          )}
-        </div>
-
-        <button
-          className="btn-ghost"
-          onClick={onClose}
-          style={{ marginTop: '1.75rem', width: '100%' }}
-        >
-          Close
-        </button>
-      </div>
-    </>
+    <Sheet title={TITLE[tx.type]} ground="paper" onClose={onClose}>
+      <p className="veil-figure text-[3.25rem]!">
+        {formatTxAmount(tx.amount)} <span className="text-[0.5em]">{tx.asset}</span>
+      </p>
+      <dl className="veil-rows">
+        {tx.type === 'swapped' && <Line name="For">{`${tx.destAmount ?? '?'} ${tx.destAsset ?? ''}`}</Line>}
+        <Line name={WITH[tx.type]}>{other}</Line>
+        <Line name="When">{new Date(tx.timestamp * 1000).toLocaleString()}</Line>
+        {tx.memo && <Line name="Memo">{tx.memo}</Line>}
+      </dl>
+      {tx.hash && (
+        <footer>
+          <TxLink hash={tx.hash} />
+        </footer>
+      )}
+    </Sheet>
   )
 }
 
-function DetailRow({
-  label,
-  value,
-  mono,
-  href,
-}: {
-  label: string
-  value: string
-  mono?: boolean
-  href?: string
-}) {
-  const valueStyle: React.CSSProperties = {
-    fontSize: '0.875rem',
-    fontFamily: mono ? 'Inconsolata, monospace' : 'Inter, sans-serif',
-    textAlign: 'right',
-    wordBreak: 'break-all',
-  }
+function Line({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'var(--muted)', flexShrink: 0 }}>
-        {label}
-      </span>
-      {href ? (
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ ...valueStyle, color: 'var(--accent)', textDecoration: 'none', borderBottom: '1px dotted rgba(253,218,36,0.4)' }}
-        >
-          {value} ↗
-        </a>
-      ) : (
-        <span style={valueStyle}>{value}</span>
-      )}
+    <div>
+      <dt>{name}</dt>
+      <dd>{children}</dd>
     </div>
   )
 }

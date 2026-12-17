@@ -629,8 +629,8 @@ export default function OtherChainPage() {
 
   return (
     <div className="veil-feature">
-      <div className="veil-crossing">
-        <header data-area="words" className="veil-crossing__words">
+      <div className="veil-job">
+        <header data-area="words">
           <Shout lines={['Bring in', 'USDC *']} thing="USDC" />
           <p className="veil-lead">From {chain.name} to this wallet. You need no XLM.</p>
           <ul className="veil-facts">

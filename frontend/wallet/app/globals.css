@@ -232,7 +232,7 @@ body {
 /* Not yet: a quiet surface. Gold at half strength turns olive on ink and reads
    as a different button rather than this one unavailable. */
 :is(.veil-btn, .btn-gold, .btn-ghost, .btn-secondary, .vw-cta, .vw-pill--gold):is(:disabled, [aria-disabled='true']) {
-  background: var(--field);
+  background: var(--track);
   border-color: transparent;
   color: var(--faint);
   cursor: not-allowed;
@@ -289,7 +289,7 @@ body {
 .veil-seg > :is([aria-pressed='true'], [aria-checked='true'], [aria-selected='true']) { background: var(--chosen); color: var(--chosen-on); font-weight: 600; }
 .veil-seg--wide { display: flex; width: 100%; }
 
-.veil-iconbtn, .vw-iconbtn, .vw-roundbtn {
+.veil-iconbtn, .vw-iconbtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -303,8 +303,8 @@ body {
   cursor: pointer;
   transition: border-color 160ms var(--ease), background 160ms var(--ease);
 }
-:is(.veil-iconbtn, .vw-iconbtn, .vw-roundbtn):hover { border-color: currentColor; }
-:is(.veil-iconbtn, .vw-iconbtn, .vw-roundbtn):disabled { color: var(--faint); border-color: var(--line); cursor: not-allowed; }
+:is(.veil-iconbtn, .vw-iconbtn):hover { border-color: currentColor; }
+:is(.veil-iconbtn, .vw-iconbtn):disabled { color: var(--faint); border-color: var(--line); cursor: not-allowed; }
 
 .veil-toggle { position: relative; flex-shrink: 0; width: 52px; height: 32px; border: 1.5px solid var(--edge); border-radius: 100px; background: transparent; cursor: pointer; transition: background 160ms var(--ease), border-color 160ms var(--ease); }
 .veil-toggle > span { position: absolute; top: 4px; left: 4px; width: 21px; height: 21px; border-radius: 50%; background: var(--muted); transition: transform 200ms var(--ease), background 160ms var(--ease); }
@@ -500,6 +500,19 @@ textarea.input-field { min-height: 104px; padding: 16px 20px; border-radius: 22p
 .veil-form__go .veil-hint { margin: 0; }
 .veil-form__part { display: grid; gap: 14px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 0.9375rem; line-height: 1.55; }
 
+/* Under the amount: what it is worth, and how much there is to use. */
+.veil-form__under { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; min-height: 1.5em; margin-top: 10px; font-size: 0.9375rem; line-height: 1.5; color: var(--muted); font-variant-numeric: tabular-nums; }
+.veil-form__under > :last-child { margin-left: auto; }
+/* The amount a check, or what came of it, is about. */
+.veil-form__said { font-family: var(--font-anton), Anton, Impact, sans-serif; font-size: 3.5rem; line-height: 1.1; letter-spacing: 0.005em; overflow-wrap: anywhere; }
+.veil-form__said > span { font-family: var(--font-inter), Inter, sans-serif; font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; }
+.veil-form[data-long] .veil-form__said { font-size: 2.5rem; }
+/* A whole address, in groups of four. */
+.veil-address { display: block; font-family: var(--font-inconsolata), Inconsolata, monospace; font-size: 1rem; font-weight: 400; line-height: 1.5; text-align: left; }
+.veil-address > span { display: inline-block; margin-right: 0.6em; }
+.veil-rows > div:has(.veil-address) { display: grid; gap: 4px; }
+.veil-rows > div:has(.veil-address) dd { text-align: left; }
+
 /* Choices that need a line of their own words, side by side. */
 .veil-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; border: 0; }
 .veil-option { display: grid; align-content: start; gap: 2px; padding: 12px 16px 14px; border: 1.5px solid var(--edge); border-radius: 18px; cursor: pointer; transition: background 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease); }
@@ -518,6 +531,21 @@ textarea.input-field { min-height: 104px; padding: 16px 20px; border-radius: 22p
 .veil-tick { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; border: 1.5px solid var(--edge); border-radius: 7px; transition: background 160ms var(--ease), border-color 160ms var(--ease); }
 .veil-ticks > button:hover > .veil-tick { border-color: currentColor; }
 [aria-pressed='true'] > .veil-tick { border-color: var(--accent); background: var(--accent); color: var(--accent-on); }
+
+/* A list that drops from a chip: the tokens to choose from. */
+.vw-assetmenu { max-height: 340px; padding: 8px; overflow-y: auto; border-radius: 22px; }
+.vw-assetmenu--inline { margin-top: 10px; }
+.vw-assetmenu--popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; width: min(340px, calc(100vw - 84px)); box-shadow: 0 14px 36px rgba(15, 15, 15, 0.28); }
+.vw-assetmenu__option { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 16px; text-align: left; cursor: pointer; transition: background 160ms var(--ease); }
+.vw-assetmenu__option:hover { background: var(--track); }
+.vw-assetmenu__option:focus-visible { outline-offset: -2px; }
+.vw-assetmenu__option[aria-selected='true'] { background: var(--chosen); color: var(--chosen-on); }
+.vw-assetmenu__option[aria-selected='true'] .vw-assetmenu__sub { color: color-mix(in srgb, var(--chosen-on) 74%, transparent); }
+.vw-assetmenu__option[aria-disabled='true'] { color: var(--faint); cursor: not-allowed; }
+.vw-assetmenu__text { display: grid; flex: 1; gap: 1px; min-width: 0; }
+.vw-assetmenu__code { font-size: 1rem; font-weight: 600; }
+.vw-assetmenu__sub { overflow: hidden; font-size: 0.875rem; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.vw-assetmenu__bal { flex-shrink: 0; font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 input[type='number']::-webkit-outer-spin-button,
@@ -589,6 +617,27 @@ input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; marg
 }
 
 /* ── Layout of a screen ───────────────────────────────────────────────── */
+/* What a screen's parts measure themselves by, as the menu beside it folds and
+   unfolds. Anything fixed to the window goes outside it. */
+.veil-page { container-type: inline-size; }
+/* A screen with a form: what it is for, the form, and anything worth having
+   beside them. They come in that order on a phone; where there is room the form
+   stands on the right. Its wrapper is `veil-page` or `veil-feature`. */
+.veil-job { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'words' 'form' 'side'; align-items: start; padding-top: 8px; }
+.veil-job > [data-area='words'] { grid-area: words; display: grid; justify-items: start; gap: 16px; }
+.veil-job > [data-area='form'] { grid-area: form; }
+.veil-job > [data-area='side'] { grid-area: side; display: grid; gap: 36px; }
+.veil-job .veil-shout { font-size: clamp(2.75rem, 15cqi, 4.5rem); animation: none; }
+/* Where the keyboard goes when one step takes the place of another. */
+.veil-job h2 { scroll-margin-top: 110px; outline: none; }
+/* Narrow, the title runs on, so that the form starts on the first screen. */
+@container (max-width: 859px) { .veil-job .veil-shout > span { display: inline; } }
+@container (min-width: 860px) {
+  .veil-job { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); grid-template-rows: auto 1fr; grid-template-areas: 'words form' 'side form'; gap: 40px 56px; padding-top: 20px; }
+  .veil-job > [data-area='words'] { gap: 20px; }
+  .veil-job .veil-shout { font-size: clamp(5.5rem, 11.2cqi, 8.25rem); }
+}
+
 .wallet-shell { min-height: 100dvh; display: flex; flex-direction: column; }
 /* Screens outside the menu (onboarding, lock, recovery) have this bar of
    their own. Inside it the menu carries the name and the way back. */
