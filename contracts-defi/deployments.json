@@ -1,0 +1,10 @@
+{
+  "testnet": {
+    "price_guard": "CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5",
+    "price_guard_wasm_sha256": "3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430",
+    "price_guard_deploy_tx": "0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f",
+    "price_guard_sources": "scripts/testnet-feeds.json",
+    "built_with": "soroban-sdk 30.0.0, rustc 1.100.1, stellar CLI 30.0.1",
+    "deployed": "2026-12-16"
+  }
+}
