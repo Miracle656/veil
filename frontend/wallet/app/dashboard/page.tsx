@@ -23,7 +23,7 @@ import { StealthSweepCard } from '@/components/StealthSweepCard'
 import { isPrivacyEnabled, isStealthEnabled } from '@/lib/privacy/config'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
-import { ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics } from '@/lib/feePayer'
+import { PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics } from '@/lib/feePayer'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { calculateAccountReserve, type AccountReserveBreakdown } from '@/lib/reserves'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
@@ -647,7 +647,13 @@ function DashboardPageContent() {
       // ensureFeePayer re-establishes the fee-payer (PRF-derived when supported,
       // legacy fallback otherwise) without persisting the seed to localStorage.
       const feePayer = await ensureFeePayer()
-      if (!feePayer) throw new Error('No passkey found. Please register again.')
+      if (!feePayer) {
+        throw new Error(
+          walletLocal.getItem('invisible_wallet_key_id') === PHRASE_KEY_ID
+            ? 'This wallet has no spending key here. Recover it again with your 12-word phrase to bring the key back.'
+            : 'No passkey found. Please register again.',
+        )
+      }
       const signerPublicKey = feePayer.publicKey()
 
       if (getNetwork().name !== 'testnet') {

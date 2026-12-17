@@ -28,8 +28,8 @@ export function usePrivacyRecoveryNotice(): boolean {
     if (!isPrivacyEnabled()) return
     const mode = getFeePayerMode()
     if (!mode) return // no established wallet — nothing to warn about
-    if (mode === 'legacy' || mode === 'random') {
-      // V132: a legacy or random fee payer cannot sign privacy keys.
+    if (mode !== 'prf-raw' && mode !== 'prf-hkdf') {
+      // V132: only a fee payer made from the passkey can sign privacy keys.
       setUnsupported(true)
       return
     }

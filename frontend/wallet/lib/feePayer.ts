@@ -34,6 +34,14 @@ const MODE = 'veil_feepayer_mode'
 const DIAGNOSTICS = 'veil_feepayer_diagnostics'
 
 /**
+ * What app/recover stores as the passkey id of a wallet recovered from its
+ * paper phrase, which has no passkey. Never derive a key from it: the word is
+ * the same for every such wallet, so the key would be too, and anyone could
+ * work it out.
+ */
+export const PHRASE_KEY_ID = 'recovery'
+
+/**
  * How the fee-payer seed is produced.
  *
  *  - **prf-raw**   PRF output used directly as the Ed25519 seed. This is what
@@ -48,8 +56,11 @@ const DIAGNOSTICS = 'veil_feepayer_diagnostics'
  *  - **random**    Secure random keypair (Keypair.random()), used for new wallets
  *                  when the authenticator gives no PRF output. The key is never
  *                  derived from public data, matching mobile's fallback.
+ *  - **phrase**    Made from the 12-word recovery phrase by app/recover, for a
+ *                  wallet that has no passkey here. Read back from storage,
+ *                  never derived in this file.
  */
-export type FeePayerMode = 'prf-raw' | 'prf-hkdf' | 'legacy' | 'random'
+export type FeePayerMode = 'prf-raw' | 'prf-hkdf' | 'legacy' | 'random' | 'phrase'
 
 /** Outcome of one candidate's on-chain existence probe (see {@link pickFundedCandidate}). */
 export type FeePayerProbeStatus = 'exists' | 'not-found' | 'network-error' | 'not-probed'
@@ -101,7 +112,7 @@ export function getFeePayerMode(): FeePayerMode | null {
   const m = localStorage.getItem(MODE)
   // 'prf' is what older builds wrote, and it meant the HKDF variant.
   if (m === 'prf') return 'prf-hkdf'
-  return m === 'prf-raw' || m === 'prf-hkdf' || m === 'legacy' || m === 'random' ? m : null
+  return m === 'prf-raw' || m === 'prf-hkdf' || m === 'legacy' || m === 'random' || m === 'phrase' ? m : null
 }
 
 /**
@@ -223,8 +234,10 @@ export async function ensureFeePayer(
   }
 
   const credentialId = walletLocal.getItem(KEY_ID)
-  if (!credentialId) {
-    // No passkey registered yet — best-effort from any persisted secret.
+  if (!credentialId || credentialId === PHRASE_KEY_ID) {
+    // No passkey to derive a key from: none is registered yet, or the wallet
+    // came back from its phrase. The persisted secret is the only right one,
+    // and without it the answer is no key, not another.
     cached = existing ? Keypair.fromSecret(existing) : null
     return cached
   }
@@ -357,6 +370,21 @@ export async function ensureFeePayer(
   return chosen.kp
 }
 
+/**
+ * Take the spending key made from a wallet's recovery phrase, in place of
+ * whatever another wallet left on this device. Kept in localStorage, as there
+ * is no passkey to derive it from again.
+ */
+export function adoptPhraseFeePayer(key: Keypair): void {
+  resetFeePayer()
+  cached = key
+  localStorage.setItem(MODE, 'phrase' satisfies FeePayerMode)
+  for (const store of [walletSession, walletLocal]) {
+    store.setItem(SECRET, key.secret())
+    store.setItem(PUBKEY, key.publicKey())
+  }
+}
+
 /** What a retry did, or why it could not. */
 export type PrfRetryResult =
   | {
@@ -398,7 +426,7 @@ export async function retryPrfFeePayer(evaluator?: PrfEvaluator): Promise<PrfRet
   }
 
   const credentialId = walletLocal.getItem(KEY_ID)
-  if (!credentialId) {
+  if (!credentialId || credentialId === PHRASE_KEY_ID) {
     return { ok: false, reason: 'no-passkey', message: 'No passkey is registered in this browser.' }
   }
 
