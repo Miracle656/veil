@@ -1,16 +1,28 @@
 {
   "testnet": {
-    "price_guard": "CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5",
-    "price_guard_wasm_sha256": "3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430",
-    "price_guard_deploy_tx": "0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f",
+    "price_guard": "CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD",
+    "price_guard_wasm_sha256": "4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43",
+    "price_guard_upload_tx": "13289302d461074f988e36ad6ecbf93390221ed9779cf90794ec9ad4a83d2df5",
+    "price_guard_deploy_tx": "ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92",
     "price_guard_sources": "scripts/testnet-feeds.json",
-    "built_with": "soroban-sdk 30.0.0, rustc 1.100.1, stellar CLI 30.0.1",
-    "deployed": "2026-12-16",
+    "built_with": "scripts/build.sh: soroban-sdk 30.0.0, rustc 1.100.1, stellar CLI 30.0.1",
+    "sep55_meta": "source_repo=github:Miracle656/veil, home_domain=useveilapp.xyz",
+    "deployed": "2026-12-17",
     "registry": "CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S",
     "registry_channel": "unverified",
     "registry_name": "veil-price-guard",
-    "registry_version": "0.1.0",
-    "registry_publish_tx": "9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097",
-    "registry_register_tx": "ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a"
+    "registry_version": "0.2.0",
+    "registry_publish_tx": "6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86",
+    "registry_address_update_tx": "7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91",
+    "previous": {
+      "note": "The first guard, from a build without SEP-55 metadata. It still runs and reads the same sources; the Registry keeps its wasm as version 0.1.0.",
+      "price_guard": "CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5",
+      "price_guard_wasm_sha256": "3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430",
+      "price_guard_deploy_tx": "0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f",
+      "deployed": "2026-12-16",
+      "registry_version": "0.1.0",
+      "registry_publish_tx": "9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097",
+      "registry_register_tx": "ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a"
+    }
   }
 }

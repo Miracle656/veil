@@ -1,9 +1,10 @@
 name: DeFi contracts
 
 # The contracts-defi workspace (soroban-sdk 30): its tests and a release build
-# to wasm, on every change to it. No other workflow covers it: ci.yml and
-# contract-ci.yml build contracts/ only. The workspace commits its Cargo.lock,
-# so --locked builds against the same dependencies as the deployed wasm.
+# to wasm, on every change to it, and on main a SEP-55 attestation of that
+# wasm. No other workflow covers it: ci.yml and contract-ci.yml build
+# contracts/ only. The workspace commits its Cargo.lock, so --locked builds
+# against the same dependencies as the deployed wasm.
 
 on:
   push:

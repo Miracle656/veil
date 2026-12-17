@@ -74,8 +74,8 @@ if stellar contract info build --contract-id "$GUARD" --network "$NET" 2>&1 | se
   echo
 else
   echo
-  echo "MISSING: no GitHub attestation for this wasm yet. CI makes one when the"
-  echo "build lands on main (.github/workflows/contracts-defi.yml)."
+  echo "MISSING: the CLI found no GitHub attestation for this wasm. CI makes one"
+  echo "when the build lands on main (.github/workflows/contracts-defi.yml)."
   ok=0
 fi
 
