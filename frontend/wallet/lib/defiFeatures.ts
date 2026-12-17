@@ -40,7 +40,15 @@ export const DEFI_FEATURES: DefiFeature[] = [
     plan:
       'Open a long or short position against USDC collateral and close it whenever you like. ' +
       'Prices come from on-chain oracles, and a trade is refused when they are out of date or disagree.',
-    status: 'building',
+    status: 'testnet',
+    works: {
+      now:
+        'On testnet: go long or short on XLM in dollars, from 2x to 10x, with test USDC from your spending account. ' +
+        'Each trade is priced by Veil’s price guard, the middle of three oracles, and is refused when they disagree. ' +
+        'Other markets, and mainnet, are not built.',
+      label: 'Trade XLM perps',
+      href: '/perps',
+    },
   },
   {
     slug: 'stocks',
