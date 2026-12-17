@@ -296,17 +296,9 @@ export default function BuyPage() {
               </div>
               <a
                 href="/assets/usdy"
-                className="btn btn-secondary"
-                style={{
-                  fontSize: '0.8125rem',
-                  padding: '6px 14px',
-                  whiteSpace: 'nowrap',
-                  textDecoration: 'none',
-                  flexShrink: 0,
-                  display: 'inline-block',
-                }}
+                className="veil-btn veil-btn--line veil-btn--sm shrink-0"
               >
-                Learn what USDY is →
+                What USDY is
               </a>
             </div>
 
