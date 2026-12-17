@@ -1,0 +1,67 @@
+/**
+ * Basic or DeFi: how much of the wallet is on show.
+ *
+ * Basic is the wallet as it has always been. DeFi adds the trading and yield
+ * tools (perps, stocks, yield, cross-chain deposits) to the menu and the home
+ * screen. The choice locks nothing and moves no money: it only decides what is
+ * offered, and every DeFi screen stays reachable by its link.
+ *
+ * Like the sidebar width (lib/sidebarState.ts), the choice lives in two
+ * places: localStorage, so it survives a reload, and a
+ * `data-wallet-mode="defi"` attribute on <html>, which is what the CSS reads.
+ * The root layout's inline script copies the stored choice onto <html> before
+ * first paint, so the DeFi links never flash in or out as a page loads.
+ */
+
+export type WalletMode = 'basic' | 'defi'
+
+export const WALLET_MODE_STORAGE_KEY = 'veil_wallet_mode'
+export const WALLET_MODE_CHANGE_EVENT = 'veil-wallet-mode-change'
+
+/** Run before first paint; see app/layout.tsx. Kept here beside the key it reads. */
+export const WALLET_MODE_BOOT_SCRIPT = `if(localStorage.getItem('${WALLET_MODE_STORAGE_KEY}')==='defi')document.documentElement.setAttribute('data-wallet-mode','defi');`
+
+function applyAttribute(mode: WalletMode) {
+  if (mode === 'defi') document.documentElement.setAttribute('data-wallet-mode', 'defi')
+  else document.documentElement.removeAttribute('data-wallet-mode')
+}
+
+export function getWalletMode(): WalletMode {
+  return document.documentElement.getAttribute('data-wallet-mode') === 'defi' ? 'defi' : 'basic'
+}
+
+export function setWalletMode(mode: WalletMode): void {
+  applyAttribute(mode)
+  try {
+    if (mode === 'defi') localStorage.setItem(WALLET_MODE_STORAGE_KEY, 'defi')
+    else localStorage.removeItem(WALLET_MODE_STORAGE_KEY)
+  } catch {
+    // Storage can be unavailable (a private window, a blocked site). The mode
+    // still changes now; it just will not be remembered.
+  }
+  window.dispatchEvent(new Event(WALLET_MODE_CHANGE_EVENT))
+}
+
+/**
+ * Calls `onChange` when the mode changes here or in another tab. A change in
+ * another tab arrives as a storage event, which is applied to this page's
+ * <html> first so both tabs agree.
+ */
+export function subscribeWalletMode(onChange: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== WALLET_MODE_STORAGE_KEY) return
+    applyAttribute(e.newValue === 'defi' ? 'defi' : 'basic')
+    onChange()
+  }
+  window.addEventListener(WALLET_MODE_CHANGE_EVENT, onChange)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(WALLET_MODE_CHANGE_EVENT, onChange)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
+/** Whether a path is one of the DeFi screens, which belong to DeFi mode. */
+export function isDefiPath(pathname: string): boolean {
+  return pathname === '/defi' || pathname.startsWith('/defi/')
+}

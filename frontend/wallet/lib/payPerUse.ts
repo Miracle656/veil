@@ -7,16 +7,18 @@
  *
  * Where the money comes from:
  *
- *   - On testnet, the spending account pays from its own test USDC. The
- *     wallet contract the testnet factory deploys has no allowances.
+ *   - On testnet, the spending account pays from its own test USDC, or test
+ *     EURC if the person chose to pay in euros. The wallet contract the
+ *     testnet factory deploys has no allowances.
  *   - On mainnet, each payment is drawn from the assistant's allowance first
  *     (lib/assistantAllowance.ts), so the wallet contract's own cap applies.
  *     That path has not been run with real money yet, so it is switched off
  *     unless NEXT_PUBLIC_X402_MAINNET is "1".
  */
-import { Asset, Horizon, Operation, TransactionBuilder, rpc as SorobanRpc } from '@stellar/stellar-sdk'
+import { Asset, Horizon, Networks, Operation, TransactionBuilder, rpc as SorobanRpc } from '@stellar/stellar-sdk'
 
 import { drawFromAllowance, readAssistantAllowance, unitsToUsdc, usdcTokenId, USDC_UNITS } from './assistantAllowance'
+import { EURC_TESTNET_ISSUER } from './assets'
 import { getNetwork, getUsdcIssuer } from './network'
 import { getFeePayerKeypair } from './passkeySigner'
 import {
@@ -42,6 +44,43 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void
 }
 
+/**
+ * The tokens a person can pay in. EURC on testnet only: on mainnet each
+ * payment is drawn from the assistant's USDC allowance first.
+ */
+export const CURRENCIES = ['USDC', 'EURC'] as const
+export type PayCurrency = (typeof CURRENCIES)[number]
+const CURRENCY_KEY = 'veil_x402_currency'
+/** Where test EURC comes from: Circle's own faucet. Testnet has no market selling it. */
+export const CIRCLE_FAUCET_URL = 'https://faucet.circle.com'
+
+export function currenciesFor(networkName: string): readonly PayCurrency[] {
+  return networkName === 'mainnet' ? ['USDC'] : CURRENCIES
+}
+
+export function loadCurrency(store: KeyValueStore, networkName: string): PayCurrency {
+  const saved = store.getItem(CURRENCY_KEY)
+  return currenciesFor(networkName).find((c) => c === saved) ?? 'USDC'
+}
+
+export function saveCurrency(store: KeyValueStore, currency: PayCurrency): void {
+  if ((CURRENCIES as readonly string[]).includes(currency)) store.setItem(CURRENCY_KEY, currency)
+}
+
+/** Testnet EURC's contract id. */
+export function testnetEurcContract(): string {
+  return new Asset('EURC', EURC_TESTNET_ISSUER).contractId(Networks.TESTNET)
+}
+
+/** A currency as an asset on the active network. EURC only on testnet. */
+export function currencyAsset(currency: PayCurrency): Asset {
+  if (currency === 'EURC') {
+    if (getNetwork().name === 'mainnet') throw new X402Refused('Paying in EURC is only switched on for testnet.', 'not_available')
+    return new Asset('EURC', EURC_TESTNET_ISSUER)
+  }
+  return new Asset('USDC', getUsdcIssuer())
+}
+
 /** USDC with up to seven decimals → smallest units. Null when it is not one of the offered limits. */
 export function limitUnits(choice: string): bigint | null {
   if (!(LIMIT_CHOICES_USDC as readonly string[]).includes(choice)) return null
@@ -63,11 +102,13 @@ export function payPerUseAvailable(networkName: string, mainnetFlag: string | un
   return networkName !== 'mainnet' || mainnetFlag === '1'
 }
 
-export function policyFor(limitChoice: string): X402Policy {
+/** The limit is in the chosen currency: both have seven decimals. */
+export function policyFor(limitChoice: string, currency: PayCurrency = 'USDC'): X402Policy {
   const net = getNetwork()
   return {
     network: net.name === 'mainnet' ? 'stellar:pubnet' : 'stellar:testnet',
-    asset: usdcTokenId(),
+    asset: currency === 'USDC' ? usdcTokenId() : currencyAsset(currency).contractId(net.networkPassphrase),
+    assetName: currency,
     maxAmountUnits: limitUnits(limitChoice) ?? limitUnits(DEFAULT_LIMIT_USDC)!,
   }
 }
@@ -84,6 +125,8 @@ export interface PaidEntry {
   transaction: string | null
   /** False when the payment was sent but the server did not confirm it settled. */
   confirmed: boolean
+  /** What it was paid in. Missing on entries from before EURC, which were all USDC. */
+  currency?: PayCurrency
 }
 
 const logKey = (wallet: string) => `veil_x402_paid:${wallet}`
@@ -109,7 +152,8 @@ export function loadPaid(store: KeyValueStore, wallet: string): PaidEntry[] {
         /^\d+$/.test(e.amountUnits) &&
         typeof e?.payTo === 'string' &&
         (e.transaction === null || typeof e.transaction === 'string') &&
-        typeof e?.confirmed === 'boolean',
+        typeof e?.confirmed === 'boolean' &&
+        (e.currency === undefined || (CURRENCIES as readonly string[]).includes(e.currency)),
     )
   } catch {
     return []
@@ -137,6 +181,7 @@ export function entryFor(url: string, result: X402FetchResult, now: number): Pai
     payTo: result.paid.offer.payTo,
     transaction: s?.transaction ?? null,
     confirmed: s?.success === true && result.response.status === 200,
+    currency: result.paid.offer.asset === testnetEurcContract() ? 'EURC' : 'USDC',
   }
 }
 
@@ -147,46 +192,71 @@ export type PriceCheck =
   | { kind: 'priced'; offer: PaymentRequirements; description: string | null }
   | { kind: 'refused'; message: string }
 
-/** Ask an address what it costs, without paying. */
-export async function checkPrice(url: string, limitChoice: string, fetchImpl: typeof fetch = fetch): Promise<PriceCheck> {
+/** Ask an address what it costs in the chosen currency, without paying. */
+export async function checkPrice(
+  url: string,
+  limitChoice: string,
+  currency: PayCurrency = 'USDC',
+  fetchImpl: typeof fetch = fetch,
+): Promise<PriceCheck> {
   const target = payableUrl(url)
   const res = await fetchImpl(target.toString(), { credentials: 'omit', redirect: 'error' })
   if (res.status !== 402) return { kind: 'free', status: res.status }
   try {
     const required = parsePaymentRequired(res.headers.get(HEADER_PAYMENT_REQUIRED))
-    return { kind: 'priced', offer: chooseOffer(required, policyFor(limitChoice)), description: required.resource?.description ?? null }
+    return { kind: 'priced', offer: chooseOffer(required, policyFor(limitChoice, currency)), description: required.resource?.description ?? null }
   } catch (e) {
     if (e instanceof X402Refused) return { kind: 'refused', message: e.message }
     throw e
   }
 }
 
-/** The spending account's USDC, in smallest units, or null when it has no USDC trustline. */
-export async function spendingUsdcUnits(): Promise<bigint | null> {
+/** The spending account's address: where test money for paying is sent. */
+export function spendingAccountAddress(): string {
+  return getFeePayerKeypair().publicKey()
+}
+
+/** The spending account's balance in a currency, in smallest units, or null when it has no trustline for it. */
+export async function spendingUnits(currency: PayCurrency = 'USDC'): Promise<bigint | null> {
   const net = getNetwork()
+  const asset = currencyAsset(currency)
   const account = await new Horizon.Server(net.horizonUrl).loadAccount(getFeePayerKeypair().publicKey())
-  const issuer = getUsdcIssuer()
-  const line = account.balances.find((b) => 'asset_code' in b && b.asset_code === 'USDC' && b.asset_issuer === issuer)
+  const line = account.balances.find(
+    (b) => 'asset_code' in b && b.asset_code === asset.getCode() && b.asset_issuer === asset.getIssuer(),
+  )
   if (!line) return null
   const [whole, frac = ''] = line.balance.split('.')
   return BigInt(whole) * USDC_UNITS + BigInt(frac.padEnd(7, '0').slice(0, 7))
+}
+
+/** The spending account's USDC, in smallest units, or null when it has no USDC trustline. */
+export function spendingUsdcUnits(): Promise<bigint | null> {
+  return spendingUnits('USDC')
 }
 
 /**
  * Pay for an address and return what it sent back. `wallet` is the C… wallet
  * the allowance belongs to. Throws with a sentence a person can act on.
  */
-export async function payAndFetch(wallet: string, url: string, limitChoice: string): Promise<X402FetchResult> {
+export async function payAndFetch(
+  wallet: string,
+  url: string,
+  limitChoice: string,
+  currency: PayCurrency = 'USDC',
+): Promise<X402FetchResult> {
   const net = getNetwork()
   if (!payPerUseAvailable(net.name, process.env.NEXT_PUBLIC_X402_MAINNET)) {
     throw new X402Refused('Paying per use is not switched on for mainnet yet.', 'not_available')
+  }
+  if (!currenciesFor(net.name).includes(currency)) {
+    throw new X402Refused(`Paying in ${currency} is only switched on for testnet.`, 'not_available')
   }
   const server = new SorobanRpc.Server(net.rpcUrl)
   const payer = getFeePayerKeypair()
 
   return fetchWithPayment({
     url,
-    policy: policyFor(limitChoice),
+    policy: policyFor(limitChoice, currency),
     payer,
     networkPassphrase: net.networkPassphrase,
     server,
@@ -211,9 +281,10 @@ export async function payAndFetch(wallet: string, url: string, limitChoice: stri
         await drawFromAllowance(wallet, units)
         return
       }
-      const held = await spendingUsdcUnits()
+      const held = await spendingUnits(currency)
       if (held === null || held < units) {
-        throw new X402Refused(`Your spending account needs ${unitsToUsdc(units)} test USDC. Use "Get test USDC" below.`, 'no_funds')
+        const where = currency === 'EURC' ? 'Get some from Circle’s faucet, below.' : 'Use "Get test USDC" below.'
+        throw new X402Refused(`Your spending account needs ${unitsToUsdc(units)} test ${currency}. ${where}`, 'no_funds')
       }
     },
   })
@@ -251,5 +322,31 @@ export async function getTestUsdc(amount = '0.05'): Promise<string> {
     return (await horizon.submitTransaction(tx)).hash
   } catch {
     throw new X402Refused('Could not buy test USDC just now. The testnet exchange may have none on offer; try again later.', 'no_test_usdc')
+  }
+}
+
+/**
+ * Testnet only: let the spending account hold EURC, by adding a trustline.
+ * Returns the transaction hash, or null when it already can. The EURC itself
+ * comes from Circle's faucet (CIRCLE_FAUCET_URL).
+ */
+export async function allowTestEurc(): Promise<string | null> {
+  const net = getNetwork()
+  if (net.name === 'mainnet') throw new X402Refused('Test EURC only exists on testnet.', 'not_available')
+  const horizon = new Horizon.Server(net.horizonUrl)
+  const payer = getFeePayerKeypair()
+  const eurc = currencyAsset('EURC')
+  const account = await horizon.loadAccount(payer.publicKey())
+  const hasLine = account.balances.some((b) => 'asset_code' in b && b.asset_code === 'EURC' && b.asset_issuer === eurc.getIssuer())
+  if (hasLine) return null
+  const tx = new TransactionBuilder(account, { fee: '1000', networkPassphrase: net.networkPassphrase })
+    .addOperation(Operation.changeTrust({ asset: eurc }))
+    .setTimeout(60)
+    .build()
+  tx.sign(payer)
+  try {
+    return (await horizon.submitTransaction(tx)).hash
+  } catch {
+    throw new X402Refused('Could not let the spending account hold EURC just now. Try again in a moment.', 'no_trustline')
   }
 }

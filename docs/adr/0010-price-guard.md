@@ -1,0 +1,80 @@
+# ADR 0010: Price guard, a SEP-40 feed that answers only when oracles agree
+
+Status: accepted, on testnet. Nothing here is on mainnet.
+Date: 2026-12-16
+
+## Decision
+
+Veil runs its own price feed, `contracts-defi/price-guard`. It speaks SEP-40, so any contract that reads a SEP-40 oracle can read the guard instead. For each asset it reads two or three independent oracles live, and answers only when they agree:
+
+| Fresh readings | Answer |
+|---|---|
+| 3 or more | The median, if more than half of them are within the asset's tolerance of it |
+| 2 | The mean, if the two are within the tolerance of each other |
+| 0 or 1 | None |
+
+A reading counts as fresh only if all of these hold:
+- the price is above zero;
+- it is no older than that source's own age limit;
+- it is dated no more than 60 seconds in the future.
+
+On testnet the sources are:
+
+| Asset | Reflector (5-minute ticks) | RedStone SEP-40 | Chainlink Data Feeds | Tolerance |
+|---|---|---|---|---|
+| XLM | 900 s | 25 h | 25 h | 150 bps |
+| USDC | 900 s | 25 h | 25 h | 50 bps |
+| EURC | 900 s | none on testnet | 25 h | 50 bps |
+
+RedStone and Chainlink publish when the price moves 0.5 % or after about a day, so a healthy reading can be most of a day old. A single age limit for every source would either let Reflector go stale or throw away healthy Chainlink rounds, so each source has its own.
+
+## Why
+
+Every lending or trading app needs a price it can trust. A single oracle is one point of failure: if it stalls, gets a unit wrong or is manipulated, the app acts on a bad price. No deployed SEP-40 contract on Stellar takes the median of several providers (research, 15 December 2026). The guard is that contract, and Veil's own perps market will be priced by it.
+
+## Rules that must hold
+
+- **No single-source answer.** With fewer than two fresh readings the guard answers `None`. It does not fall back to whatever one source says.
+- **A failing source cannot fail the caller.** Every source is called with `try_`. A source that traps, returns an error, has no data or has been archived counts as missing.
+- **Fixed sources.** The sources, age limits and tolerances are set in the constructor. There is no admin and no upgrade. To change them, deploy a new guard and point consumers at it.
+- **One scale.** Every price is put on 14 decimals before comparing. SEP-40 sources are rescaled by their own `decimals()`, read on every call because RedStone's owner can change it. Chainlink is asked for 14 decimals directly.
+- **SEP-40 returns `None`, never an error,** for an unknown asset or a period it has no record of.
+
+## What it does not do
+
+- **No history.** The guard reads live. `price(asset, t)` answers only for the current period, `prices(asset, n)` returns at most one record, and `timestamp` is the start of the current 300-second period. The guard enforces each source's age limit itself, so a consumer does not need to know each provider's heartbeat.
+- **No Pyth.** Pyth on Stellar is pull-only: a backend with an API key fetches a signed update for each transaction. Its Rust crate also needs soroban-sdk 26, so it cannot share a contract with soroban-sdk 30. It can be added later as an optional source.
+- **No protection beyond its sources.** If two of three providers are wrong together, the guard is wrong too. Consumers should still apply their own limits, such as a cap on how far a price may move between reads.
+
+## `inspect`
+
+Besides SEP-40, `inspect(asset)` returns what each source said and what the guard decided. It never fails. Each source shows as one of:
+- `Fresh`, counted;
+- `Outlier`, fresh but too far from the agreed price;
+- `Stale`, too old or dated in the future;
+- `Missing`.
+
+The decision is one of `Accepted`, `TooFewFreshFeeds`, `FeedsDisagree` or `UnknownAsset`. This is how the demo shows the guard working, and how anyone can check a price before trusting it.
+
+## Audit status
+
+Veil's own contract, not audited. It holds no funds and has no admin.
+
+## Built
+
+- The contract and 25 tests: agreement, one wild feed outvoted, no agreement refused, stale and future readings, a trapping source, a Chainlink error, a zero price, a source changing its decimals, and every constructor check.
+- Deployed on testnet as `CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`, in transaction `0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f`.
+- Read live on 16 December 2026 at 13:55 UTC:
+  - XLM: 0.11481253, the median of three fresh readings.
+  - USDC: 0.99987391, the median of three.
+  - EURC: 1.07039645, the mean of two.
+
+- Named in the Stellar Registry on testnet as `unverified/veil-price-guard` (wasm 0.1.0) on 16 December 2026. `contracts-defi/scripts/verify.sh` rebuilds the wasm and checks it against `expected-hashes.json`, the deployed guard and the Registry.
+
+## Not built
+
+- A screen in the app that shows guarded prices.
+- The perps market that uses it.
+- Pyth as a fourth source.
+- A CI job that rebuilds the wasm on every change and compares it with `expected-hashes.json`.
+- A SEP-55 build attestation from GitHub Actions, which explorers show as a verified build.

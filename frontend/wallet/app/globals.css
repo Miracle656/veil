@@ -515,6 +515,134 @@ html[data-sidebar='collapsed'] .veil-sidebar__card {
   .veil-sidebar { transition: none; }
 }
 
+/* ── Basic | DeFi switch (components/ModeSwitch.tsx, lib/walletMode.ts) ─────
+   The chosen half is drawn from the attribute on <html>, which the root
+   layout's inline script sets before first paint, so a DeFi user never sees
+   it jump from Basic as the page hydrates. */
+.veil-mode-switch {
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-md);
+  border: 1px solid var(--border-dim);
+}
+.veil-mode-switch__thumb {
+  position: absolute;
+  z-index: -1;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 999px;
+  background: var(--near-black);
+  border: 1px solid var(--gold);
+  transition: transform 200ms ease;
+}
+html[data-wallet-mode='defi'] .veil-mode-switch__thumb { transform: translateX(100%); }
+.veil-mode-switch__opt {
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--off-white) 60%, transparent);
+  transition: color 150ms ease;
+}
+.veil-mode-switch__opt:hover { color: var(--off-white); }
+.veil-mode-switch__opt:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+html:not([data-wallet-mode='defi']) .veil-mode-switch__opt--basic,
+html[data-wallet-mode='defi'] .veil-mode-switch__opt--defi { color: var(--gold); }
+/* In the phone header, centred on the bar whatever sits either side. */
+.veil-mode-switch--header { position: absolute; left: 50%; transform: translateX(-50%); }
+/* On a wide screen it floats at the top of the page, centred on the content
+   column, and stays put while the page scrolls under it. It sits in the
+   column's top padding, so the page moves down by less than its height. The
+   row is as wide as the column but lets clicks through beside the pill. */
+.veil-mode-float { display: none; }
+@media (min-width: 1024px) {
+  .veil-mode-float {
+    display: flex;
+    justify-content: center;
+    position: sticky;
+    top: 14px;
+    z-index: 20;
+    margin: -14px 0 14px;
+    pointer-events: none;
+  }
+  .veil-mode-float .veil-mode-switch { pointer-events: auto; }
+}
+/* Opaque and lifted, because the page passes under it. */
+.veil-mode-switch--float {
+  background: var(--surface-raised);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+@media (prefers-reduced-motion: reduce) {
+  .veil-mode-switch__thumb { transition: none; }
+}
+
+/* What only DeFi mode shows: the menu group and the home-screen panel. */
+.veil-defi-only { display: none; }
+html[data-wallet-mode='defi'] .veil-defi-only { display: block; }
+/* The menu group keeps the menu's own 2px rhythm between rows. */
+html[data-wallet-mode='defi'] .veil-defi-only.veil-nav-group { display: flex; flex-direction: column; gap: 2px; }
+.veil-nav-section {
+  padding: 0 14px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--off-white) 45%, transparent);
+}
+
+/* The DeFi panel on the home screen and the cards on /defi. */
+.vw-defi { margin-top: 20px; padding: 26px 28px; }  /* the Earning card's padding, so titles line up */
+.vw-defi__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.vw-defi__grid--page { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 24px; }
+@media (max-width: 900px) {
+  .vw-defi__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .vw-defi__grid--page { grid-template-columns: minmax(0, 1fr); }
+}
+.vw-defi__tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border-dim);
+  color: var(--off-white);
+  text-align: left;
+  text-decoration: none;
+  transition: border-color 150ms ease, transform 160ms var(--ease-out, ease);
+}
+.vw-defi__tile:hover { border-color: var(--gold); }
+.vw-defi__tile:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.vw-defi__tile-name { display: flex; align-items: center; gap: 9px; font-size: 14.5px; font-weight: 600; }
+.vw-defi__tile-name svg { color: var(--gold); flex-shrink: 0; }
+.vw-defi__tile-sum { font-size: 13px; line-height: 1.55; color: color-mix(in srgb, var(--off-white) 60%, transparent); }
+.vw-defi__tile-foot { margin-top: auto; padding-top: 4px; }
+/* On a phone the home panel's cards are about 140px wide in two columns, too
+   narrow for a summary: there they are shortcuts (name and status), and the
+   DeFi page carries the full cards. */
+@media (max-width: 560px) {
+  .vw-defi__grid:not(.vw-defi__grid--page) { gap: 10px; }
+  .vw-defi__grid:not(.vw-defi__grid--page) .vw-defi__tile { padding: 14px; gap: 6px; }
+  .vw-defi__grid:not(.vw-defi__grid--page) .vw-defi__tile-name { font-size: 14px; gap: 8px; }
+  .vw-defi__grid:not(.vw-defi__grid--page) .vw-defi__tile-sum { display: none; }
+}
+
 .veil-app-shell .wallet-shell { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .veil-app-shell .wallet-main { padding-left: 0; padding-right: 0; }
 
