@@ -40,9 +40,15 @@ type SpendingParts = Pick<Home, 'spendingXlm' | 'spendingAssets' | 'reserve' | '
 const EMPTY_ACCOUNT: SpendingParts = { spendingXlm: 0, spendingAssets: [], reserve: null, poolShares: [] }
 const UNREAD_ACCOUNT: SpendingParts = { spendingXlm: null, spendingAssets: null, reserve: null, poolShares: [] }
 
-/** What the spending account holds. Null when Horizon gave no answer. */
+/**
+ * The spending account to read. A passkey that gave no key this visit leaves
+ * it unknown, and the one this wallet had last is still its account.
+ */
+const accountOf = (wallet: string, spending: string | null) => spending ?? homeOf(wallet).spending
+
+/** What the spending account holds. Null when its address is unknown, or Horizon gave no answer. */
 async function readSpendingAccount(address: string | null): Promise<SpendingParts | null> {
-  if (!address) return EMPTY_ACCOUNT
+  if (!address) return null
   try {
     const account = await horizon().loadAccount(address)
     const balances = account.balances as unknown as HorizonBalanceEntry[]
@@ -69,7 +75,8 @@ let runs = 0
 let shownRun = 0
 
 /** Read both accounts again. False when some of it got no answer and still shows what was known before. */
-export async function refreshBalances(wallet: string, spending: string | null): Promise<boolean> {
+export async function refreshBalances(wallet: string, known: string | null): Promise<boolean> {
+  const spending = accountOf(wallet, known)
   const run = ++runs
   const at = Date.now()
   const lastAccount = () => {
@@ -158,7 +165,7 @@ export function rememberActivity(wallet: string): void {
  * lib/walletHistory.ts.
  */
 async function readHorizonHistory(wallet: string, spending: string | null): Promise<TxRecord[] | null> {
-  if (!spending) return []
+  if (!spending) return null
   try {
     const page = await horizon().operations().forAccount(spending).limit(HISTORY_PAGE_SIZE).order('desc').call()
     return mapOperations(page.records as unknown as HorizonOperation[], [spending, wallet])
@@ -231,7 +238,8 @@ function tellAgent(rows: TxRecord[]): void {
 
 let historyRuns = 0
 
-export async function refreshActivity(wallet: string, spending: string | null): Promise<void> {
+export async function refreshActivity(wallet: string, known: string | null): Promise<void> {
+  const spending = accountOf(wallet, known)
   const run = ++historyRuns
   const fromHorizon = within(readHorizonHistory(wallet, spending))
   const fromIndexer = readIndexerHistory(wallet, spending)

@@ -29,6 +29,7 @@ import { getRegisteredAsset } from '@/lib/assets'
 import { buildSep7Memo, type Sep7MemoType } from '@/lib/sep7'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { forgetMoved } from '@/lib/homeSnapshot'
 import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
 import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
 import { spendableNativeXlm } from '@/lib/reserves'
@@ -363,6 +364,7 @@ export default function SendPage() {
     setMoveError(null)
     try {
       await moveAssetToSpending(asset, addr)
+      forgetMoved(addr, asset)
       setBalancesNonce((n) => n + 1)
     } catch (err: unknown) {
       // Closing the passkey prompt moved nothing; the offer simply stays.

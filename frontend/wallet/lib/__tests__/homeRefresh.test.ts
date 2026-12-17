@@ -118,6 +118,22 @@ describe('balances', () => {
     expect(homeOf(wallet).spendingXlm).toBe(7)
   })
 
+  it('reads the account it knew last when this visit does not know it', async () => {
+    const wallet = openWallet()
+    await refreshBalances(wallet, 'spending-1')
+    mockLoadAccount.mockResolvedValue(holding('6.0000000'))
+    expect(await refreshBalances(wallet, null)).toBe(true)
+    expect(mockLoadAccount).toHaveBeenLastCalledWith('spending-1')
+    expect(homeOf(wallet)).toMatchObject({ spending: 'spending-1', spendingXlm: 6 })
+  })
+
+  it('does not take an account it knows nothing of for an empty one', async () => {
+    const wallet = openWallet()
+    expect(await refreshBalances(wallet, null)).toBe(false)
+    expect(mockLoadAccount).not.toHaveBeenCalled()
+    expect(homeOf(wallet)).toMatchObject({ spendingXlm: null, balancesAt: 0 })
+  })
+
   it('never shows one spending account’s money as another’s', async () => {
     const wallet = openWallet()
     await refreshBalances(wallet, 'spending-1')
@@ -181,6 +197,23 @@ describe('history', () => {
     await done
     const rows = homeOf(wallet).activity as TxRecord[]
     expect(rows.map((row) => row.asset).sort()).toEqual(['CAAA…WXYZ', 'XLM', 'XLM'])
+  })
+
+  it('shows a payment once when the indexer told of it before Horizon did', async () => {
+    const wallet = openWallet()
+    const seen = { ...transfer(1, getNativeAssetContractId()), txHash: payment.transaction_hash }
+    mockOperations.mockRejectedValue(new Error('network'))
+    global.fetch = jest.fn(async (url: string) => ({
+      ok: true,
+      json: async () => ({ transfers: url.includes('/incoming/') ? [seen] : [] }),
+    })) as unknown as typeof fetch
+    await refreshActivity(wallet, 'spending-1')
+    expect(homeOf(wallet).activity?.map((row) => row.id)).toEqual(['w-1'])
+
+    mockOperations.mockResolvedValue({ records: [payment] })
+    global.fetch = jest.fn().mockRejectedValue(new Error('network'))
+    await refreshActivity(wallet, 'spending-1')
+    expect(homeOf(wallet).activity?.map((row) => row.id)).toEqual(['op-1'])
   })
 
   it('asks the indexer about this network, whatever its own default is', async () => {

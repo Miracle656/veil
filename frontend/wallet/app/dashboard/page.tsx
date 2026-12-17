@@ -5,7 +5,7 @@ import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
 
 export const dynamic = 'force-dynamic'
 
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ConnectDAppModal } from '@/components/ConnectDAppModal'
 import { DefiTiles } from '@/components/DefiTiles'
@@ -22,6 +22,7 @@ import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, peekFeePayerAddress } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
 import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
+import { forgetMoved, updateHome } from '@/lib/homeSnapshot'
 import { buildFriendbotUrl, getNetwork, getNetworkName, walletConfig } from '@/lib/network'
 import { isMultisigAvailable } from '@/lib/multisigConfig'
 import { sweepContractBalance } from '@/lib/sweepContractBalance'
@@ -80,7 +81,8 @@ function DashboardPageContent() {
   // client render the same first paint.
   const [hideAmounts, setHideAmounts] = useState(false)
   const hideLoaded = useRef(false)
-  useEffect(() => {
+  // Before the first paint, so a hidden balance never shows for a frame.
+  useLayoutEffect(() => {
     try { setHideAmounts(localStorage.getItem('veil_hide_amounts') === '1') } catch { /* blocked storage */ }
     hideLoaded.current = true
   }, [])
@@ -96,8 +98,10 @@ function DashboardPageContent() {
   const usd = (n: number) => formatFiat(n, currencyCode, fxRate)
 
   // Null means "could not be priced". Holding nothing is worth 0, not unknown.
-  const holdsNo = (kind: 'cash' | 'lending' | 'invest') => isRead(home) && !portfolio.lines.some((line) => line.kind === kind)
-  const holdsNothing = isRead(home) && portfolio.lines.length === 0 && portfolio.lpPositions.length === 0
+  // It takes both accounts to say that: one read and one not leaves it unknown.
+  const allRead = home.contractXlm !== null && home.spendingXlm !== null
+  const holdsNo = (kind: 'cash' | 'lending' | 'invest') => allRead && !portfolio.lines.some((line) => line.kind === kind)
+  const holdsNothing = allRead && portfolio.lines.length === 0 && portfolio.lpPositions.length === 0
   const money = (value: number | null, isPending: boolean) =>
     hideAmounts ? '••••' : isPending ? <Pending /> : value === null ? '—' : usd(value)
 
@@ -204,9 +208,9 @@ function DashboardPageContent() {
       const feePayer = await ensureFeePayer()
       if (!feePayer) throw new Error('No passkey found. Please register again.')
       const signerPublicKey = feePayer.publicKey()
-      setSpending(signerPublicKey)
 
       if (getNetwork().name !== 'testnet') {
+        setSpending(signerPublicKey)
         await refresh()
         setFundingError(
           `Fee-payer restored. Fund ${signerPublicKey} with XLM from an external wallet to send or swap on mainnet.`
@@ -216,21 +220,17 @@ function DashboardPageContent() {
 
       const friendbotUrl = buildFriendbotUrl(signerPublicKey)
       if (!friendbotUrl) {
+        setSpending(signerPublicKey)
         await refresh()
         setFundingError('Friendbot is unavailable.')
         return
       }
 
       const res = await fetch(friendbotUrl)
-      if (!res.ok) {
-        // 400 means the account is already funded — just refresh balances
-        if (res.status === 400) {
-          await refresh()
-          return
-        }
-        throw new Error('Friendbot failed')
-      }
-      await new Promise(r => setTimeout(r, 2000))
+      // 400 means the account is already funded — just refresh balances
+      if (!res.ok && res.status !== 400) throw new Error('Friendbot failed')
+      setSpending(signerPublicKey)
+      if (res.ok) await new Promise(r => setTimeout(r, 2000))
       await refresh()
     } catch (err: unknown) {
       setFundingError(err instanceof Error ? err.message : 'Funding failed. Please try again.')
@@ -262,6 +262,8 @@ function DashboardPageContent() {
         network.networkPassphrase,
       )
       setSweepDismissed(false)
+      // It has left the contract whether or not the next read gets an answer.
+      updateHome(walletAddress!, { contractXlm: 0 })
       await refresh()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -284,6 +286,7 @@ function DashboardPageContent() {
     try {
       await moveAssetToSpending(asset, walletAddress!, wallet.deploy)
       setMoveDismissed(false)
+      forgetMoved(walletAddress!, asset)
       await refresh()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -536,7 +539,7 @@ function DashboardPageContent() {
                 </div>
               </div>
               <div className="vw-silver__amountrow">
-                <div className="vw-silver__amount">
+                <div className="vw-silver__amount" data-testid="home-total">
                   {money(portfolio.totalUsd ?? (holdsNothing ? 0 : null), pending.total)}
                 </div>
                 {!hideAmounts && dayChange !== null && (
@@ -675,7 +678,7 @@ function DashboardPageContent() {
             hideAmounts={hideAmounts}
             walletAddress={walletAddress}
             loading={pending.assets}
-            unread={!isRead(home)}
+            unread={!allRead}
             pricing={pending.total}
             onManage={() => router.push('/assets')}
             onOpenLine={(line) => router.push(

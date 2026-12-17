@@ -7,6 +7,9 @@ import { EMPTY_HOME, homeOf, subscribeHome } from '@/lib/homeSnapshot'
 
 const ALL: ReadonlySet<HomePart> = new Set<HomePart>(['balances', 'quotes', 'lending', 'activity'])
 
+/** Payments that arrive together are read together. */
+const LIVE_PAUSE_MS = 1_000
+
 /**
  * What Home shows: the last known numbers at once, and new ones as they come.
  *
@@ -40,10 +43,20 @@ export function useHome(wallet: string | null, spending: string | null | undefin
   }, [wallet])
 
   useEffect(() => { void refresh() }, [refresh, spending])
-  useEffect(() => onLiveActivity(() => {
-    if (wallet) rememberActivity(wallet)
-    void refresh()
-  }), [wallet, refresh])
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = onLiveActivity(() => {
+      if (wallet) rememberActivity(wallet)
+      timer ??= setTimeout(() => {
+        timer = undefined
+        void refresh()
+      }, LIVE_PAUSE_MS)
+    })
+    return () => {
+      stop()
+      clearTimeout(timer)
+    }
+  }, [wallet, refresh])
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
     document.addEventListener('visibilitychange', onVisible)

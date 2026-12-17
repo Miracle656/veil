@@ -14,7 +14,10 @@ jest.mock('@/lib/homeRefresh', () => ({
 }))
 jest.mock('@veil/events', () => ({ createActivityFeed: jest.fn() }))
 
+import { createActivityFeed } from '@veil/events'
+
 import { useHome } from '../useHome'
+import { initActivityFeed } from '../../lib/activityFeed'
 import { homeOf, updateHome } from '../../lib/homeSnapshot'
 
 /** Each refresh waits here for the test to answer it. */
@@ -79,4 +82,23 @@ it('reads again when its tab comes back to the front', () => {
   renderHook(() => useHome(wallet, 'spending-1'))
   act(() => { document.dispatchEvent(new Event('visibilitychange')) })
   expect(mockRefresh).toHaveBeenCalledTimes(2)
+})
+
+it('reads once for payments that arrive together', () => {
+  jest.useFakeTimers()
+  try {
+    ;(createActivityFeed as jest.Mock).mockReturnValue({ stop: () => {} })
+    initActivityFeed('spending-1')
+    const { onEvent } = (createActivityFeed as jest.Mock).mock.calls[0][0]
+    renderHook(() => useHome(wallet, 'spending-1'))
+    expect(mockRefresh).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      for (let i = 0; i < 100; i++) onEvent({ id: `live-${i}`, type: 'payment_received', amount: '1', asset: 'XLM' })
+      jest.advanceTimersByTime(1_000)
+    })
+    expect(mockRefresh).toHaveBeenCalledTimes(2)
+  } finally {
+    jest.useRealTimers()
+  }
 })

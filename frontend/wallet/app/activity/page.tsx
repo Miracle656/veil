@@ -12,12 +12,14 @@
  * history again behind them, so it also works when it is opened first.
  */
 import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 
 import { PageHeader, PendingRows } from '@/components/ui/primitives'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
 import { peekFeePayerAddress } from '@/lib/feePayer'
+import { walletSession } from '@/lib/walletStorage'
 import { refreshActivity } from '@/lib/homeRefresh'
 import { homeOf } from '@/lib/homeSnapshot'
 import { StellarIdenticon } from '@/components/StellarIdenticon'
@@ -94,11 +96,16 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
 }
 
 export default function ActivityPage() {
+  const router = useRouter()
   const wallet = useSessionWallet()
   const transactions = useActivityFeed()
   const [reading, setReading] = useState(true)
   const [filter, setFilter] = useState<Filter>('all')
   const [selected, setSelected] = useState<TxRecord | null>(null)
+
+  useEffect(() => {
+    if (!walletSession.getItem('invisible_wallet_address')) router.replace('/lock')
+  }, [router])
 
   useEffect(() => {
     if (!wallet) return
@@ -131,9 +138,11 @@ export default function ActivityPage() {
           <PendingRows count={6} className="vw-listrow" icon={32} />
         ) : rows.length === 0 ? (
           <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '20px 0' }}>
-            {transactions.length === 0
-              ? 'Nothing yet. Payments you send and receive will show here.'
-              : 'Nothing matches this filter.'}
+            {transactions.length > 0
+              ? 'Nothing matches this filter.'
+              : wallet && homeOf(wallet).activity === null
+                ? 'Your activity could not be read. It is tried again when you come back to this page.'
+                : 'Nothing yet. Payments you send and receive will show here.'}
           </p>
         ) : (
           rows.map((tx) => (

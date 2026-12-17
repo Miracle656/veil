@@ -4,7 +4,10 @@
  */
 
 let mockNetwork = 'testnet'
-jest.mock('../network', () => ({ getNetworkName: () => mockNetwork }))
+jest.mock('../network', () => ({
+  getNetworkName: () => mockNetwork,
+  namespacedStorageAdapter: { getItem: (key: string) => localStorage.getItem(key) },
+}))
 
 type Snapshot = typeof import('../homeSnapshot')
 
@@ -17,6 +20,8 @@ function pageLoad(): Snapshot {
 beforeEach(() => {
   mockNetwork = 'testnet'
   localStorage.clear()
+  // The wallet this browser has.
+  localStorage.setItem('invisible_wallet_address', 'wallet-a')
 })
 
 afterEach(() => jest.restoreAllMocks())
@@ -99,6 +104,18 @@ describe('forgetting', () => {
     expect(localStorage.getItem('veil_home:testnet:wallet-a')).toBeNull()
     expect(localStorage.getItem('veil_home:mainnet:wallet-a')).toBe('mainnet numbers')
     expect(localStorage.getItem('veil_currency')).toBe('NGN')
+  })
+
+  it('keeps nothing of a wallet removed in another tab, though its page is still open here', () => {
+    const { homeOf, updateHome } = pageLoad()
+    homeOf('wallet-a')
+    localStorage.clear()
+
+    updateHome('wallet-a', { spendingXlm: 7 })
+    homeOf('wallet-a')
+    updateHome('wallet-a', { spendingXlm: 8 })
+
+    expect(localStorage.getItem('veil_home:testnet:wallet-a')).toBeNull()
   })
 
   it('does not let a read that was still running bring a removed wallet back', () => {

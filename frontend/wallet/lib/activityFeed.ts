@@ -97,11 +97,16 @@ export function hydrateActivityFeed(records: TxRecord[]): void {
 
 export function appendActivityFeed(newRecords: TxRecord[]): void {
   // A row is a repeat when its id is already here. A row from the indexer
-  // (id `w-…`) is also a repeat when Horizon already gave us that transaction.
-  const deduped = newRecords.filter(r => !_records.some(existing =>
-    existing.id === r.id || (r.id.startsWith('w-') && !!r.hash && existing.hash === r.hash)))
+  // (id `w-…`) also gives way to Horizon's for the same transaction, whichever
+  // of the two came first.
+  const fromIndexer = (r: TxRecord) => r.id.startsWith('w-')
+  const horizonHas = (r: TxRecord, rows: TxRecord[]) =>
+    fromIndexer(r) && !!r.hash && rows.some(other => !fromIndexer(other) && other.hash === r.hash)
+  const deduped = newRecords.filter(r =>
+    !_records.some(existing => existing.id === r.id) && !horizonHas(r, _records))
   if (deduped.length === 0) return
-  _records = [..._records, ...deduped].sort((a, b) => b.timestamp - a.timestamp)
+  const kept = _records.filter(r => !horizonHas(r, deduped))
+  _records = [...kept, ...deduped].sort((a, b) => b.timestamp - a.timestamp)
   notify()
 }
 

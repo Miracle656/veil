@@ -13,7 +13,7 @@
 import type { TxRecord } from '@/components/TxDetailSheet'
 import type { BlendPosition } from './blend'
 import type { HorizonBalanceEntry, PoolLookupEntry } from './lpPositions'
-import { getNetworkName } from './network'
+import { getNetworkName, namespacedStorageAdapter } from './network'
 import type { AccountReserveBreakdown } from './reserves'
 import type { WalletAsset } from './walletTypes'
 
@@ -84,19 +84,32 @@ export function homeOf(wallet: string): Home {
 /**
  * Replace some parts of the open snapshot and tell whoever shows it.
  *
- * A read can finish after the wallet was removed or another one was opened.
- * It is dropped then, so a removed wallet's numbers do not come back.
+ * A read can finish after another wallet was opened, and is dropped then. It can
+ * also finish after the wallet was removed, here or in another tab: this
+ * browser keeps numbers only for a wallet it still has.
  */
 export function updateHome(wallet: string, parts: Partial<Home>): void {
   const key = prefix() + wallet
   if (open?.key !== key) return
   open = { key, home: { ...open.home, ...parts } }
   try {
-    window.localStorage.setItem(key, JSON.stringify({ version: VERSION, home: open.home }))
+    if (namespacedStorageAdapter.getItem('invisible_wallet_address') === wallet) {
+      window.localStorage.setItem(key, JSON.stringify({ version: VERSION, home: open.home }))
+    }
   } catch {
     // Full or blocked storage. Memory still holds it for this visit.
   }
   for (const listener of listeners) listener()
+}
+
+/**
+ * An asset has left the wallet contract for the spending account. Home shows
+ * it gone at once: were the next read of the contract to fail, the money would
+ * otherwise be counted in both places.
+ */
+export function forgetMoved(wallet: string, asset: { code: string; issuer: string }): void {
+  const held = homeOf(wallet).contractAssets
+  if (held) updateHome(wallet, { contractAssets: held.filter((a) => a.code !== asset.code || a.issuer !== asset.issuer) })
 }
 
 export function subscribeHome(listener: () => void): () => void {
