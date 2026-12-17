@@ -130,9 +130,9 @@ describe('openProblem', () => {
     expect(openProblem({ ...ok, collateral: 100n * USDC, held: 1_000n * USDC })).toMatch(
       'The pool can back a position of up to 298.552 USDC',
     )
-    expect(openProblem({ ...ok, held: null })).toMatch('cannot hold USDC yet')
+    expect(openProblem({ ...ok, held: null })).toMatch('has no USDC yet')
     expect(openProblem({ ...ok, held: 2n * USDC })).toBe(
-      'Your spending account has 2.00 USDC. Put in less, or get test USDC below.',
+      'Your spending account has 2.00 USDC. Put in less, or get more test USDC.',
     )
     expect(openProblem({ ...ok, held: undefined })).toBeNull()
   })

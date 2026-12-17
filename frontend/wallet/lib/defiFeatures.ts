@@ -43,7 +43,7 @@ export const DEFI_FEATURES: DefiFeature[] = [
     status: 'testnet',
     works: {
       now:
-        'On testnet: go long or short on XLM in dollars, from 2x to 10x, with test USDC from your spending account. ' +
+        'On testnet: go long or short on XLM in dollars, from 1x to 10x, with test USDC from your spending account. ' +
         'Each trade is priced by Veil’s price guard, the middle of three oracles, and is refused when they disagree. ' +
         'Other markets, and mainnet, are not built.',
       label: 'Trade XLM perps',

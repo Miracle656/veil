@@ -36,12 +36,6 @@ export const TESTNET_PERPS_MARKET = 'CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZB
 export const USDC_DECIMALS = 7
 const BPS = 10_000n
 
-/** The leverage a person picks from. The market allows 1x to its maximum. */
-export const LEVERAGE_CHOICES = [2, 5, 10] as const
-
-/** Collateral a person picks with one tap, in USDC. */
-export const COLLATERAL_CHOICES = ['1', '2', '5'] as const
-
 /** How much test USDC to buy for trading: enough for a few positions. */
 export const TEST_USDC_FOR_PERPS = '10'
 
@@ -325,9 +319,9 @@ export function openProblem(args: {
     const most = room > 0n ? room : 0n
     return `The pool can back a position of up to ${formatUsdc(most)} USDC right now. Put in less, or choose lower leverage.`
   }
-  if (held === null) return 'Your spending account cannot hold USDC yet. Get test USDC below first.'
+  if (held === null) return 'Your spending account has no USDC yet. Get test USDC first.'
   if (held !== undefined && collateral > held) {
-    return `Your spending account has ${formatUsdc(held)} USDC. Put in less, or get test USDC below.`
+    return `Your spending account has ${formatUsdc(held)} USDC. Put in less, or get more test USDC.`
   }
   return null
 }

@@ -585,6 +585,33 @@ html[data-wallet-mode='defi'] .veil-mode-switch__opt--defi { color: var(--gold);
   .veil-mode-switch__thumb { transition: none; }
 }
 
+/* ── Perps trading screen (app/perps/page.tsx) ───────────────────────────
+   Phones: one column. From 768px the ticket sits beside the price guard
+   under a full-width chart. From 1280px, the trading-screen layout: chart
+   and ticket side by side, positions under the chart. */
+.veil-perps-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'chart' 'ticket' 'positions' 'side';
+}
+.veil-perps-grid > [data-area='chart'] { grid-area: chart; }
+.veil-perps-grid > [data-area='ticket'] { grid-area: ticket; }
+.veil-perps-grid > [data-area='positions'] { grid-area: positions; }
+.veil-perps-grid > [data-area='side'] { grid-area: side; }
+@media (min-width: 768px) {
+  .veil-perps-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: 'chart chart' 'ticket side' 'positions positions';
+  }
+}
+@media (min-width: 1280px) {
+  .veil-perps-grid {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-areas: 'chart ticket' 'positions side';
+  }
+}
+
 /* What only DeFi mode shows: the menu group and the home-screen panel. */
 .veil-defi-only { display: none; }
 html[data-wallet-mode='defi'] .veil-defi-only { display: block; }
