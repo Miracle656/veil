@@ -15,9 +15,16 @@ IDENTITY="${1:?usage: deploy.sh <identity>}"
 NET="${VEIL_CLI_NETWORK:-testnet}"
 cd "$(dirname "$0")/.."
 
-stellar contract build --package veil-price-guard >/dev/null
-WASM=target/wasm32v1-none/release/veil_price_guard.wasm
+WASM="$(scripts/build.sh 2>/dev/null)"
 HASH="$(shasum -a 256 "$WASM" | cut -d' ' -f1)"
+
+# Deploy only the recorded build: the one CI rebuilds and attests on main.
+EXPECTED="$(sed -n 's/.*"veil_price_guard.wasm": "\([0-9a-f]*\)".*/\1/p' expected-hashes.json)"
+if [ "$HASH" != "$EXPECTED" ]; then
+  echo "This build is $HASH, but expected-hashes.json records $EXPECTED." >&2
+  echo "Build with the tools listed there, or record the new hash first." >&2
+  exit 1
+fi
 
 GUARD="$(stellar contract deploy --wasm "$WASM" --source "$IDENTITY" --network "$NET" \
   -- --feeds "$(cat scripts/testnet-feeds.json)")"

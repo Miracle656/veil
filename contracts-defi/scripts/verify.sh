@@ -9,10 +9,13 @@
 # exists on testnet. It only signs simulations of reads from the Registry.
 #
 # It compares the wasm's SHA-256 three ways:
-#   1. built here, from this checkout, with `stellar contract build --locked`;
+#   1. built here, from this checkout, with scripts/build.sh;
 #   2. run by the deployed guard, read from the ledger;
 #   3. published in the testnet Registry under the guard's name, whose
 #      registered address must also be the deployed guard.
+# Then it checks the build's SEP-55 attestation: the wasm names this
+# repository in its metadata, and GitHub holds an attestation that a workflow
+# run in it built exactly this wasm (`stellar contract info build`).
 #
 # The same hash needs the same tools: the versions in expected-hashes.json,
 # which the wasm also records (`stellar contract info meta`).
@@ -44,8 +47,7 @@ read_registry() {
   stellar contract invoke --network "$NET" --source "$IDENTITY" --id "$REGISTRY" --send=no -- "$@" 2>/dev/null | tr -d '"'
 }
 
-stellar contract build --locked --package veil-price-guard >/dev/null 2>&1
-BUILT="$(sha256 target/wasm32v1-none/release/veil_price_guard.wasm)"
+BUILT="$(sha256 "$(scripts/build.sh 2>/dev/null)")"
 ONCHAIN="$(stellar contract info hash --contract-id "$GUARD" --network "$NET" 2>/dev/null)"
 REGISTERED="$(read_registry fetch_hash --wasm_name "$NAME")"
 NAMED="$(read_registry fetch_contract_id --contract_name "$NAME")"
@@ -63,8 +65,22 @@ ok=1
 [ "$ONCHAIN" = "$BUILT" ] || { echo "MISMATCH: the guard on testnet does not run this source."; ok=0; }
 [ "$REGISTERED" = "$ONCHAIN" ] || { echo "MISMATCH: the Registry's hash is not the wasm the guard runs."; ok=0; }
 [ "$NAMED" = "$GUARD" ] || { echo "MISMATCH: the Registry's name points to another contract."; ok=0; }
+
+# SEP-55: the CLI reads `source_repo` from the wasm on the ledger, fetches
+# GitHub's attestation for its hash, and checks that it names this wasm and
+# this repository. It prints the workflow run and commit that built it.
+echo "SEP-55 build attestation:"
+if stellar contract info build --contract-id "$GUARD" --network "$NET" 2>&1 | sed 's/^/  /'; then
+  echo
+else
+  echo
+  echo "MISSING: the CLI found no GitHub attestation for this wasm. CI makes one"
+  echo "when the build lands on main (.github/workflows/contracts-defi.yml)."
+  ok=0
+fi
+
 if [ "$ok" = 1 ]; then
-  echo "All match: $NAME ($GUARD) on testnet runs this source."
+  echo "All match: $NAME ($GUARD) on testnet runs this source, and GitHub attests the build."
 else
   exit 1
 fi

@@ -11,8 +11,11 @@
  */
 import { Account, Address, Contract, TransactionBuilder, rpc as SorobanRpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 
-/** The guard on testnet, from contracts-defi/deployments.json. */
-export const TESTNET_PRICE_GUARD = 'CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5'
+/**
+ * The guard on testnet, from contracts-defi/deployments.json: the instance
+ * deployed from the attested (SEP-55) build on 17 December 2026.
+ */
+export const TESTNET_PRICE_GUARD = 'CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD'
 /** Every guard price is in US dollars with this many decimals. SEP-40 decimals never change. */
 export const GUARD_DECIMALS = 14
 

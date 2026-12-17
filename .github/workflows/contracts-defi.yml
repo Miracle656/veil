@@ -1,9 +1,10 @@
 name: DeFi contracts
 
 # The contracts-defi workspace (soroban-sdk 30): its tests and a release build
-# to wasm, on every change to it. No other workflow covers it: ci.yml and
-# contract-ci.yml build contracts/ only. The workspace commits its Cargo.lock,
-# so --locked builds against the same dependencies as the deployed wasm.
+# to wasm, on every change to it, and on main a SEP-55 attestation of that
+# wasm. No other workflow covers it: ci.yml and contract-ci.yml build
+# contracts/ only. The workspace commits its Cargo.lock, so --locked builds
+# against the same dependencies as the deployed wasm.
 
 on:
   push:
@@ -16,6 +17,8 @@ on:
     paths:
       - 'contracts-defi/**'
       - '.github/workflows/contracts-defi.yml'
+  # To attest main's build again by hand, for example after a failed run.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,6 +27,12 @@ jobs:
   test:
     name: DeFi contracts - test and build
     runs-on: ubuntu-latest
+    # id-token and attestations are for the SEP-55 attestation below, made on
+    # main only. Pull requests from forks get neither, and skip that step.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     defaults:
       run:
         working-directory: contracts-defi
@@ -66,9 +75,10 @@ jobs:
           echo "$HOME/.stellar/bin" >> "$GITHUB_PATH"
 
       # The tests build for the host with cfg(test); this catches code that
-      # only fails for the contract's real target.
+      # only fails for the contract's real target. scripts/build.sh is the
+      # one build: it adds the SEP-55 metadata naming this repository.
       - name: Build wasm
-        run: stellar contract build --locked
+        run: scripts/build.sh
 
       - name: Wasm size
         run: ls -l target/wasm32v1-none/release/*.wasm
@@ -83,3 +93,13 @@ jobs:
           echo "recorded $want"
           echo "built    $have"
           test "$want" = "$have"
+
+      # SEP-55: GitHub attests that this run built this wasm from this commit.
+      # The wasm names this repository in its metadata, so anyone holding the
+      # deployed wasm can find the attestation: `stellar contract info build`.
+      # Only on main, and only after the hash check above has passed.
+      - name: Attest the build (SEP-55)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: contracts-defi/target/wasm32v1-none/release/veil_price_guard.wasm

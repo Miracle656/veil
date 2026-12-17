@@ -73,9 +73,10 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 - A CI job, `.github/workflows/contracts-defi.yml`, added on 17 December 2026. On every change to `contracts-defi/` it runs the tests, rebuilds the wasm with rustc 1.100.1 and stellar-cli 30.0.1, and fails if the wasm's SHA-256 is not the one in `expected-hashes.json`.
 
+- A SEP-55 build, deployed again on 17 December 2026 as `CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD` in transaction `ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92`. Same source and sources; the wasm now names this repository (`source_repo`) and `useveilapp.xyz` (`home_domain`) in its metadata, and hashes to `4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43`. On `main`, CI attests that wasm with GitHub's build provenance, so `stellar contract info build` leads from the deployed contract to the run that built it. The Registry's `veil-price-guard` is version 0.2.0 and points to this guard; the first guard still runs. The wallet reads this one.
+
 ## Not built
 
 - A screen in the app that shows guarded prices.
 - The perps market that uses it.
 - Pyth as a fourth source.
-- A SEP-55 build attestation from GitHub Actions, which explorers show as a verified build.
