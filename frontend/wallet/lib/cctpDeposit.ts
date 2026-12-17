@@ -39,10 +39,17 @@ export function evmErrorMessage(error: unknown): string {
 
 const chainHex = (chainId: number) => `0x${chainId.toString(16)}`
 
-/** Switch the EVM wallet to `chain`, adding the chain first if the wallet does not know it. */
+/**
+ * Switch the EVM wallet to `chain`, adding the chain first if the wallet does
+ * not know it. A wallet may add a chain and stay where it was, so it is asked
+ * where it is before anything is sent.
+ */
 export async function switchToChain(provider: Eip1193, chain: SourceChain): Promise<void> {
+  const move = () =>
+    provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainHex(chain.chainId) }] })
+  const isThere = async () => Number(await provider.request({ method: 'eth_chainId' })) === chain.chainId
   try {
-    await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainHex(chain.chainId) }] })
+    await move()
   } catch (error: unknown) {
     if ((error as { code?: number })?.code !== 4902) throw error
     await provider.request({
@@ -51,13 +58,15 @@ export async function switchToChain(provider: Eip1193, chain: SourceChain): Prom
         {
           chainId: chainHex(chain.chainId),
           chainName: chain.name,
-          nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+          nativeCurrency: { ...chain.gas, decimals: 18 },
           rpcUrls: [chain.rpcUrl],
           blockExplorerUrls: [chain.explorer],
         },
       ],
     })
+    if (!(await isThere())) await move()
   }
+  if (!(await isThere())) throw new Error(`Your EVM wallet is on another chain. Switch it to ${chain.name} and try again.`)
 }
 
 export async function connectEvm(provider: Eip1193): Promise<string> {
@@ -121,11 +130,38 @@ export async function depositRecipient(opts: {
   }
 }
 
+const UNFINISHED = 'veil_unfinished_transfer'
+
+/** A transfer that left its chain and has not been delivered on Stellar yet. */
+export type Unfinished = { domain: number; hash: string }
+
+/** Kept until it is delivered, so that leaving the screen while it crosses does not lose it. Null forgets it. */
+export function keepUnfinished(transfer: Unfinished | null): void {
+  try {
+    if (transfer) localStorage.setItem(UNFINISHED, JSON.stringify(transfer))
+    else localStorage.removeItem(UNFINISHED)
+  } catch {
+    // Blocked storage. The EVM wallet still lists the transaction, to paste.
+  }
+}
+
+export function unfinishedTransfer(): Unfinished | null {
+  try {
+    const { domain, hash } = JSON.parse(localStorage.getItem(UNFINISHED) ?? '{}') as Partial<Unfinished>
+    return typeof domain === 'number' && typeof hash === 'string' ? { domain, hash } : null
+  } catch {
+    return null
+  }
+}
+
+/** A transaction that was mined and failed, so it moved nothing. */
+class Reverted extends Error {}
+
 async function confirmed(provider: Eip1193, chain: SourceChain, hash: string, sleep: (ms: number) => Promise<void>) {
   for (let tries = 0; tries < 90; tries += 1) {
     const receipt = (await provider.request({ method: 'eth_getTransactionReceipt', params: [hash] })) as { status?: string } | null
     if (receipt?.status) {
-      if (receipt.status !== '0x1') throw new Error(`The transaction failed on ${chain.name}.`)
+      if (receipt.status !== '0x1') throw new Reverted(`The transaction failed on ${chain.name}.`)
       return
     }
     await sleep(2000)
@@ -167,7 +203,13 @@ export async function sendDeposit(opts: {
     params: [{ from, to: chain.tokenMessenger, data: encodeDepositForBurnWithHook(burn) }],
   })) as string
   onStep('burning', hash)
-  await confirmed(provider, chain, hash, sleep)
+  keepUnfinished({ domain: chain.domain, hash })
+  try {
+    await confirmed(provider, chain, hash, sleep)
+  } catch (error) {
+    if (error instanceof Reverted) keepUnfinished(null)
+    throw error
+  }
   return hash
 }
 
@@ -199,7 +241,10 @@ export async function waitForDelivery(
   const until = now() + timeoutMs
   for (;;) {
     const answer = await askDelivery(domain, transactionHash, fetchImpl)
-    if (answer.status !== 'waiting') return answer
+    if (answer.status !== 'waiting') {
+      if (unfinishedTransfer()?.hash === transactionHash) keepUnfinished(null)
+      return answer
+    }
     onWaiting(answer.detail)
     if (now() >= until) throw new Error('Circle has not attested it yet. Paste the transaction below to try again later.')
     await sleep(intervalMs)

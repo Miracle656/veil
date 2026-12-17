@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 
-import { BASE_SEPOLIA, SELECTORS, parseForwardRecipient, hexToBytes } from '../cctp'
+import { BASE_SEPOLIA, SELECTORS, SOURCE_CHAINS, parseForwardRecipient, hexToBytes } from '../cctp'
 import {
   askDelivery,
   depositRecipient,
@@ -10,6 +10,7 @@ import {
   fetchDeliveryInfo,
   sendDeposit,
   switchToChain,
+  unfinishedTransfer,
   waitForDelivery,
   type Eip1193,
 } from '../cctpDeposit'
@@ -75,18 +76,57 @@ describe('sendDeposit', () => {
   })
 })
 
-describe('the EVM wallet', () => {
-  it('switches to the source chain, and adds it first if the wallet does not know it', async () => {
-    const calls: string[] = []
-    const provider: Eip1193 = {
-      request: async ({ method }) => {
-        calls.push(method)
-        if (method === 'wallet_switchEthereumChain' && calls.length === 1) throw Object.assign(new Error('unknown chain'), { code: 4902 })
+/** An EVM wallet on Ethereum Sepolia that knows `known`, and either moves to a chain it adds or stays put. */
+function chainWallet(known: number[], { movesOnAdd = false, obeys = true } = {}) {
+  const added: { chainName: string; nativeCurrency: { symbol: string } }[] = []
+  const knows = new Set(known)
+  let on = 11155111
+  const provider: Eip1193 = {
+    request: async ({ method, params }) => {
+      const [first] = (params as { chainId: string }[] | undefined) ?? []
+      if (method === 'eth_chainId') return '0x' + on.toString(16)
+      const to = Number(first.chainId)
+      if (method === 'wallet_addEthereumChain') {
+        added.push(first as never)
+        knows.add(to)
+        if (movesOnAdd) on = to
         return null
-      },
-    }
-    await switchToChain(provider, BASE_SEPOLIA)
-    expect(calls).toEqual(['wallet_switchEthereumChain', 'wallet_addEthereumChain'])
+      }
+      if (method !== 'wallet_switchEthereumChain') throw new Error(`unexpected ${method}`)
+      if (!knows.has(to)) throw Object.assign(new Error('unknown chain'), { code: 4902 })
+      if (obeys) on = to
+      return null
+    },
+  }
+  return { provider, added, where: () => on }
+}
+
+describe('the EVM wallet', () => {
+  const polygon = SOURCE_CHAINS.find((c) => c.name === 'Polygon Amoy')!
+
+  it('moves to a source chain it knows, without adding it', async () => {
+    const wallet = chainWallet([BASE_SEPOLIA.chainId])
+    await switchToChain(wallet.provider, BASE_SEPOLIA)
+    expect(wallet.where()).toBe(BASE_SEPOLIA.chainId)
+    expect(wallet.added).toEqual([])
+  })
+
+  // Breaks: the burn is asked for on whatever chain the wallet was left on.
+  it.each([
+    ['moves there by itself', true],
+    ['stays where it was', false],
+  ])('adds a chain it does not know, with its own gas coin, when adding one %s', async (_case, movesOnAdd) => {
+    const wallet = chainWallet([], { movesOnAdd })
+    await switchToChain(wallet.provider, polygon)
+    expect(wallet.where()).toBe(polygon.chainId)
+    expect(wallet.added).toEqual([expect.objectContaining({ chainName: 'Polygon Amoy', nativeCurrency: { name: 'POL', symbol: 'POL', decimals: 18 } })])
+  })
+
+  it('stops when the wallet says yes and stays on another chain', async () => {
+    const wallet = chainWallet([BASE_SEPOLIA.chainId], { obeys: false })
+    await expect(switchToChain(wallet.provider, BASE_SEPOLIA)).rejects.toThrow(
+      'Your EVM wallet is on another chain. Switch it to Base Sepolia and try again.',
+    )
   })
 
   it('explains a declined request plainly', () => {
@@ -171,5 +211,62 @@ describe("this server's delivery", () => {
 
   it('is off when the server says so', async () => {
     await expect(fetchDeliveryInfo(jest.fn(async () => new Response('{}', { status: 503 })))).resolves.toBeNull()
+  })
+})
+
+describe('a transfer that was left before it arrived', () => {
+  const stored = new Map<string, string>()
+  beforeAll(() => {
+    Object.assign(globalThis, {
+      localStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => void stored.set(key, value),
+        removeItem: (key: string) => void stored.delete(key),
+      },
+    })
+  })
+  beforeEach(() => stored.clear())
+  afterAll(() => {
+    delete (globalThis as { localStorage?: unknown }).localStorage
+  })
+
+  const BURN = '0x' + 'cd'.repeat(32)
+  const burnWith = (receipt: () => unknown): Eip1193 => ({
+    request: async ({ method }) => {
+      if (method === 'eth_call') return '0x' + (10n ** 12n).toString(16).padStart(64, '0')
+      if (method === 'eth_sendTransaction') return BURN
+      return receipt()
+    },
+  })
+  const send = (provider: Eip1193) =>
+    sendDeposit({
+      provider, chain: BASE_SEPOLIA, from: FROM, recipient: WALLET, amount: 1_000_000n, feeBps: null,
+      onStep: () => undefined, sleep: noSleep,
+    })
+  const answer = (status: string) => (async () =>
+    new Response(JSON.stringify({ status, recipient: WALLET, amount: '1' }), { status: 200 })) as typeof fetch
+
+  it('is kept once it leaves, and forgotten when it is delivered', async () => {
+    await send(burnWith(() => ({ status: '0x1' })))
+    expect(unfinishedTransfer()).toEqual({ domain: BASE_SEPOLIA.domain, hash: BURN })
+    await waitForDelivery(BASE_SEPOLIA.domain, BURN, () => undefined, { fetchImpl: answer('already-delivered') })
+    expect(unfinishedTransfer()).toBeNull()
+  })
+
+  it('is kept when its chain cannot be read, because it may still have left', async () => {
+    const failing = burnWith(() => { throw new Error('offline') })
+    await expect(send(failing)).rejects.toThrow('offline')
+    expect(unfinishedTransfer()?.hash).toBe(BURN)
+  })
+
+  it('is forgotten when it failed there, because nothing left', async () => {
+    await expect(send(burnWith(() => ({ status: '0x0' })))).rejects.toThrow('failed on Base Sepolia')
+    expect(unfinishedTransfer()).toBeNull()
+  })
+
+  it('stays when another transfer is delivered', async () => {
+    await send(burnWith(() => ({ status: '0x1' })))
+    await waitForDelivery(BASE_SEPOLIA.domain, '0x' + 'ef'.repeat(32), () => undefined, { fetchImpl: answer('delivered') })
+    expect(unfinishedTransfer()?.hash).toBe(BURN)
   })
 })

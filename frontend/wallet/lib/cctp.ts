@@ -2,7 +2,7 @@
  * USDC from another chain into a Veil wallet, through Circle's CCTP V2, on
  * testnet (docs/CCTP_DEPOSIT.md).
  *
- * A deposit is a burn of USDC on the source chain, here Base Sepolia, aimed
+ * A deposit is a burn of USDC on the source chain, such as Base Sepolia, aimed
  * at Stellar (CCTP domain 27). Circle attests the burn, and on Stellar the
  * attested message is handed to Circle's CctpForwarder, which mints the USDC
  * and passes it on to the address named in the burn's hook data.
@@ -16,6 +16,8 @@
  */
 
 import { StrKey } from '@stellar/stellar-sdk'
+
+import type { SourceChain } from './cctpChains'
 
 /** CCTP's number for Stellar, on testnet and mainnet. */
 export const STELLAR_DOMAIN = 27
@@ -32,27 +34,7 @@ export const CCTP_STELLAR_TESTNET = {
 /** Circle's attestation service for testnets. */
 export const IRIS_SANDBOX = 'https://iris-api-sandbox.circle.com'
 
-export type SourceChain = {
-  name: string
-  /** CCTP's number for the chain. */
-  domain: number
-  chainId: number
-  usdc: string
-  tokenMessenger: string
-  rpcUrl: string
-  explorer: string
-}
-
-/** The source chain offered for now. */
-export const BASE_SEPOLIA: SourceChain = {
-  name: 'Base Sepolia',
-  domain: 6,
-  chainId: 84532,
-  usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
-  tokenMessenger: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA',
-  rpcUrl: 'https://sepolia.base.org',
-  explorer: 'https://sepolia.basescan.org',
-}
+export { BASE_SEPOLIA, SOURCE_CHAINS, type SourceChain } from './cctpChains'
 
 /** Circle attests a Fast transfer within seconds, for a fee; a Standard one after finality, free. */
 export const FAST_FINALITY = 1000

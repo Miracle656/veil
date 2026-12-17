@@ -6,6 +6,7 @@ import { keccak_256 } from '@noble/hashes/sha3'
 
 import {
   BASE_SEPOLIA,
+  SOURCE_CHAINS,
   CCTP_STELLAR_TESTNET,
   SELECTORS,
   STELLAR_DOMAIN,
@@ -191,5 +192,24 @@ describe("Circle's Fast fee", () => {
   it('is unknown when Circle does not answer, or answers nonsense', async () => {
     await expect(fastFeeBps(6, jest.fn(async () => new Response('', { status: 500 })))).resolves.toBeNull()
     await expect(fastFeeBps(6, jest.fn(async () => new Response('[{"finalityThreshold":1000,"minimumFee":-1}]')))).resolves.toBeNull()
+  })
+})
+
+describe('the source chains', () => {
+  // Breaks: a copied entry that kept another chain's number would burn on the wrong chain, or never be delivered.
+  it('are told apart by name, domain, chain id and USDC', () => {
+    for (const key of ['name', 'domain', 'chainId', 'usdc'] as const) {
+      expect(new Set(SOURCE_CHAINS.map((c) => String(c[key]).toLowerCase())).size).toBe(SOURCE_CHAINS.length)
+    }
+    expect(SOURCE_CHAINS.map((c) => c.domain)).not.toContain(27)
+  })
+
+  it('each burn their own USDC, aimed at Stellar', () => {
+    for (const chain of SOURCE_CHAINS) {
+      const words = encodeDepositForBurnWithHook(depositBurn(chain, WALLET, 1_000_000n, null)).slice(10).match(/.{64}/g) ?? []
+      expect(BigInt('0x' + words[1])).toBe(27n)
+      expect('0x' + words[3].slice(24)).toBe(chain.usdc.toLowerCase())
+      expect(chain.tokenMessenger).toMatch(/^0x[0-9a-fA-F]{40}$/)
+    }
   })
 })

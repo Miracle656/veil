@@ -77,7 +77,7 @@ describe('cross-chain delivery, live', () => {
   })
 
   it('refuses a malformed request', async () => {
-    expect((await post({ sourceDomain: 0, transactionHash: DELIVERED })).status).toBe(400)
+    expect((await post({ sourceDomain: 5, transactionHash: DELIVERED })).status).toBe(400)
     expect((await post({ sourceDomain: 6, transactionHash: 'abc' })).status).toBe(400)
   })
 })

@@ -3,21 +3,38 @@
 /**
  * Receive USDC from another chain, on testnet (docs/CCTP_DEPOSIT.md).
  *
- * The person's own EVM wallet, such as MetaMask, burns USDC on Base Sepolia
- * through Circle's CCTP, aimed at this wallet. Circle attests the burn, and
- * Veil delivers it on Stellar and pays the fee, so no XLM is needed. A burn
- * made elsewhere, or one still waiting when the page was closed, can be
+ * The person's own EVM wallet, such as MetaMask, burns USDC on the chain they
+ * pick through Circle's CCTP, aimed at this wallet. Circle attests the burn,
+ * and Veil delivers it on Stellar and pays the fee, so no XLM is needed. A
+ * burn made elsewhere, or one still waiting when the page was closed, can be
  * pasted in and delivered.
+ *
+ * On screen it is a transfer ticket beside the way the USDC comes in, drawn as
+ * a bridge that follows the transfer (components/defi/BridgeRoute.tsx).
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
+import { ArrowDown, Check, ChevronDown, Clock, Link2, Zap } from 'lucide-react'
 
-import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { BridgeRoute, type BridgeStage } from '@/components/defi/BridgeRoute'
+import { ChainMark } from '@/components/defi/ChainMark'
+import { ChainPicker } from '@/components/defi/ChainPicker'
+import { MarkBackdrop } from '@/components/defi/MarkBackdrop'
+import { Pending, TokenIcon } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { USDC_TESTNET_ISSUER } from '@/lib/assets'
-import { BASE_SEPOLIA, STELLAR_UNITS_PER_CCTP_UNIT, fastMaxFee, formatStellarUsdc, parseUsdc } from '@/lib/cctp'
+import {
+  BASE_SEPOLIA,
+  SOURCE_CHAINS,
+  STELLAR_UNITS_PER_CCTP_UNIT,
+  fastMaxFee,
+  formatStellarUsdc,
+  parseUsdc,
+  type SourceChain,
+} from '@/lib/cctp'
 import {
   connectEvm,
   depositRecipient,
@@ -26,6 +43,7 @@ import {
   injectedEvm,
   sendDeposit,
   switchToChain,
+  unfinishedTransfer,
   usdcOnSource,
   waitForDelivery,
   type Delivered,
@@ -35,24 +53,27 @@ import {
 import { getNetwork } from '@/lib/network'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
-const quietButton =
-  'px-4 py-2.5 rounded-pill text-[13px] border border-border-strong text-off-white hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
-const hint = 'text-[12px] leading-relaxed text-white/45'
-const field =
-  'w-full mt-3 bg-surface-md border border-border-strong rounded-[14px] px-4 py-3 text-off-white text-[14px] outline-none focus:border-gold'
-
 type Phase = 'idle' | 'approving' | 'burning' | 'attesting' | 'delivered'
-/** The card a flow started in. Its progress, errors and result show there, next to the button pressed. */
-type Flow = 'send' | 'paste'
+/**
+ * How a transfer is being brought in: sent from here, picked up where an
+ * earlier visit left it, or pasted. Its progress, errors and result show in
+ * the card it started in, next to the button pressed.
+ */
+type Flow = 'send' | 'finish' | 'paste'
 
-const STEPS = [
-  'Allow Circle to take the USDC, in your EVM wallet',
-  'Send it from Base Sepolia',
-  'Circle confirms it, and Veil delivers it on Stellar',
-]
 const ORDER: Record<Phase, number> = { idle: -1, approving: 0, burning: 1, attesting: 2, delivered: 3 }
-
+/** Where the bridge shows the transfer at each phase. */
+const STAGE: Record<Phase, BridgeStage> = {
+  idle: 'rest',
+  approving: 'leaving',
+  burning: 'leaving',
+  attesting: 'crossing',
+  delivered: 'arrived',
+}
 const short = (text: string) => `${text.slice(0, 6)}…${text.slice(-6)}`
+/** A Stellar address as the sidebar writes it, so the two can be matched. */
+const shortStellar = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`
+const enter = (step: number) => ({ '--d': step }) as CSSProperties
 /** CCTP's 6-decimal USDC units as text. */
 const usdc = (units: bigint) => formatStellarUsdc(units * STELLAR_UNITS_PER_CCTP_UNIT)
 
@@ -76,9 +97,12 @@ export default function OtherChainPage() {
   const network = getNetwork()
   const isTestnet = network.name === 'testnet'
 
+  const [chain, setChain] = useState<SourceChain>(BASE_SEPOLIA)
+  const [picking, setPicking] = useState(false)
   const [recipient, setRecipient] = useState<Recipient | null>(null)
   const [info, setInfo] = useState<DeliveryInfo | null | undefined>(undefined)
-  const [hasEvm, setHasEvm] = useState(false)
+  // null until the browser has been asked.
+  const [hasEvm, setHasEvm] = useState<boolean | null>(null)
   const [evmAccount, setEvmAccount] = useState<string | null>(null)
   // undefined while it is being read, null if it could not be.
   const [evmUsdc, setEvmUsdc] = useState<bigint | null | undefined>(undefined)
@@ -89,15 +113,20 @@ export default function OtherChainPage() {
   const [burnHash, setBurnHash] = useState<string | null>(null)
   const [waiting, setWaiting] = useState<string | null>(null)
   const [result, setResult] = useState<Delivered | null>(null)
+  const [unfinished, setUnfinished] = useState<{ chain: SourceChain; hash: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [flow, setFlow] = useState<Flow | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     const wallet = walletSession.getItem('invisible_wallet_address')
     if (!wallet) { router.replace('/lock'); return }
     if (!isTestnet) return
     setHasEvm(injectedEvm() !== null)
+    const left = unfinishedTransfer()
+    const leftFrom = SOURCE_CHAINS.find(({ domain }) => domain === left?.domain)
+    if (left && leftFrom) setUnfinished({ chain: leftFrom, hash: left.hash })
     void fetchDeliveryInfo().then(setInfo)
     void depositRecipient({
       spending: spendingAccount(),
@@ -107,10 +136,15 @@ export default function OtherChainPage() {
     }).then(setRecipient)
   }, [router, isTestnet, network.horizonUrl])
 
-  const feeBps = info?.sources.find((s) => s.domain === BASE_SEPOLIA.domain)?.fastFeeBps ?? null
-  const useFast = fast && feeBps !== null
+  const feeBps = info?.sources.find((s) => s.domain === chain.domain)?.fastFeeBps ?? null
+  const useFast = chain.fast && fast && feeBps !== null
   const amount = parseUsdc(amountText)
   const delivering = info !== null && info !== undefined
+  // Circle's fee is quoted by the server; until it answers, Fast waits for it.
+  const quoting = chain.fast && fast && info === undefined
+  const circleFee = amount !== null && useFast ? fastMaxFee(amount, feeBps) : 0n
+  const arrives = amount === null ? null : amount - circleFee
+  const arrivesText = arrives !== null && arrives > 0n ? usdc(arrives) : '0'
 
   const run = async (owner: Flow, what: string, work: () => Promise<void>) => {
     setBusy(what)
@@ -129,10 +163,11 @@ export default function OtherChainPage() {
   }
 
   /** Ask Veil to deliver `hash` until it is delivered. */
-  const deliver = async (hash: string) => {
+  const deliver = async (hash: string, from: SourceChain = chain) => {
+    setBurnHash(hash)
     setPhase('attesting')
     setWaiting(null)
-    const done = await waitForDelivery(BASE_SEPOLIA.domain, hash, setWaiting)
+    const done = await waitForDelivery(from.domain, hash, setWaiting)
     setResult(done)
     setPhase('delivered')
   }
@@ -142,11 +177,36 @@ export default function OtherChainPage() {
       const provider = injectedEvm()
       if (!provider) throw new Error('No EVM wallet was found in this browser.')
       const account = await connectEvm(provider)
-      await switchToChain(provider, BASE_SEPOLIA)
+      await switchToChain(provider, chain)
       setEvmUsdc(undefined)
       setEvmAccount(account)
-      setEvmUsdc(await usdcOnSource(provider, BASE_SEPOLIA, account).catch(() => null))
+      setEvmUsdc(await usdcOnSource(provider, chain, account).catch(() => null))
     })
+
+  /** Come from another chain. A connected EVM wallet is asked to move there too, and what it holds there is read. */
+  const onPickChain = (next: SourceChain) => {
+    setPicking(false)
+    if (next.domain === chain.domain) return
+    setChain(next)
+    // What the ticket said was about a transfer from the chain before.
+    setPhase('idle')
+    setError(null)
+    setResult(null)
+    setBurnHash(null)
+    if (!evmAccount) return
+    void run('send', 'switch', async () => {
+      const provider = injectedEvm()
+      if (!provider) return
+      setEvmUsdc(undefined)
+      try {
+        await switchToChain(provider, next)
+      } catch (e) {
+        setEvmUsdc(null)
+        throw e
+      }
+      setEvmUsdc(await usdcOnSource(provider, next, evmAccount).catch(() => null))
+    })
+  }
 
   const onSend = () =>
     run('send', 'send', async () => {
@@ -154,15 +214,15 @@ export default function OtherChainPage() {
       if (!provider || !recipient) return
       if (amount === null) throw new Error('Type an amount of USDC, such as 1 or 2.5.')
       const from = await connectEvm(provider)
-      await switchToChain(provider, BASE_SEPOLIA)
-      const held = await usdcOnSource(provider, BASE_SEPOLIA, from)
+      await switchToChain(provider, chain)
+      const held = await usdcOnSource(provider, chain, from)
       setEvmAccount(from)
       setEvmUsdc(held)
-      if (held < amount) throw new Error(`Your EVM wallet holds ${usdc(held)} USDC on Base Sepolia, less than ${usdc(amount)}.`)
+      if (held < amount) throw new Error(`Your EVM wallet holds ${usdc(held)} USDC on ${chain.name}, less than ${usdc(amount)}.`)
 
       const sent = await sendDeposit({
         provider,
-        chain: BASE_SEPOLIA,
+        chain,
         from,
         recipient: recipient.address,
         amount,
@@ -177,16 +237,34 @@ export default function OtherChainPage() {
         },
       })
       await deliver(sent)
-      setEvmUsdc(await usdcOnSource(provider, BASE_SEPOLIA, from).catch(() => null))
+      setEvmUsdc(await usdcOnSource(provider, chain, from).catch(() => null))
     })
 
-  const onPaste = () =>
-    run('paste', 'paste', async () => {
+  const onFinish = (left: { chain: SourceChain; hash: string }) => {
+    setUnfinished(null)
+    setChain(left.chain)
+    setPasted(left.hash)
+    void run('finish', 'finish', () => deliver(left.hash, left.chain))
+  }
+
+  const onPaste = (event: FormEvent) => {
+    event.preventDefault()
+    return run('paste', 'paste', async () => {
       const hash = pasted.trim()
-      if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error('Paste a Base Sepolia transaction hash: 0x and 64 letters and digits.')
-      setBurnHash(hash)
+      if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error(`Paste a ${chain.name} transaction hash: 0x and 64 letters and digits.`)
       await deliver(hash)
     })
+  }
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Without the clipboard, the address is still in the address bar.
+    }
+  }
 
   const who = (address: string) =>
     address === recipient?.address
@@ -194,26 +272,29 @@ export default function OtherChainPage() {
       : short(address)
 
   const inFlight = phase === 'approving' || phase === 'burning' || phase === 'attesting'
-  // A pasted transfer left Base Sepolia already: only the last step is still to come.
-  const steps = flow === 'paste' ? [2] : [0, 1, 2]
+  const steps = [
+    'Allow Circle to take the USDC, in your EVM wallet',
+    `Send it from ${chain.name}`,
+    'Circle confirms it, and Veil delivers it on Stellar',
+  ]
+  // A transfer not sent from here just now left its chain already: only the last step is still to come.
+  const firstStep = flow === 'send' ? 0 : 2
 
-  /** Progress, error and result of the flow, shown in the card where it started. */
+  /** Progress, error and result of the flow, shown where it started. */
   const status = (
-    <div className="mt-5 flex flex-col gap-3" aria-live="polite">
+    <div className="veil-bridge-status" aria-live="polite">
       {inFlight && (
-        <ol className="flex flex-col gap-3">
-          {steps.map((i) => {
+        <ol className="veil-bridge-steps">
+          {steps.map((step, i) => {
+            if (i < firstStep) return null
             const state = ORDER[phase] > i ? 'done' : ORDER[phase] === i ? 'now' : 'later'
             return (
-              <li key={STEPS[i]} className="flex items-start gap-3 text-[13px]">
-                <span
-                  aria-hidden
-                  className={`mt-[6px] h-2 w-2 shrink-0 rounded-full ${
-                    state === 'done' ? 'bg-teal' : state === 'now' ? 'bg-gold animate-pulse' : 'bg-white/20'
-                  }`}
-                />
-                <span className={state === 'later' ? 'text-white/40' : 'text-off-white'}>
-                  {STEPS[i]}
+              <li key={step} data-state={state}>
+                <span className="veil-bridge-steps__dot" aria-hidden="true">
+                  {state === 'done' ? <Check size={11} strokeWidth={3} /> : null}
+                </span>
+                <span>
+                  {step}
                   {state === 'done' ? ': done' : state === 'now' ? '…' : ''}
                 </span>
               </li>
@@ -221,44 +302,42 @@ export default function OtherChainPage() {
           })}
         </ol>
       )}
-      {phase === 'attesting' && waiting && <p className={hint}>{waiting}</p>}
+      {phase === 'attesting' && waiting && <p className="veil-bridge-hint">{waiting}</p>}
 
       {error && (
-        <p className="text-[13px] leading-relaxed break-words text-red-400" role="alert">
+        <p className="veil-bridge-error" role="alert">
           {error}
         </p>
       )}
 
       {result && (
-        <div className="rounded-[14px] border border-[rgba(45,212,191,0.35)] px-4 py-3">
-          <p className="text-[13px] leading-relaxed text-off-white" role="status">
+        <div className="veil-bridge-result">
+          <p role="status">
             {result.status === 'delivered'
               ? `Delivered ${result.amount} USDC to ${who(result.recipient)}. Veil paid the Stellar fee of ${result.feeXlm} XLM.`
               : `This transfer was already delivered: ${result.amount} USDC to ${who(result.recipient)}.`}
           </p>
           {recipient?.kind === 'wallet' && result.recipient === recipient.address && (
-            <p className={`${hint} mt-2`}>
-              The dashboard shows it in your wallet address and offers to move it to your spending account, where Send,
-              Swap and Pay can use it.
+            <p className="veil-bridge-hint">
+              Home shows it in your wallet address and offers to move it to your spending account, where Send, Swap and
+              Pay can use it.
             </p>
           )}
-          {result.status === 'delivered' && (
-            <a
-              className={`${hint} underline mt-2 inline-block`}
-              href={`https://stellar.expert/explorer/testnet/tx/${result.hash}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              The delivery on Stellar Expert
-            </a>
-          )}
+          <p className="veil-bridge-links">
+            <Link href="/dashboard">See it on Home</Link>
+            {result.status === 'delivered' && (
+              <a href={`https://stellar.expert/explorer/testnet/tx/${result.hash}`} target="_blank" rel="noreferrer">
+                The delivery on Stellar Expert
+              </a>
+            )}
+          </p>
         </div>
       )}
 
       {burnHash && (inFlight || result || error) && (
-        <p className={hint}>
-          Base Sepolia transaction{' '}
-          <a className="underline" href={`${BASE_SEPOLIA.explorer}/tx/${burnHash}`} target="_blank" rel="noreferrer">
+        <p className="veil-bridge-hint">
+          {chain.name} transaction{' '}
+          <a href={`${chain.explorer}/tx/${burnHash}`} target="_blank" rel="noreferrer">
             {short(burnHash)}
           </a>
         </p>
@@ -266,164 +345,288 @@ export default function OtherChainPage() {
     </div>
   )
 
-  return (
+  const locked = busy !== null
+
+  // Circle's times are for its part (developers.circle.com, finality and block
+  // confirmations); Veil's delivery on Stellar takes a few seconds more.
+  const speeds = [
+    { isFast: true, name: 'Fast', takes: 'Usually under a minute', Icon: Zap },
+    { isFast: false, name: 'Standard', takes: chain.standard, Icon: Clock },
+  ]
+  const choose = () => setPicking(true)
+  const chainName = (
     <>
-      <PageHeader title="From another chain" />
-
-      <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
-        <Card>
-          <p className="text-[15px] font-semibold text-off-white mb-2">Bring USDC from another chain</p>
-          <p className="text-[13px] leading-relaxed text-white/55">
-            Send USDC from Base Sepolia to this wallet. Circle moves it across with CCTP, and Veil pays the Stellar
-            fee, so you need no XLM. You approve it in your EVM wallet, such as MetaMask.
-          </p>
-        </Card>
-
-        {!isTestnet ? (
-          <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[13px] leading-relaxed text-white/65">
-              Deposits from other chains are on testnet only for now. You can try one with test money by switching the
-              wallet to testnet in Settings.
-            </p>
-          </Card>
-        ) : (
-          <>
-            <p className="text-[12px] text-teal" role="status">
-              You are on testnet. Everything here uses test USDC, which has no value.
-            </p>
-
-            {info === null && (
-              <Card className="border-[rgba(220,38,38,0.35)]">
-                <p className="text-[13px] leading-relaxed text-white/65">
-                  This server does not deliver deposits from other chains, so nothing sent here would arrive.
-                </p>
-              </Card>
-            )}
-
-            <Card>
-              <SectionLabel>It arrives in</SectionLabel>
-              {recipient ? (
-                <>
-                  <p className="mt-2 text-[13px] text-off-white">
-                    {recipient.kind === 'spending' ? 'Your spending account' : 'Your wallet address'}
-                  </p>
-                  <p className="mt-1 font-mono text-[12px] text-white/55 break-all">{recipient.address}</p>
-                  <p className={`${hint} mt-2`}>
-                    {recipient.kind === 'spending'
-                      ? 'It already accepts this USDC, so Send, Swap and Pay can use it at once.'
-                      : 'It needs no setup. The dashboard shows it there and offers to move it to your spending account.'}
-                  </p>
-                </>
-              ) : (
-                <p className={`${hint} mt-2`}>Finding your address…</p>
-              )}
-            </Card>
-
-            <Card>
-              <SectionLabel>Send from Base Sepolia</SectionLabel>
-              {!hasEvm ? (
-                <p className={`${hint} mt-3`}>
-                  To send from Base Sepolia, open this page in a browser with an EVM wallet, such as MetaMask. You can
-                  still paste a transfer below.
-                </p>
-              ) : !evmAccount ? (
-                <button type="button" className={`${quietButton} mt-4`} disabled={busy !== null || !delivering} onClick={onConnect}>
-                  {busy === 'connect' ? 'Connecting…' : 'Connect your EVM wallet'}
-                </button>
-              ) : (
-                <>
-                  <div className="mt-3 flex justify-between text-[13px]">
-                    <span className="text-white/50">EVM wallet</span>
-                    <span className="text-off-white font-mono">{short(evmAccount)}</span>
-                  </div>
-                  <div className="mt-2 flex justify-between text-[13px]">
-                    <span className="text-white/50">USDC on Base Sepolia</span>
-                    <span className="text-off-white">{evmUsdc === undefined ? 'reading…' : evmUsdc === null ? 'could not be read' : `${usdc(evmUsdc)} USDC`}</span>
-                  </div>
-
-                  <label htmlFor="cctp-amount" className="block mt-5 text-[13px] text-white/55">
-                    Amount in USDC
-                  </label>
-                  <input
-                    id="cctp-amount"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    placeholder="1"
-                    value={amountText}
-                    onChange={(e) => setAmountText(e.target.value)}
-                    className={field}
-                  />
-
-                  <div className="flex flex-wrap gap-2 mt-4" role="radiogroup" aria-label="How fast">
-                    {[
-                      { value: true, label: 'Fast', off: feeBps === null },
-                      { value: false, label: 'Standard, no fee', off: false },
-                    ].map((choice) => (
-                      <button
-                        key={choice.label}
-                        type="button"
-                        role="radio"
-                        aria-checked={useFast === choice.value}
-                        disabled={choice.off}
-                        onClick={() => setFast(choice.value)}
-                        className={`px-4 py-2 rounded-pill text-[13px] border transition-colors disabled:opacity-40 ${
-                          useFast === choice.value
-                            ? 'bg-gold text-near-black border-gold font-semibold'
-                            : 'border-border-dim text-white/60 hover:text-white/80'
-                        }`}
-                      >
-                        {choice.label}
-                      </button>
-                    ))}
-                  </div>
-                  <p className={`${hint} mt-3`}>
-                    {useFast && feeBps !== null
-                      ? `Fast arrives quickly. Circle keeps up to ${amount === null ? '…' : usdc(fastMaxFee(amount, feeBps))} USDC of it.`
-                      : 'Standard has no fee, but Circle waits until Base Sepolia’s blocks are final, which takes longer.'}{' '}
-                    Your EVM wallet pays Base Sepolia’s gas in test ETH.
-                  </p>
-
-                  <PrimaryAction
-                    className="mt-5"
-                    disabled={busy !== null || amount === null || !recipient || !delivering}
-                    onClick={onSend}
-                  >
-                    {busy === 'send' ? 'Sending…' : `Send ${amount === null ? '' : `${usdc(amount)} `}USDC to Veil`}
-                  </PrimaryAction>
-                </>
-              )}
-              {flow === 'send' && status}
-            </Card>
-
-            <Card>
-              <SectionLabel>Already sent it?</SectionLabel>
-              <p className={`${hint} mt-2`}>
-                Paste the Base Sepolia transaction of a transfer to Stellar, made here or anywhere else, and Veil delivers
-                it to the address it names.
-              </p>
-              <input
-                aria-label="Base Sepolia transaction hash"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder="0x…"
-                value={pasted}
-                onChange={(e) => setPasted(e.target.value)}
-                className={`${field} font-mono`}
-              />
-              <button
-                type="button"
-                className={`${quietButton} mt-4`}
-                disabled={busy !== null || !pasted.trim() || !delivering}
-                onClick={onPaste}
-              >
-                {busy === 'paste' ? 'Delivering…' : 'Deliver it'}
-              </button>
-              {flow === 'paste' && status}
-            </Card>
-          </>
-        )}
-      </div>
+      <ChainMark domain={chain.domain} size={20} /> {chain.name}
+      <ChevronDown size={14} strokeWidth={2.2} aria-hidden="true" />
     </>
+  )
+
+  /** What can be done from here: send, connect a wallet first, or why neither. */
+  const action =
+    info === null ? (
+      <p className="veil-bridge-note" role="status">
+        This server does not deliver deposits from other chains, so nothing sent here would arrive.
+      </p>
+    ) : hasEvm === false ? (
+      <div className="veil-bridge-note">
+        <p>
+          Sending starts in an EVM wallet, and this browser has none. Open Veil in a browser with MetaMask, or paste a
+          transfer you have already made.
+        </p>
+        <button type="button" className="veil-bridge-quiet" onClick={copyLink}>
+          {copied ? <Check size={16} aria-hidden="true" /> : <Link2 size={16} aria-hidden="true" />}
+          {copied ? 'Copied' : 'Copy this page’s address'}
+        </button>
+      </div>
+    ) : !evmAccount ? (
+      <button type="button" className="veil-feature-cta" disabled={locked || !delivering || !hasEvm} onClick={onConnect}>
+        {busy === 'connect' ? 'Connecting…' : 'Connect your EVM wallet'}
+      </button>
+    ) : (
+      <button
+        type="button"
+        className="veil-feature-cta"
+        disabled={locked || arrives === null || arrives <= 0n || !recipient || !delivering}
+        onClick={onSend}
+      >
+        {busy === 'send'
+          ? 'Sending…'
+          : busy === 'switch'
+            ? `Switching to ${chain.name}…`
+            : `Send ${amount === null ? '' : `${usdc(amount)} `}USDC to Veil`}
+      </button>
+    )
+
+  const ticket = (
+    <section
+      aria-labelledby="bridge-ticket"
+      className="veil-feature-ticket veil-bridge-ticket"
+      data-long={Math.max(amountText.length, arrivesText.length) > 8 || undefined}
+    >
+      <h2 id="bridge-ticket" className="sr-only">
+        Your transfer
+      </h2>
+
+      <div className="veil-bridge-box is-field">
+        <div className="veil-bridge-box__top">
+          <label htmlFor="cctp-amount">
+            You send<span className="sr-only">, in USDC</span>
+          </label>
+          <button type="button" className="veil-bridge-chain is-pick" aria-haspopup="dialog" disabled={locked} onClick={choose}>
+            <span className="sr-only">From</span>
+            {chainName}
+          </button>
+        </div>
+        <div className="veil-bridge-box__amount">
+          <input
+            id="cctp-amount"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="0"
+            value={amountText}
+            disabled={locked}
+            onChange={(e) => setAmountText(e.target.value)}
+          />
+          <span className="veil-bridge-token">
+            <TokenIcon code="USDC" size={22} /> USDC
+          </span>
+        </div>
+        {amount === null && amountText.trim() !== '' ? (
+          <p className="veil-bridge-error">Type an amount of USDC, such as 1 or 2.5.</p>
+        ) : evmAccount ? (
+          <div className="veil-bridge-box__foot">
+            <span className="font-mono">{short(evmAccount)}</span>
+            <span>
+              {evmUsdc === undefined ? <Pending /> : evmUsdc === null ? 'Balance not read' : `${usdc(evmUsdc)} USDC`}
+            </span>
+            {evmUsdc ? (
+              <button type="button" disabled={locked} onClick={() => setAmountText(usdc(evmUsdc))}>
+                Max
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <span className="veil-bridge-arrow" aria-hidden="true">
+        <ArrowDown size={16} strokeWidth={2.2} />
+      </span>
+
+      <div className="veil-bridge-box">
+        <div className="veil-bridge-box__top">
+          <span>{useFast ? 'You receive at least' : 'You receive'}</span>
+          <span className="veil-bridge-chain">
+            <TokenIcon code="XLM" size={18} /> Stellar
+          </span>
+        </div>
+        <div className="veil-bridge-box__amount">
+          <output htmlFor="cctp-amount">
+            {quoting ? <Pending /> : arrivesText}
+          </output>
+          <span className="veil-bridge-token">
+            <TokenIcon code="USDC" size={22} /> USDC
+          </span>
+        </div>
+        <p className="veil-bridge-hint">
+          {!recipient ? (
+            <Pending className="w-full" />
+          ) : recipient.kind === 'spending' ? (
+            <>
+              In your spending account <b className="font-mono">{shortStellar(recipient.address)}</b>, ready to send, swap
+              and pay with.
+            </>
+          ) : (
+            <>
+              In your wallet address <b className="font-mono">{shortStellar(recipient.address)}</b>. Home then offers to
+              move it to your spending account.
+            </>
+          )}
+        </p>
+      </div>
+
+      {chain.fast ? (
+        <fieldset className="veil-bridge-speeds" disabled={locked}>
+          <legend className="sr-only">How fast</legend>
+          {speeds.map(({ isFast, name, takes, Icon }) => {
+            // Circle may not be quoting Fast. Then only Standard is on offer.
+            const off = isFast && info !== undefined && feeBps === null
+            return (
+              <label key={name} className="veil-bridge-speed">
+                <input
+                  type="radio"
+                  name="cctp-speed"
+                  className="sr-only"
+                  checked={(quoting || useFast) === isFast}
+                  disabled={off}
+                  onChange={() => setFast(isFast)}
+                />
+                <Icon size={16} strokeWidth={1.9} aria-hidden="true" />
+                <strong>{name}</strong>
+                <span>{off ? 'Not offered right now' : takes}</span>
+              </label>
+            )
+          })}
+        </fieldset>
+      ) : (
+        // Circle offers one speed from here.
+        <p className="veil-bridge-speed is-only">
+          <Zap size={16} strokeWidth={1.9} aria-hidden="true" />
+          <strong>{chain.standard}</strong>
+          <span>{chain.name} settles in seconds, so Circle takes no fee.</span>
+        </p>
+      )}
+
+      <dl className="veil-feature-ticket__rows">
+        <div>
+          <dt>Circle&apos;s fee</dt>
+          <dd>{quoting ? <Pending /> : useFast ? `Up to ${usdc(circleFee)} USDC` : 'None'}</dd>
+        </div>
+        <div>
+          <dt>Stellar fee</dt>
+          <dd className="text-teal">Paid by Veil</dd>
+        </div>
+        <div>
+          <dt>Gas on {chain.name}</dt>
+          <dd>Test {chain.gas.symbol}, from your EVM wallet</dd>
+        </div>
+      </dl>
+
+      {arrives !== null && arrives <= 0n && (
+        <p className="veil-bridge-error">Circle&apos;s fee would take all of that. Send more, or choose Standard.</p>
+      )}
+      {action}
+      {unfinished && !locked && (
+        <div className="veil-bridge-note">
+          <p>Your transfer from {unfinished.chain.name} had not arrived when you left this screen.</p>
+          <button type="button" className="veil-bridge-quiet" disabled={!delivering} onClick={() => onFinish(unfinished)}>
+            Deliver it now
+          </button>
+        </div>
+      )}
+      {(flow === 'send' || flow === 'finish') && status}
+    </section>
+  )
+
+  return (
+    <div className="veil-feature">
+      <section aria-labelledby="bridge-title" className="veil-feature-hero veil-feature-hero--bridge">
+        <div className="veil-feature-hero__ground" aria-hidden="true" />
+        <MarkBackdrop />
+
+        <div className="veil-feature-hero__copy">
+          <p className="veil-feature-eyebrow veil-enter" style={enter(0)}>
+            Cross-chain <span className="veil-feature-status is-testnet">Testnet</span>
+          </p>
+          <h1 id="bridge-title" className="veil-feature-title veil-enter" style={enter(1)}>
+            Bring in USDC
+          </h1>
+          <p className="veil-feature-lead veil-enter" style={enter(2)}>
+            From {chain.name} to this wallet. You need no XLM.
+          </p>
+          <p className="veil-feature-text veil-enter" style={enter(3)}>
+            Approve it in your EVM wallet, such as MetaMask, and Circle moves it across with CCTP. This is testnet, so it
+            uses test USDC, which has no value.
+          </p>
+        </div>
+
+        <div className="veil-feature-hero__visual veil-enter" style={enter(2)}>
+          {isTestnet ? (
+            ticket
+          ) : (
+            <section aria-labelledby="bridge-mainnet" className="veil-feature-ticket veil-bridge-ticket">
+              <h2 id="bridge-mainnet" className="veil-feature-ticket__title">
+                On testnet only for now
+              </h2>
+              <p className="veil-bridge-hint">
+                Deposits from other chains do not work on mainnet yet. Switch the wallet to testnet in Settings to try one
+                with test money.
+              </p>
+              <Link href="/settings" className="veil-feature-cta">
+                Open Settings
+              </Link>
+            </section>
+          )}
+        </div>
+
+        <BridgeRoute stage={STAGE[phase]} from={chain} onPick={isTestnet && !locked ? choose : undefined} />
+      </section>
+
+      {isTestnet && (
+        <section aria-labelledby="bridge-paste" className="veil-bridge-paste">
+          <div>
+            <h2 id="bridge-paste">Already sent it?</h2>
+            <p className="veil-bridge-hint">
+              Paste the {chain.name} transaction of a transfer to Stellar, made here or anywhere else, and Veil delivers it
+              to the address it names.
+            </p>
+          </div>
+          <form onSubmit={onPaste}>
+            <button type="button" className="veil-bridge-quiet is-chain" aria-haspopup="dialog" disabled={locked} onClick={choose}>
+              <span className="sr-only">Sent from</span>
+              {chainName}
+            </button>
+            <input
+              aria-label={`${chain.name} transaction hash`}
+              autoCapitalize="none"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="0x…"
+              value={pasted}
+              disabled={locked}
+              onChange={(e) => setPasted(e.target.value)}
+            />
+            <button type="submit" className="veil-bridge-quiet" disabled={locked || !pasted.trim() || !delivering}>
+              {busy === 'paste' ? 'Delivering…' : 'Deliver it'}
+            </button>
+          </form>
+          {flow === 'paste' && status}
+        </section>
+      )}
+
+      {isTestnet && (
+        <ChainPicker open={picking} current={chain} info={info} onPick={onPickChain} onClose={() => setPicking(false)} />
+      )}
+    </div>
   )
 }
