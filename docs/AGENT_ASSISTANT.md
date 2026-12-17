@@ -37,7 +37,7 @@ the model being careful.
 | What a result tells Claude is built on the server from checked fields: an item of at most 200 characters, a 64-character hash, or one of four refusal codes | Words sent by the page never reach Claude as the wallet's reason. |
 | A question is 1 to 300 characters, and starts a new conversation | No history to pile up. |
 | At most 4 purchases and 6 calls to the model for one question | A confused conversation cannot loop or overspend. Calls past the cap, and calls to a shop that does not exist, are answered by the server without asking the page. |
-| 60 calls an hour per caller, and 1,000 a day per server instance | The same limits as the facilitator, plus a ceiling on what the assistant can spend. |
+| 60 calls an hour per caller, and 1,000 a day per server instance | The facilitator's limit per caller, plus a daily ceiling on what the assistant can cost. |
 | A browser request must come from the site itself | Another site cannot spend the assistant on its visitors' behalf. |
 
 The model's failures reach the page in plain words: busy (429), not set up
