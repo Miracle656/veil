@@ -16,6 +16,44 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
 // ── Core wallet primitives ──────────────────────────────────────────────────
 
+/**
+ * Stands where a figure will be until it is read: a shimmering bar as tall as
+ * the text around it. Hidden from screen readers, which hear the figure when
+ * it comes.
+ */
+export function Pending({ className = '', width, label }: {
+  className?: string
+  width?: string
+  /** Said to a screen reader, where nothing around it says what is being read. */
+  label?: string
+}) {
+  return (
+    <>
+      <span aria-hidden="true" className={`skeleton veil-pending ${className}`} style={width ? { width } : undefined} />
+      {label && <span className="sr-only">{label}</span>}
+    </>
+  )
+}
+
+/** Rows of a list that is being read for the first time: a name and a detail on the left, a figure on the right. */
+export function PendingRows({ count, className, icon }: { count: number; className: string; icon?: number }) {
+  return (
+    <div aria-busy="true">
+      <span className="sr-only" role="status">Loading</span>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} aria-hidden="true" className={`veil-pending-row ${className}`}>
+          {icon !== undefined && <span className="skeleton veil-pending-row__icon" style={{ width: icon, height: icon }} />}
+          <span className="veil-pending-row__text">
+            <Pending className="is-name" />
+            <Pending className="is-detail" />
+          </span>
+          <Pending />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** Shared route header for flows that need a back action and optional actions. */
 export function Nav({
   title,
@@ -279,6 +317,7 @@ export function Pill({
   disabled = false,
   className = '',
   type = 'button',
+  label,
 }: {
   children: ReactNode
   onClick?: () => void
@@ -286,6 +325,8 @@ export function Pill({
   disabled?: boolean
   className?: string
   type?: 'button' | 'submit'
+  /** Its accessible name, when its words alone are not enough: "Remove" in a list. */
+  label?: string
 }) {
   const variants = {
     primary: 'bg-gold text-near-black font-semibold hover:brightness-95',
@@ -299,6 +340,7 @@ export function Pill({
       type={type}
       onClick={onClick}
       disabled={disabled}
+      aria-label={label}
       className={`rounded-pill px-[22px] py-[10px] text-[13px] whitespace-nowrap transition-colors duration-200 disabled:opacity-40 disabled:cursor-not-allowed ${variants[variant]} ${className}`}
     >
       {children}

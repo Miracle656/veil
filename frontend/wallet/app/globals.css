@@ -612,6 +612,197 @@ html[data-wallet-mode='defi'] .veil-mode-switch__opt--defi { color: var(--gold);
   }
 }
 
+/* ── Agent limits (app/agent-limits/AgentLimits.tsx) ─────────────────────
+   What the agent does on the left, what you allow on the right, what
+   happened below. It follows the content column's width, not the window's. */
+.veil-agent { container-type: inline-size; }
+.veil-agent-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'stage' 'allow' 'log';
+}
+.veil-agent-grid > [data-area='stage'] { grid-area: stage; }
+.veil-agent-grid > [data-area='allow'] { grid-area: allow; }
+.veil-agent-grid > [data-area='log'] { grid-area: log; }
+@container (min-width: 860px) {
+  .veil-agent-grid {
+    grid-template-columns: minmax(0, 1fr) 330px;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: 'stage allow' 'log allow';
+  }
+  .veil-agent-grid > [data-area='allow'] { align-self: start; }
+}
+
+/* Before the agent has its key: the words, over the faded mark */
+.veil-agent-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  padding: 28px 20px 30px;
+  border: 1px solid var(--border-dim);
+  border-radius: 16px;
+  background:
+    radial-gradient(90% 70% at 88% 0%, rgba(183, 172, 232, 0.09), transparent 60%),
+    linear-gradient(180deg, #161618 0%, #0F0F0F 100%);
+}
+.veil-agent-stage .veil-feature-hero__mark { opacity: 0.8; }
+.veil-agent-title {
+  font-family: var(--font-lora), Lora, Georgia, serif;
+  font-weight: 600;
+  font-size: clamp(30px, 3.9cqi, 44px);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  color: #F6F7F8;
+}
+@container (min-width: 860px) {
+  .veil-agent-stage { min-height: 460px; padding: 36px 40px; }
+}
+.veil-steps { display: flex; flex-wrap: wrap; gap: 6px 8px; list-style: none; }
+.veil-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 13px 5px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(246, 247, 248, 0.5);
+}
+.veil-steps li > span {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.veil-steps li[data-state='now'] { background: rgba(253, 218, 36, 0.12); color: var(--gold); }
+.veil-steps li[data-state='now'] > span { background: var(--gold); color: #0F0F0F; }
+.veil-steps li[data-state='done'] { color: rgba(246, 247, 248, 0.75); }
+.veil-steps li[data-state='done'] > span { background: var(--teal); color: #0F0F0F; }
+
+/* What you allow. Once there is a wallet to give the key to, it is the next step. */
+.veil-agent-allow { transition: border-color 0.3s ease; }
+.veil-agent-allow[data-ready='true'] { border-color: rgba(253, 218, 36, 0.45); }
+.veil-agent-pick {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--border-dim);
+  border-radius: 12px;
+  font-size: 14px;
+  color: rgba(246, 247, 248, 0.65);
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+.veil-agent-pick:hover { border-color: rgba(246, 247, 248, 0.28); color: var(--off-white); }
+.veil-agent-pick[aria-pressed='true'] { border-color: rgba(253, 218, 36, 0.5); background: rgba(253, 218, 36, 0.07); color: var(--off-white); }
+.veil-agent-pick__box {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid rgba(246, 247, 248, 0.28);
+  border-radius: 6px;
+}
+.veil-agent-pick[aria-pressed='true'] .veil-agent-pick__box { border-color: var(--gold); background: var(--gold); color: #0F0F0F; }
+.veil-agent-meter { display: block; height: 6px; margin-top: 9px; overflow: hidden; border-radius: 99px; background: rgba(255, 255, 255, 0.1); }
+.veil-agent-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--gold); transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.veil-agent-payee {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--gold);
+}
+.veil-agent-payee.is-off { color: rgba(246, 247, 248, 0.5); }
+
+/* The shops the agent tries */
+.veil-shops { container-type: inline-size; margin-top: 16px; }
+.veil-shops ul { display: grid; gap: 10px; list-style: none; }
+.veil-shop {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 14px;
+  border: 1px solid var(--border-dim);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+  transition: border-color 0.3s ease;
+}
+.veil-shop[data-tone='done'] { border-color: rgba(0, 167, 181, 0.5); }
+.veil-shop[data-tone='refused'] { border-color: rgba(255, 133, 137, 0.45); }
+.veil-shop[data-tone='failed'] { border-color: rgba(253, 218, 36, 0.4); }
+.veil-shop__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(183, 172, 232, 0.12);
+  color: var(--lilac);
+}
+.veil-shop__try { padding-inline: 14px; }
+.veil-shop__name { min-width: 0; font-size: 15px; font-weight: 600; color: var(--off-white); }
+.veil-shop__name small { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; color: rgba(246, 247, 248, 0.48); }
+.veil-shop__last {
+  grid-column: 1 / -1;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 13px;
+  animation: veil-enter 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+.veil-shop[data-working='true']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38%;
+  height: 2px;
+  background: linear-gradient(to right, transparent, var(--lilac));
+  animation: veil-shop-run 1.1s ease-in-out infinite;
+}
+@keyframes veil-shop-run { from { transform: translateX(-100%); } to { transform: translateX(265%); } }
+@container (min-width: 520px) {
+  .veil-shops ul { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .veil-shop { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto 1fr; align-items: start; }
+  .veil-shop__name { align-self: center; }
+  .veil-shop__try { grid-column: 1 / -1; width: 100%; }
+}
+.veil-agent-outcome { display: flex; gap: 10px; font-size: 13px; line-height: 1.5; color: rgba(246, 247, 248, 0.86); }
+.veil-agent-outcome > svg { flex: none; margin-top: 2px; }
+.veil-agent-outcome b { font-weight: 600; }
+.veil-agent-outcome[data-tone='done'] > svg { color: #2BC3CF; }
+.veil-agent-outcome[data-tone='refused'] > svg, .veil-agent-outcome[data-tone='refused'] b { color: #FF8589; }
+.veil-agent-outcome[data-tone='failed'] > svg { color: var(--gold); }
+.veil-agent-example {
+  padding: 8px 13px;
+  border: 1px dashed rgba(183, 172, 232, 0.4);
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: rgba(246, 247, 248, 0.68);
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+.veil-agent-example:hover { border-color: var(--lilac); color: var(--off-white); }
+.veil-agent-pick:focus-visible, .veil-agent-example:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .veil-shop__last { animation: none; }
+  .veil-shop[data-working='true']::before { width: 100%; background: var(--lilac); animation: none; }
+  .veil-agent-meter > span, .veil-agent-pick, .veil-shop { transition: none; }
+}
+
 /* ── Basic | DeFi splash (components/ModeSplash.tsx) ─────────────────────
    Covers the page while the mode changes under it, says what the new mode
    holds, then lifts. Only opacity and transform move, so it stays smooth.
@@ -728,6 +919,14 @@ html[data-wallet-mode='defi'] .veil-mode-switch__opt--defi { color: var(--gold);
 }
 
 /* What only DeFi mode shows: the menu group and the home-screen panel. */
+/* A screen under one of Basic's that is a DeFi feature's too. In DeFi mode only
+   the feature's own entry is lit. The row's look is inline, so it takes force. */
+html[data-wallet-mode='defi'] .veil-nav-row--basic {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: rgba(246, 247, 248, 0.72) !important;
+  font-weight: 400 !important;
+}
 .veil-defi-only { display: none; }
 html[data-wallet-mode='defi'] .veil-defi-only { display: block; }
 /* The menu group keeps the menu's own 2px rhythm between rows. */
@@ -752,14 +951,9 @@ html[data-wallet-mode='defi'] .veil-defi-only.veil-nav-group { display: flex; fl
   gap: 12px;
   margin-top: 16px;
 }
-.vw-defi__grid--page { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 24px; }
-.vw-defi__grid--page > .vw-defi__tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 @media (max-width: 900px) {
   .vw-defi__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vw-defi__grid > .vw-defi__tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
-}
-@media (max-width: 560px) {
-  .vw-defi__grid--page { grid-template-columns: minmax(0, 1fr); }
 }
 .vw-defi__tile {
   display: flex;
@@ -784,10 +978,10 @@ html[data-wallet-mode='defi'] .veil-defi-only.veil-nav-group { display: flex; fl
    narrow for a summary: there they are shortcuts (name and status), and the
    DeFi page carries the full cards. */
 @media (max-width: 560px) {
-  .vw-defi__grid:not(.vw-defi__grid--page) { gap: 10px; }
-  .vw-defi__grid:not(.vw-defi__grid--page) .vw-defi__tile { padding: 14px; gap: 6px; }
-  .vw-defi__grid:not(.vw-defi__grid--page) .vw-defi__tile-name { font-size: 14px; gap: 8px; }
-  .vw-defi__grid:not(.vw-defi__grid--page) .vw-defi__tile-sum { display: none; }
+  .vw-defi__grid { gap: 10px; }
+  .vw-defi__tile { padding: 14px; gap: 6px; }
+  .vw-defi__tile-name { font-size: 14px; gap: 8px; }
+  .vw-defi__tile-sum { display: none; }
 }
 
 .veil-app-shell .wallet-shell { min-height: 0; flex: 1; display: flex; flex-direction: column; }
@@ -891,6 +1085,10 @@ html[data-wallet-mode='defi'] .veil-defi-only.veil-nav-group { display: flex; fl
   gap: 20px;
 }
 
+/* Something to know or do, between the header and the balance. */
+.vw-notice { margin-top: 22px; padding: 16px 20px; background: var(--surface-md); border: 1px solid var(--border-dim); border-radius: 16px; }
+.vw-notice--warn { background: rgba(220,38,38,0.06); border-color: rgba(220,38,38,0.3); }
+
 .vw-balance-row {
   display: flex;
   gap: 20px;
@@ -938,6 +1136,10 @@ html[data-wallet-mode='defi'] .veil-defi-only.veil-nav-group { display: flex; fl
   background: linear-gradient(135deg,#3a3d42 0%,#8f959c 22%,#e8ebee 38%,#9aa0a7 52%,#5c6066 70%,#caced3 88%,#75797f 100%);
   box-shadow: 0 22px 50px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.5); }
 .vw-silver__sheen { position: absolute; inset: 0; background: linear-gradient(105deg,transparent 38%,rgba(255,255,255,0.5) 46%,transparent 55%); pointer-events: none; }
+.vw-silver__labelrow { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 18px; }
+/* Near-black at full strength: the plate is mid-grey on this side, and this is small text. */
+.vw-silver__status { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #0F0F0F; text-align: right; }
+.vw-silver__status button { min-height: 24px; padding: 0 2px; background: none; border: 0; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .vw-silver__label { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; color: rgba(15,15,15,0.55); }
 /* Inter tabular numerals, not the Lora italic the rest of the plate uses: this
    is a figure read against yesterday's, and italic serif digits neither align
@@ -1078,7 +1280,6 @@ button.vw-assetrow:focus-visible { outline: 2px solid var(--gold); outline-offse
 .vw-earn-disclosure__link { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 500; color: var(--gold); text-decoration: none; }
 .vw-earn-disclosure__link:hover { text-decoration: underline; }
 .vw-earn-empty { margin-top: 6px; font-size: 13.5px; line-height: 1.6; color: rgba(246,247,248,0.55); }
-.vw-earn-loading { display: flex; align-items: center; gap: 12px; font-size: 13.5px; color: rgba(246,247,248,0.55); }
 .vw-earn-form { display: flex; flex-direction: column; gap: 14px; }
 .vw-earn-amount { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
 .vw-earn-note { margin-top: 8px; font-size: 13px; line-height: 1.55; color: rgba(246,247,248,0.55); }
@@ -2061,4 +2262,983 @@ button.vw-assetrow:focus-visible { outline: 2px solid var(--gold); outline-offse
 @media (max-width: 1023px) {
   .vw-recv-row { flex-direction: column; }
   .vw-recv-main { flex: 1 1 auto; max-width: none; width: 100%; }
+}
+
+/* ── DeFi feature pages (app/defi/[feature]/page.tsx) ─────────────────────
+   A hero that fills the content column, whatever the sidebar's width: the
+   page is a size container, so the layout follows the column, not the
+   window. Behind the words sit a chart grid, the faded Veil mark and, on the
+   Perps page, XLM's price line. The hero stays dark in the light theme. */
+.veil-feature {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.veil-feature-hero {
+  --on-hero: #F6F7F8;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'visual' 'copy';
+  row-gap: 28px;
+  padding: 30px 20px 26px;
+  border: 1px solid var(--border-dim);
+  border-radius: 26px;
+  color: var(--on-hero);
+  background:
+    radial-gradient(90% 70% at 88% 0%, rgba(253, 218, 36, 0.07), transparent 60%),
+    linear-gradient(180deg, #161618 0%, #0F0F0F 100%);
+}
+.veil-feature-hero--live { grid-template-areas: 'copy' 'line' 'stats' 'visual'; }
+.veil-feature-hero__copy,
+.veil-feature-hero__visual,
+.veil-feature-stats { position: relative; z-index: 1; }
+.veil-feature-hero__copy { grid-area: copy; }
+.veil-feature-hero__visual { grid-area: visual; }
+.veil-feature-stats { grid-area: stats; }
+
+/* Backdrop */
+.veil-feature-hero__ground,
+.veil-feature-hero__mark { position: absolute; pointer-events: none; }
+.veil-feature-hero__ground {
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(85% 75% at 65% 30%, #000 15%, transparent 80%);
+  mask-image: radial-gradient(85% 75% at 65% 30%, #000 15%, transparent 80%);
+}
+.veil-feature-hero__mark { width: 64%; right: -14%; top: -6px; }
+.veil-feature-hero__mark rect {
+  fill: url(#veil-mark-fade);
+  stroke: #FDDA24;
+  stroke-opacity: 0.13;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+/* On a narrow column the line is a band of its own, between the words and the
+   figures, out to both edges. On a wide one it runs behind everything. */
+.veil-feature-hero__line {
+  grid-area: line;
+  position: relative;
+  height: 120px;
+  margin: 0 -20px -46px;
+}
+.veil-price-line { pointer-events: none; }
+.veil-price-line__stroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: veil-feature-draw 1.9s cubic-bezier(0.65, 0, 0.35, 1) 0.2s forwards;
+}
+.veil-price-line__area { opacity: 0; animation: veil-feature-appear 1.1s ease 1.3s forwards; }
+.veil-price-line__dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  animation: veil-feature-appear 0.3s ease 2s forwards;
+}
+.veil-price-line__dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  animation: veil-feature-ping 1.8s ease-out 2.1s 3;
+}
+@keyframes veil-feature-draw { to { stroke-dashoffset: 0; } }
+@keyframes veil-feature-appear { to { opacity: 1; } }
+@keyframes veil-feature-ping {
+  from { transform: scale(1); opacity: 0.8; }
+  to { transform: scale(3.4); opacity: 0; }
+}
+
+/* Parts come in one after another, --d steps apart. */
+.veil-enter {
+  /* backwards, not both: an animation that stays on keeps the ticket's blur
+     from seeing the line behind it. */
+  animation: veil-enter 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  animation-delay: calc(var(--d, 0) * 80ms + 60ms);
+}
+@keyframes veil-enter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Words */
+.veil-feature-hero__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 640px;
+}
+.veil-feature-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(246, 247, 248, 0.5);
+}
+.veil-feature-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px 4px 9px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(246, 247, 248, 0.7);
+}
+.veil-feature-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.veil-feature-status.is-testnet { background: rgba(0, 167, 181, 0.15); color: #2BC3CF; }
+.veil-feature-status.is-live { background: rgba(253, 218, 36, 0.14); color: var(--gold); }
+.veil-feature-title {
+  font-family: var(--font-lora), Lora, Georgia, serif;
+  font-weight: 600;
+  font-size: clamp(50px, 8.4cqi, 100px);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  margin: -0.08em 0 0 -0.03em;
+}
+.veil-feature-lead {
+  font-size: clamp(19px, 2.3cqi, 25px);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  max-width: 34ch;
+  text-wrap: balance;
+}
+.veil-feature-text {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 56ch;
+  font-size: 15px;
+  line-height: 1.62;
+  color: rgba(246, 247, 248, 0.62);
+}
+.veil-feature-inline {
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(253, 218, 36, 0.4);
+  transition: text-decoration-color 0.2s ease;
+}
+.veil-feature-inline:hover { text-decoration-color: var(--gold); }
+.veil-feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; margin-top: 8px; }
+.veil-feature-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 54px;
+  padding: 0 26px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: #0F0F0F;
+  font-size: 16px;
+  font-weight: 600;
+  box-shadow: 0 14px 34px -14px rgba(253, 218, 36, 0.6);
+  transition: transform 0.18s ease, filter 0.18s ease, box-shadow 0.18s ease;
+}
+.veil-feature-cta svg { transition: transform 0.18s ease; }
+.veil-feature-cta:hover { transform: translateY(-1px); filter: brightness(1.04); box-shadow: 0 18px 40px -14px rgba(253, 218, 36, 0.75); }
+.veil-feature-cta:hover svg { transform: translateX(3px); }
+.veil-feature-cta:active { transform: scale(0.98); }
+.veil-feature-cta:disabled { background: rgba(255, 255, 255, 0.08); color: rgba(246, 247, 248, 0.5); cursor: not-allowed; transform: none; filter: none; box-shadow: none; }
+.veil-feature-back {
+  padding: 12px 0;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: rgba(246, 247, 248, 0.72);
+  background: linear-gradient(currentColor, currentColor) 0 calc(100% - 9px) / 0% 1px no-repeat;
+  transition: background-size 0.25s ease, color 0.2s ease;
+}
+.veil-feature-back:hover { color: var(--on-hero); background-size: 100% 1px; }
+.veil-feature-cta:focus-visible,
+.veil-feature-ticket button:focus-visible,
+.veil-feature-back:focus-visible,
+.veil-feature-inline:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
+.veil-feature-cta:focus-visible { border-radius: 999px; }
+
+/* Live figures. Colours sit in :where() so a tone class on a value wins. */
+.veil-feature-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.09);
+}
+.veil-feature-stats__item { padding: 14px 16px 15px; background: rgba(17, 17, 18, 0.88); }
+.veil-feature-stats__item dt { font-size: 12px; font-weight: 500; color: rgba(246, 247, 248, 0.48); }
+.veil-feature-stats__item dd {
+  margin-top: 5px;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+:where(.veil-feature-stats__item dd) { color: #F6F7F8; }
+
+/* The ticket preview */
+.veil-feature-ticket {
+  width: 100%;
+  padding: 18px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(22, 22, 24, 0.84);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: 0 40px 90px -40px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.veil-feature-ticket__title { font-size: 14px; font-weight: 600; color: rgba(246, 247, 248, 0.82); }
+.veil-feature-ticket__sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 4px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.veil-feature-ticket__sides button {
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(246, 247, 248, 0.55);
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+.veil-feature-ticket__sides button:hover { color: #F6F7F8; }
+.veil-feature-ticket__sides button[aria-checked='true'] { color: #0F0F0F; }
+.veil-feature-ticket__sides button[aria-checked='true'][data-side='long'] { background: #00A7B5; }
+.veil-feature-ticket__sides button[aria-checked='true'][data-side='short'] { background: #E5484D; }
+.veil-feature-ticket__levers { display: flex; gap: 6px; margin-top: 10px; }
+.veil-feature-ticket__levers button {
+  flex: 1;
+  min-height: 44px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.045);
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(246, 247, 248, 0.55);
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+.veil-feature-ticket__levers button:hover { color: #F6F7F8; background: rgba(255, 255, 255, 0.08); }
+.veil-feature-ticket__levers button[aria-checked='true'] {
+  border-color: rgba(253, 218, 36, 0.55);
+  background: rgba(253, 218, 36, 0.1);
+  color: var(--gold);
+}
+.veil-feature-ticket__rows { margin-top: 12px; }
+.veil-feature-ticket__rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 14px;
+}
+.veil-feature-ticket__rows > div:first-child { border-top: 0; }
+.veil-feature-ticket__rows > div:last-child { padding-bottom: 0; }
+.veil-feature-ticket__rows dt { color: rgba(246, 247, 248, 0.5); }
+.veil-feature-ticket__rows dd { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
+:where(.veil-feature-ticket__rows dd) { color: #F6F7F8; }
+
+/* A feature without a live picture shows its card's picture in a panel */
+.veil-feature-panel {
+  width: 100%;
+  padding: 30px 22px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(22, 22, 24, 0.84);
+  box-shadow: 0 40px 90px -40px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.veil-feature-panel.is-building { border-style: dashed; border-color: rgba(255, 255, 255, 0.18); box-shadow: none; }
+
+/* Pictures of what a screen does (components/defi/FeatureVisual.tsx) */
+.veil-viz-flow { display: flex; align-items: flex-start; width: 100%; }
+.veil-viz-flow__node {
+  flex: 0 0 78px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: rgba(246, 247, 248, 0.66);
+}
+.veil-viz-flow__node i {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #F6F7F8;
+}
+.veil-viz-flow__node.is-veil { color: #F6F7F8; }
+.veil-viz-flow__node.is-veil i { border-color: rgba(253, 218, 36, 0.5); background: rgba(253, 218, 36, 0.12); color: #FDDA24; }
+.veil-viz-flow__wire {
+  position: relative;
+  flex: 1 1 18px;
+  height: 2px;
+  margin: 24px -8px 0;
+  background: repeating-linear-gradient(to right, rgba(246, 247, 248, 0.34) 0 5px, transparent 5px 10px);
+}
+/* USDC on its way: at rest halfway, moving while the card is pointed at. */
+.veil-viz-flow__wire::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 4px);
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #00A7B5;
+  box-shadow: 0 0 0 4px rgba(0, 167, 181, 0.2);
+}
+.veil-defi-card__link:hover .veil-viz-flow__wire::after,
+.veil-feature-hero:hover .veil-viz-flow__wire::after { animation: veil-viz-travel 1.5s cubic-bezier(0.5, 0, 0.5, 1) infinite; }
+.veil-defi-card__link:hover .veil-viz-flow__wire:last-of-type::after { animation-delay: 0.2s; }
+@keyframes veil-viz-travel {
+  0% { left: -4px; opacity: 0; }
+  20%, 80% { opacity: 1; }
+  100% { left: calc(100% - 4px); opacity: 0; }
+}
+
+.veil-viz-policy { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.veil-viz-policy__limit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 2px 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(246, 247, 248, 0.6);
+}
+.veil-viz-policy__limit b { flex: 1; height: 6px; border-radius: 99px; background: linear-gradient(to right, #FDDA24 38%, rgba(255, 255, 255, 0.12) 38%); }
+.veil-viz-policy__rule {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 13px;
+  color: rgba(246, 247, 248, 0.8);
+}
+.veil-viz-policy__rule em { margin-left: auto; font-style: normal; font-weight: 600; }
+.veil-viz-policy__rule.is-paid svg, .veil-viz-policy__rule.is-paid em { color: #2BC3CF; }
+.veil-viz-policy__rule.is-refused svg, .veil-viz-policy__rule.is-refused em { color: #FF8589; }
+
+.veil-viz-ghost { width: 100%; height: 96px; }
+.veil-viz-ghost > svg { width: 100%; height: 100%; overflow: visible; }
+.veil-viz-ghost > svg path { fill: none; stroke: rgba(246, 247, 248, 0.34); stroke-width: 1.5px; stroke-dasharray: 5 6; }
+.veil-viz-ghost > svg path + path { stroke: rgba(246, 247, 248, 0.16); }
+.veil-viz-ghost--bars { display: flex; align-items: flex-end; gap: 10px; }
+.veil-viz-ghost--bars span {
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  padding-top: 10px;
+  height: calc(var(--h) * 100%);
+  border: 1.5px dashed rgba(246, 247, 248, 0.24);
+  border-bottom-style: solid;
+  border-radius: 10px 10px 2px 2px;
+  color: rgba(246, 247, 248, 0.6);
+}
+
+/* Stands where a figure will be until it is read. */
+.veil-pending { display: inline-block; width: 4.6em; max-width: 100%; height: 0.82em; border-radius: 5px; vertical-align: -0.04em; }
+/* On the light metal plate, where the pale shimmer would not show. */
+.vw-silver .veil-pending {
+  background-image: linear-gradient(90deg, rgba(15, 15, 15, 0.13) 0%, rgba(15, 15, 15, 0.24) 50%, rgba(15, 15, 15, 0.13) 100%);
+}
+/* A list row that is still to come, the height of the row that will take its place. */
+.veil-pending-row { display: flex; align-items: center; gap: 14px; padding: 16px 0; font-size: 15px; line-height: 20px; cursor: default; }
+.veil-pending-row__icon { flex: none; border-radius: 50%; }
+.veil-pending-row__text { display: flex; flex: 1; flex-direction: column; gap: 7px; min-width: 0; }
+.veil-pending-row .is-name { width: 7.5em; }
+.veil-pending-row .is-detail { width: 5.5em; height: 0.7em; opacity: 0.7; }
+.veil-pending-row.is-dense { padding: 10px 0; font-size: 12px; line-height: 16px; }
+.veil-pending-row.is-single { padding: 8px 0; }
+.veil-pending-row.is-single .is-detail { display: none; }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+/* How a trade works */
+.veil-feature-how { display: flex; flex-direction: column; gap: 18px; padding-top: 14px; }
+.veil-feature-how__title {
+  font-family: var(--font-lora), Lora, Georgia, serif;
+  font-size: clamp(27px, 3.2cqi, 36px);
+  font-weight: 600;
+  letter-spacing: -0.022em;
+  line-height: 1.12;
+  color: var(--off-white);
+}
+.veil-feature-how__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.veil-feature-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 12px 22px;
+  border-radius: 22px;
+  border: 1px solid var(--border-dim);
+  background: var(--surface);
+}
+.veil-feature-card h3 { padding: 0 8px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; color: var(--off-white); }
+.veil-feature-card p { padding: 0 8px; font-size: 14px; line-height: 1.6; color: rgba(246, 247, 248, 0.58); }
+.veil-feature-card__visual {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  height: 178px;
+  margin-bottom: 8px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: radial-gradient(110% 120% at 50% 0%, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015) 70%), #131315;
+  color: #F6F7F8;
+}
+.veil-feature-sides { display: flex; gap: 8px; }
+.veil-feature-sides span {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 0;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.veil-feature-sides .is-long { background: rgba(0, 167, 181, 0.16); color: #2BC3CF; }
+.veil-feature-sides .is-short { background: rgba(229, 72, 77, 0.15); color: #FF8589; }
+.veil-feature-levers { display: flex; align-items: flex-end; gap: 10px; height: 80px; }
+.veil-feature-levers span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(246, 247, 248, 0.55);
+}
+.veil-feature-levers span::before {
+  content: '';
+  width: 100%;
+  height: calc(5px + var(--x) * 5.2px);
+  border-radius: 6px 6px 3px 3px;
+  background: linear-gradient(180deg, rgba(253, 218, 36, 0.75), rgba(253, 218, 36, 0.18));
+}
+.veil-feature-oracles { display: flex; flex-direction: column; gap: 10px; }
+.veil-feature-oracles li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.veil-feature-oracles__dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, 0.22); }
+.veil-feature-oracles__dot.is-fresh { background: #00A7B5; box-shadow: 0 0 0 4px rgba(0, 167, 181, 0.18); }
+.veil-feature-oracles__name { flex: 1; color: rgba(246, 247, 248, 0.75); }
+.veil-feature-oracles__price { font-weight: 500; font-variant-numeric: tabular-nums; }
+.veil-feature-oracles__median {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.16);
+  font-size: 13.5px;
+  color: rgba(246, 247, 248, 0.6);
+}
+.veil-feature-oracles__median strong { font-weight: 600; color: var(--gold); font-variant-numeric: tabular-nums; }
+.veil-feature-fees > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 13.5px; }
+.veil-feature-fees dt { color: rgba(246, 247, 248, 0.55); }
+.veil-feature-fees dd { font-weight: 500; font-variant-numeric: tabular-nums; }
+.veil-feature-passkey {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 218, 36, 0.28);
+  background: rgba(253, 218, 36, 0.09);
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@container (min-width: 560px) {
+  .veil-feature-hero { padding: 40px 36px 34px; }
+  .veil-feature-cta { width: auto; }
+  .veil-feature-hero__line { margin: 0 -36px -46px; height: 150px; }
+  .veil-feature-hero__mark { width: 50%; right: -3%; top: 28px; }
+}
+@container (min-width: 700px) {
+  .veil-feature-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .veil-feature-how__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 860px) {
+  .veil-feature-hero {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 372px);
+    grid-template-areas: 'copy visual';
+    column-gap: 48px;
+    row-gap: 36px;
+    align-items: center;
+    padding: 52px 48px 44px;
+    min-height: min(700px, calc(100svh - 124px));
+  }
+  .veil-feature-hero--live {
+    grid-template-areas: 'copy visual' 'stats stats';
+    align-content: space-between;
+  }
+  .veil-feature-hero__visual { justify-self: end; width: 100%; }
+  .veil-feature-hero__mark { width: min(56%, 650px); right: 1.5%; top: 47%; transform: translateY(-50%); }
+  .veil-feature-hero__line { grid-area: auto; position: absolute; inset: auto 0 0; height: 56%; margin: 0; }
+  .veil-feature-ticket__sides button,
+  .veil-feature-ticket__levers button { min-height: 38px; }
+  .veil-feature-stats__item { padding: 16px 20px 17px; }
+  .veil-feature-stats__item dd { font-size: 21px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veil-enter,
+  .veil-price-line__stroke,
+  .veil-price-line__area,
+  .veil-price-line__dot,
+  .veil-price-line__dot::after { animation: none; opacity: 1; stroke-dashoffset: 0; }
+  .veil-price-line__dot::after { opacity: 0; }
+  .veil-feature-cta,
+  .veil-feature-cta svg,
+  .veil-feature-back { transition: none; }
+}
+
+/* ── DeFi overview (app/defi/page.tsx) ────────────────────────────────────
+   Perps, the live one, takes four of six columns and two rows; what works
+   beside it; what is being built below, in dashes. */
+.veil-feature-hero--overview { grid-template-areas: 'copy'; padding-bottom: 30px; }
+.veil-defi-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.veil-defi-card { min-width: 0; }
+.veil-defi-card__link {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 20px 22px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(180deg, #18181A 0%, #121214 100%);
+  color: #F6F7F8;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+.veil-defi-card__link:hover { transform: translateY(-2px); border-color: rgba(253, 218, 36, 0.5); }
+.veil-defi-card__link:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.veil-defi-card__head { display: flex; align-items: center; gap: 10px; }
+.veil-defi-card__head > svg { flex-shrink: 0; color: #FDDA24; }
+.veil-defi-card__head h2 { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.veil-defi-card__head .veil-feature-status { margin-left: auto; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.veil-defi-card__sum { margin-top: 8px; font-size: 14px; line-height: 1.5; color: rgba(246, 247, 248, 0.6); }
+.veil-defi-card__visual { flex: 1; display: flex; align-items: center; padding: 22px 0 20px; }
+.veil-defi-card__go {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  align-self: flex-start;
+  font-size: 14px;
+  font-weight: 600;
+  color: #FDDA24;
+}
+.veil-defi-card__go svg { transition: transform 0.2s ease; }
+.veil-defi-card__link:hover .veil-defi-card__go svg { transform: translateX(3px); }
+
+/* Perps: the live line fills the card, under its words. */
+.veil-defi-card.is-perps .veil-defi-card__link { min-height: 430px; }
+.veil-defi-card.is-perps .veil-defi-card__visual { align-items: flex-end; padding: 150px 0 18px; }
+.veil-defi-card__line { position: absolute; z-index: -1; inset: 92px 0 0; }
+.veil-defi-card__price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.veil-defi-card__price span:not(.skeleton) { flex-basis: 100%; font-size: 13px; font-weight: 500; color: rgba(246, 247, 248, 0.55); }
+.veil-defi-card__price strong { font-size: clamp(30px, 4.4cqi, 46px); font-weight: 600; line-height: 1.1; letter-spacing: -0.03em; }
+.veil-defi-card__price em { font-style: normal; font-size: 15px; font-weight: 600; }
+.veil-defi-card.is-perps .veil-defi-card__go {
+  justify-content: center;
+  padding: 13px 22px;
+  border-radius: 999px;
+  background: #FDDA24;
+  color: #0F0F0F;
+  font-size: 15px;
+}
+
+.veil-defi-card.is-building .veil-defi-card__link { border-style: dashed; border-color: rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.015); }
+.veil-defi-card.is-building .veil-defi-card__link:hover { border-color: rgba(255, 255, 255, 0.36); }
+.veil-defi-card.is-building .veil-defi-card__head > svg { color: rgba(246, 247, 248, 0.6); }
+.veil-defi-card.is-building .veil-defi-card__go { color: rgba(246, 247, 248, 0.78); }
+
+.veil-defi-note { max-width: 62ch; font-size: 13.5px; line-height: 1.6; color: rgba(246, 247, 248, 0.5); }
+
+@container (min-width: 560px) {
+  .veil-defi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .veil-defi-card.is-perps { grid-column: 1 / -1; }
+}
+@container (min-width: 860px) {
+  .veil-feature-hero--overview { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'copy'; min-height: 0; padding: 40px 48px 42px; }
+  .veil-feature-hero--overview .veil-feature-hero__mark { width: 270px; right: 60px; top: 50%; }
+  .veil-defi-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .veil-defi-card { grid-column: span 2; }
+  .veil-defi-card.is-perps { grid-column: span 4; grid-row: span 2; }
+  .veil-defi-card.is-building { grid-column: span 3; }
+  .veil-defi-card.is-perps .veil-defi-card__link { padding: 26px 28px; }
+  .veil-defi-card.is-perps .veil-defi-card__head h2 { font-size: 22px; }
+  .veil-defi-card.is-perps .veil-defi-card__sum { font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .veil-defi-card__link, .veil-defi-card__go svg { transition: none; }
+  .veil-defi-card__link:hover { transform: none; }
+  .veil-defi-card__link:hover .veil-viz-flow__wire::after,
+  .veil-feature-hero:hover .veil-viz-flow__wire::after { animation: none; }
+}
+
+/* ── Bring in USDC (app/receive/other-chain/page.tsx) ─────────────────────
+   A transfer ticket beside the way the USDC comes in, drawn as a bridge
+   (components/defi/BridgeRoute.tsx). */
+.veil-feature-hero--bridge { grid-template-areas: 'copy' 'visual' 'route'; }
+.veil-feature-hero--bridge .veil-feature-title { font-size: clamp(42px, 5.8cqi, 68px); }
+
+.veil-bridge { grid-area: route; position: relative; z-index: 1; min-width: 0; }
+.veil-bridge__span { position: relative; aspect-ratio: 600 / 182; }
+.veil-bridge__span > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.veil-bridge__span path, .veil-bridge__span rect { vector-effect: non-scaling-stroke; }
+.veil-bridge__span .veil-bridge__cable {
+  fill: none;
+  stroke: #FDDA24;
+  stroke-opacity: 0.6;
+  stroke-width: 1.8px;
+  /* Scales with the drawing: a stroke that does not would measure its dash on
+     screen, and the cable would stop short of the end. */
+  vector-effect: none;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: veil-feature-draw 1.8s cubic-bezier(0.65, 0, 0.35, 1) 0.25s forwards;
+}
+.veil-bridge__hangers { stroke: rgba(253, 218, 36, 0.2); stroke-width: 1px; opacity: 0; animation: veil-feature-appear 1s ease 1.2s forwards; }
+.veil-bridge__tower { fill: #26230F; stroke: rgba(253, 218, 36, 0.55); stroke-width: 1px; }
+.veil-bridge__deck { stroke: rgba(246, 247, 248, 0.26); stroke-width: 1.5px; }
+.veil-bridge__lane { stroke: #00A7B5; stroke-width: 3px; stroke-linecap: round; opacity: 0; transition: opacity 0.3s ease; }
+/* The stretch a transfer has crossed is solid, the one it is on is moving. */
+.veil-bridge.is-crossing .veil-bridge__lane.is-first,
+.veil-bridge.is-arrived .veil-bridge__lane { opacity: 1; }
+.veil-bridge.is-leaving .veil-bridge__lane.is-first,
+.veil-bridge.is-crossing .veil-bridge__lane.is-second { opacity: 1; stroke-dasharray: 7 9; animation: veil-bridge-run 0.8s linear infinite; }
+@keyframes veil-bridge-run { to { stroke-dashoffset: -16; } }
+
+/* The stops stand on the deck, over the coin that crosses behind them. */
+.veil-bridge__stop, .veil-bridge__coin { position: absolute; top: 82.4%; transform: translate(-50%, -50%); }
+.veil-bridge__stop {
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 17px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1D1D20;
+  color: #F6F7F8;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+.veil-bridge__coin + .veil-bridge__stop { left: 16.667%; }
+.veil-bridge__coin + .veil-bridge__stop + .veil-bridge__stop { left: 50%; }
+.veil-bridge__stop.is-veil { left: 83.333%; border-color: rgba(253, 218, 36, 0.5); background: #2A260F; }
+.veil-bridge.is-leaving .veil-bridge__coin + .veil-bridge__stop,
+.veil-bridge.is-crossing .veil-bridge__coin + .veil-bridge__stop + .veil-bridge__stop { border-color: #00A7B5; box-shadow: 0 0 0 5px rgba(0, 167, 181, 0.16); }
+.veil-bridge.is-arrived .veil-bridge__stop.is-veil { border-color: #FDDA24; box-shadow: 0 0 0 6px rgba(253, 218, 36, 0.16); }
+.veil-bridge__coin { z-index: 1; left: 83.333%; }
+.veil-bridge.is-rest .veil-bridge__coin { animation: veil-bridge-cross 4s cubic-bezier(0.5, 0, 0.4, 1) 1.5s backwards; }
+.veil-bridge.is-leaving .veil-bridge__coin { animation: veil-bridge-first 1.9s cubic-bezier(0.5, 0, 0.5, 1) infinite; }
+.veil-bridge.is-crossing .veil-bridge__coin { animation: veil-bridge-second 1.9s cubic-bezier(0.5, 0, 0.5, 1) infinite; }
+@keyframes veil-bridge-cross { from { left: 16.667%; } }
+@keyframes veil-bridge-first { from { left: 16.667%; } to { left: 50%; } }
+@keyframes veil-bridge-second { from { left: 50%; } to { left: 83.333%; } }
+
+.veil-bridge__words { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 10px; }
+.veil-bridge__words li { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0 6px; text-align: center; }
+.veil-bridge__words strong { font-size: 14px; font-weight: 600; }
+.veil-bridge__words span { max-width: 22ch; font-size: 12.5px; line-height: 1.45; color: rgba(246, 247, 248, 0.55); text-wrap: balance; }
+.veil-bridge__words li[data-now] strong { color: #2BC3CF; }
+/* The chain it comes from opens the picker, from its name or from its stop above it. */
+.veil-bridge__words .veil-bridge__pick { position: relative; z-index: 3; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border-radius: 8px; transition: color 0.18s ease; }
+.veil-bridge__pick::before { content: ''; position: absolute; left: 50%; bottom: 100%; width: 66px; height: 78px; transform: translateX(-50%); }
+.veil-bridge__pick svg { flex-shrink: 0; color: rgba(246, 247, 248, 0.55); }
+.veil-bridge__pick:hover, .veil-bridge__pick:hover svg { color: var(--gold); }
+.veil-bridge:has(.veil-bridge__pick:hover) .veil-bridge__coin + .veil-bridge__stop { border-color: var(--gold); }
+.veil-bridge__pick:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+
+/* The ticket */
+.veil-bridge-ticket { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.veil-bridge-ticket > .veil-feature-cta { width: 100%; margin-top: 12px; }
+.veil-bridge-box { padding: 13px 16px 14px; border-radius: 16px; border: 1px solid transparent; background: rgba(255, 255, 255, 0.05); }
+.veil-bridge-box.is-field { border-color: rgba(255, 255, 255, 0.1); transition: border-color 0.2s ease; }
+.veil-bridge-box.is-field:focus-within { border-color: var(--gold); }
+.veil-bridge-box__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: rgba(246, 247, 248, 0.58); }
+.veil-bridge-chain { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; color: rgba(246, 247, 248, 0.86); white-space: nowrap; }
+.veil-bridge-chain.is-pick { position: relative; margin: -4px -7px -4px 0; padding: 5px 10px 5px 8px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.13); background: rgba(255, 255, 255, 0.07); transition: border-color 0.18s ease, background-color 0.18s ease; }
+/* Easier to hit than it looks. */
+.veil-bridge-chain.is-pick::after { content: ''; position: absolute; inset: -7px; }
+.veil-bridge-chain.is-pick > svg:last-child, .veil-bridge-quiet.is-chain > svg:last-child { color: rgba(246, 247, 248, 0.55); }
+.veil-bridge-chain.is-pick:hover { border-color: var(--gold); background: rgba(255, 255, 255, 0.1); }
+.veil-bridge-chain.is-pick:disabled { opacity: 0.55; cursor: not-allowed; border-color: rgba(255, 255, 255, 0.13); }
+.veil-bridge-chain.is-pick:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.veil-bridge-box__amount { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.veil-bridge-box__amount input,
+.veil-bridge-box__amount output {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 27px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: #F6F7F8;
+}
+.veil-bridge-ticket[data-long] .veil-bridge-box__amount :is(input, output) { font-size: 21px; }
+.veil-bridge-box__amount input::placeholder { color: rgba(246, 247, 248, 0.3); }
+.veil-bridge-token { display: inline-flex; align-items: center; gap: 8px; padding: 6px 13px 6px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); font-size: 14.5px; font-weight: 600; }
+.veil-bridge-box__foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; color: rgba(246, 247, 248, 0.6); }
+.veil-bridge-box__foot > span:first-child { margin-right: auto; }
+.veil-bridge-box__foot button { min-height: 32px; padding: 0 12px; border-radius: 999px; background: rgba(253, 218, 36, 0.12); color: var(--gold); font-weight: 600; transition: background-color 0.18s ease; }
+.veil-bridge-box__foot button:hover { background: rgba(253, 218, 36, 0.2); }
+.veil-bridge-box .veil-bridge-hint { margin-top: 8px; }
+.veil-bridge-hint { font-size: 13px; line-height: 1.55; color: rgba(246, 247, 248, 0.58); }
+.veil-bridge-hint b { font-weight: 500; color: rgba(246, 247, 248, 0.86); }
+.veil-bridge-arrow {
+  position: relative;
+  z-index: 1;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: -20px 0;
+  border-radius: 12px;
+  border: 3px solid #161618;
+  background: #2B2B2E;
+  color: var(--gold);
+}
+.veil-bridge-speeds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-width: 0; margin-top: 2px; }
+.veil-bridge-speed {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 8px;
+  padding: 11px 14px 12px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(246, 247, 248, 0.62);
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+.veil-bridge-speed.is-only { margin-top: 2px; }
+.veil-bridge-speed.is-only svg { color: var(--gold); }
+.veil-bridge-speed strong { font-size: 14px; font-weight: 600; color: #F6F7F8; }
+.veil-bridge-speed span { grid-column: 1 / -1; font-size: 12.5px; line-height: 1.4; }
+.veil-bridge-speeds label { cursor: pointer; }
+.veil-bridge-speeds label:hover { background: rgba(255, 255, 255, 0.08); }
+.veil-bridge-speeds label:has(input:checked) { border-color: rgba(253, 218, 36, 0.6); background: rgba(253, 218, 36, 0.08); }
+.veil-bridge-speeds label:has(input:checked) svg { color: var(--gold); }
+.veil-bridge-speeds label:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
+.veil-bridge-speeds label:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
+.veil-bridge-ticket .veil-feature-ticket__rows { margin-top: 2px; padding: 0 2px; }
+.veil-bridge-ticket .veil-feature-ticket__rows > div { padding: 9px 0; font-size: 13.5px; }
+
+.veil-bridge-note { display: grid; gap: 12px; margin-top: 10px; padding: 14px 16px; border-radius: 16px; border: 1px solid rgba(253, 218, 36, 0.22); background: rgba(253, 218, 36, 0.06); font-size: 13.5px; line-height: 1.55; color: rgba(246, 247, 248, 0.8); }
+.veil-bridge-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #F6F7F8;
+  white-space: nowrap;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+.veil-bridge-quiet:hover { border-color: var(--gold); }
+.veil-bridge-quiet:disabled { opacity: 0.45; cursor: not-allowed; border-color: rgba(255, 255, 255, 0.18); }
+.veil-bridge-quiet:focus-visible,
+.veil-bridge-box__foot button:focus-visible,
+.veil-bridge-links a:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Progress, and what came of it */
+.veil-bridge-status { display: grid; gap: 12px; }
+.veil-bridge-status:empty { display: none; }
+.veil-bridge-ticket .veil-bridge-status { padding: 10px 2px 2px; }
+.veil-bridge-steps { display: grid; gap: 11px; }
+.veil-bridge-steps li { display: flex; align-items: flex-start; gap: 11px; font-size: 14px; line-height: 1.45; }
+.veil-bridge-steps li[data-state='later'] { color: rgba(246, 247, 248, 0.42); }
+.veil-bridge-steps__dot { flex-shrink: 0; display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.2); color: #0F0F0F; }
+li[data-state='done'] > .veil-bridge-steps__dot { border-color: #00A7B5; background: #00A7B5; }
+li[data-state='now'] > .veil-bridge-steps__dot { border-color: rgba(253, 218, 36, 0.28); border-top-color: var(--gold); animation: veil-bridge-turn 0.9s linear infinite; }
+@keyframes veil-bridge-turn { to { transform: rotate(1turn); } }
+.veil-bridge-error { font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; color: #FF8A80; }
+.veil-bridge-box .veil-bridge-error { margin-top: 8px; font-size: 13px; }
+.veil-bridge-result { display: grid; gap: 8px; padding: 14px 16px; border-radius: 16px; border: 1px solid rgba(0, 167, 181, 0.45); background: rgba(0, 167, 181, 0.1); font-size: 14px; line-height: 1.55; }
+.veil-bridge-links { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; font-weight: 500; }
+.veil-bridge-links a, .veil-bridge-hint a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(246, 247, 248, 0.35); transition: text-decoration-color 0.18s ease; }
+.veil-bridge-links a:hover, .veil-bridge-hint a:hover { text-decoration-color: currentColor; }
+
+.veil-bridge-paste { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 22px 20px; border-radius: 24px; border: 1px solid rgba(255, 255, 255, 0.09); background: linear-gradient(180deg, #18181A 0%, #121214 100%); color: #F6F7F8; }
+.veil-bridge-paste h2 { margin-bottom: 4px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.veil-bridge-paste form { display: flex; flex-wrap: wrap; gap: 10px; }
+.veil-bridge-paste input {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  outline: none;
+  font-family: var(--font-inconsolata), Inconsolata, monospace;
+  font-size: 16px;
+  color: #F6F7F8;
+  transition: border-color 0.18s ease;
+}
+.veil-bridge-paste input::placeholder { color: rgba(246, 247, 248, 0.35); }
+.veil-bridge-paste input:focus { border-color: var(--gold); }
+.veil-bridge-paste .veil-bridge-quiet { flex: 1 0 auto; min-height: 48px; }
+.veil-bridge-paste .is-chain { flex-basis: 100%; padding: 0 14px 0 13px; border-radius: 14px; }
+.veil-bridge-paste .is-chain > svg:last-child { margin-left: auto; }
+
+@container (min-width: 560px) {
+  .veil-bridge__stop { width: 60px; height: 60px; border-radius: 19px; }
+  .veil-bridge-box__amount :is(input, output) { font-size: 34px; }
+  .veil-bridge-ticket[data-long] .veil-bridge-box__amount :is(input, output) { font-size: 26px; }
+  .veil-bridge-paste { padding: 24px 28px; }
+  .veil-bridge-paste .veil-bridge-quiet { flex: 0 0 auto; }
+  .veil-bridge-paste .is-chain > svg:last-child { margin-left: 0; }
+}
+@container (min-width: 860px) {
+  .veil-feature-hero--bridge {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 432px);
+    grid-template-rows: auto 1fr;
+    grid-template-areas: 'copy visual' 'route visual';
+    column-gap: 44px;
+    padding: 44px 44px 40px;
+  }
+  .veil-feature-hero--bridge .veil-feature-hero__copy { align-self: start; padding-top: 6px; }
+  /* Under the words, not at the foot: the ticket grows as a transfer goes on,
+     and the bridge is what shows it, so it must not move. */
+  .veil-feature-hero--bridge .veil-bridge { align-self: start; margin-top: 20px; }
+  .veil-bridge-paste { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr); align-items: center; gap: 20px 40px; }
+  .veil-bridge-paste > .veil-bridge-status { grid-column: 1 / -1; }
+}
+/* Where the USDC comes from (components/defi/ChainPicker.tsx): a sheet from the
+   bottom on a phone, a window in the middle on a wider screen. */
+html:has(.veil-chains[open]) { overflow: hidden; }
+.veil-chains {
+  width: 100%;
+  max-width: none;
+  max-height: 88vh;
+  max-height: 88dvh;
+  margin: auto 0 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-width: 1px 0 0;
+  border-radius: 26px 26px 0 0;
+  background: #161618;
+  color: #F6F7F8;
+}
+.veil-chains[open] { animation: veil-chains-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.veil-chains::backdrop { background: rgba(6, 6, 7, 0.74); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.veil-chains[open]::backdrop { animation: veil-chains-dim 0.2s ease; }
+@keyframes veil-chains-in { from { opacity: 0; transform: translateY(28px); } }
+@keyframes veil-chains-dim { from { opacity: 0; } }
+.veil-chains__sheet { display: grid; gap: 18px; padding: 22px 16px calc(18px + env(safe-area-inset-bottom)); }
+.veil-chains header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 0 4px; }
+.veil-chains h2 { font-size: 21px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
+.veil-chains p { font-size: 13.5px; line-height: 1.55; color: rgba(246, 247, 248, 0.6); text-wrap: pretty; }
+.veil-chains h2 + p { margin-top: 4px; }
+.veil-chains__close { flex-shrink: 0; display: grid; place-items: center; width: 40px; height: 40px; margin: -4px -4px 0 0; border-radius: 50%; background: rgba(255, 255, 255, 0.07); transition: background-color 0.18s ease; }
+.veil-chains__close:hover { background: rgba(255, 255, 255, 0.14); }
+.veil-chains ul { display: grid; gap: 4px; }
+.veil-chains li > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 14px;
+  width: 100%;
+  padding: 8px 14px 8px 8px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  text-align: left;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+.veil-chains li > button:hover { border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.08); }
+.veil-chains li > button:active { background: rgba(255, 255, 255, 0.11); }
+.veil-chains li > button[aria-current] { border-color: rgba(253, 218, 36, 0.6); background: rgba(253, 218, 36, 0.08); }
+.veil-chains strong { font-size: 14.5px; font-weight: 600; }
+.veil-chains li > button > span:last-child { font-size: 12.5px; font-variant-numeric: tabular-nums; color: rgba(246, 247, 248, 0.58); }
+.veil-chains__mark { position: relative; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 13px; border: 1px solid rgba(255, 255, 255, 0.1); background: #222225; }
+.veil-chains__mark i { position: absolute; right: -6px; bottom: -6px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #161618; background: var(--gold); color: #0F0F0F; }
+.veil-chains footer { display: grid; gap: 10px; padding: 0 4px; }
+.veil-chains footer a { display: inline-flex; align-items: center; gap: 7px; justify-self: start; padding: 4px 0; font-size: 13.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: rgba(246, 247, 248, 0.35); transition: text-decoration-color 0.18s ease; }
+.veil-chains footer a:hover { text-decoration-color: currentColor; }
+.veil-chains :is(button, a):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (min-width: 640px) {
+  .veil-chains { width: min(660px, calc(100% - 48px)); margin: auto; border-width: 1px; border-radius: 28px; box-shadow: 0 40px 100px rgba(0, 0, 0, 0.6); }
+  .veil-chains[open] { animation-name: veil-chains-open; }
+  .veil-chains__sheet { gap: 22px; padding: 28px 26px 24px; }
+  .veil-chains h2 { font-size: 24px; }
+  .veil-chains ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .veil-chains li > button { grid-template-columns: minmax(0, 1fr); padding: 14px 15px 13px; border-radius: 18px; }
+  .veil-chains__mark { margin-bottom: 9px; }
+}
+@keyframes veil-chains-open { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .veil-chains[open], .veil-chains[open]::backdrop { animation: none; }
+  .veil-bridge__cable, .veil-bridge__hangers { animation: none; opacity: 1; stroke-dashoffset: 0; }
+  .veil-bridge .veil-bridge__lane, .veil-bridge .veil-bridge__coin { animation: none; }
+  li[data-state='now'] > .veil-bridge-steps__dot { animation: none; border-color: var(--gold); }
 }

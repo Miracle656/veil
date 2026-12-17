@@ -80,9 +80,10 @@ export const DEFI_FEATURES: DefiFeature[] = [
     status: 'testnet',
     works: {
       now:
-        'On testnet, USDC comes in from Base Sepolia: your EVM wallet sends it, Circle moves it across, ' +
-        'and Veil pays the Stellar fee. Other chains, and mainnet, are not built yet.',
-      label: 'Bring USDC from Base Sepolia',
+        'On testnet, you pick the chain your USDC is on: your EVM wallet sends it, Circle moves it across, ' +
+        'and Veil pays the Stellar fee. Base Sepolia is tested from end to end; eight more test chains are offered ' +
+        'and still to be tested. Mainnet is not built yet.',
+      label: 'Bring in USDC',
       href: '/receive/other-chain',
     },
   },
@@ -112,6 +113,11 @@ export function workingScreen(feature: DefiFeature, v2TestOffered: boolean = isV
   if (!feature.works) return null
   if (feature.works.v2Test && !v2TestOffered) return null
   return feature.works.href
+}
+
+/** The feature whose working screen this path is, if it is one: /perps is Perps. */
+export function featureOfScreen(pathname: string): DefiFeature | undefined {
+  return DEFI_FEATURES.find(({ works }) => works && (pathname === works.href || pathname.startsWith(`${works.href}/`)))
 }
 
 export function defiFeature(slug: string): DefiFeature | undefined {

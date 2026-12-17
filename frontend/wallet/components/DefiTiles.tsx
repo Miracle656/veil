@@ -1,6 +1,7 @@
 /**
- * One card per DeFi screen (lib/defiFeatures.ts): on the home screen in DeFi
- * mode and on /defi. Each card says plainly whether the screen works yet.
+ * One card per DeFi screen (lib/defiFeatures.ts), on the home screen in DeFi
+ * mode. Each card says plainly whether the screen works yet. The DeFi page
+ * has fuller cards of its own (app/defi/page.tsx).
  */
 import Link from 'next/link'
 
@@ -9,9 +10,9 @@ import { DEFI_FEATURES, DEFI_STATUS_LABEL, workingScreen } from '@/lib/defiFeatu
 import { NAV_DEFI } from './navItems'
 import { Tag } from './ui/primitives'
 
-export function DefiTiles({ page = false }: { page?: boolean }) {
+export function DefiTiles() {
   return (
-    <div className={`vw-defi__grid${page ? ' vw-defi__grid--page' : ''}`}>
+    <div className="vw-defi__grid">
       {DEFI_FEATURES.map((feature) => {
         const screen = `/defi/${feature.slug}`
         // The menu's icon for the same screen, so the two always match.
