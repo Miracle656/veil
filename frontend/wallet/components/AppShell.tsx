@@ -38,6 +38,7 @@ import { isMultisigAvailable } from '@/lib/multisigConfig'
 import { isSidebarCollapsed, setSidebarCollapsed, subscribeSidebar } from '@/lib/sidebarState'
 
 import { CurrencyPicker } from './CurrencyPicker'
+import { ModeSplash } from './ModeSplash'
 import { ModeSwitch } from './ModeSwitch'
 import { NetworkSwitcher } from './NetworkSwitcher'
 import { NAV_DEFI, NAV_MAIN, NAV_FOOT, NAV_MULTISIG, type NavItem } from './navItems'
@@ -450,6 +451,7 @@ export function AppShell({
       </main>
 
       <TabBar />
+      <ModeSplash />
     </div>
   )
 }

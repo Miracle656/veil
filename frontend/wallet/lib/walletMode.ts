@@ -42,6 +42,36 @@ export function setWalletMode(mode: WalletMode): void {
   window.dispatchEvent(new Event(WALLET_MODE_CHANGE_EVENT))
 }
 
+/** Shows the splash for a change of mode and makes the change under it. */
+export type ModeSplashHandler = (next: WalletMode, after?: () => void) => void
+
+let splash: ModeSplashHandler | null = null
+
+/**
+ * The splash (components/ModeSplash.tsx) registers here while it is mounted.
+ * Returns the function that unregisters it.
+ */
+export function registerModeSplash(handler: ModeSplashHandler): () => void {
+  splash = handler
+  return () => {
+    if (splash === handler) splash = null
+  }
+}
+
+/**
+ * Switches to `next` the way a tap on the switch should: through the splash
+ * when one is mounted, otherwise at once. `after` runs once the mode has
+ * changed, for whatever has to follow it, such as leaving a DeFi screen.
+ */
+export function requestWalletMode(next: WalletMode, after?: () => void): void {
+  if (splash) {
+    splash(next, after)
+    return
+  }
+  setWalletMode(next)
+  after?.()
+}
+
 /**
  * Calls `onChange` when the mode changes here or in another tab. A change in
  * another tab arrives as a storage event, which is applied to this page's

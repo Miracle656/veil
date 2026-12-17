@@ -1,0 +1,145 @@
+import * as React from 'react'
+Object.assign(globalThis, { React })
+
+import { act, fireEvent, render, screen } from '@testing-library/react'
+
+import { ModeSplash, SPLASH_TIMING, splashItems } from '../ModeSplash'
+import { getWalletMode, requestWalletMode, setWalletMode } from '../../lib/walletMode'
+
+const splash = () => document.querySelector<HTMLElement>('[data-testid="mode-splash"]')
+
+function reducedMotion(on: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (query: string) => ({ matches: on && query.includes('reduce'), media: query }),
+  })
+}
+
+beforeEach(() => {
+  jest.useFakeTimers()
+  setWalletMode('basic')
+  reducedMotion(false)
+})
+
+afterEach(() => {
+  jest.useRealTimers()
+})
+
+describe('ModeSplash', () => {
+  it('fades in, switches under cover, then fades away', () => {
+    render(<ModeSplash />)
+    const after = jest.fn()
+    act(() => requestWalletMode('defi', after))
+
+    expect(splash()?.dataset.phase).toBe('in')
+    expect(screen.getByText('Switching to')).toBeTruthy()
+    expect(splash()?.textContent).toContain('DeFi')
+    // Not yet: the page is still visible through the splash.
+    expect(getWalletMode()).toBe('basic')
+    expect(after).not.toHaveBeenCalled()
+
+    act(() => jest.advanceTimersByTime(20))
+    expect(splash()?.dataset.phase).toBe('shown')
+
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeIn))
+    expect(getWalletMode()).toBe('defi')
+    expect(after).toHaveBeenCalledTimes(1)
+
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.hold))
+    expect(splash()?.dataset.phase).toBe('out')
+
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeOut))
+    expect(splash()).toBeNull()
+    expect(after).toHaveBeenCalledTimes(1)
+  })
+
+  it('says where it goes on the way back to Basic', () => {
+    setWalletMode('defi')
+    render(<ModeSplash />)
+    act(() => requestWalletMode('basic'))
+    expect(splash()?.dataset.mode).toBe('basic')
+    expect(splash()?.textContent).toContain('The everyday wallet')
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeIn + SPLASH_TIMING.hold + SPLASH_TIMING.fadeOut))
+    expect(getWalletMode()).toBe('basic')
+    expect(splash()).toBeNull()
+  })
+
+  it('ends early on a tap, making the change at once', () => {
+    render(<ModeSplash />)
+    const after = jest.fn()
+    act(() => requestWalletMode('defi', after))
+    fireEvent.click(splash()!)
+    expect(getWalletMode()).toBe('defi')
+    expect(after).toHaveBeenCalledTimes(1)
+    expect(splash()?.dataset.phase).toBe('out')
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeOut))
+    expect(splash()).toBeNull()
+    // The timers it cancelled do not run the change again.
+    act(() => jest.advanceTimersByTime(5000))
+    expect(after).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends early on a key', () => {
+    render(<ModeSplash />)
+    act(() => requestWalletMode('defi'))
+    act(() => jest.advanceTimersByTime(20))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(getWalletMode()).toBe('defi')
+    expect(splash()?.dataset.phase).toBe('out')
+  })
+
+  it('skips the splash with reduced motion, and still announces the mode', () => {
+    reducedMotion(true)
+    render(<ModeSplash />)
+    const after = jest.fn()
+    act(() => requestWalletMode('defi', after))
+    expect(splash()).toBeNull()
+    expect(getWalletMode()).toBe('defi')
+    expect(after).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^DeFi mode\./)
+  })
+
+  it('makes a waiting change before starting the next one', () => {
+    render(<ModeSplash />)
+    const first = jest.fn()
+    act(() => requestWalletMode('defi', first))
+    act(() => requestWalletMode('basic'))
+    expect(first).toHaveBeenCalledTimes(1)
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeIn))
+    expect(getWalletMode()).toBe('basic')
+  })
+
+  it('still makes the change if the shell goes away mid-splash', () => {
+    const { unmount } = render(<ModeSplash />)
+    act(() => requestWalletMode('defi'))
+    unmount()
+    expect(getWalletMode()).toBe('defi')
+  })
+})
+
+describe('requestWalletMode without a splash', () => {
+  it('switches at once', () => {
+    const after = jest.fn()
+    requestWalletMode('defi', after)
+    expect(getWalletMode()).toBe('defi')
+    expect(after).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('splashItems', () => {
+  it('lists the DeFi screens with their status, and the everyday ones for Basic', () => {
+    const defi = splashItems('defi')
+    expect(defi.map((d) => d.item.label)).toEqual(['Perps', 'Stocks', 'Yield', 'Cross-chain', 'Agent limits', 'Liquidity pools'])
+    expect(defi.find((d) => d.item.label === 'Perps')?.status).toBe('Testnet')
+    expect(defi.find((d) => d.item.label === 'Stocks')?.status).toBe('Being built')
+    expect(defi.find((d) => d.item.label === 'Liquidity pools')?.status).toBeNull()
+    expect(splashItems('basic').map((d) => d.item.label)).toEqual([
+      'Send',
+      'Receive',
+      'Swap',
+      'Buy with naira',
+      'Earn',
+      'Bills & airtime',
+    ])
+  })
+})

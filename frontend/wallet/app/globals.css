@@ -612,6 +612,121 @@ html[data-wallet-mode='defi'] .veil-mode-switch__opt--defi { color: var(--gold);
   }
 }
 
+/* ── Basic | DeFi splash (components/ModeSplash.tsx) ─────────────────────
+   Covers the page while the mode changes under it, says what the new mode
+   holds, then lifts. Only opacity and transform move, so it stays smooth.
+   Phases: in (drawn, transparent), shown, out. */
+.veil-mode-splash {
+  --splash-accent: var(--gold);
+  --splash-glow: rgba(253, 218, 36, 0.16);
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--near-black) 93%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  opacity: 0;
+  transition: opacity 280ms var(--ease);
+  cursor: pointer;
+  overflow: hidden;
+}
+.veil-mode-splash[data-mode='basic'] {
+  --splash-accent: var(--teal);
+  --splash-glow: rgba(0, 167, 181, 0.15);
+}
+.veil-mode-splash[data-phase='shown'] { opacity: 1; }
+.veil-mode-splash[data-phase='out'] { opacity: 0; transition-duration: 420ms; }
+.veil-mode-splash__glow {
+  position: absolute;
+  inset: -10%;
+  pointer-events: none;
+  background: radial-gradient(50% 42% at 50% 46%, var(--splash-glow) 0%, transparent 72%);
+  transform: scale(0.82);
+  transition: transform 1700ms var(--ease);
+}
+.veil-mode-splash:not([data-phase='in']) .veil-mode-splash__glow { transform: scale(1.06); }
+.veil-mode-splash__card {
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  text-align: center;
+  transform: translateY(16px) scale(0.98);
+  transition: transform 560ms var(--ease);
+}
+.veil-mode-splash[data-phase='shown'] .veil-mode-splash__card { transform: none; }
+.veil-mode-splash[data-phase='out'] .veil-mode-splash__card {
+  transform: translateY(-10px) scale(1.01);
+  transition-duration: 420ms;
+}
+.veil-mode-splash__eyebrow {
+  margin-top: 18px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--off-white) 50%, transparent);
+}
+.veil-mode-splash__title {
+  margin-top: 4px;
+  font-family: var(--font-lora), Lora, Georgia, serif;
+  font-weight: 600;
+  font-size: clamp(46px, 9vw, 76px);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  color: var(--splash-accent);
+}
+.veil-mode-splash__lede {
+  margin: 12px auto 0;
+  max-width: 430px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: color-mix(in srgb, var(--off-white) 75%, transparent);
+}
+.veil-mode-splash__items {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 24px;
+  list-style: none;
+}
+.veil-mode-splash__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  background: var(--surface-md);
+  border: 1px solid var(--border-dim);
+  font-size: 12.5px;
+  color: var(--off-white);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 360ms var(--ease), transform 360ms var(--ease);
+  transition-delay: calc(140ms + var(--i, 0) * 55ms);
+}
+.veil-mode-splash:not([data-phase='in']) .veil-mode-splash__item { opacity: 1; transform: none; }
+.veil-mode-splash[data-phase='out'] .veil-mode-splash__item { transition-delay: 0ms; }
+.veil-mode-splash__item svg { color: var(--splash-accent); flex-shrink: 0; }
+.veil-mode-splash__status {
+  font-size: 10.5px;
+  color: color-mix(in srgb, var(--off-white) 48%, transparent);
+}
+.veil-mode-splash__foot {
+  margin-top: 22px;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--off-white) 45%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .veil-mode-splash,
+  .veil-mode-splash__glow,
+  .veil-mode-splash__card,
+  .veil-mode-splash__item { transition: none; }
+}
+
 /* What only DeFi mode shows: the menu group and the home-screen panel. */
 .veil-defi-only { display: none; }
 html[data-wallet-mode='defi'] .veil-defi-only { display: block; }
