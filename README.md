@@ -40,8 +40,9 @@ for the web ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 | [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet | `/receive/other-chain` |
 | [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | `/v2-test` |
 | [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
-| [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation | `contracts-defi/scripts/verify.sh` |
+| [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps market | `contracts-defi/scripts/verify.sh` |
 | [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
+| [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, on testnet. Perps already run on Stellar mainnet | `/perps` |
 | [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
 | [The other ten](#not-started) | | Not started | |
 
@@ -87,8 +88,9 @@ and its design and limits in [ADR 0010](docs/adr/0010-price-guard.md).
 **Pull requests.** [#1602](https://github.com/Miracle656/veil/pull/1602), merged 17 December, and
 [#1615](https://github.com/Miracle656/veil/pull/1615), which deployed it again from the attested build.
 
-**Not done.** A screen in DeFi mode that shows the readings, and a market that
-uses the guard.
+**Not done.** A screen in DeFi mode that shows the readings. The
+[perps market](#a-market-stellar-lacks-perps) is the first contract that uses
+the guard's price.
 
 ### Deposit from any chain
 
@@ -232,6 +234,13 @@ stellar contract info build --network testnet --contract-id CB4TJLB5S2HZPTCNKKME
 
 More in [contracts-defi/README.md](contracts-defi/README.md#prove-it).
 
+**New:** the [perps market](#a-market-stellar-lacks-perps) is built, recorded
+and checked the same way. `scripts/verify-perps.sh judge` rebuilds it, compares
+its hash with `expected-hashes.json` and with the wasm the market runs on
+testnet, `fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a`,
+checks that the market reads the guard above, and checks its attestation. CI
+attests it with the guard's when it lands on `main`. It is not in the Registry.
+
 **Proof.** The Registry holds `veil-price-guard` version 0.2.0, published in
 [`6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86`](https://stellar.expert/explorer/testnet/tx/6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86),
 and its name points to the attested guard since
@@ -253,8 +262,8 @@ Registry and verify.sh) and [#1607](https://github.com/Miracle656/veil/pull/1607
 (CI), merged 17 December, and [#1615](https://github.com/Miracle656/veil/pull/1615)
 (SEP-55).
 
-**Not done.** verify.sh and the attestation cover the price guard, not the v2
-wallet's contracts.
+**Not done.** The scripts and the attestation cover the price guard and the
+perps market, not the v2 wallet's contracts. Only the guard is in the Registry.
 
 ### Agent wallet with real limits
 
@@ -316,6 +325,69 @@ your passkey, and the agent can buy there. "Ask the assistant" needs
 **Not done.** MPP, the screen on Android, and mainnet. Veil's main chat
 assistant doesn't hold such a key; only this screen's assistant does.
 
+### A market Stellar lacks: perps
+
+Perps already run on Stellar: [Zenex](https://zenex-docs.pages.dev/) has an
+XLM-USD market on mainnet, and testnet projects such as Polaris have them too.
+So this is not a market Stellar lacks. We built it because the
+[price guard](#price-guard) needed a market to price. What is new is the
+pricing and the wallet: every trade uses a price that three oracles agree on,
+and it trades from a passkey wallet, with no seed phrase and one passkey
+confirmation per trade.
+
+[`/perps`](frontend/wallet/app/perps/page.tsx), opened by the Perps card in DeFi
+mode, lets you go long or short on XLM in US dollars at 2x, 5x or 10x, with test
+USDC as collateral. A contract, [`contracts-defi/perps`](contracts-defi/perps/src/lib.rs),
+holds the money, and traders trade against a pool that Veil funded with 300
+test USDC. The guard prices every open, close and liquidation; when it has no
+agreed price, nothing trades. A trade costs 0.10% to open and again to close,
+and 0.03% a day while it is open. When a position's value falls to 1% of its
+size, anyone can liquidate it. The contract has no admin and cannot be
+upgraded. Its design and limits are in [ADR 0011](docs/adr/0011-perps.md).
+
+**Try it.** Run the wallet ([How to run](#how-to-run)) and create a wallet.
+Switch to DeFi and tap Perps. "Get 10 test USDC" buys test USDC on the testnet
+exchange with your spending account's test XLM. Then open a position and close
+it; each asks for your passkey, and the screen links each transaction. The
+market itself can be read from the terminal, for free:
+
+```bash
+stellar contract invoke --network testnet --source judge \
+  --id CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26 -- market
+```
+
+It prints the pool, what the pool holds back for open positions, the settings,
+and the guard's XLM price, with 14 decimals.
+
+**Proof.**
+- The market, [`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`](https://stellar.expert/explorer/testnet/contract/CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26),
+  deployed on 17 December in
+  [`9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d`](https://stellar.expert/explorer/testnet/tx/9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d).
+  Its pool was funded in
+  [`3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999`](https://stellar.expert/explorer/testnet/tx/3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999).
+- Through the screen, with a new passkey wallet on 17 December: a 5x long of 2
+  USDC opened in
+  [`37b17fddc93f8a41b116329fafc1b50c5056b88ec593b532374a75ba8ab75e6d`](https://stellar.expert/explorer/testnet/tx/37b17fddc93f8a41b116329fafc1b50c5056b88ec593b532374a75ba8ab75e6d)
+  and closed for 1.98 USDC in
+  [`77c852caf589604a38d79fec95cb02a09865a11d4307855d248c2fafc1de6c38`](https://stellar.expert/explorer/testnet/tx/77c852caf589604a38d79fec95cb02a09865a11d4307855d248c2fafc1de6c38);
+  a 10x short of 1 USDC opened in
+  [`116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f`](https://stellar.expert/explorer/testnet/tx/116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f)
+  and closed for 0.98 USDC in
+  [`60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848`](https://stellar.expert/explorer/testnet/tx/60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848).
+- `cargo test` in `contracts-defi/` runs the market's 28 tests. One is a random
+  walk of 300 trades and price moves that checks after every step that the
+  books balance and the pool can pay every open position.
+
+**Code.** [`contracts-defi/perps`](contracts-defi/perps/src/lib.rs),
+[`lib/perps.ts`](frontend/wallet/lib/perps.ts) and
+[`app/perps`](frontend/wallet/app/perps/page.tsx).
+
+**Not done.** Mainnet, and any market but XLM. No closing part of a position,
+no funding payments between longs and shorts, no shares for people who add to
+the pool, and no bot that liquidates. Prices can be minutes old, which a real
+market would have to deal with ([ADR 0011](docs/adr/0011-perps.md#what-it-does-not-do)).
+Not audited.
+
 ### Quantum-safe account: not entered
 
 Veil's v2 wallet already verified ML-DSA-65 signatures, alongside the passkey,
@@ -327,7 +399,7 @@ don't enter this idea.
 
 Checkout for the CLI, Put tokenized assets to work, Agent payments dashboard,
 Yield router, Confidential token wallet, One update whole fleet, One contract a
-million deposit addresses, and the Wild ideas.
+million deposit addresses, and the other two Wild ideas.
 
 ## How to run
 
@@ -403,19 +475,20 @@ Each line starts from the repository root.
 
 ```bash
 cd frontend/wallet && npm run typecheck && npm test   # the web wallet
-cd contracts-defi && cargo test                       # the price guard
+cd contracts-defi && cargo test                       # the price guard and the perps market
 cd contracts-v2 && stellar contract build && cargo test   # the v2 contracts; the tests load the built wasm
 cd contracts && cargo test --workspace                # the v1 contracts
 ```
 
 CI runs the web wallet's and the v1 contracts' tests on every pull request to
-`main`, and the price guard's on every change to it. The v2 contracts' tests
+`main`, and the DeFi contracts' on every change to them. The v2 contracts' tests
 run locally only, for now.
 
 ## Testnet contracts and accounts
 
 | What | Address | Since |
 |---|---|---|
+| Perps market, XLM/USD | [`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`](https://stellar.expert/explorer/testnet/contract/CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26) | 17 Dec, new |
 | Price guard | [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD) | 17 Dec, new |
 | Price guard, first deployment | [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5) | 16 Dec, new |
 | Recipient allowlist policy | [`CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC`](https://stellar.expert/explorer/testnet/contract/CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC) | 15 Dec, new |
@@ -505,7 +578,7 @@ is not there yet.
 ```
 contracts/          the v1 wallet and factory (Soroban, Rust), on mainnet
 contracts-v2/       the v2 wallet: OpenZeppelin smart account, verifiers, spending limit, recipient list (testnet)
-contracts-defi/     the price guard (testnet)
+contracts-defi/     the price guard and the perps market (testnet)
 frontend/wallet/    the web wallet (Next.js); every page named above lives here
 frontend/mobile/    the mobile app (Expo); Android
 frontend/website/   useveilapp.xyz

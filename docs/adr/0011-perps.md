@@ -50,7 +50,7 @@ Every rounding goes against the trader, by at most one unit (0.0000001 USDC). Fe
 
 - **Perps already exist on Stellar.** Zenex runs an XLM/USD market on mainnet, priced by Chainlink Data Streams. Polaris, Hermes and Noether are testnet or hackathon projects. So this is not a market Stellar lacks.
 - **What is new is where it sits and what prices it:**
-  - It opens in one tap from a passkey wallet, with no seed phrase and no XLM to buy first.
+  - It trades from a passkey wallet: no seed phrase, and one passkey confirmation per trade.
   - Its price comes from three independent oracles that must agree. A single stale, broken or manipulated feed cannot move a trade.
 - **Peer to pool over an order book or a virtual AMM.** Peer to pool needs no matching engine and no market makers, and settles at the guard's price. GMX v1 and Gains Network work this way, so the risks are known: the pool is the counterparty, and oracle latency (below).
 
@@ -61,6 +61,17 @@ Every rounding goes against the trader, by at most one unit (0.0000001 USDC). Fe
 - **No funding between longs and shorts.** The holding fee goes to the pool instead.
 - **No partial close and no added collateral.** One position, opened and closed whole.
 - **1 USDC is taken as 1 US dollar.** The guard prices USDC too, but the market does not use that.
+
+## Built
+
+On 17 December 2026, on testnet:
+
+- **The market**, `CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`, deployed in `9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d` from the wasm `fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a`, the hash in `contracts-defi/expected-hashes.json`. It is priced by the guard `CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`, with the settings in `contracts-defi/scripts/testnet-perps.json`, which are the ones above.
+- **The pool**, funded with 300 test USDC in `3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999`. The USDC was bought on the testnet exchange with test XLM.
+- **From the terminal:** a 5x long of 5 USDC, opened in `0ab84889365209f434bc8cedb3e25b57acd1f24bfb8823457bd508c92379e96a` and closed for 4.9499986 USDC in `af6bf0192c74ac78f5f14644e5f49b8daf6dbe3fc2a4d601f5b6f0e27bd41713`. Simulated refusals gave the expected errors: too little collateral 4, a pool too small 5, and, from the USDC contract inside `open`, too little USDC 10 and no USDC trustline 13.
+- **From the web wallet:** `/perps` (`frontend/wallet/app/perps`, with `lib/perps.ts`). A new passkey wallet, in a browser with the wallet's CSP enforced, bought 10 test USDC in `c1417cf62f9790d5909830d17bf0744a7d575f5d79cbfb9121f076f6748a2758`. It opened a 5x long of 2 USDC in `37b17fddc93f8a41b116329fafc1b50c5056b88ec593b532374a75ba8ab75e6d` and closed it for 1.98 USDC in `77c852caf589604a38d79fec95cb02a09865a11d4307855d248c2fafc1de6c38`. Then it opened a 10x short of 1 USDC in `116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f` and closed it for 0.98 USDC in `60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848`.
+- **What a trade costs in network fees:** about 0.34 XLM to open, of which 0.339 is rent for storing the position, and about 0.002 to close. The trader's spending account pays them.
+- **One position is left open.** Position 3 is a 5x long of 2 USDC from a test run that stopped halfway. Its wallet's keys went with that browser, so nobody can close it. It holds back 10 USDC of the pool until XLM falls to $0.0972 or its holding fee wears its collateral down, and then anyone can liquidate it.
 
 ## Audit status
 
