@@ -243,6 +243,10 @@ and
 CI's Linux build gave the deployed hash,
 `4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43`, in run
 [50045710276](https://github.com/Miracle656/veil/actions/runs/50045710276).
+GitHub's attestation for that hash comes from run
+[50051778226](https://github.com/Miracle656/veil/actions/runs/50051778226), on
+`main` at commit `bf734104c843eb43e55af513f21b640bb9e7abb5`, on a GitHub-hosted
+runner. On 17 December, verify.sh passed all five checks.
 
 **Pull requests.** [#1604](https://github.com/Miracle656/veil/pull/1604) (the
 Registry and verify.sh) and [#1607](https://github.com/Miracle656/veil/pull/1607)
