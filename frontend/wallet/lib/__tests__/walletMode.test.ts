@@ -6,6 +6,9 @@ import {
   setWalletMode,
   subscribeWalletMode,
 } from '../walletMode'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { DEFI_FEATURES } from '../defiFeatures'
 
 beforeEach(() => {
@@ -92,5 +95,24 @@ describe('DeFi screens', () => {
       expect(f.summary.trim().length).toBeGreaterThan(0)
       expect(f.plan.trim().length).toBeGreaterThan(0)
     }
+  })
+
+  it('name the screen that does the job once they work, and only then', () => {
+    for (const f of DEFI_FEATURES) {
+      if (f.status === 'building') {
+        expect(f.works).toBeUndefined()
+        continue
+      }
+      expect(f.works?.now.trim().length).toBeGreaterThan(0)
+      expect(f.works?.label.trim().length).toBeGreaterThan(0)
+      // A real page of this app, so the tile never opens a 404.
+      expect(existsSync(join(__dirname, '../../app', f.works!.href, 'page.tsx'))).toBe(true)
+    }
+  })
+
+  it('send Cross-chain to the deposit page, which works on testnet', () => {
+    const crossChain = DEFI_FEATURES.find((f) => f.slug === 'cross-chain')
+    expect(crossChain?.status).toBe('testnet')
+    expect(crossChain?.works?.href).toBe('/receive/other-chain')
   })
 })

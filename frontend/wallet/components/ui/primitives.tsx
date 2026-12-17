@@ -306,6 +306,10 @@ export function Pill({
   )
 }
 
+/** PrimaryAction's look, for a link that is a screen's main action. */
+export const PRIMARY_ACTION_CLASS =
+  'w-full bg-gold text-near-black rounded-pill py-4 font-semibold text-[15px] flex items-center justify-center gap-[9px] transition-[filter] duration-200 hover:brightness-95 disabled:opacity-40 disabled:cursor-not-allowed'
+
 /** The full-width gold action that ends every signing flow. */
 export function PrimaryAction({
   children,
@@ -323,7 +327,7 @@ export function PrimaryAction({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`w-full bg-gold text-near-black rounded-pill py-4 font-semibold text-[15px] flex items-center justify-center gap-[9px] transition-[filter] duration-200 hover:brightness-95 disabled:opacity-40 disabled:cursor-not-allowed ${className}`}
+      className={`${PRIMARY_ACTION_CLASS} ${className}`}
     >
       {children}
     </button>
