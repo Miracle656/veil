@@ -97,6 +97,9 @@ export default function BuyWithNairaPage() {
   const coin: NairaCoin = DELIVERED_COIN
   const [ngn, setNgn] = useState('')
   const [rate, setRate] = useState<number | null>(null)
+  const [rateError, setRateError] = useState(false)
+  /** One more each time the person asks for the rate again. */
+  const [rateTry, setRateTry] = useState(0)
   const [step, setStep] = useState<Step>('amount')
   const [order, setOrder] = useState<OnrampOrder | null>(null)
   const [busy, setBusy] = useState(false)
@@ -177,13 +180,14 @@ export default function BuyWithNairaPage() {
     if (mainnetOnly) return
     let cancelled = false
     setRate(null)
+    setRateError(false)
     getOnrampRate(coin)
       .then((r) => !cancelled && setRate(r))
-      .catch(() => !cancelled && setRate(null))
+      .catch(() => !cancelled && setRateError(true))
     return () => {
       cancelled = true
     }
-  }, [coin, mainnetOnly])
+  }, [coin, mainnetOnly, rateTry])
 
   useEffect(() => {
     if (!order) return
@@ -388,7 +392,16 @@ export default function BuyWithNairaPage() {
             )}
             <p className={`text-[13px] text-white/50 ${want === 'usdc' && rate !== null ? 'mt-1' : 'mt-3'}`}>
               {rate === null
-                ? <Pending width="17em" label="Fetching the current rate" />
+                ? rateError
+                  ? (
+                    <>
+                      Rate unavailable right now.{' '}
+                      <button type="button" className="underline text-off-white" onClick={() => setRateTry((n) => n + 1)}>
+                        Try again
+                      </button>
+                    </>
+                  )
+                  : <Pending width="17em" label="Fetching the current rate" />
                 : want === 'usdc'
                   ? `Your naira buys ≈ ${estimated ? estimated.toFixed(4) : '0.00'} XLM first @ ₦${rate.toLocaleString('en-NG')} / XLM`
                   : `You get ≈ ${estimated ? estimated.toFixed(coin === 'xlm' ? 4 : 2) : '0.00'} ${coin.toUpperCase()} @ ₦${rate.toLocaleString('en-NG')} / ${coin.toUpperCase()}`}

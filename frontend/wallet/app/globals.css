@@ -829,7 +829,7 @@ html[data-wallet-mode='defi'] .veil-mode-switch__opt--defi { color: var(--gold);
   --splash-glow: rgba(0, 167, 181, 0.15);
 }
 .veil-mode-splash[data-phase='shown'] { opacity: 1; }
-.veil-mode-splash[data-phase='out'] { opacity: 0; transition-duration: 420ms; }
+.veil-mode-splash[data-phase='out'] { pointer-events: none; opacity: 0; transition-duration: 420ms; }
 .veil-mode-splash__glow {
   position: absolute;
   inset: -10%;
@@ -2995,8 +2995,9 @@ button.vw-assetrow:focus-visible { outline: 2px solid var(--gold); outline-offse
 .veil-bridge__words .veil-bridge__pick { position: relative; z-index: 3; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border-radius: 8px; transition: color 0.18s ease; }
 .veil-bridge__pick::before { content: ''; position: absolute; left: 50%; bottom: 100%; width: 66px; height: 78px; transform: translateX(-50%); }
 .veil-bridge__pick svg { flex-shrink: 0; color: rgba(246, 247, 248, 0.55); }
-.veil-bridge__pick:hover, .veil-bridge__pick:hover svg { color: var(--gold); }
-.veil-bridge:has(.veil-bridge__pick:hover) .veil-bridge__coin + .veil-bridge__stop { border-color: var(--gold); }
+.veil-bridge__pick:not([aria-disabled]):hover, .veil-bridge__pick:not([aria-disabled]):hover svg { color: var(--gold); }
+.veil-bridge:has(.veil-bridge__pick:not([aria-disabled]):hover) .veil-bridge__coin + .veil-bridge__stop { border-color: var(--gold); }
+.veil-bridge__pick[aria-disabled] { cursor: not-allowed; }
 .veil-bridge__pick:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
 
 /* The ticket */
@@ -3012,7 +3013,7 @@ button.vw-assetrow:focus-visible { outline: 2px solid var(--gold); outline-offse
 .veil-bridge-chain.is-pick::after { content: ''; position: absolute; inset: -7px; }
 .veil-bridge-chain.is-pick > svg:last-child, .veil-bridge-quiet.is-chain > svg:last-child { color: rgba(246, 247, 248, 0.55); }
 .veil-bridge-chain.is-pick:hover { border-color: var(--gold); background: rgba(255, 255, 255, 0.1); }
-.veil-bridge-chain.is-pick:disabled { opacity: 0.55; cursor: not-allowed; border-color: rgba(255, 255, 255, 0.13); }
+.veil-bridge-chain.is-pick[aria-disabled] { opacity: 0.55; cursor: not-allowed; border-color: rgba(255, 255, 255, 0.13); }
 .veil-bridge-chain.is-pick:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .veil-bridge-box__amount { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .veil-bridge-box__amount input,
@@ -3101,7 +3102,7 @@ button.vw-assetrow:focus-visible { outline: 2px solid var(--gold); outline-offse
   transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 .veil-bridge-quiet:hover { border-color: var(--gold); }
-.veil-bridge-quiet:disabled { opacity: 0.45; cursor: not-allowed; border-color: rgba(255, 255, 255, 0.18); }
+.veil-bridge-quiet:is(:disabled, [aria-disabled]) { opacity: 0.45; cursor: not-allowed; border-color: rgba(255, 255, 255, 0.18); }
 .veil-bridge-quiet:focus-visible,
 .veil-bridge-box__foot button:focus-visible,
 .veil-bridge-links a:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
@@ -3121,8 +3122,10 @@ li[data-state='now'] > .veil-bridge-steps__dot { border-color: rgba(253, 218, 36
 .veil-bridge-box .veil-bridge-error { margin-top: 8px; font-size: 13px; }
 .veil-bridge-result { display: grid; gap: 8px; padding: 14px 16px; border-radius: 16px; border: 1px solid rgba(0, 167, 181, 0.45); background: rgba(0, 167, 181, 0.1); font-size: 14px; line-height: 1.55; }
 .veil-bridge-links { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; font-weight: 500; }
-.veil-bridge-links a, .veil-bridge-hint a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(246, 247, 248, 0.35); transition: text-decoration-color 0.18s ease; }
-.veil-bridge-links a:hover, .veil-bridge-hint a:hover { text-decoration-color: currentColor; }
+.veil-bridge-note__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.veil-bridge-note__actions > * { flex: 1 1 auto; }
+:is(.veil-bridge-links, .veil-bridge-hint, .veil-bridge-note) a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(246, 247, 248, 0.35); transition: text-decoration-color 0.18s ease; }
+:is(.veil-bridge-links, .veil-bridge-hint, .veil-bridge-note) a:hover { text-decoration-color: currentColor; }
 
 .veil-bridge-paste { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 22px 20px; border-radius: 24px; border: 1px solid rgba(255, 255, 255, 0.09); background: linear-gradient(180deg, #18181A 0%, #121214 100%); color: #F6F7F8; }
 .veil-bridge-paste h2 { margin-bottom: 4px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }

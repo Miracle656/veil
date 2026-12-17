@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Horizon, Keypair } from '@stellar/stellar-sdk'
 
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { EMPTY_WALLET_MESSAGE, isHorizonNotFound } from '@/lib/horizonError'
 import { getNetwork, getUsdcIssuer } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
@@ -64,6 +65,7 @@ export default function AssetsPage() {
 
   const [signerAddress, setSignerAddress] = useState<string | null>(null)
   const [balances, setBalances] = useState<HorizonBalanceLike[]>([])
+  const [unread, setUnread] = useState(true)
   const [spendableXlm, setSpendableXlm] = useState<string>('0')
   const [loading, setLoading] = useState(true)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
@@ -133,6 +135,7 @@ export default function AssetsPage() {
       const account = await server.loadAccount(pubKey)
       const rawBalances = account.balances as unknown as HorizonBalanceLike[]
       setBalances(rawBalances)
+      setUnread(false)
       setSpendableXlm(spendableNativeXlm(account as unknown as HorizonAccountLike))
       setLoading(false)
 
@@ -167,7 +170,10 @@ export default function AssetsPage() {
       setPrices(priceMap)
       setIssuerDisclosures(disclosureMap)
     } catch (err) {
-      setStatus({ kind: 'error', message: errorMessage(err) })
+      // An account nothing has been sent to yet has been read: it holds nothing.
+      const empty = isHorizonNotFound(err)
+      if (empty) setUnread(false)
+      setStatus({ kind: 'error', message: empty ? EMPTY_WALLET_MESSAGE : errorMessage(err) })
     } finally {
       setLoading(false)
     }
@@ -290,8 +296,6 @@ export default function AssetsPage() {
   // The issuer the rest of the app already uses, rather than a constant typed
   // here — it is network-aware, so this card is correct on testnet too.
   const usdcIssuer = getUsdcIssuer()
-  // An account always holds an XLM balance, so none at all means it has not been read.
-  const unread = balances.length === 0
   const hasUsdc = hasTrustline(balances, 'USDC', usdcIssuer)
   const hasUsdy = hasTrustline(balances, 'USDY', USDY_MAINNET_ISSUER)
   const hasUsdt0 = hasTrustline(balances, 'USDT0', USDT0_MAINNET_ISSUER)

@@ -6,16 +6,9 @@
 import { Stat, panel } from '@/components/defi/screen'
 import { Pending, Tag, TokenIcon } from '@/components/ui/primitives'
 import { formatUsdc, type PerpsMarket } from '@/lib/perps'
-import type { GuardInspection, GuardVerdict } from '@/lib/priceGuard'
+import type { GuardInspection } from '@/lib/priceGuard'
 
 import { DOWN_TEXT, UP_TEXT, bpsPercent, usd } from './ui'
-
-/** Why the guard gives no price, in the space a number has. */
-const REFUSED: Record<Exclude<GuardVerdict, 'Accepted'>, string> = {
-  TooFewFreshFeeds: 'Out of date',
-  FeedsDisagree: 'Disagree',
-  UnknownAsset: 'Not priced',
-}
 
 export function MarketBar({
   market,
@@ -36,11 +29,10 @@ export function MarketBar({
 }) {
   const price = market?.price ?? null
   const agreed = inspection?.verdict === 'Accepted'
+  // Why they give no price is the Price guard panel's to say.
   const oracles =
     inspection &&
-    (inspection.verdict === 'Accepted'
-      ? `${inspection.readings.filter((r) => r.state === 'Fresh').length} of ${inspection.readings.length} agree`
-      : REFUSED[inspection.verdict])
+    (agreed ? `${inspection.readings.filter((r) => r.state === 'Fresh').length} of ${inspection.readings.length} agree` : 'Paused')
   const none = pending ? <Pending /> : '—'
 
   return (

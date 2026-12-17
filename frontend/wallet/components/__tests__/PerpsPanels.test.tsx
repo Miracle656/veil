@@ -52,10 +52,10 @@ describe('MarketBar', () => {
     return text
   }
 
-  it('says why the guard gives no price, and nothing when it could not be read', () => {
+  it('says how many oracles agree, and claims nothing when they could not be read', () => {
     expect(oracles(inspected('Accepted', ['Fresh', 'Fresh', 'Outlier'], dollars(0.12)))).toBe('2 of 3 agree')
-    expect(oracles(inspected('TooFewFreshFeeds', ['Fresh', 'Stale', 'Stale']))).toBe('Out of date')
-    expect(oracles(inspected('FeedsDisagree', ['Fresh', 'Fresh', 'Fresh']))).toBe('Disagree')
+    expect(oracles(inspected('TooFewFreshFeeds', ['Fresh', 'Stale', 'Missing']))).toBe('Paused')
+    expect(oracles(inspected('FeedsDisagree', ['Fresh', 'Fresh', 'Fresh']))).toBe('Paused')
     expect(oracles(null)).toBe('—')
   })
 })

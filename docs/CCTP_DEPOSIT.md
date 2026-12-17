@@ -31,8 +31,11 @@ USDC has 6 decimals in a CCTP message and 7 on Stellar, so the amount that
 arrives is `(amount - feeExecuted) × 10` Stellar units.
 
 From the burn until Veil has delivered it, the browser remembers the source
-chain and the burn's transaction hash. If the page is closed in between, it
-offers to finish the transfer when it is next opened there.
+chain and the burn's transaction hash, in a list kept per wallet and network
+(`lib/unfinishedTransfers.ts`). The page waits 30 minutes, then offers each
+one to deliver later, and again whenever it is next opened there. Forgetting
+one only clears it from the list: the hash can still be pasted under "Already
+sent it?". Removing the wallet from the browser clears them all.
 
 Circle's Stellar guide sets both the mint recipient and the destination caller
 to the forwarder, and Veil delivers only messages that do. The page always
@@ -61,7 +64,7 @@ both chains, with nothing sent:
 | Avalanche Fuji | 1 | 43113 | no Fast | seconds | Not yet |
 | Unichain Sepolia | 10 | 1301 | 1.5 | about 20 minutes | Not yet |
 | Linea Sepolia | 11 | 59141 | 11 | 6 to 32 hours | Not yet |
-| World Chain Sepolia | 14 | 4801 | 1.3 | about 20 minutes | Not yet |
+| World Chain Sepolia | 14 | 4801 | 1.3 | 20 to 80 minutes | Not yet |
 
 The fees are Circle's sandbox quotes that day; the page asks for them live. An
 EVM wallet that does not know a chain is offered it, and is asked where it is
@@ -119,6 +122,7 @@ sequence number. `CCTP_RELAYER_RPC_URL` is optional. Unset, the route answers
 |---|---|
 | `frontend/wallet/lib/cctp.ts` | Shared by both sides: Circle's addresses, the hook data, reading a message, the deposit check, the burn's calldata, Circle's fee quote |
 | `frontend/wallet/lib/cctpChains.ts` | The source chains: addresses, gas, fees and times |
+| `frontend/wallet/lib/unfinishedTransfers.ts` | The transfers this browser has sent or been given that have not arrived, per wallet |
 | `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the burn, where it lands, asking Veil to deliver |
 | `frontend/wallet/app/api/cctp/deliver/route.ts` | The delivery route |
 | `frontend/wallet/app/receive/other-chain/page.tsx` | The page |

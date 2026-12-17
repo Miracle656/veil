@@ -42,11 +42,14 @@ export function BridgeRoute({
   stage = 'rest',
   from,
   onPick,
+  locked = false,
 }: {
   stage?: BridgeStage
   from: SourceChain
   /** Choose another chain to come from. Without it, the first stop is only a picture. */
   onPick?: () => void
+  /** It cannot be chosen now. The button stays, so the focus it holds is not lost. */
+  locked?: boolean
 }) {
   const now = AT_STOP[stage]
   return (
@@ -77,7 +80,13 @@ export function BridgeRoute({
       <ol className="veil-bridge__words" aria-label="The way in">
         <li data-now={now === 0 || undefined}>
           {onPick ? (
-            <button type="button" className="veil-bridge__pick" aria-haspopup="dialog" onClick={onPick}>
+            <button
+              type="button"
+              className="veil-bridge__pick"
+              aria-haspopup="dialog"
+              aria-disabled={locked || undefined}
+              onClick={onPick}
+            >
               <strong>{from.name}</strong>
               <ChevronDown size={14} strokeWidth={2.2} aria-hidden="true" />
             </button>

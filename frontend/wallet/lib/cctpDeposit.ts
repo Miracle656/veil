@@ -16,12 +16,21 @@ import {
   fastMaxFee,
   type SourceChain,
 } from './cctp'
+import { forgetUnfinished, keepUnfinished, type Unfinished } from './unfinishedTransfers'
 
 /** The EIP-1193 provider an EVM wallet injects. */
 export type Eip1193 = { request(args: { method: string; params?: unknown }): Promise<unknown> }
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+/** Wait `ms`, or until `signal` says not to. */
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
 
 export function injectedEvm(): Eip1193 | null {
   if (typeof window === 'undefined') return null
@@ -130,30 +139,6 @@ export async function depositRecipient(opts: {
   }
 }
 
-const UNFINISHED = 'veil_unfinished_transfer'
-
-/** A transfer that left its chain and has not been delivered on Stellar yet. */
-export type Unfinished = { domain: number; hash: string }
-
-/** Kept until it is delivered, so that leaving the screen while it crosses does not lose it. Null forgets it. */
-export function keepUnfinished(transfer: Unfinished | null): void {
-  try {
-    if (transfer) localStorage.setItem(UNFINISHED, JSON.stringify(transfer))
-    else localStorage.removeItem(UNFINISHED)
-  } catch {
-    // Blocked storage. The EVM wallet still lists the transaction, to paste.
-  }
-}
-
-export function unfinishedTransfer(): Unfinished | null {
-  try {
-    const { domain, hash } = JSON.parse(localStorage.getItem(UNFINISHED) ?? '{}') as Partial<Unfinished>
-    return typeof domain === 'number' && typeof hash === 'string' ? { domain, hash } : null
-  } catch {
-    return null
-  }
-}
-
 /** A transaction that was mined and failed, so it moved nothing. */
 class Reverted extends Error {}
 
@@ -175,19 +160,21 @@ export type DepositStep = 'approving' | 'burning'
  * Burn `amount` (6-decimal units) of USDC on `chain` for `recipient` on
  * Stellar: approve Circle's token messenger if needed, then burn. Fast when
  * `feeBps` is given, else Standard. Resolves with the burn's hash once it is
- * confirmed on the source chain.
+ * confirmed on the source chain. From the moment it is sent until it is
+ * delivered it is kept for `wallet` (lib/unfinishedTransfers.ts).
  */
 export async function sendDeposit(opts: {
   provider: Eip1193
   chain: SourceChain
   from: string
+  wallet: string
   recipient: string
   amount: bigint
   feeBps: number | null
   onStep: (step: DepositStep, hash?: string) => void
   sleep?: (ms: number) => Promise<void>
 }): Promise<string> {
-  const { provider, chain, from, recipient, amount, feeBps, onStep, sleep = pause } = opts
+  const { provider, chain, from, wallet, recipient, amount, feeBps, onStep, sleep = pause } = opts
   const allowance = await readUint(provider, chain.usdc, encodeAllowance(from, chain.tokenMessenger))
   if (allowance < amount) {
     onStep('approving')
@@ -203,11 +190,11 @@ export async function sendDeposit(opts: {
     params: [{ from, to: chain.tokenMessenger, data: encodeDepositForBurnWithHook(burn) }],
   })) as string
   onStep('burning', hash)
-  keepUnfinished({ domain: chain.domain, hash })
+  keepUnfinished(wallet, { domain: chain.domain, hash })
   try {
     await confirmed(provider, chain, hash, sleep)
   } catch (error) {
-    if (error instanceof Reverted) keepUnfinished(null)
+    if (error instanceof Reverted) forgetUnfinished(wallet, hash)
     throw error
   }
   return hash
@@ -231,22 +218,37 @@ export async function askDelivery(domain: number, transactionHash: string, fetch
   throw new Error(body.error ?? `Veil could not deliver it (HTTP ${res.status}).`)
 }
 
-/** Ask every `intervalMs` until it is delivered, or until `timeoutMs` has passed. */
+type Waiting = {
+  /** Stops asking. A question already asked is still answered, as that may be the delivery. */
+  signal?: AbortSignal
+  intervalMs?: number
+  timeoutMs?: number
+  fetchImpl?: Fetch
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+  now?: () => number
+}
+
+/**
+ * Ask every `intervalMs` until it is delivered, and then forget it for
+ * `wallet`. Null when it is still on its way after `timeoutMs`, or when the
+ * wait was stopped: it can be asked for again at any time.
+ */
 export async function waitForDelivery(
-  domain: number,
-  transactionHash: string,
+  wallet: string,
+  { domain, hash }: Unfinished,
   onWaiting: (detail: string) => void,
-  { intervalMs = 5000, timeoutMs = 30 * 60_000, fetchImpl = fetch as Fetch, sleep = pause, now = Date.now } = {},
-): Promise<Delivered> {
+  { signal, intervalMs = 5000, timeoutMs = 30 * 60_000, fetchImpl = fetch, sleep = pause, now = Date.now }: Waiting = {},
+): Promise<Delivered | null> {
   const until = now() + timeoutMs
   for (;;) {
-    const answer = await askDelivery(domain, transactionHash, fetchImpl)
+    const answer = await askDelivery(domain, hash, fetchImpl)
     if (answer.status !== 'waiting') {
-      if (unfinishedTransfer()?.hash === transactionHash) keepUnfinished(null)
+      forgetUnfinished(wallet, hash)
       return answer
     }
     onWaiting(answer.detail)
-    if (now() >= until) throw new Error('Circle has not attested it yet. Paste the transaction below to try again later.')
-    await sleep(intervalMs)
+    if (signal?.aborted || now() >= until) return null
+    await sleep(intervalMs, signal)
+    if (signal?.aborted) return null
   }
 }

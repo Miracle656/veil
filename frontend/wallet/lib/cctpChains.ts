@@ -18,6 +18,8 @@ export type SourceChain = {
   fast: boolean
   /** How long a Standard transfer from here takes to arrive. */
   standard: string
+  /** Standard can take longer than the page keeps asking, so the person has to come back for it. */
+  comeBack?: true
   /** Veil has delivered a real transfer from here. */
   tried?: true
 }
@@ -134,6 +136,7 @@ export const SOURCE_CHAINS: readonly SourceChain[] = [
     explorer: 'https://sepolia.lineascan.build',
     fast: true,
     standard: '6 to 32 hours',
+    comeBack: true,
   },
   {
     name: 'World Chain Sepolia',
@@ -145,6 +148,8 @@ export const SOURCE_CHAINS: readonly SourceChain[] = [
     rpcUrl: 'https://worldchain-sepolia.g.alchemy.com/public',
     explorer: 'https://sepolia.worldscan.org',
     fast: true,
-    standard: AFTER_ETHEREUM,
+    // It sends its blocks to Ethereum about once an hour, and then waits like the others.
+    standard: '20 to 80 minutes',
+    comeBack: true,
   },
 ]
