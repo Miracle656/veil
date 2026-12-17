@@ -1113,17 +1113,15 @@ export default function SendPage() {
   )
 
   return (
-    <div className="wallet-shell">
-      <main className="wallet-main">
-        <Job
-          step={step}
-          title={<Shout lines={['Send', 'money *']} thing="card" />}
-          lead="To any Stellar address. It arrives in seconds, and it can’t be undone."
-          side={beside}
-        >
-          {{ form, confirm: check, signing: wait, done, error: failed }[step]}
-        </Job>
-      </main>
+    <>
+      <Job
+        step={step}
+        title={<Shout lines={['Send', 'money *']} thing="card" />}
+        lead="To any Stellar address. It arrives in seconds, and it can’t be undone."
+        side={beside}
+      >
+        {{ form, confirm: check, signing: wait, done, error: failed }[step]}
+      </Job>
 
       {showPicker && (
         <ContactPicker
@@ -1143,6 +1141,6 @@ export default function SendPage() {
           onClose={() => setShowScanner(false)}
         />
       )}
-    </div>
+    </>
   )
 }

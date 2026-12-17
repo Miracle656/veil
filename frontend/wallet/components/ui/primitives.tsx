@@ -8,7 +8,9 @@
  * can adopt the look without touching the Stellar code underneath it.
  */
 import Image from 'next/image'
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import Link from 'next/link'
+import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 
 // ── Core wallet primitives ──────────────────────────────────────────────────
 
@@ -119,6 +121,37 @@ export function Row({
   ) : (
     <div className={classes}>{children}</div>
   )
+}
+
+/** A row that leads somewhere: its name, a line on what is there, and how it stands now. */
+export function RowLink({
+  name,
+  text,
+  value,
+  href,
+  onClick,
+}: {
+  name: ReactNode
+  text?: ReactNode
+  value?: ReactNode
+  /** A screen of the wallet's, or a whole web address, which opens in a tab of its own. */
+  href?: string
+  /** For what opens on the same page. */
+  onClick?: () => void
+}) {
+  const inside = (
+    <>
+      <span className="veil-words">
+        <strong>{name}</strong>
+        {text && <small>{text}</small>}
+      </span>
+      {value && <span className="veil-row__end">{value}</span>}
+      <ArrowUpRight size={20} strokeWidth={1.75} aria-hidden="true" />
+    </>
+  )
+  if (!href) return <button type="button" onClick={onClick} className="veil-row">{inside}</button>
+  if (/^https?:/.test(href)) return <a href={href} target="_blank" rel="noopener noreferrer" className="veil-row">{inside}</a>
+  return <Link href={href} className="veil-row">{inside}</Link>
 }
 
 // Every asset in the registry that has a real mark. The three that were
@@ -254,20 +287,54 @@ export function PageHeader({
   title,
   lead,
   action,
+  back,
 }: {
   title: string
   lead?: ReactNode
   /** Optional controls, on the right where there is room. */
   action?: ReactNode
+  /** The screen this one is under. */
+  back?: { href: string; name: string }
 }) {
   return (
     <header className="vw-head">
       <div className="min-w-0">
+        {back && (
+          <Link href={back.href} className="vw-backlink">
+            <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" /> {back.name}
+          </Link>
+        )}
         <h1 className="veil-title">{title}</h1>
         {lead ? <p className="veil-lead mt-3">{lead}</p> : null}
       </div>
       {action ? <div className="vw-actions">{action}</div> : null}
     </header>
+  )
+}
+
+/** A part of a screen: what it is on the left, what is in it on the right, stacked on a phone. */
+export function Part({
+  title,
+  lead,
+  action,
+  children,
+}: {
+  title: ReactNode
+  lead?: ReactNode
+  /** A link or a button that belongs to the whole part. */
+  action?: ReactNode
+  children: ReactNode
+}) {
+  const heading = useId()
+  return (
+    <section className="veil-part" aria-labelledby={heading}>
+      <header>
+        <h2 id={heading} className="veil-h2">{title}</h2>
+        {lead && <p className="veil-small">{lead}</p>}
+        {action}
+      </header>
+      <div className="min-w-0">{children}</div>
+    </section>
   )
 }
 

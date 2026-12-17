@@ -164,7 +164,7 @@ body {
 .veil-shout { font-size: clamp(2rem, 11.8cqi, 8.25rem); line-height: 1; text-transform: uppercase; }
 .veil-shout > span { display: block; }
 /* What a screen is called. */
-.veil-title { font-size: clamp(2.5rem, 4.6vw, 4rem); line-height: 1.02; text-transform: uppercase; }
+.veil-title { font-size: clamp(3rem, 6.2vw, 5.75rem); line-height: 1; text-transform: uppercase; text-wrap: balance; }
 /* The one number that matters on a screen. */
 .veil-figure { font-size: clamp(3rem, 6.4vw, 6rem); line-height: 1; overflow-wrap: anywhere; }
 .veil-h2 {
@@ -363,6 +363,17 @@ body {
   text-align: left;
 }
 :is(.veil-row, .vw-listrow):last-child { border-bottom: 0; }
+/* What a row says: a name, and a line under it. */
+.veil-words { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.veil-words > strong { font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
+.veil-words > small { font-size: 0.9375rem; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+/* What stands at the end of it. */
+.veil-row__end { flex-shrink: 0; max-width: 50%; font-size: 0.9375rem; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+/* One that leads somewhere. */
+:is(a, button).veil-row { cursor: pointer; }
+:is(a, button).veil-row > svg:last-child { flex-shrink: 0; transition: transform 220ms var(--ease); }
+:is(a, button).veil-row:hover > svg:last-child { transform: translate(2px, -2px); }
+:is(a, button).veil-row:hover .veil-words > strong { text-decoration: underline; text-underline-offset: 3px; }
 /* Names on the left, values on the right. */
 .veil-rows > div { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 1rem; }
 .veil-rows > div:first-child { border-top: 0; }
@@ -454,6 +465,19 @@ dialog.veil-sheet[open] { animation: veil-enter 320ms var(--ease) backwards; }
   transition: border-color 160ms var(--ease);
 }
 textarea.input-field { min-height: 104px; padding: 16px 20px; border-radius: 22px; line-height: 1.5; }
+select.input-field {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 48px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--fg) 50%), linear-gradient(-45deg, transparent 50%, var(--fg) 50%);
+  background-position: right 26px center, right 20px center;
+  background-repeat: no-repeat;
+  background-size: 6px 6px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+select.input-field option { background: var(--paper); color: var(--ink); }
+:is(input[type='checkbox'], input[type='radio']) { flex-shrink: 0; width: 20px; height: 20px; accent-color: var(--accent); }
 .input-field::placeholder { color: var(--faint); }
 .input-field:focus { border-color: var(--focus); }
 .input-field:disabled { color: var(--faint); cursor: not-allowed; }
@@ -619,24 +643,61 @@ input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; marg
 /* ── Layout of a screen ───────────────────────────────────────────────── */
 /* What a screen's parts measure themselves by, as the menu beside it folds and
    unfolds. Anything fixed to the window goes outside it. */
-.veil-page { container-type: inline-size; }
+.veil-page { width: 100%; max-width: 1240px; margin: 0 auto; padding: 24px 0; container-type: inline-size; }
+.veil-front .veil-page { padding: 0; }
 /* A screen with a form: what it is for, the form, and anything worth having
    beside them. They come in that order on a phone; where there is room the form
    stands on the right. Its wrapper is `veil-page` or `veil-feature`. */
 .veil-job { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'words' 'form' 'side'; align-items: start; padding-top: 8px; }
 .veil-job > [data-area='words'] { grid-area: words; display: grid; justify-items: start; gap: 16px; }
 .veil-job > [data-area='form'] { grid-area: form; }
-.veil-job > [data-area='side'] { grid-area: side; display: grid; gap: 36px; }
+.veil-job > [data-area='side'] { grid-area: side; display: grid; align-content: start; gap: 36px; }
+/* Where what is beside the form is what most people come for, a phone shows it first. */
+.veil-job[data-first='side'] { grid-template-areas: 'words' 'side' 'form'; }
 .veil-job .veil-shout { font-size: clamp(2.75rem, 15cqi, 4.5rem); animation: none; }
 /* Where the keyboard goes when one step takes the place of another. */
 .veil-job h2 { scroll-margin-top: 110px; outline: none; }
 /* Narrow, the title runs on, so that the form starts on the first screen. */
 @container (max-width: 859px) { .veil-job .veil-shout > span { display: inline; } }
 @container (min-width: 860px) {
-  .veil-job { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); grid-template-rows: auto 1fr; grid-template-areas: 'words form' 'side form'; gap: 40px 56px; padding-top: 20px; }
+  .veil-job, .veil-job[data-first='side'] { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); grid-template-rows: auto 1fr; grid-template-areas: 'words form' 'side form'; gap: 40px 56px; padding-top: 20px; }
   .veil-job > [data-area='words'] { gap: 20px; }
   .veil-job .veil-shout { font-size: clamp(5.5rem, 11.2cqi, 8.25rem); }
 }
+
+/* A part of a screen: what it is, and what is in it. Side by side where there
+   is room. Its page is a `veil-page`. */
+.veil-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 32px 0; border-top: 1px solid var(--line); }
+.veil-part > header { display: grid; align-content: start; justify-items: start; gap: 10px; }
+.vw-head + .veil-part { margin-top: 36px; }
+@container (min-width: 860px) {
+  .veil-part { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 56px; padding: 40px 0; }
+  /* The first row starts level with the heading. */
+  .veil-part > div > .veil-row:first-child, .veil-part > div > .veil-rows > div:first-child { padding-top: 4px; }
+}
+
+/* Outside the menu (components/ui/Front.tsx). */
+.veil-front { display: flex; flex-direction: column; min-height: 100svh; }
+.veil-front__bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; max-width: 1280px; min-height: 84px; margin: 0 auto; padding: 16px 20px; }
+.veil-front__main { display: grid; flex: 1; width: 100%; max-width: 1280px; margin: 0 auto; padding: 16px 20px 56px; }
+/* Its words in the middle of the window, as the website opens. */
+.veil-open { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 28px; text-align: center; }
+.veil-open .veil-shout { font-size: clamp(1.75rem, min(8.5vw, 15svh), 8.25rem); white-space: nowrap; }
+.veil-open[data-short] .veil-shout { font-size: clamp(2.5rem, min(17vw, 21svh), 10rem); }
+.veil-open .veil-lead { max-width: 44ch; }
+.veil-open .veil-form { width: min(100%, 460px); text-align: left; }
+.veil-open h2 { outline: none; }
+.veil-open__go { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.veil-open__small { display: grid; gap: 8px; max-width: 62ch; font-size: 0.9375rem; line-height: 1.55; color: var(--muted); text-wrap: pretty; }
+
+/* What a new visitor is told first: a window full of one colour for each thing. */
+dialog.veil-tour { width: 100vw; max-width: none; height: 100dvh; max-height: none; border: 0; overflow-y: auto; }
+.veil-tour__page { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 1280px; min-height: 100%; margin: 0 auto; padding: 24px 20px 32px; }
+.veil-tour__words { display: grid; align-content: center; gap: 24px; flex: 1; }
+.veil-tour .veil-shout { font-size: clamp(2.75rem, min(21vw, 24svh), 13rem); }
+.veil-tour .veil-lead { color: var(--fg); }
+.veil-tour__go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.veil-tour__go > span { margin-left: auto; font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .wallet-shell { min-height: 100dvh; display: flex; flex-direction: column; }
 /* Screens outside the menu (onboarding, lock, recovery) have this bar of

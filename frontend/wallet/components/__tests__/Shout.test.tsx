@@ -14,4 +14,11 @@ describe('Shout', () => {
     expect(heading.querySelector('img')!.getAttribute('alt')).toBe('')
     expect(screen.getByRole('heading', { name: 'Bring in USDC to Stellar' })).toBe(heading)
   })
+
+  it('puts each object where its own star is', () => {
+    render(<Shout lines={['For everyday * money', 'on Stellar *']} thing={['card', 'XLM']} />)
+    const [first, second] = Array.from(screen.getByRole('heading', { level: 1 }).children)
+    expect(first.querySelector('.veil-obj--card')).not.toBeNull()
+    expect(second.querySelector('[data-coin="XLM"]')).not.toBeNull()
+  })
 })

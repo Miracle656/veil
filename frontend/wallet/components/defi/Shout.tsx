@@ -29,16 +29,29 @@ function Thing({ is }: { is: ShoutThing }) {
   )
 }
 
-export function Shout({ id, lines, thing }: { id?: string; lines: readonly string[]; thing: ShoutThing }) {
+export function Shout({ id, lines, thing = [] }: {
+  id?: string
+  lines: readonly string[]
+  /** What stands at the `*`, or a list when there is more than one. */
+  thing?: ShoutThing | readonly ShoutThing[]
+}) {
+  const things = [thing].flat()
+  let placed = 0
   return (
     <h1 id={id} className="veil-shout veil-enter">
       {lines.map((line) => {
         const [before, after] = line.split('*')
+        // The object keeps to the word before it: on a phone, where the lines
+        // run on, it would otherwise stand alone at the start of one.
+        const word = before.trimEnd().lastIndexOf(' ') + 1
         return (
           // A space between lines, so it reads as a sentence where the lines are not seen.
           <span key={line}>
-            {before}
-            {after !== undefined && <Thing is={thing} />}
+            {before.slice(0, word)}
+            <span className="whitespace-nowrap">
+              {before.slice(word)}
+              {after !== undefined && <Thing is={things[placed++]} />}
+            </span>
             {after}{' '}
           </span>
         )

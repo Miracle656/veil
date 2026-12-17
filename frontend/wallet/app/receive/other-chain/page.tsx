@@ -19,6 +19,7 @@ import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
 import { ArrowUpRight, Check, ChevronDown, Link2 } from 'lucide-react'
 
+import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { BridgeRoute, type BridgeStage } from '@/components/defi/BridgeRoute'
 import { ChainMark } from '@/components/defi/ChainMark'
 import { ChainPicker } from '@/components/defi/ChainPicker'
@@ -647,12 +648,10 @@ export default function OtherChainPage() {
               On testnet only for now
             </h2>
             <p className="veil-text">
-              Deposits from other chains do not work on mainnet yet. Switch the wallet to testnet in Settings to try one
-              with test money.
+              Deposits from other chains do not work on mainnet yet. Switch the wallet to testnet to try one with test
+              money.
             </p>
-            <Link href="/settings" className="btn-gold">
-              Open Settings
-            </Link>
+            <NetworkSwitcher />
           </section>
         )}
 

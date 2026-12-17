@@ -328,7 +328,7 @@ function DashboardPageContent() {
   return (
     <div className="wallet-shell">
 
-      <main className="wallet-main">
+      <div className="wallet-main">
         {/* The card below says it to the eye. */}
         <h1 className="sr-only">Your wallet</h1>
 
@@ -578,7 +578,7 @@ function DashboardPageContent() {
           {multisigAvailable ? <Link className="vw-link" href="/multisig">Multisig</Link> : null}
           <button type="button" className="vw-link" onClick={() => setShowConnectDapp(true)}>Connect dApp</button>
         </nav>
-      </main>
+      </div>
 
       {selectedTx && (
         <TxDetailSheet tx={selectedTx} onClose={() => setSelectedTx(null)} />
@@ -610,7 +610,7 @@ function DashboardPageContent() {
 
 export default function DashboardPage() {
   return (
-    <Suspense fallback={<div className="wallet-shell"><main className="wallet-main" /></div>}>
+    <Suspense fallback={<div className="wallet-shell"><div className="wallet-main" /></div>}>
       <DashboardPageContent />
     </Suspense>
   )

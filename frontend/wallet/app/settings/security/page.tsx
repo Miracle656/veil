@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { ChevronLeft, LockKeyhole, Check } from 'lucide-react'
+
+import { PageHeader, Part } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import {
   type IdleTimeout,
@@ -17,14 +17,13 @@ function optionLabel(option: IdleTimeout): string {
 }
 
 const OPTION_DESC: Record<string, string> = {
-  '5': 'Most secure',
-  '15': 'Recommended',
-  '30': 'Relaxed',
-  never: 'Not recommended — auto-lock disabled',
+  '5': 'The safest',
+  '15': 'Right for most people',
+  '30': 'Asks less often',
+  never: 'Not recommended',
 }
 
 export default function SecuritySettingsPage() {
-  const router = useRouter()
   useInactivityLock()
 
   // Read the persisted value after mount to avoid a hydration mismatch.
@@ -39,76 +38,31 @@ export default function SecuritySettingsPage() {
   }
 
   return (
-    <div className="wallet-shell" style={{ padding: '1.5rem 1.25rem 4rem' }}>
-      <div style={{ maxWidth: 480, width: '100%', margin: '0 auto' }}>
-        {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.75rem' }}>
-          <button
-            type="button"
-            onClick={() => router.push('/settings')}
-            aria-label="Back to settings"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', padding: 0 }}
-          >
-            <ChevronLeft size={22} strokeWidth={1.75} />
-          </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--fg)' }}>
-            Security
-          </h1>
-        </div>
+    <div className="veil-page">
+      <PageHeader title="Security" back={{ href: '/settings', name: 'Settings' }} />
 
-        {/* Auto-lock section */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.5rem' }}>
-          <LockKeyhole size={16} color="var(--accent)" strokeWidth={1.75} />
-          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'var(--muted)' }}>
-            Auto-lock
-          </p>
-        </div>
-        <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6, marginBottom: '1rem' }}>
-          Lock the wallet and require your passkey again after a period of inactivity. Switching
-          tabs or apps restarts the timer.
-        </p>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-          {IDLE_TIMEOUT_OPTIONS.map((option) => {
-            const isSelected = option === selected
-            return (
-              <button
-                key={String(option)}
-                type="button"
-                onClick={() => choose(option)}
-                className="card"
-                aria-pressed={isSelected}
-                style={{
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  width: '100%',
-                  background: 'var(--card)',
-                  border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--line)'}`,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-                  <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'var(--fg)' }}>
-                      {optionLabel(option)}
-                    </p>
-                    <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.25rem' }}>
-                      {OPTION_DESC[String(option)]}
-                    </p>
-                  </div>
-                  {isSelected && <Check size={18} color="var(--accent)" strokeWidth={2} style={{ flexShrink: 0 }} />}
-                </div>
-              </button>
-            )
-          })}
-        </div>
+      <Part
+        title="Lock by itself"
+        lead="Veil asks for your passkey again after this long with nothing happening. Switching tabs or apps starts the time again."
+      >
+        <fieldset className="veil-options">
+          <legend className="sr-only">Lock after</legend>
+          {IDLE_TIMEOUT_OPTIONS.map((option) => (
+            <label key={String(option)} className="veil-option">
+              <input type="radio" name="idle-lock" className="sr-only" checked={option === selected} onChange={() => choose(option)} />
+              <strong>{optionLabel(option)}</strong>
+              <span>{OPTION_DESC[String(option)]}</span>
+            </label>
+          ))}
+        </fieldset>
 
         {selected === 'never' && (
-          <p style={{ fontSize: '0.75rem', color: 'rgba(252,165,165,0.9)', marginTop: '1rem', lineHeight: 1.5 }}>
-            With auto-lock off, anyone with access to this device can use your wallet without
-            re-verifying. Only choose this on a device you fully trust.
+          <p role="status" className="vw-notice vw-notice--warn mt-5">
+            Anyone who can use this device can now use your wallet without your passkey. Choose this only on a device
+            nobody else touches.
           </p>
         )}
-      </div>
+      </Part>
     </div>
   )
 }
