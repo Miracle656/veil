@@ -38,9 +38,9 @@ import { isNairaNetwork } from '@/lib/ngn'
 import { detectNetwork, MOBILE_NETWORKS } from '@/lib/nigerianNetworks'
 import { walletSession } from '@/lib/walletStorage'
 
-const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--warm-grey)', display: 'block', marginBottom: '0.5rem' }
+const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem' }
 const small: React.CSSProperties = { fontSize: '0.75rem', color: 'rgba(214,210,196,0.6)', lineHeight: 1.5 }
-const heading: React.CSSProperties = { fontSize: '0.9375rem', fontWeight: 600, color: 'var(--off-white)', marginBottom: '0.9rem' }
+const heading: React.CSSProperties = { fontSize: '0.9375rem', fontWeight: 600, color: 'var(--fg)', marginBottom: '0.9rem' }
 const mono: React.CSSProperties = { fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', wordBreak: 'break-all', opacity: 0.75 }
 
 const every = (days: number) => (days === 1 ? 'Every day' : days === 7 ? 'Every week' : 'Every 30 days')
@@ -171,7 +171,7 @@ export default function AssistantAllowancePage() {
         <button
           onClick={() => router.back()}
           aria-label="Back"
-          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--warm-grey)', display: 'flex' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--muted)', display: 'flex' }}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
@@ -254,7 +254,7 @@ export default function AssistantAllowancePage() {
           {!isNairaNetwork() && <p style={small}>Airtime is available on mainnet only.</p>}
           {plans.length === 0 && <p style={small}>No top-ups yet.</p>}
           {plans.map((plan) => (
-            <div key={plan.id} style={{ borderTop: '1px solid var(--border-dim)', padding: '0.8rem 0' }}>
+            <div key={plan.id} style={{ borderTop: '1px solid var(--line)', padding: '0.8rem 0' }}>
               <p style={{ fontSize: '0.9375rem', fontWeight: 600 }}>
                 ₦{plan.amountNgn.toLocaleString('en-US')} · {plan.network} · {plan.phone}
               </p>
@@ -274,7 +274,7 @@ export default function AssistantAllowancePage() {
             </div>
           ))}
 
-          <div style={{ borderTop: '1px solid var(--border-dim)', marginTop: '0.5rem', paddingTop: '1rem' }}>
+          <div style={{ borderTop: '1px solid var(--line)', marginTop: '0.5rem', paddingTop: '1rem' }}>
             <label style={label} htmlFor="plan-phone">Phone number</label>
             <input
               id="plan-phone" className="input-field" inputMode="numeric" autoComplete="off" value={phone}

@@ -14,6 +14,8 @@ import { Keypair } from '@stellar/stellar-sdk'
 import { bytesToHex, hexToBytes } from '@/lib/cctp'
 import fixture from '@/lib/__tests__/fixtures/cctp-base-sepolia-to-stellar.json'
 
+import { SOURCE_CHAINS } from '@/lib/cctp'
+
 import { GET, POST } from '../route'
 
 const KEY = 'CCTP_RELAYER_SECRET_KEY'
@@ -60,22 +62,28 @@ describe('with a fee payer key', () => {
     process.env[KEY] = relayer.secret()
   })
 
-  it("gives the fee payer address, the source chains and Circle's Fast fee, and never the key", async () => {
-    circleAnswers(200, [{ finalityThreshold: 1000, minimumFee: 1.3 }, { finalityThreshold: 2000, minimumFee: 0 }])
+  it("gives the fee payer address, the source chains and Circle's Fast fee for each, and never the key", async () => {
+    const stub = circleAnswers(200, [{ finalityThreshold: 1000, minimumFee: 1.3 }, { finalityThreshold: 2000, minimumFee: 0 }])
     const res = await GET()
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body).toEqual({
       relayer: relayer.publicKey(),
       network: 'testnet',
-      sources: [{ name: 'Base Sepolia', domain: 6, fastFeeBps: 1.3 }],
+      sources: SOURCE_CHAINS.map(({ name, domain, fast }) => ({ name, domain, fastFeeBps: fast ? 1.3 : null })),
     })
     expect(JSON.stringify(body)).not.toContain(relayer.secret())
+
+    // Circle limits how often it is asked, so a second visit is answered from the first.
+    const asked = stub.mock.calls.length
+    expect(asked).toBe(SOURCE_CHAINS.filter((c) => c.fast).length)
+    expect((await (await GET()).json()).sources).toEqual(body.sources)
+    expect(stub).toHaveBeenCalledTimes(asked)
   })
 
   it.each([
     ['no body', undefined],
-    ['an unknown source chain', { sourceDomain: 0, transactionHash: BURN }],
+    ['a source chain it does not deliver from', { sourceDomain: 5, transactionHash: BURN }],
     ['a hash that is not one', { sourceDomain: 6, transactionHash: '0x1234' }],
     ['a missing hash', { sourceDomain: 6 }],
   ])('refuses %s', async (_case, body) => {

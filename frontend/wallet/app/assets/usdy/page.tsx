@@ -22,7 +22,7 @@ export default function UsdyExplainerPage() {
             background: 'none',
             border: 'none',
             cursor: 'pointer',
-            color: 'var(--warm-grey)',
+            color: 'var(--muted)',
             display: 'flex',
             padding: '0.25rem',
           }}
@@ -42,7 +42,7 @@ export default function UsdyExplainerPage() {
           style={{
             fontWeight: 500,
             fontSize: '0.875rem',
-            color: 'var(--warm-grey)',
+            color: 'var(--muted)',
           }}
         >
           Asset detail · USDY
@@ -74,7 +74,7 @@ export default function UsdyExplainerPage() {
               justifyContent: 'center',
               fontSize: '1.5rem',
               fontWeight: 700,
-              color: 'var(--gold)',
+              color: 'var(--accent)',
               letterSpacing: '0.05em',
             }}
           >
@@ -87,7 +87,7 @@ export default function UsdyExplainerPage() {
                 fontFamily: 'Lora, Georgia, serif',
                 fontSize: '1.625rem',
                 fontWeight: 600,
-                color: 'var(--off-white)',
+                color: 'var(--fg)',
                 marginBottom: '4px',
               }}
             >
@@ -98,7 +98,7 @@ export default function UsdyExplainerPage() {
                 style={{
                   fontFamily: 'Inconsolata, monospace',
                   fontSize: '0.8125rem',
-                  color: 'var(--gold)',
+                  color: 'var(--accent)',
                   background: 'rgba(253,218,36,0.1)',
                   padding: '2px 8px',
                   borderRadius: '6px',
@@ -107,7 +107,7 @@ export default function UsdyExplainerPage() {
               >
                 {USDY_EXPLAINER.code}
               </span>
-              <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)' }}>
+              <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
                 Tokenized Real-World Asset
               </span>
             </div>
@@ -120,26 +120,26 @@ export default function UsdyExplainerPage() {
             style={{
               fontSize: '0.9375rem',
               fontWeight: 600,
-              color: 'var(--off-white)',
+              color: 'var(--fg)',
               marginBottom: '0.5rem',
             }}
           >
             What is USDY?
           </h2>
-          <p style={{ fontSize: '0.9375rem', lineHeight: 1.55, color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+          <p style={{ fontSize: '0.9375rem', lineHeight: 1.55, color: 'var(--fg)', marginBottom: '0.75rem' }}>
             {USDY_EXPLAINER.whatItIs}
           </p>
           <div
             style={{
               padding: '0.75rem',
-              background: 'rgba(255,255,255,0.03)',
+              background: 'var(--card)',
               borderRadius: '8px',
-              border: '1px solid var(--border-dim)',
+              border: '1px solid var(--line)',
               fontSize: '0.8125rem',
-              color: 'rgba(246,247,248,0.7)',
+              color: 'var(--muted)',
             }}
           >
-            <strong style={{ color: 'var(--teal)' }}>Backing:</strong> {USDY_EXPLAINER.backedBy}
+            <strong style={{ color: 'var(--up)' }}>Backing:</strong> {USDY_EXPLAINER.backedBy}
           </div>
         </div>
 
@@ -149,20 +149,20 @@ export default function UsdyExplainerPage() {
             style={{
               fontSize: '0.9375rem',
               fontWeight: 600,
-              color: 'var(--off-white)',
+              color: 'var(--fg)',
               marginBottom: '0.5rem',
             }}
           >
             Issuer and disclosures
           </h2>
-          <p style={{ fontSize: '0.875rem', color: 'var(--off-white)', marginBottom: '0.5rem' }}>
-            Issued by <strong style={{ color: 'var(--gold)' }}>{USDY_EXPLAINER.issuerName}</strong>
+          <p style={{ fontSize: '0.875rem', color: 'var(--fg)', marginBottom: '0.5rem' }}>
+            Issued by <strong style={{ color: 'var(--accent)' }}>{USDY_EXPLAINER.issuerName}</strong>
           </p>
           <p
             style={{
               fontSize: '0.75rem',
               fontFamily: 'Inconsolata, monospace',
-              color: 'rgba(246,247,248,0.45)',
+              color: 'var(--muted)',
               wordBreak: 'break-all',
               marginBottom: '0.875rem',
             }}
@@ -218,13 +218,13 @@ export default function UsdyExplainerPage() {
             style={{
               fontSize: '0.9375rem',
               fontWeight: 600,
-              color: 'var(--off-white)',
+              color: 'var(--fg)',
               marginBottom: '0.5rem',
             }}
           >
             How value accrues
           </h2>
-          <p style={{ fontSize: '0.9375rem', lineHeight: 1.55, color: 'var(--off-white)' }}>
+          <p style={{ fontSize: '0.9375rem', lineHeight: 1.55, color: 'var(--fg)' }}>
             {USDY_EXPLAINER.howValueAccrues}
           </p>
         </div>
@@ -260,13 +260,13 @@ export default function UsdyExplainerPage() {
                   padding: '10px 12px',
                   background: 'rgba(0,0,0,0.2)',
                   borderRadius: '8px',
-                  border: '1px solid rgba(255, 255, 255, 0.06)',
+                  border: '1px solid var(--line)',
                 }}
               >
-                <div style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--off-white)', marginBottom: '3px' }}>
+                <div style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--fg)', marginBottom: '3px' }}>
                   {risk.title}
                 </div>
-                <div style={{ fontSize: '0.8125rem', lineHeight: 1.5, color: 'rgba(246,247,248,0.7)' }}>
+                <div style={{ fontSize: '0.8125rem', lineHeight: 1.5, color: 'var(--muted)' }}>
                   {risk.description}
                 </div>
               </div>
@@ -277,9 +277,9 @@ export default function UsdyExplainerPage() {
             style={{
               marginTop: '1rem',
               paddingTop: '0.875rem',
-              borderTop: '1px solid rgba(255,255,255,0.06)',
+              borderTop: '1px solid var(--line)',
               fontSize: '0.75rem',
-              color: 'rgba(246,247,248,0.4)',
+              color: 'var(--muted)',
               lineHeight: 1.4,
             }}
           >
@@ -300,7 +300,7 @@ export default function UsdyExplainerPage() {
               gap: '10px',
               cursor: 'pointer',
               fontSize: '0.8125rem',
-              color: 'rgba(246,247,248,0.75)',
+              color: 'var(--muted)',
               lineHeight: 1.4,
             }}
           >

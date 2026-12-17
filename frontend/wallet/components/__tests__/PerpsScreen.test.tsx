@@ -1,0 +1,169 @@
+/** The perps screen (app/perps), with stand-ins for the network and the passkey. */
+import * as React from 'react'
+import { TextDecoder, TextEncoder } from 'util'
+Object.assign(globalThis, { React, TextDecoder, TextEncoder })
+
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+
+let mockQuery = ''
+jest.mock('next/navigation', () => {
+  const router = { push: jest.fn(), replace: jest.fn() }
+  return { useRouter: () => router, useSearchParams: () => new URLSearchParams(mockQuery) }
+})
+jest.mock('../../hooks/useInactivityLock', () => ({ useInactivityLock: () => {} }))
+
+// A second market with its own contract, whatever the wallet lists.
+jest.mock('../../lib/perpsMarkets', () => {
+  const real = jest.requireActual('../../lib/perpsMarkets')
+  const btc = { ...real.DEFAULT_MARKET, slug: 'btc', code: 'BTC', name: 'Bitcoin', contract: 'CBTC', digits: 2 }
+  const markets = [real.DEFAULT_MARKET, btc]
+  return { ...real, PERPS_MARKETS: markets, marketBySlug: (slug: string) => markets.find((m) => m.slug === slug) ?? markets[0] }
+})
+
+const mockReads = { market: jest.fn(), holdings: jest.fn(), units: jest.fn() }
+const mockOpen = jest.fn(async (..._args: unknown[]) => 'open-xdr')
+const mockClose = jest.fn(async (..._args: unknown[]) => 'close-xdr')
+const mockReturned = jest.fn()
+jest.mock('../../lib/perps', () => ({
+  ...jest.requireActual('../../lib/perps'),
+  readMarket: (_net: unknown, contract: string) => mockReads.market(contract),
+  readHoldings: (_net: unknown, contract: string) => mockReads.holdings(contract),
+  buildOpenXdr: (...args: unknown[]) => mockOpen(...args),
+  buildCloseXdr: (...args: unknown[]) => mockClose(...args),
+  readReturned: () => mockReturned(),
+}))
+jest.mock('../../lib/perpsMarketData', () => ({
+  ...jest.requireActual('../../lib/perpsMarketData'),
+  readPrices: async () => [],
+  readDayChange: async () => null,
+  readTrades: async () => [],
+}))
+jest.mock('../../lib/priceGuard', () => ({
+  ...jest.requireActual('../../lib/priceGuard'),
+  readGuardInspection: async () => ({ verdict: 'Accepted', price: 1n, timestamp: 1, readings: [] }),
+}))
+jest.mock('../../lib/payPerUse', () => ({
+  spendingAccountAddress: () => 'GOWNER',
+  spendingUnits: () => mockReads.units(),
+  getTestUsdc: jest.fn(),
+}))
+const mockPasskey = jest.fn()
+jest.mock('../../lib/passkeyAuth', () => ({ ...jest.requireActual('../../lib/passkeyAuth'), requirePasskey: () => mockPasskey() }))
+const mockSend = jest.fn(async (_args: { xdr: string }) => 'f'.repeat(64))
+jest.mock('../../lib/sorobanTx', () => ({ signAndSubmitSorobanXdr: (args: { xdr: string }) => mockSend(args) }))
+
+import PerpsPage from '../../app/perps/page'
+import type { PerpsHolding, PerpsMarket } from '../../lib/perps'
+import { DEFAULT_MARKET } from '../../lib/perpsMarkets'
+import { walletLocal, walletSession } from '../../lib/walletStorage'
+
+const USDC = 10_000_000n
+const at = (price: bigint) =>
+  ({
+    config: { maxLeverage: 10, feeBps: 10n, holdBpsPerDay: 3n, maintBps: 100n, liqFeeBps: 20n, minCollateral: 1_000_000n, maxPositions: 10 },
+    pool: 300n * USDC, reserved: 0n, collateral: 0n, longSize: 0n, shortSize: 0n, price,
+  }) as PerpsMarket
+const XLM_PRICE = 12_000_000_000_000n
+const BTC_PRICE = 4_576_356_000_000_000_000n
+
+const position = { id: 1n, owner: 'GOWNER', long: true, collateral: 2n * USDC, size: 10n * USDC, entryPrice: BTC_PRICE, openedAt: 1 }
+const heldInBtc = {
+  position,
+  quote: { position, price: BTC_PRICE, pnl: 0n, holdFee: 0n, closeFee: 0n, equity: 19_900_000n, liquidationPrice: 3_700_000_000_000_000_000n, liquidatable: false },
+} as PerpsHolding
+
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+})
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  mockQuery = ''
+  localStorage.clear()
+  sessionStorage.clear()
+  window.history.replaceState(null, '', '/perps')
+  walletSession.setItem('invisible_wallet_address', 'CWALLET')
+  walletSession.setItem('veil_signer_secret', 'not a real key')
+  mockReads.market.mockImplementation(async (contract: string) => at(contract === 'CBTC' ? BTC_PRICE : XLM_PRICE))
+  mockReads.holdings.mockResolvedValue([])
+  mockReads.units.mockResolvedValue(10n * USDC)
+  mockPasskey.mockResolvedValue(undefined)
+  mockReturned.mockResolvedValue(7n)
+})
+
+const opened = async () => {
+  render(<PerpsPage />)
+  await screen.findByText('10.00 USDC to spend')
+}
+const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+
+describe('the perps screen', () => {
+  it('opens a trade in the market shown, after the passkey, and says which position it is', async () => {
+    mockQuery = 'market=btc'
+    await opened()
+    fireEvent.click(screen.getByRole('radio', { name: 'Short' }))
+    await act(async () => { fireEvent.click(button('Open 5x short')) })
+
+    expect(mockPasskey).toHaveBeenCalledTimes(1)
+    const [, contract, owner, long, collateral, leverage] = mockOpen.mock.calls[0]
+    expect([contract, owner, long, collateral, leverage]).toEqual(['CBTC', 'GOWNER', false, 2n * USDC, 5])
+    expect(mockSend.mock.calls[0][0].xdr).toBe('open-xdr')
+    expect((await screen.findByRole('status')).textContent).toContain('Opened a 5x short on BTC-USD with 2.00 USDC, as position 7.')
+  })
+
+  it('sends nothing when the passkey is cancelled', async () => {
+    mockPasskey.mockRejectedValue(Object.assign(new Error('The operation was cancelled.'), { name: 'NotAllowedError' }))
+    await opened()
+    await act(async () => { fireEvent.click(button('Open 5x long')) })
+    expect((await screen.findByRole('status')).textContent).toContain('Cancelled. Nothing was sent.')
+    expect(mockOpen).not.toHaveBeenCalled()
+    expect(mockSend).not.toHaveBeenCalled()
+  })
+
+  it('closes a position in its own market, whichever market is shown', async () => {
+    mockReads.holdings.mockImplementation(async (contract: string) => (contract === 'CBTC' ? [heldInBtc] : []))
+    mockReturned.mockResolvedValue(19_800_000n)
+    await opened()
+    const [close] = await screen.findAllByRole('button', { name: 'Close BTC-USD position 1' })
+    await act(async () => { fireEvent.click(close) })
+    const [, contract, , id] = mockClose.mock.calls[0]
+    expect([contract, id]).toEqual(['CBTC', 1n])
+    expect((await screen.findByRole('status')).textContent).toContain('Closed BTC-USD position 1. 1.98 USDC came back')
+  })
+
+  it('changes market in place, and remembers it on this device', async () => {
+    await opened()
+    expect(button(/^XLM-USD/).getAttribute('aria-haspopup')).toBe('dialog')
+    fireEvent.click(button(/^XLM-USD/))
+    const dialog = screen.getByRole('dialog', { name: 'Markets' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^BTC-USD/ }))
+    expect(window.location.search).toBe('?market=btc')
+    expect(walletLocal.getItem('veil_perps_market')).toBe('btc')
+  })
+
+  it('will not open a trade while the market has no agreed price', async () => {
+    mockReads.market.mockResolvedValue({ ...at(XLM_PRICE), price: null })
+    await opened()
+    await waitFor(() => expect(button('Open 5x long').disabled).toBe(true))
+    screen.getByText(/no agreed price for this market right now/)
+  })
+
+  it('does not call a balance it could not read none', async () => {
+    mockReads.units.mockRejectedValue(new Error('offline'))
+    render(<PerpsPage />)
+    await screen.findByText('— USDC to spend')
+    const account = screen.getByRole('region', { name: 'Your spending account' })
+    expect(within(account).getAllByText('could not be read').length).toBeGreaterThan(0)
+  })
+
+  it('reads the market the wallet knows, by its contract', async () => {
+    await opened()
+    expect(mockReads.market.mock.calls.map(([contract]) => contract)).toEqual([DEFAULT_MARKET.contract, 'CBTC'])
+  })
+})

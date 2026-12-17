@@ -26,7 +26,7 @@ const dim = 'rgba(246,247,248,0.4)'
 const inputStyle: React.CSSProperties = {
   width: '100%',
   background: 'rgba(0,0,0,0.25)',
-  border: '1px solid rgba(246,247,248,0.12)',
+  border: '1px solid var(--line)',
   borderRadius: 8,
   padding: '0.5rem 0.625rem',
   color: 'var(--off-white, #f6f7f8)',
@@ -138,7 +138,7 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
       className="card"
       style={{
         background: 'var(--surface, #16181b)',
-        border: '1px solid var(--border-dim, rgba(246, 247, 248, 0.12))',
+        border: '1px solid var(--line)',
         borderRadius: 14,
         padding: '1.25rem',
         marginTop: '1.25rem',
@@ -178,7 +178,7 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
         <div
           style={{
             background: 'rgba(0, 0, 0, 0.25)',
-            border: '1px solid rgba(246, 247, 248, 0.08)',
+            border: '1px solid var(--line)',
             borderRadius: 10,
             padding: '1rem',
             marginBottom: '1rem',
@@ -186,10 +186,10 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
             lineHeight: 1.5,
           }}
         >
-          <p style={{ margin: '0 0 0.5rem', color: 'rgba(246, 247, 248, 0.85)' }}>{disclosure.summary}</p>
+          <p style={{ margin: '0 0 0.5rem', color: 'var(--fg)' }}>{disclosure.summary}</p>
           <div style={{ marginBottom: '0.625rem' }}>
             <strong style={{ color: '#34d399', display: 'block', marginBottom: '0.25rem' }}>What is hidden:</strong>
-            <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'rgba(246, 247, 248, 0.75)' }}>
+            <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'var(--muted)' }}>
               {disclosure.hiddenGuarantees.map((item) => (
                 <li key={item}>{item}</li>
               ))}
@@ -199,7 +199,7 @@ function StealthSweepCardInner({ onSweepComplete }: StealthSweepCardProps) {
             <strong style={{ color: '#f87171', display: 'block', marginBottom: '0.25rem' }}>
               What an observer can still correlate:
             </strong>
-            <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'rgba(246, 247, 248, 0.75)' }}>
+            <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'var(--muted)' }}>
               {disclosure.observableLinkage.map((item) => (
                 <li key={item}>{item}</li>
               ))}
@@ -348,8 +348,8 @@ function SweepRow({
   return (
     <div
       style={{
-        background: 'rgba(246, 247, 248, 0.03)',
-        border: '1px solid rgba(246, 247, 248, 0.08)',
+        background: 'var(--card)',
+        border: '1px solid var(--line)',
         borderRadius: 10,
         padding: '0.875rem',
       }}
@@ -383,7 +383,7 @@ function SweepRow({
         </div>
       </div>
 
-      <div style={{ fontSize: '0.75rem', color: 'rgba(246, 247, 248, 0.6)', marginBottom: '0.75rem' }}>
+      <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginBottom: '0.75rem' }}>
         <div style={{ marginBottom: '0.25rem' }}>
           <span style={{ color: dim }}>One-time address: </span>
           <code style={{ wordBreak: 'break-all', fontSize: '0.6875rem' }}>{sweep.oneTimePublicKey}</code>

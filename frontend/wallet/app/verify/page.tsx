@@ -204,10 +204,10 @@ export default function VerifyPage() {
       <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
         {mainnetOnly && (
           <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[15px] font-semibold text-off-white mb-2">
+            <p className="text-[15px] font-semibold text-fg mb-2">
               Switch to mainnet to verify
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55">
+            <p className="text-[13px] leading-relaxed text-muted">
               Your NIN can be verified once, ever, and it gets tied to the wallet you verify
               from. Doing that on testnet would spend it on a wallet that only exists there,
               and your real one could never be verified afterwards. Switch network in
@@ -219,7 +219,7 @@ export default function VerifyPage() {
         {stage === 'who' && (
           <Card>
             <SectionLabel>Your details</SectionLabel>
-            <p className="text-[13px] leading-relaxed text-white/55 mt-3 mb-5">
+            <p className="text-[13px] leading-relaxed text-muted mt-3 mb-5">
               These go to our naira partner so they can match your NIN. Use the name exactly
               as it appears on your NIN record.
             </p>
@@ -246,7 +246,7 @@ export default function VerifyPage() {
         {stage === 'nin' && (
           <Card>
             <SectionLabel>National Identification Number</SectionLabel>
-            <p className="text-[13px] leading-relaxed text-white/55 mt-3 mb-5">
+            <p className="text-[13px] leading-relaxed text-muted mt-3 mb-5">
               Eleven digits. It is sent once to verify you and is never stored by Veil.
             </p>
             <input
@@ -255,7 +255,7 @@ export default function VerifyPage() {
               value={nin}
               onChange={(e) => setNin(e.target.value.replace(/\D/g, '').slice(0, NIN_LENGTH))}
               placeholder="00000000000"
-              className="w-full bg-surface-md border border-border-strong rounded-[14px] px-4 py-3 text-off-white tracking-[0.3em] font-mono outline-none focus:border-gold"
+              className="w-full bg-field border border-line rounded-[14px] px-4 py-3 text-fg tracking-[0.3em] font-mono outline-none focus:border-gold"
             />
             <div className="mt-6">
               <PrimaryAction
@@ -268,7 +268,7 @@ export default function VerifyPage() {
             <button
               type="button"
               onClick={() => setStage('who')}
-              className="w-full text-center text-[13px] text-white/45 mt-4 hover:text-white/70"
+              className="w-full text-center text-[13px] text-muted mt-4 hover:text-muted"
             >
               Edit my name
             </button>
@@ -280,18 +280,18 @@ export default function VerifyPage() {
           // Linq has this NIN against another reference, so there is nothing to
           // correct and nothing to retry.
           <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[15px] font-semibold text-off-white mb-2">
+            <p className="text-[15px] font-semibold text-fg mb-2">
               This NIN is already verified elsewhere
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-3">
+            <p className="text-[13px] leading-relaxed text-muted mb-3">
               Your NIN is fine. It is verified against a different customer reference — most
               likely one from an earlier wallet — and a NIN can only ever verify one.
               Retrying here cannot reach it.
             </p>
-            <p className="text-[12px] font-mono text-gold break-all mb-3">
+            <p className="text-[12px] font-mono text-accent break-all mb-3">
               Reference: {customerRef ?? '—'}
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55">
+            <p className="text-[13px] leading-relaxed text-muted">
               Send that reference to support. Once they have re-bound it, come back and this
               screen will finish without asking for your NIN again.
             </p>
@@ -300,10 +300,10 @@ export default function VerifyPage() {
 
         {stage === 'rejected' && noAnswer && failedPhase === 'provision' && (
           <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[15px] font-semibold text-off-white mb-2">
+            <p className="text-[15px] font-semibold text-fg mb-2">
               Couldn&apos;t reach the naira service
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+            <p className="text-[13px] leading-relaxed text-muted mb-5">
               The connection failed before anything was sent. Your NIN was never checked and
               nothing has been used up. Your details are fine as far as we know. Check your
               internet connection and try again in a moment.
@@ -314,10 +314,10 @@ export default function VerifyPage() {
 
         {stage === 'rejected' && noAnswer && failedPhase === 'kyc' && (
           <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[15px] font-semibold text-off-white mb-2">
+            <p className="text-[15px] font-semibold text-fg mb-2">
               The connection dropped while your NIN was being checked
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+            <p className="text-[13px] leading-relaxed text-muted mb-5">
               We do not know whether the check finished. Wait a minute, then tap the button
               below. If it went through, you will be marked as verified. If it did not, you
               can enter your NIN again. Please do not type it again before checking.
@@ -330,19 +330,19 @@ export default function VerifyPage() {
 
         {stage === 'rejected' && !noAnswer && !stranded && failedPhase === 'provision' && (
           <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[15px] font-semibold text-off-white mb-2">
+            <p className="text-[15px] font-semibold text-fg mb-2">
               Couldn&apos;t set up your details
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-3">
+            <p className="text-[13px] leading-relaxed text-muted mb-3">
               This failed before your NIN was sent, so it was never checked and nothing has
               been used up. The naira service would not accept the details on the previous
               screen — most often the email or the phone number.
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-3">
+            <p className="text-[13px] leading-relaxed text-muted mb-3">
               Check the email is one you can receive at, and try the phone in full
               international form, for example +2348030000000.
             </p>
-            {rejection && <p className="text-[12px] text-white/40 mb-5">{rejection}</p>}
+            {rejection && <p className="text-[12px] text-muted mb-5">{rejection}</p>}
             <PrimaryAction onClick={() => setStage('who')}>Edit my details</PrimaryAction>
           </Card>
         )}
@@ -352,15 +352,15 @@ export default function VerifyPage() {
             {/* The provider's own code when it sent one, and only then a generic
                 line. Guessing is how this screen came to tell people their name
                 was wrong when the name is never checked at all. */}
-            <p className="text-[15px] font-semibold text-off-white mb-2">
+            <p className="text-[15px] font-semibold text-fg mb-2">
               {failure?.title ?? "That NIN didn't verify"}
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-3">
+            <p className="text-[13px] leading-relaxed text-muted mb-3">
               {failure?.body
                 ?? 'Check the 11 digits against your NIN slip. Only the number is checked, so your name, its order and any middle names make no difference here.'}
             </p>
-            {rejection && <p className="text-[12px] text-white/40 mb-3">{rejection}</p>}
-            <p className="text-[12px] text-white/40 mb-5">
+            {rejection && <p className="text-[12px] text-muted mb-3">{rejection}</p>}
+            <p className="text-[12px] text-muted mb-5">
               Nothing was saved and your NIN has not been used up.
             </p>
             <PrimaryAction onClick={() => setStage('nin')}>Try again</PrimaryAction>
@@ -370,7 +370,7 @@ export default function VerifyPage() {
                 setNin('')
                 setStage('who')
               }}
-              className="w-full text-center text-[13px] text-white/45 mt-4 hover:text-white/70"
+              className="w-full text-center text-[13px] text-muted mt-4 hover:text-muted"
             >
               Edit my name
             </button>
@@ -379,8 +379,8 @@ export default function VerifyPage() {
 
         {stage === 'done' && (
           <Card>
-            <p className="text-[15px] font-semibold text-off-white mb-2">You&apos;re verified</p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+            <p className="text-[15px] font-semibold text-fg mb-2">You&apos;re verified</p>
+            <p className="text-[13px] leading-relaxed text-muted mb-5">
               This is a one-time check. You will not be asked again on this wallet.
             </p>
             <PrimaryAction onClick={() => router.replace(returnTo)}>Continue</PrimaryAction>
@@ -404,12 +404,12 @@ function Field({
 }) {
   return (
     <label className="flex flex-col gap-[6px]">
-      <span className="text-[12px] text-white/45">{label}</span>
+      <span className="text-[12px] text-muted">{label}</span>
       <input
         type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full bg-surface-md border border-border-dim rounded-[14px] px-4 py-3 text-off-white outline-none focus:border-gold"
+        className="w-full bg-field border border-line rounded-[14px] px-4 py-3 text-fg outline-none focus:border-gold"
       />
     </label>
   )

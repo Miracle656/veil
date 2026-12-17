@@ -26,15 +26,14 @@ export function CurrencyPicker({ className = '' }: { className?: string }) {
     setMounted(true)
   }, [])
 
-  if (!mounted) return <div className={`h-[26px] ${className}`} aria-hidden="true" />
+  if (!mounted) return <div className={`h-8 ${className}`} aria-hidden="true" />
 
   return (
-    <label className={`flex items-center gap-2 ${className}`}>
+    <label className={`veil-currency ${className}`}>
       <span className="sr-only">Display currency</span>
       <select
         value={code}
         onChange={(e) => setCurrency(e.target.value as (typeof CURRENCY_CODES)[number])}
-        className="w-full bg-[rgba(255,255,255,0.04)] border border-border-dim rounded-pill px-[10px] py-[5px] font-mono text-[11px] text-[rgba(246,247,248,0.6)] cursor-pointer outline-none"
         title={
           live
             ? 'Live exchange rate'
@@ -42,7 +41,7 @@ export function CurrencyPicker({ className = '' }: { className?: string }) {
         }
       >
         {CURRENCY_CODES.map((c) => (
-          <option key={c} value={c} className="bg-near-black">
+          <option key={c} value={c}>
             {CURRENCIES[c].symbol} {c}
           </option>
         ))}
@@ -50,7 +49,7 @@ export function CurrencyPicker({ className = '' }: { className?: string }) {
       {/* An offline rate is plausible, not accurate. Say so rather than let a
           stale figure pass for a live one. */}
       {!live && (
-        <span className="text-[10px] text-[rgba(246,247,248,0.35)] whitespace-nowrap" title="Offline rate">
+        <span title="Offline rate">
           approx
         </span>
       )}

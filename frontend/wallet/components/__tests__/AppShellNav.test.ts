@@ -17,7 +17,7 @@
  * trapping, Escape to close, aria-expanded) with @testing-library/react once
  * the Next.js router can be stubbed cleanly in the Jest environment.
  */
-import { NAV_DEFI, NAV_MAIN, NAV_FOOT, NAV_MULTISIG } from '../navItems'
+import { NAV_DEFI, NAV_MAIN, NAV_FOOT, NAV_MULTISIG, isDefiScreen } from '../navItems'
 import { DEFI_FEATURES } from '../../lib/defiFeatures'
 
 // ---------------------------------------------------------------------------
@@ -193,4 +193,25 @@ describe('Icon shape', () => {
       void label
     },
   )
+})
+
+// ---------------------------------------------------------------------------
+// 7. Which screens are DeFi's: switching to Basic on one goes home
+// ---------------------------------------------------------------------------
+
+describe('isDefiScreen', () => {
+  const working = DEFI_FEATURES.flatMap(({ works }) => (works ? [works.href] : []))
+
+  it.each([...NAV_DEFI.map(({ href }) => href), ...working])('%s is one, and so is anything under it', (href) => {
+    expect(isDefiScreen(href)).toBe(true)
+    expect(isDefiScreen(`${href}/more`)).toBe(true)
+  })
+
+  it.each(['/defiant', '/perpsx', '/poolside'])('%s only starts like one', (path) => {
+    expect(isDefiScreen(path)).toBe(false)
+  })
+
+  it.each([...NAV_MAIN, ...NAV_FOOT, NAV_MULTISIG].map(({ href }) => href))('%s is not', (href) => {
+    expect(isDefiScreen(href)).toBe(false)
+  })
 })

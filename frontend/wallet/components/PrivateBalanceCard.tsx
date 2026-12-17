@@ -63,7 +63,7 @@ export function PrivateBalanceCard({
           style={{
             fontSize: '13px',
             lineHeight: 1.6,
-            color: 'rgba(246,247,248,0.75)',
+            color: 'var(--muted)',
             border: '1px solid rgba(255,92,92,0.6)',
             background: 'rgba(255,92,92,0.06)',
             borderRadius: 12,
@@ -87,7 +87,7 @@ export function PrivateBalanceCard({
               padding: 0,
               cursor: 'pointer',
               fontSize: '12px',
-              color: 'rgba(246,247,248,0.5)',
+              color: 'var(--muted)',
               textDecoration: 'underline',
             }}
           >
@@ -97,15 +97,15 @@ export function PrivateBalanceCard({
         <span className="vw-meta">{statusCopy}</span>
       </div>
       {syncState === 'syncing' ? (
-        <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '14px 0' }}>
+        <p style={{ fontSize: '13px', color: 'var(--muted)', padding: '14px 0' }}>
           Scanning the pool for shielded notes — balances appear when the scan finishes.
         </p>
       ) : syncState === 'needs-history' ? (
-        <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '14px 0' }}>
+        <p style={{ fontSize: '13px', color: 'var(--muted)', padding: '14px 0' }}>
           Pool history is older than the RPC window. Connect the bootnode to finish syncing.
         </p>
       ) : balances.length === 0 ? (
-        <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '14px 0' }}>
+        <p style={{ fontSize: '13px', color: 'var(--muted)', padding: '14px 0' }}>
           No shielded balance yet.
         </p>
       ) : (

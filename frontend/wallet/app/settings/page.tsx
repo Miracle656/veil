@@ -42,9 +42,9 @@ type Section = 'overview' | 'add-signer' | 'guardian' | 'recovery-backup'
 function GlobeIcon() {
   return (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0 }}>
-      <circle cx="12" cy="12" r="9" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" />
-      <ellipse cx="12" cy="12" rx="4" ry="9" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" />
-      <path d="M3 12h18" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" />
+      <circle cx="12" cy="12" r="9" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" />
+      <ellipse cx="12" cy="12" rx="4" ry="9" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" />
+      <path d="M3 12h18" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" />
     </svg>
   )
 }
@@ -61,7 +61,7 @@ function ConnectedApps() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.625rem' }}>
         <p style={{
           fontSize: '0.8125rem',
-          color: 'color-mix(in srgb, var(--off-white) 60%, transparent)',
+          color: 'color-mix(in srgb, var(--fg) 60%, transparent)',
           fontWeight: 500,
         }}>
           Connected apps
@@ -73,7 +73,7 @@ function ConnectedApps() {
               background: 'none',
               border: 'none',
               fontSize: '0.75rem',
-              color: 'color-mix(in srgb, var(--off-white) 40%, transparent)',
+              color: 'color-mix(in srgb, var(--fg) 40%, transparent)',
               cursor: 'pointer',
               textDecoration: 'underline',
               padding: 0,
@@ -87,7 +87,7 @@ function ConnectedApps() {
       {/* Empty state */}
       {sessions.length === 0 && (
         <div className="card-md" style={{ textAlign: 'center', padding: '1.5rem' }}>
-          <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 30%, transparent)' }}>
+          <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--fg) 30%, transparent)' }}>
             No apps connected
           </p>
         </div>
@@ -123,10 +123,10 @@ function ConnectedApps() {
                   <GlobeIcon />
                 )}
                 <div style={{ minWidth: 0 }}>
-                  <p style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--off-white)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <p style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--fg)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {meta?.name ?? 'Unknown app'}
                   </p>
-                  <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 35%, transparent)', fontFamily: 'Inconsolata, monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 35%, transparent)', fontFamily: 'Inconsolata, monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {truncatedUrl}
                   </p>
                 </div>
@@ -139,7 +139,7 @@ function ConnectedApps() {
                   background: 'none',
                   border: 'none',
                   fontSize: '0.75rem',
-                  color: 'var(--teal)',
+                  color: 'var(--up)',
                   cursor: 'pointer',
                   textDecoration: 'underline',
                   flexShrink: 0,
@@ -487,7 +487,7 @@ export default function SettingsPage() {
       <nav className="wallet-nav">
         <button
           onClick={() => section === 'overview' ? router.push('/dashboard') : setSection('overview')}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
             <path d="M10 3L5 8l5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
@@ -509,10 +509,10 @@ export default function SettingsPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {/* Wallet address */}
               <div className="card">
-                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.5rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, marginBottom: '0.5rem' }}>
                   Wallet address
                 </p>
-                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', wordBreak: 'break-all', color: 'var(--off-white)' }}>
+                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', wordBreak: 'break-all', color: 'var(--fg)' }}>
                   {shortAddr}
                 </p>
               </div>
@@ -521,17 +521,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/settings/passkeys')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Passkeys</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       View and manage passkeys registered on this wallet
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -540,17 +540,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/settings/allowances')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Spending permissions</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Apps and contracts allowed to move your tokens without asking
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -559,17 +559,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/assets')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Assets and reserves</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Turn assets on or off, see the {TRUSTLINE_RESERVE_COST_XLM} XLM held for each, and get it back from empty ones
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -579,7 +579,7 @@ export default function SettingsPage() {
                 id="settings-fee-payer"
                 className="card"
                 onClick={() => router.push('/settings/fee-payer')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: prfDowngraded ? '1px solid rgba(220,38,38,0.35)' : '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: prfDowngraded ? '1px solid rgba(220,38,38,0.35)' : '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div style={{ minWidth: 0 }}>
@@ -598,14 +598,14 @@ export default function SettingsPage() {
                         />
                       )}
                     </div>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       {prfDowngraded
                         ? 'Made the older way on this device, so it may differ on your other devices'
                         : 'The account that pays your network fees'}
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke={prfDowngraded ? 'rgba(220,38,38,0.5)' : 'color-mix(in srgb, var(--off-white) 30%, transparent)'} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke={prfDowngraded ? 'rgba(220,38,38,0.5)' : 'color-mix(in srgb, var(--fg) 30%, transparent)'} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -614,17 +614,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => { setSection('guardian'); setStatus(null) }}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Guardian recovery</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Set a trusted account to recover access if you lose your device
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -633,17 +633,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => { setSection('recovery-backup'); setStatus(null); checkBackup() }}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Paper backup</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Generate an offline 12-word recovery phrase for emergencies
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -652,17 +652,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/settings/profile')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Profile</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Name, language, and agent personality
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -671,17 +671,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/settings/agent')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Agent</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Spending limits and allowed services
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -690,17 +690,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/settings/security')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Security and lock</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Auto-lock the wallet after inactivity
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -709,17 +709,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/settings/privacy')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Privacy</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Error reporting and data preferences
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -728,17 +728,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/contacts')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Contacts</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Save and manage frequently used Stellar addresses
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -749,17 +749,17 @@ export default function SettingsPage() {
                 <button
                   className="card"
                   onClick={() => router.push('/multisig')}
-                  style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                  style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div>
                       <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Multisig wallet</p>
-                      <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                      <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                         Configure M-of-N signers, deploy wallet contract, and track pending tx approvals
                       </p>
                     </div>
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                      <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                      <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                     </svg>
                   </div>
                 </button>
@@ -769,17 +769,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/bulk-payout')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Bulk payout</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Pay many recipients from one CSV
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -787,17 +787,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/vault')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Time-locked vault</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Protect long-term XLM with queued, cancellable withdrawals
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -806,17 +806,17 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/settings/about')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--border-dim)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid var(--line)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>About</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Build, network, and contract addresses
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--off-white) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M6 3l5 5-5 5" stroke="color-mix(in srgb, var(--fg) 30%, transparent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 </div>
               </button>
@@ -824,12 +824,12 @@ export default function SettingsPage() {
               <button
                 className="card"
                 onClick={() => router.push('/settings/danger')}
-                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid rgba(220, 38, 38, 0.3)', background: 'var(--surface)' }}
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%', border: '1px solid rgba(220, 38, 38, 0.3)', background: 'var(--card)' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'rgba(220, 38, 38, 0.9)' }}>Danger zone</p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       Irreversible actions: account merge and permanent wallet deletion
                     </p>
                   </div>
@@ -841,7 +841,7 @@ export default function SettingsPage() {
 
               {/* Signers list */}
               <div style={{ marginTop: '2rem' }}>
-                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.5rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, marginBottom: '0.5rem' }}>
                   Registered signers
                 </p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
@@ -852,16 +852,16 @@ export default function SettingsPage() {
                       <div key={s.index} className="card-md" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--off-white)' }}>
+                            <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--fg)' }}>
                               #{s.index}
                             </p>
                             {isThisDevice && (
-                              <span style={{ fontSize: '0.625rem', background: 'rgba(94, 234, 212, 0.1)', color: 'var(--teal)', padding: '0.125rem 0.375rem', borderRadius: '4px', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
+                              <span style={{ fontSize: '0.625rem', background: 'rgba(94, 234, 212, 0.1)', color: 'var(--up)', padding: '0.125rem 0.375rem', borderRadius: '4px', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
                                 This device
                               </span>
                             )}
                           </div>
-                          <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginTop: '0.25rem' }}>
+                          <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                             {truncated}
                           </p>
                         </div>
@@ -869,7 +869,7 @@ export default function SettingsPage() {
                         <button
                           onClick={() => handleRemoveSigner(s.index)}
                           disabled={loading || signers.length <= 1}
-                          style={{ background: 'none', border: 'none', color: signers.length <= 1 ? 'color-mix(in srgb, var(--off-white) 10%, transparent)' : 'var(--teal)', fontSize: '0.75rem', cursor: signers.length <= 1 ? 'not-allowed' : 'pointer', textDecoration: 'underline' }}
+                          style={{ background: 'none', border: 'none', color: signers.length <= 1 ? 'color-mix(in srgb, var(--fg) 10%, transparent)' : 'var(--up)', fontSize: '0.75rem', cursor: signers.length <= 1 ? 'not-allowed' : 'pointer', textDecoration: 'underline' }}
                         >
                           Remove
                         </button>
@@ -891,14 +891,14 @@ export default function SettingsPage() {
             <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', marginBottom: '0.75rem' }}>
               Add signer
             </h2>
-            <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginBottom: '2rem', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginBottom: '2rem', lineHeight: 1.6 }}>
               This will prompt a passkey registration on this device. Once confirmed, the new passkey will be added to your wallet on-chain.
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {status && (
                 <div className="card-md">
-                  <p style={{ fontSize: '0.875rem', color: status.includes('index') ? 'var(--teal)' : 'var(--text-muted)' }}>
+                  <p style={{ fontSize: '0.875rem', color: status.includes('index') ? 'var(--up)' : 'var(--muted)' }}>
                     {status}
                   </p>
                 </div>
@@ -916,7 +916,7 @@ export default function SettingsPage() {
             <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', marginBottom: '0.75rem' }}>
               Guardian recovery
             </h2>
-            <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginBottom: '1.5rem', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginBottom: '1.5rem', lineHeight: 1.6 }}>
               A guardian is a Stellar account you trust to get you back in after you lose every
               device. Recovery replaces your wallet&apos;s keys after a {Math.round(GUARDIAN_DELAY_SECONDS / 86_400)}-day
               waiting period — a window in which you can cancel it from any signed-in device.
@@ -935,7 +935,7 @@ export default function SettingsPage() {
                   <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'rgb(248,113,113)' }}>
                     Recovery in progress
                   </p>
-                  <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', marginTop: '0.375rem', lineHeight: 1.6 }}>
+                  <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.375rem', lineHeight: 1.6 }}>
                     {pendingRecovery.source === 'guardian'
                       ? 'Started by your guardian.'
                       : 'Started through your recovery servers (the separate 7-day mechanism).'}{' '}
@@ -945,7 +945,7 @@ export default function SettingsPage() {
                     If you did not expect this, cancel it now — completion hands the wallet to the
                     key below.
                   </p>
-                  <p className="mono" style={{ fontSize: '0.6875rem', color: 'color-mix(in srgb, var(--off-white) 45%, transparent)', marginTop: '0.5rem', wordBreak: 'break-all', userSelect: 'all' }}>
+                  <p className="mono" style={{ fontSize: '0.6875rem', color: 'color-mix(in srgb, var(--fg) 45%, transparent)', marginTop: '0.5rem', wordBreak: 'break-all', userSelect: 'all' }}>
                     {pendingRecovery.newPublicKeyHex}
                   </p>
                   <div style={{ display: 'flex', gap: '0.625rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
@@ -963,17 +963,17 @@ export default function SettingsPage() {
 
               {/* Current guardian */}
               <div className="card-md" data-testid="current-guardian">
-                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
                   Current guardian
                 </p>
                 {currentGuardian === undefined ? (
-                  <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)' }}>Checking on-chain…</p>
+                  <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)' }}>Checking on-chain…</p>
                 ) : currentGuardian ? (
-                  <p className="mono" style={{ fontSize: '0.75rem', color: 'var(--off-white)', wordBreak: 'break-all', userSelect: 'all' }}>
+                  <p className="mono" style={{ fontSize: '0.75rem', color: 'var(--fg)', wordBreak: 'break-all', userSelect: 'all' }}>
                     {currentGuardian}
                   </p>
                 ) : (
-                  <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)' }}>
+                  <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)' }}>
                     No guardian set. Without one (or a recovery server, or a backup), losing every
                     device means losing the wallet.
                   </p>
@@ -982,23 +982,23 @@ export default function SettingsPage() {
 
               {/* What the trust means — consequences, not mechanism. */}
               <div className="card-md" data-testid="guardian-powers">
-                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
                   What a guardian can do
                 </p>
                 {GUARDIAN_CAN.map((line) => (
-                  <p key={line} style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.6, marginTop: '0.25rem' }}>
+                  <p key={line} style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6, marginTop: '0.25rem' }}>
                     • {line}
                   </p>
                 ))}
-                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, margin: '0.75rem 0 0.375rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, margin: '0.75rem 0 0.375rem' }}>
                   What a guardian cannot do
                 </p>
                 {GUARDIAN_CANNOT.map((line) => (
-                  <p key={line} style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.6, marginTop: '0.25rem' }}>
+                  <p key={line} style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6, marginTop: '0.25rem' }}>
                     • {line}
                   </p>
                 ))}
-                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 45%, transparent)', lineHeight: 1.6, marginTop: '0.75rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 45%, transparent)', lineHeight: 1.6, marginTop: '0.75rem' }}>
                   Pick someone who would refuse a stranger&apos;s request — anyone who can convince your
                   guardian can start a takeover, and your only defence is cancelling within the{' '}
                   {Math.round(GUARDIAN_DELAY_SECONDS / 86_400)} days. This is separate from recovery
@@ -1010,7 +1010,7 @@ export default function SettingsPage() {
 
               {/* Nominate / change */}
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                   {currentGuardian ? 'Change guardian to' : 'Guardian Stellar address'}
                 </label>
                 <input
@@ -1026,7 +1026,7 @@ export default function SettingsPage() {
 
               {status && (
                 <div className="card-md">
-                  <p style={{ fontSize: '0.875rem', color: status.includes('success') ? 'var(--teal)' : 'var(--text-muted)' }}>
+                  <p style={{ fontSize: '0.875rem', color: status.includes('success') ? 'var(--up)' : 'var(--muted)' }}>
                     {status}
                   </p>
                 </div>
@@ -1038,10 +1038,10 @@ export default function SettingsPage() {
 
               {/* Acting as someone else's guardian */}
               <div className="card-md" data-testid="act-as-guardian" style={{ marginTop: '1rem' }}>
-                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, marginBottom: '0.375rem' }}>
                   Someone nominated you?
                 </p>
-                <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: '0.75rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6, marginBottom: '0.75rem' }}>
                   Start a recovery for a wallet that nominated this account
                   {' '}(<span className="mono" style={{ fontSize: '0.6875rem', userSelect: 'all' }}>{(() => { try { return getSignerKeypair().publicKey() } catch { return 'no session key' } })()}</span>)
                   {' '}as its guardian. The owner sends you their wallet address and the new public
@@ -1083,7 +1083,7 @@ export default function SettingsPage() {
             <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', marginBottom: '0.75rem' }}>
               Paper Backup (Recovery Phrase)
             </h2>
-            <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', marginBottom: '2rem', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginBottom: '2rem', lineHeight: 1.6 }}>
               Configure a paper backup using a standard BIP-39 12-word recovery phrase.
               This provides a secondary signer to recover your wallet if you lose your device.
             </p>
@@ -1091,7 +1091,7 @@ export default function SettingsPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {status && (
                 <div className="card-md">
-                  <p style={{ fontSize: '0.875rem', color: status.includes('success') || status.includes('successful') ? 'var(--teal)' : 'var(--text-muted)' }}>
+                  <p style={{ fontSize: '0.875rem', color: status.includes('success') || status.includes('successful') ? 'var(--up)' : 'var(--muted)' }}>
                     {status}
                   </p>
                 </div>
@@ -1099,11 +1099,11 @@ export default function SettingsPage() {
 
               {backupStep === 'initial' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                  <div className="card-md" style={{ borderLeft: '3px solid var(--gold)', paddingLeft: '1rem' }}>
-                    <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--gold)', marginBottom: '0.5rem' }}>
+                  <div className="card-md" style={{ borderLeft: '3px solid var(--accent)', paddingLeft: '1rem' }}>
+                    <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--accent)', marginBottom: '0.5rem' }}>
                       Threat Model & Security Info
                     </p>
-                    <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                       Anyone who has access to your 12-word phrase and your wallet contract address can sign transactions and drain funds.
                       Store the phrase securely offline (e.g., written on paper in a safe).
                     </p>
@@ -1117,21 +1117,21 @@ export default function SettingsPage() {
               {backupStep === 'generated' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                   <div>
-                    <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                    <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                       Your 12-word recovery phrase
                     </label>
-                    <div className="card-md" style={{ background: 'var(--surface)', border: '1px dashed var(--gold)', padding: '1rem', textAlign: 'center' }}>
-                      <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.05rem', wordSpacing: '0.5em', letterSpacing: '0.03em', color: 'var(--off-white)', lineHeight: 1.8 }}>
+                    <div className="card-md" style={{ background: 'var(--card)', border: '1px dashed var(--accent)', padding: '1rem', textAlign: 'center' }}>
+                      <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.05rem', wordSpacing: '0.5em', letterSpacing: '0.03em', color: 'var(--fg)', lineHeight: 1.8 }}>
                         {backupMnemonic}
                       </p>
                     </div>
-                    <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 35%, transparent)', marginTop: '0.5rem' }}>
+                    <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 35%, transparent)', marginTop: '0.5rem' }}>
                       Write down these 12 words in order and keep them offline.
                     </p>
                   </div>
 
                   <div>
-                    <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                    <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                       Encryption passphrase
                     </label>
                     <input
@@ -1141,7 +1141,7 @@ export default function SettingsPage() {
                       value={backupPassphrase}
                       onChange={e => setBackupPassphrase(e.target.value)}
                     />
-                    <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--off-white) 35%, transparent)', marginTop: '0.5rem' }}>
+                    <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 35%, transparent)', marginTop: '0.5rem' }}>
                       Used to encrypt and store the mnemonic in IndexedDB for easy access on this device.
                     </p>
                   </div>
@@ -1152,7 +1152,7 @@ export default function SettingsPage() {
                     </button>
                     <button
                       className="btn"
-                      style={{ border: '1px solid var(--border-dim)', color: 'var(--text-muted)' }}
+                      style={{ border: '1px solid var(--line)', color: 'var(--muted)' }}
                       onClick={() => { setBackupStep('initial'); setBackupMnemonic(''); setBackupPassphrase('') }}
                       disabled={loading}
                     >
@@ -1164,28 +1164,28 @@ export default function SettingsPage() {
 
               {backupStep === 'configured' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                  <div className="card-md" style={{ borderLeft: '3px solid var(--teal)' }}>
-                    <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--teal)', marginBottom: '0.25rem' }}>
+                  <div className="card-md" style={{ borderLeft: '3px solid var(--up)' }}>
+                    <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--up)', marginBottom: '0.25rem' }}>
                       Backup Configured
                     </p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 40%, transparent)' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)' }}>
                       An encrypted backup is stored in IndexedDB, and the derived key is registered as a signer.
                     </p>
                   </div>
 
                   {backupMnemonic ? (
                     <div>
-                      <label style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                      <label style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                         Your recovery phrase
                       </label>
-                      <div className="card-md" style={{ background: 'var(--surface)', border: '1px dashed var(--teal)', padding: '1rem', textAlign: 'center' }}>
-                        <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.05rem', wordSpacing: '0.5em', letterSpacing: '0.03em', color: 'var(--off-white)', lineHeight: 1.8 }}>
+                      <div className="card-md" style={{ background: 'var(--card)', border: '1px dashed var(--up)', padding: '1rem', textAlign: 'center' }}>
+                        <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.05rem', wordSpacing: '0.5em', letterSpacing: '0.03em', color: 'var(--fg)', lineHeight: 1.8 }}>
                           {backupMnemonic}
                         </p>
                       </div>
                       <button
                         className="btn"
-                        style={{ marginTop: '0.75rem', border: '1px solid var(--border-dim)' }}
+                        style={{ marginTop: '0.75rem', border: '1px solid var(--line)' }}
                         onClick={() => setBackupMnemonic('')}
                       >
                         Hide Phrase
@@ -1193,7 +1193,7 @@ export default function SettingsPage() {
                     </div>
                   ) : (
                     <div>
-                      <label style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--off-white) 60%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                      <label style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                         Reveal recovery phrase
                       </label>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -1211,7 +1211,7 @@ export default function SettingsPage() {
                     </div>
                   )}
 
-                  <hr style={{ border: 'none', borderTop: '1px solid var(--border-dim)', margin: '1rem 0' }} />
+                  <hr style={{ border: 'none', borderTop: '1px solid var(--line)', margin: '1rem 0' }} />
 
                   <button
                     className="btn"

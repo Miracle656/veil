@@ -6,12 +6,12 @@ source chain through Circle's CCTP V2. Circle attests the burn. Veil hands the
 attested message to Circle's `CctpForwarder` on Stellar, which mints the USDC
 and pays it to the wallet. Veil pays that last transaction's fee.
 
-Testnet only, from Base Sepolia. The page is `/receive/other-chain`, linked from
-Receive on testnet.
+Testnet only, from nine EVM test chains (below). The page is
+`/receive/other-chain`, linked from Receive on testnet.
 
 ## How a deposit travels
 
-1. **On Base Sepolia**, the person's EVM wallet approves Circle's
+1. **On the source chain**, the person's EVM wallet approves Circle's
    `TokenMessengerV2` to take the USDC, then calls `depositForBurnWithHook`:
    destination domain 27 (Stellar), and Circle's `CctpForwarder` as both the
    mint recipient and the destination caller. The hook data names the Stellar
@@ -20,7 +20,8 @@ Receive on testnet.
 2. **Circle attests** the burn. Fast transfers (finality 1000) are attested
    quickly for a fee that Circle quotes in basis points: 1.3 from Base Sepolia
    when this was built. Standard transfers (2000) are free and wait for the
-   source chain's blocks to be final.
+   source chain's blocks to be final. Where that takes seconds, Circle offers
+   no Fast, and the page shows one speed.
 3. **On Stellar**, Veil calls `CctpForwarder.mint_and_forward(message,
    attestation)`. Anyone may call it, and whoever does pays the fee. The
    forwarder mints the USDC and pays the address in the hook, in the same
@@ -29,9 +30,45 @@ Receive on testnet.
 USDC has 6 decimals in a CCTP message and 7 on Stellar, so the amount that
 arrives is `(amount - feeExecuted) × 10` Stellar units.
 
+From the burn until Veil has delivered it, the browser remembers the source
+chain and the burn's transaction hash, in a list kept per wallet and network
+(`lib/unfinishedTransfers.ts`). The page waits 30 minutes, then offers each
+one to deliver later, and again whenever it is next opened there. Forgetting
+one only clears it from the list: the hash can still be pasted under "Already
+sent it?". Removing the wallet from the browser clears them all.
+
 Circle's Stellar guide sets both the mint recipient and the destination caller
 to the forwarder, and Veil delivers only messages that do. The page always
 builds the burn itself, so a person never types these fields.
+
+## Where it can come from
+
+The person picks the chain in a dialog (`SOURCE_CHAINS` in `lib/cctpChains.ts`).
+USDC addresses are from Circle's list. On 17 December each route was read on
+both chains, with nothing sent:
+
+- on the source chain, Circle's messenger names Stellar's for domain 27
+  (`remoteTokenMessengers`), and its minter lets that USDC be burned
+  (`burnLimitsPerMessage`);
+- on Stellar, the minter names the source chain's messenger
+  (`get_remote_token_messenger`) and mints testnet USDC for that chain's
+  (`get_local_token`). A domain that does not exist answers null to both.
+
+| Chain | Domain | Chain id | Circle's Fast fee | Standard takes | A real transfer |
+|---|---|---|---|---|---|
+| Base Sepolia | 6 | 84532 | 1.3 bps | about 20 minutes | Yes (below) |
+| Ethereum Sepolia | 0 | 11155111 | 1 | about 20 minutes | Not yet |
+| Arbitrum Sepolia | 3 | 421614 | 1.3 | about 20 minutes | Not yet |
+| OP Sepolia | 2 | 11155420 | 1.3 | about 20 minutes | Not yet |
+| Polygon Amoy | 7 | 80002 | no Fast | seconds | Not yet |
+| Avalanche Fuji | 1 | 43113 | no Fast | seconds | Not yet |
+| Unichain Sepolia | 10 | 1301 | 1.5 | about 20 minutes | Not yet |
+| Linea Sepolia | 11 | 59141 | 11 | 6 to 32 hours | Not yet |
+| World Chain Sepolia | 14 | 4801 | 1.3 | 20 to 80 minutes | Not yet |
+
+The fees are Circle's sandbox quotes that day; the page asks for them live. An
+EVM wallet that does not know a chain is offered it, and is asked where it is
+before anything is sent.
 
 ## Where it lands
 
@@ -48,7 +85,7 @@ wait undelivered, so the page never aims at one.
 
 ## What Veil checks before it pays
 
-`POST /api/cctp/deliver` with `{ sourceDomain: 6, transactionHash }`:
+`POST /api/cctp/deliver` with `{ sourceDomain, transactionHash }`:
 
 | Check | If it fails |
 |---|---|
@@ -67,9 +104,10 @@ wait undelivered, so the page never aims at one.
 A delivery answers `{ status: 'delivered', hash, recipient, amount, feeXlm }`.
 
 `GET /api/cctp/deliver` gives the fee payer's address, the source chains and
-Circle's current Fast fee. The page asks Veil rather than Circle for the fee:
-the wallet's security policy lets its pages reach only a fixed list of hosts,
-and Circle's is not one of them.
+Circle's Fast fee for each, kept for five minutes because Circle limits how
+often it is asked. The page asks Veil rather than Circle for the fee: the
+wallet's security policy lets its pages reach only a fixed list of hosts, and
+Circle's is not one of them.
 
 ## Turning it on
 
@@ -83,9 +121,13 @@ sequence number. `CCTP_RELAYER_RPC_URL` is optional. Unset, the route answers
 | File | What it does |
 |---|---|
 | `frontend/wallet/lib/cctp.ts` | Shared by both sides: Circle's addresses, the hook data, reading a message, the deposit check, the burn's calldata, Circle's fee quote |
+| `frontend/wallet/lib/cctpChains.ts` | The source chains: addresses, gas, fees and times |
+| `frontend/wallet/lib/unfinishedTransfers.ts` | The transfers this browser has sent or been given that have not arrived, per wallet |
 | `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the burn, where it lands, asking Veil to deliver |
 | `frontend/wallet/app/api/cctp/deliver/route.ts` | The delivery route |
 | `frontend/wallet/app/receive/other-chain/page.tsx` | The page |
+| `frontend/wallet/components/defi/ChainPicker.tsx` | Choosing the source chain |
+| `frontend/wallet/components/defi/BridgeRoute.tsx` | The bridge that shows where a transfer is |
 | `frontend/wallet/spikes/cctpDeliver.manual.ts` | The route against live testnets, delivering nothing new |
 | `frontend/wallet/spikes/cctpDeposit.manual.ts` | A real deposit, Base Sepolia to Stellar, signed with a test key (`spikes/evmSigner.ts`) |
 
@@ -149,15 +191,20 @@ The first delivery cost 0.0564025 XLM and the second 0.0092853 XLM. The first
 also created the wallet's USDC balance on Stellar, a new persistent entry.
 Every delivery creates one entry, which marks Circle's nonce as used.
 
+Once more on 17 December, through the page as it is now, with the same
+stand-in wallet: burn `0xb7c1a155…b2f4` (block 73000263), delivered 20 seconds
+after Send in `9e019668…3c05` (ledger 6299656) for 0.0099451 XLM. The wallet
+then held 2.99961 USDC.
+
 ## Not built
 
 - **Mainnet.** It needs Circle's mainnet attestation service and forwarder
   (`CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T`), a minimum
   amount, and deliveries limited to Veil wallets, so that strangers' tiny
   transfers cannot spend the fee payer's XLM.
-- **More source chains.** Each EVM chain needs its domain, chain id, USDC and
-  token messenger addresses in `lib/cctp.ts`, checked as above. Solana needs a
-  different wallet and burn.
+- **Real transfers from the other eight chains.** Their routes are read, not
+  yet used. The picker says so until each has `tried: true` in `lib/cctpChains.ts`.
+- **Solana.** It needs a different wallet and burn.
 - **Attesting again.** An expired message (past its `expirationBlock`) is
   refused with a plain explanation; asking Circle to attest it again is not
   built.

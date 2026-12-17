@@ -100,16 +100,16 @@ export default function FeePayerSettingsPage() {
             type="button"
             onClick={() => router.push('/settings')}
             aria-label="Back to settings"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', padding: 0 }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', padding: 0 }}
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--off-white)' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--fg)' }}>
             Spending account
           </h1>
         </div>
 
-        <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.4)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
+        <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
           Your wallet contract holds your funds, but a separate account — the fee payer — signs
           and pays the network fee for every transaction. This page shows which one is active and
           how it was derived from your passkey.
@@ -126,7 +126,7 @@ export default function FeePayerSettingsPage() {
               <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'rgba(220,38,38,0.9)', marginBottom: '0.25rem' }}>
                 {mode === 'legacy' ? 'This device uses the legacy gas-account derivation' : 'This device uses a local random gas-account fallback'}
               </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                 This authenticator produced no WebAuthn PRF result{diagnostics?.prfError ? ` (${diagnostics.prfError})` : ''},
                 so {mode === 'legacy' ? 'the legacy credential-id derivation was used to preserve your existing funded account.' : 'a device-local random keypair was generated instead of deriving a key from the public credential ID.'} Your wallet address does not
                 depend on this &mdash; it comes from the passkey&apos;s own public key.
@@ -146,10 +146,10 @@ export default function FeePayerSettingsPage() {
             exactly when someone comes looking for a way out. */}
         {(mode === 'random' || mode === 'legacy') && (
           <div className="card-md" style={{ marginBottom: '1.5rem' }}>
-            <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
+            <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--fg)', marginBottom: '0.375rem' }}>
               {mode === 'legacy' ? 'Is this the wrong address?' : 'Move this onto your passkey'}
             </p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
               {mode === 'legacy'
                 ? 'If your spending address changed by itself and the new one is empty, your passkey can find the old one. '
                   + 'Tap below and complete the prompt. Nothing is sent, and it only switches while this address is empty.'
@@ -188,7 +188,7 @@ export default function FeePayerSettingsPage() {
               fontSize: '0.8125rem',
               lineHeight: 1.5,
               marginBottom: '1.5rem',
-              color: retry.ok ? 'var(--teal)' : 'rgba(246,247,248,0.7)',
+              color: retry.ok ? 'var(--up)' : 'var(--muted)',
             }}
           >
             {retry.ok
@@ -201,8 +201,8 @@ export default function FeePayerSettingsPage() {
 
         {/* Active fee payer */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.625rem' }}>
-          <Fuel size={16} color="var(--gold)" strokeWidth={1.75} />
-          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+          <Fuel size={16} color="var(--accent)" strokeWidth={1.75} />
+          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'var(--muted)' }}>
             Active fee payer
           </p>
         </div>
@@ -211,27 +211,27 @@ export default function FeePayerSettingsPage() {
           {address ? (
             <>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
-                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', wordBreak: 'break-all', color: 'var(--gold)' }}>
+                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', wordBreak: 'break-all', color: 'var(--accent)' }}>
                   {address}
                 </p>
                 <button
                   type="button"
                   onClick={() => copy(address, 'address')}
                   aria-label="Copy fee payer address"
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', flexShrink: 0, padding: '0.25rem' }}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', flexShrink: 0, padding: '0.25rem' }}
                 >
-                  {copied === 'address' ? <Check size={16} color="var(--teal)" /> : <Copy size={16} strokeWidth={1.75} />}
+                  {copied === 'address' ? <Check size={16} color="var(--up)" /> : <Copy size={16} strokeWidth={1.75} />}
                 </button>
               </div>
-              <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--off-white)' }}>
+              <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--fg)' }}>
                 {mode ? MODE_LABEL[mode] : 'Unknown'}
               </p>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.25rem', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: '0.25rem', lineHeight: 1.5 }}>
                 {mode ? MODE_DESCRIPTION[mode] : 'The derivation mode for this wallet has not been established yet.'}
               </p>
             </>
           ) : (
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.6)' }}>
+            <p style={{ fontSize: '0.875rem', color: settled ? 'var(--muted)' : 'var(--faint)' }}>
               {settled
                 ? 'This device has no key for your spending account. Home can set it up again.'
                 : 'Establishing fee payer…'}
@@ -241,14 +241,14 @@ export default function FeePayerSettingsPage() {
 
         {/* Diagnostics */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.625rem' }}>
-          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'var(--muted)' }}>
             Derivation log
           </p>
           {diagnostics && (
             <button
               type="button"
               onClick={() => copy(formatFeePayerDiagnostics(diagnostics), 'diagnostics')}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--teal)', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.375rem', padding: 0 }}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--up)', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.375rem', padding: 0 }}
             >
               {copied === 'diagnostics' ? <Check size={14} /> : <Copy size={14} strokeWidth={1.75} />}
               {copied === 'diagnostics' ? 'Copied' : 'Copy for bug report'}
@@ -258,14 +258,14 @@ export default function FeePayerSettingsPage() {
 
         <div className="card-md">
           {!diagnostics && (
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.3)' }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--faint)' }}>
               No diagnostic log yet for this session.
             </p>
           )}
 
           {diagnostics && (
             <>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.75rem' }}>
+              <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginBottom: '0.75rem' }}>
                 {diagnostics.probed
                   ? 'Every candidate below was derived and checked against Horizon for an existing account.'
                   : 'This wallet’s mode was already pinned, so no on-chain probe ran this session.'}
@@ -274,14 +274,14 @@ export default function FeePayerSettingsPage() {
                 {diagnostics.candidates.map((c) => (
                   <div key={c.mode} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', fontSize: '0.75rem' }}>
                     <div style={{ minWidth: 0 }}>
-                      <p style={{ color: c.mode === diagnostics.chosenMode ? 'var(--gold)' : 'var(--off-white)', fontWeight: 600 }}>
+                      <p style={{ color: c.mode === diagnostics.chosenMode ? 'var(--accent)' : 'var(--fg)', fontWeight: 600 }}>
                         {MODE_LABEL[c.mode]}
                       </p>
-                      <p style={{ fontFamily: 'Inconsolata, monospace', color: 'rgba(246,247,248,0.4)', wordBreak: 'break-all' }}>
+                      <p style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--muted)', wordBreak: 'break-all' }}>
                         {c.publicKey}
                       </p>
                     </div>
-                    <p style={{ color: 'rgba(246,247,248,0.4)', flexShrink: 0, textAlign: 'right' }}>
+                    <p style={{ color: 'var(--muted)', flexShrink: 0, textAlign: 'right' }}>
                       {STATUS_LABEL[c.status] ?? c.status}
                     </p>
                   </div>

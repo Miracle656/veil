@@ -248,7 +248,7 @@ function SpendingCard({ address, assetCode, assetIssuer, amount }: SpendingCardP
         </p>
       )}
       {amountError && (
-        <p className="vw-spendcard__sub" role="alert" style={{ marginTop: 6, color: 'var(--teal)' }}>
+        <p className="vw-spendcard__sub" role="alert" style={{ marginTop: 6, color: 'var(--up)' }}>
           {amountError}
         </p>
       )}
@@ -334,7 +334,7 @@ export default function ReceivePage() {
       <header className="wallet-nav">
         <button
           onClick={() => router.back()}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
             <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
@@ -344,7 +344,7 @@ export default function ReceivePage() {
         <span style={{
           fontFamily: 'Anton, Impact, sans-serif',
           fontSize: '1.25rem', letterSpacing: '0.08em',
-          color: 'var(--gold)', userSelect: 'none',
+          color: 'var(--accent)', userSelect: 'none',
         }}>
           VEIL
         </span>
@@ -353,14 +353,14 @@ export default function ReceivePage() {
       <main className="wallet-main" style={{ paddingTop: '3rem', paddingBottom: '3rem' }}>
         <div style={{ marginBottom: '2rem' }}>
           <PageHeader title="Receive" />
-          <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginTop: '0.5rem' }}>
+          <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
             Share the spending address with most senders. The contract address is for Soroban wallets only.
           </p>
         </div>
 
         {/* Asset Request Controls */}
         <div className="card" style={{ marginBottom: '2rem' }}>
-          <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+          <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
             Request an asset and amount (optional)
           </label>
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -368,7 +368,7 @@ export default function ReceivePage() {
               value={selectedAssetCode}
               onChange={e => setSelectedAssetCode(e.target.value)}
               className="input-field"
-              style={{ flex: 1, minWidth: 140, fontFamily: 'Inconsolata, monospace', color: 'var(--off-white)', background: 'var(--surface)' }}
+              style={{ flex: 1, minWidth: 140, fontFamily: 'Inconsolata, monospace', color: 'var(--fg)', background: 'var(--card)' }}
             >
               <option value="XLM">XLM (Native)</option>
               {requestable.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -404,8 +404,8 @@ export default function ReceivePage() {
                 />
               ) : (
                 <div className="vw-spendcard" style={{ alignItems: 'flex-start' }}>
-                  <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', lineHeight: 1.5 }}>
-                    Your spending address (G…) will appear here after you tap <strong style={{ color: 'var(--off-white)' }}>Fund wallet</strong> on the dashboard.
+                  <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
+                    Your spending address (G…) will appear here after you tap <strong style={{ color: 'var(--fg)' }}>Fund wallet</strong> on the dashboard.
                   </p>
                 </div>
               )}
@@ -419,9 +419,9 @@ export default function ReceivePage() {
                 <Link
                   href="/receive/other-chain"
                   className="vw-recv-auto"
-                  style={{ background: 'var(--surface)', borderColor: 'var(--border-dim)', textDecoration: 'none' }}
+                  style={{ background: 'var(--card)', borderColor: 'var(--line)', textDecoration: 'none' }}
                 >
-                  <p className="vw-label" style={{ color: 'var(--gold)' }}>From another chain</p>
+                  <p className="vw-label" style={{ color: 'var(--accent)' }}>From another chain</p>
                   <p className="vw-recv-auto__head">Bring USDC from Base Sepolia.</p>
                   <p className="vw-recv-auto__body">
                     Circle moves it across and Veil pays the Stellar fee, so you need no XLM.
@@ -433,7 +433,7 @@ export default function ReceivePage() {
                   earning immediately, but nothing deposits on its own — idle USDC
                   earns only once it is supplied from Earn. */}
               <div className="vw-recv-auto">
-                <p className="vw-label" style={{ color: 'var(--teal)' }}>Earn</p>
+                <p className="vw-label" style={{ color: 'var(--up)' }}>Earn</p>
                 <p className="vw-recv-auto__head">Put idle USDC to work.</p>
                 <p className="vw-recv-auto__body">
                   Supply USDC to a Blend lending pool from Earn. Nothing is locked up, and you

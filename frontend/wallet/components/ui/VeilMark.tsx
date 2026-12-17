@@ -14,7 +14,7 @@ import { MARK_SNOW, isFestiveSeason } from '@/lib/festive'
  */
 export function VeilMark({
   size = 26,
-  color = 'var(--gold)',
+  color = 'var(--accent)',
   className,
 }: {
   size?: number
@@ -43,17 +43,12 @@ export function VeilMark({
   )
 }
 
-/** The mark paired with the Anton wordmark, as it appears in the sidebar. */
-export function VeilWordmark({ size = 26, fontSize = 19 }: { size?: number; fontSize?: number }) {
+/** The mark and the name in Lora, as the website has them. Its size comes from the font size around it. */
+export function VeilWordmark({ nameClassName }: { nameClassName?: string }) {
   return (
-    <div className="flex items-center gap-[11px]">
-      <VeilMark size={size} />
-      <div
-        className="font-anton text-gold"
-        style={{ fontSize, letterSpacing: '0.08em' }}
-      >
-        VEIL
-      </div>
-    </div>
+    <span className="veil-wordmark">
+      <VeilMark size={24} />
+      <span aria-hidden="true" className={nameClassName}>Veil</span>
+    </span>
   )
 }

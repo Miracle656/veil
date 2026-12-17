@@ -76,12 +76,12 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
   };
 
   return (
-    <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--border-dim)" }}>
+    <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--line)" }}>
       <h3 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
         Step 1: Configure M-of-N Signers
       </h3>
       
-      <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem", lineHeight: 1.5 }}>
+      <p style={{ fontSize: "0.8125rem", color: "var(--muted)", marginBottom: "1rem", lineHeight: 1.5 }}>
         Specify the Stellar addresses (either contract wallets `C...` or public key addresses `G...`) that can collectively authorize transactions.
       </p>
 
@@ -97,9 +97,9 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
                 flex: 1,
                 padding: "0.625rem 0.875rem",
                 borderRadius: "8px",
-                border: "1px solid var(--border-dim)",
-                background: "var(--surface)",
-                color: "var(--off-white)",
+                border: "1px solid var(--line)",
+                background: "var(--card)",
+                color: "var(--fg)",
                 fontSize: "0.875rem",
                 fontFamily: "Inconsolata, monospace"
               }}
@@ -134,8 +134,8 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
           onClick={addOwner}
           style={{
             background: "transparent",
-            border: "1px dashed var(--border-dim)",
-            color: "var(--gold)",
+            border: "1px dashed var(--line)",
+            color: "var(--accent)",
             padding: "0.5rem 1rem",
             borderRadius: "100px",
             fontSize: "0.8125rem",
@@ -152,7 +152,7 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
 
       <div style={{ display: "flex", gap: "1rem", marginBottom: "1.5rem", flexWrap: "wrap" }}>
         <div style={{ flex: 1, minWidth: "120px" }}>
-          <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.375rem" }}>
+          <label style={{ display: "block", fontSize: "0.75rem", color: "var(--muted)", marginBottom: "0.375rem" }}>
             Threshold (M)
           </label>
           <input
@@ -166,16 +166,16 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
               width: "100%",
               padding: "0.625rem 0.875rem",
               borderRadius: "8px",
-              border: "1px solid var(--border-dim)",
-              background: "var(--surface)",
-              color: "var(--off-white)",
+              border: "1px solid var(--line)",
+              background: "var(--card)",
+              color: "var(--fg)",
               fontSize: "0.875rem"
             }}
           />
         </div>
 
         <div style={{ flex: 2, minWidth: "220px" }}>
-          <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.375rem" }}>
+          <label style={{ display: "block", fontSize: "0.75rem", color: "var(--muted)", marginBottom: "0.375rem" }}>
             Optional custom gas secret (S...)
           </label>
           <input
@@ -188,9 +188,9 @@ export default function Wizard({ onDeploySuccess }: WizardProps) {
               width: "100%",
               padding: "0.625rem 0.875rem",
               borderRadius: "8px",
-              border: "1px solid var(--border-dim)",
-              background: "var(--surface)",
-              color: "var(--off-white)",
+              border: "1px solid var(--line)",
+              background: "var(--card)",
+              color: "var(--fg)",
               fontSize: "0.875rem",
               fontFamily: "Inconsolata, monospace"
             }}

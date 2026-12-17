@@ -61,7 +61,7 @@ export default function DappsPage() {
       <nav className="wallet-nav">
         <button
           onClick={() => router.back()}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
             <path d="M10 3L5 8l5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
@@ -110,10 +110,10 @@ export default function DappsPage() {
 
         {isEmpty ? (
           <Card className="mt-4 text-center">
-            <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--off-white)' }}>
+            <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--fg)' }}>
               No dApps match &ldquo;{query.trim()}&rdquo;
             </p>
-            <p style={{ marginTop: '0.5rem', fontSize: '0.8125rem', lineHeight: 1.6, color: 'rgba(246,247,248,0.6)' }}>
+            <p style={{ marginTop: '0.5rem', fontSize: '0.8125rem', lineHeight: 1.6, color: 'var(--muted)' }}>
               Try a category like Swap, Trade or Learn, or clear the search to
               see everything Veil supports.
             </p>
@@ -154,11 +154,11 @@ export default function DappsPage() {
         )}
 
         {error && (
-          <p style={{ marginTop: '1rem', fontSize: '0.8125rem', color: 'var(--teal)' }}>{error}</p>
+          <p style={{ marginTop: '1rem', fontSize: '0.8125rem', color: 'var(--up)' }}>{error}</p>
         )}
 
         <p className="vw-dapps-note" style={{ marginTop: '1.5rem' }}>
-          Have a connection code from an app instead? Use <strong style={{ color: 'rgba(246,247,248,0.75)', fontWeight: 600 }}>Connect dApp</strong>.
+          Have a connection code from an app instead? Use <strong style={{ color: 'var(--muted)', fontWeight: 600 }}>Connect dApp</strong>.
         </p>
 
         <ConnectDAppModal

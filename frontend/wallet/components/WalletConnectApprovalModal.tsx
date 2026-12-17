@@ -205,11 +205,11 @@ export function WalletConnectApprovalModal() {
                 width: 40,
                 height: 40,
                 borderRadius: '999px',
-                border: '1px solid var(--border-dim)',
+                border: '1px solid var(--line)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: 'var(--gold)',
+                color: 'var(--accent)',
                 fontWeight: 700,
               }}>
                 {dappName.slice(0, 1).toUpperCase()}
@@ -217,7 +217,7 @@ export function WalletConnectApprovalModal() {
             )}
             <div>
               <p style={{ fontSize: '0.95rem', fontWeight: 600 }}>{dappName}</p>
-              <p style={{ fontSize: '0.8rem', color: 'rgba(246,247,248,0.5)' }}>
+              <p style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
                 WalletConnect request
               </p>
             </div>
@@ -225,7 +225,7 @@ export function WalletConnectApprovalModal() {
         </div>
 
         <div className="card-md" style={{ marginBottom: '1rem' }}>
-          <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)', marginBottom: '0.5rem' }}>
+          <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginBottom: '0.5rem' }}>
             Operation type
           </p>
           <p style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.875rem' }}>
@@ -234,9 +234,9 @@ export function WalletConnectApprovalModal() {
 
           {details.operationType === 'payment' && (
             <>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)' }}>Amount</p>
+              <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Amount</p>
               <p style={{ fontSize: '0.9rem', marginBottom: '0.625rem' }}>{details.amount || 'Unknown'}</p>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)' }}>Destination</p>
+              <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Destination</p>
               <p className="mono" style={{ fontSize: '0.8125rem', wordBreak: 'break-all' }}>
                 {details.destination || 'Unknown'}
               </p>
@@ -247,7 +247,7 @@ export function WalletConnectApprovalModal() {
             <>
               {details.contractAddress ? (
                 <>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)' }}>Contract address</p>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Contract address</p>
                   <p className="mono" style={{ fontSize: '0.8125rem', marginBottom: '0.625rem', wordBreak: 'break-all' }}>
                     {details.contractAddress}
                   </p>
@@ -255,11 +255,11 @@ export function WalletConnectApprovalModal() {
               ) : null}
               {details.functionName ? (
                 <>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)' }}>Function name</p>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Function name</p>
                   <p style={{ fontSize: '0.9rem' }}>{details.functionName}</p>
                 </>
               ) : (
-                <p style={{ fontSize: '0.85rem', color: 'rgba(246,247,248,0.65)' }}>
+                <p style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
                   Contract interaction — review carefully
                 </p>
               )}
@@ -267,7 +267,7 @@ export function WalletConnectApprovalModal() {
           )}
 
           {details.operationType === 'unknown' && (
-            <p style={{ fontSize: '0.85rem', color: 'rgba(246,247,248,0.65)' }}>
+            <p style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
               Contract interaction — review carefully
             </p>
           )}
@@ -283,7 +283,7 @@ export function WalletConnectApprovalModal() {
         </div>
 
         {error && (
-          <p style={{ marginTop: '0.875rem', color: 'var(--teal)', fontSize: '0.8125rem' }}>
+          <p style={{ marginTop: '0.875rem', color: 'var(--up)', fontSize: '0.8125rem' }}>
             {error}
           </p>
         )}

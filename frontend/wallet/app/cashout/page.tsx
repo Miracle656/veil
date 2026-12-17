@@ -18,7 +18,7 @@ import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
 import { Search, X } from 'lucide-react'
 
-import { PageHeader } from '@/components/ui/primitives'
+import { PageHeader, Pending } from '@/components/ui/primitives'
 import { BankMark } from '@/components/BankMark'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { NIGERIAN_BANKS, bankName } from '@/lib/nigerianBanks'
@@ -451,7 +451,7 @@ export default function CashOutPage() {
                     {rate === null
                       ? rateError
                         ? 'Rate unavailable right now.'
-                        : 'Fetching the current rate…'
+                        : <Pending width="17em" label="Fetching the current rate" />
                       : `You send about ${estimatedUsdc ? formatUsdc(estimatedUsdc) : '0.00'} USDC · ₦${rate.toLocaleString('en-NG')} per USDC`}
                   </p>
 

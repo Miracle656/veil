@@ -519,7 +519,6 @@ describe('LP position recognition and valuation', () => {
     )
 
     expect(html).toContain('LP positions')
-    expect(html).toContain('LP Position')
     expect(html).toContain('XLM / USDC')
     expect(html).toContain('500 XLM + 50 USDC')
     expect(html).toContain('5.00% of pool')
