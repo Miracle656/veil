@@ -4,9 +4,11 @@
  * The perps screen's order ticket: long or short, leverage, how much USDC to
  * put in, what that opens, and the button that opens it.
  */
+import { Row, panel, tabularNums } from '@/components/defi/screen'
+import { Pending } from '@/components/ui/primitives'
 import { formatUsdc, percentFrom, type OpenPreview } from '@/lib/perps'
 
-import { Row, panel, tabularNums, usd } from './ui'
+import { usd } from './ui'
 
 export type Side = 'long' | 'short'
 
@@ -22,6 +24,8 @@ export function OrderTicket({
   amount,
   onAmount,
   held,
+  heldPending,
+  pending,
   onShare,
   preview,
   price,
@@ -42,6 +46,10 @@ export function OrderTicket({
   onAmount: (amount: string) => void
   /** The spending account's USDC: null without a trustline, undefined while unknown. */
   held: bigint | null | undefined
+  /** That balance is being read for the first time. */
+  heldPending: boolean
+  /** The market is being read for the first time. */
+  pending: boolean
   onShare: (percent: number) => void
   preview: OpenPreview | null
   price: bigint | null
@@ -60,6 +68,7 @@ export function OrderTicket({
   const long = side === 'long'
   const short = held === null || (held !== undefined && preview !== null && held < preview.collateral + preview.openFee)
   const liquidationMove = preview && price !== null ? percentFrom(price, preview.liquidationPrice) : null
+  const none = pending ? <Pending /> : '—'
 
   return (
     <section aria-label="Open a position" data-area={area} className={`${panel} p-4 min-w-0`}>
@@ -116,7 +125,7 @@ export function OrderTicket({
         <span className="text-white/45">
           Available{' '}
           <span className={`text-off-white ${tabularNums}`}>
-            {held === undefined ? '…' : held === null ? '0.00' : formatUsdc(held, 2)} USDC
+            {heldPending ? <Pending width="2.8em" /> : held === undefined ? '—' : held === null ? '0.00' : formatUsdc(held, 2)} USDC
           </span>
         </span>
       </div>
@@ -147,10 +156,10 @@ export function OrderTicket({
 
       <div className="mt-4 pt-2 border-t border-border-dim">
         <Row label="Position size">
-          {preview ? `${formatUsdc(preview.size, 2)} USDC` : '—'}
+          {preview ? `${formatUsdc(preview.size, 2)} USDC` : none}
           {preview && sizeXlm && <span className="block text-[11px] text-white/40">≈ {sizeXlm} XLM</span>}
         </Row>
-        <Row label="Entry price">{price !== null ? usd(price) : '—'}</Row>
+        <Row label="Entry price">{price !== null ? usd(price) : none}</Row>
         <Row label="Liquidation price">
           {preview && liquidationMove !== null ? (
             <>
@@ -161,12 +170,12 @@ export function OrderTicket({
               </span>
             </>
           ) : (
-            '—'
+            none
           )}
         </Row>
-        <Row label="Opening fee">{preview ? `${formatUsdc(preview.openFee)} USDC` : '—'}</Row>
-        <Row label="Closing fee">{preview ? `${formatUsdc(preview.closeFee)} USDC` : '—'}</Row>
-        <Row label="Holding fee">{preview ? `${formatUsdc(preview.holdFeePerDay)} USDC a day` : '—'}</Row>
+        <Row label="Opening fee">{preview ? `${formatUsdc(preview.openFee)} USDC` : none}</Row>
+        <Row label="Closing fee">{preview ? `${formatUsdc(preview.closeFee)} USDC` : none}</Row>
+        <Row label="Holding fee">{preview ? `${formatUsdc(preview.holdFeePerDay)} USDC a day` : none}</Row>
       </div>
 
       {problem && (

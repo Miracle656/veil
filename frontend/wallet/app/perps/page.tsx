@@ -21,8 +21,9 @@ import { MarketBar } from '@/components/perps/MarketBar'
 import { OrderTicket, type Side } from '@/components/perps/OrderTicket'
 import { PositionsPanel, type PositionsTab } from '@/components/perps/PositionsPanel'
 import { PriceChart, type ChartLine } from '@/components/perps/PriceChart'
-import { Row, explorer, panel, priceNumber, shortAddress } from '@/components/perps/ui'
-import { Tag } from '@/components/ui/primitives'
+import { Row, explorer, panel, shortAddress } from '@/components/defi/screen'
+import { priceNumber } from '@/components/perps/ui'
+import { Pending, Tag } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { getNetwork } from '@/lib/network'
 import { passkeyErrorMessage, requirePasskey } from '@/lib/passkeyAuth'
@@ -56,6 +57,10 @@ const HOUR_MS = 60 * 60_000
 
 type Notice = { text: string; ok: boolean; hash?: string } | null
 
+/** What the screen reads, each on its own. */
+const PARTS = ['market', 'holdings', 'usdc', 'xlm', 'guard', 'trades'] as const
+type Part = (typeof PARTS)[number]
+
 /** A sentence for whatever stopped a trade: the passkey, the contract or the network. */
 function explain(e: unknown): string {
   return perpsErrorMessage(passkeyErrorMessage(e))
@@ -82,17 +87,19 @@ export default function PerpsPage() {
   const [held, setHeld] = useState<bigint | null | undefined>(undefined)
   const [xlm, setXlm] = useState<bigint | null>(null)
   const [inspection, setInspection] = useState<GuardInspection | null>(null)
-  const [inspectionFailed, setInspectionFailed] = useState(false)
   const [trades, setTrades] = useState<MarketTrade[] | null>(null)
-  const [tradesFailed, setTradesFailed] = useState(false)
-  const [readError, setReadError] = useState<string | null>(null)
+  /** Why a part could not be read the last time it was tried. */
+  const [failed, setFailed] = useState<Partial<Record<Part, unknown>>>({})
+  const lastRun = useRef(0)
+  const shownRun = useRef<Partial<Record<Part, number>>>({})
 
   const [chartMs, setChartMs] = useState<number>(15 * 60_000)
   const chartShown = useRef(chartMs)
   chartShown.current = chartMs
   const [candles, setCandles] = useState<Candle[] | null>(null)
   const [candleError, setCandleError] = useState<string | null>(null)
-  const [hourly, setHourly] = useState<Candle[] | null>(null)
+  /** Undefined until they are read; null when they could not be. */
+  const [hourly, setHourly] = useState<Candle[] | null | undefined>(undefined)
 
   const [side, setSide] = useState<Side>('long')
   const [amount, setAmount] = useState<string>('2')
@@ -103,25 +110,29 @@ export default function PerpsPage() {
 
   const refresh = useCallback(
     async (who: string) => {
-      const [m, h, usdc, lumens, guard, recent] = await Promise.allSettled([
-        readMarket(network),
-        readHoldings(network, who),
-        spendingUnits('USDC'),
-        readXlm(network.horizonUrl, who),
-        readGuardInspection(xlmContract, TESTNET_XLM_SOURCES, network),
-        readTrades(network),
+      const run = ++lastRun.current
+      /** Shows a part as soon as it is read, unless a later refresh already has. */
+      const read = async <T,>(part: Part, reading: Promise<T>, show: (value: T) => void) => {
+        const late = () => (shownRun.current[part] ?? 0) > run
+        try {
+          const value = await reading
+          if (late()) return
+          show(value)
+          setFailed((f) => ({ ...f, [part]: undefined }))
+        } catch (e) {
+          if (late()) return
+          setFailed((f) => ({ ...f, [part]: e }))
+        }
+        shownRun.current[part] = run
+      }
+      await Promise.all([
+        read('market', readMarket(network), setMarket),
+        read('holdings', readHoldings(network, who), setHoldings),
+        read('usdc', spendingUnits('USDC'), setHeld),
+        read('xlm', readXlm(network.horizonUrl, who), setXlm),
+        read('guard', readGuardInspection(xlmContract, TESTNET_XLM_SOURCES, network), setInspection),
+        read('trades', readTrades(network), setTrades),
       ])
-      if (m.status === 'fulfilled') setMarket(m.value)
-      if (h.status === 'fulfilled') setHoldings(h.value)
-      // Unknown, not zero.
-      setHeld(usdc.status === 'fulfilled' ? usdc.value : undefined)
-      if (lumens.status === 'fulfilled') setXlm(lumens.value)
-      if (guard.status === 'fulfilled') setInspection(guard.value)
-      setInspectionFailed(guard.status === 'rejected')
-      if (recent.status === 'fulfilled') setTrades(recent.value)
-      setTradesFailed(recent.status === 'rejected')
-      const failed = [m, h].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
-      setReadError(failed ? explain(failed.reason) : null)
     },
     [network, xlmContract],
   )
@@ -137,7 +148,7 @@ export default function PerpsPage() {
       setOwner(who)
       void refresh(who)
     } catch (e) {
-      setReadError(e instanceof Error ? e.message : String(e))
+      setFailed(Object.fromEntries(PARTS.map((part) => [part, e])))
     }
   }, [router, isTestnet, refresh])
 
@@ -209,17 +220,22 @@ export default function PerpsPage() {
   }
 
   const price = market?.price ?? null
+  const marketPending = market === null && !failed.market
+  // A balance that could not be read again is unknown, not what it was before the last trade.
+  const spendable = failed.usdc ? undefined : held
+  const heldPending = held === undefined && !failed.usdc
+  const readError = failed.market ?? failed.holdings
   const collateral = parseUsdc(amount)
   const preview =
     market && price !== null && collateral !== null && collateral > 0n
       ? previewOpen(market.config, collateral, leverage, side === 'long', price)
       : null
-  const problem = market ? openProblem({ market, collateral, leverage, held, openCount: holdings?.length ?? 0 }) : null
+  const problem = market ? openProblem({ market, collateral, leverage, held: spendable, openCount: holdings?.length ?? 0 }) : null
   const sizeXlm =
     preview && price !== null
       ? (Number(preview.size) / 1e7 / priceNumber(price)).toLocaleString(undefined, { maximumFractionDigits: 2 })
       : null
-  const change = useMemo(() => (hourly ? change24h(hourly) : null), [hourly])
+  const change = useMemo(() => hourly && change24h(hourly), [hourly])
 
   const lines: ChartLine[] = []
   for (const h of holdings ?? []) {
@@ -231,8 +247,8 @@ export default function PerpsPage() {
 
   /** A share of the spending account's USDC as the margin, rounded down to the cent. */
   const onShare = (percent: number) => {
-    if (!held) return
-    const units = (held * BigInt(percent)) / 100n
+    if (!spendable) return
+    const units = (spendable * BigInt(percent)) / 100n
     setAmount(formatUsdc(units - (units % 100_000n), 2))
   }
 
@@ -286,11 +302,11 @@ export default function PerpsPage() {
 
   return (
     <div className="flex flex-col gap-3 w-full max-w-[1440px]">
-      <MarketBar market={market} inspection={inspection} change={change} />
+      <MarketBar market={market} pending={marketPending} inspection={inspection} guardPending={!inspection && !failed.guard} change={change} />
 
-      {readError && (
+      {readError !== undefined && (
         <p className="text-[12px] text-[#FF8A80]" role="alert">
-          {readError}
+          {explain(readError)}
         </p>
       )}
 
@@ -339,7 +355,9 @@ export default function PerpsPage() {
           onLeverage={setLeverage}
           amount={amount}
           onAmount={setAmount}
-          held={held}
+          held={spendable}
+          heldPending={heldPending}
+          pending={marketPending}
           onShare={onShare}
           preview={preview}
           price={price}
@@ -357,16 +375,17 @@ export default function PerpsPage() {
           tab={tab}
           onTab={setTab}
           holdings={holdings}
+          holdingsFailed={!!failed.holdings}
           market={market}
           busy={busy}
           onClose={onClose}
           trades={trades}
-          tradesFailed={tradesFailed}
+          tradesFailed={!!failed.trades}
           owner={owner}
         />
 
         <div data-area="side" className="flex flex-col gap-3 min-w-0">
-          <GuardPanel inspection={inspection} failed={inspectionFailed} />
+          <GuardPanel inspection={inspection} failed={!!failed.guard} />
 
           <section aria-label="Your spending account" className={`${panel} p-4`}>
             <div className="flex items-center justify-between gap-3">
@@ -383,8 +402,12 @@ export default function PerpsPage() {
               )}
             </div>
             <div className="mt-2">
-              <Row label="USDC">{held === undefined ? 'could not be read' : held === null ? 'none yet' : formatUsdc(held, 2)}</Row>
-              <Row label="XLM, for network fees">{xlm === null ? '…' : formatUsdc(xlm, 2)}</Row>
+              <Row label="USDC">
+                {heldPending ? <Pending /> : spendable === undefined ? 'could not be read' : spendable === null ? 'none yet' : formatUsdc(spendable, 2)}
+              </Row>
+              <Row label="XLM, for network fees">
+                {failed.xlm ? 'could not be read' : xlm === null ? <Pending /> : formatUsdc(xlm, 2)}
+              </Row>
             </div>
             <button
               type="button"

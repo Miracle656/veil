@@ -10,7 +10,7 @@
  * It fills its parent, which must be positioned and sized by CSS: the drawing
  * is absolutely placed, so it never props its own box up.
  */
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 import { DAY_MS, type Candle } from '@/lib/perpsMarketData'
 
@@ -44,6 +44,12 @@ const PRICE_SHARE = 0.82
  * liquidation price 45% away cannot flatten the chart into a strip.
  */
 const LINE_REACH = 0.6
+/** How tall a line's name is, and its price chip on the axis. */
+const NAME_H = 16
+const CHIP_H = 18
+
+/** The heights, in percent, of the bars that stand in for a chart being read. */
+const PENDING_BARS = [34, 38, 36, 43, 47, 44, 52, 57, 55, 61, 58, 53, 56, 63, 69, 66, 72, 70, 64, 60, 65, 71, 76, 73]
 
 /** A round step near `raw`: 1, 2, 2.5 or 5 times a power of ten. */
 function niceStep(raw: number): number {
@@ -57,6 +63,30 @@ function decimalsFor(step: number): number {
   let digits = Math.max(2, Math.ceil(-Math.log10(step) - 1e-9))
   if (Math.abs(Math.round(step * 10 ** digits) - step * 10 ** digits) > 1e-6) digits += 1
   return Math.min(digits, 8)
+}
+
+export interface NameRow {
+  y: number
+  names: { text: string; tone: ChartLine['tone'] }[]
+}
+
+/**
+ * Where the lines' names go. An order opens at the guard's price, so its entry
+ * and the guard are often one line on the chart: lines too close together for
+ * a name each share a row, highest price first. `chips` are the lines that keep
+ * their price on the axis, the last drawn where two would overlap; the others
+ * give theirs beside the name.
+ */
+export function nameLines(lines: ChartLine[], y: (price: number) => number, digits: number): { rows: NameRow[]; chips: ChartLine[] } {
+  const chips = lines.filter((l, i) => lines.slice(i + 1).every((later) => Math.abs(y(later.price) - y(l.price)) >= CHIP_H))
+  const rows: NameRow[] = []
+  for (const l of [...lines].sort((a, b) => b.price - a.price)) {
+    const name = { text: chips.includes(l) ? l.label : `${l.label} ${l.price.toFixed(digits)}`, tone: l.tone }
+    const row = rows[rows.length - 1]
+    if (row && y(l.price) - row.y <= NAME_H) row.names.push(name)
+    else rows.push({ y: y(l.price), names: [name] })
+  }
+  return { rows, chips }
 }
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -143,6 +173,18 @@ export function PriceChart({
       times.push({ x: at, text })
     }
 
+    const chipDigits = Math.max(4, digits + 1)
+    const beyond = lines.filter((l) => !near.includes(l))
+    const edges = beyond.map((l) => {
+      const above = l.price > hi
+      const k = beyond.filter((e) => e.price > hi === above).indexOf(l)
+      return {
+        y: above ? TOP + 4 + k * 20 : priceBottom - 20 - k * 20,
+        tone: l.tone,
+        text: `${above ? '↑' : '↓'} ${l.label} ${l.price.toFixed(chipDigits)}`,
+      }
+    })
+
     return {
       n,
       plotW,
@@ -156,12 +198,13 @@ export function PriceChart({
       maxVolume,
       ticks,
       digits,
-      chipDigits: Math.max(4, digits + 1),
+      chipDigits,
       times,
       lo,
       hi,
       near,
-      edges: lines.filter((l) => !near.includes(l)),
+      edges,
+      ...nameLines(near, y, chipDigits),
     }
   }, [candles, size, lines, intervalMs])
 
@@ -256,39 +299,14 @@ export function PriceChart({
             return (
               <g key={`${l.label}${l.price}`}>
                 <line x1={0} x2={layout.plotW} y1={at} y2={at} stroke={tone.line} strokeDasharray="4 4" strokeWidth={1} />
-                <rect x={6} y={at - 8} width={l.label.length * 5.6 + 12} height={16} rx={3} fill="#0F0F0F" stroke={tone.line} strokeOpacity={0.5} />
-                <text x={12} y={at + 3.5} fontSize={10} fill={tone.line}>
-                  {l.label}
-                </text>
-                <rect x={layout.plotW + 2} y={at - 9} width={AXIS_W - 4} height={18} rx={3} fill={tone.chip} />
-                <text x={layout.plotW + 7} y={at + 4} fontSize={11} fontWeight={600} fill={tone.text}>
-                  {l.price.toFixed(layout.chipDigits)}
-                </text>
-              </g>
-            )
-          })}
-
-          {layout.edges.map((l) => {
-            const above = l.price > layout.hi
-            const k = layout.edges.filter((e) => e.price > layout.hi === above).indexOf(l)
-            const at = above ? TOP + 4 + k * 20 : layout.priceBottom - 20 - k * 20
-            const text = `${above ? '↑' : '↓'} ${l.label} ${l.price.toFixed(layout.chipDigits)}`
-            const width = text.length * 6 + 14
-            return (
-              <g key={`e${l.label}${l.price}`}>
-                <rect
-                  x={layout.plotW - 6 - width}
-                  y={at}
-                  width={width}
-                  height={17}
-                  rx={4}
-                  fill="#0F0F0F"
-                  stroke={TONE[l.tone].line}
-                  strokeOpacity={0.6}
-                />
-                <text x={layout.plotW - 13} y={at + 12} fontSize={10} fill={TONE[l.tone].line} textAnchor="end">
-                  {text}
-                </text>
+                {layout.chips.includes(l) && (
+                  <>
+                    <rect x={layout.plotW + 2} y={at - CHIP_H / 2} width={AXIS_W - 4} height={CHIP_H} rx={3} fill={tone.chip} />
+                    <text x={layout.plotW + 7} y={at + 4} fontSize={11} fontWeight={600} fill={tone.text}>
+                      {l.price.toFixed(layout.chipDigits)}
+                    </text>
+                  </>
+                )}
               </g>
             )
           })}
@@ -324,6 +342,26 @@ export function PriceChart({
         </svg>
       )}
 
+      {/* The names are HTML, so each box is as wide as its text. Hidden like the drawing's own text: the panels beside it say the same. */}
+      {layout && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          {layout.rows.map((row) => (
+            <span key={row.y} className="absolute left-1.5 flex gap-1" style={{ top: row.y - NAME_H / 2 }}>
+              {row.names.map((n) => (
+                <LineName key={n.text} tone={n.tone}>
+                  {n.text}
+                </LineName>
+              ))}
+            </span>
+          ))}
+          {layout.edges.map((e) => (
+            <span key={e.text} className="absolute" style={{ top: e.y, right: AXIS_W + 6 }}>
+              <LineName tone={e.tone}>{e.text}</LineName>
+            </span>
+          ))}
+        </div>
+      )}
+
       {!layout && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[13px] text-white/45">
           {error ? (
@@ -340,10 +378,32 @@ export function PriceChart({
           ) : candles && candles.length === 0 ? (
             'No trades on Stellar’s exchange in this stretch.'
           ) : (
-            'Loading prices…'
+            <>
+              <span aria-hidden="true" className="absolute inset-x-4 bottom-8 top-6 flex items-end gap-[1%] opacity-70">
+                {PENDING_BARS.map((height, i) => (
+                  <span key={i} className="skeleton flex-1" style={{ height: `${height}%` }} />
+                ))}
+              </span>
+              <span className="sr-only">Loading prices</span>
+            </>
           )}
         </div>
       )}
     </div>
+  )
+}
+
+function LineName({ tone, children }: { tone: ChartLine['tone']; children: ReactNode }) {
+  return (
+    <span
+      className="flex items-center whitespace-nowrap rounded-[3px] border bg-near-black px-1.5 text-[10px] tabular-nums"
+      style={{
+        height: NAME_H,
+        color: tone === 'dim' ? 'rgba(246,247,248,0.7)' : TONE[tone].line,
+        borderColor: 'color-mix(in srgb, currentColor 50%, transparent)',
+      }}
+    >
+      {children}
+    </span>
   )
 }

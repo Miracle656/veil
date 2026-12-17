@@ -5,10 +5,11 @@
  * oracles says now, and whether they agree. A perps exchange shows its order
  * book here; this market trades against a pool at the guard's price.
  */
-import { Tag } from '@/components/ui/primitives'
-import { TESTNET_XLM_TOLERANCE_BPS, type GuardInspection, type ReadingState } from '@/lib/priceGuard'
+import { panel, tabularNums } from '@/components/defi/screen'
+import { PendingRows, Tag } from '@/components/ui/primitives'
+import { TESTNET_XLM_SOURCES, TESTNET_XLM_TOLERANCE_BPS, type GuardInspection, type ReadingState } from '@/lib/priceGuard'
 
-import { ago, panel, tabularNums, usd } from './ui'
+import { ago, usd } from './ui'
 
 const DOT: Record<ReadingState, string> = {
   Fresh: 'bg-teal',
@@ -32,7 +33,7 @@ export function GuardPanel({ inspection, failed }: { inspection: GuardInspection
     <section aria-label="Price guard" className={`${panel} p-4`}>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-[13px] font-semibold text-off-white">Price guard</h2>
-        <Tag tone={agreed ? 'teal' : 'dim'}>{inspection ? (agreed ? 'Agreed' : 'Paused') : failed ? 'Unread' : '…'}</Tag>
+        {(inspection || failed) && <Tag tone={agreed ? 'teal' : 'dim'}>{!inspection ? 'Unread' : agreed ? 'Agreed' : 'Paused'}</Tag>}
       </div>
 
       {inspection ? (
@@ -59,8 +60,12 @@ export function GuardPanel({ inspection, failed }: { inspection: GuardInspection
             </p>
           )}
         </div>
+      ) : failed ? (
+        <p className="mt-3 text-[12px] text-white/45">The guard could not be read just now.</p>
       ) : (
-        <p className="mt-3 text-[12px] text-white/45">{failed ? 'The guard could not be read just now.' : 'Reading the oracles…'}</p>
+        <div className="mt-1">
+          <PendingRows count={TESTNET_XLM_SOURCES.length} className="is-dense is-single" />
+        </div>
       )}
 
       <p className="mt-3 text-[11px] leading-relaxed text-white/40">

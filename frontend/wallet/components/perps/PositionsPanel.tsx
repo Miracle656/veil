@@ -4,10 +4,12 @@
  * Below the chart: the trader's open positions, the market's recent trades,
  * and the market's rules, as tabs.
  */
+import { explorer, panel, shortAddress, tabularNums } from '@/components/defi/screen'
+import { PendingRows } from '@/components/ui/primitives'
 import { TESTNET_PERPS_MARKET, formatPnl, formatUsdc, leverageOf, type PerpsHolding, type PerpsMarket } from '@/lib/perps'
 import type { MarketTrade } from '@/lib/perpsMarketData'
 
-import { DOWN_TEXT, SideBadge, bpsPercent, explorer, panel, shortAddress, signTone, tabularNums, usd } from './ui'
+import { DOWN_TEXT, SideBadge, bpsPercent, signTone, usd } from './ui'
 
 export type PositionsTab = 'positions' | 'trades' | 'info'
 
@@ -43,6 +45,7 @@ export function PositionsPanel({
   tab,
   onTab,
   holdings,
+  holdingsFailed,
   market,
   busy,
   onClose,
@@ -54,6 +57,7 @@ export function PositionsPanel({
   tab: PositionsTab
   onTab: (tab: PositionsTab) => void
   holdings: PerpsHolding[] | null
+  holdingsFailed: boolean
   market: PerpsMarket | null
   busy: string | null
   onClose: (holding: PerpsHolding) => void
@@ -89,7 +93,7 @@ export function PositionsPanel({
       </div>
 
       <div role="tabpanel" className="flex-1 min-w-0">
-        {tab === 'positions' && <Positions holdings={holdings} market={market} busy={busy} onClose={onClose} />}
+        {tab === 'positions' && <Positions holdings={holdings} failed={holdingsFailed} market={market} busy={busy} onClose={onClose} />}
         {tab === 'trades' && <Trades trades={trades} failed={tradesFailed} owner={owner} />}
         {tab === 'info' && market && <Rules market={market} />}
       </div>
@@ -97,18 +101,30 @@ export function PositionsPanel({
   )
 }
 
+/** A list that has not been read: rows of skeleton while it is, a sentence once it could not be. */
+function Unread({ failed, what, rows }: { failed: boolean; what: string; rows: number }) {
+  if (failed) return <p className="px-4 py-6 text-[12px] text-white/45">{what} could not be read just now.</p>
+  return (
+    <div className="px-4 py-1">
+      <PendingRows count={rows} className="is-dense" />
+    </div>
+  )
+}
+
 function Positions({
   holdings,
+  failed,
   market,
   busy,
   onClose,
 }: {
   holdings: PerpsHolding[] | null
+  failed: boolean
   market: PerpsMarket | null
   busy: string | null
   onClose: (holding: PerpsHolding) => void
 }) {
-  if (holdings === null) return <p className="px-4 py-6 text-[12px] text-white/45">Reading your positions…</p>
+  if (holdings === null) return <Unread failed={failed} what="Your positions" rows={2} />
   if (holdings.length === 0) {
     return <p className="px-4 py-8 text-center text-[12px] text-white/45">No open positions. Open one with the ticket.</p>
   }
@@ -239,9 +255,7 @@ function Positions({
 const tradeName = { opened: 'Opened', closed: 'Closed', liquidated: 'Liquidated' } as const
 
 function Trades({ trades, failed, owner }: { trades: MarketTrade[] | null; failed: boolean; owner: string | null }) {
-  if (trades === null) {
-    return <p className="px-4 py-6 text-[12px] text-white/45">{failed ? 'The market’s trades could not be read just now.' : 'Reading the market’s trades…'}</p>
-  }
+  if (trades === null) return <Unread failed={failed} what="The market’s trades" rows={5} />
   if (trades.length === 0) return <p className="px-4 py-8 text-center text-[12px] text-white/45">No trades in the last day.</p>
 
   return (
