@@ -41,6 +41,7 @@ import { InstallBanner } from "./InstallBanner";
 import { SentryInit } from "./SentryInit";
 import { BootnodeBanner } from "./BootnodeBanner";
 import { ConnectResume } from "@/components/ConnectResume";
+import { ModeSplash } from "@/components/ModeSplash";
 import { SIDEBAR_BOOT_SCRIPT } from "@/lib/sidebarState";
 import { WALLET_MODE_BOOT_SCRIPT } from "@/lib/walletMode";
 
@@ -123,6 +124,9 @@ export default async function RootLayout({
       </head>
       <body>
         {children}
+        {/* Here, not in AppShell: every route mounts its own AppShell, and a
+            change of mode that moves to another page must keep its splash. */}
+        <ModeSplash />
         <BootnodeBanner />
         <ConnectResume />
         <InstallBanner />

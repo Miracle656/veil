@@ -3,8 +3,12 @@ Object.assign(globalThis, { React })
 
 import { act, fireEvent, render, screen } from '@testing-library/react'
 
-import { ModeSplash, SPLASH_TIMING, splashItems } from '../ModeSplash'
+import { ModeSplash, SPLASH_LANDING_LIMIT, SPLASH_TIMING, splashItems } from '../ModeSplash'
 import { getWalletMode, requestWalletMode, setWalletMode } from '../../lib/walletMode'
+
+// The page the router shows. A test moves it to stand for a finished navigation.
+let mockPath = '/dashboard'
+jest.mock('next/navigation', () => ({ usePathname: () => mockPath }))
 
 const splash = () => document.querySelector<HTMLElement>('[data-testid="mode-splash"]')
 
@@ -17,6 +21,7 @@ function reducedMotion(on: boolean) {
 
 beforeEach(() => {
   jest.useFakeTimers()
+  mockPath = '/dashboard'
   setWalletMode('basic')
   reducedMotion(false)
 })
@@ -109,11 +114,69 @@ describe('ModeSplash', () => {
     expect(getWalletMode()).toBe('basic')
   })
 
-  it('still makes the change if the shell goes away mid-splash', () => {
+  it('still makes the change if it goes away mid-splash', () => {
     const { unmount } = render(<ModeSplash />)
     act(() => requestWalletMode('defi'))
     unmount()
     expect(getWalletMode()).toBe('defi')
+  })
+})
+
+describe('ModeSplash, when a change moves to another page', () => {
+  const home = () => '/dashboard'
+
+  beforeEach(() => {
+    mockPath = '/perps'
+    setWalletMode('defi')
+  })
+
+  it('stays past its hold until that page shows, then fades', () => {
+    const { rerender } = render(<ModeSplash />)
+    act(() => requestWalletMode('basic', home))
+    act(() => jest.advanceTimersByTime(20 + SPLASH_TIMING.fadeIn + SPLASH_TIMING.hold))
+    expect(getWalletMode()).toBe('basic')
+    expect(splash()?.dataset.phase).toBe('shown')
+
+    mockPath = '/dashboard'
+    rerender(<ModeSplash />)
+    expect(splash()?.dataset.phase).toBe('out')
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeOut))
+    expect(splash()).toBeNull()
+  })
+
+  it('fades on time when the page shows during the hold', () => {
+    const { rerender } = render(<ModeSplash />)
+    act(() => requestWalletMode('basic', home))
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeIn + 100))
+    mockPath = '/dashboard'
+    rerender(<ModeSplash />)
+    expect(splash()?.dataset.phase).toBe('shown')
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.hold))
+    expect(splash()?.dataset.phase).toBe('out')
+  })
+
+  it('stops waiting after its limit', () => {
+    render(<ModeSplash />)
+    act(() => requestWalletMode('basic', home))
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeIn + SPLASH_TIMING.hold + SPLASH_LANDING_LIMIT - 1))
+    expect(splash()?.dataset.phase).toBe('shown')
+    act(() => jest.advanceTimersByTime(1))
+    expect(splash()?.dataset.phase).toBe('out')
+  })
+
+  it('still ends at once on a tap', () => {
+    render(<ModeSplash />)
+    act(() => requestWalletMode('basic', home))
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeIn + SPLASH_TIMING.hold))
+    fireEvent.click(splash()!)
+    expect(splash()?.dataset.phase).toBe('out')
+  })
+
+  it('does not wait for the page it is already on', () => {
+    render(<ModeSplash />)
+    act(() => requestWalletMode('basic', () => '/perps'))
+    act(() => jest.advanceTimersByTime(SPLASH_TIMING.fadeIn + SPLASH_TIMING.hold))
+    expect(splash()?.dataset.phase).toBe('out')
   })
 })
 

@@ -34,11 +34,11 @@ import {
 } from 'react'
 import { Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react'
 
+import { featureOfScreen } from '@/lib/defiFeatures'
 import { isMultisigAvailable } from '@/lib/multisigConfig'
 import { isSidebarCollapsed, setSidebarCollapsed, subscribeSidebar } from '@/lib/sidebarState'
 
 import { CurrencyPicker } from './CurrencyPicker'
-import { ModeSplash } from './ModeSplash'
 import { ModeSwitch } from './ModeSwitch'
 import { NetworkSwitcher } from './NetworkSwitcher'
 import { NAV_DEFI, NAV_MAIN, NAV_FOOT, NAV_MULTISIG, type NavItem } from './navItems'
@@ -63,11 +63,14 @@ function useSidebarCollapsed(): boolean {
 function NavRow({
   item,
   active,
+  basicOnly = false,
   onClick,
   collapsed = false,
 }: {
   item: NavItem
   active: boolean
+  /** When active, look it in Basic mode only. */
+  basicOnly?: boolean
   onClick?: () => void
   /** In the icon rail the label is hidden, so the row names itself on hover. */
   collapsed?: boolean
@@ -78,7 +81,7 @@ function NavRow({
       aria-current={active ? 'page' : undefined}
       onClick={onClick}
       title={collapsed ? item.label : undefined}
-      className="veil-nav-row flex items-center justify-between rounded-xl px-[14px] py-[11px] transition-colors duration-150"
+      className={`veil-nav-row flex items-center justify-between rounded-xl px-[14px] py-[11px] transition-colors duration-150${active && basicOnly ? ' veil-nav-row--basic' : ''}`}
       style={{
         background: active ? 'var(--surface-md)' : 'transparent',
         border: `1px solid ${active ? 'var(--gold)' : 'transparent'}`,
@@ -280,6 +283,12 @@ export function AppShell({
       ? pathname === href
       : pathname === href || pathname.startsWith(`${href}/`)
 
+  // A DeFi feature's working screen lights the feature's entry in the DeFi
+  // group. One that is under a screen of Basic's too, as bringing USDC in is
+  // under Receive, lights that one only in Basic: globals.css settles it from
+  // the attribute on <html>, so neither flashes as the page loads.
+  const feature = featureOfScreen(pathname)
+
   const mainItems = NAV_MAIN.map((item) =>
     item.href === '/earn' && earnBadge ? { ...item, badge: earnBadge } : item,
   )
@@ -301,7 +310,7 @@ export function AppShell({
           <NavRow
             key={item.href}
             item={item}
-            active={isActive(item.href)}
+            active={isActive(item.href) || item.href === `/defi/${feature?.slug}`}
             onClick={onLinkClick}
             collapsed={inRail}
           />
@@ -314,6 +323,7 @@ export function AppShell({
           key={item.href}
           item={item}
           active={isActive(item.href)}
+          basicOnly={feature !== undefined}
           onClick={onLinkClick}
           collapsed={inRail}
         />
@@ -451,7 +461,6 @@ export function AppShell({
       </main>
 
       <TabBar />
-      <ModeSplash />
     </div>
   )
 }

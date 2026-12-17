@@ -42,8 +42,14 @@ export function setWalletMode(mode: WalletMode): void {
   window.dispatchEvent(new Event(WALLET_MODE_CHANGE_EVENT))
 }
 
+/**
+ * What follows a change of mode, once it is made. When it moves to another
+ * page it returns that page's path, so the splash can stay until it shows.
+ */
+export type ModeFollowUp = () => string | void
+
 /** Shows the splash for a change of mode and makes the change under it. */
-export type ModeSplashHandler = (next: WalletMode, after?: () => void) => void
+export type ModeSplashHandler = (next: WalletMode, after?: ModeFollowUp) => void
 
 let splash: ModeSplashHandler | null = null
 
@@ -63,7 +69,7 @@ export function registerModeSplash(handler: ModeSplashHandler): () => void {
  * when one is mounted, otherwise at once. `after` runs once the mode has
  * changed, for whatever has to follow it, such as leaving a DeFi screen.
  */
-export function requestWalletMode(next: WalletMode, after?: () => void): void {
+export function requestWalletMode(next: WalletMode, after?: ModeFollowUp): void {
   if (splash) {
     splash(next, after)
     return
@@ -89,9 +95,4 @@ export function subscribeWalletMode(onChange: () => void): () => void {
     window.removeEventListener(WALLET_MODE_CHANGE_EVENT, onChange)
     window.removeEventListener('storage', onStorage)
   }
-}
-
-/** Whether a path is one of the DeFi screens, which belong to DeFi mode. */
-export function isDefiPath(pathname: string): boolean {
-  return pathname === '/defi' || pathname.startsWith('/defi/')
 }

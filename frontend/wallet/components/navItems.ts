@@ -35,6 +35,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
+import { DEFI_FEATURES } from '@/lib/defiFeatures'
+
 export type NavItem = {
   href: string
   label: string
@@ -99,3 +101,13 @@ export const NAV_DEFI: NavItem[] = [
   { href: '/defi/agent-limits', label: 'Agent limits',    Icon: ListChecks       },
   { href: '/pools',             label: 'Liquidity pools', Icon: Droplets         },
 ]
+
+/**
+ * Whether a path is a DeFi screen: anything the DeFi menu opens, or the screen
+ * that does the job for one of its entries. Switching to Basic on one goes
+ * home, also where Basic has its own way in, such as Liquidity pools.
+ */
+export function isDefiScreen(pathname: string): boolean {
+  const screens = [...NAV_DEFI.map(({ href }) => href), ...DEFI_FEATURES.map(({ works }) => works?.href)]
+  return screens.some((href) => href !== undefined && (pathname === href || pathname.startsWith(`${href}/`)))
+}

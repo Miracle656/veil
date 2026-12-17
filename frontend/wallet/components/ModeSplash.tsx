@@ -6,19 +6,32 @@
  * A tap or any key ends it early. With reduced motion there is no splash: the
  * mode changes at once, and a screen reader hears the same news either way.
  *
- * Mounted once, in AppShell. ModeSwitch asks for a change through
- * requestWalletMode (lib/walletMode.ts), which hands it here.
+ * Mounted once, in the root layout. Every route's layout mounts its own
+ * AppShell, so a splash in AppShell went with it when a change moved to
+ * another page: Basic from a DeFi screen goes home. Here it stays, and it
+ * waits for that page to show before it fades, up to SPLASH_LANDING_LIMIT.
+ *
+ * ModeSwitch asks for a change through requestWalletMode (lib/walletMode.ts),
+ * which hands it here.
  */
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { usePathname } from 'next/navigation'
 
 import { NAV_DEFI, NAV_MAIN, type NavItem } from '@/components/navItems'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { DEFI_FEATURES, type DefiStatus } from '@/lib/defiFeatures'
-import { registerModeSplash, setWalletMode, type WalletMode } from '@/lib/walletMode'
+import { registerModeSplash, setWalletMode, type ModeFollowUp, type WalletMode } from '@/lib/walletMode'
 
 /** How long each part lasts, in milliseconds. The mode changes when the fade in ends. */
 export const SPLASH_TIMING = { fadeIn: 280, hold: 1400, fadeOut: 420 } as const
+
+/**
+ * The longest the splash waits, after its hold, for the page a change moves to.
+ * Long, because fading early shows the screen that was just left. A tap still
+ * ends it at once.
+ */
+export const SPLASH_LANDING_LIMIT = 20_000
 
 const STATUS_WORD: Record<DefiStatus, string> = { building: 'Being built', testnet: 'Testnet', live: 'Live' }
 
@@ -55,26 +68,49 @@ type Phase = 'in' | 'shown' | 'out'
 export function ModeSplash() {
   const [shown, setShown] = useState<{ mode: WalletMode; phase: Phase } | null>(null)
   const [announcement, setAnnouncement] = useState('')
-  const pending = useRef<{ next: WalletMode; after?: () => void } | null>(null)
+  const pending = useRef<{ next: WalletMode; after?: ModeFollowUp } | null>(null)
   // Emptied in place, never replaced, so a cleanup's copy of it stays current.
   const timers = useRef<number[]>([])
   // The handlers below read each other through this, so the registered one never goes stale.
-  const steps = useRef<{ apply: () => void; finish: () => void }>({ apply: () => {}, finish: () => {} })
+  const steps = useRef<{ apply: () => void; finish: (now?: boolean) => void }>({ apply: () => {}, finish: () => {} })
   const clearTimers = (list: number[]) => list.splice(0).forEach((t) => window.clearTimeout(t))
+
+  const pathname = usePathname()
+  const path = useRef(pathname)
+  // The page a change moved to, until it shows; and whether the hold is over
+  // and only that is left to wait for.
+  const landing = useRef<string | null>(null)
+  const waiting = useRef(false)
 
   steps.current.apply = () => {
     const change = pending.current
     if (!change) return
     pending.current = null
     setWalletMode(change.next)
-    change.after?.()
+    const target = change.after?.()
+    landing.current = typeof target === 'string' && target !== path.current ? target : null
   }
-  steps.current.finish = () => {
+  // Fades away: at once, or when the hold ends, once the page it moved to shows.
+  steps.current.finish = (now = false) => {
     clearTimers(timers.current)
     steps.current.apply()
+    if (!now && landing.current !== null) {
+      waiting.current = true
+      timers.current.push(window.setTimeout(() => steps.current.finish(true), SPLASH_LANDING_LIMIT))
+      return
+    }
+    waiting.current = false
+    landing.current = null
     setShown((s) => (s ? { ...s, phase: 'out' } : s))
     timers.current.push(window.setTimeout(() => setShown(null), SPLASH_TIMING.fadeOut))
   }
+
+  useEffect(() => {
+    path.current = pathname
+    if (landing.current === null || pathname !== landing.current) return
+    landing.current = null
+    if (waiting.current) steps.current.finish(true)
+  }, [pathname])
 
   useEffect(() => {
     const list = timers.current
@@ -85,6 +121,8 @@ export function ModeSplash() {
       // A change still waiting under an earlier splash is made first.
       clearTimers(list)
       step.apply()
+      landing.current = null
+      waiting.current = false
       if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
         setShown(null)
         setWalletMode(next)
@@ -116,7 +154,7 @@ export function ModeSplash() {
   const active = shown !== null && shown.phase !== 'out'
   useEffect(() => {
     if (!active) return
-    const onKey = () => steps.current.finish()
+    const onKey = () => steps.current.finish(true)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [active])
@@ -136,7 +174,7 @@ export function ModeSplash() {
             data-phase={shown.phase}
             data-testid="mode-splash"
             aria-hidden="true"
-            onClick={() => steps.current.finish()}
+            onClick={() => steps.current.finish(true)}
           >
             <div className="veil-mode-splash__glow" />
             <div className="veil-mode-splash__card">

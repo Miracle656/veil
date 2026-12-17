@@ -2,7 +2,6 @@ import {
   WALLET_MODE_BOOT_SCRIPT,
   WALLET_MODE_STORAGE_KEY,
   getWalletMode,
-  isDefiPath,
   setWalletMode,
   subscribeWalletMode,
 } from '../walletMode'
@@ -74,15 +73,6 @@ describe('wallet mode', () => {
     localStorage.setItem(WALLET_MODE_STORAGE_KEY, 'defi')
     new Function(WALLET_MODE_BOOT_SCRIPT)()
     expect(getWalletMode()).toBe('defi')
-  })
-})
-
-describe('isDefiPath', () => {
-  it('matches the DeFi overview and its screens only', () => {
-    expect(isDefiPath('/defi')).toBe(true)
-    expect(isDefiPath('/defi/perps')).toBe(true)
-    expect(isDefiPath('/defiant')).toBe(false)
-    expect(isDefiPath('/dashboard')).toBe(false)
   })
 })
 
