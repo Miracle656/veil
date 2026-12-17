@@ -36,12 +36,20 @@ function originOf(value) {
   }
 }
 
+/**
+ * `npm run dev` builds with webpack, whose development build wraps every
+ * module in eval() (devtool `eval-source-map`). Without 'unsafe-eval' the
+ * pages render but never hydrate, so no button works. Development only: a
+ * production build has no eval, and its policy never allows it.
+ */
+const DEV_EVAL = process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "";
+
 export function middleware(request) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const origins = new Set(configuredOrigins.map(originOf).filter(Boolean));
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`,
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'${DEV_EVAL}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data: https://fonts.gstatic.com",

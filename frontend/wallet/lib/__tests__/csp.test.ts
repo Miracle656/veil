@@ -16,6 +16,9 @@
  *    user can see it: the fetch is blocked, the metadata falls back to registry
  *    text, and the issuer's own name and description silently never appear.
  *
+ * It also pins where eval is allowed: only under `npm run dev`, whose webpack
+ * build wraps every module in eval(). Never in a production build.
+ *
  * Read as text rather than imported: middleware.js is an edge-runtime module,
  * and the policy is a literal string there, so the source is the thing to pin.
  */
@@ -101,5 +104,16 @@ describe('wallet CSP', () => {
     ]) {
       expect(source).toContain(directive)
     }
+  })
+
+  it('allows eval only in development, where webpack needs it', () => {
+    const start = source.indexOf('`script-src')
+    expect(start).toBeGreaterThan(-1)
+    const scriptSrc = source.slice(start, source.indexOf('`', start + 1) + 1)
+    // The directive itself never names 'unsafe-eval'; it comes only from DEV_EVAL.
+    expect(scriptSrc).not.toContain("'unsafe-eval'")
+    expect(scriptSrc).toContain('${DEV_EVAL}')
+    expect(source).toContain(`const DEV_EVAL = process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "";`)
+    expect(source.match(/'unsafe-eval'/g)).toHaveLength(2) // the comment and DEV_EVAL
   })
 })

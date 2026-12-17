@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
+    "setup:testnet": "node scripts/setup-testnet.mjs",
     "build": "next build --webpack",
     "start": "next start",
     "lint": "next lint",
