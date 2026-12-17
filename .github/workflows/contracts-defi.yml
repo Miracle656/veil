@@ -1,10 +1,11 @@
 name: DeFi contracts
 
 # The contracts-defi workspace (soroban-sdk 30): its tests and a release build
-# to wasm, on every change to it, and on main a SEP-55 attestation of that
-# wasm. No other workflow covers it: ci.yml and contract-ci.yml build
-# contracts/ only. The workspace commits its Cargo.lock, so --locked builds
-# against the same dependencies as the deployed wasm.
+# of each contract to wasm (the price guard and the perps market), on every
+# change to it, and on main a SEP-55 attestation of both wasms. No other
+# workflow covers it: ci.yml and contract-ci.yml build contracts/ only. The
+# workspace commits its Cargo.lock, so --locked builds against the same
+# dependencies as the deployed wasms.
 
 on:
   push:
@@ -78,7 +79,9 @@ jobs:
       # only fails for the contract's real target. scripts/build.sh is the
       # one build: it adds the SEP-55 metadata naming this repository.
       - name: Build wasm
-        run: scripts/build.sh
+        run: |
+          scripts/build.sh
+          scripts/build.sh veil-perps
 
       - name: Wasm size
         run: ls -l target/wasm32v1-none/release/*.wasm
@@ -88,11 +91,15 @@ jobs:
       # both in the same pull request.
       - name: Same wasm as recorded
         run: |
-          want="$(sed -n 's/.*"veil_price_guard.wasm": "\([0-9a-f]*\)".*/\1/p' expected-hashes.json)"
-          have="$(sha256sum target/wasm32v1-none/release/veil_price_guard.wasm | cut -d' ' -f1)"
-          echo "recorded $want"
-          echo "built    $have"
-          test "$want" = "$have"
+          ok=1
+          for wasm in veil_price_guard veil_perps; do
+            want="$(sed -n "s/.*\"$wasm.wasm\": \"\([0-9a-f]*\)\".*/\1/p" expected-hashes.json)"
+            have="$(sha256sum "target/wasm32v1-none/release/$wasm.wasm" | cut -d' ' -f1)"
+            echo "$wasm recorded $want"
+            echo "$wasm built    $have"
+            [ -n "$want" ] && [ "$want" = "$have" ] || ok=0
+          done
+          test "$ok" = 1
 
       # SEP-55: GitHub attests that this run built this wasm from this commit.
       # The wasm names this repository in its metadata, so anyone holding the
@@ -102,4 +109,6 @@ jobs:
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: contracts-defi/target/wasm32v1-none/release/veil_price_guard.wasm
+          subject-path: |
+            contracts-defi/target/wasm32v1-none/release/veil_price_guard.wasm
+            contracts-defi/target/wasm32v1-none/release/veil_perps.wasm

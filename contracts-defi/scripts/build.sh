@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Builds the price guard the one way it is deployed, rebuilt and attested, and
-# prints the wasm's path. deploy.sh, verify.sh and CI all build through here.
+# The one build of a DeFi contract, used by deploy.sh, deploy-perps.sh,
+# verify.sh and CI. It adds the SEP-55 metadata that names this repository,
+# so anyone holding the deployed wasm can find GitHub's attestation of it.
 #
-#   scripts/build.sh          (from contracts-defi/)
+#   scripts/build.sh                    the price guard
+#   scripts/build.sh veil-perps         the perps market
 #
-# The wasm carries SEP-55 metadata: `source_repo` names this repository, so
-# anyone holding the deployed wasm can find the GitHub attestation of the CI
-# run that built it, and `home_domain` names the domain whose stellar.toml
-# describes Veil. With the tools in expected-hashes.json, the build gives the
-# same SHA-256 on any machine.
+# Prints the wasm's path on stdout; the build's own output goes to stderr.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-stellar contract build --locked --package veil-price-guard \
+PACKAGE="${1:-veil-price-guard}"
+case "$PACKAGE" in
+  veil-price-guard|veil-perps) ;;
+  *) echo "unknown package: $PACKAGE" >&2; exit 2 ;;
+esac
+stellar contract build --locked --package "$PACKAGE" \
   --meta source_repo=github:Miracle656/veil \
   --meta home_domain=useveilapp.xyz >&2
-
-echo target/wasm32v1-none/release/veil_price_guard.wasm
+echo "target/wasm32v1-none/release/${PACKAGE//-/_}.wasm"
