@@ -40,7 +40,7 @@ for the web ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 | [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet | `/receive/other-chain` |
 | [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | `/v2-test` |
 | [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
-| [Name it and prove it](#name-it-and-prove-it) | Mild | Done, except an explorer's verified-build badge | `contracts-defi/scripts/verify.sh` |
+| [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation | `contracts-defi/scripts/verify.sh` |
 | [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
 | [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
 | [The other ten](#not-started) | | Not started | |
@@ -60,25 +60,32 @@ price at all. Its sources are fixed when it is deployed, and it has no admin.
 ```bash
 stellar keys generate judge --network testnet --fund   # or use any testnet identity you have
 stellar contract invoke --network testnet --source judge \
-  --id CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5 \
+  --id CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD \
   -- inspect --asset '{"Stellar":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"}'
 ```
 
 It prints each oracle's reading for XLM, the guard's price, and its verdict,
-such as `"verdict":"Accepted"`. For USDC, use
+such as `"verdict":"Accepted"`. Prices are in US dollars with 14 decimals, so
+`11868885656126` is $0.1187. The readings come in the order of the asset's
+sources in `testnet-feeds.json`: Reflector, RedStone, then Chainlink. For USDC, use
 `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`; for EURC,
-`CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ`. The refusals, such
+`CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ`, which has two
+sources, Reflector and Chainlink. The refusals, such
 as a wild feed being outvoted or no two feeds agreeing, are covered by
 `cargo test` in `contracts-defi/`.
 
 **Proof.** The guard,
-[`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5),
-deployed on 16 December in
-[`0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f`](https://stellar.expert/explorer/testnet/tx/0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f).
-Its sources are listed in [`testnet-feeds.json`](contracts-defi/scripts/testnet-feeds.json),
+[`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD),
+deployed on 17 December in
+[`ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92`](https://stellar.expert/explorer/testnet/tx/ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92),
+from the build that CI attests ([Name it and prove it](#name-it-and-prove-it)).
+The first guard, [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5), deployed on 16 December in
+[`0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f`](https://stellar.expert/explorer/testnet/tx/0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f),
+has the same source and sources and still answers. Its sources are listed in [`testnet-feeds.json`](contracts-defi/scripts/testnet-feeds.json),
 and its design and limits in [ADR 0010](docs/adr/0010-price-guard.md).
 
-**Pull request.** [#1602](https://github.com/Miracle656/veil/pull/1602), merged 17 December.
+**Pull requests.** [#1602](https://github.com/Miracle656/veil/pull/1602), merged 17 December, and
+[#1615](https://github.com/Miracle656/veil/pull/1615), which deployed it again from the attested build.
 
 **Not done.** A screen in DeFi mode that shows the readings, and a market that
 uses the guard.
@@ -93,12 +100,13 @@ so the wallet needs no XLM, and Circle's forwarder contract pays the wallet in
 that same transaction, so Veil never holds the USDC. A transfer sent some other
 way can be pasted in by its hash and delivered.
 
-**Try it.** You need an EVM wallet on Base Sepolia holding test USDC
-([faucet.circle.com](https://faucet.circle.com)) and a little Base Sepolia ETH
-for gas. Without them, paste
+**Try it.** First create a testnet wallet on the home page: without one, the
+page sends you to "Unlock your wallet". To send, you need an EVM wallet on Base
+Sepolia holding test USDC ([faucet.circle.com](https://faucet.circle.com)) and
+a little Base Sepolia ETH for gas. Without them, paste
 `0x7349296eb332d0f83d78ddf58978609ec8659690c9e495d13263290be402fe27` into
-"Already sent it?": the page finds that transfer and reports that it was
-already delivered, and to whom.
+"Already sent it?". That is an earlier 15 USDC transfer, so the page answers
+that it was already delivered: 15.000001 USDC to `GAQMLQ…2JDYLG`.
 
 **Proof.** Two live deposits on 17 December. Each sent 1 USDC from Base Sepolia
 and delivered 0.99987 USDC on Stellar; Circle kept 0.00013 as its fee.
@@ -206,29 +214,43 @@ guard runs on testnet, and the wasm the Registry holds under that name. A CI
 job tests and rebuilds the guard on every change, on GitHub's Linux machines,
 and gets the same hash as the build that was deployed.
 
+The wasm also names this repository in its metadata, as
+[SEP-55](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0055.md)
+asks (`source_repo=github:Miracle656/veil`), and CI attests each build that
+lands on `main` with GitHub's build provenance. So the contract on chain leads
+to the commit and the run that built it. verify.sh checks that too.
+
 **Try it.** From `contracts-defi/`, with the toolchain recorded in
 `expected-hashes.json` (Rust 1.100.1 with the `wasm32v1-none` target, Stellar
 CLI 30.0.1), run `scripts/verify.sh judge`. It only reads and sends nothing.
-Its last line says whether all four hashes match. More in
-[contracts-defi/README.md](contracts-defi/README.md#prove-it).
+Its last line says whether everything matches. The attestation alone, with no
+toolchain:
 
-**Proof.** The Registry transactions: publishing,
-[`9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097`](https://stellar.expert/explorer/testnet/tx/9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097),
-and naming,
+```bash
+stellar contract info build --network testnet --contract-id CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD
+```
+
+More in [contracts-defi/README.md](contracts-defi/README.md#prove-it).
+
+**Proof.** The Registry holds `veil-price-guard` version 0.2.0, published in
+[`6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86`](https://stellar.expert/explorer/testnet/tx/6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86),
+and its name points to the attested guard since
+[`7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91`](https://stellar.expert/explorer/testnet/tx/7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91).
+Version 0.1.0 and the name were first set on 16 December, in
+[`9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097`](https://stellar.expert/explorer/testnet/tx/9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097)
+and
 [`ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a`](https://stellar.expert/explorer/testnet/tx/ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a).
-Two CI runs on Linux built the deployed hash,
-`3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430`:
-[49991537044](https://github.com/Miracle656/veil/actions/runs/49991537044)
-(the pull request) and
-[49992997340](https://github.com/Miracle656/veil/actions/runs/49992997340) (`main`).
+CI's Linux build gave the deployed hash,
+`4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43`, in run
+[50045710276](https://github.com/Miracle656/veil/actions/runs/50045710276).
 
 **Pull requests.** [#1604](https://github.com/Miracle656/veil/pull/1604) (the
 Registry and verify.sh) and [#1607](https://github.com/Miracle656/veil/pull/1607)
-(CI), merged 17 December.
+(CI), merged 17 December, and [#1615](https://github.com/Miracle656/veil/pull/1615)
+(SEP-55).
 
-**Not done.** The idea asks for a "verified source" badge. The guard's README
-has badges, but not yet the SEP-55 build attestation that explorers show as a
-verified build. verify.sh covers the price guard, not the v2 wallet's contracts.
+**Not done.** verify.sh and the attestation cover the price guard, not the v2
+wallet's contracts.
 
 ### Agent wallet with real limits
 
@@ -378,7 +400,7 @@ Each line starts from the repository root.
 ```bash
 cd frontend/wallet && npm run typecheck && npm test   # the web wallet
 cd contracts-defi && cargo test                       # the price guard
-cd contracts-v2 && cargo test                         # the v2 wallet's contracts, recipient list included
+cd contracts-v2 && stellar contract build && cargo test   # the v2 contracts; the tests load the built wasm
 cd contracts && cargo test --workspace                # the v1 contracts
 ```
 
@@ -390,7 +412,8 @@ run locally only, for now.
 
 | What | Address | Since |
 |---|---|---|
-| Price guard | [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5) | 16 Dec, new |
+| Price guard | [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD) | 17 Dec, new |
+| Price guard, first deployment | [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5) | 16 Dec, new |
 | Recipient allowlist policy | [`CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC`](https://stellar.expert/explorer/testnet/contract/CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC) | 15 Dec, new |
 | Veil's fee payer for v2 wallets | [`GAFKJMDQKILSZXEPPGEIYRV4ZX6HJ6VGNSTB4GN4GFFJLULWXZNBQKGV`](https://stellar.expert/explorer/testnet/account/GAFKJMDQKILSZXEPPGEIYRV4ZX6HJ6VGNSTB4GN4GFFJLULWXZNBQKGV) | 16 Dec, new |
 | Veil's account for CCTP deliveries | [`GBUJ3VEVGKXFRZ6RXKFMU3D2EJHJ7YE4XXUEIWBXDEHPC7P2XEOO5OLH`](https://stellar.expert/explorer/testnet/account/GBUJ3VEVGKXFRZ6RXKFMU3D2EJHJ7YE4XXUEIWBXDEHPC7P2XEOO5OLH) | 16 Dec, new |
@@ -427,7 +450,7 @@ entry.
   27 November).
 
 Also merged during the hackathon, but not part of any idea: Next.js security
-upgrades, a design pass and a test fix (#1591 to #1596), and two small fixes on
+upgrades, a design pass and a test fix (#1591, #1592 and #1594 to #1596), and two small fixes on
 the Android branch (#1600 and #1601).
 
 ### Live on Stellar mainnet

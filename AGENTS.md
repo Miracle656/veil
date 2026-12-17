@@ -43,7 +43,8 @@ run".
 ## Check your work
 
 - Web wallet: `npm run typecheck` and `npm test` in `frontend/wallet/`.
-- Contracts: `cargo test` in `contracts-v2/` and in `contracts-defi/`, and
+- Contracts: `cargo test` in `contracts-defi/`, `stellar contract build &&
+  cargo test` in `contracts-v2/` (its tests load the built wasm), and
   `cargo test --workspace` in `contracts/`.
 - The price guard's build: `scripts/verify.sh <testnet identity>` in
   `contracts-defi/` ends in "All match". It needs the toolchain recorded in
@@ -67,10 +68,16 @@ CI tests the web wallet, the v1 contracts and the price guard. Run the
 - A new testnet feature gets a document in `docs/` that records its run, with
   full transaction hashes a reader can open on stellar.expert.
 - Commits leave out `frontend/wallet/next-env.d.ts` and
-  `frontend/wallet/public/sw.js`: the dev server and the build rewrite them.
+  `frontend/wallet/public/sw.js`, which the dev server and the build rewrite,
+  and `frontend/wallet/AGENTS.md`, which `npm run dev` writes (Next.js's own
+  notes for agents; `agentRules: false` in `next.config.js` turns it off).
 
 ## Gotchas
 
+- Every page carries a strict Content Security Policy, set in
+  `frontend/wallet/middleware.js`. `connect-src` is a closed list, so a page
+  that calls a new outside host needs it added there. Only development allows
+  eval, which webpack's dev build needs; a headless run needs no `bypassCSP`.
 - The v2 wallet derives its second key through the WebAuthn PRF extension. To
   drive its pages headlessly, add a Chrome virtual authenticator over the
   DevTools Protocol with `hasPrf: true`.
