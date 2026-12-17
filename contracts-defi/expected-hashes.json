@@ -7,7 +7,7 @@
     "build": "scripts/build.sh"
   },
   "wasm": {
-    "veil_price_guard.wasm": "4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43",
+    "veil_price_guard.wasm": "0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49",
     "veil_perps.wasm": "fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a"
   }
 }

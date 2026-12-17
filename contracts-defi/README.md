@@ -112,7 +112,7 @@ the Registry's governance, so this one carries the prefix.
 ### Build, test, deploy
 
 ```
-cargo test -p veil-price-guard              # 25 tests
+cargo test -p veil-price-guard              # 34 tests
 scripts/build.sh                            # prints target/wasm32v1-none/release/veil_price_guard.wasm
 scripts/deploy.sh <testnet identity>        # deploys with scripts/testnet-feeds.json
 ```
@@ -195,15 +195,15 @@ SEP-55 attestation. The market is not in the Registry.
 ### Build, test, deploy
 
 ```
-cargo test -p veil-perps                    # 28 tests
+cargo test -p veil-perps                    # 30 tests
 scripts/build.sh veil-perps                 # prints target/wasm32v1-none/release/veil_perps.wasm
-scripts/deploy-perps.sh <testnet identity>  # deploys with scripts/testnet-perps.json
+scripts/deploy-perps.sh <testnet identity> <XLM|BTC|ETH>  # deploys that market from scripts/testnet-perps.json
 ```
 
 `deploy-perps.sh` also deploys only the recorded build. The new market's pool
 is empty: fund it with `fund`, as the script says.
 
-One of the 28 tests is a random walk: 300 steps of four traders opening,
+One of the 30 tests is a random walk: 300 steps of four traders opening,
 closing and being liquidated while the price moves. After every step it
 checks the books: the market's USDC equals the pool plus the traders'
 collateral, the pool covers what it holds back, and what it holds back equals

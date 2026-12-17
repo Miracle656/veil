@@ -1,9 +1,10 @@
-//! The guard against stand-ins for its three kinds of source, each at its own
-//! precision: Reflector (SEP-40, 14 decimals), RedStone (SEP-40, 8 decimals)
-//! and Chainlink (a proxy storing 18 decimals and keyed by data id).
+//! The guard against stand-ins for its kinds of source, each at its own
+//! precision: Reflector (SEP-40, 14 decimals), RedStone (SEP-40, or a feed of
+//! its own for one asset, 8 decimals) and Chainlink (a proxy storing 18
+//! decimals and keyed by data id).
 
 use super::*;
-use soroban_sdk::{testutils::Address as _, testutils::Ledger, vec, Address, BytesN, Env, Symbol};
+use soroban_sdk::{testutils::Address as _, testutils::Ledger, vec, Address, BytesN, Env, IntoVal, Symbol, Val};
 
 const NOW: u64 = 1_765_900_800;
 const HOUR: u64 = 3_600;
@@ -74,6 +75,61 @@ impl MockChainlink {
             round_id: 7,
             timestamp,
         })
+    }
+}
+
+/// One of RedStone's per-asset feeds: a U256 price, dated in milliseconds.
+#[contract]
+pub struct MockRedStone;
+
+#[contracttype]
+enum RedStoneKey {
+    Decimals,
+    Broken,
+    Price,
+    /// Its price comes back as a list of three values, as if an upgrade had
+    /// changed what the feed answers.
+    Reshaped,
+}
+
+#[contractimpl]
+impl MockRedStone {
+    pub fn set(env: Env, price: U256, milliseconds: u64) {
+        env.storage().instance().set(&RedStoneKey::Price, &(price, milliseconds));
+    }
+    pub fn set_decimals(env: Env, decimals: u64) {
+        env.storage().instance().set(&RedStoneKey::Decimals, &decimals);
+    }
+    pub fn break_feed(env: Env) {
+        env.storage().instance().set(&RedStoneKey::Broken, &true);
+    }
+    pub fn reshape(env: Env) {
+        env.storage().instance().set(&RedStoneKey::Reshaped, &true);
+    }
+    pub fn read_price(env: Env) -> Result<Val, ProxyReadError> {
+        let (price, milliseconds) = Self::record(&env)?;
+        if env.storage().instance().has(&RedStoneKey::Reshaped) {
+            return Ok((price, milliseconds, milliseconds).into_val(&env));
+        }
+        Ok(price.into_val(&env))
+    }
+    pub fn read_timestamp(env: Env) -> Result<u64, ProxyReadError> {
+        Ok(Self::record(&env)?.1)
+    }
+    pub fn decimals(env: Env) -> u64 {
+        env.storage().instance().get(&RedStoneKey::Decimals).unwrap_or(8)
+    }
+}
+
+impl MockRedStone {
+    fn record(env: &Env) -> Result<(U256, u64), ProxyReadError> {
+        if env.storage().instance().has(&RedStoneKey::Broken) {
+            panic!("feed is down");
+        }
+        env.storage()
+            .instance()
+            .get(&RedStoneKey::Price)
+            .ok_or(ProxyReadError::NoDataPresent)
     }
 }
 
@@ -325,6 +381,176 @@ fn follows_a_feed_that_changes_its_decimals() {
     assert_eq!(w.guard.lastprice(&w.xlm).unwrap().price, usd(1192));
 }
 
+// ---- Bitcoin, with RedStone's own feed for it ----
+
+/// One US dollar at the guard's 14 decimals.
+const DOLLAR: i128 = 100 * CENT;
+
+/// A guard over BTC, as deployed: Reflector, RedStone's BTC feed, Chainlink.
+struct Bitcoin {
+    env: Env,
+    guard: PriceGuardClient<'static>,
+    redstone: MockRedStoneClient<'static>,
+    btc: Asset,
+}
+
+impl Bitcoin {
+    /// Reflector at $45,763.56 and Chainlink at $45,825.49; RedStone says nothing yet.
+    fn new() -> Self {
+        let env = Env::default();
+        env.ledger().set_timestamp(NOW);
+        let btc = Asset::Other(Symbol::new(&env, "BTC"));
+        let btc_id = BytesN::from_array(&env, &[2; 32]);
+        let reflector = env.register(MockSep40, ());
+        let redstone = env.register(MockRedStone, ());
+        let chainlink = env.register(MockChainlink, ());
+        MockSep40Client::new(&env, &reflector).set(&btc, &(4_576_356 * CENT), &(NOW - 60));
+        MockChainlinkClient::new(&env, &chainlink).set(&btc_id, &(4_582_549 * CENT * 10_000), &(NOW - HOUR));
+        let feeds = vec![
+            &env,
+            Feed {
+                asset: btc.clone(),
+                sources: vec![
+                    &env,
+                    Source::Sep40(reflector, btc.clone(), 900),
+                    Source::RedStone(redstone.clone(), 25 * HOUR),
+                    Source::Chainlink(chainlink, btc_id, 25 * HOUR),
+                ],
+                max_dev_bps: 150,
+            },
+        ];
+        let guard = env.register(PriceGuard, (feeds,));
+        Bitcoin {
+            guard: PriceGuardClient::new(&env, &guard),
+            redstone: MockRedStoneClient::new(&env, &redstone),
+            env,
+            btc,
+        }
+    }
+
+    /// RedStone's price in cents, at its 8 decimals, and its time in milliseconds.
+    fn redstone_says(&self, cents: u128, milliseconds: u64) {
+        let price = U256::from_u128(&self.env, cents * 1_000_000);
+        self.redstone.set(&price, &milliseconds);
+    }
+
+    fn redstone_reading(&self) -> Reading {
+        self.guard.inspect(&self.btc).readings.get(1).unwrap()
+    }
+}
+
+/// The mean of Reflector's and Chainlink's prices, the answer without RedStone.
+const WITHOUT_REDSTONE: i128 = 4_576_356 * CENT + (4_582_549 - 4_576_356) * CENT / 2;
+
+#[test]
+fn reads_redstones_own_feed_for_an_asset() {
+    let b = Bitcoin::new();
+    // Half a second past: the guard counts whole seconds.
+    b.redstone_says(4_579_010, (NOW - 120) * 1_000 + 500);
+    let inspection = b.guard.inspect(&b.btc);
+    assert_eq!(inspection.verdict, Verdict::Accepted);
+    assert_eq!(inspection.price, Some(4_579_010 * CENT));
+    assert_eq!(
+        inspection.readings,
+        vec![
+            &b.env,
+            Reading::Fresh(4_576_356 * CENT, NOW - 60),
+            Reading::Fresh(4_579_010 * CENT, NOW - 120),
+            Reading::Fresh(4_582_549 * CENT, NOW - HOUR),
+        ]
+    );
+    assert_eq!(b.guard.lastprice(&b.btc).unwrap().price, 4_579_010 * CENT);
+}
+
+#[test]
+fn a_redstone_feed_with_no_price_or_that_traps_counts_as_missing() {
+    let b = Bitcoin::new();
+    assert_eq!(b.redstone_reading(), Reading::Missing);
+    assert_eq!(b.guard.lastprice(&b.btc).unwrap().price, WITHOUT_REDSTONE);
+    b.redstone_says(4_579_010, (NOW - 120) * 1_000);
+    assert!(matches!(b.redstone_reading(), Reading::Fresh(_, _)));
+    b.redstone.break_feed();
+    assert_eq!(b.redstone_reading(), Reading::Missing);
+    assert_eq!(b.guard.lastprice(&b.btc).unwrap().price, WITHOUT_REDSTONE);
+}
+
+#[test]
+fn a_redstone_feed_whose_price_changes_shape_counts_as_missing() {
+    // RedStone's owner can upgrade the feed. A price that comes back as
+    // anything but a plain number must count as missing, and the guard must
+    // still answer from the other two rather than trap.
+    let b = Bitcoin::new();
+    b.redstone_says(4_579_010, (NOW - 120) * 1_000);
+    assert!(matches!(b.redstone_reading(), Reading::Fresh(_, _)));
+    b.redstone.reshape();
+    assert_eq!(b.redstone_reading(), Reading::Missing);
+    assert_eq!(b.guard.lastprice(&b.btc).unwrap().price, WITHOUT_REDSTONE);
+}
+
+#[test]
+fn drops_a_redstone_price_past_its_age_limit() {
+    let b = Bitcoin::new();
+    b.redstone_says(4_579_010, (NOW - 25 * HOUR) * 1_000);
+    assert!(matches!(b.redstone_reading(), Reading::Fresh(_, _)));
+    b.redstone_says(4_579_010, (NOW - 25 * HOUR - 1) * 1_000);
+    assert_eq!(b.redstone_reading(), Reading::Stale(4_579_010 * CENT, NOW - 25 * HOUR - 1));
+    assert_eq!(b.guard.lastprice(&b.btc).unwrap().price, WITHOUT_REDSTONE);
+}
+
+#[test]
+fn a_redstone_feed_that_changes_its_unit_of_time_is_not_used() {
+    let b = Bitcoin::new();
+    // Seconds where milliseconds are expected read as January 1970,
+    b.redstone_says(4_579_010, NOW);
+    assert_eq!(b.redstone_reading(), Reading::Stale(4_579_010 * CENT, NOW / 1_000));
+    // and microseconds as a far future.
+    b.redstone_says(4_579_010, NOW * 1_000_000);
+    assert_eq!(b.redstone_reading(), Reading::Stale(4_579_010 * CENT, NOW * 1_000));
+    assert_eq!(b.guard.lastprice(&b.btc).unwrap().price, WITHOUT_REDSTONE);
+}
+
+#[test]
+fn follows_a_redstone_feed_that_changes_its_decimals() {
+    let b = Bitcoin::new();
+    b.redstone.set_decimals(&18);
+    b.redstone
+        .set(&U256::from_u128(&b.env, 45_790 * 10u128.pow(18)), &((NOW - 120) * 1_000));
+    assert_eq!(b.redstone_reading(), Reading::Fresh(45_790 * DOLLAR, NOW - 120));
+    // Decimals no price can be read at: missing, not a failed read.
+    b.redstone.set_decimals(&u64::MAX);
+    assert_eq!(b.redstone_reading(), Reading::Missing);
+    b.redstone.set_decimals(&60);
+    assert_eq!(b.redstone_reading(), Reading::Missing);
+}
+
+#[test]
+fn a_redstone_price_that_is_zero_or_too_large_counts_as_missing() {
+    let b = Bitcoin::new();
+    b.redstone_says(0, (NOW - 120) * 1_000);
+    assert_eq!(b.redstone_reading(), Reading::Missing);
+    for price in [
+        // Over 128 bits; over a signed 128 bits; and too large once at 14 decimals.
+        U256::from_parts(&b.env, 1, 0, 0, 0),
+        U256::from_u128(&b.env, u128::MAX),
+        U256::from_u128(&b.env, i128::MAX as u128),
+    ] {
+        b.redstone.set(&price, &((NOW - 120) * 1_000));
+        assert_eq!(b.redstone_reading(), Reading::Missing);
+    }
+    assert_eq!(b.guard.lastprice(&b.btc).unwrap().price, WITHOUT_REDSTONE);
+}
+
+#[test]
+fn outvotes_a_wild_redstone_feed() {
+    let b = Bitcoin::new();
+    // Ether's feed named as bitcoin's by mistake: $1,477.98.
+    b.redstone_says(147_798, (NOW - 120) * 1_000);
+    let inspection = b.guard.inspect(&b.btc);
+    assert_eq!(inspection.readings.get(1), Some(Reading::Outlier(147_798 * CENT, NOW - 120)));
+    // Reflector's is the middle of the three, and Chainlink agrees with it.
+    assert_eq!(inspection.price, Some(4_576_356 * CENT));
+}
+
 // ---- Configuration ----
 
 fn deploy(env: &Env, feeds: Vec<Feed>) {
@@ -398,6 +624,16 @@ fn needs_an_age_limit_on_every_source() {
     let mut list = sources(&env, 1, 900);
     let feed = env.register(MockSep40, ());
     list.push_back(Source::Sep40(feed, Asset::Other(Symbol::new(&env, "XLM")), 0));
+    deploy(&env, vec![&env, xlm_feed(&env, list, 150)]);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #6)")]
+fn needs_an_age_limit_on_a_redstone_feed() {
+    let env = Env::default();
+    let mut list = sources(&env, 1, 900);
+    let feed = env.register(MockRedStone, ());
+    list.push_back(Source::RedStone(feed, 0));
     deploy(&env, vec![&env, xlm_feed(&env, list, 150)]);
 }
 

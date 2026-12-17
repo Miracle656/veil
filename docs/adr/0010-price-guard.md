@@ -35,7 +35,7 @@ Every lending or trading app needs a price it can trust. A single oracle is one 
 ## Rules that must hold
 
 - **No single-source answer.** With fewer than two fresh readings the guard answers `None`. It does not fall back to whatever one source says.
-- **A failing source cannot fail the caller.** Every source is called with `try_`. A source that traps, returns an error, has no data or has been archived counts as missing.
+- **A failing source cannot fail the caller.** Every source is called with `try_`. A source that traps, returns an error, has no data or answers in an unexpected shape counts as missing. RedStone's own feeds are asked for the price and its time as two plain values, because a pair of another length would trap the guard instead. An archived source is the exception: the network restores it before the guard runs, at the caller's cost, or refuses a transaction simulated before it lapsed. So the feeds a guard reads are worth keeping alive before a demo.
 - **Fixed sources.** The sources, age limits and tolerances are set in the constructor. There is no admin and no upgrade. To change them, deploy a new guard and point consumers at it.
 - **One scale.** Every price is put on 14 decimals before comparing. SEP-40 sources are rescaled by their own `decimals()`, read on every call because RedStone's owner can change it. Chainlink is asked for 14 decimals directly.
 - **SEP-40 returns `None`, never an error,** for an unknown asset or a period it has no record of.
@@ -62,7 +62,7 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 ## Built
 
-- The contract and 25 tests: agreement, one wild feed outvoted, no agreement refused, stale and future readings, a trapping source, a Chainlink error, a zero price, a source changing its decimals, and every constructor check.
+- The contract and 34 tests: agreement, one wild feed outvoted, no agreement refused, stale and future readings, a trapping source, a Chainlink error, a zero price, a source changing its decimals, RedStone's own feeds (read, outvoted, missing, stale, zero or too large, a new unit of time, new decimals, a new shape), and every constructor check.
 - Deployed on testnet as `CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`, in transaction `0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f`.
 - Read live on 16 December 2026 at 13:55 UTC:
   - XLM: 0.11481253, the median of three fresh readings.
@@ -78,5 +78,4 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 ## Not built
 
 - A screen in the app that shows guarded prices.
-- The perps market that uses it.
 - Pyth as a fourth source.
