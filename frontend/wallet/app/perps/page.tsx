@@ -1,34 +1,36 @@
 'use client'
 
 /**
- * Perps, on testnet: go long or short on XLM's price in US dollars, with
+ * Perps, on testnet: go long or short on an asset's price in US dollars, with
  * leverage, using USDC from the spending account. Laid out as a trading
  * screen: the market's numbers across the top, the chart with the order
  * ticket beside it, and positions below.
  *
- * The market contract (contracts-defi/perps) holds the money and does the
- * arithmetic, priced by the price guard; lib/perps.ts reads it and builds the
- * trades. The chart and the market's trades come from lib/perpsMarketData.ts.
- * This screen only runs the trades, after the passkey, and shows what the
- * network answered.
+ * Each market is a contract (contracts-defi/perps) that holds its money and
+ * does the arithmetic, priced by a price guard; lib/perpsMarkets.ts lists them
+ * and lib/perps.ts reads them and builds the trades. hooks/usePerps.ts keeps
+ * what is read of each. This screen only runs the trades, after the passkey,
+ * and shows what the network answered.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { Asset, Horizon } from '@stellar/stellar-sdk'
+import { useEffect, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 
 import { GuardPanel } from '@/components/perps/GuardPanel'
 import { MarketBar } from '@/components/perps/MarketBar'
+import { MarketPicker } from '@/components/perps/MarketPicker'
 import { OrderTicket, type Side } from '@/components/perps/OrderTicket'
-import { PositionsPanel, type PositionsTab } from '@/components/perps/PositionsPanel'
+import { PositionsPanel, closingKey, type HeldPosition, type PositionsTab } from '@/components/perps/PositionsPanel'
 import { PriceChart, type ChartLine } from '@/components/perps/PriceChart'
 import { Row, explorer, panel, shortAddress } from '@/components/defi/screen'
 import { priceNumber } from '@/components/perps/ui'
 import { Pending, Tag } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { candlesKey, usePerps } from '@/hooks/usePerps'
+import { isPending } from '@/hooks/useReads'
 import { getNetwork } from '@/lib/network'
 import { passkeyErrorMessage, requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
-import { getTestUsdc, spendingAccountAddress, spendingUnits } from '@/lib/payPerUse'
+import { getTestUsdc, spendingAccountAddress } from '@/lib/payPerUse'
 import {
   TEST_USDC_FOR_PERPS,
   buildCloseXdr,
@@ -38,40 +40,23 @@ import {
   parseUsdc,
   perpsErrorMessage,
   previewOpen,
-  readHoldings,
-  readMarket,
   readReturned,
   wholeCents,
-  type PerpsHolding,
-  type PerpsMarket,
 } from '@/lib/perps'
-import { CANDLE_INTERVALS, change24h, readCandles, readTrades, type Candle, type MarketTrade } from '@/lib/perpsMarketData'
-import { TESTNET_XLM_SOURCES, readGuardInspection, type GuardInspection } from '@/lib/priceGuard'
+import { CANDLE_INTERVALS, HOUR_MS, change24h } from '@/lib/perpsMarketData'
+import { PERPS_MARKETS, marketBySlug, pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
 import { beginTx, endTx } from '@/lib/txState'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
-/** How often the market, positions and balances are read again while the screen is open. */
-const REFRESH_MS = 30_000
-const CANDLE_REFRESH_MS = 60_000
-const HOUR_MS = 60 * 60_000
+/** Where this device keeps the market it last showed. */
+const LAST_MARKET = 'veil_perps_market'
 
 type Notice = { text: string; ok: boolean; hash?: string } | null
-
-/** What the screen reads, each on its own. */
-const PARTS = ['market', 'holdings', 'usdc', 'xlm', 'guard', 'trades'] as const
-type Part = (typeof PARTS)[number]
 
 /** A sentence for whatever stopped a trade: the passkey, the contract or the network. */
 function explain(e: unknown): string {
   return perpsErrorMessage(passkeyErrorMessage(e))
-}
-
-/** The spending account's XLM in stroops, which has seven decimals like USDC. */
-async function readXlm(horizonUrl: string, account: string): Promise<bigint | null> {
-  const loaded = await new Horizon.Server(horizonUrl).loadAccount(account)
-  const native = loaded.balances.find((b) => b.asset_type === 'native')
-  return native ? parseUsdc(native.balance) : null
 }
 
 export default function PerpsPage() {
@@ -80,28 +65,18 @@ export default function PerpsPage() {
 
   const network = getNetwork()
   const isTestnet = network.name !== 'mainnet'
-  const xlmContract = useMemo(() => Asset.native().contractId(network.networkPassphrase), [network])
 
-  const [owner, setOwner] = useState<string | null>(null)
-  const [market, setMarket] = useState<PerpsMarket | null>(null)
-  const [holdings, setHoldings] = useState<PerpsHolding[] | null>(null)
-  const [held, setHeld] = useState<bigint | null | undefined>(undefined)
-  const [xlm, setXlm] = useState<bigint | null>(null)
-  const [inspection, setInspection] = useState<GuardInspection | null>(null)
-  const [trades, setTrades] = useState<MarketTrade[] | null>(null)
-  /** Why a part could not be read the last time it was tried. */
-  const [failed, setFailed] = useState<Partial<Record<Part, unknown>>>({})
-  const lastRun = useRef(0)
-  const shownRun = useRef<Partial<Record<Part, number>>>({})
+  // The address names the market; without one, the last shown on this device.
+  const asked = useSearchParams().get('market')
+  const [last, setLast] = useState<string | null>(null)
+  const current = marketBySlug(asked ?? last)
+  const [picking, setPicking] = useState(false)
+
+  /** The account that trades, or why there is none. Null until the wallet has been asked, and nothing is read before. */
+  const [account, setAccount] = useState<{ owner: string | null; error?: unknown } | null>(null)
+  const owner = account?.owner ?? null
 
   const [chartMs, setChartMs] = useState<number>(15 * 60_000)
-  const chartShown = useRef(chartMs)
-  chartShown.current = chartMs
-  const [candles, setCandles] = useState<Candle[] | null>(null)
-  const [candleError, setCandleError] = useState<string | null>(null)
-  /** Undefined until they are read; null when they could not be. */
-  const [hourly, setHourly] = useState<Candle[] | null | undefined>(undefined)
-
   const [side, setSide] = useState<Side>('long')
   const [amount, setAmount] = useState<string>('2')
   const [leverage, setLeverage] = useState<number>(5)
@@ -109,34 +84,14 @@ export default function PerpsPage() {
   const [notice, setNotice] = useState<Notice>(null)
   const [tab, setTab] = useState<PositionsTab>('positions')
 
-  const refresh = useCallback(
-    async (who: string) => {
-      const run = ++lastRun.current
-      /** Shows a part as soon as it is read, unless a later refresh already has. */
-      const read = async <T,>(part: Part, reading: Promise<T>, show: (value: T) => void) => {
-        const late = () => (shownRun.current[part] ?? 0) > run
-        try {
-          const value = await reading
-          if (late()) return
-          show(value)
-          setFailed((f) => ({ ...f, [part]: undefined }))
-        } catch (e) {
-          if (late()) return
-          setFailed((f) => ({ ...f, [part]: e }))
-        }
-        shownRun.current[part] = run
-      }
-      await Promise.all([
-        read('market', readMarket(network), setMarket),
-        read('holdings', readHoldings(network, who), setHoldings),
-        read('usdc', spendingUnits('USDC'), setHeld),
-        read('xlm', readXlm(network.horizonUrl, who), setXlm),
-        read('guard', readGuardInspection(xlmContract, TESTNET_XLM_SOURCES, network), setInspection),
-        read('trades', readTrades(network), setTrades),
-      ])
-    },
-    [network, xlmContract],
-  )
+  const { markets, holdings, guards, trades, balances, candles, readChart } = usePerps({
+    network,
+    owner,
+    current,
+    periodMs: chartMs,
+    enabled: account !== null,
+    busy: busy !== null,
+  })
 
   useEffect(() => {
     if (!walletSession.getItem('invisible_wallet_address')) {
@@ -144,53 +99,20 @@ export default function PerpsPage() {
       return
     }
     if (!isTestnet) return
+    setLast(walletLocal.getItem(LAST_MARKET))
     try {
-      const who = spendingAccountAddress()
-      setOwner(who)
-      void refresh(who)
-    } catch (e) {
-      setFailed(Object.fromEntries(PARTS.map((part) => [part, e])))
+      setAccount({ owner: spendingAccountAddress() })
+    } catch (error) {
+      setAccount({ owner: null, error })
     }
-  }, [router, isTestnet, refresh])
+  }, [router, isTestnet])
 
-  // Prices move: read the market again every half minute, between trades.
-  useEffect(() => {
-    if (!owner || busy) return
-    const timer = setInterval(() => void refresh(owner), REFRESH_MS)
-    return () => clearInterval(timer)
-  }, [owner, busy, refresh])
-
-  const loadCandles = useCallback(async (ms: number) => {
-    try {
-      const next = await readCandles(ms)
-      // A slower answer for a period no longer shown is dropped.
-      if (ms !== chartShown.current) return
-      setCandles(next)
-      setCandleError(null)
-    } catch (e) {
-      if (ms === chartShown.current) setCandleError(e instanceof Error ? e.message : 'Prices could not be read.')
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!isTestnet) return
-    setCandles(null)
-    void loadCandles(chartMs)
-    const timer = setInterval(() => void loadCandles(chartMs), CANDLE_REFRESH_MS)
-    return () => clearInterval(timer)
-  }, [chartMs, isTestnet, loadCandles])
-
-  // The day's change is read from hourly candles, whichever period the chart shows.
-  useEffect(() => {
-    if (!isTestnet) return
-    const load = () =>
-      readCandles(HOUR_MS)
-        .then(setHourly)
-        .catch(() => setHourly(null))
-    void load()
-    const timer = setInterval(load, 5 * 60_000)
-    return () => clearInterval(timer)
-  }, [isTestnet])
+  /** Shows a market, in place: Back still leaves the screen. */
+  const choose = (info: PerpsMarketInfo) => {
+    setPicking(false)
+    walletLocal.setItem(LAST_MARKET, info.slug)
+    window.history.replaceState(null, '', `/perps?market=${info.slug}`)
+  }
 
   const run = async (what: string, work: () => Promise<void>) => {
     setBusy(what)
@@ -202,8 +124,8 @@ export default function PerpsPage() {
       setNotice(isPasskeyCancellation(e) ? { text: 'Cancelled. Nothing was sent.', ok: true } : { text: explain(e), ok: false })
     } finally {
       endTx()
+      // Reads everything again too: hooks/usePerps.ts waits while a trade runs.
       setBusy(null)
-      if (owner) void refresh(owner)
     }
   }
 
@@ -220,30 +142,49 @@ export default function PerpsPage() {
     })
   }
 
+  const market = markets[current.slug]?.value ?? null
+  const marketPending = isPending(markets[current.slug])
   const price = market?.price ?? null
-  const marketPending = market === null && !failed.market
+
   // A balance that could not be read again is unknown, not what it was before the last trade.
-  const spendable = failed.usdc ? undefined : held
-  const heldPending = held === undefined && !failed.usdc
-  const readError = failed.market ?? failed.holdings
+  const { usdc, xlm } = balances
+  const noAccount = account?.error !== undefined
+  const heldPending = isPending(usdc) && !noAccount
+  const spendable = usdc?.error === undefined ? usdc?.value : undefined
+
+  // Nor are the oracles known to agree because they did before the last read failed.
+  const guard = guards[current.slug]
+  const guardNow = guard?.error === undefined ? (guard?.value ?? null) : null
+
+  const positions: HeldPosition[] = PERPS_MARKETS.flatMap((info) =>
+    (holdings[info.slug]?.value ?? []).map((held) => ({ ...held, info, market: markets[info.slug]?.value ?? null })),
+  ).sort((a, b) => a.position.openedAt - b.position.openedAt)
+  const here = positions.filter((p) => p.info === current)
+  const positionsUnread = PERPS_MARKETS.filter(
+    ({ slug }) => holdings[slug]?.value === undefined && (noAccount || holdings[slug]?.error !== undefined),
+  )
+  const readError =
+    account?.error ?? markets[current.slug]?.error ?? PERPS_MARKETS.map((m) => holdings[m.slug]?.error).find((e) => e !== undefined)
+
+  /** A market's change over the last day: undefined while it is read, null when it could not be. */
+  const changeOf = (info: PerpsMarketInfo) => {
+    const hourly = candles[candlesKey(info, HOUR_MS)]
+    if (hourly?.value) return change24h(hourly.value)
+    return isPending(hourly) ? undefined : null
+  }
+  const chart = candles[candlesKey(current, chartMs)]
+
   const collateral = parseUsdc(amount)
   const preview =
     market && price !== null && collateral !== null && collateral > 0n
       ? previewOpen(market.config, collateral, leverage, side === 'long', price)
       : null
-  const problem = market ? openProblem({ market, collateral, leverage, held: spendable, openCount: holdings?.length ?? 0 }) : null
-  const sizeXlm =
-    preview && price !== null
-      ? (Number(preview.size) / 1e7 / priceNumber(price)).toLocaleString(undefined, { maximumFractionDigits: 2 })
-      : null
-  const change = useMemo(() => hourly && change24h(hourly), [hourly])
-  // Nor are the oracles known to agree because they did before the last read failed.
-  const guardNow = failed.guard ? null : inspection
+  const problem = market ? openProblem({ market, collateral, leverage, held: spendable, openCount: here.length }) : null
 
   const lines: ChartLine[] = []
-  for (const h of holdings ?? []) {
-    lines.push({ price: priceNumber(h.position.entryPrice), label: `Entry #${h.position.id}`, tone: 'dim' })
-    if (h.quote) lines.push({ price: priceNumber(h.quote.liquidationPrice), label: `Liq. #${h.position.id}`, tone: 'red' })
+  for (const { position, quote } of here) {
+    lines.push({ price: priceNumber(position.entryPrice), label: `Entry #${position.id}`, tone: 'dim' })
+    if (quote) lines.push({ price: priceNumber(quote.liquidationPrice), label: `Liq. #${position.id}`, tone: 'red' })
   }
   if (preview) lines.push({ price: priceNumber(preview.liquidationPrice), label: 'Liq. if opened', tone: 'dim' })
   if (price !== null) lines.push({ price: priceNumber(price), label: 'Guard price', tone: 'gold' })
@@ -257,26 +198,27 @@ export default function PerpsPage() {
   const onOpen = () =>
     run('open', async () => {
       if (!owner || collateral === null) return
-      const hash = await send(() => buildOpenXdr(network, owner, side === 'long', collateral, leverage))
+      const hash = await send(() => buildOpenXdr(network, current.contract, owner, side === 'long', collateral, leverage))
       const id = await readReturned(network, hash)
       setTab('positions')
       setNotice({
-        text: `Opened ${id === null ? 'a' : `position ${id}, a`} ${leverage}x ${side} with ${formatUsdc(collateral)} USDC.`,
+        text:
+          `Opened a ${leverage}x ${side} on ${pairOf(current)} with ${formatUsdc(collateral)} USDC` +
+          (id === null ? '.' : `, as position ${id}.`),
         ok: true,
         hash,
       })
     })
 
-  const onClose = (holding: PerpsHolding) =>
-    run(`close-${holding.position.id}`, async () => {
+  const onClose = ({ info, position }: HeldPosition) =>
+    run(closingKey(info, position.id), async () => {
       if (!owner) return
-      const hash = await send(() => buildCloseXdr(network, owner, holding.position.id))
+      const hash = await send(() => buildCloseXdr(network, info.contract, owner, position.id))
       const paid = await readReturned(network, hash)
       setNotice({
         text:
-          paid === null
-            ? `Closed position ${holding.position.id}.`
-            : `Closed position ${holding.position.id}. ${formatUsdc(paid)} USDC came back to your spending account.`,
+          `Closed ${pairOf(info)} position ${position.id}.` +
+          (paid === null ? '' : ` ${formatUsdc(paid)} USDC came back to your spending account.`),
         ok: true,
         hash,
       })
@@ -292,7 +234,7 @@ export default function PerpsPage() {
     return (
       <div className={`${panel} max-w-[560px] p-6`}>
         <div className="flex items-center gap-3">
-          <h1 className="text-[17px] font-semibold text-off-white">XLM-USD perps</h1>
+          <h1 className="text-[17px] font-semibold text-off-white">Perps</h1>
           <Tag>Testnet only</Tag>
         </div>
         <p className="mt-3 text-[13px] leading-relaxed text-white/55">
@@ -304,7 +246,25 @@ export default function PerpsPage() {
 
   return (
     <div className="flex flex-col gap-3 w-full max-w-[1440px]">
-      <MarketBar market={market} pending={marketPending} inspection={guardNow} guardPending={!inspection && !failed.guard} change={change} />
+      <MarketBar
+        info={current}
+        onChoose={() => setPicking(true)}
+        market={market}
+        pending={marketPending}
+        inspection={guardNow}
+        guardPending={isPending(guard)}
+        change={changeOf(current)}
+      />
+      <MarketPicker
+        open={picking}
+        current={current}
+        figures={(info) => ({
+          market: isPending(markets[info.slug]) ? undefined : (markets[info.slug]?.value ?? null),
+          change: changeOf(info),
+        })}
+        onPick={choose}
+        onClose={() => setPicking(false)}
+      />
 
       {readError !== undefined && (
         <p className="text-[12px] text-[#FF8A80]" role="alert">
@@ -334,23 +294,25 @@ export default function PerpsPage() {
               ))}
             </div>
             <p className="text-[11px] text-white/40">
-              XLM/USDC average trade price on Stellar&apos;s exchange, mainnet.{' '}
+              {current.chart.pair} average trade price on {current.chart.venue}.{' '}
               <span className="text-gold">Gold line</span>: the guard&apos;s price, used for every trade.
             </p>
           </div>
           <div className="relative h-[300px] md:h-[380px] xl:h-auto xl:flex-1 xl:min-h-[420px] mx-1 mb-2 mt-2">
             <PriceChart
-              candles={candles}
+              market={current}
+              candles={chart?.value ?? null}
               intervalMs={chartMs}
               lines={lines}
-              error={candleError}
-              onRetry={() => void loadCandles(chartMs)}
+              error={chart?.error === undefined ? null : explain(chart.error)}
+              onRetry={readChart}
             />
           </div>
         </section>
 
         <OrderTicket
           area="ticket"
+          info={current}
           side={side}
           onSide={setSide}
           leverage={leverage}
@@ -363,7 +325,6 @@ export default function PerpsPage() {
           onShare={onShare}
           preview={preview}
           price={price}
-          sizeXlm={sizeXlm}
           problem={problem}
           busy={busy}
           ready={market !== null && owner !== null}
@@ -374,20 +335,23 @@ export default function PerpsPage() {
 
         <PositionsPanel
           area="positions"
+          info={current}
           tab={tab}
           onTab={setTab}
-          holdings={holdings}
-          holdingsFailed={!!failed.holdings}
+          positions={positions}
+          positionsPending={!noAccount && PERPS_MARKETS.some((m) => isPending(holdings[m.slug]))}
+          positionsUnread={positionsUnread}
           market={market}
           busy={busy}
           onClose={onClose}
-          trades={trades}
-          tradesFailed={!!failed.trades}
+          onMarket={choose}
+          trades={trades[current.slug]?.value ?? null}
+          tradesFailed={trades[current.slug]?.error !== undefined}
           owner={owner}
         />
 
         <div data-area="side" className="flex flex-col gap-3 min-w-0">
-          <GuardPanel inspection={guardNow} failed={!!failed.guard} />
+          <GuardPanel info={current} inspection={guardNow} failed={guard?.error !== undefined} />
 
           <section aria-label="Your spending account" className={`${panel} p-4`}>
             <div className="flex items-center justify-between gap-3">
@@ -408,7 +372,13 @@ export default function PerpsPage() {
                 {heldPending ? <Pending /> : spendable === undefined ? 'could not be read' : spendable === null ? 'none yet' : formatUsdc(wholeCents(spendable), 2)}
               </Row>
               <Row label="XLM, for network fees">
-                {failed.xlm ? 'could not be read' : xlm === null ? <Pending /> : formatUsdc(wholeCents(xlm), 2)}
+                {isPending(xlm) && !noAccount ? (
+                  <Pending />
+                ) : xlm?.error === undefined && xlm?.value != null ? (
+                  formatUsdc(wholeCents(xlm.value), 2)
+                ) : (
+                  'could not be read'
+                )}
               </Row>
             </div>
             <button

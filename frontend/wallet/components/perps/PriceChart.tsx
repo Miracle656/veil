@@ -1,11 +1,11 @@
 'use client'
 
 /**
- * XLM in US dollars over time, drawn in SVG: the wallet has no chart library.
- * The line is each period's average trade price on Stellar's exchange,
- * mainnet; lib/perpsMarketData.ts says why it is not candles. The gold line is
- * the price guard's price, the one every trade uses, and the other lines are
- * the trader's positions and the order being set up.
+ * An asset in US dollars over time, drawn in SVG: the wallet has no chart
+ * library. The line is each period's average trade price where the asset
+ * trades; lib/perpsMarketData.ts says where, and why it is not candles. The
+ * gold line is the price guard's price, the one every trade uses, and the other
+ * lines are the trader's positions and the order being set up.
  *
  * It fills its parent, which must be positioned and sized by CSS: the drawing
  * is absolutely placed, so it never props its own box up.
@@ -13,6 +13,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 import { DAY_MS, type Candle } from '@/lib/perpsMarketData'
+import type { PerpsMarketInfo } from '@/lib/perpsMarkets'
+
+import { grouped } from './ui'
 
 export interface ChartLine {
   price: number
@@ -32,7 +35,9 @@ const TONE: Record<ChartLine['tone'], { line: string; chip: string; text: string
 }
 const LABEL = 'rgba(246,247,248,0.45)'
 
+/** The price axis: as wide as this, or as the longest price at about this much a character. */
 const AXIS_W = 66
+const CHAR_W = 6.9
 const TIME_H = 24
 const TOP = 28
 const INSET = 6
@@ -60,7 +65,7 @@ function niceStep(raw: number): number {
 
 /** Enough decimals to tell the ticks of `step` apart. */
 function decimalsFor(step: number): number {
-  let digits = Math.max(2, Math.ceil(-Math.log10(step) - 1e-9))
+  let digits = Math.max(0, Math.ceil(-Math.log10(step) - 1e-9))
   if (Math.abs(Math.round(step * 10 ** digits) - step * 10 ** digits) > 1e-6) digits += 1
   return Math.min(digits, 8)
 }
@@ -75,13 +80,17 @@ export interface NameRow {
  * and the guard are often one line on the chart: lines too close together for
  * a name each share a row, highest price first. `chips` are the lines that keep
  * their price on the axis, the last drawn where two would overlap; the others
- * give theirs beside the name.
+ * give theirs, as `show` writes it, beside the name.
  */
-export function nameLines(lines: ChartLine[], y: (price: number) => number, digits: number): { rows: NameRow[]; chips: ChartLine[] } {
+export function nameLines(
+  lines: ChartLine[],
+  y: (price: number) => number,
+  show: (price: number) => string,
+): { rows: NameRow[]; chips: ChartLine[] } {
   const chips = lines.filter((l, i) => lines.slice(i + 1).every((later) => Math.abs(y(later.price) - y(l.price)) >= CHIP_H))
   const rows: NameRow[] = []
   for (const l of [...lines].sort((a, b) => b.price - a.price)) {
-    const name = { text: chips.includes(l) ? l.label : `${l.label} ${l.price.toFixed(digits)}`, tone: l.tone }
+    const name = { text: chips.includes(l) ? l.label : `${l.label} ${show(l.price)}`, tone: l.tone }
     const row = rows[rows.length - 1]
     if (row && y(l.price) - row.y <= NAME_H) row.names.push(name)
     else rows.push({ y: y(l.price), names: [name] })
@@ -91,15 +100,17 @@ export function nameLines(lines: ChartLine[], y: (price: number) => number, digi
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 })
 
 export function PriceChart({
+  market,
   candles,
   intervalMs,
   lines,
   error,
   onRetry,
 }: {
+  market: PerpsMarketInfo
   candles: Candle[] | null
   intervalMs: number
   lines: ChartLine[]
@@ -108,6 +119,8 @@ export function PriceChart({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const fillId = useId().replace(/:/g, '')
+  const { code, digits: priceDigits } = market
+  const { venue } = market.chart
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [hover, setHover] = useState<{ i: number; y: number } | null>(null)
 
@@ -122,13 +135,11 @@ export function PriceChart({
   }, [])
 
   const layout = useMemo(() => {
-    if (!candles || candles.length === 0 || size.w < AXIS_W + 60 || size.h < TIME_H + TOP + 60) return null
+    if (!candles || candles.length === 0) return null
     const n = candles.length
-    const plotW = size.w - AXIS_W
-    const plotH = size.h - TIME_H
-    const priceBottom = TOP + (plotH - TOP) * PRICE_SHARE
     const values = candles.map((c) => c.average)
     const last = values[n - 1]
+    const show = (price: number) => grouped(price.toFixed(priceDigits))
 
     let lo = Math.min(...values)
     let hi = Math.max(...values)
@@ -143,12 +154,18 @@ export function PriceChart({
     lo -= pad
     hi += pad
 
+    const axisW = Math.max(AXIS_W, Math.ceil(14 + CHAR_W * show(hi).length))
+    if (size.w < axisW + 60 || size.h < TIME_H + TOP + 60) return null
+    const plotW = size.w - axisW
+    const plotH = size.h - TIME_H
+    const priceBottom = TOP + (plotH - TOP) * PRICE_SHARE
+
     const y = (price: number) => TOP + ((hi - price) / (hi - lo)) * (priceBottom - TOP)
     const x = (i: number) => (n === 1 ? plotW / 2 : INSET + ((plotW - 2 * INSET) * i) / (n - 1))
     const path = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')
     const area = `${path}L${x(n - 1).toFixed(1)},${priceBottom.toFixed(1)}L${x(0).toFixed(1)},${priceBottom.toFixed(1)}Z`
     const bar = Math.max(1, Math.min(10, (plotW / n) * 0.6))
-    const maxVolume = Math.max(...candles.map((c) => c.volume), 1)
+    const maxVolume = Math.max(...candles.map((c) => c.volume)) || 1
 
     const step = niceStep((hi - lo) / 5)
     const digits = decimalsFor(step)
@@ -174,7 +191,6 @@ export function PriceChart({
       times.push({ x: at, text })
     }
 
-    const chipDigits = Math.max(4, digits + 1)
     // Compared with the prices themselves: the range above may have been
     // stretched past a line that is out of reach.
     const beyond = lines.filter((l) => !near.includes(l))
@@ -184,12 +200,14 @@ export function PriceChart({
       return {
         y: above ? TOP + 4 + k * 20 : priceBottom - 20 - k * 20,
         tone: l.tone,
-        text: `${above ? '↑' : '↓'} ${l.label} ${l.price.toFixed(chipDigits)}`,
+        text: `${above ? '↑' : '↓'} ${l.label} ${show(l.price)}`,
       }
     })
 
     return {
       n,
+      show,
+      axisW,
       plotW,
       plotH,
       priceBottom,
@@ -201,15 +219,14 @@ export function PriceChart({
       maxVolume,
       ticks,
       digits,
-      chipDigits,
       times,
       lo,
       hi,
       near,
       edges,
-      ...nameLines(near, y, chipDigits),
+      ...nameLines(near, y, show),
     }
-  }, [candles, size, lines, intervalMs])
+  }, [candles, size, lines, intervalMs, priceDigits])
 
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     if (!layout) return
@@ -225,7 +242,7 @@ export function PriceChart({
   const shown = shownIndex !== null && candles ? candles[shownIndex] : null
   const previous = shownIndex !== null && shownIndex > 0 && candles ? candles[shownIndex - 1] : null
   const step = shown && previous ? ((shown.average - previous.average) / previous.average) * 100 : null
-  const legendDigits = layout ? layout.chipDigits : 5
+  const latest = candles && candles.length > 0 ? candles[candles.length - 1] : null
 
   return (
     <div ref={box} className="absolute inset-0 select-none" style={{ touchAction: 'pan-y' }}>
@@ -235,7 +252,7 @@ export function PriceChart({
             {intervalMs >= DAY_MS ? day(shown.time) : `${day(shown.time)} ${clock(shown.time)}`}
           </span>
           <span className="text-white/40">
-            Avg <span className="text-off-white">{shown.average.toFixed(legendDigits)}</span>
+            Avg <span className="text-off-white">{grouped(shown.average.toFixed(priceDigits))}</span>
           </span>
           {step !== null && (
             <span style={{ color: step >= 0 ? UP : DOWN }}>
@@ -243,19 +260,21 @@ export function PriceChart({
               {step.toFixed(2)}%
             </span>
           )}
-          <span className="text-white/40">Vol {compact.format(shown.volume)} XLM</span>
+          <span className="text-white/40">
+            Vol {compact.format(shown.volume)} {code}
+          </span>
           <span className="text-white/40">{shown.trades.toLocaleString()} trades</span>
         </div>
       )}
 
-      {layout && candles && (
+      {layout && candles && latest && (
         <svg
           width={size.w}
           height={size.h}
           className="absolute inset-0 block font-sans"
           style={{ fontVariantNumeric: 'tabular-nums' }}
           role="img"
-          aria-label={`XLM's average price on Stellar's exchange over ${candles.length} periods, latest ${candles[candles.length - 1].average.toFixed(legendDigits)} US dollars`}
+          aria-label={`${code}’s average price on ${venue} over ${candles.length} periods, latest ${layout.show(latest.average)} US dollars`}
           onPointerMove={onMove}
           onPointerLeave={() => setHover(null)}
         >
@@ -270,7 +289,7 @@ export function PriceChart({
             <g key={t}>
               <line x1={0} x2={layout.plotW} y1={layout.y(t)} y2={layout.y(t)} stroke="rgba(255,255,255,0.05)" />
               <text x={layout.plotW + 8} y={layout.y(t) + 4} fontSize={11} fill={LABEL}>
-                {t.toFixed(layout.digits)}
+                {grouped(t.toFixed(layout.digits))}
               </text>
             </g>
           ))}
@@ -304,9 +323,9 @@ export function PriceChart({
                 <line x1={0} x2={layout.plotW} y1={at} y2={at} stroke={tone.line} strokeDasharray="4 4" strokeWidth={1} />
                 {layout.chips.includes(l) && (
                   <>
-                    <rect x={layout.plotW + 2} y={at - CHIP_H / 2} width={AXIS_W - 4} height={CHIP_H} rx={3} fill={tone.chip} />
+                    <rect x={layout.plotW + 2} y={at - CHIP_H / 2} width={layout.axisW - 4} height={CHIP_H} rx={3} fill={tone.chip} />
                     <text x={layout.plotW + 7} y={at + 4} fontSize={11} fontWeight={600} fill={tone.text}>
-                      {l.price.toFixed(layout.chipDigits)}
+                      {layout.show(l.price)}
                     </text>
                   </>
                 )}
@@ -334,9 +353,9 @@ export function PriceChart({
               {hover.y >= TOP && hover.y <= layout.priceBottom && (
                 <>
                   <line x1={0} x2={layout.plotW} y1={hover.y} y2={hover.y} stroke="rgba(246,247,248,0.25)" strokeDasharray="3 3" />
-                  <rect x={layout.plotW + 2} y={hover.y - 9} width={AXIS_W - 4} height={18} rx={3} fill="#2A2A2A" />
+                  <rect x={layout.plotW + 2} y={hover.y - 9} width={layout.axisW - 4} height={18} rx={3} fill="#2A2A2A" />
                   <text x={layout.plotW + 7} y={hover.y + 4} fontSize={11} fill="#F6F7F8">
-                    {(layout.hi - ((hover.y - TOP) / (layout.priceBottom - TOP)) * (layout.hi - layout.lo)).toFixed(layout.chipDigits)}
+                    {layout.show(layout.hi - ((hover.y - TOP) / (layout.priceBottom - TOP)) * (layout.hi - layout.lo))}
                   </text>
                 </>
               )}
@@ -358,7 +377,7 @@ export function PriceChart({
             </span>
           ))}
           {layout.edges.map((e) => (
-            <span key={e.text} className="absolute" style={{ top: e.y, right: AXIS_W + 6 }}>
+            <span key={e.text} className="absolute" style={{ top: e.y, right: layout.axisW + 6 }}>
               <LineName tone={e.tone}>{e.text}</LineName>
             </span>
           ))}
@@ -379,7 +398,7 @@ export function PriceChart({
               </button>
             </>
           ) : candles && candles.length === 0 ? (
-            'No trades on Stellar’s exchange in this stretch.'
+            `No trades on ${venue} in this stretch.`
           ) : (
             <>
               <span aria-hidden="true" className="absolute inset-x-4 bottom-8 top-6 flex items-end gap-[1%] opacity-70">

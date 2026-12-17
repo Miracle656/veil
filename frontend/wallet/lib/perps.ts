@@ -1,15 +1,17 @@
 /**
- * Veil's perps market, read and traded from the wallet.
+ * Veil's perps markets, read and traded from the wallet.
  *
- * The market (contracts-defi/perps, docs/adr/0011-perps.md) lets a person go
- * long or short on XLM's price in US dollars, with up to 10x leverage, using
- * USDC as collateral. Every open and close is priced by the price guard
+ * A market (contracts-defi/perps, docs/adr/0011-perps.md) lets a person go
+ * long or short on one asset's price in US dollars, with up to 10x leverage,
+ * using USDC as collateral. Every open and close is priced by the price guard
  * (lib/priceGuard.ts): the median of Reflector, RedStone and Chainlink, and no
  * trade at all when they disagree or are out of date.
  *
- * Reading is a simulation: no transaction, no fee and no key. A trade is a
- * transaction from the spending account (lib/payPerUse.ts), which holds the
- * USDC, signed by lib/sorobanTx.ts. The market is deployed on testnet only.
+ * One contract is one market, and each function here is given the contract it
+ * is for; lib/perpsMarkets.ts lists them. Reading is a simulation: no
+ * transaction, no fee and no key. A trade is a transaction from the spending
+ * account (lib/payPerUse.ts), which holds the USDC, signed by
+ * lib/sorobanTx.ts. The markets are deployed on testnet only.
  */
 import {
   Account,
@@ -23,14 +25,7 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { inclusionFee } from './fees'
-import { formatGuardPrice } from './priceGuard'
 import { TX_VALID_SECONDS } from './txValidity'
-
-/**
- * The market on testnet, from contracts-defi/deployments.json: XLM/USD with
- * Circle's testnet USDC as collateral, deployed on 17 December 2026.
- */
-export const TESTNET_PERPS_MARKET = 'CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26'
 
 /** USDC has 7 decimals: 1 USDC is 10,000,000 units. */
 export const USDC_DECIMALS = 7
@@ -63,7 +58,7 @@ export interface PerpsConfig {
 
 export interface PerpsMarket {
   guard: string
-  /** The traded asset: XLM's contract on testnet. */
+  /** The traded asset, as the guard knows it: a Stellar contract, or a symbol such as "BTC". */
   asset: string
   /** The collateral: USDC's contract. */
   token: string
@@ -301,7 +296,7 @@ export function openProblem(args: {
   const { market, collateral, leverage, held, openCount } = args
   const { config } = market
   if (market.price === null) {
-    return 'The price guard has no agreed XLM price right now, so nothing can open. Try again in a few minutes.'
+    return 'The price guard has no agreed price for this market right now, so nothing can open. Try again in a few minutes.'
   }
   if (collateral === null || collateral <= 0n) return 'Enter how much USDC to put in.'
   if (!Number.isInteger(leverage) || leverage < 1 || leverage > config.maxLeverage) {
@@ -329,7 +324,7 @@ export function openProblem(args: {
 // ---- The network ----
 
 const CONTRACT_ERRORS: Record<number, string> = {
-  1: 'The price guard has no agreed XLM price right now, so nothing can trade. Try again in a few minutes.',
+  1: 'The price guard has no agreed price for this market right now, so nothing can trade. Try again in a few minutes.',
   2: 'Enter an amount above zero.',
   3: 'That leverage is not allowed here.',
   4: 'After the opening fee, at least 0.1 USDC must stay in the position. Put in a little more.',
@@ -364,13 +359,13 @@ class PerpsCallError extends Error {
   }
 }
 
-async function simulate(net: Net, fn: string, ...args: xdr.ScVal[]): Promise<xdr.ScVal> {
+async function simulate(net: Net, market: string, fn: string, ...args: xdr.ScVal[]): Promise<xdr.ScVal> {
   const server = new SorobanRpc.Server(net.rpcUrl)
   const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), {
     fee: '100',
     networkPassphrase: net.networkPassphrase,
   })
-    .addOperation(new Contract(TESTNET_PERPS_MARKET).call(fn, ...args))
+    .addOperation(new Contract(market).call(fn, ...args))
     .setTimeout(30)
     .build()
   const sim = await server.simulateTransaction(tx)
@@ -379,30 +374,30 @@ async function simulate(net: Net, fn: string, ...args: xdr.ScVal[]): Promise<xdr
   return sim.result.retval
 }
 
-export async function readMarket(net: Net): Promise<PerpsMarket> {
-  return parseMarket(await simulate(net, 'market'))
+export async function readMarket(net: Net, market: string): Promise<PerpsMarket> {
+  return parseMarket(await simulate(net, market, 'market'))
 }
 
 /**
- * The owner's open positions, oldest first, each valued at the guard's price
- * now. When the guard has no price the contract will not value them, so they
- * come without a value.
+ * The owner's open positions in a market, oldest first, each valued at the
+ * guard's price now. When the guard has no price the contract will not value
+ * them, so they come without a value.
  */
-export async function readHoldings(net: Net, owner: string): Promise<PerpsHolding[]> {
+export async function readHoldings(net: Net, market: string, owner: string): Promise<PerpsHolding[]> {
   const who = new Address(owner).toScVal()
   try {
-    return parseQuotes(await simulate(net, 'quotes', who)).map((quote) => ({ position: quote.position, quote }))
+    return parseQuotes(await simulate(net, market, 'quotes', who)).map((quote) => ({ position: quote.position, quote }))
   } catch (e) {
     if (!(e instanceof PerpsCallError) || contractErrorOf(e.raw) !== 1) throw e
-    return parsePositions(await simulate(net, 'positions', who)).map((position) => ({ position, quote: null }))
+    return parsePositions(await simulate(net, market, 'positions', who)).map((position) => ({ position, quote: null }))
   }
 }
 
-async function buildCall(net: Net, source: string, fn: string, args: xdr.ScVal[]): Promise<string> {
+async function buildCall(net: Net, market: string, source: string, fn: string, args: xdr.ScVal[]): Promise<string> {
   const server = new SorobanRpc.Server(net.rpcUrl)
   const account = await server.getAccount(source)
   return new TransactionBuilder(account, { fee: inclusionFee(), networkPassphrase: net.networkPassphrase })
-    .addOperation(new Contract(TESTNET_PERPS_MARKET).call(fn, ...args))
+    .addOperation(new Contract(market).call(fn, ...args))
     .setTimeout(TX_VALID_SECONDS)
     .build()
     .toXDR()
@@ -411,12 +406,13 @@ async function buildCall(net: Net, source: string, fn: string, args: xdr.ScVal[]
 /** An unsigned transaction from `owner` that opens a position, for lib/sorobanTx.ts. */
 export function buildOpenXdr(
   net: Net,
+  market: string,
   owner: string,
   long: boolean,
   collateral: bigint,
   leverage: number,
 ): Promise<string> {
-  return buildCall(net, owner, 'open', [
+  return buildCall(net, market, owner, 'open', [
     new Address(owner).toScVal(),
     xdr.ScVal.scvBool(long),
     nativeToScVal(collateral, { type: 'i128' }),
@@ -425,8 +421,8 @@ export function buildOpenXdr(
 }
 
 /** An unsigned transaction from `owner` that closes one of its positions. */
-export function buildCloseXdr(net: Net, owner: string, id: bigint): Promise<string> {
-  return buildCall(net, owner, 'close', [new Address(owner).toScVal(), nativeToScVal(id, { type: 'u64' })])
+export function buildCloseXdr(net: Net, market: string, owner: string, id: bigint): Promise<string> {
+  return buildCall(net, market, owner, 'close', [new Address(owner).toScVal(), nativeToScVal(id, { type: 'u64' })])
 }
 
 /**
@@ -476,11 +472,6 @@ export function wholeCents(units: bigint): bigint {
 export function formatPnl(units: bigint): string {
   const shown = formatUsdc(units)
   return units > 0n && shown !== '0.00' ? `+${shown}` : shown
-}
-
-/** A guard price for people: "$0.1197". */
-export function formatPrice(price: bigint): string {
-  return `$${formatGuardPrice(price, 4)}`
 }
 
 /** How far `to` is from `from`, in percent to one decimal: 18.8. */

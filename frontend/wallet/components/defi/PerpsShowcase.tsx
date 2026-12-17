@@ -2,44 +2,41 @@
 
 /**
  * The live parts of the Perps page (app/defi/[feature]/page.tsx): XLM's price
- * line behind the hero, the market's figures, a ticket to try a side and a
- * leverage on at today's price, and how a trade works with the oracles' own
- * readings. The Perps card on /defi shows the line and the price too.
+ * line behind the hero, each market's price, a ticket to try a market, a side
+ * and a leverage on at today's price, and how a trade works with the oracles'
+ * own readings. The Perps card on /defi shows the line and the price too.
  *
- * Everything shown is read, nothing is made up: the line from Stellar's
- * exchange (mainnet Horizon, as on the trading screen) and the rest from the
- * testnet market and price guard, whichever network the wallet is on, since
- * the market is on testnet only. One provider reads it all for the page, and
- * a page opened later starts from what the last one read.
+ * Everything shown is read, nothing is made up: the line and the day's changes
+ * from where each chart's prices are (lib/perpsMarketData.ts) and the rest
+ * from the testnet markets and price guard, whichever network the wallet is
+ * on, since the markets are on testnet only. One provider reads it all for the
+ * page, and a page opened later starts from what the last one read.
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Asset } from '@stellar/stellar-sdk'
 import { ArrowDownRight, ArrowUpRight, KeyRound } from 'lucide-react'
 
 import { LEVERAGES, type Side } from '@/components/perps/OrderTicket'
-import { bpsPercent, usd } from '@/components/perps/ui'
+import { bpsPercent, change24hText, dollars, listed, signTone, usd } from '@/components/perps/ui'
 import { Pending } from '@/components/ui/primitives'
 import { NETWORKS } from '@/lib/network'
-import { formatUsdc, percentFrom, previewOpen, readMarket, type PerpsMarket } from '@/lib/perps'
+import { percentFrom, previewOpen, readMarket, type PerpsMarket } from '@/lib/perps'
 import { change24h, readCandles, type Candle } from '@/lib/perpsMarketData'
-import { TESTNET_XLM_SOURCES, readGuardInspection, type GuardInspection } from '@/lib/priceGuard'
+import { DEFAULT_MARKET, PERPS_MARKETS, pairOf } from '@/lib/perpsMarkets'
+import { readGuardInspection, type GuardInspection } from '@/lib/priceGuard'
 
 const REFRESH_MS = 60_000
 const PERIOD_MS = 15 * 60_000
 /** A day of 15-minute periods. */
 const LINE_POINTS = 96
-const XLM_TESTNET = Asset.native().contractId(NETWORKS.testnet.networkPassphrase)
 /** What the ticket to try puts in: 2 USDC. */
 const EXAMPLE_MARGIN = 20_000_000n
 
-type Live = {
-  candles: Candle[] | null
-  market: PerpsMarket | null
-  inspection: GuardInspection | null
-  change: number | null
-}
+type MarketLive = { market: PerpsMarket | null; candles: Candle[] | null; change: number | null }
+/** Each market by its slug, and the oracles' readings of the first one's asset. */
+type Live = { markets: Record<string, MarketLive>; inspection: GuardInspection | null }
 
-const EMPTY: Live = { candles: null, market: null, inspection: null, change: null }
+const UNREAD: MarketLive = { market: null, candles: null, change: null }
+const EMPTY: Live = { markets: {}, inspection: null }
 const LiveContext = createContext<Live>(EMPTY)
 
 // What was read last. Only the browser's effect below writes it, so the first
@@ -52,20 +49,23 @@ export function PerpsLiveProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let stopped = false
     const load = async () => {
-      const [candles, market, inspection] = await Promise.allSettled([
-        readCandles(PERIOD_MS),
-        readMarket(NETWORKS.testnet),
-        readGuardInspection(XLM_TESTNET, TESTNET_XLM_SOURCES, NETWORKS.testnet),
+      // A read that fails keeps what the last one found.
+      const orLast = <T,>(reading: Promise<T>, last: T | null) => reading.catch(() => last)
+      const [inspection, markets] = await Promise.all([
+        orLast(readGuardInspection(DEFAULT_MARKET, NETWORKS.testnet), lastRead.inspection),
+        Promise.all(
+          PERPS_MARKETS.map(async (info) => {
+            const last = lastRead.markets[info.slug] ?? UNREAD
+            const [market, candles] = await Promise.all([
+              orLast(readMarket(NETWORKS.testnet, info.contract), last.market),
+              orLast(readCandles(info, PERIOD_MS), last.candles),
+            ])
+            return [info.slug, { market, candles, change: candles && change24h(candles) }] as const
+          }),
+        ),
       ])
       if (stopped) return
-      // A read that fails keeps what the last one found.
-      const nextCandles = candles.status === 'fulfilled' ? candles.value : lastRead.candles
-      lastRead = {
-        candles: nextCandles,
-        market: market.status === 'fulfilled' ? market.value : lastRead.market,
-        inspection: inspection.status === 'fulfilled' ? inspection.value : lastRead.inspection,
-        change: nextCandles ? change24h(nextCandles) : null,
-      }
+      lastRead = { markets: Object.fromEntries(markets), inspection }
       setLive(lastRead)
     }
     void load()
@@ -80,6 +80,8 @@ export function PerpsLiveProvider({ children }: { children: ReactNode }) {
 }
 
 const useLive = () => useContext(LiveContext)
+/** One market of them: the first, unless another is named. */
+const useMarket = (slug: string = DEFAULT_MARKET.slug) => useLive().markets[slug] ?? UNREAD
 
 /**
  * XLM's last day on Stellar's exchange, drawn to fill its box. `id` names its
@@ -87,7 +89,7 @@ const useLive = () => useContext(LiveContext)
  * above, for what is written there; a quarter of it if nothing is said.
  */
 function PriceLine({ id, className, clear }: { id: string; className: string; clear?: number }) {
-  const { candles, change } = useLive()
+  const { candles, change } = useMarket()
   // The line takes the day's direction, as the 24h change beside it does.
   const tone = change !== null && change < 0 ? '#E5484D' : '#00A7B5'
   const box = useRef<HTMLDivElement>(null)
@@ -159,63 +161,55 @@ export function PerpsHeroLine() {
   return <PriceLine id="perps-hero-fill" className="veil-feature-hero__line" />
 }
 
-const percent = (change: number) => `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`
-const changeTone = (change: number) => (change >= 0 ? 'text-teal' : 'text-[#E5484D]')
-
 /** The picture on the Perps card: the line, with the price and the day's change under it. */
 export function PerpsCardLive() {
-  const { market, change } = useLive()
+  const { market, change } = useMarket()
   const price = market?.price ?? null
   return (
     <>
       <PriceLine id="perps-card-fill" className="veil-defi-card__line" clear={186} />
       <div className="veil-defi-card__price">
-        <span>XLM</span>
-        <strong>{price === null ? <Pending /> : usd(price)}</strong>
-        {change === null ? null : <em className={changeTone(change)}>{percent(change)} in 24 hours</em>}
+        <span>{DEFAULT_MARKET.code}</span>
+        <strong>{price === null ? <Pending /> : usd(price, DEFAULT_MARKET.digits)}</strong>
+        {change === null ? null : <em className={signTone(change)}>{change24hText(change)} in 24 hours</em>}
       </div>
     </>
   )
 }
 
-/** The market's figures, live: price, the day's change, the oracles, the pool. */
+/** Every market's price and its day's change, live, and what their pools hold between them. */
 export function PerpsHeroStats() {
-  const { market, inspection, change } = useLive()
-  const price = market?.price ?? null
-  const fresh = inspection?.readings.filter((r) => r.state === 'Fresh').length ?? 0
-  const agreed = inspection?.verdict === 'Accepted'
-
-  // A null value is still being read.
-  const stats: { label: string; value: string | null; tone?: string }[] = [
-    { label: 'XLM price', value: price === null ? null : usd(price), tone: 'text-gold' },
-    {
-      label: '24h change',
-      value: change === null ? null : percent(change),
-      tone: change === null ? undefined : changeTone(change),
-    },
-    {
-      label: 'Oracles',
-      value: inspection ? (agreed ? `${fresh} of ${inspection.readings.length} agree` : 'Paused') : null,
-      tone: agreed ? 'text-teal' : 'text-gold',
-    },
-    { label: 'Pool', value: market ? `${formatUsdc(market.pool, 2)} USDC` : null },
-  ]
+  const { markets } = useLive()
+  const pools = PERPS_MARKETS.map((m) => markets[m.slug]?.market?.pool)
+  // One pool that is not read yet leaves the total unknown.
+  const total = pools.reduce((sum, pool) => (sum === undefined || pool === undefined ? undefined : sum + pool), 0n)
 
   return (
     <dl className="veil-feature-stats veil-enter" style={{ ['--d' as string]: 3 }}>
-      {stats.map((s) => (
-        <div key={s.label} className="veil-feature-stats__item">
-          <dt>{s.label}</dt>
-          <dd className={s.tone}>{s.value ?? <Pending />}</dd>
-        </div>
-      ))}
+      {PERPS_MARKETS.map((info) => {
+        const { market, change } = markets[info.slug] ?? UNREAD
+        return (
+          <div key={info.slug} className="veil-feature-stats__item">
+            <dt>
+              {pairOf(info)}
+              {change !== null && <span className={`ml-2 ${signTone(change)}`}>{change24hText(change)}</span>}
+            </dt>
+            <dd className="text-gold">{!market ? <Pending /> : market.price === null ? 'Paused' : usd(market.price, info.digits)}</dd>
+          </div>
+        )
+      })}
+      <div className="veil-feature-stats__item">
+        <dt>In the pools</dt>
+        <dd>{total === undefined ? <Pending /> : dollars(total)}</dd>
+      </div>
     </dl>
   )
 }
 
 /** The trading screen's ticket to try: 2 USDC, at the guard's price now. It opens nothing. */
 export function PerpsTicketPreview() {
-  const { market } = useLive()
+  const [info, setInfo] = useState(DEFAULT_MARKET)
+  const { market } = useMarket(info.slug)
   const [side, setSide] = useState<Side>('long')
   const [leverage, setLeverage] = useState<number>(5)
   const price = market?.price ?? null
@@ -224,22 +218,29 @@ export function PerpsTicketPreview() {
   const move = preview && price !== null ? percentFrom(price, preview.liquidationPrice) : null
 
   const rows: [string, string | null, string?][] = [
-    ['Margin', `$${formatUsdc(EXAMPLE_MARGIN, 2)}`],
-    ['Position size', preview ? `$${formatUsdc(preview.size, 2)}` : null],
-    ['Entry price', price === null ? null : usd(price)],
+    ['Margin', dollars(EXAMPLE_MARGIN)],
+    ['Position size', preview && dollars(preview.size)],
+    ['Entry price', price === null ? null : usd(price, info.digits)],
     [
       'Liquidation price',
-      preview ? usd(preview.liquidationPrice) : null,
+      preview && usd(preview.liquidationPrice, info.digits),
       move === null ? undefined : `${move > 0 ? '+' : ''}${move.toFixed(1)}%`,
     ],
-    ['Opening fee', preview ? `$${formatUsdc(preview.openFee, 2)}` : null],
+    ['Opening fee', preview && dollars(preview.openFee)],
   ]
 
   return (
     <div className="veil-feature-ticket">
       <h2 className="veil-feature-ticket__title" aria-live="polite">
-        A {leverage}x {side} with 2 USDC, priced now
+        A {leverage}x {side} on {info.code} with 2 USDC, priced now
       </h2>
+      <div role="radiogroup" aria-label="Market" className="veil-feature-ticket__levers">
+        {PERPS_MARKETS.map((m) => (
+          <button key={m.slug} type="button" role="radio" aria-checked={info === m} onClick={() => setInfo(m)}>
+            {m.code}
+          </button>
+        ))}
+      </div>
       <div role="radiogroup" aria-label="Long or short" className="veil-feature-ticket__sides">
         {(['long', 'short'] as const).map((s) => (
           <button key={s} type="button" role="radio" aria-checked={side === s} data-side={s} onClick={() => setSide(s)}>
@@ -271,15 +272,16 @@ export function PerpsTicketPreview() {
 
 /** Three cards: sides and leverage, the oracles' readings, the fees and the passkey. */
 export function PerpsHowItWorks() {
-  const { market, inspection } = useLive()
-  const config = market?.config
+  const { inspection } = useLive()
+  const config = useMarket().market?.config
+  const { code, digits, sources } = DEFAULT_MARKET
   const readings = inspection
     ? inspection.readings.map((r) => ({
         source: r.source,
         fresh: r.state === 'Fresh',
-        shown: r.price !== null ? usd(r.price) : r.state,
+        shown: r.price !== null ? usd(r.price, digits) : r.state,
       }))
-    : TESTNET_XLM_SOURCES.map((source) => ({ source, fresh: false, shown: null }))
+    : sources.map((source) => ({ source, fresh: false, shown: null }))
   const fees: [string, string | null][] = [
     ['Opening', config ? `${bpsPercent(config.feeBps)} of the size` : null],
     ['Closing', config ? `${bpsPercent(config.feeBps)} of the size` : null],
@@ -312,8 +314,8 @@ export function PerpsHowItWorks() {
           </div>
           <h3>Long or short, 1x to 10x</h3>
           <p>
-            A long gains when XLM&apos;s price rises, a short when it falls. Leverage multiplies the gain and the loss,
-            and sets how far the price can move against you.
+            A long gains when the price rises, a short when it falls. Leverage multiplies the gain and the loss, and
+            sets how far the price can move against you.
           </p>
         </article>
 
@@ -329,14 +331,14 @@ export function PerpsHowItWorks() {
               ))}
             </ul>
             <div className="veil-feature-oracles__median">
-              Median{' '}
-              <strong>{inspection ? (inspection.price === null ? 'None' : usd(inspection.price)) : <Pending />}</strong>
+              {code} median{' '}
+              <strong>{inspection ? (inspection.price === null ? 'None' : usd(inspection.price, digits)) : <Pending />}</strong>
             </div>
           </div>
           <h3>One price from three oracles</h3>
           <p>
-            Opening, closing and liquidation all use the middle of Reflector, RedStone and Chainlink. Nothing trades unless
-            at least two are fresh and agree within 1.5%.
+            Opening, closing and liquidation all use the middle of {listed(sources)}. Nothing trades unless at least two
+            are fresh and agree within 1.5%.
           </p>
         </article>
 

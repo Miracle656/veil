@@ -1,36 +1,36 @@
 'use client'
 
 /**
- * Below the chart: the trader's open positions, the market's recent trades,
- * and the market's rules, as tabs.
+ * Below the chart: the trader's open positions in every market, then the
+ * chosen market's recent trades and its rules, as tabs.
  */
 import { explorer, panel, shortAddress, tabularNums } from '@/components/defi/screen'
 import { PendingRows } from '@/components/ui/primitives'
-import {
-  TESTNET_PERPS_MARKET,
-  formatPnl,
-  formatUsdc,
-  leverageOf,
-  wholeCents,
-  type PerpsHolding,
-  type PerpsMarket,
-} from '@/lib/perps'
+import { formatUsdc, leverageOf, wholeCents, type PerpsHolding, type PerpsMarket } from '@/lib/perps'
 import type { MarketTrade } from '@/lib/perpsMarketData'
+import { pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 
-import { DOWN_TEXT, SideBadge, bpsPercent, signTone, usd } from './ui'
+import { DOWN_TEXT, SideBadge, bpsPercent, dollars, listed, signTone, signedDollars, usd } from './ui'
 
 export type PositionsTab = 'positions' | 'trades' | 'info'
 
+/** An open position, with the market it is in: what it is called, and what was last read of it. */
+export interface HeldPosition extends PerpsHolding {
+  info: PerpsMarketInfo
+  market: PerpsMarket | null
+}
+
+/** What is running while a position is being closed. Each market numbers its own positions. */
+export const closingKey = (info: PerpsMarketInfo, id: bigint) => `close-${info.slug}-${id}`
+
 const head = 'px-2.5 py-2 text-left text-[11px] font-normal text-white/40 whitespace-nowrap'
 const cell = `px-2.5 py-2.5 text-[12px] text-off-white whitespace-nowrap ${tabularNums}`
-/** Columns the market bar already shows for this one market, kept for the widest screens. */
+/** Columns kept for the widest screens. */
 const wideOnly = 'hidden 2xl:table-cell'
 /** The Close button stays in view when a narrow table scrolls sideways. */
 const pinned = 'sticky right-0 bg-[var(--surface-raised)] shadow-[-8px_0_12px_-10px_rgba(0,0,0,0.6)]'
-/** USDC, which the market settles in, as dollars: the way trading screens show it. */
-const dollars = (units: bigint) => `$${formatUsdc(units < 0n ? 0n : units, 2)}`
-/** A gain or loss in dollars, with its sign: "+$0.42", "-$1.08", "$0.00". */
-const signedDollars = (units: bigint) => formatPnl(units).replace(/^([+-]?)/, '$1$$')
+const closeButton =
+  'px-3 py-1 rounded-pill border border-border-dim text-[12px] text-off-white hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
 
 /** A trade's time; its date too when it was not today. */
 function tradeTime(iso: string): string {
@@ -39,8 +39,6 @@ function tradeTime(iso: string): string {
   if (at.toDateString() === new Date().toDateString()) return time
   return `${at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${time}`
 }
-const closeButton =
-  'px-3 py-1 rounded-pill border border-border-dim text-[12px] text-off-white hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
 
 /** A gain or loss as a share of what is in the position: "+2.4%". */
 function roe(pnl: bigint, collateral: bigint): string {
@@ -50,25 +48,36 @@ function roe(pnl: bigint, collateral: bigint): string {
 }
 
 export function PositionsPanel({
+  info,
   tab,
   onTab,
-  holdings,
-  holdingsFailed,
+  positions,
+  positionsPending,
+  positionsUnread,
   market,
   busy,
   onClose,
+  onMarket,
   trades,
   tradesFailed,
   owner,
   area,
 }: {
+  /** The chosen market, whose trades and rules these are. */
+  info: PerpsMarketInfo
   tab: PositionsTab
   onTab: (tab: PositionsTab) => void
-  holdings: PerpsHolding[] | null
-  holdingsFailed: boolean
+  /** The trader's positions in every market, oldest first. */
+  positions: HeldPosition[]
+  /** Some market's positions are being read for the first time. */
+  positionsPending: boolean
+  /** The markets whose positions have never been read, because it failed. */
+  positionsUnread: PerpsMarketInfo[]
   market: PerpsMarket | null
   busy: string | null
-  onClose: (holding: PerpsHolding) => void
+  onClose: (position: HeldPosition) => void
+  /** Shows another market. */
+  onMarket: (info: PerpsMarketInfo) => void
   trades: MarketTrade[] | null
   tradesFailed: boolean
   owner: string | null
@@ -76,9 +85,9 @@ export function PositionsPanel({
   area?: string
 }) {
   const tabs: { key: PositionsTab; label: string }[] = [
-    { key: 'positions', label: holdings && holdings.length > 0 ? `Positions (${holdings.length})` : 'Positions' },
-    { key: 'trades', label: 'Market trades' },
-    { key: 'info', label: 'Market rules' },
+    { key: 'positions', label: positions.length > 0 ? `Positions (${positions.length})` : 'Positions' },
+    { key: 'trades', label: `${info.code} trades` },
+    { key: 'info', label: `${info.code} rules` },
   ]
 
   return (
@@ -101,17 +110,25 @@ export function PositionsPanel({
       </div>
 
       <div role="tabpanel" className="flex-1 min-w-0">
-        {tab === 'positions' && <Positions holdings={holdings} failed={holdingsFailed} market={market} busy={busy} onClose={onClose} />}
-        {tab === 'trades' && <Trades trades={trades} failed={tradesFailed} owner={owner} />}
-        {tab === 'info' && market && <Rules market={market} />}
+        {tab === 'positions' && (
+          <Positions
+            positions={positions}
+            pending={positionsPending}
+            unread={positionsUnread}
+            busy={busy}
+            onClose={onClose}
+            onMarket={onMarket}
+          />
+        )}
+        {tab === 'trades' && <Trades info={info} trades={trades} failed={tradesFailed} owner={owner} />}
+        {tab === 'info' && market && <Rules info={info} market={market} />}
       </div>
     </section>
   )
 }
 
-/** A list that has not been read: rows of skeleton while it is, a sentence once it could not be. */
-function Unread({ failed, what, rows }: { failed: boolean; what: string; rows: number }) {
-  if (failed) return <p className="px-4 py-6 text-[12px] text-white/45">{what} could not be read just now.</p>
+/** A list being read for the first time. */
+function Reading({ rows }: { rows: number }) {
   return (
     <div className="px-4 py-1">
       <PendingRows count={rows} className="is-dense" />
@@ -119,27 +136,56 @@ function Unread({ failed, what, rows }: { failed: boolean; what: string; rows: n
   )
 }
 
+/** The pair a position is in, which shows that market, and the position's number there. */
+function Pair({ position: { info, position }, onMarket }: { position: HeldPosition; onMarket: (info: PerpsMarketInfo) => void }) {
+  return (
+    <span>
+      <button type="button" aria-label={`Show the ${pairOf(info)} market`} onClick={() => onMarket(info)} className="hover:text-gold">
+        {pairOf(info)}
+      </button>{' '}
+      <span className="text-white/45">#{position.id.toString()}</span>
+    </span>
+  )
+}
+
 function Positions({
-  holdings,
-  failed,
-  market,
+  positions,
+  pending,
+  unread,
   busy,
   onClose,
+  onMarket,
 }: {
-  holdings: PerpsHolding[] | null
-  failed: boolean
-  market: PerpsMarket | null
+  positions: HeldPosition[]
+  pending: boolean
+  unread: PerpsMarketInfo[]
   busy: string | null
-  onClose: (holding: PerpsHolding) => void
+  onClose: (position: HeldPosition) => void
+  onMarket: (info: PerpsMarketInfo) => void
 }) {
-  if (holdings === null) return <Unread failed={failed} what="Your positions" rows={2} />
-  if (holdings.length === 0) {
-    return <p className="px-4 py-8 text-center text-[12px] text-white/45">No open positions. Open one with the ticket.</p>
+  if (positions.length === 0 && pending) return <Reading rows={2} />
+
+  const missing = unread.length > 0 && (
+    <p className="px-4 py-3 text-[12px] text-white/45">Your {listed(unread.map(pairOf))} positions could not be read just now.</p>
+  )
+  if (positions.length === 0) {
+    return missing || <p className="px-4 py-8 text-center text-[12px] text-white/45">No open positions. Open one with the ticket.</p>
   }
 
-  const closeLabel = (h: PerpsHolding) => (busy === `close-${h.position.id}` ? 'Closing…' : 'Close')
-  const leverage = (h: PerpsHolding) => (market ? leverageOf(h.position, market.config) : undefined)
-  const due = holdings.filter((h) => h.quote?.liquidatable).map((h) => `#${h.position.id}`)
+  const key = ({ info, position }: HeldPosition) => `${info.slug}-${position.id}`
+  const leverage = ({ position, market }: HeldPosition) => (market ? leverageOf(position, market.config) : undefined)
+  const close = (p: HeldPosition) => (
+    <button
+      type="button"
+      className={closeButton}
+      aria-label={`Close ${pairOf(p.info)} position ${p.position.id}`}
+      disabled={busy !== null || !p.quote}
+      onClick={() => onClose(p)}
+    >
+      {busy === closingKey(p.info, p.position.id) ? 'Closing…' : 'Close'}
+    </button>
+  )
+  const due = positions.filter((p) => p.quote?.liquidatable).map((p) => `${pairOf(p.info)} #${p.position.id}`)
 
   return (
     <>
@@ -162,36 +208,27 @@ function Positions({
             </tr>
           </thead>
           <tbody>
-            {holdings.map((h) => {
-              const { position, quote } = h
+            {positions.map((p) => {
+              const { info, position, quote } = p
+              const price = (value: bigint) => usd(value, info.digits)
               return (
-                <tr key={position.id.toString()} className="border-b border-[rgba(255,255,255,0.04)] last:border-b-0">
+                <tr key={key(p)} className="border-b border-[rgba(255,255,255,0.04)] last:border-b-0">
                   <td className={cell}>
                     <span className="mr-2">
-                      XLM-USD <span className="text-white/45">#{position.id.toString()}</span>
+                      <Pair position={p} onMarket={onMarket} />
                     </span>
-                    <SideBadge long={position.long} leverage={leverage(h)} />
+                    <SideBadge long={position.long} leverage={leverage(p)} />
                   </td>
                   <td className={cell}>{dollars(position.size)}</td>
                   <td className={`${cell} ${wideOnly}`}>{dollars(position.collateral)}</td>
-                  <td className={cell}>{usd(position.entryPrice)}</td>
-                  <td className={`${cell} ${wideOnly}`}>{quote ? usd(quote.price) : '—'}</td>
-                  <td className={`${cell} ${quote?.liquidatable ? DOWN_TEXT : ''}`}>{quote ? usd(quote.liquidationPrice) : '—'}</td>
+                  <td className={cell}>{price(position.entryPrice)}</td>
+                  <td className={`${cell} ${wideOnly}`}>{quote ? price(quote.price) : '—'}</td>
+                  <td className={`${cell} ${quote?.liquidatable ? DOWN_TEXT : ''}`}>{quote ? price(quote.liquidationPrice) : '—'}</td>
                   <td className={`${cell} ${signTone(quote?.pnl ?? null)}`}>
                     {quote ? `${signedDollars(quote.pnl)} (${roe(quote.pnl, position.collateral)})` : 'No price'}
                   </td>
                   <td className={cell}>{quote ? dollars(wholeCents(quote.equity)) : '—'}</td>
-                  <td className={`${cell} ${pinned} text-right`}>
-                    <button
-                      type="button"
-                      className={closeButton}
-                      aria-label={`Close position ${position.id}`}
-                      disabled={busy !== null || !quote}
-                      onClick={() => onClose(h)}
-                    >
-                      {closeLabel(h)}
-                    </button>
-                  </td>
+                  <td className={`${cell} ${pinned} text-right`}>{close(p)}</td>
                 </tr>
               )
             })}
@@ -201,16 +238,15 @@ function Positions({
 
       {/* Phones: one card each. */}
       <div className="md:hidden flex flex-col">
-        {holdings.map((h) => {
-          const { position, quote } = h
+        {positions.map((p) => {
+          const { info, position, quote } = p
+          const price = (value: bigint) => usd(value, info.digits)
           return (
-            <div key={position.id.toString()} className="px-4 py-3 border-b border-[rgba(255,255,255,0.05)] last:border-b-0">
+            <div key={key(p)} className="px-4 py-3 border-b border-[rgba(255,255,255,0.05)] last:border-b-0">
               <div className="flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2 text-[13px] text-off-white">
-                  <span>
-                    XLM-USD <span className="text-white/45">#{position.id.toString()}</span>
-                  </span>
-                  <SideBadge long={position.long} leverage={leverage(h)} />
+                  <Pair position={p} onMarket={onMarket} />
+                  <SideBadge long={position.long} leverage={leverage(p)} />
                 </span>
                 <span className={`text-[13px] ${tabularNums} ${signTone(quote?.pnl ?? null)}`}>
                   {quote ? `${signedDollars(quote.pnl)} (${roe(quote.pnl, position.collateral)})` : 'No price'}
@@ -223,11 +259,11 @@ function Positions({
                 </div>
                 <div>
                   <dt className="text-white/40">Entry</dt>
-                  <dd className="text-off-white">{usd(position.entryPrice)}</dd>
+                  <dd className="text-off-white">{price(position.entryPrice)}</dd>
                 </div>
                 <div>
                   <dt className="text-white/40">Liq. price</dt>
-                  <dd className={quote?.liquidatable ? DOWN_TEXT : 'text-off-white'}>{quote ? usd(quote.liquidationPrice) : '—'}</dd>
+                  <dd className={quote?.liquidatable ? DOWN_TEXT : 'text-off-white'}>{quote ? price(quote.liquidationPrice) : '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-white/40">Margin</dt>
@@ -235,22 +271,14 @@ function Positions({
                 </div>
                 <div>
                   <dt className="text-white/40">Mark</dt>
-                  <dd className="text-off-white">{quote ? usd(quote.price) : '—'}</dd>
+                  <dd className="text-off-white">{quote ? price(quote.price) : '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-white/40">Close pays</dt>
                   <dd className="text-off-white">{quote ? dollars(wholeCents(quote.equity)) : '—'}</dd>
                 </div>
               </dl>
-              <button
-                type="button"
-                className={`${closeButton} mt-3`}
-                aria-label={`Close position ${position.id}`}
-                disabled={busy !== null || !quote}
-                onClick={() => onClose(h)}
-              >
-                {closeLabel(h)}
-              </button>
+              <div className="mt-3">{close(p)}</div>
             </div>
           )
         })}
@@ -258,20 +286,35 @@ function Positions({
 
       {due.length > 0 && (
         <p className={`px-4 pb-3 text-[12px] ${DOWN_TEXT}`} role="alert">
-          {due.length === 1 ? `Position ${due[0]} has reached its` : `Positions ${due.join(', ')} have reached their`} liquidation
-          price: anyone can now close {due.length === 1 ? 'it' : 'them'} for a small reward, and most of what is left goes to
-          the pool.
+          {due.length === 1 ? `${due[0]} has reached its` : `${listed(due)} have reached their`} liquidation price: anyone can now
+          close {due.length === 1 ? 'it' : 'them'} for a small reward, and most of what is left goes to the pool.
         </p>
       )}
+      {missing}
     </>
   )
 }
 
 const tradeName = { opened: 'Opened', closed: 'Closed', liquidated: 'Liquidated' } as const
 
-function Trades({ trades, failed, owner }: { trades: MarketTrade[] | null; failed: boolean; owner: string | null }) {
-  if (trades === null) return <Unread failed={failed} what="The market’s trades" rows={5} />
-  if (trades.length === 0) return <p className="px-4 py-8 text-center text-[12px] text-white/45">No trades in the last day.</p>
+function Trades({
+  info,
+  trades,
+  failed,
+  owner,
+}: {
+  info: PerpsMarketInfo
+  trades: MarketTrade[] | null
+  failed: boolean
+  owner: string | null
+}) {
+  if (trades === null) {
+    if (!failed) return <Reading rows={5} />
+    return <p className="px-4 py-6 text-[12px] text-white/45">The market’s trades could not be read just now.</p>
+  }
+  if (trades.length === 0) {
+    return <p className="px-4 py-8 text-center text-[12px] text-white/45">No {pairOf(info)} trades in the last day.</p>
+  }
 
   return (
     <div className="overflow-x-auto">
@@ -301,7 +344,7 @@ function Trades({ trades, failed, owner }: { trades: MarketTrade[] | null; faile
                 {t.long !== null && <SideBadge long={t.long} />}
               </td>
               <td className={cell}>{t.size !== null ? dollars(t.size) : '—'}</td>
-              <td className={cell}>{usd(t.price)}</td>
+              <td className={cell}>{usd(t.price, info.digits)}</td>
               <td className={`${cell} ${t.kind === 'closed' ? signTone(t.pnl) : t.kind === 'liquidated' ? DOWN_TEXT : 'text-white/45'}`}>
                 {t.kind === 'closed' && t.amount !== null
                   ? `${signedDollars(t.pnl ?? 0n)}, paid ${dollars(wholeCents(t.amount))}`
@@ -318,10 +361,10 @@ function Trades({ trades, failed, owner }: { trades: MarketTrade[] | null; faile
   )
 }
 
-function Rules({ market }: { market: PerpsMarket }) {
+function Rules({ info, market }: { info: PerpsMarketInfo; market: PerpsMarket }) {
   const c = market.config
   const rows: [string, string][] = [
-    ['Price', 'The price guard’s median of Reflector, RedStone and Chainlink'],
+    ['Price', `The price guard’s median of ${listed(info.sources)}`],
     ['Collateral', 'USDC (on testnet, test USDC)'],
     ['Leverage', `1x to ${c.maxLeverage}x`],
     ['Trading fee', `${bpsPercent(c.feeBps)} of the size to open, and again to close`],
@@ -329,7 +372,7 @@ function Rules({ market }: { market: PerpsMarket }) {
     ['Liquidation', `When a position is worth ${bpsPercent(c.maintBps)} of its size; the liquidator earns ${bpsPercent(c.liqFeeBps)}`],
     ['Least margin', `${formatUsdc(c.minCollateral, 2)} USDC, after the opening fee`],
     ['Positions per trader', String(c.maxPositions)],
-    ['Wins', 'Capped at the position’s size and paid from the pool, which always keeps that much back'],
+    ['Wins', 'Capped at the position’s size and paid from this market’s own pool, which always keeps that much back'],
   ]
   return (
     <div className="px-4 py-3">
@@ -343,8 +386,8 @@ function Rules({ market }: { market: PerpsMarket }) {
         <div className="contents">
           <dt className="text-white/45">Contract</dt>
           <dd className="text-off-white">
-            <a href={explorer('contract', TESTNET_PERPS_MARKET)} target="_blank" rel="noreferrer" className="text-gold hover:underline">
-              {shortAddress(TESTNET_PERPS_MARKET)}
+            <a href={explorer('contract', info.contract)} target="_blank" rel="noreferrer" className="text-gold hover:underline">
+              {shortAddress(info.contract)}
             </a>
             . No owner and no upgrade: nobody can change it. Its code is built and attested in public (SEP-55).
           </dd>

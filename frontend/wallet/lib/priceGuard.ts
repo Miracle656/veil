@@ -32,9 +32,16 @@ export interface GuardPrice {
   timestamp: number
 }
 
-/** The guard's key for a Stellar asset: SEP-40 `Asset::Stellar(contract)`. */
-export function stellarAssetKey(contractId: string): xdr.ScVal {
-  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Stellar'), new Address(contractId).toScVal()])
+/** What the guard prices: an asset on Stellar, by its contract, or one that is not, by its symbol. */
+export type GuardAsset = { stellar: string } | { symbol: string }
+
+/** The guard's key for an asset: SEP-40 `Asset::Stellar(contract)` or `Asset::Other(symbol)`. */
+export function guardAssetKey(asset: GuardAsset): xdr.ScVal {
+  return xdr.ScVal.scvVec(
+    'stellar' in asset
+      ? [xdr.ScVal.scvSymbol('Stellar'), new Address(asset.stellar).toScVal()]
+      : [xdr.ScVal.scvSymbol('Other'), xdr.ScVal.scvSymbol(asset.symbol)],
+  )
 }
 
 /** The guard's `Option<PriceData>`, as a price; null for None or anything else. */
@@ -63,7 +70,7 @@ export async function readGuardPrice(
 ): Promise<GuardPrice | null> {
   const server = new SorobanRpc.Server(network.rpcUrl)
   const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), { fee: '100', networkPassphrase: network.networkPassphrase })
-    .addOperation(new Contract(network.guard ?? TESTNET_PRICE_GUARD).call('lastprice', stellarAssetKey(assetContract)))
+    .addOperation(new Contract(network.guard ?? TESTNET_PRICE_GUARD).call('lastprice', guardAssetKey({ stellar: assetContract })))
     .setTimeout(30)
     .build()
   const sim = await server.simulateTransaction(tx)
@@ -94,14 +101,6 @@ export interface GuardInspection {
   timestamp: number
   readings: GuardReading[]
 }
-
-/**
- * The testnet guard's sources for XLM, in its configuration order, and how far
- * they may stray from their median, in basis points
- * (contracts-defi/scripts/testnet-feeds.json).
- */
-export const TESTNET_XLM_SOURCES = ['Reflector', 'RedStone', 'Chainlink'] as const
-export const TESTNET_XLM_TOLERANCE_BPS = 150
 
 const VERDICTS: readonly string[] = ['Accepted', 'TooFewFreshFeeds', 'FeedsDisagree', 'UnknownAsset']
 const STATES: readonly string[] = ['Fresh', 'Outlier', 'Stale', 'Missing']
@@ -137,18 +136,17 @@ export function parseInspection(retval: xdr.ScVal, sources: readonly string[]): 
 }
 
 /**
- * The guard's working for a Stellar asset: each source's reading and the
- * decision. A simulation, like readGuardPrice. `sources` names the readings, in
- * the guard's configuration order for that asset.
+ * The guard's working for an asset: each source's reading and the decision. A
+ * simulation, like readGuardPrice. `sources` names the readings, in the guard's
+ * configuration order for that asset.
  */
 export async function readGuardInspection(
-  assetContract: string,
-  sources: readonly string[],
-  network: { rpcUrl: string; networkPassphrase: string; guard?: string },
+  { guard, asset, sources }: { guard: string; asset: GuardAsset; sources: readonly string[] },
+  network: { rpcUrl: string; networkPassphrase: string },
 ): Promise<GuardInspection> {
   const server = new SorobanRpc.Server(network.rpcUrl)
   const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), { fee: '100', networkPassphrase: network.networkPassphrase })
-    .addOperation(new Contract(network.guard ?? TESTNET_PRICE_GUARD).call('inspect', stellarAssetKey(assetContract)))
+    .addOperation(new Contract(guard).call('inspect', guardAssetKey(asset)))
     .setTimeout(30)
     .build()
   const sim = await server.simulateTransaction(tx)

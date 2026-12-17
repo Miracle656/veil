@@ -1,23 +1,26 @@
 /**
- * What the perps screen shows around the market itself: XLM's recent prices
- * for the chart, and the market's recent trades.
+ * What the perps screen shows around a market itself: the asset's recent
+ * prices for the chart, and the market's recent trades.
  *
- * The chart comes from Stellar's own exchange on mainnet: XLM/USDC trades,
- * grouped by Horizon into periods. The testnet market has no price history of
- * its own, and the testnet exchange trades at made-up prices. Trades never use
- * the chart: they use the price guard's price (lib/perps.ts).
+ * XLM's chart comes from Stellar's own exchange on mainnet: XLM/USDC trades,
+ * grouped by Horizon into periods. Bitcoin and ether do not trade there, so
+ * theirs come from Kraken, through this app's own server (lib/krakenCandles.ts).
+ * The testnet markets have no price history of their own, and the testnet
+ * exchange trades at made-up prices. Trades never use the chart: they use the
+ * price guard's price (lib/perps.ts).
  *
  * The chart draws each period's volume-weighted average price, not its open,
- * high, low and close. On 16 December 2026 a third of the 15-minute periods
- * had a low more than 10% under the day's prices: small trades against stale
- * offers. Candles drawn from those show the stray trades, not the market.
+ * high, low and close. On 16 December 2026 a third of the 15-minute periods on
+ * Stellar's exchange had a low more than 10% under the day's prices: small
+ * trades against stale offers. Candles drawn from those show the stray trades,
+ * not the market.
  */
 import { rpc as SorobanRpc, scValToNative, type xdr } from '@stellar/stellar-sdk'
 
 import { USDC_MAINNET_ISSUER } from './assets'
-import { TESTNET_PERPS_MARKET } from './perps'
+import type { PerpsMarketInfo } from './perpsMarkets'
 
-// ---- The chart: XLM/USDC candles from Stellar's exchange ----
+// ---- The chart: an asset's prices by period ----
 
 export interface Candle {
   /** When the period starts, in Unix milliseconds. */
@@ -28,23 +31,27 @@ export interface Candle {
   close: number
   /** The volume-weighted average price of the period's trades. */
   average: number
-  /** XLM traded in the period. */
+  /** How much of the asset traded in the period. */
   volume: number
   trades: number
 }
 
-/** The periods Horizon can group trades into that the chart offers. */
+export const HOUR_MS = 60 * 60_000
+export const DAY_MS = 24 * HOUR_MS
+/** The periods the chart offers. Horizon and Kraken both group trades into these. */
 export const CANDLE_INTERVALS = [
   { label: '5m', ms: 5 * 60_000 },
   { label: '15m', ms: 15 * 60_000 },
-  { label: '1h', ms: 60 * 60_000 },
-  { label: '1D', ms: 24 * 60 * 60_000 },
+  { label: '1h', ms: HOUR_MS },
+  { label: '1D', ms: DAY_MS },
 ] as const
 
-export const DAY_MS = 24 * 60 * 60_000
 const MAINNET_HORIZON = 'https://horizon.stellar.org'
-/** The most periods Horizon gives in one answer. */
-const MAX_CANDLES = 200
+/** The most periods the chart draws, and the most Horizon gives in one answer. */
+export const MAX_CANDLES = 200
+
+/** This app's route for the prices that come from Kraken (app/api/perps/candles). */
+export const CANDLES_PATH = '/api/perps/candles'
 
 /** Horizon's trade aggregations for XLM against Circle's USDC on mainnet, newest first. */
 export function candlesUrl(intervalMs: number, limit = MAX_CANDLES): string {
@@ -82,14 +89,18 @@ export function parseCandles(body: unknown): Candle[] {
     .sort((a, b) => a.time - b.time)
 }
 
-export async function readCandles(intervalMs: number): Promise<Candle[]> {
-  const response = await fetch(candlesUrl(intervalMs))
-  if (!response.ok) throw new Error(`Stellar’s exchange did not answer (${response.status}).`)
-  return parseCandles(await response.json())
+/** A market's recent prices, oldest first, from wherever its chart's are. */
+export async function readCandles({ slug, chart }: PerpsMarketInfo, intervalMs: number): Promise<Candle[]> {
+  const response = await fetch(
+    chart.kraken ? `${CANDLES_PATH}?${new URLSearchParams({ market: slug, interval: String(intervalMs) })}` : candlesUrl(intervalMs),
+  )
+  if (!response.ok) throw new Error(`Prices from ${chart.venue} could not be read (${response.status}).`)
+  const body: unknown = await response.json()
+  return chart.kraken ? (body as Candle[]) : parseCandles(body)
 }
 
 /**
- * XLM's change over the last day, in percent: the latest period's average
+ * An asset's change over the last day, in percent: the latest period's average
  * price against that of the last period that started a day or more ago. Null
  * when the periods do not reach back a day.
  */
@@ -206,11 +217,8 @@ export function cursorLedger(cursor: string): number | null {
   return Number(BigInt(toid) >> 32n)
 }
 
-/** The market's trades over about the last day, newest first. */
-export async function readTrades(
-  net: { rpcUrl: string },
-  market: string = TESTNET_PERPS_MARKET,
-): Promise<MarketTrade[]> {
+/** A market's trades over about the last day, newest first. */
+export async function readTrades(net: { rpcUrl: string }, market: string): Promise<MarketTrade[]> {
   const server = new SorobanRpc.Server(net.rpcUrl)
   const health = await server.getHealth()
   // The RPC keeps events for a limited stretch; ask for no more than it has.

@@ -1,22 +1,24 @@
 'use client'
 
 /**
- * The perps screen's order ticket: long or short, leverage, how much USDC to
- * put in, what that opens, and the button that opens it.
+ * The perps screen's order ticket for a market: long or short, leverage, how
+ * much USDC to put in, what that opens, and the button that opens it.
  */
 import { Row, panel, tabularNums } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
 import { formatUsdc, percentFrom, wholeCents, type OpenPreview } from '@/lib/perps'
+import type { PerpsMarketInfo } from '@/lib/perpsMarkets'
 
-import { usd } from './ui'
+import { priceNumber, usd } from './ui'
 
 export type Side = 'long' | 'short'
 
-/** The leverage the ticket offers; the testnet market allows 1x to 10x. */
+/** The leverage the ticket offers; each testnet market allows 1x to 10x. */
 export const LEVERAGES = [1, 2, 3, 5, 10] as const
 const SHARES = [25, 50, 75, 100] as const
 
 export function OrderTicket({
+  info,
   side,
   onSide,
   leverage,
@@ -29,7 +31,6 @@ export function OrderTicket({
   onShare,
   preview,
   price,
-  sizeXlm,
   problem,
   busy,
   ready,
@@ -38,6 +39,7 @@ export function OrderTicket({
   testUsdcLabel,
   area,
 }: {
+  info: PerpsMarketInfo
   side: Side
   onSide: (side: Side) => void
   leverage: number
@@ -53,7 +55,6 @@ export function OrderTicket({
   onShare: (percent: number) => void
   preview: OpenPreview | null
   price: bigint | null
-  sizeXlm: string | null
   problem: string | null
   /** What is running, if anything: 'open' while this ticket's trade is. */
   busy: string | null
@@ -69,6 +70,11 @@ export function OrderTicket({
   const short = held === null || (held !== undefined && preview !== null && held < preview.collateral + preview.openFee)
   const liquidationMove = preview && price !== null ? percentFrom(price, preview.liquidationPrice) : null
   const none = pending ? <Pending /> : '—'
+  // Four digits that matter, whether that is 82.92 XLM or 0.0002166 BTC.
+  const sizeInAsset =
+    preview && price !== null
+      ? (Number(preview.size) / 1e7 / priceNumber(price)).toLocaleString('en-US', { maximumSignificantDigits: 4 })
+      : null
 
   return (
     <section aria-label="Open a position" data-area={area} className={`${panel} p-4 min-w-0`}>
@@ -92,7 +98,7 @@ export function OrderTicket({
           )
         })}
       </div>
-      <p className="mt-2 text-[11px] text-white/40">{long ? 'Gains when XLM’s price rises.' : 'Gains when XLM’s price falls.'}</p>
+      <p className="mt-2 text-[11px] text-white/40">Gains when {info.code}’s price {long ? 'rises' : 'falls'}.</p>
 
       <div className="mt-4 flex items-center justify-between text-[12px]">
         <span className="text-white/45">Leverage</span>
@@ -157,13 +163,17 @@ export function OrderTicket({
       <div className="mt-4 pt-2 border-t border-border-dim">
         <Row label="Position size">
           {preview ? `${formatUsdc(preview.size, 2)} USDC` : none}
-          {preview && sizeXlm && <span className="block text-[11px] text-white/40">≈ {sizeXlm} XLM</span>}
+          {sizeInAsset && (
+            <span className="block text-[11px] text-white/40">
+              ≈ {sizeInAsset} {info.code}
+            </span>
+          )}
         </Row>
-        <Row label="Entry price">{price !== null ? usd(price) : none}</Row>
+        <Row label="Entry price">{price !== null ? usd(price, info.digits) : none}</Row>
         <Row label="Liquidation price">
           {preview && liquidationMove !== null ? (
             <>
-              <span className="text-[#FF8A80]">{usd(preview.liquidationPrice)}</span>{' '}
+              <span className="text-[#FF8A80]">{usd(preview.liquidationPrice, info.digits)}</span>{' '}
               <span className="text-white/40">
                 ({liquidationMove > 0 ? '+' : ''}
                 {liquidationMove.toFixed(1)}%)
