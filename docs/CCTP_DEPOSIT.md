@@ -123,8 +123,20 @@ What was checked, on 16 December:
 - **The spike's signer.** Its transactions recover to the test key, and Base
   Sepolia decodes them; unfunded, the node refused one for lack of funds only.
 
-Not yet run: a deposit made by Veil end to end. `spikes/cctpDeposit.manual.ts`
-does it as soon as the test address holds Base Sepolia USDC and a little ETH.
+A deposit made by Veil end to end, on 17 December, with
+`spikes/cctpDeposit.manual.ts`: a test key signs in place of the person's EVM
+wallet, and the delivery route runs in-process, as the page calls it.
+
+| Step | Result |
+|---|---|
+| Allow Circle's token messenger to take 1 USDC, on Base Sepolia | `0x09ea3169…2807`, block 72840388 |
+| Burn 1 USDC with the forwarder's hook, Fast, at most 131 units of fee | `0x9d8df608…664f`, block 72840392 |
+| Circle attests it | `complete`, Fast (finality 1000), with a fee of 130 units (0.00013 USDC) |
+| Veil delivers it on Stellar, 15 seconds after the burn was sent | `2ff4f699…f595`, ledger 6293261. Veil's delivery account `GBUJ3VEV…5OLH` paid the fee, 0.0564025 XLM |
+| What the wallet received | 0.99987 USDC. The forwarder paid `CDS2E2O3…Q4I5` in the same transaction, and its balance went from 0 to 9,998,700 units |
+| The same transfer, asked again | `already-delivered`: nothing sent, nothing paid |
+
+The two Base Sepolia transactions cost about 0.000001 ETH in gas.
 
 ## Not built
 
