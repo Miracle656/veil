@@ -13,9 +13,11 @@ export function DefiTiles({ page = false }: { page?: boolean }) {
   return (
     <div className={`vw-defi__grid${page ? ' vw-defi__grid--page' : ''}`}>
       {DEFI_FEATURES.map((feature) => {
-        const href = `/defi/${feature.slug}`
+        const screen = `/defi/${feature.slug}`
         // The menu's icon for the same screen, so the two always match.
-        const Icon = NAV_DEFI.find((item) => item.href === href)?.Icon
+        const Icon = NAV_DEFI.find((item) => item.href === screen)?.Icon
+        // A feature that works opens the screen that does it; the others, their own page.
+        const href = feature.works?.href ?? screen
         return (
           <Link key={feature.slug} href={href} className="vw-defi__tile">
             <span className="vw-defi__tile-name">

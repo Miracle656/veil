@@ -4,7 +4,8 @@
  * Kept as plain data so the menu, the DeFi page, the home-screen panel and the
  * tests all read one list. `status` must say what is true today: a feature is
  * `building` until it works on testnet from this wallet, and the screens say
- * so in words rather than pretending.
+ * so in words rather than pretending. Once it works, `works` says what works
+ * today and names the screen that does it, and its tile opens that screen.
  */
 
 export type DefiStatus = 'building' | 'testnet' | 'live'
@@ -17,6 +18,8 @@ export type DefiFeature = {
   /** What the screen will let you do, in a few plain sentences. */
   plan: string
   status: DefiStatus
+  /** Only once it works (`testnet` or `live`): what works today, and the screen that does it. */
+  works?: { now: string; label: string; href: string }
   /** Something in the wallet today that does part of the job, if anything. */
   meanwhile?: { label: string; href: string }
 }
@@ -58,7 +61,14 @@ export const DEFI_FEATURES: DefiFeature[] = [
     plan:
       'Bring USDC in from Ethereum, Base and other chains with Circle’s transfer protocol, ' +
       'without going through an exchange.',
-    status: 'building',
+    status: 'testnet',
+    works: {
+      now:
+        'On testnet, USDC comes in from Base Sepolia: your EVM wallet sends it, Circle moves it across, ' +
+        'and Veil pays the Stellar fee. Other chains, and mainnet, are not built yet.',
+      label: 'Bring USDC from Base Sepolia',
+      href: '/receive/other-chain',
+    },
   },
 ]
 
