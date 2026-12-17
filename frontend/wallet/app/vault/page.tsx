@@ -304,7 +304,7 @@ export default function VaultPage() {
                     className="input-field"
                     value={delayUnit}
                     onChange={(event) => setDelayUnit(event.target.value as DelayUnit)}
-                    style={{ background: 'var(--surface)' }}
+                    style={{ background: 'var(--card)' }}
                   >
                     <option value="hours">Hours</option>
                     <option value="days">Days</option>
@@ -376,7 +376,7 @@ export default function VaultPage() {
                     <p style={labelStyle}>Owner</p>
                     <p style={addressStyle}>{details.config.owner}</p>
                     {!isOwner && (
-                      <p style={{ ...sectionCopyStyle, color: 'var(--teal)', marginTop: '0.5rem' }}>
+                      <p style={{ ...sectionCopyStyle, color: 'var(--up)', marginTop: '0.5rem' }}>
                         This device is not using the owner account. Queue and cancel actions are disabled.
                       </p>
                     )}
@@ -571,7 +571,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 function InfoRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-      <span style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: '0.75rem', color: 'var(--muted)', flexShrink: 0 }}>{label}</span>
       <span style={{
         fontSize: '0.8125rem',
         fontFamily: mono ? 'Inconsolata, monospace' : 'Inter, sans-serif',
@@ -588,7 +588,7 @@ const navButtonStyle = {
   background: 'none',
   border: 'none',
   cursor: 'pointer',
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
   display: 'flex',
   alignItems: 'center',
   gap: '0.375rem',
@@ -603,7 +603,7 @@ const headingStyle = {
 
 const descriptionStyle = {
   fontSize: '0.875rem',
-  color: 'rgba(246,247,248,0.5)',
+  color: 'var(--muted)',
   lineHeight: 1.6,
   marginTop: '0.5rem',
 }
@@ -616,7 +616,7 @@ const sectionHeadingStyle = {
 
 const sectionCopyStyle = {
   fontSize: '0.8125rem',
-  color: 'rgba(246,247,248,0.45)',
+  color: 'var(--muted)',
   lineHeight: 1.5,
   marginTop: '0.375rem',
 }
@@ -625,14 +625,14 @@ const labelStyle = {
   display: 'block',
   fontSize: '0.8125rem',
   fontWeight: 500,
-  color: 'rgba(246,247,248,0.6)',
+  color: 'var(--muted)',
   marginBottom: '0.375rem',
 }
 
 const addressStyle = {
   fontFamily: 'Inconsolata, monospace',
   fontSize: '0.75rem',
-  color: 'var(--gold)',
+  color: 'var(--accent)',
   wordBreak: 'break-all' as const,
 }
 
@@ -643,8 +643,8 @@ const statsGridStyle = {
   marginTop: '1.25rem',
   padding: '1rem',
   borderRadius: '12px',
-  background: 'rgba(255,255,255,0.02)',
-  border: '1px solid var(--border-dim)',
+  background: 'var(--card)',
+  border: '1px solid var(--line)',
 }
 
 const errorStyle = {
@@ -663,7 +663,7 @@ const noticeStyle = {
   borderRadius: '12px',
   background: 'rgba(0,167,181,0.08)',
   border: '1px solid rgba(0,167,181,0.2)',
-  color: 'var(--teal)',
+  color: 'var(--up)',
   fontSize: '0.8125rem',
 }
 
@@ -678,7 +678,7 @@ const dangerLinkStyle = {
 const refreshButtonStyle = {
   background: 'none',
   border: 'none',
-  color: 'var(--gold)',
+  color: 'var(--accent)',
   fontSize: '0.75rem',
   cursor: 'pointer',
 }
@@ -688,7 +688,7 @@ const idBadgeStyle = {
   fontWeight: 600,
   padding: '0.25rem 0.625rem',
   borderRadius: '100px',
-  background: 'rgba(246,247,248,0.07)',
+  background: 'var(--field)',
 }
 
 const statusBadgeStyle = {

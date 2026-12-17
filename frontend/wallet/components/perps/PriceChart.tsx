@@ -10,7 +10,7 @@
  * It fills its parent, which must be positioned and sized by CSS: the drawing
  * is absolutely placed, so it never props its own box up.
  */
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 import { DAY_MS, type Candle } from '@/lib/perpsMarketData'
 import type { PerpsMarketInfo } from '@/lib/perpsMarkets'
@@ -20,26 +20,23 @@ import { grouped } from './ui'
 export interface ChartLine {
   price: number
   label: string
-  tone: 'gold' | 'teal' | 'red' | 'dim'
+  tone: 'gold' | 'red' | 'dim'
 }
 
-export const UP = '#00A7B5'
-export const DOWN = '#E5484D'
-/** The price line is lilac whichever way it went: the day's change has its own colour in the market bar. */
-const PRICE = '#B7ACE8'
+/** The price line is plain whichever way it went: the day's change has its own colour in the market bar. */
+const PRICE = 'var(--fg)'
 const TONE: Record<ChartLine['tone'], { line: string; chip: string; text: string }> = {
-  gold: { line: '#FDDA24', chip: '#FDDA24', text: '#0F0F0F' },
-  teal: { line: UP, chip: UP, text: '#0F0F0F' },
-  red: { line: DOWN, chip: DOWN, text: '#0F0F0F' },
-  dim: { line: 'rgba(246,247,248,0.45)', chip: 'rgba(246,247,248,0.22)', text: '#F6F7F8' },
+  gold: { line: 'var(--gold)', chip: 'var(--gold)', text: 'var(--ink)' },
+  red: { line: 'var(--coral)', chip: 'var(--coral)', text: 'var(--ink)' },
+  dim: { line: 'var(--edge)', chip: 'var(--surface-raised)', text: 'var(--fg)' },
 }
-const LABEL = 'rgba(246,247,248,0.45)'
+const LABEL = 'var(--muted)'
 
 /** The price axis: as wide as this, or as the longest price at about this much a character. */
-const AXIS_W = 66
-const CHAR_W = 6.9
+const AXIS_W = 72
+const CHAR_W = 7.5
 const TIME_H = 24
-const TOP = 28
+const TOP = 38
 const INSET = 6
 /** The share of the plot's height for prices; volume has the rest, below. */
 const PRICE_SHARE = 0.82
@@ -50,8 +47,8 @@ const PRICE_SHARE = 0.82
  */
 const LINE_REACH = 0.6
 /** How tall a line's name is, and its price chip on the axis. */
-const NAME_H = 16
-const CHIP_H = 18
+const NAME_H = 20
+const CHIP_H = 22
 
 /** The heights, in percent, of the bars that stand in for a chart being read. */
 const PENDING_BARS = [34, 38, 36, 43, 47, 44, 52, 57, 55, 61, 58, 53, 56, 63, 69, 66, 72, 70, 64, 60, 65, 71, 76, 73]
@@ -118,7 +115,6 @@ export function PriceChart({
   onRetry: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const fillId = useId().replace(/:/g, '')
   const { code, digits: priceDigits } = market
   const { venue } = market.chart
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -163,7 +159,6 @@ export function PriceChart({
     const y = (price: number) => TOP + ((hi - price) / (hi - lo)) * (priceBottom - TOP)
     const x = (i: number) => (n === 1 ? plotW / 2 : INSET + ((plotW - 2 * INSET) * i) / (n - 1))
     const path = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')
-    const area = `${path}L${x(n - 1).toFixed(1)},${priceBottom.toFixed(1)}L${x(0).toFixed(1)},${priceBottom.toFixed(1)}Z`
     const bar = Math.max(1, Math.min(10, (plotW / n) * 0.6))
     const maxVolume = Math.max(...candles.map((c) => c.volume)) || 1
 
@@ -214,7 +209,6 @@ export function PriceChart({
       y,
       x,
       path,
-      area,
       bar,
       maxVolume,
       ticks,
@@ -247,23 +241,23 @@ export function PriceChart({
   return (
     <div ref={box} className="absolute inset-0 select-none" style={{ touchAction: 'pan-y' }}>
       {shown && (
-        <div className="pointer-events-none absolute left-3 top-1 z-10 flex flex-wrap items-baseline gap-x-3 text-[11px] tabular-nums">
-          <span className="text-white/40">
+        <div className="pointer-events-none absolute left-0 top-0 z-10 flex flex-wrap items-baseline gap-x-4 text-[0.8125rem] tabular-nums">
+          <span className="text-muted">
             {intervalMs >= DAY_MS ? day(shown.time) : `${day(shown.time)} ${clock(shown.time)}`}
           </span>
-          <span className="text-white/40">
-            Avg <span className="text-off-white">{grouped(shown.average.toFixed(priceDigits))}</span>
+          <span className="text-muted">
+            Avg <span className="text-fg">{grouped(shown.average.toFixed(priceDigits))}</span>
           </span>
           {step !== null && (
-            <span style={{ color: step >= 0 ? UP : DOWN }}>
+            <span className={step >= 0 ? 'text-up' : 'text-down'}>
               {step >= 0 ? '+' : ''}
               {step.toFixed(2)}%
             </span>
           )}
-          <span className="text-white/40">
+          <span className="text-muted">
             Vol {compact.format(shown.volume)} {code}
           </span>
-          <span className="text-white/40">{shown.trades.toLocaleString()} trades</span>
+          <span className="text-muted max-sm:hidden">{shown.trades.toLocaleString()} trades</span>
         </div>
       )}
 
@@ -278,27 +272,18 @@ export function PriceChart({
           onPointerMove={onMove}
           onPointerLeave={() => setHover(null)}
         >
-          <defs>
-            <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor={PRICE} stopOpacity={0.2} />
-              <stop offset="100%" stopColor={PRICE} stopOpacity={0} />
-            </linearGradient>
-          </defs>
-
           {layout.ticks.map((t) => (
             <g key={t}>
-              <line x1={0} x2={layout.plotW} y1={layout.y(t)} y2={layout.y(t)} stroke="rgba(255,255,255,0.05)" />
-              <text x={layout.plotW + 8} y={layout.y(t) + 4} fontSize={11} fill={LABEL}>
+              <line x1={0} x2={layout.plotW} y1={layout.y(t)} y2={layout.y(t)} stroke="var(--line)" />
+              <text x={layout.plotW + 10} y={layout.y(t) + 4} fontSize={12} fill={LABEL}>
                 {grouped(t.toFixed(layout.digits))}
               </text>
             </g>
           ))}
-          <line x1={layout.plotW} x2={layout.plotW} y1={0} y2={layout.plotH} stroke="rgba(255,255,255,0.08)" />
-          <line x1={0} x2={size.w} y1={layout.plotH} y2={layout.plotH} stroke="rgba(255,255,255,0.08)" />
+          <line x1={0} x2={size.w} y1={layout.plotH} y2={layout.plotH} stroke="var(--line)" />
 
           {candles.map((c, i) => {
             const height = (c.volume / layout.maxVolume) * (layout.plotH - layout.priceBottom - 6)
-            const rose = i === 0 || c.average >= candles[i - 1].average
             return (
               <rect
                 key={`v${c.time}`}
@@ -306,25 +291,23 @@ export function PriceChart({
                 y={layout.plotH - height}
                 width={layout.bar}
                 height={Math.max(0.5, height)}
-                fill={rose ? UP : DOWN}
-                opacity={0.3}
+                fill="var(--edge)"
               />
             )
           })}
 
-          <path d={layout.area} fill={`url(#${fillId})`} />
-          <path d={layout.path} fill="none" stroke={PRICE} strokeWidth={1.6} strokeLinejoin="round" />
+          <path d={layout.path} fill="none" stroke={PRICE} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
 
           {layout.near.map((l) => {
             const at = layout.y(l.price)
             const tone = TONE[l.tone]
             return (
               <g key={`${l.label}${l.price}`}>
-                <line x1={0} x2={layout.plotW} y1={at} y2={at} stroke={tone.line} strokeDasharray="4 4" strokeWidth={1} />
+                <line x1={0} x2={layout.plotW} y1={at} y2={at} stroke={tone.line} strokeDasharray={l.tone === 'gold' ? undefined : '5 5'} strokeWidth={1.5} />
                 {layout.chips.includes(l) && (
                   <>
-                    <rect x={layout.plotW + 2} y={at - CHIP_H / 2} width={layout.axisW - 4} height={CHIP_H} rx={3} fill={tone.chip} />
-                    <text x={layout.plotW + 7} y={at + 4} fontSize={11} fontWeight={600} fill={tone.text}>
+                    <rect x={layout.plotW} y={at - CHIP_H / 2} width={layout.axisW} height={CHIP_H} rx={CHIP_H / 2} fill={tone.chip} />
+                    <text x={layout.plotW + 10} y={at + 4.5} fontSize={12} fontWeight={600} fill={tone.text}>
                       {layout.show(l.price)}
                     </text>
                   </>
@@ -334,7 +317,7 @@ export function PriceChart({
           })}
 
           {layout.times.map((t) => (
-            <text key={`${t.x}`} x={t.x} y={layout.plotH + 16} fontSize={11} fill={LABEL} textAnchor="middle">
+            <text key={`${t.x}`} x={t.x} y={layout.plotH + 18} fontSize={12} fill={LABEL} textAnchor="middle">
               {t.text}
             </text>
           ))}
@@ -346,15 +329,14 @@ export function PriceChart({
                 x2={layout.x(hover.i)}
                 y1={TOP - 6}
                 y2={layout.plotH}
-                stroke="rgba(246,247,248,0.35)"
-                strokeDasharray="3 3"
+                stroke="var(--edge)"
               />
-              <circle cx={layout.x(hover.i)} cy={layout.y(shown.average)} r={3.5} fill={PRICE} stroke="#0F0F0F" strokeWidth={1.5} />
+              <circle cx={layout.x(hover.i)} cy={layout.y(shown.average)} r={5} fill={PRICE} stroke="var(--page)" strokeWidth={2} />
               {hover.y >= TOP && hover.y <= layout.priceBottom && (
                 <>
-                  <line x1={0} x2={layout.plotW} y1={hover.y} y2={hover.y} stroke="rgba(246,247,248,0.25)" strokeDasharray="3 3" />
-                  <rect x={layout.plotW + 2} y={hover.y - 9} width={layout.axisW - 4} height={18} rx={3} fill="#2A2A2A" />
-                  <text x={layout.plotW + 7} y={hover.y + 4} fontSize={11} fill="#F6F7F8">
+                  <line x1={0} x2={layout.plotW} y1={hover.y} y2={hover.y} stroke="var(--edge)" />
+                  <rect x={layout.plotW} y={hover.y - CHIP_H / 2} width={layout.axisW} height={CHIP_H} rx={CHIP_H / 2} fill="var(--chosen)" />
+                  <text x={layout.plotW + 10} y={hover.y + 4.5} fontSize={12} fontWeight={600} fill="var(--chosen-on)">
                     {layout.show(layout.hi - ((hover.y - TOP) / (layout.priceBottom - TOP)) * (layout.hi - layout.lo))}
                   </text>
                 </>
@@ -368,7 +350,7 @@ export function PriceChart({
       {layout && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
           {layout.rows.map((row) => (
-            <span key={row.y} className="absolute left-1.5 flex gap-1" style={{ top: row.y - NAME_H / 2 }}>
+            <span key={row.y} className="absolute left-0 flex gap-1" style={{ top: row.y - NAME_H / 2 }}>
               {row.names.map((n) => (
                 <LineName key={n.text} tone={n.tone}>
                   {n.text}
@@ -385,14 +367,14 @@ export function PriceChart({
       )}
 
       {!layout && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[13px] text-white/45">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center text-[0.9375rem] text-muted">
           {error ? (
             <>
               <span role="alert">{error}</span>
               <button
                 type="button"
                 onClick={onRetry}
-                className="px-3 py-1.5 rounded-pill border border-border-dim text-off-white text-[12px] hover:border-gold"
+                className="vw-pill"
               >
                 Try again
               </button>
@@ -401,7 +383,7 @@ export function PriceChart({
             `No trades on ${venue} in this stretch.`
           ) : (
             <>
-              <span aria-hidden="true" className="absolute inset-x-4 bottom-8 top-6 flex items-end gap-[1%] opacity-70">
+              <span aria-hidden="true" className="absolute inset-x-0 bottom-8 top-6 flex items-end gap-[1%]">
                 {PENDING_BARS.map((height, i) => (
                   <span key={i} className="skeleton flex-1" style={{ height: `${height}%` }} />
                 ))}
@@ -418,12 +400,8 @@ export function PriceChart({
 function LineName({ tone, children }: { tone: ChartLine['tone']; children: ReactNode }) {
   return (
     <span
-      className="flex items-center whitespace-nowrap rounded-[3px] border bg-near-black px-1.5 text-[10px] tabular-nums"
-      style={{
-        height: NAME_H,
-        color: tone === 'dim' ? 'rgba(246,247,248,0.7)' : TONE[tone].line,
-        borderColor: 'color-mix(in srgb, currentColor 50%, transparent)',
-      }}
+      className="flex items-center whitespace-nowrap rounded-full px-2 text-[0.75rem] font-medium tabular-nums"
+      style={{ height: NAME_H, color: TONE[tone].text, background: TONE[tone].chip }}
     >
       {children}
     </span>

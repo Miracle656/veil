@@ -153,13 +153,13 @@ export default function OnboardingPage() {
                 fontSize: 'clamp(1.875rem, 7vw, 2.5rem)',
                 lineHeight: 1.12,
                 letterSpacing: '-0.02em',
-                color: 'var(--off-white)',
+                color: 'var(--fg)',
                 textWrap: 'balance',
               }}
             >
               The passkey wallet for everyday money on Stellar
             </h1>
-            <p style={{ fontSize: '1rem', color: 'rgba(246,247,248,0.7)', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '1rem', color: 'var(--muted)', lineHeight: 1.6 }}>
               Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank.
               There is no seed phrase. You unlock it the way you unlock your phone.
             </p>
@@ -192,25 +192,25 @@ export default function OnboardingPage() {
                 Recover existing wallet
               </button>
               {error && (
-                <p role="alert" style={{ fontSize: '0.875rem', color: 'var(--teal)', marginTop: '0.25rem', lineHeight: 1.5 }}>
+                <p role="alert" style={{ fontSize: '0.875rem', color: 'var(--up)', marginTop: '0.25rem', lineHeight: 1.5 }}>
                   {error}
                 </p>
               )}
               {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
               <p
                 id="platform-limitation-notice"
-                style={{ fontSize: '0.8125rem', lineHeight: 1.55, color: 'rgba(246,247,248,0.6)', marginTop: '0.75rem' }}
+                style={{ fontSize: '0.8125rem', lineHeight: 1.55, color: 'var(--muted)', marginTop: '0.75rem' }}
               >
                 {WALLET_CREATION_LIMITATION_MESSAGE}
               </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', lineHeight: 1.55 }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.55 }}>
                 By creating or recovering a wallet you agree to our{' '}
                 {/* Underlined: a link told apart from its sentence by colour alone
                     fails the accessibility audit, and is invisible to anyone
                     who cannot see the gold. */}
-                <a href="https://www.useveilapp.xyz/terms" target="_blank" rel="noreferrer" style={{ color: 'var(--gold)', textDecoration: 'underline' }}>Terms</a>
+                <a href="https://www.useveilapp.xyz/terms" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>Terms</a>
                 {' '}and{' '}
-                <a href="https://www.useveilapp.xyz/privacy" target="_blank" rel="noreferrer" style={{ color: 'var(--gold)', textDecoration: 'underline' }}>Privacy Policy</a>.
+                <a href="https://www.useveilapp.xyz/privacy" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>Privacy Policy</a>.
               </p>
             </div>
           )}
@@ -220,11 +220,11 @@ export default function OnboardingPage() {
             <div className="card" style={{ width: '100%' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem' }}>
                 <div className="spinner spinner-light" />
-                <p style={{ fontWeight: 500, color: 'var(--off-white)' }}>
+                <p style={{ fontWeight: 500, color: 'var(--fg)' }}>
                   {step === 'registering' ? 'Waiting for your passkey...' : 'Setting up your wallet...'}
                 </p>
               </div>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.6)', marginTop: '0.625rem', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.625rem', lineHeight: 1.5 }}>
                 {step === 'registering'
                   ? 'Approve the passkey prompt on your device.'
                   : 'This takes a few seconds.'}
@@ -237,16 +237,16 @@ export default function OnboardingPage() {
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', width: '100%' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                 <svg width="28" height="28" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-                  <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="2" />
-                  <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                  <circle cx="20" cy="20" r="19" stroke="var(--up)" strokeWidth="2" />
+                  <path d="M13 20.5l5 5 9-9" stroke="var(--up)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                <p style={{ fontFamily: 'var(--font-lora), Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--off-white)' }}>
+                <p style={{ fontFamily: 'var(--font-lora), Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--fg)' }}>
                   Wallet created
                 </p>
               </div>
 
               <div>
-                <p style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'rgba(246,247,248,0.6)', marginBottom: '0.5rem' }}>
+                <p style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--muted)', marginBottom: '0.5rem' }}>
                   Your wallet address
                 </p>
                 <div className="address-chip" style={{ width: '100%', justifyContent: 'center', borderRadius: 12, padding: '0.75rem 1rem' }}>

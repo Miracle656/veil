@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useRef } from 'react'
-import { Check, ExternalLink, X } from 'lucide-react'
+import { ArrowUpRight, Check, X } from 'lucide-react'
 
 import { ChainMark } from '@/components/defi/ChainMark'
 import { Pending } from '@/components/ui/primitives'
@@ -55,7 +55,7 @@ export function ChainPicker({
   return (
     <dialog
       ref={dialog}
-      className="veil-chains"
+      className="veil-sheet on-sand"
       aria-labelledby="chains-title"
       onClose={onClose}
       // The content covers the dialog, so a click on the dialog itself was on the backdrop.
@@ -63,33 +63,33 @@ export function ChainPicker({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="veil-chains__sheet">
+      <div className="veil-sheet__body">
         <header>
           <div>
-            <h2 id="chains-title">Where is your USDC?</h2>
-            <p>Pick the chain your EVM wallet holds it on. These are all test networks.</p>
+            <h2 id="chains-title" className="veil-h2">
+              Where is your USDC?
+            </h2>
+            <p className="veil-small">Pick the chain your EVM wallet holds it on. These are all test networks.</p>
           </div>
-          <button type="button" className="veil-chains__close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="veil-iconbtn" aria-label="Close" onClick={onClose}>
             <X size={18} aria-hidden="true" />
           </button>
         </header>
 
-        <ul>
+        <ul className="veil-sheet__list">
           {SOURCE_CHAINS.map((chain) => {
             const chosen = chain.domain === current.domain
             return (
               <li key={chain.domain}>
                 <button type="button" aria-current={chosen || undefined} onClick={() => onPick(chain)}>
-                  <span className="veil-chains__mark">
-                    <ChainMark domain={chain.domain} size={26} />
-                    {chosen && (
-                      <i>
-                        <Check size={11} strokeWidth={3.2} aria-hidden="true" />
-                      </i>
-                    )}
+                  <ChainMark domain={chain.domain} size={30} />
+                  <span>
+                    <strong>{chain.name}</strong>
                   </span>
-                  <strong>{chain.name}</strong>
-                  <span>{costs(chain)}</span>
+                  <span className="is-end">
+                    <span>{costs(chain)}</span>
+                  </span>
+                  <Check size={20} strokeWidth={2.5} aria-hidden="true" className={chosen ? '' : 'invisible'} />
                 </button>
               </li>
             )
@@ -98,13 +98,13 @@ export function ChainPicker({
 
         <footer>
           {TRIED.length < SOURCE_CHAINS.length && (
-            <p>
+            <p className="veil-small">
               Veil has delivered real transfers from {TRIED.join(', ')}. The others use the same Circle contracts and are
               still to be tested.
             </p>
           )}
-          <a href="https://faucet.circle.com" target="_blank" rel="noreferrer">
-            Get test USDC from Circle <ExternalLink size={14} aria-hidden="true" />
+          <a href="https://faucet.circle.com" target="_blank" rel="noreferrer" className="veil-link">
+            Get test USDC from Circle <ArrowUpRight size={18} aria-hidden="true" />
           </a>
         </footer>
       </div>

@@ -43,8 +43,8 @@ import { describeAnswer } from '@/lib/payPerUseAnswer'
 
 // A quiet second button, for a step that is not the payment itself.
 const quietButton =
-  'px-4 py-2.5 rounded-pill text-[13px] border border-border-strong text-off-white hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
-const hint = 'text-[12px] leading-relaxed text-white/45'
+  'px-4 py-2.5 rounded-pill text-[13px] border border-line text-fg hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
+const hint = 'text-[12px] leading-relaxed text-muted'
 
 // A blocked or failed request reaches the page as a bare TypeError. The wallet
 // only lets its pages talk to a fixed list of hosts, so for an outside address
@@ -188,8 +188,8 @@ export default function PayPerUsePage() {
 
       <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
         <Card>
-          <p className="text-[15px] font-semibold text-off-white mb-2">Pay only for what you use</p>
-          <p className="text-[13px] leading-relaxed text-white/55">
+          <p className="text-[15px] font-semibold text-fg mb-2">Pay only for what you use</p>
+          <p className="text-[13px] leading-relaxed text-muted">
             Some web addresses ask for a small payment each time you use them, instead of a subscription. Veil asks the
             address what it costs, shows you the price, and pays it only if it is inside the limit you choose below,
             in USDC{currencies.length > 1 ? ' or EURC' : ''}. It pays once per request and never more than the price shown.
@@ -198,7 +198,7 @@ export default function PayPerUsePage() {
 
         {!available && (
           <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[13px] leading-relaxed text-white/65">
+            <p className="text-[13px] leading-relaxed text-muted">
               Paying per use is not switched on for mainnet yet. You can try it with test money by switching the wallet
               to testnet in Settings.
             </p>
@@ -206,7 +206,7 @@ export default function PayPerUsePage() {
         )}
 
         {isTestnet && (
-          <p className="text-[12px] text-teal" role="status">
+          <p className="text-[12px] text-up" role="status">
             You are on testnet. Everything here uses test USDC and test EURC, which have no value.
           </p>
         )}
@@ -214,7 +214,7 @@ export default function PayPerUsePage() {
         {notice && (
           <Card className={notice.ok ? 'border-[rgba(45,212,191,0.35)]' : 'border-[rgba(220,38,38,0.35)]'}>
             <p
-              className={`text-[13px] leading-relaxed break-words ${notice.ok ? 'text-off-white' : 'text-red-400'}`}
+              className={`text-[13px] leading-relaxed break-words ${notice.ok ? 'text-fg' : 'text-red-400'}`}
               role={notice.ok ? 'status' : 'alert'}
             >
               {notice.text}
@@ -237,7 +237,7 @@ export default function PayPerUsePage() {
                     className={`px-4 py-2 rounded-pill text-[13px] border transition-colors ${
                       currency === c
                         ? 'bg-gold text-near-black border-gold font-semibold'
-                        : 'border-border-dim text-white/60 hover:text-white/80'
+                        : 'border-line text-muted hover:text-fg'
                     }`}
                   >
                     {c === 'USDC' ? 'USDC (dollars)' : 'EURC (euros)'}
@@ -247,7 +247,7 @@ export default function PayPerUsePage() {
             </>
           )}
           <SectionLabel>Your limit</SectionLabel>
-          <p className="text-[13px] text-white/55 mt-2 mb-3">The most one request may cost</p>
+          <p className="text-[13px] text-muted mt-2 mb-3">The most one request may cost</p>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="The most one request may cost">
             {LIMIT_CHOICES_USDC.map((c) => (
               <button
@@ -259,7 +259,7 @@ export default function PayPerUsePage() {
                 className={`px-4 py-2 rounded-pill text-[13px] border transition-colors ${
                   limit === c
                     ? 'bg-gold text-near-black border-gold font-semibold'
-                    : 'border-border-dim text-white/60 hover:text-white/80'
+                    : 'border-line text-muted hover:text-fg'
                 }`}
               >
                 {c} {currency}
@@ -267,9 +267,9 @@ export default function PayPerUsePage() {
             ))}
           </div>
 
-          <div className="flex justify-between gap-3 text-[13px] mt-5 pt-4 border-t border-border-dim">
-            <span className="text-white/50">Spending account holds</span>
-            <span className="text-off-white">
+          <div className="flex justify-between gap-3 text-[13px] mt-5 pt-4 border-t border-line">
+            <span className="text-muted">Spending account holds</span>
+            <span className="text-fg">
               {held === undefined
                 ? 'could not be read'
                 : held === null
@@ -298,7 +298,7 @@ export default function PayPerUsePage() {
                 Test EURC comes from Circle’s faucet. Choose Stellar Testnet and EURC there, and paste your spending
                 account’s address:
               </p>
-              <p className="font-mono text-[11px] text-white/60 break-all mt-2">{spendingAccountAddress()}</p>
+              <p className="font-mono text-[11px] text-muted break-all mt-2">{spendingAccountAddress()}</p>
               <div className="flex flex-wrap gap-2 mt-3">
                 <button type="button" className={quietButton} onClick={onCopyAddress}>
                   {copied ? 'Copied' : 'Copy the address'}
@@ -327,7 +327,7 @@ export default function PayPerUsePage() {
             placeholder="https://…"
             value={url}
             onChange={(e) => { setUrl(e.target.value); setPrice(null) }}
-            className="w-full mt-3 bg-surface-md border border-border-strong rounded-[14px] px-4 py-3 text-off-white text-[14px] outline-none focus:border-gold"
+            className="w-full mt-3 bg-field border border-line rounded-[14px] px-4 py-3 text-fg text-[14px] outline-none focus:border-gold"
           />
           <button
             type="button"
@@ -351,10 +351,10 @@ export default function PayPerUsePage() {
           )}
 
           {price?.kind === 'priced' && (
-            <div className="mt-5 pt-4 border-t border-border-dim">
+            <div className="mt-5 pt-4 border-t border-line">
               <div className="flex justify-between gap-3 text-[14px]">
-                <span className="text-white/50">It costs</span>
-                <strong className="text-off-white">{unitsToUsdc(BigInt(price.offer.amount))} {currency}</strong>
+                <span className="text-muted">It costs</span>
+                <strong className="text-fg">{unitsToUsdc(BigInt(price.offer.amount))} {currency}</strong>
               </div>
               {price.description && <p className={`${hint} mt-2`}>{price.description}</p>}
               <p className={`${hint} mt-2 mb-4`}>
@@ -370,26 +370,26 @@ export default function PayPerUsePage() {
 
         {shown && (
           <Card>
-            <SectionLabel tone="teal">What it sent back</SectionLabel>
+            <SectionLabel>What it sent back</SectionLabel>
             {shown.message ? (
-              <p className="font-lora text-[19px] leading-snug text-off-white mt-3">{shown.message}</p>
+              <p className="font-lora text-[19px] leading-snug text-fg mt-3">{shown.message}</p>
             ) : null}
             {shown.rows.length > 0 && (
               <div className="flex flex-col divide-y divide-border-dim mt-3">
                 {shown.rows.map((r) => (
                   <div key={r.label} className="flex justify-between gap-4 py-2 text-[13px]">
-                    <span className="text-white/50 shrink-0">{r.label}</span>
-                    <span className={`text-off-white text-right break-all ${r.mono ? 'font-mono text-[12px]' : ''}`}>{r.value}</span>
+                    <span className="text-muted shrink-0">{r.label}</span>
+                    <span className={`text-fg text-right break-all ${r.mono ? 'font-mono text-[12px]' : ''}`}>{r.value}</span>
                   </div>
                 ))}
               </div>
             )}
             {shown.raw !== null && (
               <details className="mt-3">
-                <summary className="text-[12px] text-white/45 cursor-pointer">
+                <summary className="text-[12px] text-muted cursor-pointer">
                   {shown.message || shown.rows.length ? 'Show exactly what the server sent' : 'What the server sent'}
                 </summary>
-                <pre className="font-mono text-[12px] text-white/60 whitespace-pre-wrap break-all mt-2">{shown.raw || '(nothing)'}</pre>
+                <pre className="font-mono text-[12px] text-muted whitespace-pre-wrap break-all mt-2">{shown.raw || '(nothing)'}</pre>
               </details>
             )}
           </Card>
@@ -404,8 +404,8 @@ export default function PayPerUsePage() {
               {paid.map((entry) => (
                 <div key={`${entry.at}-${entry.transaction ?? entry.where}`} className="py-3">
                   <div className="flex justify-between gap-4 text-[13px]">
-                    <span className="text-off-white break-all">{entry.where}</span>
-                    <strong className="text-off-white shrink-0">
+                    <span className="text-fg break-all">{entry.where}</span>
+                    <strong className="text-fg shrink-0">
                       {unitsToUsdc(BigInt(entry.amountUnits))} {entry.currency ?? 'USDC'}
                     </strong>
                   </div>
@@ -413,7 +413,7 @@ export default function PayPerUsePage() {
                     {when(entry.at)} · {entry.confirmed ? 'confirmed' : 'sent, not confirmed by the server'}
                   </p>
                   {entry.transaction && (
-                    <p className="font-mono text-[11px] text-white/40 break-all mt-1">{entry.transaction}</p>
+                    <p className="font-mono text-[11px] text-muted break-all mt-1">{entry.transaction}</p>
                   )}
                 </div>
               ))}

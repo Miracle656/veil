@@ -14,6 +14,7 @@
  */
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { ArrowUpRight, X } from 'lucide-react'
 
 import { GuardPanel } from '@/components/perps/GuardPanel'
 import { MarketBar } from '@/components/perps/MarketBar'
@@ -21,9 +22,9 @@ import { MarketPicker } from '@/components/perps/MarketPicker'
 import { OrderTicket, type Side } from '@/components/perps/OrderTicket'
 import { PositionsPanel, closingKey, type HeldPosition, type PositionsTab } from '@/components/perps/PositionsPanel'
 import { PriceChart, type ChartLine } from '@/components/perps/PriceChart'
-import { Row, explorer, panel, shortAddress } from '@/components/defi/screen'
+import { Row, explorer, shortAddress } from '@/components/defi/screen'
 import { priceNumber } from '@/components/perps/ui'
-import { Pending, Tag } from '@/components/ui/primitives'
+import { PageHeader, Pending } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { candlesKey, usePerps } from '@/hooks/usePerps'
 import { isPending } from '@/hooks/useReads'
@@ -232,188 +233,178 @@ export default function PerpsPage() {
 
   if (!isTestnet) {
     return (
-      <div className={`${panel} max-w-[560px] p-6`}>
-        <div className="flex items-center gap-3">
-          <h1 className="text-[17px] font-semibold text-off-white">Perps</h1>
-          <Tag>Testnet only</Tag>
-        </div>
-        <p className="mt-3 text-[13px] leading-relaxed text-white/55">
-          Perps run on testnet only for now. Switch the wallet to testnet in Settings to try them with test money.
-        </p>
-      </div>
+      <PageHeader
+        title="Perps"
+        lead="Perps run on testnet only for now. Switch the wallet to testnet in Settings to try them with test money."
+      />
     )
   }
 
   return (
-    <div className="flex flex-col gap-3 w-full max-w-[1440px]">
-      <MarketBar
-        info={current}
-        onChoose={() => setPicking(true)}
-        market={market}
-        pending={marketPending}
-        inspection={guardNow}
-        guardPending={isPending(guard)}
-        change={changeOf(current)}
-      />
-      <MarketPicker
-        open={picking}
-        current={current}
-        figures={(info) => ({
-          market: isPending(markets[info.slug]) ? undefined : (markets[info.slug]?.value ?? null),
-          change: changeOf(info),
-        })}
-        onPick={choose}
-        onClose={() => setPicking(false)}
-      />
-
-      {readError !== undefined && (
-        <p className="text-[12px] text-[#FF8A80]" role="alert">
-          {explain(readError)}
-        </p>
-      )}
-
-      {/* Placed by area (app/globals.css): chart and ticket side by side from
-          1280px, the chart across the top below that. */}
-      <div className="veil-perps-grid">
-        <section aria-label="Price chart" data-area="chart" className={`${panel} flex flex-col min-w-0`}>
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pt-3">
-            <div role="radiogroup" aria-label="Chart period" className="flex gap-1">
-              {CANDLE_INTERVALS.map((i) => (
-                <button
-                  key={i.label}
-                  type="button"
-                  role="radio"
-                  aria-checked={chartMs === i.ms}
-                  onClick={() => setChartMs(i.ms)}
-                  className={`px-2.5 py-1 rounded-[6px] text-[12px] transition-colors ${
-                    chartMs === i.ms ? 'bg-surface-md text-off-white' : 'text-white/45 hover:text-off-white'
-                  }`}
-                >
-                  {i.label}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-white/40">
-              {current.chart.pair} average trade price on {current.chart.venue}.{' '}
-              <span className="text-gold">Gold line</span>: the guard&apos;s price, used for every trade.
-            </p>
-          </div>
-          <div className="relative h-[300px] md:h-[380px] xl:h-auto xl:flex-1 xl:min-h-[420px] mx-1 mb-2 mt-2">
-            <PriceChart
-              market={current}
-              candles={chart?.value ?? null}
-              intervalMs={chartMs}
-              lines={lines}
-              error={chart?.error === undefined ? null : explain(chart.error)}
-              onRetry={readChart}
-            />
-          </div>
-        </section>
-
-        <OrderTicket
-          area="ticket"
+    <>
+      <div className="veil-perps">
+        <MarketBar
           info={current}
-          side={side}
-          onSide={setSide}
-          leverage={leverage}
-          onLeverage={setLeverage}
-          amount={amount}
-          onAmount={setAmount}
-          held={spendable}
-          heldPending={heldPending}
-          pending={marketPending}
-          onShare={onShare}
-          preview={preview}
-          price={price}
-          problem={problem}
-          busy={busy}
-          ready={market !== null && owner !== null}
-          onOpen={onOpen}
-          onTestUsdc={onTestUsdc}
-          testUsdcLabel={`Get ${TEST_USDC_FOR_PERPS} test USDC`}
-        />
-
-        <PositionsPanel
-          area="positions"
-          info={current}
-          tab={tab}
-          onTab={setTab}
-          positions={positions}
-          positionsPending={!noAccount && PERPS_MARKETS.some((m) => isPending(holdings[m.slug]))}
-          positionsUnread={positionsUnread}
+          onChoose={() => setPicking(true)}
           market={market}
-          busy={busy}
-          onClose={onClose}
-          onMarket={choose}
-          trades={trades[current.slug]?.value ?? null}
-          tradesFailed={trades[current.slug]?.error !== undefined}
-          owner={owner}
+          pending={marketPending}
+          inspection={guardNow}
+          guardPending={isPending(guard)}
+          change={changeOf(current)}
+        />
+        <MarketPicker
+          open={picking}
+          current={current}
+          figures={(info) => ({
+            market: isPending(markets[info.slug]) ? undefined : (markets[info.slug]?.value ?? null),
+            change: changeOf(info),
+          })}
+          onPick={choose}
+          onClose={() => setPicking(false)}
         />
 
-        <div data-area="side" className="flex flex-col gap-3 min-w-0">
-          <GuardPanel info={current} inspection={guardNow} failed={guard?.error !== undefined} />
+        {readError !== undefined && (
+          <p className="veil-error" role="alert">
+            {explain(readError)}
+          </p>
+        )}
 
-          <section aria-label="Your spending account" className={`${panel} p-4`}>
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-[13px] font-semibold text-off-white">Spending account</h2>
-              {owner && (
-                <a
-                  href={explorer('account', owner)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-mono text-[11px] text-white/45 hover:text-gold"
-                >
-                  {shortAddress(owner)} ↗
-                </a>
-              )}
+        {/* Placed by area (app/styles/perps.css): chart and ticket side by side
+            where they fit, the chart across the top where they do not. */}
+        <div className="veil-perps-grid">
+          <section aria-label="Price chart" data-area="chart" className="veil-perps-chart">
+            <div className="veil-perps-chart__top">
+              <div role="radiogroup" aria-label="Chart period" className="veil-seg">
+                {CANDLE_INTERVALS.map((i) => (
+                  <button
+                    key={i.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={chartMs === i.ms}
+                    onClick={() => setChartMs(i.ms)}
+                  >
+                    {i.label}
+                  </button>
+                ))}
+              </div>
+              <p className="veil-hint">
+                {current.chart.pair} average trade price on {current.chart.venue}. The gold line is the guard&apos;s price, used
+                for every trade.
+              </p>
             </div>
-            <div className="mt-2">
-              <Row label="USDC">
-                {heldPending ? <Pending /> : spendable === undefined ? 'could not be read' : spendable === null ? 'none yet' : formatUsdc(wholeCents(spendable), 2)}
-              </Row>
-              <Row label="XLM, for network fees">
-                {isPending(xlm) && !noAccount ? (
-                  <Pending />
-                ) : xlm?.error === undefined && xlm?.value != null ? (
-                  formatUsdc(wholeCents(xlm.value), 2)
-                ) : (
-                  'could not be read'
-                )}
-              </Row>
+            <div className="veil-perps-chart__plot">
+              <PriceChart
+                market={current}
+                candles={chart?.value ?? null}
+                intervalMs={chartMs}
+                lines={lines}
+                error={chart?.error === undefined ? null : explain(chart.error)}
+                onRetry={readChart}
+              />
             </div>
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={onTestUsdc}
-              className="mt-3 w-full py-2 rounded-[10px] border border-border-dim text-[12px] text-off-white hover:border-gold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {busy === 'faucet' ? 'Getting test USDC…' : `Get ${TEST_USDC_FOR_PERPS} test USDC`}
-            </button>
-            <p className="mt-2 text-[11px] leading-relaxed text-white/40">
-              Bought on the testnet exchange with this account&apos;s test XLM. It has no value.
-            </p>
           </section>
+
+          <OrderTicket
+            area="ticket"
+            info={current}
+            side={side}
+            onSide={setSide}
+            leverage={leverage}
+            onLeverage={setLeverage}
+            amount={amount}
+            onAmount={setAmount}
+            held={spendable}
+            heldPending={heldPending}
+            pending={marketPending}
+            onShare={onShare}
+            preview={preview}
+            price={price}
+            problem={problem}
+            busy={busy}
+            ready={market !== null && owner !== null}
+            onOpen={onOpen}
+            onTestUsdc={onTestUsdc}
+            testUsdcLabel={`Get ${TEST_USDC_FOR_PERPS} test USDC`}
+          />
+
+          <PositionsPanel
+            area="positions"
+            info={current}
+            tab={tab}
+            onTab={setTab}
+            positions={positions}
+            positionsPending={!noAccount && PERPS_MARKETS.some((m) => isPending(holdings[m.slug]))}
+            positionsUnread={positionsUnread}
+            market={market}
+            busy={busy}
+            onClose={onClose}
+            onMarket={choose}
+            trades={trades[current.slug]?.value ?? null}
+            tradesFailed={trades[current.slug]?.error !== undefined}
+            owner={owner}
+          />
+
+          <div data-area="side" className="veil-perps-side">
+            <GuardPanel info={current} inspection={guardNow} failed={guard?.error !== undefined} />
+
+            <section aria-label="Your spending account" className="veil-perps-part">
+              <header>
+                <h2 className="veil-h3">Spending account</h2>
+                {owner && (
+                  <a
+                    href={explorer('account', owner)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="veil-mono veil-inline text-[0.875rem] text-muted"
+                  >
+                    {shortAddress(owner)}
+                  </a>
+                )}
+              </header>
+              <dl className="veil-rows">
+                <Row label="USDC">
+                  {heldPending ? <Pending /> : spendable === undefined ? 'could not be read' : spendable === null ? 'none yet' : formatUsdc(wholeCents(spendable), 2)}
+                </Row>
+                <Row label="XLM, for network fees">
+                  {isPending(xlm) && !noAccount ? (
+                    <Pending />
+                  ) : xlm?.error === undefined && xlm?.value != null ? (
+                    formatUsdc(wholeCents(xlm.value), 2)
+                  ) : (
+                    'could not be read'
+                  )}
+                </Row>
+              </dl>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={onTestUsdc}
+                className="veil-btn veil-btn--sm veil-btn--line"
+              >
+                {busy === 'faucet' ? 'Getting test USDC…' : `Get ${TEST_USDC_FOR_PERPS} test USDC`}
+              </button>
+              <p className="veil-hint">
+                Bought on the testnet exchange with this account&apos;s test XLM. It has no value.
+              </p>
+            </section>
+          </div>
         </div>
       </div>
 
       {notice && (
         <div
           role={notice.ok ? 'status' : 'alert'}
-          className={`fixed z-50 bottom-4 inset-x-4 lg:inset-x-auto lg:right-6 lg:bottom-6 lg:w-[380px] rounded-[16px] border bg-[var(--surface-raised)] p-4 shadow-2xl ${
-            notice.ok ? 'border-[rgba(0,167,181,0.45)]' : 'border-[rgba(229,72,77,0.45)]'
-          }`}
+          className={`veil-say ${notice.ok ? 'on-paper' : 'on-coral'}`}
         >
           <div className="flex items-start gap-3">
-            <p className={`flex-1 text-[13px] leading-relaxed break-words ${notice.ok ? 'text-off-white' : 'text-[#FF8A80]'}`}>
-              {notice.text}
-            </p>
+            <p>{notice.text}</p>
             <button
               type="button"
               aria-label="Dismiss"
               onClick={() => setNotice(null)}
-              className="text-[18px] leading-none text-white/40 hover:text-off-white"
+              className="veil-say__close"
             >
-              ×
+              <X size={18} aria-hidden="true" />
             </button>
           </div>
           {notice.hash && (
@@ -421,13 +412,13 @@ export default function PerpsPage() {
               href={explorer('tx', notice.hash)}
               target="_blank"
               rel="noreferrer"
-              className="mt-2 inline-block font-mono text-[12px] text-gold hover:underline"
+              className="veil-link"
             >
-              Transaction {notice.hash.slice(0, 8)}…{notice.hash.slice(-8)}
+              See the transaction <ArrowUpRight size={18} aria-hidden="true" />
             </a>
           )}
         </div>
       )}
-    </div>
+    </>
   )
 }

@@ -5,9 +5,7 @@
 import { Check, ShieldX, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { explorer, panel, shortAddress } from '@/components/defi/screen'
-
-import { heading, hint } from './ui'
+import { explorer, shortAddress } from '@/components/defi/screen'
 
 /** A transaction to show: its hash, its fee and who paid it. */
 export type Proof = { hash: string; feeXlm: number | null; byVeil: boolean; x402?: boolean }
@@ -30,8 +28,8 @@ const ICON = { done: Check, refused: ShieldX, failed: TriangleAlert } as const
 export function Outcome({ entry, children }: { entry: Entry; children?: ReactNode }) {
   const Icon = ICON[entry.tone]
   return (
-    <span className="veil-agent-outcome" data-tone={entry.tone}>
-      <Icon size={15} strokeWidth={2.1} aria-hidden="true" />
+    <span className="veil-outcome" data-tone={entry.tone}>
+      <Icon size={18} strokeWidth={2} aria-hidden="true" />
       <span className="min-w-0">
         {children}
         {entry.tone === 'refused' && <b>Refused by the wallet. </b>}
@@ -43,8 +41,8 @@ export function Outcome({ entry, children }: { entry: Entry; children?: ReactNod
 
 function ProofLine({ proof }: { proof: Proof }) {
   return (
-    <span className={`${hint} pl-[25px] lg:pl-0 lg:text-right lg:shrink-0`}>
-      <a href={explorer('tx', proof.hash)} target="_blank" rel="noreferrer" className="font-mono text-gold hover:underline">
+    <span className="veil-log__proof">
+      <a href={explorer('tx', proof.hash)} target="_blank" rel="noreferrer" className="veil-inline veil-mono">
         {shortAddress(proof.hash)}
       </a>
       {proof.feeXlm === null ? ' · fee' : ` · fee ${proof.feeXlm.toFixed(4)} XLM`}, paid by{' '}
@@ -56,24 +54,18 @@ function ProofLine({ proof }: { proof: Proof }) {
 
 export function ActivityLog({ log }: { log: Entry[] }) {
   return (
-    <section aria-label="What happened" data-area="log" className={`${panel} px-5 py-4`}>
-      <h2 className={heading}>What happened</h2>
+    <section aria-label="What happened" data-area="log">
+      <h2 className="veil-h2">What happened</h2>
       {/* Always here, so a screen reader hears each line as it is added. */}
       <div role="log" aria-label="What happened">
         {log.length === 0 ? (
-          <p className="py-6 text-center text-[13px] text-white/45">
-            Nothing yet. Each step shows here, with its transaction on testnet.
-          </p>
+          <p className="veil-text mt-3">Nothing yet. Each step shows here, with its transaction on testnet.</p>
         ) : (
-          <ol className="mt-1" data-testid="log">
+          <ol className="veil-log" data-testid="log">
             {log.map((entry) => (
-              <li
-                key={entry.id}
-                data-tone={entry.tone}
-                className="flex flex-col gap-1 py-3 border-b border-[rgba(255,255,255,0.06)] last:border-b-0 lg:flex-row lg:items-start lg:justify-between lg:gap-6"
-              >
+              <li key={entry.id} data-tone={entry.tone}>
                 <Outcome entry={entry}>
-                  <span className={entry.who === 'Agent' ? 'text-lilac' : 'text-white/55'}>{entry.who}: </span>
+                  <span className={entry.who === 'Agent' ? 'text-lilac' : 'text-muted'}>{entry.who}: </span>
                 </Outcome>
                 {entry.proof && <ProofLine proof={entry.proof} />}
               </li>

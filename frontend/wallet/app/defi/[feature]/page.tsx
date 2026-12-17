@@ -1,29 +1,24 @@
 /**
- * One DeFi screen. Until a feature works on testnet from this wallet, its
- * screen says what it will do and that it does nothing yet, and points to
- * whatever in the wallet already does part of the job. Once it works, it says
- * what works today and opens the screen that does it, when this build has it.
- *
- * The page is a hero that fills the column: the faded Veil mark behind it,
- * the feature's own picture beside the words. Perps has a live one, read from
- * its market (components/defi/PerpsShowcase.tsx); the rest show the picture
- * from their card on /defi (components/defi/FeatureVisual.tsx).
+ * One DeFi screen, in the website's own shape: its opening words, one block of
+ * colour with the thing at work, three points, and what is true of it today.
+ * Until a feature works on testnet from this wallet, its page says plainly that
+ * it is not built, and points to whatever in the wallet does part of the job.
  */
 import type { CSSProperties } from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowRight } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 
-import { FeatureVisual } from '@/components/defi/FeatureVisual'
-import { MarkBackdrop } from '@/components/defi/MarkBackdrop'
+import { FeaturePiece } from '@/components/defi/FeaturePiece'
 import {
-  PerpsHeroLine,
-  PerpsHeroStats,
-  PerpsHowItWorks,
+  PerpsFees,
   PerpsLiveProvider,
-  PerpsTicketPreview,
+  PerpsPanel,
+  PerpsReadings,
+  PerpsTryout,
 } from '@/components/defi/PerpsShowcase'
-import { DEFI_FEATURES, DEFI_STATUS_LABEL, defiFeature, workingScreen } from '@/lib/defiFeatures'
+import { Shout } from '@/components/defi/Shout'
+import { DEFI_FEATURES, defiFeature, workingScreen } from '@/lib/defiFeatures'
 
 export const dynamicParams = false
 
@@ -34,91 +29,98 @@ export function generateStaticParams() {
 /** The hero's parts come in one after another, `step` apart. */
 const enter = (step: number) => ({ '--d': step }) as CSSProperties
 
+/** The colour each one is told in: sand moves money, lilac is the agent. Perps is gold (PerpsPanel). */
+const GROUND: Record<string, string> = { 'cross-chain': 'on-sand', 'agent-limits': 'on-lilac', yield: 'on-teal' }
+
+const BLOCK: Record<string, { title: string; text: string }> = {
+  'cross-chain': {
+    title: 'Nine test chains to come from',
+    text: 'Pick the one your USDC is on. Circle destroys it there and issues the same amount on Stellar.',
+  },
+  'agent-limits': {
+    title: 'The wallet decides, not the agent',
+    text: 'A shop on the list is paid. Any other is refused by the wallet’s own contract, whatever the agent asks.',
+  },
+}
+
 export default async function DefiFeaturePage({ params }: { params: Promise<{ feature: string }> }) {
   const feature = defiFeature((await params).feature)
   if (!feature) notFound()
   const screen = workingScreen(feature)
-  // Perps explains its plan below the hero, with the market's own figures, so
-  // its hero says only what works today.
-  const live = feature.slug === 'perps'
+  const perps = feature.slug === 'perps'
+  const block = BLOCK[feature.slug]
 
   const page = (
     <div className="veil-feature">
-      <section
-        aria-labelledby="feature-title"
-        className={`veil-feature-hero${live ? ' veil-feature-hero--live' : ''}`}
-      >
-        <div className="veil-feature-hero__ground" aria-hidden="true" />
-        <MarkBackdrop />
-        {live ? <PerpsHeroLine /> : null}
-
-        <div className="veil-feature-hero__copy">
-          <p className="veil-feature-eyebrow veil-enter" style={enter(0)}>
-            <span>DeFi</span>
-            <span className={`veil-feature-status is-${feature.status}`}>{DEFI_STATUS_LABEL[feature.status]}</span>
-          </p>
-          <h1 id="feature-title" className="veil-feature-title veil-enter" style={enter(1)}>
-            {feature.name}
-          </h1>
-          <p className="veil-feature-lead veil-enter" style={enter(2)}>
-            {feature.summary}
-          </p>
-          <div className="veil-feature-text veil-enter" style={enter(3)}>
-            {live ? null : <p>{feature.plan}</p>}
-            {feature.works ? <p>{feature.works.now}</p> : null}
-            {feature.status === 'building' ? (
-              <p>
-                This screen is being built and does nothing yet.
-                {feature.meanwhile ? (
-                  <>
-                    {' '}Until it is ready,{' '}
-                    <Link href={feature.meanwhile.href} className="veil-feature-inline">
-                      {feature.meanwhile.label}
-                    </Link>{' '}
-                    does part of the job.
-                  </>
-                ) : null}
-              </p>
-            ) : null}
-            {feature.works && !screen ? (
-              <p>
-                This build does not include the testnet screen. It is in development builds, and in previews that turn
-                on the v2 wallet test.
-              </p>
-            ) : null}
-          </div>
-          <div className="veil-feature-actions veil-enter" style={enter(4)}>
-            {feature.works && screen ? (
-              <Link href={screen} className="veil-feature-cta">
-                {feature.works.label}
-                <ArrowRight size={18} strokeWidth={2} aria-hidden="true" />
-              </Link>
-            ) : null}
-            <Link href="/defi" className="veil-feature-back">
-              All DeFi screens
-            </Link>
-          </div>
+      <header className="veil-hero">
+        <Shout lines={feature.headline} thing={feature.thing} />
+        <p className="veil-lead veil-enter" style={enter(1)}>{feature.plan}</p>
+        <div className="veil-hero__go veil-enter" style={enter(2)}>
+          {screen && feature.works ? <Link href={screen} className="veil-btn">{feature.works.label}</Link> : null}
+          {feature.meanwhile ? (
+            <Link href={feature.meanwhile.href} className="veil-btn">{`Use ${feature.meanwhile.label} for now`}</Link>
+          ) : null}
+          <Link href="/defi" className="veil-btn veil-btn--line">All DeFi screens</Link>
         </div>
-
-        <div className="veil-feature-hero__visual veil-enter" style={enter(3)}>
-          {live ? (
-            <PerpsTicketPreview />
+        <ul className="veil-facts veil-enter" style={enter(3)}>
+          {feature.status === 'building' ? (
+            <>
+              <li>Not built yet</li>
+              <li>Nothing here to try yet</li>
+            </>
           ) : (
-            <div
-              className={`veil-feature-panel${feature.status === 'building' ? ' is-building' : ''}`}
-              aria-hidden="true"
-            >
-              <FeatureVisual slug={feature.slug} />
-            </div>
+            <>
+              <li>Runs on Stellar’s testnet</li>
+              <li>Test dollars only</li>
+              <li>Mainnet is not built yet</li>
+            </>
           )}
-        </div>
+        </ul>
+      </header>
 
-        {live ? <PerpsHeroStats /> : null}
+      {perps ? (
+        <>
+          <PerpsPanel
+            title="The price a trade would use now"
+            text="It is the middle of three oracles’ prices. The line is XLM’s last day on Stellar’s mainnet exchange."
+          />
+          <PerpsTryout />
+        </>
+      ) : block ? (
+        <section
+          className={`veil-panel veil-panel--center ${GROUND[feature.slug] ?? 'on-sand'}`}
+          aria-labelledby="feature-block"
+        >
+          <h2 id="feature-block" className="veil-h2">{block.title}</h2>
+          <p className="veil-text">{block.text}</p>
+          <FeaturePiece slug={feature.slug} whole />
+        </section>
+      ) : null}
+
+      <section className="veil-points" aria-label={feature.status === 'building' ? 'What it will do' : 'How it works'}>
+        {feature.points.map((point, i) => (
+          <article key={point.title} className="veil-point">
+            <h3 className="veil-h3">{point.title}</h3>
+            <p className="veil-text">{point.text}</p>
+            {perps && i === 1 ? <PerpsReadings /> : null}
+            {perps && i === 2 ? <PerpsFees /> : null}
+          </article>
+        ))}
       </section>
 
-      {live ? <PerpsHowItWorks /> : null}
+      {feature.works ? (
+        <p className="veil-text veil-today">
+          {feature.works.now}
+          {screen ? null : (
+            <>
+              {' '}This build does not include the testnet screen. It is in development builds, and in previews that turn
+              on the v2 wallet test.
+            </>
+          )}
+        </p>
+      ) : null}
     </div>
   )
 
-  return live ? <PerpsLiveProvider>{page}</PerpsLiveProvider> : page
+  return perps ? <PerpsLiveProvider>{page}</PerpsLiveProvider> : page
 }

@@ -39,7 +39,7 @@ export default function AboutPage() {
             type="button"
             onClick={() => router.push('/settings')}
             aria-label="Back to settings"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', padding: 0 }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', padding: 0 }}
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
@@ -49,20 +49,20 @@ export default function AboutPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           <Card>
             <Label>Build</Label>
-            <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', marginTop: '0.5rem', color: 'var(--off-white)' }}>
+            <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', marginTop: '0.5rem', color: 'var(--fg)' }}>
               {getBuildId()}
             </p>
           </Card>
 
           <Card>
             <Label>Company</Label>
-            <p style={{ fontSize: '0.875rem', marginTop: '0.5rem', color: 'var(--off-white)', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.875rem', marginTop: '0.5rem', color: 'var(--fg)', lineHeight: 1.5 }}>
               Veil is a product of Divinity Labs Limited, a company registered in Nigeria (RC 10031131).
             </p>
             <p style={{ fontSize: '0.875rem', marginTop: '0.5rem', lineHeight: 1.5 }}>
-              <a href="https://www.useveilapp.xyz/terms" target="_blank" rel="noreferrer" style={{ color: 'var(--gold)', textDecoration: 'underline' }}>Terms of Service</a>
+              <a href="https://www.useveilapp.xyz/terms" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>Terms of Service</a>
               {' · '}
-              <a href="https://www.useveilapp.xyz/privacy" target="_blank" rel="noreferrer" style={{ color: 'var(--gold)', textDecoration: 'underline' }}>Privacy Policy</a>
+              <a href="https://www.useveilapp.xyz/privacy" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>Privacy Policy</a>
             </p>
           </Card>
 
@@ -76,11 +76,11 @@ export default function AboutPage() {
                     display: 'flex',
                     justifyContent: 'space-between',
                     padding: '0.875rem 1.25rem',
-                    borderBottom: i === networkFacts.length - 1 ? 'none' : '1px solid rgba(255,255,255,0.06)',
+                    borderBottom: i === networkFacts.length - 1 ? 'none' : '1px solid var(--line)',
                   }}
                 >
-                  <span style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.6)' }}>{fact.label}</span>
-                  <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--off-white)' }}>
+                  <span style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>{fact.label}</span>
+                  <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--fg)' }}>
                     {fact.value}
                   </span>
                 </div>
@@ -95,8 +95,8 @@ export default function AboutPage() {
                 const url = explorerAddressUrl(entry.value)
                 const content = (
                   <>
-                    <span style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.6)' }}>{entry.label}</span>
-                    <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--gold)' }}>
+                    <span style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>{entry.label}</span>
+                    <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--accent)' }}>
                       {shortAddress(entry.value)}
                     </span>
                   </>
@@ -105,7 +105,7 @@ export default function AboutPage() {
                   display: 'flex',
                   justifyContent: 'space-between',
                   padding: '0.875rem 1.25rem',
-                  borderBottom: i === contractEntries.length - 1 ? 'none' : '1px solid rgba(255,255,255,0.06)',
+                  borderBottom: i === contractEntries.length - 1 ? 'none' : '1px solid var(--line)',
                 } as const
                 return url ? (
                   <a key={entry.key} href={url} target="_blank" rel="noreferrer" style={{ ...rowStyle, textDecoration: 'none' }}>
@@ -132,13 +132,13 @@ export default function AboutPage() {
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     padding: '0.875rem 1.25rem',
-                    borderBottom: i === EXTERNAL_LINKS.length - 1 ? 'none' : '1px solid rgba(255,255,255,0.06)',
+                    borderBottom: i === EXTERNAL_LINKS.length - 1 ? 'none' : '1px solid var(--line)',
                     textDecoration: 'none',
                   }}
                 >
                   <div>
-                    <p style={{ fontSize: '0.875rem', color: 'var(--off-white)' }}>{link.label}</p>
-                    <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.125rem' }}>{link.description}</p>
+                    <p style={{ fontSize: '0.875rem', color: 'var(--fg)' }}>{link.label}</p>
+                    <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: '0.125rem' }}>{link.description}</p>
                   </div>
                 </a>
               ))}

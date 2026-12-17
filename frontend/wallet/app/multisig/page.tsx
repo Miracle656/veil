@@ -32,7 +32,7 @@ export default function MultisigPage() {
   };
 
   return (
-    <div className="wallet-shell" style={{ background: "var(--near-black)", color: "var(--off-white)" }}>
+    <div className="wallet-shell" style={{ background: "var(--near-black)", color: "var(--fg)" }}>
       {/* Navigation */}
       <nav className="wallet-nav">
         <button
@@ -41,7 +41,7 @@ export default function MultisigPage() {
             background: "none",
             border: "none",
             cursor: "pointer",
-            color: "var(--off-white)",
+            color: "var(--fg)",
             display: "flex",
             alignItems: "center",
             gap: "0.375rem",
@@ -65,12 +65,12 @@ export default function MultisigPage() {
               fontFamily: "Lora, Georgia, serif",
               fontWeight: 600,
               fontSize: "1.75rem",
-              color: "var(--off-white)",
+              color: "var(--fg)",
               marginBottom: "0.25rem"
             }}>
               DAO Multisig Hub
             </h1>
-            <p style={{ fontSize: "0.875rem", color: "var(--text-muted)", lineHeight: 1.5 }}>
+            <p style={{ fontSize: "0.875rem", color: "var(--muted)", lineHeight: 1.5 }}>
               Create M-of-N multisig wallets programmatically, propose native XLM token transfers, and collect signatures completely on-chain.
             </p>
           </div>

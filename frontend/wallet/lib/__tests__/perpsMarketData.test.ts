@@ -14,7 +14,8 @@ import {
   parseTradeEvent,
   type RawMarketEvent,
 } from '../perpsMarketData'
-import { TESTNET_XLM_SOURCES, parseInspection } from '../priceGuard'
+import { DEFAULT_MARKET } from '../perpsMarkets'
+import { parseInspection } from '../priceGuard'
 
 const HOUR_MS = 60 * 60_000
 
@@ -134,7 +135,7 @@ describe('the market’s trades, from its events', () => {
 
 describe('the guard’s working, from a real inspect()', () => {
   it('names each oracle’s reading and the price every trade uses', () => {
-    const inspection = parseInspection(xdr.ScVal.fromXDR(fixtures.inspection, 'base64'), TESTNET_XLM_SOURCES)
+    const inspection = parseInspection(xdr.ScVal.fromXDR(fixtures.inspection, 'base64'), DEFAULT_MARKET.sources)
     expect(inspection.verdict).toBe('Accepted')
     expect(inspection.readings.map((r) => r.source)).toEqual(['Reflector', 'RedStone', 'Chainlink'])
     expect(inspection.readings.every((r) => r.state === 'Fresh')).toBe(true)
@@ -149,13 +150,13 @@ describe('the guard’s working, from a real inspect()', () => {
   })
 
   it('refuses an answer of the wrong shape', () => {
-    expect(() => parseInspection(xdr.ScVal.scvVoid(), TESTNET_XLM_SOURCES)).toThrow('unexpected shape')
+    expect(() => parseInspection(xdr.ScVal.scvVoid(), DEFAULT_MARKET.sources)).toThrow('unexpected shape')
     const wrongVerdict = xdr.ScVal.scvMap([
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('price'), val: xdr.ScVal.scvVoid() }),
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('readings'), val: xdr.ScVal.scvVec([]) }),
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('timestamp'), val: nativeToScVal(1n, { type: 'u64' }) }),
       new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('verdict'), val: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Maybe')]) }),
     ])
-    expect(() => parseInspection(wrongVerdict, TESTNET_XLM_SOURCES)).toThrow('(verdict)')
+    expect(() => parseInspection(wrongVerdict, DEFAULT_MARKET.sources)).toThrow('(verdict)')
   })
 })

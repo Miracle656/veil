@@ -37,7 +37,6 @@ describe('ModeSplash', () => {
     act(() => requestWalletMode('defi', after))
 
     expect(splash()?.dataset.phase).toBe('in')
-    expect(screen.getByText('Switching to')).toBeTruthy()
     expect(splash()?.textContent).toContain('DeFi')
     // Not yet: the page is still visible through the splash.
     expect(getWalletMode()).toBe('basic')
@@ -194,7 +193,7 @@ describe('splashItems', () => {
     const defi = splashItems('defi')
     expect(defi.map((d) => d.item.label)).toEqual(['Perps', 'Stocks', 'Yield', 'Cross-chain', 'Agent limits', 'Liquidity pools'])
     expect(defi.find((d) => d.item.label === 'Perps')?.status).toBe('Testnet')
-    expect(defi.find((d) => d.item.label === 'Stocks')?.status).toBe('Being built')
+    expect(defi.find((d) => d.item.label === 'Stocks')?.status).toBe('Not built yet')
     expect(defi.find((d) => d.item.label === 'Liquidity pools')?.status).toBeNull()
     expect(splashItems('basic').map((d) => d.item.label)).toEqual([
       'Send',

@@ -1,40 +1,43 @@
 /**
- * One card per DeFi screen (lib/defiFeatures.ts), on the home screen in DeFi
- * mode. Each card says plainly whether the screen works yet. The DeFi page
- * has fuller cards of its own (app/defi/page.tsx).
+ * DeFi on the home screen, in DeFi mode: the first of the DeFi screens
+ * (lib/defiFeatures.ts) with its button, and the others in a list that says
+ * plainly which are not built yet. The DeFi page shows each at work
+ * (app/defi/page.tsx).
  */
+import { ArrowUpRight } from 'lucide-react'
 import Link from 'next/link'
 
 import { DEFI_FEATURES, DEFI_STATUS_LABEL, workingScreen } from '@/lib/defiFeatures'
 
-import { NAV_DEFI } from './navItems'
-import { Tag } from './ui/primitives'
+/** A feature that works opens the screen that does it; the others, their own page. */
+const screenOf = (feature: (typeof DEFI_FEATURES)[number]) => workingScreen(feature) ?? `/defi/${feature.slug}`
 
 export function DefiTiles() {
+  const [first, ...others] = DEFI_FEATURES
   return (
-    <div className="vw-defi__grid">
-      {DEFI_FEATURES.map((feature) => {
-        const screen = `/defi/${feature.slug}`
-        // The menu's icon for the same screen, so the two always match.
-        const Icon = NAV_DEFI.find((item) => item.href === screen)?.Icon
-        // A feature that works opens the screen that does it; the others, their own page.
-        const href = workingScreen(feature) ?? screen
-        return (
-          <Link key={feature.slug} href={href} className="vw-defi__tile">
-            <span className="vw-defi__tile-name">
-              {Icon ? <Icon size={18} strokeWidth={1.6} aria-hidden="true" /> : null}
-              {feature.name}
-            </span>
-            <span className="vw-defi__tile-sum">{feature.summary}</span>
-            {/* At the foot, so a long name never has to share its line. */}
-            <span className="vw-defi__tile-foot">
-              <Tag tone={feature.status === 'building' ? 'dim' : 'teal'}>
-                {DEFI_STATUS_LABEL[feature.status]}
-              </Tag>
-            </span>
-          </Link>
-        )
-      })}
-    </div>
+    <section className="veil-panel on-gold vw-defi" aria-label="DeFi">
+      <div className="vw-defi__first">
+        <h2 className="veil-h2">{first.summary.replace(/\.$/, '')}</h2>
+        <p className="veil-text">
+          Each trade settles on Stellar and needs your passkey. On testnet, with test dollars.
+        </p>
+        <Link href={screenOf(first)} className="veil-btn">{first.works?.label ?? first.name}</Link>
+      </div>
+      <ul className="vw-defi__list veil-list">
+        {others.map((feature) => (
+          <li key={feature.slug}>
+            <Link href={screenOf(feature)}>
+              <span>
+                <span className="vw-defi__name">{feature.name}</span>
+                <span className="vw-defi__sum">{feature.summary}</span>
+              </span>
+              {feature.status === 'building'
+                ? <span className="vw-defi__state">{DEFI_STATUS_LABEL.building}</span>
+                : <ArrowUpRight size={20} strokeWidth={1.75} aria-hidden="true" />}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }

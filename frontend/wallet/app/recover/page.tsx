@@ -284,7 +284,7 @@ export default function RecoverPage() {
             <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem' }}>
               Recover wallet
             </h1>
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.375rem', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.375rem', lineHeight: 1.6 }}>
               Enter your wallet address, then verify with your passkey
             </p>
           </div>
@@ -293,7 +293,7 @@ export default function RecoverPage() {
         {(step === 'idle' || step === 'error') && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* Tabs */}
-            <div style={{ display: 'flex', borderBottom: '1px solid var(--border-dim)', marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', borderBottom: '1px solid var(--line)', marginBottom: '1rem' }}>
               <button
                 onClick={() => setTab('passkey')}
                 style={{
@@ -301,8 +301,8 @@ export default function RecoverPage() {
                   padding: '0.75rem',
                   background: 'none',
                   border: 'none',
-                  color: tab === 'passkey' ? 'var(--teal)' : 'rgba(246,247,248,0.4)',
-                  borderBottom: tab === 'passkey' ? '2px solid var(--teal)' : 'none',
+                  color: tab === 'passkey' ? 'var(--up)' : 'var(--muted)',
+                  borderBottom: tab === 'passkey' ? '2px solid var(--up)' : 'none',
                   fontWeight: 600,
                   fontSize: '0.875rem',
                   cursor: 'pointer',
@@ -317,8 +317,8 @@ export default function RecoverPage() {
                   padding: '0.75rem',
                   background: 'none',
                   border: 'none',
-                  color: tab === 'paper' ? 'var(--teal)' : 'rgba(246,247,248,0.4)',
-                  borderBottom: tab === 'paper' ? '2px solid var(--teal)' : 'none',
+                  color: tab === 'paper' ? 'var(--up)' : 'var(--muted)',
+                  borderBottom: tab === 'paper' ? '2px solid var(--up)' : 'none',
                   fontWeight: 600,
                   fontSize: '0.875rem',
                   cursor: 'pointer',
@@ -329,7 +329,7 @@ export default function RecoverPage() {
             </div>
 
             <div>
-              <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+              <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                 Wallet address
               </label>
               <input
@@ -341,14 +341,14 @@ export default function RecoverPage() {
                 autoComplete="off"
                 spellCheck={false}
               />
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.3)', marginTop: '0.5rem', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.75rem', color: 'var(--faint)', marginTop: '0.5rem', lineHeight: 1.5 }}>
                 Find this on another device where your wallet is open — it starts with C.
               </p>
             </div>
 
             {tab === 'paper' && (
               <div>
-                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                   12-word recovery phrase
                 </label>
                 <textarea
@@ -397,7 +397,7 @@ export default function RecoverPage() {
               <div className="spinner spinner-light" />
             </div>
             <p style={{ fontWeight: 500 }}>Waiting for passkey...</p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
               Approve the prompt on your device
             </p>
           </div>
@@ -406,11 +406,11 @@ export default function RecoverPage() {
         {step === 'done' && (
           <div className="card" style={{ textAlign: 'center' }}>
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto 0.75rem' }}>
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
-              <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx="20" cy="20" r="19" stroke="var(--up)" strokeWidth="1.5" />
+              <path d="M13 20.5l5 5 9-9" stroke="var(--up)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             <p style={{ fontWeight: 500 }}>Wallet recovered</p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.375rem' }}>Redirecting to dashboard...</p>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.375rem' }}>Redirecting to dashboard...</p>
           </div>
         )}
       </main>

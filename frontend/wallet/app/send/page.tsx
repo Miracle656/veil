@@ -733,8 +733,8 @@ export default function SendPage() {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Shield size={16} color="var(--teal)" />
-              <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.85)' }}>
+              <Shield size={16} color="var(--up)" />
+              <span style={{ fontSize: '0.8125rem', color: 'var(--fg)' }}>
                 Try the private-payments preview?
               </span>
             </div>
@@ -744,7 +744,7 @@ export default function SendPage() {
               style={{
                 background: 'none',
                 border: 'none',
-                color: 'var(--teal)',
+                color: 'var(--up)',
                 fontSize: '0.8125rem',
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -761,7 +761,7 @@ export default function SendPage() {
             <div className="vw-sendcol">
 
             {requestError && (
-              <p role="alert" style={{ fontSize: '0.8125rem', color: 'var(--teal)', lineHeight: 1.5 }}>
+              <p role="alert" style={{ fontSize: '0.8125rem', color: 'var(--up)', lineHeight: 1.5 }}>
                 Payment request refused. {requestError}
               </p>
             )}
@@ -772,7 +772,7 @@ export default function SendPage() {
                   You have {walletOffer.balance} {walletOffer.code} in your wallet address. Move it to your spending wallet to pay with it. You will be asked for your passkey.
                 </p>
                 {moveError && (
-                  <p role="alert" style={{ fontSize: '0.75rem', color: 'var(--teal)', lineHeight: 1.5, marginBottom: '0.625rem' }}>
+                  <p role="alert" style={{ fontSize: '0.75rem', color: 'var(--up)', lineHeight: 1.5, marginBottom: '0.625rem' }}>
                     {moveError}
                   </p>
                 )}
@@ -818,7 +818,7 @@ export default function SendPage() {
                   </span>
                 </span>
                 {!assetLocked && assets.length > 1 && (
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ color: 'rgba(246,247,248,0.4)' }}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ color: 'var(--muted)' }}>
                     <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
                   </svg>
                 )}
@@ -982,7 +982,7 @@ export default function SendPage() {
                 <p className="vw-meta" style={{ marginTop: '6px' }}>Resolving federation address…</p>
               )}
               {resolvedAddress && (
-                <p className="vw-meta" style={{ marginTop: '6px', color: 'var(--teal)' }}>
+                <p className="vw-meta" style={{ marginTop: '6px', color: 'var(--up)' }}>
                   ✓ Resolves to: {resolvedAddress.slice(0, 8)}…{resolvedAddress.slice(-8)}
                 </p>
               )}
@@ -992,7 +992,7 @@ export default function SendPage() {
                 </p>
               )}
               {imgError && (
-                <p style={{ fontSize: '0.75rem', color: 'var(--teal)', marginTop: '0.375rem', lineHeight: 1.4 }}>
+                <p style={{ fontSize: '0.75rem', color: 'var(--up)', marginTop: '0.375rem', lineHeight: 1.4 }}>
                   {imgError}
                 </p>
               )}
@@ -1064,7 +1064,7 @@ export default function SendPage() {
               <div className="vw-panel" style={{ padding: '8px 26px 16px' }}>
                 <div className="vw-label" style={{ padding: '18px 0 4px' }}>Recent recipients</div>
                 {recentRecipients.length === 0 ? (
-                  <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '12px 0' }}>
+                  <p style={{ fontSize: '13px', color: 'var(--muted)', padding: '12px 0' }}>
                     Nobody yet. People you send to will appear here.
                   </p>
                 ) : recentRecipients.map((addr) => (
@@ -1115,7 +1115,7 @@ export default function SendPage() {
                 style={{
                   fontSize: '0.8125rem',
                   lineHeight: 1.5,
-                  color: 'var(--gold)',
+                  color: 'var(--accent)',
                   backgroundColor: 'rgba(212, 175, 55, 0.08)',
                   border: '1px solid rgba(212, 175, 55, 0.25)',
                   borderRadius: 10,
@@ -1145,7 +1145,7 @@ export default function SendPage() {
               <div className="spinner spinner-light" />
             </div>
             <p style={{ fontWeight: 500 }}>Waiting for passkey…</p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
               Approve the prompt to authorise the transfer
             </p>
           </div>
@@ -1154,15 +1154,15 @@ export default function SendPage() {
         {step === 'done' && (
           <div className="card vw-send-stage" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', textAlign: 'center' }}>
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto' }}>
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5"/>
-              <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+              <circle cx="20" cy="20" r="19" stroke="var(--up)" strokeWidth="1.5"/>
+              <path d="M13 20.5l5 5 9-9" stroke="var(--up)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
             <div>
               <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem' }}>
                 Sent successfully
               </p>
               {txHash && (
-                <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', fontFamily: 'Inconsolata, monospace', marginTop: '0.5rem', wordBreak: 'break-all' }}>
+                <p style={{ fontSize: '0.75rem', color: 'var(--faint)', fontFamily: 'Inconsolata, monospace', marginTop: '0.5rem', wordBreak: 'break-all' }}>
                   {txHash.slice(0, 20)}...
                 </p>
               )}
@@ -1182,12 +1182,12 @@ export default function SendPage() {
         {step === 'error' && (
           <div className="card vw-send-stage" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', textAlign: 'center' }}>
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto' }}>
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" opacity="0.5"/>
-              <path d="M14 14l12 12M26 14l-12 12" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round"/>
+              <circle cx="20" cy="20" r="19" stroke="var(--up)" strokeWidth="1.5" opacity="0.5"/>
+              <path d="M14 14l12 12M26 14l-12 12" stroke="var(--up)" strokeWidth="2" strokeLinecap="round"/>
             </svg>
             <div>
               <p style={{ fontWeight: 500 }}>Transaction failed</p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
                 {errorMsg}
               </p>
             </div>
@@ -1224,7 +1224,7 @@ export default function SendPage() {
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: '0.8125rem', color: 'var(--muted)', flexShrink: 0 }}>{label}</span>
       <span style={{
         fontSize: '0.875rem',
         fontFamily: mono ? 'Inconsolata, monospace' : 'Inter, sans-serif',

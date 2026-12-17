@@ -68,19 +68,19 @@ export function MultisigGate({ children }: { children: ReactNode }) {
     <div className="wallet-shell">
       <main className="wallet-main" style={{ paddingTop: '3rem', paddingBottom: '3rem' }}>
         {state.phase === 'blocked' ? (
-          <div className="card" style={{ padding: '1.5rem', border: '1px solid var(--border-dim)' }}>
+          <div className="card" style={{ padding: '1.5rem', border: '1px solid var(--line)' }}>
             <h1
               style={{
                 fontFamily: 'Lora, Georgia, serif',
                 fontWeight: 600,
                 fontSize: '1.25rem',
-                color: 'var(--off-white)',
+                color: 'var(--fg)',
                 marginBottom: '0.5rem',
               }}
             >
               Multisig is not available on {state.networkLabel}
             </h1>
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.5 }}>
               The multisig contract has not been installed on this network, so a wallet
               cannot be deployed here. Switch to a network where it is available.
               Taking you back to your dashboard.

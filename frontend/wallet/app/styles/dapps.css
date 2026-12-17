@@ -1,0 +1,58 @@
+/* ── dApps directory (app/dapps/page.tsx) ───────────────────────────────────
+   Each card is one button: the whole card opens the app in a new tab. */
+.vw-dapps-intro { margin-top: 0.75rem; max-width: 640px; font-size: 0.9375rem; line-height: 1.6; color: var(--muted); }
+.vw-dapps-note { margin-top: 0.5rem; max-width: 640px; font-size: 0.8125rem; line-height: 1.6; color: var(--muted); }
+.vw-dapps-note__link { background: none; border: 0; padding: 0; cursor: pointer; font-size: inherit; color: var(--accent); }
+.vw-dapps-note__link:hover { text-decoration: underline; }
+.vw-dapps-search {
+  display: block;
+  margin-top: 1.5rem;
+  width: 100%;
+  max-width: 420px;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  font-size: 0.875rem;
+  outline: none;
+}
+.vw-dapps-search:focus { border-color: rgba(253,218,36,0.5); }
+.vw-dapps { display: grid; grid-template-columns: 1fr; gap: 16px; margin-top: 1.25rem; }
+@media (min-width: 640px) { .vw-dapps { grid-template-columns: 1fr 1fr; } }
+.vw-dapp {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  padding: 22px 24px;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.vw-dapp:hover { border-color: var(--line); background: var(--card); }
+.vw-dapp:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.vw-dapp__head { display: flex; align-items: center; gap: 14px; }
+.vw-dapp__logo {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--field);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.vw-dapp__logo img { width: 100%; height: 100%; object-fit: cover; }
+.vw-dapp__initial { font-weight: 700; color: var(--accent); }
+.vw-dapp__title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vw-dapp__name { font-size: 15px; font-weight: 600; }
+.vw-dapp__meta { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-dapp__open { margin-left: auto; flex-shrink: 0; color: var(--faint); transition: color 150ms ease; }
+.vw-dapp:hover .vw-dapp__open { color: var(--accent); }
+.vw-dapp__desc { font-size: 13.5px; line-height: 1.55; color: var(--muted); }

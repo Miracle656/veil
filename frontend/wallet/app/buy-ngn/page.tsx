@@ -318,8 +318,8 @@ export default function BuyWithNairaPage() {
       <>
         <PageHeader title="Buy with naira" />
         <Card className="mt-[26px] max-w-[560px]">
-          <p className="text-[15px] font-semibold text-off-white mb-2">Switch to mainnet to buy</p>
-          <p className="text-[13px] leading-relaxed text-white/55">
+          <p className="text-[15px] font-semibold text-fg mb-2">Switch to mainnet to buy</p>
+          <p className="text-[13px] leading-relaxed text-muted">
             Buying converts real naira into real crypto, so this only works on mainnet — there
             is no test mode. Switch network in Settings, then come back.
           </p>
@@ -335,21 +335,21 @@ export default function BuyWithNairaPage() {
       <div className="mt-[26px] max-w-[560px] flex flex-col gap-5">
         {mismatch && (
           <Card className="border-[rgba(220,38,38,0.35)]">
-            <p className="text-[15px] font-semibold text-off-white mb-2">
+            <p className="text-[15px] font-semibold text-fg mb-2">
               Your identity check needs support
             </p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-3">
+            <p className="text-[13px] leading-relaxed text-muted mb-3">
               Your NIN is verified against a different customer reference, so orders on this
               one are refused. Send this reference to support and they can re-bind it.
             </p>
-            <p className="text-[12px] font-mono text-gold break-all">{customerRef ?? '—'}</p>
+            <p className="text-[12px] font-mono text-accent break-all">{customerRef ?? '—'}</p>
           </Card>
         )}
 
         {verified === false && !mismatch && (
           <Card>
-            <p className="text-[15px] font-semibold text-off-white mb-2">Verify once first</p>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+            <p className="text-[15px] font-semibold text-fg mb-2">Verify once first</p>
+            <p className="text-[13px] leading-relaxed text-muted mb-5">
               Nigerian rules require a one-time identity check before you can buy. It takes a
               minute and you will not be asked again.
             </p>
@@ -371,7 +371,7 @@ export default function BuyWithNairaPage() {
                   className={`px-4 py-2 rounded-pill text-[13px] border transition-colors ${
                     want === c.id
                       ? 'bg-gold text-near-black border-gold font-semibold'
-                      : 'border-border-dim text-white/60 hover:text-white/80'
+                      : 'border-line text-muted hover:text-fg'
                   }`}
                 >
                   {c.label}
@@ -383,20 +383,20 @@ export default function BuyWithNairaPage() {
               value={ngn}
               onChange={(e) => setNgn(e.target.value.replace(/[^\d.]/g, ''))}
               placeholder="₦ amount"
-              className="w-full bg-surface-md border border-border-strong rounded-[14px] px-4 py-3 text-off-white text-[20px] outline-none focus:border-gold"
+              className="w-full bg-field border border-line rounded-[14px] px-4 py-3 text-fg text-[20px] outline-none focus:border-gold"
             />
             {want === 'usdc' && rate !== null && (
-              <p className="text-[15px] font-semibold text-off-white mt-3" data-testid="usdc-estimate">
+              <p className="text-[15px] font-semibold text-fg mt-3" data-testid="usdc-estimate">
                 {usdcBuyLine({ boughtXlm: estimated, usdcQuote, quoting })}
               </p>
             )}
-            <p className={`text-[13px] text-white/50 ${want === 'usdc' && rate !== null ? 'mt-1' : 'mt-3'}`}>
+            <p className={`text-[13px] text-muted ${want === 'usdc' && rate !== null ? 'mt-1' : 'mt-3'}`}>
               {rate === null
                 ? rateError
                   ? (
                     <>
                       Rate unavailable right now.{' '}
-                      <button type="button" className="underline text-off-white" onClick={() => setRateTry((n) => n + 1)}>
+                      <button type="button" className="underline text-fg" onClick={() => setRateTry((n) => n + 1)}>
                         Try again
                       </button>
                     </>
@@ -407,7 +407,7 @@ export default function BuyWithNairaPage() {
                   : `You get ≈ ${estimated ? estimated.toFixed(coin === 'xlm' ? 4 : 2) : '0.00'} ${coin.toUpperCase()} @ ₦${rate.toLocaleString('en-NG')} / ${coin.toUpperCase()}`}
             </p>
             {want === 'usdc' && (
-              <p className="text-[12px] leading-relaxed text-white/45 mt-2">
+              <p className="text-[12px] leading-relaxed text-muted mt-2">
                 Naira buys XLM first, and Veil swaps it to USDC for you as soon as it arrives.
                 You approve that now with your passkey. About {XLM_KEPT_BACK} XLM stays behind to
                 keep your account open and pay network fees. The USDC you end up with depends on
@@ -415,7 +415,7 @@ export default function BuyWithNairaPage() {
               </p>
             )}
             {!deliveryAddress && (
-              <p className="text-[12px] text-white/40 mt-2">
+              <p className="text-[12px] text-muted mt-2">
                 Setting up the account that receives your crypto…
               </p>
             )}
@@ -434,7 +434,7 @@ export default function BuyWithNairaPage() {
         {step === 'pay' && order && (
           <Card>
             <SectionLabel>Transfer from your bank</SectionLabel>
-            <p className="text-[13px] leading-relaxed text-white/55 mt-3 mb-5">
+            <p className="text-[13px] leading-relaxed text-muted mt-3 mb-5">
               Send exactly ₦{order.amountNgn.toLocaleString('en-NG')} to the account below from
               your own bank app. Your crypto arrives once it lands.
             </p>
@@ -446,7 +446,7 @@ export default function BuyWithNairaPage() {
               label="You receive"
               value={`${order.amountStableCoin} ${coin.toUpperCase()}`}
             />
-            <p className="text-[12px] text-white/40 mt-4">
+            <p className="text-[12px] text-muted mt-4">
               {secondsLeft > 0
                 ? `This account stops accepting the payment in ${Math.floor(secondsLeft / 60)}m ${secondsLeft % 60}s.`
                 : 'This order has expired. Do not send money to it — start a new one.'}
@@ -461,7 +461,7 @@ export default function BuyWithNairaPage() {
             <p
               role="status"
               className={`text-[13px] leading-relaxed mt-4 mb-2 ${
-                stage === 'failed' || stage === 'expired' ? 'text-[rgba(220,38,38,0.9)]' : 'text-white/60'
+                stage === 'failed' || stage === 'expired' ? 'text-[rgba(220,38,38,0.9)]' : 'text-muted'
               }`}
             >
               {stage === 'waiting' &&
@@ -474,14 +474,14 @@ export default function BuyWithNairaPage() {
             </p>
             <Detail label="Order reference" value={order.orderId} mono />
             <div className="flex items-center justify-between gap-4 mt-4">
-              <span className="text-[12px] text-white/40">
+              <span className="text-[12px] text-muted">
                 {checkedAt ? `Last checked ${new Date(checkedAt).toLocaleTimeString()}` : 'Checking…'}
               </span>
               <button
                 type="button"
                 disabled={checking}
                 onClick={() => void checkOrder()}
-                className="text-[13px] text-gold underline disabled:opacity-50"
+                className="text-[13px] text-accent underline disabled:opacity-50"
               >
                 {checking ? 'Checking…' : 'Check now'}
               </button>
@@ -491,21 +491,21 @@ export default function BuyWithNairaPage() {
 
         {step === 'done' && (
           <Card>
-            <p className="text-[15px] font-semibold text-off-white mb-2">Crypto on its way</p>
+            <p className="text-[15px] font-semibold text-fg mb-2">Crypto on its way</p>
             <div className="mb-4">
               <Progress stage="done" wantsUsdc={want === 'usdc'} convert={convert.state} />
             </div>
-            <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+            <p className="text-[13px] leading-relaxed text-muted mb-5">
               Your naira landed and the payout has been sent to your wallet.
             </p>
             {want === 'usdc' && order && convert.state === 'working' ? (
-              <p className="text-[13px] leading-relaxed text-white/55">
+              <p className="text-[13px] leading-relaxed text-muted">
                 Swapping your XLM to USDC. This can take a minute or two while the XLM arrives.
                 Keep this page open.
               </p>
             ) : want === 'usdc' && order && convert.state === 'done' ? (
               <>
-                <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+                <p className="text-[13px] leading-relaxed text-muted mb-5">
                   Done. {convert.result.soldXlm.replace(/\.?0+$/, '')} XLM was swapped for about{' '}
                   {Number(convert.result.quotedUsdc).toFixed(2)} USDC. The rest of the XLM stays in
                   your wallet for fees.
@@ -519,7 +519,7 @@ export default function BuyWithNairaPage() {
                     {convert.reason}
                   </p>
                 )}
-                <p className="text-[13px] leading-relaxed text-white/55 mb-5">
+                <p className="text-[13px] leading-relaxed text-muted mb-5">
                   You asked for USDC. Give the XLM a minute to arrive, then convert it. About{' '}
                   {XLM_KEPT_BACK} XLM stays behind to keep your account open and pay network fees.
                 </p>
@@ -529,7 +529,7 @@ export default function BuyWithNairaPage() {
                 <button
                   type="button"
                   onClick={() => router.push('/dashboard')}
-                  className="block w-full text-center text-[13px] text-white/50 hover:text-white/80 mt-4"
+                  className="block w-full text-center text-[13px] text-muted hover:text-fg mt-4"
                 >
                   Keep it as XLM
                 </button>
@@ -579,16 +579,16 @@ function Progress({
     done: 'bg-gold',
     now: 'bg-gold animate-pulse',
     stopped: 'bg-[rgba(220,38,38,0.9)]',
-    todo: 'bg-white/15',
+    todo: 'bg-field',
   }
   return (
     <ol className="mt-4 flex flex-col gap-[10px]">
       {steps.map((s) => (
         <li key={s.label} className="flex items-center gap-3 text-[13px]">
           <span aria-hidden="true" className={`inline-block w-[10px] h-[10px] rounded-full shrink-0 ${dot[s.state]}`} />
-          <span className={s.state === 'todo' ? 'text-white/40' : 'text-off-white'}>
+          <span className={s.state === 'todo' ? 'text-muted' : 'text-fg'}>
             {s.label}
-            <span className="text-white/40">{note[s.state]}</span>
+            <span className="text-muted">{note[s.state]}</span>
           </span>
         </li>
       ))}
@@ -598,10 +598,10 @@ function Progress({
 
 function Detail({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="flex justify-between items-center gap-4 py-[10px] border-b border-border-dim last:border-b-0">
-      <span className="text-[13px] text-white/45">{label}</span>
+    <div className="flex justify-between items-center gap-4 py-[10px] border-b border-line last:border-b-0">
+      <span className="text-[13px] text-muted">{label}</span>
       <span
-        className={`text-[14px] text-off-white text-right break-all ${mono ? 'font-mono tracking-wide' : ''}`}
+        className={`text-[14px] text-fg text-right break-all ${mono ? 'font-mono tracking-wide' : ''}`}
       >
         {value}
       </span>

@@ -48,7 +48,7 @@ export function MarketPicker({
   return (
     <dialog
       ref={dialog}
-      className="veil-sheet veil-markets"
+      className="veil-sheet on-sand"
       aria-labelledby="markets-title"
       onClose={onClose}
       // The content covers the dialog, so a click on the dialog itself was on the backdrop.
@@ -59,15 +59,15 @@ export function MarketPicker({
       <div className="veil-sheet__body">
         <header>
           <div>
-            <h2 id="markets-title">Markets</h2>
-            <p>Each is priced by three oracles and settled in USDC on Stellar.</p>
+            <h2 id="markets-title" className="veil-h2">Markets</h2>
+            <p className="veil-small">Each is priced by three oracles and settled in USDC on Stellar.</p>
           </div>
-          <button type="button" className="veil-sheet__close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="veil-iconbtn" aria-label="Close" onClick={onClose}>
             <X size={18} aria-hidden="true" />
           </button>
         </header>
 
-        <ul>
+        <ul className="veil-sheet__list">
           {PERPS_MARKETS.map((info) => {
             const chosen = info.slug === current.slug
             const { market, change } = figures(info)
@@ -75,19 +75,12 @@ export function MarketPicker({
             return (
               <li key={info.slug}>
                 <button type="button" aria-current={chosen || undefined} onClick={() => onPick(info)}>
-                  <span className="veil-sheet__mark">
-                    <AssetMark code={info.code} size={38} />
-                    {chosen && (
-                      <i>
-                        <Check size={11} strokeWidth={3.2} aria-hidden="true" />
-                      </i>
-                    )}
-                  </span>
-                  <span className="veil-markets__name">
+                  <AssetMark code={info.code} size={40} />
+                  <span>
                     <strong>{pairOf(info)}</strong>
                     <span>{info.name}</span>
                   </span>
-                  <span className="veil-markets__price">
+                  <span className="is-end">
                     <strong>
                       {price !== null ? usd(price, info.digits) : market === undefined ? <Pending /> : market ? 'Paused' : '—'}
                     </strong>
@@ -95,19 +88,18 @@ export function MarketPicker({
                       {change === undefined ? <Pending /> : change === null ? '—' : change24hText(change)}
                     </span>
                   </span>
-                  <span className="veil-markets__pool">
-                    <span>Pool</span>
+                  <span className="is-end max-sm:hidden">
                     <strong>{market ? dollars(market.pool) : market === undefined ? <Pending /> : '—'}</strong>
+                    <span>in the pool</span>
                   </span>
+                  <Check size={20} strokeWidth={2.5} aria-hidden="true" className={chosen ? '' : 'invisible'} />
                 </button>
               </li>
             )
           })}
         </ul>
 
-        <footer>
-          <p>On testnet, with test money. The change is over 24 hours.</p>
-        </footer>
+        <p className="veil-hint">On testnet, with test money. The change is over 24 hours.</p>
       </div>
     </dialog>
   )

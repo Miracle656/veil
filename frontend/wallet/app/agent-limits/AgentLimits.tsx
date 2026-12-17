@@ -17,7 +17,6 @@ import { AgentBar, type AgentKey } from '@/components/agentLimits/AgentBar'
 import { AgentPanel, Assistant, type Answer, type How } from '@/components/agentLimits/AgentPanel'
 import { AllowForm, AllowPanel } from '@/components/agentLimits/AllowPanel'
 import { Setup, type Testing } from '@/components/agentLimits/Setup'
-import { hint } from '@/components/agentLimits/ui'
 import { shortAddress } from '@/components/defi/screen'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import {
@@ -275,7 +274,7 @@ export function AgentLimits() {
   const incomplete = unread || (view !== null && spent === null)
 
   return (
-    <div className="veil-agent flex flex-col gap-3 w-full max-w-[1440px]" data-busy={busy !== null || starting}>
+    <div className="veil-agent" data-busy={busy !== null || starting}>
       <AgentBar
         wallet={wallet}
         balance={unread ? undefined : view && (view.walletXlm ?? undefined)}
@@ -337,7 +336,7 @@ export function AgentLimits() {
         <ActivityLog log={log} />
       </div>
 
-      <p className={`${hint} max-w-[92ch]`}>
+      <p className="veil-small max-w-[88ch]">
         The shops are throwaway testnet accounts made for this visit. The agent&apos;s key is an ordinary Ed25519 key
         held by this page, so it is limited but not quantum-safe. Veil&apos;s assistant uses a key like this only here,
         on testnet. It sees your request and what each purchase returned, never the key.

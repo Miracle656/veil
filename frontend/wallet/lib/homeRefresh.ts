@@ -19,6 +19,7 @@ import { isHorizonNotFound } from './horizonError'
 import { fetchHorizonLiquidityPool, filterPlainAssetBalances, parseLpShares, type HorizonBalanceEntry } from './lpPositions'
 import { getNetwork, getNetworkName } from './network'
 import { calculateAccountReserve, type HorizonAccountLike } from './reserves'
+import { within } from './timeLimit'
 import { HISTORY_MAX_ROWS, HISTORY_PAGE_SIZE, mapOperations, mergeHistory, type HorizonOperation } from './walletHistory'
 import { wraithBase, wraithReady } from './wraithBase'
 
@@ -27,11 +28,7 @@ const horizon = () => new Horizon.Server(getNetwork().horizonUrl)
 const ANSWER_LIMIT_MS = 20_000
 
 /** Null after a while, so one hung connection cannot keep Home waiting. */
-async function within<T>(work: Promise<T | null>): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ANSWER_LIMIT_MS) })
-  return Promise.race([work, late]).finally(() => clearTimeout(timer))
-}
+const answered = <T>(work: Promise<T | null>) => within(work, ANSWER_LIMIT_MS)
 
 // ── Balances ─────────────────────────────────────────────────────────────────
 
@@ -85,11 +82,11 @@ export async function refreshBalances(wallet: string, known: string | null): Pro
   }
 
   const [contractXlm, account] = await Promise.all([
-    within(readContractXlm(wallet)),
-    within(readSpendingAccount(spending)),
+    answered(readContractXlm(wallet)),
+    answered(readSpendingAccount(spending)),
   ])
   const held = (account ?? lastAccount()).spendingAssets ?? []
-  const contractAssets = await within(readContractAssetBalances(wallet, held, { strict: true }).catch(() => null))
+  const contractAssets = await answered(readContractAssetBalances(wallet, held, { strict: true }).catch(() => null))
 
   const complete = contractXlm !== null && account !== null && contractAssets !== null
   // A slow, older run must not put its numbers over a newer one's.
@@ -120,7 +117,7 @@ async function refreshPools(wallet: string): Promise<void> {
 }
 
 async function refreshLending(wallet: string): Promise<void> {
-  const lending = await within(loadBlendPositions(wallet, { strict: true }).catch(() => null))
+  const lending = await answered(loadBlendPositions(wallet, { strict: true }).catch(() => null))
   if (lending) updateHome(wallet, { lending })
 }
 
@@ -241,7 +238,7 @@ let historyRuns = 0
 export async function refreshActivity(wallet: string, known: string | null): Promise<void> {
   const spending = accountOf(wallet, known)
   const run = ++historyRuns
-  const fromHorizon = within(readHorizonHistory(wallet, spending))
+  const fromHorizon = answered(readHorizonHistory(wallet, spending))
   const fromIndexer = readIndexerHistory(wallet, spending)
 
   // Horizon's rows are shown as they come. The indexer can take much longer.

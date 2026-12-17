@@ -106,8 +106,8 @@ export function V2Test() {
   return (
     <div className="wallet-shell" style={{ padding: '1.5rem 1.25rem 4rem' }}>
       <div style={{ maxWidth: 560, width: '100%', margin: '0 auto' }}>
-        <p className="vw-label" style={{ color: 'var(--gold)' }}>Testnet only</p>
-        <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.625rem', color: 'var(--off-white)', margin: '0.375rem 0 0.75rem' }}>
+        <p className="vw-label" style={{ color: 'var(--accent)' }}>Testnet only</p>
+        <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.625rem', color: 'var(--fg)', margin: '0.375rem 0 0.75rem' }}>
           Quantum-ready wallet test
         </h1>
         <p style={muted}>
@@ -118,7 +118,7 @@ export function V2Test() {
 
         {!passkey ? (
           <div className="card" style={{ marginTop: '1.25rem' }}>
-            <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--off-white)' }}>Choose a passkey to test with</p>
+            <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--fg)' }}>Choose a passkey to test with</p>
             <p style={{ ...muted, marginTop: '0.375rem' }}>
               {hasWalletPasskey
                 ? 'Your Veil passkey is the truest test: it shows whether your real passkey can run the new wallet. It is only asked to sign test transactions.'
@@ -154,7 +154,7 @@ export function V2Test() {
               <li key={step.id} className="card" data-testid={`step-${step.id}`} data-status={state.status}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'flex-start' }}>
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--off-white)' }}>
+                    <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--fg)' }}>
                       {i + 1}. {step.title}
                     </p>
                     <p style={{ ...muted, marginTop: '0.25rem' }}>{step.body}</p>
@@ -196,14 +196,14 @@ export function V2Test() {
 
 function Row({ line }: { line: Line }) {
   const value: ReactNode = line.href ? (
-    <a href={line.href} target="_blank" rel="noreferrer" style={{ color: 'var(--gold)' }}>{line.value}</a>
+    <a href={line.href} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>{line.value}</a>
   ) : (
     line.value
   )
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', fontSize: '0.8125rem' }}>
-      <dt style={{ color: 'var(--text-muted)' }}>{line.label}</dt>
-      <dd style={{ margin: 0, textAlign: 'right', fontFamily: 'var(--font-inconsolata), ui-monospace, monospace', color: line.good === false ? '#FF8A80' : line.good ? 'var(--teal)' : 'var(--off-white)' }}>
+      <dt style={{ color: 'var(--muted)' }}>{line.label}</dt>
+      <dd style={{ margin: 0, textAlign: 'right', fontFamily: 'var(--font-inconsolata), ui-monospace, monospace', color: line.good === false ? '#FF8A80' : line.good ? 'var(--up)' : 'var(--fg)' }}>
         {value}
       </dd>
     </div>
@@ -275,5 +275,5 @@ async function perform(id: StepId, s: Session): Promise<Line[]> {
   }
 }
 
-const muted = { fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.6 } as const
+const muted = { fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6 } as const
 const bad = { fontSize: '0.8125rem', color: '#FF8A80', lineHeight: 1.5, marginTop: '0.625rem' } as const

@@ -298,7 +298,7 @@ export default function EarnPage() {
             background: 'none',
             border: 'none',
             cursor: 'pointer',
-            color: 'var(--off-white)',
+            color: 'var(--fg)',
             display: 'flex',
             alignItems: 'center',
             gap: '0.375rem',
@@ -520,14 +520,14 @@ export default function EarnPage() {
                   {!overBalance && yearlyEarnings(depositAmount, selectedReserve?.supplyApy) !== null && (
                     <p className="vw-earn-note">
                       About{' '}
-                      <span style={{ color: 'var(--teal)' }}>
+                      <span style={{ color: 'var(--up)' }}>
                         {yearlyEarnings(depositAmount, selectedReserve?.supplyApy)} {selectedReserve?.code ?? ''}
                       </span>{' '}
                       a year at today&apos;s rate.
                     </p>
                   )}
                   {selectedReserve && selectedReserve.supplyApy === 0 && (
-                    <p className="vw-earn-note" style={{ color: 'var(--gold)' }}>
+                    <p className="vw-earn-note" style={{ color: 'var(--accent)' }}>
                       {reserveLabel(selectedReserve)} is earning nothing in this pool right now.
                     </p>
                   )}
@@ -593,14 +593,14 @@ export default function EarnPage() {
             {(step === 'deposit-done' || step === 'withdraw-done') && (
               <div className="vw-panel vw-earn-card vw-earn-state">
                 <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-                  <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
-                  <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  <circle cx="20" cy="20" r="19" stroke="var(--up)" strokeWidth="1.5" />
+                  <path d="M13 20.5l5 5 9-9" stroke="var(--up)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 <p className="font-lora font-semibold text-[1.25rem]">
                   {step === 'deposit-done' ? 'Deposit complete' : 'Withdrawal complete'}
                 </p>
                 {txHash && (
-                  <p className="font-mono text-[12px] text-[rgba(246,247,248,0.35)] break-all">{txHash.slice(0, 20)}…</p>
+                  <p className="font-mono text-[12px] text-faint break-all">{txHash.slice(0, 20)}…</p>
                 )}
                 <button className="btn-gold" onClick={() => { setStep('pools'); setTxHash(null) }}>
                   Back to Earn
@@ -628,7 +628,7 @@ export default function EarnPage() {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: '0.8125rem', color: 'var(--muted)', flexShrink: 0 }}>{label}</span>
       <span style={{ fontSize: '0.875rem', textAlign: 'right', wordBreak: 'break-all' }}>{value}</span>
     </div>
   )

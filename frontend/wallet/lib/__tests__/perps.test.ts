@@ -6,7 +6,6 @@ import { nativeToScVal, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk'
 import fixtures from './fixtures/perps-testnet.json'
 import {
   formatPnl,
-  formatPrice,
   formatUsdc,
   leverageOf,
   openProblem,
@@ -22,10 +21,12 @@ import {
   wholeCents,
   type PerpsMarket,
 } from '../perps'
+import { DEFAULT_MARKET } from '../perpsMarkets'
 
 const scval = (base64: string) => xdr.ScVal.fromXDR(base64, 'base64')
 const net = { rpcUrl: 'https://rpc.invalid', networkPassphrase: 'Test SDF Network ; September 2015' }
 const OWNER = 'GCUDJVB7XYPYOX6QUJVQSVWFX35FUTBKDCFEOJVJ6AI2DMGGDFXMPGMK'
+const MARKET = DEFAULT_MARKET.contract
 const USDC = 10_000_000n
 
 describe('reading the deployed market', () => {
@@ -121,7 +122,7 @@ describe('openProblem', () => {
   })
 
   it('says what is wrong, in the order a person can fix it', () => {
-    expect(openProblem({ ...ok, market: { ...market, price: null } })).toMatch('no agreed XLM price')
+    expect(openProblem({ ...ok, market: { ...market, price: null } })).toMatch('no agreed price for this market')
     expect(openProblem({ ...ok, collateral: null })).toBe('Enter how much USDC to put in.')
     expect(openProblem({ ...ok, collateral: 0n })).toBe('Enter how much USDC to put in.')
     expect(openProblem({ ...ok, leverage: 11 })).toBe('Choose leverage from 1x to 10x.')
@@ -157,7 +158,7 @@ describe('readHoldings', () => {
     jest
       .spyOn(SorobanRpc.Server.prototype, 'simulateTransaction')
       .mockResolvedValue({ transactionData: {}, result: { retval: scval(fixtures.quotes) } } as never)
-    const [holding] = await readHoldings(net, OWNER)
+    const [holding] = await readHoldings(net, MARKET, OWNER)
     expect(holding.position.id).toBe(2n)
     expect(holding.quote?.equity).toBe(9_959_999n)
   })
@@ -167,7 +168,7 @@ describe('readHoldings', () => {
       .spyOn(SorobanRpc.Server.prototype, 'simulateTransaction')
       .mockResolvedValueOnce({ error: 'HostError: Error(Contract, #1)' } as never)
       .mockResolvedValueOnce({ transactionData: {}, result: { retval: scval(fixtures.positions) } } as never)
-    const holdings = await readHoldings(net, OWNER)
+    const holdings = await readHoldings(net, MARKET, OWNER)
     expect(simulate).toHaveBeenCalledTimes(2)
     expect(holdings).toEqual([{ position: expect.objectContaining({ id: 2n }), quote: null }])
   })
@@ -176,7 +177,7 @@ describe('readHoldings', () => {
     jest
       .spyOn(SorobanRpc.Server.prototype, 'simulateTransaction')
       .mockResolvedValue({ error: 'HostError: Error(Contract, #7)' } as never)
-    await expect(readHoldings(net, OWNER)).rejects.toThrow('That position is already closed.')
+    await expect(readHoldings(net, MARKET, OWNER)).rejects.toThrow('That position is already closed.')
   })
 })
 
@@ -216,7 +217,7 @@ describe('amounts for people', () => {
     expect(parseUsdc('')).toBeNull()
   })
 
-  it('shows amounts, gains and prices', () => {
+  it('shows amounts and gains', () => {
     expect(formatUsdc(49_499_986n)).toBe('4.95')
     expect(formatUsdc(250_000n)).toBe('0.025')
     expect(formatUsdc(3_000_520_014n)).toBe('300.052')
@@ -225,7 +226,6 @@ describe('amounts for people', () => {
     expect(formatPnl(4_200_000n)).toBe('+0.42')
     expect(formatPnl(-10_800_000n)).toBe('-1.08')
     expect(formatPnl(0n)).toBe('0.00')
-    expect(formatPrice(11_963_246_771_929n)).toBe('$0.1196')
     // To the cent, money held or due is rounded down.
     expect(formatUsdc(12_374_999n, 2)).toBe('1.24')
     expect(formatUsdc(wholeCents(12_374_999n), 2)).toBe('1.23')

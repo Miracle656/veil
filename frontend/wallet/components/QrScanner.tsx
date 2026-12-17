@@ -146,7 +146,7 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
         width: '100%',
         maxWidth: 360,
         background: 'var(--near-black)',
-        border: '1px solid var(--border-dim)',
+        border: '1px solid var(--line)',
         borderRadius: 24,
         padding: '1.25rem 1.25rem 1.5rem',
       }}>
@@ -154,7 +154,7 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
           <span style={{
             fontFamily: 'Lora, Georgia, serif', fontWeight: 600,
-            fontSize: '1.125rem', color: 'var(--off-white)',
+            fontSize: '1.125rem', color: 'var(--fg)',
           }}>
             Scan Recipient QR
           </span>
@@ -163,7 +163,7 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
             aria-label="Close scanner"
             style={{
               background: 'none', border: 'none', cursor: 'pointer',
-              color: 'var(--off-white)', fontSize: '1.5rem', lineHeight: 1, padding: '0.25rem',
+              color: 'var(--fg)', fontSize: '1.5rem', lineHeight: 1, padding: '0.25rem',
             }}
           >
             ×
@@ -199,14 +199,14 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
         {error ? (
           <p style={{
             marginTop: '0.875rem', fontSize: '0.8125rem',
-            color: 'rgba(246,247,248,0.6)', textAlign: 'center',
+            color: 'var(--muted)', textAlign: 'center',
           }}>
             {error}
           </p>
         ) : (
           <p style={{
             marginTop: '0.875rem', fontSize: '0.75rem',
-            color: 'rgba(246,247,248,0.35)', textAlign: 'center',
+            color: 'var(--faint)', textAlign: 'center',
           }}>
             Point camera at a Stellar address QR code (G... or C...) or payment request
           </p>
@@ -218,11 +218,11 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
             display: 'flex', alignItems: 'center', gap: '0.5rem',
             marginBottom: '0.625rem',
           }}>
-            <div style={{ flex: 1, height: 1, background: 'rgba(246,247,248,0.15)' }} aria-hidden="true" />
-            <span style={{ fontSize: '0.6875rem', color: 'rgba(246,247,248,0.4)', whiteSpace: 'nowrap' }}>
+            <div style={{ flex: 1, height: 1, background: 'var(--line)' }} aria-hidden="true" />
+            <span style={{ fontSize: '0.6875rem', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
               or type / paste address
             </span>
-            <div style={{ flex: 1, height: 1, background: 'rgba(246,247,248,0.15)' }} aria-hidden="true" />
+            <div style={{ flex: 1, height: 1, background: 'var(--line)' }} aria-hidden="true" />
           </div>
 
           <form onSubmit={handleManualSubmit} noValidate>
@@ -230,7 +230,7 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
               htmlFor="qr-manual-address"
               style={{
                 display: 'block', fontSize: '0.6875rem',
-                color: 'rgba(246,247,248,0.5)', marginBottom: '0.375rem',
+                color: 'var(--muted)', marginBottom: '0.375rem',
               }}
             >
               Stellar address
@@ -248,10 +248,10 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
               style={{
                 width: '100%',
                 boxSizing: 'border-box',
-                background: 'rgba(246,247,248,0.06)',
-                border: `1px solid ${manualError ? 'rgba(255,80,80,0.6)' : 'rgba(246,247,248,0.15)'}`,
+                background: 'var(--field)',
+                border: `1px solid ${manualError ? 'rgba(255,80,80,0.6)' : 'var(--line)'}`,
                 borderRadius: '0.5rem',
-                color: 'var(--off-white)',
+                color: 'var(--fg)',
                 fontSize: '0.8125rem',
                 padding: '0.5rem 0.75rem',
                 outline: 'none',
@@ -299,7 +299,7 @@ type Corner = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight'
 function CornerBracket({ corner }: { corner: Corner }) {
   const size = 20
   const thickness = 2
-  const color = 'var(--gold)'
+  const color = 'var(--accent)'
 
   const styles: Record<Corner, React.CSSProperties> = {
     topLeft:     { top: 0, left: 0, borderTop: `${thickness}px solid ${color}`, borderLeft: `${thickness}px solid ${color}` },

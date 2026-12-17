@@ -153,7 +153,7 @@ export function ConnectInvoke({
 
       <div
         style={{
-          border: '1px solid rgba(255,255,255,0.14)',
+          border: '1px solid var(--line)',
           borderRadius: 12,
           padding: '0.85rem 0.9rem',
           display: 'flex',

@@ -1,0 +1,167 @@
+/* ── Receive: primary spending QR + compact contract row ─────────────── */
+.vw-spendcard {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 24px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.vw-spendcard__label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg);
+  text-align: center;
+}
+.vw-spendcard__sub {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.vw-qrframe {
+  background: #ffffff;
+  border-radius: 16px;
+  padding: 16px;
+  margin-top: 18px;
+}
+.vw-qrframe canvas {
+  display: block;
+  width: min(200px, calc(100vw - 8rem)) !important;
+  height: auto !important;
+}
+.vw-spendcard__addr {
+  font-family: var(--font-inconsolata), 'Inconsolata', monospace;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  word-break: break-all;
+  line-height: 1.6;
+  margin-top: 16px;
+  width: 100%;
+}
+.vw-recv-tiles {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  margin-top: 18px;
+}
+.vw-recv-tile {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 8px;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
+}
+.vw-recv-tile:active { transform: scale(0.97); }
+.vw-recv-tile:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+.vw-recv-tile svg { color: var(--accent); }
+.vw-recv-tile__face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.vw-recv-swap {
+  animation: vw-recv-swap 220ms var(--ease);
+}
+@keyframes vw-recv-swap {
+  from { opacity: 0; filter: blur(2px); }
+  to   { opacity: 1; filter: blur(0); }
+}
+.vw-recv-tile--gold {
+  background: var(--gold);
+  color: var(--near-black);
+  border-color: var(--gold);
+  font-weight: 600;
+}
+.vw-recv-tile--gold svg { color: var(--near-black); }
+.vw-recv-tile--gold:active { transform: scale(0.97); }
+.vw-contract-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px 16px;
+  width: 100%;
+  text-align: left;
+  color: var(--fg);
+  cursor: pointer;
+  transition: border-color 120ms var(--ease), transform 120ms var(--ease);
+}
+.vw-contract-row:active { transform: scale(0.97); }
+.vw-contract-row__badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(183,172,232,0.12);
+  border: 1px solid rgba(183,172,232,0.3);
+  color: var(--lilac);
+}
+.vw-contract-row__copy {
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--field);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vw-recv-swap { animation: none; }
+  .vw-recv-tile:active,
+  .vw-recv-tile--gold:active,
+  .vw-contract-row:active { transform: none; }
+}
+
+
+/* ── Receive: address on the left, what it does on the right ───────────── */
+.vw-recv-row { display: flex; gap: 20px; align-items: flex-start; }
+.vw-recv-main { flex: 0 0 560px; max-width: 560px; min-width: 0; }
+.vw-recv-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.vw-recv-auto {
+  background: rgba(0,167,181,0.07);
+  border: 1px solid rgba(0,167,181,0.28);
+  border-radius: 20px;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vw-recv-auto__head {
+  font-family: var(--font-lora), 'Lora', Georgia, serif;
+  font-weight: 600;
+  font-size: 19px;
+  line-height: 1.35;
+  color: var(--fg);
+}
+.vw-recv-auto__body { font-size: 13px; line-height: 1.6; color: var(--muted); }
+
+@media (max-width: 1023px) {
+  .vw-recv-row { flex-direction: column; }
+  .vw-recv-main { flex: 1 1 auto; max-width: none; width: 100%; }
+}

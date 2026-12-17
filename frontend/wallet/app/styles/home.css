@@ -1,0 +1,105 @@
+/* Home (app/dashboard/page.tsx, components/PortfolioSummary.tsx). Opens on the
+   money: Veil's silver card across the column, then what you hold and what
+   happened, then the places to go next. */
+
+/* Something to settle first: what it is on the left, its button on the right. */
+.vw-prompt { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; margin-bottom: 20px; padding: 24px 64px 24px 28px; border-radius: 28px; }
+.vw-prompt__text { flex: 1 1 420px; display: grid; gap: 6px; min-width: 0; max-width: 78ch; }
+.vw-prompt__go { display: flex; flex-wrap: wrap; gap: 10px; }
+.vw-prompt__close { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 44px; height: 44px; color: var(--muted); }
+.vw-prompt__close:hover { color: var(--fg); }
+@media (max-width: 640px) { .vw-prompt { padding: 22px 20px; } .vw-prompt__text { flex-basis: 100%; } .vw-prompt .veil-h3 { padding-right: 36px; } }
+
+/* The card. Its light runs on a separate layer above the metal and below the
+   words, and the words are ink because the metal is light where they stand. */
+.vw-silver {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  gap: 28px;
+  padding: 26px 24px 24px;
+  border-radius: 28px;
+}
+.vw-silver > * { position: relative; }
+.vw-silver__sheen { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.5) 38%, transparent 47%); }
+.vw-silver__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.vw-silver__label { font-size: 1.0625rem; font-weight: 600; }
+/* Near-black at full strength: this is small text on mid-grey metal. */
+.vw-silver__status { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; min-height: 22px; font-size: 0.9375rem; }
+.vw-silver__status button { min-height: 24px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.vw-silver__amountrow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 20px; margin-top: -10px; }
+.vw-silver__delta { font-size: 1.0625rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vw-silver__delta--up { color: #00464D; }
+.vw-silver__delta--down { color: #7A0C10; }
+.vw-silver__foot { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 22px 40px; }
+.vw-silver__buckets { display: flex; flex-wrap: wrap; gap: 12px 40px; }
+.vw-silver__buckets dt { font-size: 0.9375rem; }
+.vw-silver__buckets dd { margin-top: 2px; font-size: 1.1875rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vw-silver__go { display: flex; flex-wrap: wrap; gap: 10px; }
+.vw-silver__reserve { font-size: 0.9375rem; line-height: 1.5; }
+@media (min-width: 900px) {
+  .vw-silver { gap: 40px; padding: 36px 40px 38px; border-radius: 32px; }
+}
+@media (max-width: 480px) { .vw-silver__go > * { flex: 1 1 40%; padding-inline: 16px; } }
+
+/* What you hold, wide, and what happened beside it. Holdings come second in
+   the page and first on screen: after the balance, a screen reader should meet
+   the activity. Stacked, both take the whole width. */
+.vw-dash-row { display: flex; align-items: flex-start; gap: 56px; margin-top: 48px; }
+.vw-dash-row > .vw-rail { order: -1; flex: 1; min-width: 0; }
+.vw-dash-row > .vw-center-col { flex: 0 0 380px; min-width: 0; }
+@media (max-width: 1180px) { .vw-dash-row { gap: 40px; } .vw-dash-row > .vw-center-col { flex-basis: 320px; } }
+@media (max-width: 1023px) {
+  .vw-dash-row { flex-direction: column; align-items: stretch; margin-top: 40px; }
+  .vw-dash-row > .vw-center-col, .vw-dash-row > .vw-rail { flex: 0 0 auto; width: 100%; }
+}
+.vw-dash-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 10px; }
+
+/* A row is a button; the cost recorder some rows carry sits under it, outside
+   the button, so the line around both owns the hairline. */
+.vw-assetline { border-bottom: 1px solid var(--line); }
+.vw-assetline:last-child { border-bottom: 0; }
+.vw-assetrow { border-bottom: 0; }
+button.vw-assetrow { cursor: pointer; }
+button.vw-assetrow:hover .vw-assetrow__name { text-decoration: underline; text-underline-offset: 3px; }
+.vw-assetgroup { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 22px 0 2px; font-size: 0.9375rem; color: var(--muted); }
+.vw-assetgroup h3 { font-weight: 500; }
+.vw-assetrow__who { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.vw-assetrow__who > span > * { display: block; }
+.vw-assetrow__worth { display: grid; justify-items: end; gap: 2px; flex-shrink: 0; font-size: 1.0625rem; font-weight: 600; }
+.vw-assetrow__flag { margin-left: 10px; font-size: 0.8125rem; font-weight: 600; color: var(--down); }
+.vw-assetrow__warn { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; font-weight: 400; color: var(--muted); }
+.vw-assetrow__warn svg { flex-shrink: 0; }
+.vw-assetrow__id { font-family: var(--font-inconsolata), Inconsolata, monospace; font-size: 0.8125rem; color: var(--faint); overflow-wrap: anywhere; }
+.vw-assetrow__name { overflow: hidden; font-size: 1.0625rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.vw-assetrow__sub { overflow: hidden; font-size: 0.9375rem; color: var(--muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.vw-assetline__basis { max-width: 320px; margin: -4px 0 14px auto; font-size: 0.8125rem; line-height: 1.5; color: var(--muted); text-align: right; }
+
+.vw-basis { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; margin-top: 8px; }
+.vw-basis label { display: flex; align-items: center; gap: 8px; }
+.vw-basis input { width: 96px; min-height: 36px; padding: 4px 12px; border: 1.5px solid var(--edge); border-radius: 100px; background: var(--field); color: var(--fg); font-size: 0.9375rem; outline: none; }
+.vw-basis input:focus { border-color: var(--focus); }
+.vw-assetfoot { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px 24px; padding-top: 18px; }
+.vw-assetfoot > div { display: grid; justify-items: end; gap: 4px; font-size: 0.8125rem; color: var(--faint); text-align: right; }
+
+/* DeFi, in DeFi mode: what works first on the left, the rest as a list. */
+.vw-defi { margin-top: 20px; }
+.vw-defi__first { display: grid; justify-items: start; align-content: start; gap: 14px; }
+.vw-defi__first .veil-btn { margin-top: 10px; }
+.vw-defi__list { align-self: stretch; list-style: none; }
+.vw-defi__list a { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; }
+.vw-defi__list a > span:first-child { display: grid; gap: 2px; min-width: 0; }
+.vw-defi__list svg { flex-shrink: 0; transition: transform 220ms var(--ease); }
+.vw-defi__list a:hover svg { transform: translate(2px, -2px); }
+.vw-defi__list a:hover .vw-defi__name { text-decoration: underline; text-underline-offset: 3px; }
+.vw-defi__name { font-size: 1.0625rem; font-weight: 600; }
+.vw-defi__sum, .vw-defi__state { font-size: 0.9375rem; line-height: 1.45; color: var(--muted); }
+.vw-defi__state { flex-shrink: 0; }
+@media (min-width: 900px) {
+  .vw-defi { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; }
+  .vw-defi__list { margin: -14px 0; }
+}
+
+.vw-home-next { display: grid; gap: 20px; margin-top: 48px; }
+/* The screens the menu does not carry. */
+.vw-more { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }

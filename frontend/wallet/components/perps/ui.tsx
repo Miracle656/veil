@@ -1,18 +1,18 @@
 /**
- * Small pieces shared by the perps screen's panels (app/perps): dense, numeric
- * and in Veil's colours, with teal for long and gains and red for short and
- * losses.
+ * Small pieces shared by the parts of the perps screen (app/perps). Teal is a
+ * long or a gain, coral a short or a loss, in the shade that reads on the
+ * ground they stand on (app/globals.css).
  */
 import { formatPnl, formatUsdc } from '@/lib/perps'
 import { formatGuardPrice } from '@/lib/priceGuard'
 
-export const UP_TEXT = 'text-teal'
-export const DOWN_TEXT = 'text-[#E5484D]'
+export const UP_TEXT = 'text-up'
+export const DOWN_TEXT = 'text-down'
 
-/** A colour for a gain (teal), a loss (red) or nothing (white). */
+/** A colour for a gain, a loss, or nothing. */
 export function signTone(value: bigint | number | null): string {
-  if (value === null) return 'text-off-white'
-  return value > 0 ? UP_TEXT : value < 0 ? DOWN_TEXT : 'text-off-white'
+  if (value === null) return 'text-fg'
+  return value > 0 ? UP_TEXT : value < 0 ? DOWN_TEXT : 'text-fg'
 }
 
 /** Commas in a number's whole part: "45763.56" → "45,763.56". */
@@ -64,14 +64,10 @@ export function bpsPercent(bps: bigint): string {
   return `${(Number(bps) / 100).toFixed(2)}%`
 }
 
-/** "Long 5x" in teal or "Short 10x" in red. */
+/** "Long 5x" on teal or "Short 10x" on coral. */
 export function SideBadge({ long, leverage }: { long: boolean; leverage?: number }) {
   return (
-    <span
-      className={`text-[11px] font-semibold px-1.5 py-[1px] rounded-[4px] ${
-        long ? 'text-teal bg-[rgba(0,167,181,0.14)]' : 'text-[#E5484D] bg-[rgba(229,72,77,0.14)]'
-      }`}
-    >
+    <span className={`veil-side ${long ? 'on-teal' : 'on-coral'}`}>
       {long ? 'Long' : 'Short'}
       {leverage ? ` ${leverage}x` : ''}
     </span>

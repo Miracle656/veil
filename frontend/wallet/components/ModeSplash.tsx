@@ -19,8 +19,7 @@ import { createPortal } from 'react-dom'
 import { usePathname } from 'next/navigation'
 
 import { NAV_DEFI, NAV_MAIN, type NavItem } from '@/components/navItems'
-import { VeilMark } from '@/components/ui/VeilMark'
-import { DEFI_FEATURES, type DefiStatus } from '@/lib/defiFeatures'
+import { DEFI_FEATURES, DEFI_STATUS_LABEL } from '@/lib/defiFeatures'
 import { registerModeSplash, setWalletMode, type ModeFollowUp, type WalletMode } from '@/lib/walletMode'
 
 /** How long each part lasts, in milliseconds. The mode changes when the fade in ends. */
@@ -32,8 +31,6 @@ export const SPLASH_TIMING = { fadeIn: 280, hold: 1400, fadeOut: 420 } as const
  * ends it at once.
  */
 export const SPLASH_LANDING_LIMIT = 20_000
-
-const STATUS_WORD: Record<DefiStatus, string> = { building: 'Being built', testnet: 'Testnet', live: 'Live' }
 
 /** The everyday screens Basic is for, as the menu names them. */
 const BASIC_SCREENS = ['/send', '/receive', '/swap', '/earn', '/buy-ngn', '/bills']
@@ -59,7 +56,7 @@ export function splashItems(mode: WalletMode): { item: NavItem; status: string |
   return NAV_DEFI.filter((i) => i.href !== '/defi').map((item) => {
     const slug = item.href.startsWith('/defi/') ? item.href.slice('/defi/'.length) : null
     const feature = slug ? DEFI_FEATURES.find((f) => f.slug === slug) : undefined
-    return { item, status: feature ? STATUS_WORD[feature.status] : null }
+    return { item, status: feature ? DEFI_STATUS_LABEL[feature.status] : null }
   })
 }
 
@@ -169,23 +166,19 @@ export function ModeSplash() {
         copy &&
         createPortal(
           <div
-            className="veil-mode-splash"
+            className={`veil-mode-splash ${shown.mode === 'defi' ? 'on-gold' : 'on-sand'}`}
             data-mode={shown.mode}
             data-phase={shown.phase}
             data-testid="mode-splash"
             aria-hidden="true"
             onClick={() => steps.current.finish(true)}
           >
-            <div className="veil-mode-splash__glow" />
             <div className="veil-mode-splash__card">
-              <VeilMark size={44} color="var(--splash-accent)" className="mx-auto" />
-              <p className="veil-mode-splash__eyebrow">Switching to</p>
               <p className="veil-mode-splash__title">{copy.title}</p>
               <p className="veil-mode-splash__lede">{copy.lede}</p>
               <ul className="veil-mode-splash__items">
                 {splashItems(shown.mode).map(({ item, status }, i) => (
                   <li key={item.href} className="veil-mode-splash__item" style={{ ['--i' as string]: i }}>
-                    <item.Icon size={15} strokeWidth={1.75} aria-hidden="true" />
                     <span>{item.label}</span>
                     {status && <span className="veil-mode-splash__status">{status}</span>}
                   </li>

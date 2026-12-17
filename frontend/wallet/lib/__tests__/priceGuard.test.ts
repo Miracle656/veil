@@ -3,7 +3,7 @@
  */
 import { Address, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk'
 
-import { formatGuardPrice, parseGuardPrice, stellarAssetKey } from '../priceGuard'
+import { formatGuardPrice, guardAssetKey, parseGuardPrice } from '../priceGuard'
 
 const EURC = 'CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ'
 
@@ -16,8 +16,15 @@ const priceData = (price: bigint, timestamp: bigint) =>
 
 describe('the price guard, read from the wallet', () => {
   it('asks for a Stellar asset by its contract, as SEP-40 spells it', () => {
-    expect(scValToNative(stellarAssetKey(EURC))).toEqual(['Stellar', EURC])
-    expect(Address.fromScVal(stellarAssetKey(EURC).vec()![1]).toString()).toBe(EURC)
+    const key = guardAssetKey({ stellar: EURC })
+    expect(scValToNative(key)).toEqual(['Stellar', EURC])
+    expect(Address.fromScVal(key.vec()![1]).toString()).toBe(EURC)
+  })
+
+  it('asks for an asset that is not on Stellar by its symbol', () => {
+    const key = guardAssetKey({ symbol: 'BTC' })
+    expect(key.vec()!.map((part) => part.switch().name)).toEqual(['scvSymbol', 'scvSymbol'])
+    expect(scValToNative(key)).toEqual(['Other', 'BTC'])
   })
 
   it('reads an agreed price', () => {

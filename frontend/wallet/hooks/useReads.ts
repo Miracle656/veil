@@ -4,6 +4,8 @@ import { useCallback, useRef, useState } from 'react'
 export interface Read<T> {
   /** Undefined until it has been read once. */
   value?: T
+  /** When `value` was read, in Unix milliseconds. */
+  at?: number
   error?: unknown
 }
 
@@ -16,8 +18,8 @@ export function isPending(read: Read<unknown> | undefined): boolean {
  * Reads kept by name. One that fails keeps the value before it beside the
  * error, and an answer that arrives after a later one's is dropped.
  */
-export function useReads<T>() {
-  const [reads, setReads] = useState<Record<string, Read<T>>>({})
+export function useReads<T>(initial: Record<string, Read<T>> = {}) {
+  const [reads, setReads] = useState(initial)
   const asked = useRef(0)
   const shown = useRef<Record<string, number>>({})
 
@@ -30,9 +32,9 @@ export function useReads<T>() {
     }
     try {
       const value = await reading
-      show(() => ({ value }))
+      show(() => ({ value, at: Date.now() }))
     } catch (error) {
-      show((before) => ({ value: before?.value, error }))
+      show((before) => ({ ...before, error }))
     }
   }, [])
 

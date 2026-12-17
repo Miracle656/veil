@@ -4,7 +4,7 @@
  * The perps screen's order ticket for a market: long or short, leverage, how
  * much USDC to put in, what that opens, and the button that opens it.
  */
-import { Row, panel, tabularNums } from '@/components/defi/screen'
+import { Row } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
 import { formatUsdc, percentFrom, wholeCents, type OpenPreview } from '@/lib/perps'
 import type { PerpsMarketInfo } from '@/lib/perpsMarkets'
@@ -77,94 +77,64 @@ export function OrderTicket({
       : null
 
   return (
-    <section aria-label="Open a position" data-area={area} className={`${panel} p-4 min-w-0`}>
-      <div role="radiogroup" aria-label="Long or short" className="grid grid-cols-2 gap-1 p-1 rounded-[12px] bg-surface-md">
-        {(['long', 'short'] as const).map((s) => {
-          const on = side === s
-          const fill = s === 'long' ? 'bg-teal' : 'bg-[#E5484D]'
-          return (
-            <button
-              key={s}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => onSide(s)}
-              className={`py-2 rounded-[9px] text-[13px] font-semibold transition-colors ${
-                on ? `${fill} text-near-black` : 'text-white/55 hover:text-off-white'
-              }`}
-            >
+    <section aria-label="Open a position" data-area={area} className="veil-form on-sand">
+      <div>
+        <div role="radiogroup" aria-label="Long or short" className="veil-seg veil-seg--wide" data-side={side}>
+          {(['long', 'short'] as const).map((s) => (
+            <button key={s} type="button" role="radio" aria-checked={side === s} onClick={() => onSide(s)}>
               {s === 'long' ? 'Long' : 'Short'}
             </button>
-          )
-        })}
+          ))}
+        </div>
+        <p className="veil-hint">Gains when {info.code}’s price {long ? 'rises' : 'falls'}.</p>
       </div>
-      <p className="mt-2 text-[11px] text-white/40">Gains when {info.code}’s price {long ? 'rises' : 'falls'}.</p>
 
-      <div className="mt-4 flex items-center justify-between text-[12px]">
-        <span className="text-white/45">Leverage</span>
-        <span className={`text-off-white font-semibold ${tabularNums}`}>{leverage}x</span>
+      <div>
+        <div className="veil-form__line">
+          <label htmlFor="perps-margin">Margin</label>
+          <span>
+            {heldPending ? <Pending width="2.8em" /> : held === undefined ? '—' : held === null ? '0.00' : formatUsdc(wholeCents(held), 2)} USDC to spend
+          </span>
+        </div>
+        <div className="veil-form__amount">
+          <input
+            id="perps-margin"
+            inputMode="decimal"
+            autoComplete="off"
+            value={amount}
+            onChange={(e) => onAmount(e.target.value)}
+            className="veil-amount"
+          />
+          <span>USDC</span>
+        </div>
+        <div className="veil-form__picks">
+          {SHARES.map((p) => (
+            <button key={p} type="button" disabled={!held} onClick={() => onShare(p)} className="veil-chip">
+              {p === 100 ? 'Max' : `${p}%`}
+            </button>
+          ))}
+        </div>
       </div>
-      <div role="radiogroup" aria-label="Leverage" className="mt-2 grid grid-cols-5 gap-1">
-        {LEVERAGES.map((l) => {
-          const on = leverage === l
-          return (
-            <button
-              key={l}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => onLeverage(l)}
-              className={`py-1.5 rounded-[8px] border text-[12px] ${tabularNums} transition-colors ${
-                on ? 'border-gold text-gold bg-[rgba(253,218,36,0.08)]' : 'border-border-dim text-white/55 hover:text-off-white'
-              }`}
-            >
+
+      <div>
+        <div className="veil-form__line">
+          <span>Leverage</span>
+          <span>{leverage}x</span>
+        </div>
+        <div role="radiogroup" aria-label="Leverage" className="veil-seg veil-seg--wide">
+          {LEVERAGES.map((l) => (
+            <button key={l} type="button" role="radio" aria-checked={leverage === l} onClick={() => onLeverage(l)}>
               {l}x
             </button>
-          )
-        })}
+          ))}
+        </div>
       </div>
 
-      <div className="mt-4 flex justify-between text-[12px]">
-        <label htmlFor="perps-margin" className="text-white/45">
-          Margin
-        </label>
-        <span className="text-white/45">
-          Available{' '}
-          <span className={`text-off-white ${tabularNums}`}>
-            {heldPending ? <Pending width="2.8em" /> : held === undefined ? '—' : held === null ? '0.00' : formatUsdc(wholeCents(held), 2)} USDC
-          </span>
-        </span>
-      </div>
-      <div className="mt-2 flex items-center rounded-[10px] border border-border-dim bg-surface-md focus-within:border-gold">
-        <input
-          id="perps-margin"
-          inputMode="decimal"
-          autoComplete="off"
-          value={amount}
-          onChange={(e) => onAmount(e.target.value)}
-          className={`flex-1 min-w-0 bg-transparent px-3 py-2.5 text-[15px] text-off-white outline-none ${tabularNums}`}
-        />
-        <span className="pr-3 text-[12px] text-white/45">USDC</span>
-      </div>
-      <div className="mt-2 grid grid-cols-4 gap-1">
-        {SHARES.map((p) => (
-          <button
-            key={p}
-            type="button"
-            disabled={!held}
-            onClick={() => onShare(p)}
-            className="py-1.5 rounded-[8px] border border-border-dim text-[11px] text-white/55 hover:text-off-white disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {p === 100 ? 'Max' : `${p}%`}
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-4 pt-2 border-t border-border-dim">
+      <dl className="veil-rows">
         <Row label="Position size">
           {preview ? `${formatUsdc(preview.size, 2)} USDC` : none}
           {sizeInAsset && (
-            <span className="block text-[11px] text-white/40">
+            <span className="veil-form__aside">
               ≈ {sizeInAsset} {info.code}
             </span>
           )}
@@ -172,13 +142,10 @@ export function OrderTicket({
         <Row label="Entry price">{price !== null ? usd(price, info.digits) : none}</Row>
         <Row label="Liquidation price">
           {preview && liquidationMove !== null ? (
-            <>
-              <span className="text-[#FF8A80]">{usd(preview.liquidationPrice, info.digits)}</span>{' '}
-              <span className="text-white/40">
-                ({liquidationMove > 0 ? '+' : ''}
-                {liquidationMove.toFixed(1)}%)
-              </span>
-            </>
+            <span className="text-down">
+              {usd(preview.liquidationPrice, info.digits)} ({liquidationMove > 0 ? '+' : ''}
+              {liquidationMove.toFixed(1)}%)
+            </span>
           ) : (
             none
           )}
@@ -186,37 +153,24 @@ export function OrderTicket({
         <Row label="Opening fee">{preview ? `${formatUsdc(preview.openFee)} USDC` : none}</Row>
         <Row label="Closing fee">{preview ? `${formatUsdc(preview.closeFee)} USDC` : none}</Row>
         <Row label="Holding fee">{preview ? `${formatUsdc(preview.holdFeePerDay)} USDC a day` : none}</Row>
-      </div>
+      </dl>
 
-      {problem && (
-        <p className="mt-3 text-[12px] leading-relaxed text-[#FF8A80]" role="alert">
-          {problem}
-        </p>
-      )}
-      {short && (
-        <button
-          type="button"
-          onClick={onTestUsdc}
-          disabled={busy !== null}
-          className="mt-3 w-full py-2.5 rounded-[12px] border border-gold text-gold text-[13px] font-semibold hover:bg-[rgba(253,218,36,0.08)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          {busy === 'faucet' ? 'Getting test USDC…' : testUsdcLabel}
+      <div className="veil-form__go">
+        {problem && (
+          <p className="veil-error" role="alert">
+            {problem}
+          </p>
+        )}
+        {short && (
+          <button type="button" onClick={onTestUsdc} disabled={busy !== null} className="btn-ghost">
+            {busy === 'faucet' ? 'Getting test USDC…' : testUsdcLabel}
+          </button>
+        )}
+        <button type="button" onClick={onOpen} disabled={!ready || !!problem || busy !== null} className="btn-gold">
+          {busy === 'open' ? 'Opening…' : `Open ${leverage}x ${side}`}
         </button>
-      )}
-
-      <button
-        type="button"
-        onClick={onOpen}
-        disabled={!ready || !!problem || busy !== null}
-        className={`mt-4 w-full py-3 rounded-[12px] text-[14px] font-semibold text-near-black transition-opacity disabled:opacity-40 disabled:cursor-not-allowed ${
-          long ? 'bg-teal hover:opacity-90' : 'bg-[#E5484D] hover:opacity-90'
-        }`}
-      >
-        {busy === 'open' ? 'Opening…' : `Open ${leverage}x ${side}`}
-      </button>
-      <p className="mt-2 text-[11px] leading-relaxed text-white/40">
-        Your passkey confirms it. Test USDC has no value; the network fee is paid in test XLM.
-      </p>
+        <p className="veil-hint">Your passkey confirms it. Test USDC has no value, and the network fee is paid in test XLM.</p>
+      </div>
     </section>
   )
 }

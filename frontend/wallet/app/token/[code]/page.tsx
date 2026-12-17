@@ -393,7 +393,7 @@ export default function TokenPage() {
                       {formatWhen(tx.timestamp) ? ` · ${formatWhen(tx.timestamp)}` : ''}
                     </span>
                   </span>
-                  <Amount className={`text-sm font-semibold shrink-0 ${dir === 'in' ? 'text-teal' : 'text-off-white'}`}>
+                  <Amount className={`text-sm font-semibold shrink-0 ${dir === 'in' ? 'text-up' : 'text-fg'}`}>
                     {(dir === 'in' ? '+' : '-') + formatTxAmount(amount) + ' ' + code}
                   </Amount>
                 </Row>

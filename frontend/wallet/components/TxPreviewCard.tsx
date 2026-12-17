@@ -86,7 +86,7 @@ export function TxPreviewCard({
         role="alert"
         style={{
           ...cardStyle,
-          border: '1px solid var(--border-dim)',
+          border: '1px solid var(--line)',
           borderLeft: '3px solid #e5484d',
         }}
       >
@@ -115,7 +115,7 @@ export function TxPreviewCard({
 
   return (
     <div style={cardStyle} aria-label="Transaction preview">
-      <p style={{ margin: 0, fontWeight: 600, color: 'var(--off-white)' }}>
+      <p style={{ margin: 0, fontWeight: 600, color: 'var(--fg)' }}>
         Review transaction
       </p>
 
@@ -176,7 +176,7 @@ function Row({
       <span
         style={{
           fontWeight: 600,
-          color: accent ? 'var(--gold)' : 'var(--off-white)',
+          color: accent ? 'var(--accent)' : 'var(--fg)',
           textAlign: 'right',
           wordBreak: 'break-word',
         }}
@@ -195,8 +195,8 @@ function shorten(value: string | null): string {
 }
 
 const cardStyle: CSSProperties = {
-  background: 'var(--surface)',
-  border: '1px solid var(--border-dim)',
+  background: 'var(--card)',
+  border: '1px solid var(--line)',
   borderRadius: '0.75rem',
   padding: '1rem 1.25rem',
   maxWidth: 480,
@@ -204,6 +204,6 @@ const cardStyle: CSSProperties = {
 
 const mutedStyle: CSSProperties = {
   margin: 0,
-  color: 'var(--warm-grey)',
+  color: 'var(--muted)',
   fontSize: '0.875rem',
 }

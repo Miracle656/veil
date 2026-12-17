@@ -3,18 +3,30 @@ import { TextDecoder, TextEncoder } from 'util'
 // @stellar/stellar-sdk needs these at module load; jsdom omits them.
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 
 import { GuardPanel } from '../perps/GuardPanel'
 import { MarketBar } from '../perps/MarketBar'
 import { OrderTicket } from '../perps/OrderTicket'
-import { PositionsPanel } from '../perps/PositionsPanel'
+import { PositionsPanel, closingKey, type HeldPosition } from '../perps/PositionsPanel'
 import { PriceChart, type ChartLine } from '../perps/PriceChart'
-import type { PerpsHolding, PerpsMarket } from '../../lib/perps'
+import { previewOpen, type PerpsMarket } from '../../lib/perps'
+import { DEFAULT_MARKET, type PerpsMarketInfo } from '../../lib/perpsMarkets'
 import type { GuardInspection, GuardVerdict, ReadingState } from '../../lib/priceGuard'
 
 const dollars = (price: number) => BigInt(Math.round(price * 1e6)) * 10n ** 8n
 const usdc = (amount: number) => BigInt(Math.round(amount * 1e7))
+
+const XLM = DEFAULT_MARKET
+/** A market priced in the tens of thousands, whatever the wallet lists. */
+const BTC: PerpsMarketInfo = {
+  ...XLM,
+  slug: 'btc',
+  code: 'BTC',
+  name: 'Bitcoin',
+  digits: 2,
+  chart: { pair: 'BTC/USD', venue: 'Kraken', kraken: 'XBTUSD' },
+}
 
 const market: PerpsMarket = {
   guard: 'C',
@@ -31,22 +43,34 @@ const market: PerpsMarket = {
 
 const NOW = 1_765_900_000
 
-function holding(id: bigint, entry: number, { pnl, equity, liquidatable }: { pnl: number; equity: bigint; liquidatable: boolean }): PerpsHolding {
+function held(
+  id: bigint,
+  entry: number,
+  { pnl, equity, liquidatable }: { pnl: number; equity: bigint; liquidatable: boolean },
+  info = XLM,
+): HeldPosition {
   const position = { id, owner: 'G', long: true, collateral: usdc(2), size: usdc(20), entryPrice: dollars(entry), openedAt: NOW }
   const quote = { position, price: dollars(0.109), pnl: usdc(pnl), holdFee: 0n, closeFee: 0n, equity, liquidationPrice: dollars(entry * 0.91), liquidatable }
-  return { position, quote }
+  return { position, quote, info, market }
 }
+const level = { pnl: 0, equity: usdc(1.9), liquidatable: false }
 
 const inspected = (verdict: GuardVerdict, states: ReadingState[], price: bigint | null = null): GuardInspection => ({
   verdict,
   price,
   timestamp: NOW,
-  readings: states.map((state, i) => ({ source: ['Reflector', 'RedStone', 'Chainlink'][i], state, price: dollars(0.12), time: NOW })),
+  readings: states.map((state, i) => ({ source: XLM.sources[i], state, price: dollars(0.12), time: NOW })),
 })
 
 describe('MarketBar', () => {
+  const bar = (props: Partial<React.ComponentProps<typeof MarketBar>> = {}) =>
+    render(
+      <MarketBar
+        info={XLM} onChoose={jest.fn()} market={market} pending={false} inspection={null} guardPending={false} change={null} {...props}
+      />,
+    )
   const oracles = (inspection: GuardInspection | null) => {
-    const { unmount } = render(<MarketBar market={market} pending={false} inspection={inspection} guardPending={false} change={null} />)
+    const { unmount } = bar({ inspection })
     const text = screen.getByText('Oracles').nextElementSibling!.textContent
     unmount()
     return text
@@ -58,59 +82,133 @@ describe('MarketBar', () => {
     expect(oracles(inspected('FeedsDisagree', ['Fresh', 'Fresh', 'Fresh']))).toBe('Paused')
     expect(oracles(null)).toBe('—')
   })
+
+  it('names the market, and opens the list of them', () => {
+    const onChoose = jest.fn()
+    bar({ info: BTC, onChoose, market: { ...market, price: dollars(45_763.56) }, change: -1.2 })
+    const name = screen.getByRole('button', { name: /^BTC-USD/ })
+    expect(screen.getByRole('heading', { level: 1 }).contains(name)).toBe(true)
+    screen.getByText('$45,763.56')
+    screen.getByText('-1.20% in 24 hours')
+    fireEvent.click(name)
+    expect(onChoose).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells a market without an agreed price from one that was not read', () => {
+    const { unmount } = bar({ market: { ...market, price: null } })
+    screen.getByText('Paused')
+    unmount()
+    bar({ market: null })
+    expect(screen.queryByText('Paused')).toBeNull()
+  })
 })
 
 describe('GuardPanel', () => {
   it('claims no agreement it could not read', () => {
-    render(<GuardPanel inspection={null} failed />)
+    render(<GuardPanel info={XLM} inspection={null} failed />)
     screen.getByText('The guard could not be read just now.')
     expect(screen.queryByText('Agreed')).toBeNull()
+  })
+
+  it('says why nothing trades when the oracles do not agree', () => {
+    render(<GuardPanel info={XLM} inspection={inspected('FeedsDisagree', ['Fresh', 'Outlier', 'Outlier'])} failed={false} />)
+    screen.getByText('The oracles disagree, so nothing trades until they agree again.')
+    expect(screen.getAllByText('Outlier')).toHaveLength(2)
+    screen.getByText(/agree within 1\.5%\.$/)
   })
 })
 
 describe('PositionsPanel', () => {
-  const open = (holdings: PerpsHolding[]) =>
+  const open = (positions: HeldPosition[], props: Partial<React.ComponentProps<typeof PositionsPanel>> = {}) =>
     render(
       <PositionsPanel
-        tab="positions" onTab={jest.fn()} holdings={holdings} holdingsFailed={false} market={market} busy={null}
-        onClose={jest.fn()} trades={null} tradesFailed={false} owner="G"
+        info={XLM} tab="positions" onTab={jest.fn()} positions={positions} positionsPending={false} positionsUnread={[]}
+        market={market} busy={null} onClose={jest.fn()} onMarket={jest.fn()} trades={null} tradesFailed={false} owner="G" {...props}
       />,
     )
 
   it('numbers each position, and names the ones that can be liquidated', () => {
-    const losing = holding(14n, 0.115, { pnl: -1.04, equity: usdc(0.9), liquidatable: false })
-    const { unmount } = open([holding(13n, 0.12, { pnl: -1.83, equity: usdc(0.1), liquidatable: true }), losing])
+    const losing = held(14n, 0.115, { pnl: -1.04, equity: usdc(0.9), liquidatable: false })
+    const { unmount } = open([held(13n, 0.12, { pnl: -1.83, equity: usdc(0.1), liquidatable: true }), losing])
     const rows = screen.getAllByRole('row').slice(1)
     expect(rows.map((row) => row.textContent!.match(/#\d+/)![0])).toEqual(['#13', '#14'])
-    expect(screen.getByRole('alert').textContent).toMatch(/^Position #13 has reached its liquidation price/)
+    expect(screen.getByRole('alert').textContent).toMatch(/^XLM-USD #13 has reached its liquidation price/)
     unmount()
     open([losing])
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('never promises more than closing pays', () => {
-    open([holding(13n, 0.11, { pnl: 0, equity: 12_374_999n, liquidatable: false })])
+    open([held(13n, 0.11, { pnl: 0, equity: 12_374_999n, liquidatable: false })])
     expect(screen.getAllByRole('row')[1].textContent).toContain('$1.23')
     expect(document.body.textContent).not.toContain('$1.24')
+  })
+
+  it('keeps positions with the same number in two markets apart', () => {
+    const onClose = jest.fn()
+    const both = [held(1n, 0.11, level), held(1n, 45_000, level, BTC)]
+    const { unmount } = open(both, { onClose })
+    expect(screen.getAllByRole('row')[2].textContent).toContain('$45,000.00')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close BTC-USD position 1' })[0])
+    expect(onClose).toHaveBeenCalledWith(both[1])
+    unmount()
+
+    open(both, { busy: closingKey(BTC, 1n) })
+    const closing = (pair: string) => screen.getAllByRole('button', { name: `Close ${pair} position 1` })[0].textContent
+    expect([closing('XLM-USD'), closing('BTC-USD')]).toEqual(['Close', 'Closing…'])
+  })
+
+  it('does not take positions it could not read for none', () => {
+    const { unmount } = open([])
+    screen.getByText(/^No open positions/)
+    unmount()
+    open([], { positionsUnread: [XLM] })
+    expect(screen.queryByText(/^No open positions/)).toBeNull()
+    screen.getByText('Your XLM-USD positions could not be read just now.')
   })
 })
 
 describe('OrderTicket', () => {
-  it('never shows more than the account holds', () => {
+  const ticket = (props: Partial<React.ComponentProps<typeof OrderTicket>> = {}) =>
     render(
       <OrderTicket
-        side="long" onSide={jest.fn()} leverage={5} onLeverage={jest.fn()} amount="2" onAmount={jest.fn()} held={99_874_999n}
-        heldPending={false} pending={false} onShare={jest.fn()} preview={null} price={null} sizeXlm={null} problem={null}
-        busy={null} ready onOpen={jest.fn()} onTestUsdc={jest.fn()} testUsdcLabel="Get 10 test USDC"
+        info={XLM} side="long" onSide={jest.fn()} leverage={5} onLeverage={jest.fn()} amount="2" onAmount={jest.fn()}
+        held={99_874_999n} heldPending={false} pending={false} onShare={jest.fn()} preview={null} price={null} problem={null}
+        busy={null} ready onOpen={jest.fn()} onTestUsdc={jest.fn()} testUsdcLabel="Get 10 test USDC" {...props}
       />,
     )
-    expect(screen.getByText(/^Available/).textContent).toBe('Available 9.98 USDC')
+
+  it('never shows more than the account holds', () => {
+    ticket()
+    expect(screen.getByText(/USDC to spend$/).textContent).toBe('9.98 USDC to spend')
+  })
+
+  it('gives the size in the asset to four digits that matter, however dear it is', () => {
+    const size = (price: number, info: PerpsMarketInfo) => {
+      const at = dollars(price)
+      const { unmount } = ticket({ info, price: at, preview: previewOpen(market.config, usdc(2), 5, true, at) })
+      const text = screen.getByText(/^≈/).textContent
+      unmount()
+      return text
+    }
+    expect(size(0.12, XLM)).toMatch(/^≈ \d\d\.\d\d XLM$/)
+    expect(size(45_763.56, BTC)).toMatch(/^≈ 0\.000\d{4} BTC$/)
+  })
+
+  it('offers test USDC only to an account that has too little for the trade', () => {
+    const at = dollars(0.12)
+    const preview = previewOpen(market.config, usdc(2), 5, true, at)
+    const { unmount } = ticket({ price: at, preview })
+    expect(screen.queryByRole('button', { name: 'Get 10 test USDC' })).toBeNull()
+    unmount()
+    ticket({ price: at, preview, held: usdc(1) })
+    screen.getByRole('button', { name: 'Get 10 test USDC' })
   })
 })
 
 describe('PriceChart', () => {
-  it('points up to a price above those shown, however far a nearer line stretched the range', () => {
-    // jsdom lays nothing out: report a size once the chart asks for one.
+  /** jsdom lays nothing out: gives the chart its size once it asks for one. */
+  function draw(info: PerpsMarketInfo, averages: number[], lines: ChartLine[]) {
     let report = () => {}
     globalThis.ResizeObserver = class {
       constructor(observed: ResizeObserverCallback) {
@@ -120,18 +218,26 @@ describe('PriceChart', () => {
       unobserve() {}
       disconnect() {}
     }
-    const candles = [0.118, 0.1195, 0.121, 0.122].map((average, i) => ({
+    const candles = averages.map((average, i) => ({
       time: i * 900_000, open: average, high: average, low: average, close: average, average, volume: 1, trades: 1,
     }))
-    const line = (price: number, label: string): ChartLine => ({ price, label, tone: 'dim' })
-    render(
-      <PriceChart
-        candles={candles} intervalMs={900_000} error={null} onRetry={jest.fn()}
-        lines={[line(0.1243, 'Liq. #3'), line(0.1246, 'Liq. if opened'), line(0.08, 'Entry #2')]}
-      />,
-    )
+    render(<PriceChart market={info} candles={candles} intervalMs={900_000} error={null} onRetry={jest.fn()} lines={lines} />)
     act(() => report())
+  }
+  const line = (price: number, label: string): ChartLine => ({ price, label, tone: 'dim' })
+
+  it('points up to a price above those shown, however far a nearer line stretched the range', () => {
+    draw(XLM, [0.118, 0.1195, 0.121, 0.122], [line(0.1243, 'Liq. #3'), line(0.1246, 'Liq. if opened'), line(0.08, 'Entry #2')])
     screen.getByText(/^↑ Liq\. if opened/)
     screen.getByText(/^↓ Entry #2/)
+  })
+
+  it('writes the prices of a dear asset in full, and gives them the room', () => {
+    draw(BTC, [45_600, 45_700, 45_800, 45_750], [line(45_763.56, 'Guard price'), line(39_000, 'Liq. #1')])
+    const chart = screen.getByRole('img', { name: /^BTC’s average price on Kraken .* latest 45,750\.00 US dollars$/ })
+    const price = [...chart.querySelectorAll('text')].find((t) => t.textContent === '45,763.56')!
+    // The axis begins 10px before its text: nine characters need more than the usual 72px.
+    expect(700 - Number(price.getAttribute('x')) + 10).toBeGreaterThan(80)
+    screen.getByText('↓ Liq. #1 39,000.00')
   })
 })

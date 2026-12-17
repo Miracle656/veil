@@ -34,7 +34,7 @@ const MARKS: Record<string, { disc: string; shapes: Shape[] }> = {
 
 export function AssetMark({ code, size = 32 }: { code: string; size?: number }) {
   const mark = MARKS[code]
-  if (!mark) return <TokenIcon code={code} size={size} />
+  if (!mark) return <TokenIcon code={code} size={size} alt="" />
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false" className="shrink-0">
       <circle cx={16} cy={16} r={16} fill={mark.disc} />

@@ -510,7 +510,7 @@ export default function SwapPage() {
             background: 'none',
             border: 'none',
             cursor: 'pointer',
-            color: 'var(--off-white)',
+            color: 'var(--fg)',
             display: 'flex',
             alignItems: 'center',
             gap: '0.375rem',
@@ -718,7 +718,7 @@ export default function SwapPage() {
                 className="card"
                 style={{ background: 'rgba(255,0,0,0.05)', border: '1px solid rgba(255,0,0,0.1)' }}
               >
-                <p className="text-[13px] text-teal text-center">
+                <p className="text-[13px] text-up text-center">
                   {errorMsg}
                 </p>
               </div>
@@ -832,7 +832,7 @@ export default function SwapPage() {
               <div className="spinner spinner-light" />
             </div>
             <p className="font-medium">Waiting for passkey…</p>
-            <p className="text-[13px] text-[rgba(246,247,248,0.4)] mt-2">
+            <p className="text-[13px] text-muted mt-2">
               Approve with your passkey to continue
             </p>
           </Card>
@@ -841,10 +841,10 @@ export default function SwapPage() {
         {step === 'done' && (
           <Card className="flex flex-col gap-5 items-center text-center">
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
+              <circle cx="20" cy="20" r="19" stroke="var(--up)" strokeWidth="1.5" />
               <path
                 d="M13 20.5l5 5 9-9"
-                stroke="var(--teal)"
+                stroke="var(--up)"
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -855,7 +855,7 @@ export default function SwapPage() {
                 Swap successful
               </p>
               {txHash && (
-                <p className="font-mono text-[12px] text-[rgba(246,247,248,0.35)] mt-2 break-all">
+                <p className="font-mono text-[12px] text-faint mt-2 break-all">
                   {txHash.slice(0, 20)}...
                 </p>
               )}
@@ -868,10 +868,10 @@ export default function SwapPage() {
 
         {step === 'error' && (
           <Card className="flex flex-col gap-5 items-center text-center">
-            <div className="text-teal text-[2.5rem]">!</div>
+            <div className="text-up text-[2.5rem]">!</div>
             <div>
               <p className="font-medium">Swap failed</p>
-              <p className="text-[13px] text-[rgba(246,247,248,0.4)] mt-2">
+              <p className="text-[13px] text-muted mt-2">
                 {errorMsg}
               </p>
             </div>
@@ -888,7 +888,7 @@ export default function SwapPage() {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between items-start gap-4">
-      <span className="text-[13px] text-[rgba(246,247,248,0.4)] shrink-0">
+      <span className="text-[13px] text-muted shrink-0">
         {label}
       </span>
       <span className="text-[14px] text-right break-all">

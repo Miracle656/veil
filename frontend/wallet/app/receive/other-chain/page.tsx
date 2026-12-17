@@ -9,20 +9,20 @@
  * burn made elsewhere, or one still waiting when the page was closed, can be
  * pasted in and delivered.
  *
- * On screen it is a transfer ticket beside the way the USDC comes in, drawn as
- * a bridge that follows the transfer (components/defi/BridgeRoute.tsx).
+ * On screen it is the transfer, as one form, beside the stops the USDC makes on
+ * its way in, which follow the transfer (components/defi/BridgeRoute.tsx).
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
-import { ArrowDown, Check, ChevronDown, Clock, Link2, Zap } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronDown, Link2 } from 'lucide-react'
 
 import { BridgeRoute, type BridgeStage } from '@/components/defi/BridgeRoute'
 import { ChainMark } from '@/components/defi/ChainMark'
 import { ChainPicker } from '@/components/defi/ChainPicker'
-import { MarkBackdrop } from '@/components/defi/MarkBackdrop'
+import { Shout } from '@/components/defi/Shout'
 import { Pending, TokenIcon } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { USDC_TESTNET_ISSUER } from '@/lib/assets'
@@ -64,7 +64,7 @@ type Flow = 'send' | 'finish' | 'paste'
 type Transfer = { chain: SourceChain; hash: string }
 
 const ORDER: Record<Phase, number> = { idle: -1, approving: 0, burning: 1, attesting: 2, delivered: 3 }
-/** Where the bridge shows the transfer at each phase. */
+/** Where the way in shows the transfer at each phase. */
 const STAGE: Record<Phase, BridgeStage> = {
   idle: 'rest',
   approving: 'leaving',
@@ -75,14 +75,13 @@ const STAGE: Record<Phase, BridgeStage> = {
 const short = (text: string) => `${text.slice(0, 6)}…${text.slice(-6)}`
 /** A Stellar address as the sidebar writes it, so the two can be matched. */
 const shortStellar = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`
-const enter = (step: number) => ({ '--d': step }) as CSSProperties
 /** CCTP's 6-decimal USDC units as text. */
 const usdc = (units: bigint) => formatStellarUsdc(units * STELLAR_UNITS_PER_CCTP_UNIT)
 
 /** A transfer's own transaction, in its chain's explorer. */
 function SourceLink({ chain, hash }: Transfer) {
   return (
-    <a href={`${chain.explorer}/tx/${hash}`} target="_blank" rel="noreferrer">
+    <a href={`${chain.explorer}/tx/${hash}`} target="_blank" rel="noreferrer" className="veil-inline veil-mono">
       {short(hash)}
     </a>
   )
@@ -323,16 +322,16 @@ export default function OtherChainPage() {
 
   /** Progress, error and result of the flow, shown where it started. */
   const status = (
-    <div className="veil-bridge-status" aria-live="polite">
+    <div className="veil-progress" aria-live="polite">
       {inFlight && (
-        <ol className="veil-bridge-steps">
+        <ol>
           {steps.map((step, i) => {
             if (i < firstStep) return null
             const state = ORDER[phase] > i ? 'done' : ORDER[phase] === i ? 'now' : 'later'
             return (
               <li key={step} data-state={state}>
-                <span className="veil-bridge-steps__dot" aria-hidden="true">
-                  {state === 'done' ? <Check size={11} strokeWidth={3} /> : null}
+                <span className={state === 'now' ? 'spinner' : 'veil-progress__dot'} aria-hidden="true">
+                  {state === 'done' ? <Check size={13} strokeWidth={3} /> : null}
                 </span>
                 <span>
                   {step}
@@ -344,41 +343,50 @@ export default function OtherChainPage() {
         </ol>
       )}
       {!result && !error && waiting && (
-        <p className="veil-bridge-hint">
+        <p className="veil-small">
           {waiting}
           {!inFlight && ' Check the chain, or try again later.'}
         </p>
       )}
       {phase === 'attesting' && (
-        <button type="button" className="veil-bridge-quiet" disabled={stopping} onClick={onStop}>
+        <button type="button" className="veil-btn veil-btn--sm veil-btn--line" disabled={stopping} onClick={onStop}>
           {stopping ? 'Stopping…' : 'Stop waiting'}
         </button>
       )}
 
       {error && (
-        <p className="veil-bridge-error" role="alert">
+        <p className="veil-error" role="alert">
           {error}
         </p>
       )}
 
       {result && (
-        <div className="veil-bridge-result">
+        <div className="veil-progress__result on-teal">
           <p role="status">
             {result.status === 'delivered'
               ? `Delivered ${result.amount} USDC to ${who(result.recipient)}. Veil paid the Stellar fee of ${result.feeXlm} XLM.`
               : `This transfer was already delivered: ${result.amount} USDC to ${who(result.recipient)}.`}
           </p>
           {result.recipient === walletAddress() && (
-            <p className="veil-bridge-hint">
+            <p className="veil-small">
               Home shows it in your wallet address and offers to move it to your spending account, where Send, Swap and
               Pay can use it.
             </p>
           )}
-          <p className="veil-bridge-links">
-            {ours(result.recipient) && <Link href="/dashboard">See it on Home</Link>}
+          <p className="veil-progress__links">
+            {ours(result.recipient) && (
+              <Link href="/dashboard" className="veil-link">
+                See it on Home
+              </Link>
+            )}
             {result.status === 'delivered' && (
-              <a href={`https://stellar.expert/explorer/testnet/tx/${result.hash}`} target="_blank" rel="noreferrer">
-                The delivery on Stellar Expert
+              <a
+                href={`https://stellar.expert/explorer/testnet/tx/${result.hash}`}
+                target="_blank"
+                rel="noreferrer"
+                className="veil-link"
+              >
+                The delivery on Stellar Expert <ArrowUpRight size={18} aria-hidden="true" />
               </a>
             )}
           </p>
@@ -386,7 +394,7 @@ export default function OtherChainPage() {
       )}
 
       {moving && (
-        <p className="veil-bridge-hint">
+        <p className="veil-small">
           {moving.chain.name} transaction <SourceLink {...moving} />
         </p>
       )}
@@ -398,8 +406,8 @@ export default function OtherChainPage() {
   // Circle's times are for its part (developers.circle.com, finality and block
   // confirmations); Veil's delivery on Stellar takes a few seconds more.
   const speeds = [
-    { isFast: true, name: 'Fast', takes: 'Usually under a minute', Icon: Zap },
-    { isFast: false, name: 'Standard', takes: chain.standard, Icon: Clock },
+    { isFast: true, name: 'Fast', takes: 'Usually under a minute' },
+    { isFast: false, name: 'Standard', takes: chain.standard },
   ]
   // The buttons that open the picker stay focusable while locked: a disabled one would drop the focus it holds.
   const choose = () => {
@@ -408,35 +416,35 @@ export default function OtherChainPage() {
   const chainName = (
     <>
       <ChainMark domain={chain.domain} size={20} /> {chain.name}
-      <ChevronDown size={14} strokeWidth={2.2} aria-hidden="true" />
+      <ChevronDown size={16} aria-hidden="true" />
     </>
   )
 
   /** What can be done from here: send, connect a wallet first, or why neither. */
   const action =
     info === null ? (
-      <p className="veil-bridge-note" role="status">
+      <p className="veil-form__part" role="status">
         This server does not deliver deposits from other chains, so nothing sent here would arrive.
       </p>
     ) : hasEvm === false ? (
-      <div className="veil-bridge-note">
+      <div className="veil-form__part">
         <p>
           Sending starts in an EVM wallet, and this browser has none. Open Veil in a browser with MetaMask, or paste a
           transfer you have already made.
         </p>
-        <button type="button" className="veil-bridge-quiet" onClick={copyLink}>
-          {copied ? <Check size={16} aria-hidden="true" /> : <Link2 size={16} aria-hidden="true" />}
+        <button type="button" className="btn-gold" onClick={copyLink}>
+          {copied ? <Check size={18} aria-hidden="true" /> : <Link2 size={18} aria-hidden="true" />}
           {copied ? 'Copied' : 'Copy this page’s address'}
         </button>
       </div>
     ) : !evmAccount ? (
-      <button type="button" className="veil-feature-cta" disabled={locked || !delivering || !hasEvm} onClick={onConnect}>
+      <button type="button" className="btn-gold" disabled={locked || !delivering || !hasEvm} onClick={onConnect}>
         {busy === 'connect' ? 'Connecting…' : 'Connect your EVM wallet'}
       </button>
     ) : (
       <button
         type="button"
-        className="veil-feature-cta"
+        className="btn-gold"
         disabled={locked || arrives === null || arrives <= 0n || !recipient || !delivering}
         onClick={onSend}
       >
@@ -448,24 +456,25 @@ export default function OtherChainPage() {
       </button>
     )
 
-  const ticket = (
+  const form = (
     <section
       aria-labelledby="bridge-ticket"
-      className="veil-feature-ticket veil-bridge-ticket"
-      data-long={Math.max(amountText.length, arrivesText.length) > 8 || undefined}
+      data-area="form"
+      className="veil-form on-sand"
+      data-long={Math.max(amountText.length, arrivesText.length) > 10 || undefined}
     >
       <h2 id="bridge-ticket" className="sr-only">
         Your transfer
       </h2>
 
-      <div className="veil-bridge-box is-field">
-        <div className="veil-bridge-box__top">
+      <div>
+        <div className="veil-form__line">
           <label htmlFor="cctp-amount">
             You send<span className="sr-only">, in USDC</span>
           </label>
           <button
             type="button"
-            className="veil-bridge-chain is-pick"
+            className="veil-chip"
             aria-haspopup="dialog"
             aria-disabled={locked || undefined}
             onClick={choose}
@@ -474,7 +483,7 @@ export default function OtherChainPage() {
             {chainName}
           </button>
         </div>
-        <div className="veil-bridge-box__amount">
+        <div className="veil-form__amount">
           <input
             id="cctp-amount"
             inputMode="decimal"
@@ -483,21 +492,20 @@ export default function OtherChainPage() {
             value={amountText}
             disabled={locked}
             onChange={(e) => setAmountText(e.target.value)}
+            className="veil-amount"
           />
-          <span className="veil-bridge-token">
-            <TokenIcon code="USDC" size={22} /> USDC
-          </span>
+          <span>USDC</span>
         </div>
         {amount === null && amountText.trim() !== '' ? (
-          <p className="veil-bridge-error">Type an amount of USDC, such as 1 or 2.5.</p>
+          <p className="veil-error mt-3">Type an amount of USDC, such as 1 or 2.5.</p>
         ) : evmAccount ? (
-          <div className="veil-bridge-box__foot">
-            <span className="font-mono">{short(evmAccount)}</span>
+          <div className="veil-crossing__held">
+            <span className="veil-mono">{short(evmAccount)}</span>
             <span>
               {evmUsdc === undefined ? <Pending /> : evmUsdc === null ? 'Balance not read' : `${usdc(evmUsdc)} USDC`}
             </span>
             {evmUsdc ? (
-              <button type="button" disabled={locked} onClick={() => setAmountText(usdc(evmUsdc))}>
+              <button type="button" className="veil-inline" disabled={locked} onClick={() => setAmountText(usdc(evmUsdc))}>
                 Max
               </button>
             ) : null}
@@ -505,36 +513,30 @@ export default function OtherChainPage() {
         ) : null}
       </div>
 
-      <span className="veil-bridge-arrow" aria-hidden="true">
-        <ArrowDown size={16} strokeWidth={2.2} />
-      </span>
-
-      <div className="veil-bridge-box">
-        <div className="veil-bridge-box__top">
+      <div>
+        <div className="veil-form__line">
           <span>{useFast ? 'You receive at least' : 'You receive'}</span>
-          <span className="veil-bridge-chain">
-            <TokenIcon code="XLM" size={18} /> Stellar
+          <span>
+            <TokenIcon code="XLM" size={20} /> Stellar
           </span>
         </div>
-        <div className="veil-bridge-box__amount">
-          <output htmlFor="cctp-amount">
+        <div className="veil-form__amount is-said">
+          <output htmlFor="cctp-amount" className="veil-amount">
             {quoting ? <Pending /> : arrivesText}
           </output>
-          <span className="veil-bridge-token">
-            <TokenIcon code="USDC" size={22} /> USDC
-          </span>
+          <span>USDC</span>
         </div>
-        <p className="veil-bridge-hint">
+        <p className="veil-small">
           {!recipient ? (
             <Pending className="w-full" />
           ) : recipient.kind === 'spending' ? (
             <>
-              In your spending account <b className="font-mono">{shortStellar(recipient.address)}</b>, ready to send, swap
+              In your spending account <b className="veil-mono">{shortStellar(recipient.address)}</b>, ready to send, swap
               and pay with.
             </>
           ) : (
             <>
-              In your wallet address <b className="font-mono">{shortStellar(recipient.address)}</b>. Home then offers to
+              In your wallet address <b className="veil-mono">{shortStellar(recipient.address)}</b>. Home then offers to
               move it to your spending account.
             </>
           )}
@@ -542,13 +544,13 @@ export default function OtherChainPage() {
       </div>
 
       {chain.fast ? (
-        <fieldset className="veil-bridge-speeds" disabled={locked}>
+        <fieldset className="veil-options" disabled={locked}>
           <legend className="sr-only">How fast</legend>
-          {speeds.map(({ isFast, name, takes, Icon }) => {
+          {speeds.map(({ isFast, name, takes }) => {
             // Circle may not be quoting Fast. Then only Standard is on offer.
             const off = isFast && info !== undefined && feeBps === null
             return (
-              <label key={name} className="veil-bridge-speed">
+              <label key={name} className="veil-option">
                 <input
                   type="radio"
                   name="cctp-speed"
@@ -557,7 +559,6 @@ export default function OtherChainPage() {
                   disabled={off}
                   onChange={() => setFast(isFast)}
                 />
-                <Icon size={16} strokeWidth={1.9} aria-hidden="true" />
                 <strong>{name}</strong>
                 <span>{off ? 'Not offered right now' : takes}</span>
               </label>
@@ -566,27 +567,25 @@ export default function OtherChainPage() {
         </fieldset>
       ) : (
         // Circle offers one speed from here.
-        <p className="veil-bridge-speed is-only">
-          <Zap size={16} strokeWidth={1.9} aria-hidden="true" />
-          <strong>{chain.standard}</strong>
-          <span>{chain.name} settles in seconds, so Circle takes no fee.</span>
+        <p className="veil-small">
+          <strong className="text-fg">{chain.standard}.</strong> {chain.name} settles in seconds, so Circle takes no fee.
         </p>
       )}
 
       {chain.comeBack && !quoting && !useFast && (
-        <p className="veil-bridge-hint">
+        <p className="veil-small">
           This screen asks for 30 minutes. If it takes longer, come back here and press Deliver it now.
         </p>
       )}
 
-      <dl className="veil-feature-ticket__rows">
+      <dl className="veil-rows">
         <div>
           <dt>Circle&apos;s fee</dt>
           <dd>{quoting ? <Pending /> : useFast ? `Up to ${usdc(circleFee)} USDC` : 'None'}</dd>
         </div>
         <div>
           <dt>Stellar fee</dt>
-          <dd className="text-teal">Paid by Veil</dd>
+          <dd>Paid by Veil</dd>
         </div>
         <div>
           <dt>Gas on {chain.name}</dt>
@@ -595,26 +594,34 @@ export default function OtherChainPage() {
       </dl>
 
       {arrives !== null && arrives <= 0n && (
-        <p className="veil-bridge-error">Circle&apos;s fee would take all of that. Send more, or choose Standard.</p>
+        <p className="veil-error">Circle&apos;s fee would take all of that. Send more, or choose Standard.</p>
       )}
-      {action}
-      <div aria-live="polite">
-        {!locked &&
-          unfinished.map((left) => (
-            <div key={left.hash} className="veil-bridge-note">
-              <p>
-                Your transfer from {left.chain.name} has not arrived yet: <SourceLink {...left} />
-              </p>
-              <div className="veil-bridge-note__actions">
-                <button type="button" className="veil-bridge-quiet" disabled={!delivering} onClick={() => onFinish(left)}>
-                  Deliver it now
-                </button>
-                <button type="button" className="veil-bridge-quiet" onClick={() => onForget(left)}>
-                  Forget it
-                </button>
+      {/* One part of the form, so the empty live region under the button leaves no gap. */}
+      <div>
+        {action}
+        <div aria-live="polite">
+          {!locked &&
+            unfinished.map((left) => (
+              <div key={left.hash} className="veil-form__part mt-[22px]">
+                <p>
+                  Your transfer from {left.chain.name} has not arrived yet: <SourceLink {...left} />
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="veil-btn veil-btn--sm"
+                    disabled={!delivering}
+                    onClick={() => onFinish(left)}
+                  >
+                    Deliver it now
+                  </button>
+                  <button type="button" className="veil-btn veil-btn--sm veil-btn--line" onClick={() => onForget(left)}>
+                    Forget it
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+        </div>
       </div>
       {(flow === 'send' || flow === 'finish') && status}
     </section>
@@ -622,44 +629,32 @@ export default function OtherChainPage() {
 
   return (
     <div className="veil-feature">
-      <section aria-labelledby="bridge-title" className="veil-feature-hero veil-feature-hero--bridge">
-        <div className="veil-feature-hero__ground" aria-hidden="true" />
-        <MarkBackdrop />
+      <div className="veil-crossing">
+        <header data-area="words" className="veil-crossing__words">
+          <Shout lines={['Bring in', 'USDC *']} thing="USDC" />
+          <p className="veil-lead">From {chain.name} to this wallet. You need no XLM.</p>
+          <ul className="veil-facts">
+            <li>Circle moves it with CCTP</li>
+            <li>Test USDC, which has no value</li>
+          </ul>
+        </header>
 
-        <div className="veil-feature-hero__copy">
-          <p className="veil-feature-eyebrow veil-enter" style={enter(0)}>
-            Cross-chain <span className="veil-feature-status is-testnet">Testnet</span>
-          </p>
-          <h1 id="bridge-title" className="veil-feature-title veil-enter" style={enter(1)}>
-            Bring in USDC
-          </h1>
-          <p className="veil-feature-lead veil-enter" style={enter(2)}>
-            From {chain.name} to this wallet. You need no XLM.
-          </p>
-          <p className="veil-feature-text veil-enter" style={enter(3)}>
-            Approve it in your EVM wallet, such as MetaMask, and Circle moves it across with CCTP. This is testnet, so it
-            uses test USDC, which has no value.
-          </p>
-        </div>
-
-        <div className="veil-feature-hero__visual veil-enter" style={enter(2)}>
-          {isTestnet ? (
-            ticket
-          ) : (
-            <section aria-labelledby="bridge-mainnet" className="veil-feature-ticket veil-bridge-ticket">
-              <h2 id="bridge-mainnet" className="veil-feature-ticket__title">
-                On testnet only for now
-              </h2>
-              <p className="veil-bridge-hint">
-                Deposits from other chains do not work on mainnet yet. Switch the wallet to testnet in Settings to try one
-                with test money.
-              </p>
-              <Link href="/settings" className="veil-feature-cta">
-                Open Settings
-              </Link>
-            </section>
-          )}
-        </div>
+        {isTestnet ? (
+          form
+        ) : (
+          <section aria-labelledby="bridge-mainnet" data-area="form" className="veil-form on-sand">
+            <h2 id="bridge-mainnet" className="veil-h2">
+              On testnet only for now
+            </h2>
+            <p className="veil-text">
+              Deposits from other chains do not work on mainnet yet. Switch the wallet to testnet in Settings to try one
+              with test money.
+            </p>
+            <Link href="/settings" className="btn-gold">
+              Open Settings
+            </Link>
+          </section>
+        )}
 
         <BridgeRoute
           stage={STAGE[phase]}
@@ -667,13 +662,15 @@ export default function OtherChainPage() {
           onPick={isTestnet ? choose : undefined}
           locked={locked}
         />
-      </section>
+      </div>
 
       {isTestnet && (
-        <section aria-labelledby="bridge-paste" className="veil-bridge-paste">
+        <section aria-labelledby="bridge-paste" className="veil-sentit">
           <div>
-            <h2 id="bridge-paste">Already sent it?</h2>
-            <p className="veil-bridge-hint">
+            <h2 id="bridge-paste" className="veil-h2">
+              Already sent it?
+            </h2>
+            <p className="veil-text">
               Paste the {chain.name} transaction of a transfer to Stellar, made here or anywhere else, and Veil delivers it
               to the address it names.
             </p>
@@ -681,7 +678,7 @@ export default function OtherChainPage() {
           <form onSubmit={onPaste}>
             <button
               type="button"
-              className="veil-bridge-quiet is-chain"
+              className="veil-btn veil-btn--line"
               aria-haspopup="dialog"
               aria-disabled={locked || undefined}
               onClick={choose}
@@ -699,8 +696,9 @@ export default function OtherChainPage() {
               value={pasted}
               disabled={locked}
               onChange={(e) => setPasted(e.target.value)}
+              className="input-field mono"
             />
-            <button type="submit" className="veil-bridge-quiet" disabled={locked || !pasted.trim() || !delivering}>
+            <button type="submit" className="veil-btn" disabled={locked || !pasted.trim() || !delivering}>
               {busy === 'paste' ? 'Delivering…' : 'Deliver it'}
             </button>
           </form>

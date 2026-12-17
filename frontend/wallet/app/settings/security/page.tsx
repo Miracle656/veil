@@ -47,23 +47,23 @@ export default function SecuritySettingsPage() {
             type="button"
             onClick={() => router.push('/settings')}
             aria-label="Back to settings"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', padding: 0 }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', padding: 0 }}
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--off-white)' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--fg)' }}>
             Security
           </h1>
         </div>
 
         {/* Auto-lock section */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.5rem' }}>
-          <LockKeyhole size={16} color="var(--gold)" strokeWidth={1.75} />
-          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+          <LockKeyhole size={16} color="var(--accent)" strokeWidth={1.75} />
+          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'var(--muted)' }}>
             Auto-lock
           </p>
         </div>
-        <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', lineHeight: 1.6, marginBottom: '1rem' }}>
+        <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6, marginBottom: '1rem' }}>
           Lock the wallet and require your passkey again after a period of inactivity. Switching
           tabs or apps restarts the timer.
         </p>
@@ -82,20 +82,20 @@ export default function SecuritySettingsPage() {
                   textAlign: 'left',
                   cursor: 'pointer',
                   width: '100%',
-                  background: 'var(--surface)',
-                  border: `1px solid ${isSelected ? 'var(--gold)' : 'var(--border-dim)'}`,
+                  background: 'var(--card)',
+                  border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--line)'}`,
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
                   <div>
-                    <p style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'var(--off-white)' }}>
+                    <p style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'var(--fg)' }}>
                       {optionLabel(option)}
                     </p>
-                    <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.25rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.25rem' }}>
                       {OPTION_DESC[String(option)]}
                     </p>
                   </div>
-                  {isSelected && <Check size={18} color="var(--gold)" strokeWidth={2} style={{ flexShrink: 0 }} />}
+                  {isSelected && <Check size={18} color="var(--accent)" strokeWidth={2} style={{ flexShrink: 0 }} />}
                 </div>
               </button>
             )

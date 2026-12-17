@@ -195,7 +195,7 @@ export default function LockPage() {
 
         <header style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'center' }}>
            {/* Veil wordmark — Anton ALL CAPS per Stellar brand manual */}
-        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '2rem', letterSpacing: '0.08em', color: 'var(--gold)', userSelect: 'none' }}>
+        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '2rem', letterSpacing: '0.08em', color: 'var(--accent)', userSelect: 'none' }}>
           VEIL
         </span>
         </header>
@@ -212,17 +212,17 @@ export default function LockPage() {
           {/* Lock icon */}
           <div style={{
             width: 64, height: 64, borderRadius: '50%',
-            background: 'var(--surface-md)',
+            background: 'var(--field)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}>
-            <LockKeyhole size={28} color="rgba(246,247,248,0.6)" strokeWidth={1.5} />
+            <LockKeyhole size={28} color="var(--muted)" strokeWidth={1.5} />
           </div>
 
           {/* Copy. This screen is both the way back in after the inactivity
               lock and the first screen for anyone returning with a wallet, so
               it does not claim either reason. */}
           <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', letterSpacing: '-0.01em', color: 'var(--off-white)' }}>
+            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', letterSpacing: '-0.01em', color: 'var(--fg)' }}>
               Unlock your wallet
             </h1>
             <p className='text-muted' style={{ lineHeight: 1.55 }}>

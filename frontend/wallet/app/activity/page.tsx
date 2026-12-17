@@ -77,14 +77,14 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
             <span className="font-mono" style={{ fontSize: '14px' }}>
               -{formatTxAmount(tx.amount)} {tx.asset}
             </span>
-            <span className="font-mono" style={{ fontSize: '13px', color: 'var(--teal)' }}>
+            <span className="font-mono" style={{ fontSize: '13px', color: 'var(--up)' }}>
               +{tx.destAmount} {tx.destAsset}
             </span>
           </>
         ) : (
           <span
             className="font-mono"
-            style={{ fontSize: '14px', color: tx.type === 'received' ? 'var(--teal)' : 'var(--off-white)' }}
+            style={{ fontSize: '14px', color: tx.type === 'received' ? 'var(--up)' : 'var(--fg)' }}
           >
             {tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
           </span>
@@ -137,7 +137,7 @@ export default function ActivityPage() {
         {reading && transactions.length === 0 ? (
           <PendingRows count={6} className="vw-listrow" icon={32} />
         ) : rows.length === 0 ? (
-          <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '20px 0' }}>
+          <p style={{ fontSize: '13px', color: 'var(--muted)', padding: '20px 0' }}>
             {transactions.length > 0
               ? 'Nothing matches this filter.'
               : wallet && homeOf(wallet).activity === null

@@ -56,7 +56,7 @@ export function TxDetailSheet({ tx, onClose }: TxDetailSheetProps) {
         style={{
           position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 50,
           background: 'var(--near-black)',
-          borderTop: '1px solid var(--border-dim)',
+          borderTop: '1px solid var(--line)',
           borderRadius: '1rem 1rem 0 0',
           padding: '1.25rem 1.5rem 2rem',
           maxWidth: 480,
@@ -66,7 +66,7 @@ export function TxDetailSheet({ tx, onClose }: TxDetailSheetProps) {
         {/* Drag handle */}
         <div style={{
           width: 40, height: 4,
-          background: 'rgba(246,247,248,0.15)',
+          background: 'var(--line)',
           borderRadius: 2,
           margin: '0 auto 1.5rem',
         }} />
@@ -136,7 +136,7 @@ function DetailRow({
   }
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', flexShrink: 0 }}>
+      <span style={{ fontSize: '0.8125rem', color: 'var(--muted)', flexShrink: 0 }}>
         {label}
       </span>
       {href ? (
@@ -144,7 +144,7 @@ function DetailRow({
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          style={{ ...valueStyle, color: 'var(--gold)', textDecoration: 'none', borderBottom: '1px dotted rgba(253,218,36,0.4)' }}
+          style={{ ...valueStyle, color: 'var(--accent)', textDecoration: 'none', borderBottom: '1px dotted rgba(253,218,36,0.4)' }}
         >
           {value} ↗
         </a>

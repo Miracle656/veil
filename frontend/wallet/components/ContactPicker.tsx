@@ -38,9 +38,9 @@ export function ContactPicker({ onSelect, onClose }: ContactPickerProps) {
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        border: '1px solid var(--border-dim)',
+        border: '1px solid var(--line)',
       }}>
-        <div style={{ padding: '1.5rem', borderBottom: '1px solid var(--border-dim)' }}>
+        <div style={{ padding: '1.5rem', borderBottom: '1px solid var(--line)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
             <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem' }}>
               Contacts
@@ -48,7 +48,7 @@ export function ContactPicker({ onSelect, onClose }: ContactPickerProps) {
             <button
               onClick={onClose}
               aria-label="Close"
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(246,247,248,0.4)', padding: '0.5rem' }}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '0.5rem' }}
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
                 <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
@@ -73,7 +73,7 @@ export function ContactPicker({ onSelect, onClose }: ContactPickerProps) {
             </div>
           ) : filteredContacts.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '3rem 1rem' }}>
-              <p style={{ color: 'rgba(246,247,248,0.4)', fontSize: '0.875rem' }}>
+              <p style={{ color: 'var(--muted)', fontSize: '0.875rem' }}>
                 {searchTerm ? 'No contacts found' : "You haven't saved any contacts yet."}
               </p>
             </div>
@@ -92,7 +92,7 @@ export function ContactPicker({ onSelect, onClose }: ContactPickerProps) {
                     transition: 'border-color 0.2s',
                   }}
                   onMouseEnter={(e) => e.currentTarget.style.borderColor = 'var(--gold)'}
-                  onMouseLeave={(e) => e.currentTarget.style.borderColor = 'var(--border-dim)'}
+                  onMouseLeave={(e) => e.currentTarget.style.borderColor = 'var(--line)'}
                 >
                   <div style={{ fontWeight: 600, fontSize: '0.9375rem', marginBottom: '0.25rem' }}>
                     {contact.name}
@@ -100,7 +100,7 @@ export function ContactPicker({ onSelect, onClose }: ContactPickerProps) {
                   <div style={{
                     fontFamily: 'Inconsolata, monospace',
                     fontSize: '0.75rem',
-                    color: 'rgba(246,247,248,0.4)',
+                    color: 'var(--muted)',
                     wordBreak: 'break-all'
                   }}>
                     {contact.address.slice(0, 12)}...{contact.address.slice(-12)}

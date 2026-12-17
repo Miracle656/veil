@@ -200,14 +200,14 @@ export default function BuyPage() {
       <header className="wallet-nav">
         <button
           onClick={() => { stopPolling(); router.back() }}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
             <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
           Back
         </button>
-        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '1.25rem', letterSpacing: '0.08em', color: 'var(--gold)', userSelect: 'none' }}>
+        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '1.25rem', letterSpacing: '0.08em', color: 'var(--accent)', userSelect: 'none' }}>
           VEIL
         </span>
       </header>
@@ -218,24 +218,24 @@ export default function BuyPage() {
         {step === 'select' && (
           <>
             <div style={{ marginBottom: '2rem' }}>
-              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
+              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', color: 'var(--fg)', marginBottom: '0.375rem' }}>
                 Buy crypto
               </h1>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
                 Choose a provider to fund your spending wallet.
               </p>
             </div>
 
             {!feePayerAddress && (
-              <div style={{ marginBottom: '1.5rem', padding: '1rem 1.25rem', background: 'var(--surface-md)', border: '1px solid var(--border-dim)', borderRadius: '12px' }}>
-                <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', lineHeight: 1.5 }}>
-                  Your spending address isn&apos;t set up yet. Tap <strong style={{ color: 'var(--off-white)' }}>Fund wallet</strong> on the dashboard first so the provider knows where to send your funds.
+              <div style={{ marginBottom: '1.5rem', padding: '1rem 1.25rem', background: 'var(--field)', border: '1px solid var(--line)', borderRadius: '12px' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
+                  Your spending address isn&apos;t set up yet. Tap <strong style={{ color: 'var(--fg)' }}>Fund wallet</strong> on the dashboard first so the provider knows where to send your funds.
                 </p>
               </div>
             )}
 
             {error && (
-              <p style={{ color: 'var(--teal)', fontSize: '0.8125rem', marginBottom: '1rem' }}>{error}</p>
+              <p style={{ color: 'var(--up)', fontSize: '0.8125rem', marginBottom: '1rem' }}>{error}</p>
             )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
@@ -246,20 +246,20 @@ export default function BuyPage() {
                     key={anchor.id}
                     className="card"
                     onClick={() => handleSelectAnchor(anchor)}
-                    style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '1.125rem 1.25rem', cursor: 'pointer', background: 'var(--surface)', border: 'none', textAlign: 'left', width: '100%', borderRadius: '12px' }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '1.125rem 1.25rem', cursor: 'pointer', background: 'var(--card)', border: 'none', textAlign: 'left', width: '100%', borderRadius: '12px' }}
                   >
-                    <span style={{ color: 'var(--gold)', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', width: '2.5rem', height: '2.5rem', borderRadius: '10px', background: 'var(--surface-md)', border: '1px solid var(--border-dim)' }}>
+                    <span style={{ color: 'var(--accent)', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', width: '2.5rem', height: '2.5rem', borderRadius: '10px', background: 'var(--field)', border: '1px solid var(--line)' }}>
                       <Icon />
                     </span>
                     <div>
-                      <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--off-white)', marginBottom: '0.25rem' }}>
+                      <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--fg)', marginBottom: '0.25rem' }}>
                         {anchor.name}
                       </p>
-                      <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.4 }}>
+                      <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.4 }}>
                         {anchor.description}
                       </p>
                     </div>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" style={{ color: 'rgba(246,247,248,0.3)', flexShrink: 0, marginLeft: 'auto' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--faint)', flexShrink: 0, marginLeft: 'auto' }}>
                       <path d="M9 18l6-6-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
                     </svg>
                   </button>
@@ -283,14 +283,14 @@ export default function BuyPage() {
             >
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--gold)' }}>
+                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--accent)' }}>
                     Tokenized US Treasuries
                   </span>
                 </div>
-                <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--off-white)', marginBottom: '2px' }}>
+                <p style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--fg)', marginBottom: '2px' }}>
                   USDY (Ondo US Dollar Yield)
                 </p>
-                <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.4 }}>
+                <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.4 }}>
                   Understand what USDY is, how its value accrues, and its risks before buying.
                 </p>
               </div>
@@ -313,7 +313,7 @@ export default function BuyPage() {
             {/* SEP-24 domain input */}
             {selectedAnchor?.id === 'sep24' && (
               <div className="card" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
-                <label style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--warm-grey)', display: 'block', marginBottom: '0.625rem' }}>
+                <label style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--muted)', display: 'block', marginBottom: '0.625rem' }}>
                   Anchor domain
                 </label>
                 <input
@@ -321,7 +321,7 @@ export default function BuyPage() {
                   placeholder="e.g. testanchor.stellar.org"
                   value={anchorDomain}
                   onChange={e => setAnchorDomain(e.target.value)}
-                  style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '8px', background: 'rgba(246,247,248,0.05)', border: '1px solid var(--border-dim)', color: 'var(--off-white)', fontSize: '0.875rem', fontFamily: 'Inconsolata, monospace', outline: 'none', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '8px', background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--fg)', fontSize: '0.875rem', fontFamily: 'Inconsolata, monospace', outline: 'none', boxSizing: 'border-box' }}
                 />
                 <button
                   className="btn-gold"
@@ -338,18 +338,18 @@ export default function BuyPage() {
         {/* ── Transak opened in new tab ── */}
         {step === 'transak-open' && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', paddingTop: '3rem', gap: '1.5rem' }}>
-            <div style={{ width: '4rem', height: '4rem', borderRadius: '50%', background: 'var(--surface-md)', border: '1px solid var(--border-dim)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--gold)' }}>
+            <div style={{ width: '4rem', height: '4rem', borderRadius: '50%', background: 'var(--field)', border: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--accent)' }}>
                 <rect x="1" y="4" width="22" height="16" rx="2" stroke="currentColor" strokeWidth="1.75"/>
                 <path d="M1 10h22" stroke="currentColor" strokeWidth="1.75"/>
                 <path d="M5 15h4" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"/>
               </svg>
             </div>
             <div>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)', marginBottom: '0.75rem' }}>
                 Transak is open
               </h2>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.6, maxWidth: '280px' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.6, maxWidth: '280px' }}>
                 Complete your purchase in the browser tab that just opened. Come back here when you&apos;re done.
               </p>
             </div>
@@ -365,14 +365,14 @@ export default function BuyPage() {
                   href={transakUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--border-dim)', background: 'transparent', color: 'rgba(246,247,248,0.6)', fontSize: '0.875rem', cursor: 'pointer', textDecoration: 'none', textAlign: 'center' }}
+                  style={{ padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--line)', background: 'transparent', color: 'var(--muted)', fontSize: '0.875rem', cursor: 'pointer', textDecoration: 'none', textAlign: 'center' }}
                 >
                   Reopen Transak
                 </a>
               )}
               <button
                 onClick={() => { setStep('select'); setSelectedAnchor(null) }}
-                style={{ padding: '0.75rem', borderRadius: '0.75rem', border: 'none', background: 'transparent', color: 'rgba(246,247,248,0.4)', fontSize: '0.875rem', cursor: 'pointer' }}
+                style={{ padding: '0.75rem', borderRadius: '0.75rem', border: 'none', background: 'transparent', color: 'var(--muted)', fontSize: '0.875rem', cursor: 'pointer' }}
               >
                 Cancel
               </button>
@@ -384,7 +384,7 @@ export default function BuyPage() {
         {step === 'loading' && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: '4rem', gap: '1rem' }}>
             <div className="spinner spinner-light" style={{ width: '2.5rem', height: '2.5rem' }} />
-            <p style={{ fontSize: '0.9375rem', color: 'rgba(246,247,248,0.55)' }}>
+            <p style={{ fontSize: '0.9375rem', color: 'var(--muted)' }}>
               Connecting to {selectedAnchor?.name ?? 'anchor'}…
             </p>
           </div>
@@ -394,8 +394,8 @@ export default function BuyPage() {
         {step === 'iframe' && iframeUrl && (
           <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 8rem)' }}>
             {txnStatus && (
-              <div style={{ padding: '0.625rem 1rem', marginBottom: '0.75rem', background: 'rgba(246,247,248,0.06)', borderRadius: '8px', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'flex', justifyContent: 'space-between' }}>
-                <span>Status: <strong style={{ color: 'var(--off-white)' }}>{txnStatus.status}</strong></span>
+              <div style={{ padding: '0.625rem 1rem', marginBottom: '0.75rem', background: 'var(--field)', borderRadius: '8px', fontSize: '0.8125rem', color: 'var(--muted)', display: 'flex', justifyContent: 'space-between' }}>
+                <span>Status: <strong style={{ color: 'var(--fg)' }}>{txnStatus.status}</strong></span>
                 {txnStatus.amount_in && <span>{txnStatus.amount_in} {txnStatus.amount_in_asset}</span>}
               </div>
             )}
@@ -408,7 +408,7 @@ export default function BuyPage() {
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.75rem' }}>
               <button
                 onClick={() => { stopPolling(); setStep('select'); setIframeUrl(null); setTxnStatus(null) }}
-                style={{ flex: 1, padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--border-dim)', background: 'transparent', color: 'rgba(246,247,248,0.6)', fontSize: '0.875rem', cursor: 'pointer' }}
+                style={{ flex: 1, padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--line)', background: 'transparent', color: 'var(--muted)', fontSize: '0.875rem', cursor: 'pointer' }}
               >
                 Cancel
               </button>
@@ -417,7 +417,7 @@ export default function BuyPage() {
                   href={`${transferServerUrl}/transaction?id=${txnId}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ flex: 1, padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--border-dim)', background: 'transparent', color: 'rgba(246,247,248,0.6)', fontSize: '0.875rem', cursor: 'pointer', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  style={{ flex: 1, padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--line)', background: 'transparent', color: 'var(--muted)', fontSize: '0.875rem', cursor: 'pointer', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   Check status
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" style={{ marginLeft: '0.375rem' }}>
@@ -432,19 +432,19 @@ export default function BuyPage() {
         {/* ── Success ── */}
         {step === 'success' && (
           <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
-            <div style={{ width: '4rem', height: '4rem', borderRadius: '50%', background: 'var(--surface-md)', border: '1px solid var(--border-dim)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--gold)' }}>
+            <div style={{ width: '4rem', height: '4rem', borderRadius: '50%', background: 'var(--field)', border: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--accent)' }}>
                 <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             </div>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)', marginBottom: '0.75rem' }}>
               Deposit confirmed
             </h2>
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginBottom: '2rem', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '2rem', lineHeight: 1.5 }}>
               Your funds are on their way. It may take a few minutes for the balance to appear.
             </p>
             {txnStatus?.amount_in && (
-              <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.25rem', color: 'var(--gold)', marginBottom: '2rem' }}>
+              <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.25rem', color: 'var(--accent)', marginBottom: '2rem' }}>
                 +{txnStatus.amount_in} {txnStatus.amount_in_asset ?? 'XLM'}
               </p>
             )}
@@ -458,16 +458,16 @@ export default function BuyPage() {
         {step === 'error' && (
           <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
             <div style={{ width: '4rem', height: '4rem', borderRadius: '50%', background: 'rgba(100,200,180,0.1)', border: '1px solid rgba(100,200,180,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--teal)' }}>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--up)' }}>
                 <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.75"/>
                 <path d="M12 8v4M12 16h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
               </svg>
             </div>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)', marginBottom: '0.75rem' }}>
               Something went wrong
             </h2>
             {error && (
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginBottom: '2rem', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '2rem', lineHeight: 1.5 }}>
                 {error}
               </p>
             )}

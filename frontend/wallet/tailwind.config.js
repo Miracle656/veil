@@ -18,10 +18,29 @@ module.exports = {
         'warm-grey':   '#D6D2C4',
         navy:          '#002E5D',
 
-        /* Wallet-specific semantic tokens */
-        'surface':     'rgba(255,255,255,0.03)',
-        'surface-md':  'rgba(255,255,255,0.06)',
-        'border-dim':  'rgba(255,255,255,0.08)',
+        /* Veil's grounds (app/globals.css) */
+        ink:           '#0F0F0F',
+        paper:         '#F6F7F8',
+        sand:          '#E7E3D6',
+        coral:         '#FF8589',
+
+        /* Set by the ground something stands on, so they work on all of them.
+           They take no opacity: `text-muted`, never `text-fg/60`. */
+        page:          'var(--page)',
+        raised:        'var(--surface-raised)',
+        fg:            'var(--fg)',
+        muted:         'var(--muted)',
+        faint:         'var(--faint)',
+        line:          'var(--line)',
+        edge:          'var(--edge)',
+        card:          'var(--card)',
+        field:         'var(--field)',
+        accent:        'var(--accent)',
+        'accent-on':   'var(--accent-on)',
+        chosen:        'var(--chosen)',
+        'chosen-on':   'var(--chosen-on)',
+        up:            'var(--up)',
+        down:          'var(--down)',
       },
       fontFamily: {
         lora:  ['var(--font-lora)', 'Lora', 'Georgia', 'serif'],

@@ -19,7 +19,7 @@ export function PoolStatusNotice({ status }: { status: number | null }) {
         borderRadius: 12,
         border: '1px solid rgba(253,218,36,0.35)',
         background: 'rgba(253,218,36,0.05)',
-        color: 'rgba(246,247,248,0.8)',
+        color: 'var(--fg)',
       }}
     >
       <strong style={{ display: 'block', marginBottom: '0.25rem' }}>{info.label}</strong>

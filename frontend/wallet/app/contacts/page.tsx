@@ -41,7 +41,7 @@ export default function ContactsPage() {
       <nav className="wallet-nav">
         <button
           onClick={() => router.back()}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
             <path d="M10 3L5 8l5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
@@ -72,7 +72,7 @@ export default function ContactsPage() {
           <form className="card" onSubmit={handleAddSubmit} style={{ marginBottom: '2rem' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                   Name
                 </label>
                 <input
@@ -86,7 +86,7 @@ export default function ContactsPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                   Stellar address
                 </label>
                 <input
@@ -99,7 +99,7 @@ export default function ContactsPage() {
               </div>
 
               {error && (
-                <p style={{ fontSize: '0.8125rem', color: 'var(--teal)' }}>{error}</p>
+                <p style={{ fontSize: '0.8125rem', color: 'var(--up)' }}>{error}</p>
               )}
 
               {canSave && (
@@ -121,7 +121,7 @@ export default function ContactsPage() {
             </div>
           ) : contacts.length === 0 ? (
             <div className="card" style={{ textAlign: 'center', padding: '3rem 2rem' }}>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.4)' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
                 No contacts saved yet.
               </p>
             </div>
@@ -132,13 +132,13 @@ export default function ContactsPage() {
                   <p style={{ fontWeight: 600, fontSize: '0.9375rem', marginBottom: '0.125rem' }}>
                     {contact.name}
                   </p>
-                  <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {contact.address.slice(0, 10)}...{contact.address.slice(-10)}
                   </p>
                 </div>
                 <button
                   onClick={() => removeContact(contact.id)}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(246,247,248,0.3)', padding: '0.5rem' }}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--faint)', padding: '0.5rem' }}
                   title="Delete contact"
                 >
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none">

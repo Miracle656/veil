@@ -201,24 +201,24 @@ export default function VeilIansPage() {
   }
 
   return (
-    <main className="min-h-screen bg-near-black font-sans text-off-white">
+    <main className="min-h-screen bg-near-black font-sans text-fg">
       {/* ── nav ────────────────────────────────────────────────── */}
       <header className="flex items-center justify-between px-5 py-5 sm:px-10">
-        <Link href="/" className="flex items-center gap-1 text-gold">
+        <Link href="/" className="flex items-center gap-1 text-accent">
           <Drape />
           <span className="font-anton text-[18px] tracking-[0.08em]">VEIL</span>
         </Link>
         <nav className="flex items-center gap-6 text-[14px] font-medium">
-          <Link href="/dashboard" className="text-off-white/60 transition-colors hover:text-off-white">
+          <Link href="/dashboard" className="text-muted transition-colors hover:text-fg">
             Wallet
           </Link>
-          <Link href="/names" className="text-off-white/60 transition-colors hover:text-off-white">
+          <Link href="/names" className="text-muted transition-colors hover:text-fg">
             Names
           </Link>
-          <span className="text-off-white">Veil-ians</span>
+          <span className="text-fg">Veil-ians</span>
           <a
             href="https://docs.useveilapp.xyz"
-            className="text-off-white/60 transition-colors hover:text-off-white"
+            className="text-muted transition-colors hover:text-fg"
           >
             Docs
           </a>
@@ -229,7 +229,7 @@ export default function VeilIansPage() {
       <section className="px-5 py-[clamp(40px,7vw,90px)] sm:px-10 lg:px-[72px]">
         <div className="mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-[clamp(40px,6vw,88px)] lg:grid-cols-2">
           <div className="flex max-w-[540px] flex-col gap-6">
-            <p className="font-anton text-[14px] tracking-[0.14em] text-gold">VEIL-IANS</p>
+            <p className="font-anton text-[14px] tracking-[0.14em] text-accent">VEIL-IANS</p>
             <h1 className="font-lora text-[clamp(48px,6.4vw,88px)] font-semibold leading-[1.02] tracking-[-0.025em] text-balance">
               Own a{' '}
               <span
@@ -248,7 +248,7 @@ export default function VeilIansPage() {
               your Veil wallet and bought with your passkey.
             </p>
 
-            <div className="flex flex-wrap border-y border-border-dim">
+            <div className="flex flex-wrap border-y border-line">
               <Fact value={String(COLLECTION_SIZE)} label="Pieces" />
               <Fact
                 value={
@@ -277,7 +277,7 @@ export default function VeilIansPage() {
               <button
                 type="button"
                 onClick={() => open(FEATURED)}
-                className="h-[52px] rounded-pill border border-white/[0.16] px-6 text-[15px] font-semibold text-off-white transition-colors hover:border-gold/60"
+                className="h-[52px] rounded-pill border border-line px-6 text-[15px] font-semibold text-fg transition-colors hover:border-gold/60"
               >
                 View #{pad(FEATURED)}
               </button>
@@ -301,7 +301,7 @@ export default function VeilIansPage() {
                   alt={`Veil-ian #${pad(FEATURED)}`}
                   className="block h-full w-full object-cover"
                 />
-                <span className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-3 rounded-[18px] border border-white/10 bg-[rgba(12,12,12,0.78)] py-3 pl-4 pr-3.5 backdrop-blur">
+                <span className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-3 rounded-[18px] border border-line bg-[rgba(12,12,12,0.78)] py-3 pl-4 pr-3.5 backdrop-blur">
                   <span className="flex flex-col gap-0.5 text-left">
                     <span className="text-[15px] font-semibold">Veil-ian #{pad(FEATURED)}</span>
                     <StatusLine shelf={shelfOf(FEATURED)} />
@@ -330,7 +330,7 @@ export default function VeilIansPage() {
         )}
         {collectionId && checkedWallet && !walletAddress && (
           <Notice>
-            <Link href="/" className="text-gold underline-offset-4 hover:underline">
+            <Link href="/" className="text-accent underline-offset-4 hover:underline">
               Open your Veil wallet
             </Link>{' '}
             to buy a piece. You will also need a Veil name.
@@ -339,7 +339,7 @@ export default function VeilIansPage() {
         {collectionId && walletAddress && buyer?.hasName === false && (
           <Notice tone="warn">
             Veil-ians are for name holders.{' '}
-            <Link href="/names" className="text-gold underline-offset-4 hover:underline">
+            <Link href="/names" className="text-accent underline-offset-4 hover:underline">
               Get a Veil name
             </Link>{' '}
             first — one transaction, and you keep the piece afterwards even if the name lapses.
@@ -362,7 +362,7 @@ export default function VeilIansPage() {
       {/* ── the collection ─────────────────────────────────────── */}
       <section
         ref={gridRef}
-        className="border-t border-white/[0.06] px-5 pb-[clamp(88px,10vw,140px)] pt-[clamp(72px,8vw,110px)] sm:px-10 lg:px-[72px]"
+        className="border-t border-line px-5 pb-[clamp(88px,10vw,140px)] pt-[clamp(72px,8vw,110px)] sm:px-10 lg:px-[72px]"
       >
         <div className="mx-auto flex max-w-[1200px] flex-col gap-9">
           <div className="flex flex-wrap items-end justify-between gap-5">
@@ -413,7 +413,7 @@ export default function VeilIansPage() {
                   <button
                     type="button"
                     onClick={() => open(figure.id)}
-                    className="flex w-full flex-col gap-3.5 rounded-3xl border border-border-dim bg-[#141414] p-2.5 pb-4 text-left shadow-[0_20px_50px_rgba(0,0,0,0.45)] transition-[transform,border-color] hover:-translate-y-1.5 hover:border-gold/45"
+                    className="flex w-full flex-col gap-3.5 rounded-3xl border border-line bg-[#141414] p-2.5 pb-4 text-left shadow-[0_20px_50px_rgba(0,0,0,0.45)] transition-[transform,border-color] hover:-translate-y-1.5 hover:border-gold/45"
                   >
                     <div className="relative aspect-[3/4] overflow-hidden rounded-2xl bg-[#1A1A1A]">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -437,7 +437,7 @@ export default function VeilIansPage() {
                         <span className="text-[15px] font-semibold">
                           Veil-ian #{pad(figure.id)}
                         </span>
-                        <span className="font-mono text-[12px] text-off-white/50">1 of 1</span>
+                        <span className="font-mono text-[12px] text-muted">1 of 1</span>
                       </div>
                       {shelf === 'available' && (
                         <span className="text-[17px] font-semibold tabular-nums">
@@ -448,12 +448,12 @@ export default function VeilIansPage() {
                         <span className="text-[13px] text-off-white/[0.58]">Taken</span>
                       )}
                       {shelf === 'yours' && (
-                        <span className="text-[13px] font-semibold text-gold">In your wallet</span>
+                        <span className="text-[13px] font-semibold text-accent">In your wallet</span>
                       )}
                       {shelf === null && (
-                        <span className="text-[13px] text-off-white/40">Availability unknown</span>
+                        <span className="text-[13px] text-muted">Availability unknown</span>
                       )}
-                      <span className="truncate text-[12px] text-off-white/40">
+                      <span className="truncate text-[12px] text-muted">
                         {figure.crown} · {figure.palette}
                       </span>
                     </div>
@@ -466,25 +466,25 @@ export default function VeilIansPage() {
       </section>
 
       {/* ── footer ─────────────────────────────────────────────── */}
-      <footer className="border-t border-white/[0.06] px-5 pb-12 pt-10 sm:px-10 lg:px-[72px]">
+      <footer className="border-t border-line px-5 pb-12 pt-10 sm:px-10 lg:px-[72px]">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-6">
           <div className="flex flex-wrap items-center gap-3.5">
-            <span className="flex items-center gap-1 text-gold">
+            <span className="flex items-center gap-1 text-accent">
               <Drape />
               <span className="font-anton text-[18px] tracking-[0.08em]">VEIL</span>
             </span>
-            <span className="text-[13px] text-off-white/55">Passkey wallet on Stellar</span>
+            <span className="text-[13px] text-muted">Passkey wallet on Stellar</span>
           </div>
           <div className="flex items-center gap-6 text-[14px]">
-            <Link href="/dashboard" className="text-off-white/60 hover:text-off-white">
+            <Link href="/dashboard" className="text-muted hover:text-fg">
               Wallet
             </Link>
-            <a href="https://docs.useveilapp.xyz" className="text-off-white/60 hover:text-off-white">
+            <a href="https://docs.useveilapp.xyz" className="text-muted hover:text-fg">
               Docs
             </a>
             <a
               href="https://github.com/Miracle656/veil"
-              className="text-off-white/60 hover:text-off-white"
+              className="text-muted hover:text-fg"
             >
               GitHub
             </a>
@@ -502,7 +502,7 @@ export default function VeilIansPage() {
             role="dialog"
             aria-modal="true"
             aria-label={`Veil-ian #${pad(chosen.id)}`}
-            className="grid max-h-[calc(100vh-32px)] w-full max-w-[900px] grid-cols-1 gap-6 overflow-y-auto rounded-[32px] border border-white/[0.09] bg-[#141414] p-[18px] shadow-[0_34px_80px_rgba(0,0,0,0.9)] sm:grid-cols-2"
+            className="grid max-h-[calc(100vh-32px)] w-full max-w-[900px] grid-cols-1 gap-6 overflow-y-auto rounded-[32px] border border-line bg-[#141414] p-[18px] shadow-[0_34px_80px_rgba(0,0,0,0.9)] sm:grid-cols-2"
           >
             <div className="overflow-hidden rounded-3xl bg-[#1A1A1A]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -516,7 +516,7 @@ export default function VeilIansPage() {
             <div className="flex flex-col gap-5 p-2 sm:py-4 sm:pr-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="font-anton text-[12px] tracking-[0.14em] text-gold">
+                  <p className="font-anton text-[12px] tracking-[0.14em] text-accent">
                     VEIL-IANS · {pad(chosen.id)} / {COLLECTION_SIZE}
                   </p>
                   <h3 className="mt-1.5 font-lora text-[30px] font-semibold leading-tight">
@@ -528,13 +528,13 @@ export default function VeilIansPage() {
                   type="button"
                   onClick={close}
                   aria-label="Close"
-                  className="rounded-full border border-white/10 px-3 py-1 text-[13px] text-off-white/60 hover:text-off-white"
+                  className="rounded-full border border-line px-3 py-1 text-[13px] text-muted hover:text-fg"
                 >
                   Esc
                 </button>
               </div>
 
-              <dl className="divide-y divide-border-dim border-y border-border-dim text-[14px]">
+              <dl className="divide-y divide-border-dim border-y border-line text-[14px]">
                 <Row label="Price" value={`${price} USDC`} />
                 <Row label="Edition" value="1 of 1" />
                 <Row label="Crown" value={chosen.crown} />
@@ -548,7 +548,7 @@ export default function VeilIansPage() {
 
               {step === 'done' ? (
                 <div className="flex flex-col gap-3">
-                  <p className="text-[15px] text-off-white">
+                  <p className="text-[15px] text-fg">
                     It is now in your Veil wallet, next to your money.
                   </p>
                   <Link
@@ -560,19 +560,19 @@ export default function VeilIansPage() {
                   <button
                     type="button"
                     onClick={close}
-                    className="text-[14px] text-off-white/60 hover:text-off-white"
+                    className="text-[14px] text-muted hover:text-fg"
                   >
                     Back to the collection
                   </button>
                 </div>
               ) : step === 'signing' || step === 'working' ? (
-                <div className="flex flex-col gap-2 rounded-2xl border border-border-dim bg-near-black p-4">
+                <div className="flex flex-col gap-2 rounded-2xl border border-line bg-near-black p-4">
                   <p className="text-[15px] font-medium">
                     {step === 'signing'
                       ? 'Use your fingerprint, face or screen lock to sign.'
                       : `Adding Veil-ian #${pad(chosen.id)} to your wallet`}
                   </p>
-                  <p className="text-[13px] text-off-white/55">
+                  <p className="text-[13px] text-muted">
                     {step === 'signing'
                       ? 'Nothing is charged until you do.'
                       : 'Recording the transfer on Stellar.'}
@@ -581,14 +581,14 @@ export default function VeilIansPage() {
               ) : (
                 <div className="flex flex-col gap-3">
                   {needsTopUp && (
-                    <p className="text-[13px] text-off-white/55">
+                    <p className="text-[13px] text-muted">
                       {formatUsdc(buyer!.topUpStroops)} USDC will move into your wallet first.
                     </p>
                   )}
                   {buyer?.short && (
                     <p className="text-[13px] text-[#FF8A8A]">
                       Not enough USDC —{' '}
-                      <Link href="/buy" className="text-gold underline-offset-4 hover:underline">
+                      <Link href="/buy" className="text-accent underline-offset-4 hover:underline">
                         add money
                       </Link>
                       .
@@ -600,7 +600,7 @@ export default function VeilIansPage() {
                     onComplete={handleBuy}
                   />
                   {!canBuy && chosenShelf === 'sold' && (
-                    <p className="text-[13px] text-off-white/55">
+                    <p className="text-[13px] text-muted">
                       This one is already taken. The others are still there.
                     </p>
                   )}
@@ -609,7 +609,7 @@ export default function VeilIansPage() {
 
               {buyError && <p className="text-[13px] text-[#FF8A8A]">{buyError}</p>}
               {boughtHash && step !== 'done' && (
-                <p className="font-mono text-[11px] text-off-white/40">{boughtHash}</p>
+                <p className="font-mono text-[11px] text-muted">{boughtHash}</p>
               )}
             </div>
           </div>
@@ -636,7 +636,7 @@ function StageCard({ id, className }: { id: number; className: string }) {
   return (
     <div
       aria-hidden
-      className={`absolute aspect-[3/4] w-[min(68%,340px)] scale-[0.84] overflow-hidden rounded-[26px] border border-white/10 opacity-80 blur-[1.5px] brightness-[0.6] shadow-[0_34px_80px_rgba(0,0,0,0.85)] ${className}`}
+      className={`absolute aspect-[3/4] w-[min(68%,340px)] scale-[0.84] overflow-hidden rounded-[26px] border border-line opacity-80 blur-[1.5px] brightness-[0.6] shadow-[0_34px_80px_rgba(0,0,0,0.85)] ${className}`}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={figureImageUrl(id)} alt="" className="block h-full w-full object-cover" />
@@ -660,7 +660,7 @@ function Fact({
       className={[
         'flex flex-col gap-1 py-4',
         grow ? 'flex-[1_1_150px]' : 'flex-[1_1_120px]',
-        divided ? 'border-l border-border-dim pl-5 pr-5 last:pr-0' : 'pr-5',
+        divided ? 'border-l border-line pl-5 pr-5 last:pr-0' : 'pr-5',
       ].join(' ')}
     >
       <span className="whitespace-nowrap text-[24px] font-semibold tabular-nums">{value}</span>
@@ -672,12 +672,12 @@ function Fact({
 function StatusLine({ shelf }: { shelf: Shelf | null }) {
   const [text, colour] =
     shelf === 'available'
-      ? ['Available', 'text-teal']
+      ? ['Available', 'text-up']
       : shelf === 'sold'
-        ? ['Taken', 'text-warm-grey']
+        ? ['Taken', 'text-muted']
         : shelf === 'yours'
-          ? ['In your wallet', 'text-gold']
-          : ['Availability unknown', 'text-off-white/40']
+          ? ['In your wallet', 'text-accent']
+          : ['Availability unknown', 'text-muted']
   return (
     <span className={`mt-1 flex items-center gap-1.5 text-[12px] ${colour}`}>
       <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />
@@ -690,7 +690,7 @@ function Segmented({ children }: { children: React.ReactNode }) {
   return (
     <div
       role="tablist"
-      className="flex gap-[2px] rounded-pill border border-border-dim bg-[#141414] p-1"
+      className="flex gap-[2px] rounded-pill border border-line bg-[#141414] p-1"
     >
       {children}
     </div>
@@ -716,7 +716,7 @@ function SegButton({
       onClick={onClick}
       className={[
         'flex h-9 items-center gap-1.5 rounded-pill px-3.5 text-[13px] font-semibold transition-colors',
-        active ? 'bg-gold text-near-black' : 'text-off-white/60 hover:text-off-white',
+        active ? 'bg-gold text-near-black' : 'text-muted hover:text-fg',
       ].join(' ')}
     >
       {children}
@@ -739,8 +739,8 @@ function Notice({ tone = 'muted', children }: { tone?: 'muted' | 'warn'; childre
       className={[
         'mb-3 rounded-xl border px-4 py-3 text-[13px] leading-[1.55]',
         tone === 'warn'
-          ? 'border-gold/25 bg-gold/[0.06] text-off-white/80'
-          : 'border-border-dim bg-[#141414] text-off-white/65',
+          ? 'border-gold/25 bg-gold/[0.06] text-fg'
+          : 'border-line bg-[#141414] text-muted',
       ].join(' ')}
     >
       {children}
@@ -817,7 +817,7 @@ function SlideToBuy({
         className={[
           'relative h-[56px] select-none overflow-hidden rounded-pill border',
           disabled
-            ? 'cursor-not-allowed border-border-dim bg-[#101010] opacity-50'
+            ? 'cursor-not-allowed border-line bg-[#101010] opacity-50'
             : 'cursor-grab border-gold/30 bg-[#101010]',
         ].join(' ')}
       >
@@ -826,7 +826,7 @@ function SlideToBuy({
           className="absolute inset-y-0 left-0 bg-gold/15"
           style={{ width: `${progress * 100}%` }}
         />
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[14px] font-semibold text-off-white/70">
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[14px] font-semibold text-muted">
           {label}
         </span>
         <span
@@ -844,7 +844,7 @@ function SlideToBuy({
         disabled={disabled}
         onClick={() => (armed ? onComplete() : setArmed(true))}
         onBlur={() => setArmed(false)}
-        className="self-start text-[13px] text-off-white/55 underline-offset-4 hover:text-off-white hover:underline disabled:opacity-40"
+        className="self-start text-[13px] text-muted underline-offset-4 hover:text-fg hover:underline disabled:opacity-40"
       >
         {armed ? 'Press again to confirm' : 'Or buy with the keyboard'}
       </button>

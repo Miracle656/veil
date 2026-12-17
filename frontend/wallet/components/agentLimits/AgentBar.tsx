@@ -1,11 +1,28 @@
 /**
- * The Agent limits screen's top line: what it is for, and the test wallet's
- * and the agent's figures now.
+ * The Agent limits screen's top: what it is for, the steps until the agent has
+ * its key, and the test wallet's and the agent's figures once there are any.
  */
-import { Stat, explorer, panel, shortAddress } from '@/components/defi/screen'
-import { Pending, Tag } from '@/components/ui/primitives'
+import { Check } from 'lucide-react'
+
+import { Stat, explorer, shortAddress } from '@/components/defi/screen'
+import { PageHeader, Pending } from '@/components/ui/primitives'
 
 export type AgentKey = { limitXlm: number; removed: boolean }
+
+const STEPS = ['A test wallet', 'The agent’s key', 'Let it shop'] as const
+
+function Steps({ at }: { at: number }) {
+  return (
+    <ol className="veil-steps" aria-label="Steps">
+      {STEPS.map((name, i) => (
+        <li key={name} data-state={i < at ? 'done' : i === at ? 'now' : 'next'} aria-current={i === at ? 'step' : undefined}>
+          {i < at ? <Check size={18} strokeWidth={2.5} aria-label="Done" /> : <span>{i + 1}</span>}
+          {name}
+        </li>
+      ))}
+    </ol>
+  )
+}
 
 export function AgentBar({
   wallet,
@@ -24,39 +41,25 @@ export function AgentBar({
   veilPays: boolean | null
 }) {
   return (
-    <header className={`${panel} px-4 py-3 lg:px-5 flex flex-col gap-3 xl:flex-row xl:items-center xl:gap-8`}>
-      <div className="shrink-0">
-        <div className="flex items-center gap-2">
-          <h1 className="text-[17px] font-semibold text-off-white">Agent limits</h1>
-          <Tag tone="teal">Testnet</Tag>
-        </div>
-        <p className="text-[11px] text-white/40">An agent that pays only where you say</p>
-      </div>
+    <div className="veil-agent__top">
+      <PageHeader title="Agent limits" lead="On testnet, with test money and three test shops." />
 
-      <div className="grid grid-cols-3 gap-x-4 gap-y-2.5 md:flex md:flex-wrap md:gap-x-7 md:gap-y-2">
-        <Stat label="Test wallet">
-          {wallet ? (
-            <a href={explorer('contract', wallet)} target="_blank" rel="noreferrer" className="text-gold hover:underline">
+      {!agentKey && <Steps at={wallet ? 1 : 0} />}
+
+      {wallet && (
+        <dl className="veil-stats">
+          <Stat label="Test wallet">
+            <a href={explorer('contract', wallet)} target="_blank" rel="noreferrer" className="veil-inline veil-mono">
               {shortAddress(wallet)}
             </a>
-          ) : (
-            'Not made yet'
-          )}
-        </Stat>
-        <Stat label="Balance">{!wallet || balance === undefined ? '—' : balance === null ? <Pending /> : `${balance} XLM`}</Stat>
-        <Stat label="Agent’s key">
-          {!agentKey ? (
-            'None yet'
-          ) : agentKey.removed ? (
-            <span className="text-gold">Taken away</span>
-          ) : (
-            <span className="text-teal">Active</span>
-          )}
-        </Stat>
-        <Stat label="Daily limit">{agentKey ? `${agentKey.limitXlm} XLM` : '—'}</Stat>
-        <Stat label="Spent by the agent">{agentKey && spent !== null ? `${spent} XLM` : '—'}</Stat>
-        <Stat label="Network fees">{veilPays === null ? '—' : veilPays ? 'Paid by Veil' : 'Paid by a test account'}</Stat>
-      </div>
-    </header>
+          </Stat>
+          <Stat label="Balance">{balance === undefined ? '—' : balance === null ? <Pending /> : `${balance} XLM`}</Stat>
+          <Stat label="Agent’s key">{!agentKey ? 'None yet' : agentKey.removed ? 'Taken away' : 'Active'}</Stat>
+          <Stat label="Daily limit">{agentKey ? `${agentKey.limitXlm} XLM` : '—'}</Stat>
+          <Stat label="Spent by the agent">{agentKey && spent !== null ? `${spent} XLM` : '—'}</Stat>
+          <Stat label="Network fees">{veilPays === null ? '—' : veilPays ? 'Paid by Veil' : 'Paid by a test account'}</Stat>
+        </dl>
+      )}
+    </div>
   )
 }

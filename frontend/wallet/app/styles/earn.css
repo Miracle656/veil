@@ -1,0 +1,45 @@
+/* ── Earn (app/earn/page.tsx) ─────────────────────────────────────────────── */
+.vw-earn-lede { margin-top: 0.5rem; max-width: 640px; font-size: 0.9375rem; line-height: 1.6; color: var(--muted); }
+.vw-earn-lede + .vw-split { margin-top: 26px; }
+.vw-earn-card { padding: 22px 26px; }
+.vw-earn-card__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.vw-earn-row { display: flex; align-items: center; gap: 16px; padding: 14px 0; }
+.vw-earn-row:not(:last-child) { border-bottom: 1px solid var(--line); }
+.vw-earn-row__asset { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+.vw-earn-row__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vw-earn-row__name { font-size: 15px; font-weight: 600; }
+.vw-earn-row__sub { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vw-earn-row__sub--id { font-size: 11px; overflow-wrap: anywhere; }
+.vw-earn-row__figure { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; text-align: right; }
+.vw-earn-row__rate { font-size: 15px; font-weight: 600; color: var(--up); font-variant-numeric: tabular-nums; }
+.vw-earn-row__value { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.vw-earn-row__gain { font-size: 13px; color: var(--up); font-variant-numeric: tabular-nums; }
+.vw-earn-best { padding: 22px 26px; gap: 4px; }
+.vw-earn-best__rate { margin-top: 4px; font-size: 44px; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; color: var(--up); font-variant-numeric: tabular-nums; }
+.vw-earn-best__note { margin-top: 4px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.vw-earn-disclosure { padding: 22px 26px; gap: 10px; }
+.vw-earn-disclosure p { font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+.vw-earn-disclosure__link { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 500; color: var(--accent); text-decoration: none; }
+.vw-earn-disclosure__link:hover { text-decoration: underline; }
+.vw-earn-empty { margin-top: 6px; font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+.vw-earn-form { display: flex; flex-direction: column; gap: 14px; }
+.vw-earn-amount { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
+.vw-earn-note { margin-top: 8px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.vw-earn-state { align-items: center; text-align: center; gap: 12px; padding: 32px 26px; }
+.vw-tokenchip--static { cursor: default; }
+.vw-tokenchip--static:hover { border-color: var(--line); }
+.vw-pill:disabled { opacity: 0.4; cursor: not-allowed; }
+.vw-earn-balance { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vw-earn-balance--over { color: var(--accent); }
+.vw-earn-row__rate--inline { display: none; }
+/* A phone: the rate moves under the asset name and the pool total drops out,
+   as in the mobile app, and a deposit's Withdraw button takes its own line. */
+@media (max-width: 560px) {
+  .vw-earn-card, .vw-earn-best, .vw-earn-disclosure { padding: 20px 18px; }
+  .vw-earn-row { gap: 12px; }
+  .vw-earn-row--reserve .vw-earn-row__figure,
+  .vw-earn-row--reserve .vw-earn-row__supplied { display: none; }
+  .vw-earn-row__rate--inline { display: block; font-size: 13.5px; }
+  .vw-earn-row--position { flex-wrap: wrap; }
+  .vw-earn-row--position .vw-pill { flex: 1 0 100%; }
+}

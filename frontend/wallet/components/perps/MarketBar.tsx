@@ -1,19 +1,19 @@
 'use client'
 
 /**
- * The perps screen's top line: the chosen market, whose name opens the list of
- * them, and its numbers now.
+ * The top of the perps screen: the chosen market, whose name opens the list of
+ * them, its price, and its other numbers in a line below.
  */
 import { ChevronDown } from 'lucide-react'
 
-import { Stat, panel } from '@/components/defi/screen'
-import { Pending, Tag } from '@/components/ui/primitives'
+import { Stat } from '@/components/defi/screen'
+import { Pending } from '@/components/ui/primitives'
 import type { PerpsMarket } from '@/lib/perps'
 import { pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import type { GuardInspection } from '@/lib/priceGuard'
 
 import { AssetMark } from './AssetMark'
-import { UP_TEXT, bpsPercent, change24hText, dollars, signTone, usd } from './ui'
+import { bpsPercent, change24hText, dollars, signTone, usd } from './ui'
 
 export function MarketBar({
   info,
@@ -46,41 +46,33 @@ export function MarketBar({
     (agreed ? `${inspection.readings.filter((r) => r.state === 'Fresh').length} of ${inspection.readings.length} agree` : 'Paused')
 
   return (
-    <header className={`${panel} px-4 py-3 lg:px-5 flex flex-col gap-3 xl:flex-row xl:items-center xl:gap-8`}>
-      <h1 className="sr-only">{pairOf(info)} perps</h1>
-      <button type="button" aria-haspopup="dialog" onClick={onChoose} className="flex items-center gap-3 -mx-2 -my-1 px-2 py-1 rounded-[12px] text-left hover:bg-surface-md transition-colors">
-        <AssetMark code={info.code} size={32} />
-        <span>
-          <span className="flex items-center gap-2">
-            <span className="text-[17px] font-semibold text-off-white">{pairOf(info)}</span>
-            <ChevronDown size={16} strokeWidth={2.4} aria-hidden="true" className="text-white/55" />
-            {market && (
-              <span className="text-[11px] font-semibold text-gold bg-[rgba(253,218,36,0.1)] rounded-[4px] px-1.5 py-[1px]">
-                {market.config.maxLeverage}x
-              </span>
-            )}
-            <Tag tone="teal">Testnet</Tag>
+    <header className="veil-marketbar">
+      <div className="veil-marketbar__top">
+        <h1 className="veil-title">
+          <button type="button" aria-haspopup="dialog" onClick={onChoose}>
+            <AssetMark code={info.code} size={48} />
+            <span>{pairOf(info)}</span>
+            <ChevronDown size={26} strokeWidth={2.25} aria-hidden="true" />
+            <span className="sr-only">Change market</span>
+          </button>
+        </h1>
+        <p className="veil-marketbar__price">
+          <span className="veil-title">{price !== null ? usd(price, info.digits) : market ? 'Paused' : none}</span>
+          <span className={change == null ? undefined : signTone(change)}>
+            {change === undefined ? <Pending /> : change === null ? 'Day’s change unknown' : `${change24hText(change)} in 24 hours`}
           </span>
-          <span className="block text-[11px] text-white/40">Perpetual, settled in USDC</span>
-        </span>
-        <span className="sr-only">Change market</span>
-      </button>
-
-      <div className="grid grid-cols-3 gap-x-4 gap-y-2.5 sm:grid-cols-4 md:flex md:flex-wrap md:gap-x-6 md:gap-y-2 2xl:gap-x-8">
-        <Stat label="Mark price" className={price === null ? 'text-white/50' : 'text-gold font-semibold'}>
-          {price !== null ? usd(price, info.digits) : market ? 'Paused' : none}
-        </Stat>
-        <Stat label="24h change" className={change == null ? 'text-white/50' : signTone(change)}>
-          {change === undefined ? <Pending /> : change === null ? '—' : change24hText(change)}
-        </Stat>
-        <Stat label="Oracles" className={!inspection ? 'text-white/50' : agreed ? UP_TEXT : 'text-gold'}>
+        </p>
+      </div>
+      <dl className="veil-stats">
+        <Stat label="Oracles" className={inspection && !agreed ? 'text-down' : ''}>
           {oracles ?? (guardPending ? <Pending /> : '—')}
         </Stat>
         <Stat label="Open interest">{market ? dollars(market.longSize + market.shortSize) : none}</Stat>
         <Stat label="Long / short">{market ? `${dollars(market.longSize)} / ${dollars(market.shortSize)}` : none}</Stat>
         <Stat label="Pool">{market ? dollars(market.pool) : none}</Stat>
         <Stat label="Holding fee">{market ? `${bpsPercent(market.config.holdBpsPerDay)} a day` : none}</Stat>
-      </div>
+        <Stat label="Leverage">{market ? `Up to ${market.config.maxLeverage}x` : none}</Stat>
+      </dl>
     </header>
   )
 }
