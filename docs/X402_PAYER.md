@@ -26,6 +26,8 @@ It pays once per request at most. It sends no cookies and does not follow a redi
 
 The **spending account**: the classic `G…` account whose key the browser holds. A passkey smart wallet (`C…`) cannot pay x402 directly today, because the scheme expects an ordinary account's signature (tracked upstream as x402 issue 3158).
 
+A Veil v2 wallet (`C…`) can pay too, since 17 December 2026. An agent's key signs for it under the wallet's allowance, and Veil's own facilitator settles the payment, because the reference facilitator refuses it (X402_FACILITATOR.md). The v1 passkey wallet still pays through the spending account.
+
 So the money path is the one the assistant's airtime top-ups already use: the wallet gives the assistant a capped USDC allowance, enforced by the wallet contract on chain, and each payment is drawn from it into the spending account. See `docs/ALLOWANCE_SPEND.md`.
 
 ## Proof

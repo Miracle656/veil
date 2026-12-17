@@ -2,10 +2,23 @@
  * @jest-environment node
  */
 
-import { Keypair, StrKey } from '@stellar/stellar-sdk'
+import { Keypair, SorobanDataBuilder, StrKey, xdr } from '@stellar/stellar-sdk'
 import { MAX_ALLOWANCE_RECIPIENTS } from '@veil/v2'
 
-import { MAX_LIMIT_XLM, SHOP_NAMES, checkNewRecipient, parseLimit, whyRefused } from '../agentLimits'
+import { HEADER_PAYMENT_REQUIRED, HEADER_PAYMENT_SIGNATURE, decodeX402Header, encodeX402Header } from '../../x402'
+import { readPaymentRequest } from '../../x402Facilitator'
+import { shopPaymentRequired, shopRequirement } from '../../x402Shop'
+import {
+  MAX_LIMIT_XLM,
+  SHOP_NAMES,
+  agentBuys,
+  checkNewRecipient,
+  parseLimit,
+  shopApiUrl,
+  whyRefused,
+} from '../agentLimits'
+import { V2_TESTNET } from '../config'
+import { xlmContract, type Session } from '../test'
 
 /**
  * What prepareCall throws when the wallet's signature check fails inside a
@@ -79,4 +92,128 @@ describe('checkNewRecipient', () => {
 it('makes a few shops with names of their own', () => {
   expect(new Set(SHOP_NAMES).size).toBe(SHOP_NAMES.length)
   expect(SHOP_NAMES.length).toBeGreaterThanOrEqual(2)
+})
+
+describe('agentBuys: the agent buys from a shop over x402', () => {
+  const LATEST = 5_000_000
+  const ORIGIN = 'http://localhost:3100'
+  const wallet = StrKey.encodeContract(Buffer.alloc(32, 3))
+  const shop = { name: 'Cafe', address: Keypair.random().publicKey() }
+
+  const session = (simulation: unknown) =>
+    ({
+      deployment: V2_TESTNET,
+      server: {
+        getLatestLedger: async () => ({ id: 'latest', sequence: LATEST, protocolVersion: 23 }),
+        simulateTransaction: jest.fn(async () => simulation),
+      },
+      main: { address: wallet, quantumPublicKey: new Uint8Array(0) },
+      allowance: { helper: Keypair.random(), ruleId: 2 },
+    }) as unknown as Session
+
+  const passes = {
+    _parsed: true,
+    id: '1',
+    latestLedger: LATEST,
+    events: [],
+    transactionData: new SorobanDataBuilder(),
+    minResourceFee: '100',
+    result: { auth: [], retval: xdr.ScVal.scvVoid() },
+    cost: { cpuInsns: '0', memBytes: '0' },
+  }
+  const refuses = (code: number) => ({
+    _parsed: true,
+    id: '1',
+    latestLedger: LATEST,
+    error: 'HostError: Error(Auth, InvalidAction)',
+    events: [
+      new xdr.DiagnosticEvent({
+        inSuccessfulContractCall: false,
+        event: new xdr.ContractEvent({
+          ext: new xdr.ExtensionPoint(0),
+          contractId: null,
+          type: xdr.ContractEventType.diagnostic(),
+          body: new xdr.ContractEventBody(
+            0,
+            new xdr.ContractEventV0({
+              topics: [xdr.ScVal.scvSymbol('error'), xdr.ScVal.scvError(xdr.ScError.sceContract(code))],
+              data: xdr.ScVal.scvVoid(),
+            }),
+          ),
+        }),
+      }),
+    ],
+  })
+
+  const asksThePrice = () =>
+    new Response(JSON.stringify({ error: 'Payment required' }), {
+      status: 402,
+      headers: { [HEADER_PAYMENT_REQUIRED]: encodeX402Header(shopPaymentRequired(shopApiUrl(ORIGIN, shop), shop.name, shopRequirement(shop.address))) },
+    })
+  const shopAnswers = (...replies: Response[]) => {
+    const fetchImpl = jest.fn()
+    for (const reply of [asksThePrice(), ...replies]) fetchImpl.mockResolvedValueOnce(reply)
+    return fetchImpl
+  }
+
+  it("signs the wallet's payment of exactly the price with the agent's key, and returns what it bought", async () => {
+    const paid = { amountXlm: 1, transaction: 'ab'.repeat(32), feeXlm: 0.0185, feePaidBy: 'Veil' }
+    const fetchImpl = shopAnswers(Response.json({ shop: 'Cafe', item: 'Soup.', paid }))
+    expect(await agentBuys(session(passes), shop, ORIGIN, fetchImpl as unknown as typeof fetch)).toEqual({
+      done: true,
+      item: 'Soup.',
+      hash: 'ab'.repeat(32),
+      feeXlm: 0.0185,
+    })
+    const [url, init] = fetchImpl.mock.calls[1] as [string, RequestInit]
+    expect(url).toBe(`${ORIGIN}/api/x402/shop?to=${shop.address}&name=Cafe`)
+    // What reaches the shop is a payment Veil's facilitator accepts, from the wallet.
+    const payload = decodeX402Header(new Headers(init.headers).get(HEADER_PAYMENT_SIGNATURE), 'payment')
+    const read = readPaymentRequest(
+      { x402Version: 2, paymentPayload: payload, paymentRequirements: shopRequirement(shop.address) },
+      { latestLedger: LATEST, facilitator: Keypair.random().publicKey(), tokens: [xlmContract()] },
+    )
+    expect(read.ok && read.payment.payer).toBe(wallet)
+  })
+
+  // Breaks: a payment the wallet refuses would still be sent to the shop.
+  it('sends nothing when the wallet would refuse, and says why', async () => {
+    const fetchImpl = shopAnswers()
+    expect(await agentBuys(session(refuses(4203)), shop, ORIGIN, fetchImpl as unknown as typeof fetch)).toEqual({
+      done: false,
+      refusal: 'not-listed',
+    })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes the wallet's refusal from the shop too, when it comes at settlement", async () => {
+    const fetchImpl = shopAnswers(
+      Response.json(
+        {
+          error: 'The wallet or the network refused the payment: HostError: Error(Auth, InvalidAction) (Error(Contract, #3221))',
+          code: 'invalid_exact_stellar_payload_simulation_failed',
+        },
+        { status: 402 },
+      ),
+    )
+    expect(await agentBuys(session(passes), shop, ORIGIN, fetchImpl as unknown as typeof fetch)).toEqual({
+      done: false,
+      refusal: 'over-limit',
+    })
+  })
+
+  it('throws anything that is not the wallet saying no', async () => {
+    const fetchImpl = shopAnswers(Response.json({ error: 'The network could not be reached. Nothing was charged.' }, { status: 502 }))
+    await expect(agentBuys(session(passes), shop, ORIGIN, fetchImpl as unknown as typeof fetch)).rejects.toThrow(/could not be reached/)
+  })
+
+  it('pays no more than it may: a shop that asks more is refused before anything is signed', async () => {
+    const dear = { ...shopRequirement(shop.address), amount: '10000001' }
+    const fetchImpl = jest.fn().mockResolvedValueOnce(
+      new Response(null, { status: 402, headers: { [HEADER_PAYMENT_REQUIRED]: encodeX402Header(shopPaymentRequired(ORIGIN, 'Cafe', dear)) } }),
+    )
+    const s = session(passes)
+    await expect(agentBuys(s, shop, ORIGIN, fetchImpl as unknown as typeof fetch)).rejects.toThrow(/more than your limit/)
+    expect(s.server.simulateTransaction).not.toHaveBeenCalled()
+  })
 })

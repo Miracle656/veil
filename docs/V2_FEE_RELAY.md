@@ -49,6 +49,7 @@ The route then checks the ledger.
 - **The counts live in each server instance's memory.** They are a first line against one caller emptying the fee payer, not accounting.
 - **One transaction at a time per instance**, because each takes the fee payer's next sequence number. Two instances submitting at once can still collide; the loser answers 502 and the wallet can retry.
 - **The route reads the caller's IP only to count requests,** in memory, and does not log it. Like any relayer, its operator can see which transactions it submits and where they came from (ADR 0007, "What an observer still learns").
+- **Veil's x402 facilitator pays from the same account** (X402_FACILITATOR.md). It takes turns in the same queue and spends from the same 1,000 XLM a day. Both use `lib/v2/feePayer.ts`.
 
 ## Turning it on
 
@@ -104,5 +105,5 @@ The four verifier and policy instances and the six Wasms cost 75.6 test XLM.
 
 - Mainnet. The route signs only testnet transactions, and the v2 wallet is not on mainnet.
 - Limits that hold across server instances, and channel accounts to submit in parallel. OpenZeppelin's Channels relayer does both, behind an API key.
-- The wallet app itself: `/v2-test` is the only caller today. The mobile app has no v2 wallet yet.
+- The wallet app itself: `/v2-test` and `/agent-limits` are the only callers today. The mobile app has no v2 wallet yet.
 - Keeping the shared contracts' time to live extended on a schedule.

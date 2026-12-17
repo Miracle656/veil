@@ -58,9 +58,10 @@ against the 0.8.0 `Policy` trait, in the shape of the library's spending limit.
    pinned to its token, so the limited key cannot authorize a call to the
    policy contract. This is tested in the contracts and on testnet.
 3. List base addresses. The SDK refuses a muxed (M...) address.
-4. A payment emits no event from this policy. An x402 facilitator refuses a
-   payment whose simulation shows contract events other than the token's own
-   transfer. The spending limit still emits one; see "Not built".
+4. A payment emits no event from this policy. A stock x402 facilitator
+   refuses a payment whose simulation shows contract events other than the
+   token's own transfer, and the spending limit still emits one. Veil's own
+   facilitator reads only the token's events (docs/X402_FACILITATOR.md).
 
 ## Audit status
 
@@ -149,13 +150,21 @@ Veil's fee payer paid every fee; the wallet's balance went from 20 XLM to
 | The owner takes the key away | `af2bdc516d737c6fdff4ac2d61f1480e0b36a4bf7aa74cf22752db2f1582e2a8`, 0.0039 XLM |
 | The agent pays Bookshop | Refused: no key any more |
 
+## Buying over x402 (2026-12-17)
+
+On `/agent-limits` the agent can also buy from each shop's paid API over x402,
+under the same key, limit and list. Veil's own x402 facilitator settles those
+payments: stock facilitators refuse the spending limit's
+`spending_limit_enforced` event (x402 issue #3764). The facilitator, its checks
+and a testnet run, in which the wallet refused four of seven purchases and
+settled three, are in docs/X402_FACILITATOR.md. Built on 17 December 2026,
+during the hackathon.
+
 ## Not built
 
 - Veil's assistant holding a key like this and paying under it. On the screen,
   the page itself plays the agent, with a key made for the visit.
 - The screen in the mobile app.
-- Paying through an x402 facilitator from the wallet under these policies. The
-  spending-limit policy emits `spending_limit_enforced`, which stock
-  facilitators reject (x402 issue #3764). Veil's own facilitator, or a patched
-  one, is needed.
+- Paying under these policies through a stock x402 facilitator. They refuse the
+  spending limit's event until x402 PR #3399 or a fix like it is released.
 - A limit across tokens or in a currency value, as in ADR 0008.
