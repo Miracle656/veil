@@ -181,3 +181,32 @@ function migrateLegacyStorageOnce(): void {
 }
 
 migrateLegacyStorageOnce()
+
+/**
+ * The spending account that wallets recovered from their paper phrase all
+ * shared until 2026-12-17. Its key came from the word such wallets store as
+ * their passkey id, not from the phrase (lib/feePayer.ts), so it is no secret.
+ */
+const SHARED_PHRASE_ACCOUNT = 'GDEJGVIHAKL2UNEBMQIJT7ZUH3XF6AMVHBDSKV3YP7UMNHKCVBDTS6AA'
+
+/**
+ * Forget that account's key wherever it is still stored, before any screen can
+ * use it. Recovering with the phrase again brings back the wallet's own key.
+ */
+function forgetSharedPhraseKey(): void {
+  for (const store of [safeStorage('local'), safeStorage('session')]) {
+    if (!store) continue
+    for (const network of ['testnet', 'mainnet'] as const) {
+      const publicKey = namespaceKey('veil_signer_public_key', network)
+      try {
+        if (store.getItem(publicKey) !== SHARED_PHRASE_ACCOUNT) continue
+        store.removeItem(namespaceKey('veil_signer_secret', network))
+        store.removeItem(publicKey)
+      } catch {
+        /* storage blocked: nothing is stored either */
+      }
+    }
+  }
+}
+
+forgetSharedPhraseKey()

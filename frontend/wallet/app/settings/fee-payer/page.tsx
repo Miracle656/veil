@@ -22,6 +22,7 @@ const MODE_LABEL: Record<FeePayerMode, string> = {
   'prf-hkdf': 'PRF (HKDF)',
   legacy: 'Legacy (credential ID)',
   random: 'Random fallback',
+  phrase: 'Recovery phrase',
 }
 
 const MODE_DESCRIPTION: Record<FeePayerMode, string> = {
@@ -29,6 +30,7 @@ const MODE_DESCRIPTION: Record<FeePayerMode, string> = {
   'prf-hkdf': 'Derived by running a WebAuthn PRF output through HKDF — what the web wallet used before it matched mobile. Kept only because this wallet was already pinned this way.',
   legacy: 'Derived from the (non-secret) passkey credential ID. Preserved for wallets created before PRF support with an existing funded account.',
   random: 'Generated at random because your passkey gave no PRF output. Stored only on this device and not derived from public values.',
+  phrase: 'Made from your 12-word recovery phrase. Recovering with the phrase on another device gives the same address.',
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -48,6 +50,7 @@ export default function FeePayerSettingsPage() {
   const [copied, setCopied] = useState<'address' | 'diagnostics' | null>(null)
   const [retrying, setRetrying] = useState(false)
   const [retry, setRetry] = useState<PrfRetryResult | null>(null)
+  const [settled, setSettled] = useState(false)
 
   const refresh = useCallback(() => {
     setAddress(peekFeePayerKeypair()?.publicKey() ?? null)
@@ -59,7 +62,10 @@ export default function FeePayerSettingsPage() {
     // Idempotent and memoised — if the fee-payer is already established this
     // session (the common case, set up at dashboard mount), this resolves
     // immediately with no prompt and no re-derivation.
-    ensureFeePayer(undefined, { passive: true }).finally(refresh)
+    ensureFeePayer(undefined, { passive: true }).finally(() => {
+      refresh()
+      setSettled(true)
+    })
   }, [refresh])
 
   const downgraded = isFeePayerPrfDowngrade(diagnostics)
@@ -225,7 +231,11 @@ export default function FeePayerSettingsPage() {
               </p>
             </>
           ) : (
-            <p style={{ fontSize: '0.875rem', color: 'var(--faint)' }}>Establishing fee payer…</p>
+            <p style={{ fontSize: '0.875rem', color: settled ? 'var(--muted)' : 'var(--faint)' }}>
+              {settled
+                ? 'This device has no key for your spending account. Home can set it up again.'
+                : 'Establishing fee payer…'}
+            </p>
           )}
         </div>
 
