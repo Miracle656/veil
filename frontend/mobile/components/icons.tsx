@@ -568,3 +568,55 @@ export function ContactIcon({ size, color = 'currentColor', strokeWidth = DEFAUL
     </Base>
   );
 }
+
+// ── DeFi ─────────────────────────────────────────────────────────────────────
+
+/** Two candles on a chart axis: Perps. */
+export function PerpsIcon({ size, color = 'currentColor', strokeWidth = DEFAULT_STROKE }: IconProps) {
+  return (
+    <Base size={size}>
+      <Path d="M4 4v14.5A1.5 1.5 0 0 0 5.5 20H20" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M9.5 6v3M9.5 15v2.5M16.5 4v2.5M16.5 13v2.5" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Rect x="7.75" y="9" width="3.5" height="6" rx="1" stroke={color} strokeWidth={strokeWidth} />
+      <Rect x="14.75" y="6.5" width="3.5" height="6.5" rx="1" stroke={color} strokeWidth={strokeWidth} />
+    </Base>
+  );
+}
+
+/** A rising price line on a chart axis: Stocks. */
+export function StocksIcon({ size, color = 'currentColor', strokeWidth = DEFAULT_STROKE }: IconProps) {
+  return (
+    <Base size={size}>
+      <Path d="M4 4v14.5A1.5 1.5 0 0 0 5.5 20H20" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M7.5 15.5l3.5-4 3 2.5 4.5-5.5" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M15.5 8.5h3v3" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+    </Base>
+  );
+}
+
+/** Two points joined by one route: Cross-chain. */
+export function CrossChainIcon({ size, color = 'currentColor', strokeWidth = DEFAULT_STROKE }: IconProps) {
+  return (
+    <Base size={size}>
+      <Circle cx="6" cy="17" r="2.5" stroke={color} strokeWidth={strokeWidth} />
+      <Circle cx="18" cy="7" r="2.5" stroke={color} strokeWidth={strokeWidth} />
+      <Path
+        d="M8.5 17h2a2.5 2.5 0 0 0 2.5-2.5v-5A2.5 2.5 0 0 1 15.5 7"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Base>
+  );
+}
+
+/** Stacked layers: the DeFi section as a whole. */
+export function LayersIcon({ size, color = 'currentColor', strokeWidth = DEFAULT_STROKE }: IconProps) {
+  return (
+    <Base size={size}>
+      <Path d="M12 3.5l8.5 4.25L12 12 3.5 7.75z" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" />
+      <Path d="M3.5 12.25L12 16.5l8.5-4.25M3.5 16.5L12 20.75l8.5-4.25" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+    </Base>
+  );
+}
