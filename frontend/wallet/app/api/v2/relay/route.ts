@@ -59,7 +59,11 @@ const testnet = {
   networkPassphrase: Networks.TESTNET,
   rpcUrl: process.env.V2_RELAYER_RPC_URL?.trim() || 'https://soroban-testnet.stellar.org',
 }
-const scope = { factory: V2_TESTNET.factory, tokens: testnetTokens(testnet.networkPassphrase) }
+const scope = {
+  factory: V2_TESTNET.factory,
+  tokens: testnetTokens(testnet.networkPassphrase),
+  recipientList: V2_TESTNET.recipientAllowlistPolicy,
+}
 
 function relayerKey(): Keypair | null {
   const secret = process.env.V2_RELAYER_SECRET_KEY?.trim()

@@ -17,6 +17,8 @@
  * account always sends each new wallet its test XLM and receives its
  * payments. Nothing is stored: closing the page forgets the accounts. Test
  * funds only.
+ *
+ * /agent-limits runs on the same session (./agentLimits.ts).
  */
 import {
   Address,
@@ -59,8 +61,9 @@ import { assertWithPrf, type TestPasskey } from './passkey'
 import { fetchRelayInfo, submitViaRelay, type RelayInfo } from './relay'
 import { submitThrough, type AuthSigner, type Call, type Receipt } from './submit'
 
-const PASSPHRASE = Networks.TESTNET
-const FUND_XLM = 20
+export const PASSPHRASE = Networks.TESTNET
+/** The test XLM each new wallet gets. */
+export const FUND_XLM = 20
 const PAY_XLM = 1
 /** The helper's budget per day. One payment of PAY_XLM fits; a second does not. */
 export const ALLOWANCE_XLM = 1.5
@@ -94,11 +97,11 @@ export type Session = {
 }
 
 const now = () => performance.now()
-const xlmContract = () => Asset.native().contractId(PASSPHRASE)
-const stroops = (xlm: number) => BigInt(Math.round(xlm * 1e7))
-const toXlm = (units: bigint) => Number(units) / 1e7
+export const xlmContract = () => Asset.native().contractId(PASSPHRASE)
+export const stroops = (xlm: number) => BigInt(Math.round(xlm * 1e7))
+export const toXlm = (units: bigint) => Number(units) / 1e7
 const amount = (xlm: number) => nativeToScVal(stroops(xlm), { type: 'i128' })
-const addr = (a: string) => Address.fromString(a).toScVal()
+export const addr = (a: string) => Address.fromString(a).toScVal()
 const randomChallenge = () => crypto.getRandomValues(new Uint8Array(32))
 
 function requirePrf(output: Uint8Array | null): Uint8Array {
@@ -152,7 +155,7 @@ export async function checkPasskey(session: Session): Promise<PasskeyCheck> {
 }
 
 /** A wallet transaction: Veil pays the fee when it offers to, else the test account. */
-const submit = (session: Session, call: Call, sign?: AuthSigner) =>
+export const submit = (session: Session, call: Call, sign?: AuthSigner) =>
   session.relay
     ? submitViaRelay(session.server, PASSPHRASE, session.relay, call, sign)
     : submitThrough(session.server, PASSPHRASE, session.submitter, call, sign)
@@ -187,7 +190,7 @@ async function deployAndFund(session: Session, signers: ExternalSigner[]): Promi
   return { address, deploy }
 }
 
-async function balanceUnits(session: Session, address: string): Promise<bigint | null> {
+export async function balanceUnits(session: Session, address: string): Promise<bigint | null> {
   const account = await session.server.getAccount(session.submitter.publicKey())
   const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: PASSPHRASE })
     .addOperation(Operation.invokeContractFunction({ contract: xlmContract(), function: 'balance', args: [addr(address)] }))
@@ -233,7 +236,7 @@ export async function createMainAccount(session: Session): Promise<AccountResult
  * prompt unlocks the ML-DSA key. `timing.signMs` is the time spent on the
  * post-quantum part alone.
  */
-function ownerSigner(session: Session, timing: { signMs: number }): AuthSigner {
+export function ownerSigner(session: Session, timing: { signMs: number } = { signMs: 0 }): AuthSigner {
   const main = session.main
   if (!main) throw new V2TestError('Create the main account first.')
   return (entry, expiration) =>
@@ -269,7 +272,7 @@ export async function payFromMain(session: Session): Promise<PayResult> {
 
 // ---- Allowance: a helper key with a daily limit (ADR 0008) ----
 
-const helperSigner = (session: Session, helper: Keypair) =>
+export const helperSigner = (session: Session, helper: Keypair) =>
   ed25519Signer(session.deployment.ed25519Verifier, new Uint8Array(helper.rawPublicKey()))
 
 function grantArgs(session: Session, helper: Keypair): xdr.ScVal[] {
@@ -298,7 +301,7 @@ export async function grantAllowance(session: Session): Promise<Receipt> {
   return receipt
 }
 
-function helperAuth(session: Session): AuthSigner {
+export function helperAuth(session: Session): AuthSigner {
   const { main, allowance } = session
   if (!main || !allowance) throw new V2TestError('Grant the allowance first.')
   return (entry, expiration) =>

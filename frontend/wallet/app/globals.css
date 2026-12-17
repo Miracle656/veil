@@ -601,15 +601,20 @@ html[data-wallet-mode='defi'] .veil-defi-only.veil-nav-group { display: flex; fl
 
 /* The DeFi panel on the home screen and the cards on /defi. */
 .vw-defi { margin-top: 20px; padding: 26px 28px; }  /* the Earning card's padding, so titles line up */
+/* The home panel puts every card on one row where they fit, and wraps where
+   they do not. In two columns a card left alone on the last row takes the
+   whole row rather than leaving a hole beside it. */
 .vw-defi__grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 12px;
   margin-top: 16px;
 }
 .vw-defi__grid--page { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 24px; }
+.vw-defi__grid--page > .vw-defi__tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 @media (max-width: 900px) {
   .vw-defi__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vw-defi__grid > .vw-defi__tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 560px) {
   .vw-defi__grid--page { grid-template-columns: minmax(0, 1fr); }

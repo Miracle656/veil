@@ -30,6 +30,7 @@ describe('v2 test page settings', () => {
       ed25519Verifier: recorded.testnet.ed25519_verifier,
       mldsaVerifier: recorded.testnet.mldsa_verifier,
       spendingLimitPolicy: recorded.testnet.spending_limit_policy,
+      recipientAllowlistPolicy: recorded.testnet.recipient_allowlist_policy,
     })
   })
 })

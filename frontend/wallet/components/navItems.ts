@@ -24,6 +24,7 @@ import {
   KeyRound,
   Layers,
   LayoutGrid,
+  ListChecks,
   House,
   Settings,
   Sprout,
@@ -90,10 +91,11 @@ export const NAV_MULTISIG: NavItem = {
  * DeFi screens from lib/defiFeatures.ts, in the same order.
  */
 export const NAV_DEFI: NavItem[] = [
-  { href: '/defi',             label: 'DeFi overview',   Icon: Layers           },
-  { href: '/defi/perps',       label: 'Perps',           Icon: ChartCandlestick },
-  { href: '/defi/stocks',      label: 'Stocks',          Icon: ChartLine        },
-  { href: '/defi/yield',       label: 'Yield',           Icon: Sprout           },
-  { href: '/defi/cross-chain', label: 'Cross-chain',     Icon: Waypoints        },
-  { href: '/pools',            label: 'Liquidity pools', Icon: Droplets         },
+  { href: '/defi',              label: 'DeFi overview',   Icon: Layers           },
+  { href: '/defi/perps',        label: 'Perps',           Icon: ChartCandlestick },
+  { href: '/defi/stocks',       label: 'Stocks',          Icon: ChartLine        },
+  { href: '/defi/yield',        label: 'Yield',           Icon: Sprout           },
+  { href: '/defi/cross-chain',  label: 'Cross-chain',     Icon: Waypoints        },
+  { href: '/defi/agent-limits', label: 'Agent limits',    Icon: ListChecks       },
+  { href: '/pools',             label: 'Liquidity pools', Icon: Droplets         },
 ]

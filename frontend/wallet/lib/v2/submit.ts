@@ -43,6 +43,35 @@ export type Call = { contract: string; fn: string; args: xdr.ScVal[] };
 const isWalletEntry = (entry: xdr.SorobanAuthorizationEntry) =>
   entry.credentials().switch().value === xdr.SorobanCredentialsType.sorobanCredentialsAddress().value;
 
+/**
+ * The contract errors a failed simulation's diagnostic events report, as
+ * `Error(Contract, #n)`, oldest first. The error text alone often names only
+ * the outer failure: when a policy refuses inside the wallet's signature
+ * check, it says `Error(Auth, InvalidAction)`, and the policy's own code is in
+ * the events.
+ */
+export function contractErrors(events: readonly xdr.DiagnosticEvent[]): string[] {
+  const found: string[] = [];
+  for (const event of events) {
+    const body = event.event().body();
+    if (body.switch() !== 0) continue;
+    const [kind, value] = body.v0().topics();
+    if (kind?.switch().value !== xdr.ScValType.scvSymbol().value || kind.sym().toString() !== 'error') continue;
+    if (value?.switch().value !== xdr.ScValType.scvError().value) continue;
+    const error = value.error();
+    if (error.switch().value !== xdr.ScErrorType.sceContract().value) continue;
+    const text = `Error(Contract, #${error.contractCode()})`;
+    if (!found.includes(text)) found.push(text);
+  }
+  return found;
+}
+
+/** A failed simulation as an error: what failed, the network's reason, and any contract errors behind it. */
+function refusal(what: string, sim: rpc.Api.SimulateTransactionErrorResponse): Error {
+  const more = contractErrors(sim.events ?? []).filter((code) => !sim.error.includes(code));
+  return new Error(`${what}: ${sim.error}${more.length ? ` (${more.join(', ')})` : ''}`);
+}
+
 export type PreparedCall = {
   tx: Transaction;
   sim: rpc.Api.SimulateTransactionSuccessResponse;
@@ -76,7 +105,7 @@ export async function prepareCall(
 
   let tx = build();
   let sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`The network refused this call: ${sim.error}`);
+  if (rpc.Api.isSimulationError(sim)) throw refusal('The network refused this call', sim);
 
   let auth = sim.result?.auth ?? [];
   if (signAuth && auth.some(isWalletEntry)) {
@@ -85,7 +114,7 @@ export async function prepareCall(
     for (const entry of auth) signed.push(isWalletEntry(entry) ? await signAuth(entry, expiration) : entry);
     tx = build(signed);
     sim = await server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationError(sim)) throw new Error(`The wallet's signatures were refused: ${sim.error}`);
+    if (rpc.Api.isSimulationError(sim)) throw refusal("The wallet's signatures were refused", sim);
     auth = signed;
   }
   return { tx, sim, auth };

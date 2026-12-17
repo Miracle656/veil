@@ -11,9 +11,10 @@ const FACTORY = contractId(1)
 const WALLET = contractId(2)
 const OTHER_WALLET = contractId(3)
 const STRANGER = contractId(4)
+const LIST = contractId(5)
 const XLM = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
 const RELAYER = Keypair.random().publicKey()
-const scope = { factory: FACTORY, tokens: testnetTokens(Networks.TESTNET) }
+const scope = { factory: FACTORY, tokens: testnetTokens(Networks.TESTNET), recipientList: LIST }
 
 const addr = (a: string) => new Address(a).toScVal()
 
@@ -50,6 +51,11 @@ const bySource = (root = rootOf(XLM, 'transfer')) =>
 
 const transfer = (from: string, to = RELAYER) => call(XLM, 'transfer', [addr(from), addr(to), nativeToScVal(10_000_000n, { type: 'i128' })])
 
+/** `add_recipient` or `remove_recipient(recipient, context_rule_id, smart_account)` on the list policy. */
+const listArgs = (account: string) => [addr(RELAYER), nativeToScVal(1, { type: 'u32' }), addr(account)]
+const listChange = (fn: string, account = WALLET) => call(LIST, fn, listArgs(account))
+const listSignedBy = (signer: string, fn: string, account = WALLET) => signedBy(signer, rootOf(LIST, fn, listArgs(account)))
+
 describe('what Veil pays the fee for', () => {
   it('creating a wallet with the v2 factory, which no one signs yet', () => {
     expect(planRelay(call(FACTORY, 'deploy'), [], scope)).toEqual({
@@ -69,6 +75,18 @@ describe('what Veil pays the fee for', () => {
   it("a call to the wallet itself, signed by it, such as changing who may sign", () => {
     const plan = planRelay(call(WALLET, 'add_context_rule'), [signedBy(WALLET, rootOf(WALLET, 'add_context_rule'))], scope)
     expect(plan).toMatchObject({ ok: true, kind: 'wallet-call', wallets: [WALLET] })
+  })
+
+  it("adding or removing a recipient on the wallet's own allowance list, signed by it", () => {
+    for (const fn of ['add_recipient', 'remove_recipient']) {
+      expect(planRelay(listChange(fn), [listSignedBy(WALLET, fn)], scope)).toEqual({
+        ok: true,
+        kind: 'wallet-call',
+        contract: LIST,
+        fn,
+        wallets: [WALLET],
+      })
+    }
   })
 
   it('names every signer, once, as a wallet the route must check on the ledger', () => {
@@ -118,6 +136,25 @@ describe('what Veil refuses to pay for', () => {
 
   it('a call with no signature that is not a new wallet', () => {
     expect(planRelay(call(WALLET, 'add_context_rule'), [], scope)).toEqual({ ok: false, reason: NOT_COVERED })
+  })
+
+  // Breaks: anyone could have Veil pay to change, or try to change, another wallet's list.
+  it("a change to one wallet's recipient list signed by another, or by no one", () => {
+    const signedByOther = planRelay(listChange('add_recipient'), [listSignedBy(OTHER_WALLET, 'add_recipient')], scope)
+    expect(signedByOther).toEqual({ ok: false, reason: expect.stringMatching(/signed by that wallet/) })
+    expect(planRelay(listChange('remove_recipient'), [], scope).ok).toBe(false)
+  })
+
+  it('any other call to the recipient list, even when a wallet signs it', () => {
+    for (const fn of ['get_recipients', 'install', 'uninstall', 'enforce']) {
+      expect(planRelay(listChange(fn), [listSignedBy(WALLET, fn)], scope)).toEqual({ ok: false, reason: NOT_COVERED })
+    }
+  })
+
+  it('the recipient list on a server that does not name it', () => {
+    const noList = { factory: FACTORY, tokens: scope.tokens }
+    const plan = planRelay(listChange('add_recipient'), [listSignedBy(WALLET, 'add_recipient')], noList)
+    expect(plan).toEqual({ ok: false, reason: NOT_COVERED })
   })
 
   it('a signature by an ordinary Stellar account rather than a wallet', () => {

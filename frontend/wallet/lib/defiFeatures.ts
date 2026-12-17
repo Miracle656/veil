@@ -8,6 +8,8 @@
  * today and names the screen that does it, and its tile opens that screen.
  */
 
+import { isV2TestOffered } from './v2/config'
+
 export type DefiStatus = 'building' | 'testnet' | 'live'
 
 export type DefiFeature = {
@@ -19,7 +21,13 @@ export type DefiFeature = {
   plan: string
   status: DefiStatus
   /** Only once it works (`testnet` or `live`): what works today, and the screen that does it. */
-  works?: { now: string; label: string; href: string }
+  works?: {
+    now: string
+    label: string
+    href: string
+    /** The screen runs on the v2 test wallet, so a build offers it only where it offers /v2-test. */
+    v2Test?: boolean
+  }
   /** Something in the wallet today that does part of the job, if anything. */
   meanwhile?: { label: string; href: string }
 }
@@ -70,7 +78,31 @@ export const DEFI_FEATURES: DefiFeature[] = [
       href: '/receive/other-chain',
     },
   },
+  {
+    slug: 'agent-limits',
+    name: 'Agent limits',
+    summary: 'Your agent pays only the shops you approve.',
+    plan:
+      'Give an agent, such as Veil’s assistant, a key of its own with a daily limit and a list of the shops it may pay. ' +
+      'Only your passkey changes the list or takes the key away, and the wallet refuses everything else.',
+    status: 'testnet',
+    works: {
+      now:
+        'On testnet, with a test wallet made for the visit: you set the limit and the shops, change the list, and watch ' +
+        'the wallet refuse what the agent may not do. Veil’s assistant does not use such a key yet, and mainnet is not built.',
+      label: 'Set an agent’s limits',
+      href: '/agent-limits',
+      v2Test: true,
+    },
+  },
 ]
+
+/** The screen a feature's tile opens, or null when it has none in this build. */
+export function workingScreen(feature: DefiFeature, v2TestOffered: boolean = isV2TestOffered()): string | null {
+  if (!feature.works) return null
+  if (feature.works.v2Test && !v2TestOffered) return null
+  return feature.works.href
+}
 
 export function defiFeature(slug: string): DefiFeature | undefined {
   return DEFI_FEATURES.find((f) => f.slug === slug)
