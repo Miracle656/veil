@@ -110,7 +110,9 @@ export default function PrivateSendScreen() {
             This build has the privacy feature disabled.
           </Text>
           <Pressable
-            onPress={() => router.back()}
+            // A deep link or the agent can open this screen with nothing
+            // under it, and back() then has nowhere to go.
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/dashboard'))}
             accessibilityRole="button"
             style={({ pressed }) => [styles.goldBtn, pressed && styles.pressed]}
           >
