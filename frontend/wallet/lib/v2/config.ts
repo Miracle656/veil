@@ -17,6 +17,8 @@ export type V2Deployment = {
   ed25519Verifier: string
   mldsaVerifier: string
   spendingLimitPolicy: string
+  /** The recipient list an allowance may carry (docs/adr/0009-recipient-allowlist.md). */
+  recipientAllowlistPolicy: string
 }
 
 /** Mirrors contracts-v2/deployments.json. */
@@ -27,6 +29,7 @@ export const V2_TESTNET: V2Deployment = {
   ed25519Verifier: 'CCBOPMTDGUKCQLVJHOL4KVAH6PID4AYM7GZ4JLKKEEJUKTBBLJHEYNPD',
   mldsaVerifier: 'CAWZUF7MHV7BFP4ALC6XE2R3BODOXHAVSHNDNKVRQFOVS7JZERYU2RBF',
   spendingLimitPolicy: 'CBG7FI7SAMPTGHHDPELVBXX5WGKABBOGVFUZIQPMGIX5U3UXRMIN6WG6',
+  recipientAllowlistPolicy: 'CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC',
 }
 
 /**

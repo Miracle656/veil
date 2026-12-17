@@ -20,6 +20,7 @@ The route then checks the ledger.
 |---|---|
 | The v2 factory's `deploy`: creating a wallet | Yes. Nobody signs it yet. |
 | A call to the wallet itself, signed by it: signers, allowances | Yes |
+| `add_recipient` or `remove_recipient` on the recipient list policy (ADR 0009), signed by the wallet the call names | Yes |
 | `transfer` of XLM, USDC or EURC, signed by the wallet it comes from | Yes |
 | Any other contract, even when a wallet signs | No: 403 |
 | A token call other than `transfer` | No: 403 |

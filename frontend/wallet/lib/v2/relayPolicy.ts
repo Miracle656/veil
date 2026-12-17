@@ -13,7 +13,8 @@
  *   - Is every authorization an address's own signature? An entry that borrows
  *     the transaction's source would have the fee payer authorise it.
  *   - Is the call one Veil pays for: creating a wallet with the v2 factory, a
- *     call to the wallet itself, or sending XLM, USDC or EURC from it?
+ *     call to the wallet itself, a change to one of its recipient lists, or
+ *     sending XLM, USDC or EURC from it?
  *
  * Whether an address really is a Veil v2 wallet needs the ledger. This module
  * names the addresses to check, and the route reads them.
@@ -34,7 +35,15 @@ export type RelayScope = {
   factory: string
   /** Token contracts a wallet may send from through the relay. */
   tokens: readonly string[]
+  /**
+   * The recipient allowlist policy (docs/adr/0009-recipient-allowlist.md). A
+   * wallet changes an allowance's list by calling it, not itself.
+   */
+  recipientList?: string
 }
+
+/** The list changes Veil pays for. Each is `(recipient, context_rule_id, smart_account)`. */
+const LIST_CHANGES = ['add_recipient', 'remove_recipient']
 
 export type RelayKind = 'create-wallet' | 'wallet-call' | 'send'
 
@@ -54,7 +63,7 @@ export function testnetTokens(networkPassphrase: string): string[] {
 const refuse = (reason: string): RelayPlan => ({ ok: false, reason })
 
 export const NOT_COVERED =
-  'Veil pays fees only for Veil v2 wallets: creating one, changing its settings, or sending XLM, USDC or EURC from it.'
+  'Veil pays fees only for Veil v2 wallets: creating one, changing its settings or recipient lists, or sending XLM, USDC or EURC from it.'
 
 function addressOf(value: xdr.ScVal | undefined): string | null {
   if (!value || value.switch().value !== xdr.ScValType.scvAddress().value) return null
@@ -101,6 +110,14 @@ export function planRelay(
       return refuse('A payment Veil pays the fee for must be signed by the wallet it comes from.')
     }
     return { ok: true, kind: 'send', contract, fn, wallets: signers }
+  }
+  if (scope.recipientList && contract === scope.recipientList) {
+    if (!LIST_CHANGES.includes(fn)) return refuse(NOT_COVERED)
+    const account = addressOf(invoke.args()[2])
+    if (!account || !signers.includes(account)) {
+      return refuse("A change to a wallet's recipient list must be signed by that wallet.")
+    }
+    return { ok: true, kind: 'wallet-call', contract, fn, wallets: signers }
   }
   if (signers.includes(contract)) return { ok: true, kind: 'wallet-call', contract, fn, wallets: signers }
   return refuse(NOT_COVERED)

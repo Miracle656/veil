@@ -4,7 +4,7 @@
  */
 import Link from 'next/link'
 
-import { DEFI_FEATURES, DEFI_STATUS_LABEL } from '@/lib/defiFeatures'
+import { DEFI_FEATURES, DEFI_STATUS_LABEL, workingScreen } from '@/lib/defiFeatures'
 
 import { NAV_DEFI } from './navItems'
 import { Tag } from './ui/primitives'
@@ -17,7 +17,7 @@ export function DefiTiles({ page = false }: { page?: boolean }) {
         // The menu's icon for the same screen, so the two always match.
         const Icon = NAV_DEFI.find((item) => item.href === screen)?.Icon
         // A feature that works opens the screen that does it; the others, their own page.
-        const href = feature.works?.href ?? screen
+        const href = workingScreen(feature) ?? screen
         return (
           <Link key={feature.slug} href={href} className="vw-defi__tile">
             <span className="vw-defi__tile-name">

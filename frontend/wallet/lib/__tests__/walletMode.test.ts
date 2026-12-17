@@ -9,7 +9,7 @@ import {
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { DEFI_FEATURES } from '../defiFeatures'
+import { DEFI_FEATURES, workingScreen } from '../defiFeatures'
 
 beforeEach(() => {
   localStorage.clear()
@@ -114,5 +114,22 @@ describe('DeFi screens', () => {
     const crossChain = DEFI_FEATURES.find((f) => f.slug === 'cross-chain')
     expect(crossChain?.status).toBe('testnet')
     expect(crossChain?.works?.href).toBe('/receive/other-chain')
+  })
+
+  it('send Agent limits to its testnet screen', () => {
+    const agentLimits = DEFI_FEATURES.find((f) => f.slug === 'agent-limits')
+    expect(agentLimits?.status).toBe('testnet')
+    expect(agentLimits?.works?.href).toBe('/agent-limits')
+  })
+
+  // Breaks: a production build without the v2 test would send the tile to a 404.
+  it('open a screen on the v2 test wallet only in a build that offers it', () => {
+    const agentLimits = DEFI_FEATURES.find((f) => f.slug === 'agent-limits')!
+    const crossChain = DEFI_FEATURES.find((f) => f.slug === 'cross-chain')!
+    const perps = DEFI_FEATURES.find((f) => f.slug === 'perps')!
+    expect(workingScreen(agentLimits, true)).toBe('/agent-limits')
+    expect(workingScreen(agentLimits, false)).toBeNull()
+    expect(workingScreen(crossChain, false)).toBe('/receive/other-chain')
+    expect(workingScreen(perps, true)).toBeNull()
   })
 })

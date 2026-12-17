@@ -95,6 +95,25 @@ Built during Stellar Hacks: Full Orbit, on 15 December 2026.
   is also refused when the limited key adds a recipient itself. The owner then
   adds that recipient, the key pays it, and the owner removes the allowance.
 
+The screen was built on 17 December 2026, also during the hackathon.
+
+- `/agent-limits` in the web wallet (testnet), opened by the "Agent limits"
+  card in DeFi mode. Logic in `frontend/wallet/lib/v2/agentLimits.ts`. On a
+  test wallet made for the visit, the owner sets a daily limit and picks the
+  shops, adds and removes shops or any other address, and takes the key away,
+  each with one passkey prompt. The agent then tries to pay each shop and to
+  change its own list, with no prompt, and the screen shows what the wallet
+  decided. It names each refusal from the contract's own error code:
+  not on the list (4203), over the limit (3221), not a call the key may sign
+  (3002), and no key any more (3000).
+- Veil's fee payer (`docs/V2_FEE_RELAY.md`) now also pays for `add_recipient`
+  and `remove_recipient`, when the wallet named in the call signs it. Before,
+  it paid only for calls to the wallet itself, and a list change is a call to
+  this policy.
+- The screen is offered where `/v2-test` is: in development, and in a
+  production build only with `NEXT_PUBLIC_V2_TEST`. Elsewhere the card opens
+  the feature's own page, which says so.
+
 ## Measured on testnet (2026-12-15)
 
 | Step | Fee |
@@ -107,9 +126,34 @@ Built during Stellar Hacks: Full Orbit, on 15 December 2026.
 The list adds about 0.02 XLM and 0.7 M instructions to a payment. Testnet
 fees move from day to day, so compare figures from one run.
 
+## Through the screen on testnet (2026-12-17)
+
+A run of `/agent-limits` on localhost with a test passkey, limit 3 XLM a day.
+Veil's fee payer paid every fee; the wallet's balance went from 20 XLM to
+17 XLM, exactly the three payments it made.
+
+| Step | Result |
+|---|---|
+| Create the test wallet | `50259cffb8fefff6ec8d4013e1c50f4d2cf5455c5ae3eb7a074490ad88caf304`, 0.0675 XLM |
+| Give the agent a key: 3 XLM a day, Cafe only | `19e6bd41c95931e1e78af0df24886e507e2796d0fb4bbb2f02b72540f6a4a1c3`, 0.2676 XLM |
+| The agent pays Cafe 1 XLM | `56102e7aaf19d0a6c89436f0a723552eb05e12be1193c6b861b65286b8bff050`, 0.2270 XLM |
+| The agent pays Bookshop, not on the list | Refused: not on the list |
+| The agent adds Bookshop to its own list | Refused: not a call its key may sign |
+| The owner adds Bookshop | `a5b36ace6971a868e68b319cd3331098e4b21a8b086717904da1480237f84af5`, 0.0117 XLM |
+| The agent pays Bookshop 1 XLM | `16e371c37b1a27da4d886cfb7be10e17e1d8c7a4d4b1c27d8e02869b1a006928`, 0.0184 XLM |
+| The owner removes Cafe | `599e5c7457656f60567dd26f2b1b92a1bed96fdd50c1e7cce34611420a4f2ac2`, 0.0024 XLM |
+| The agent pays Cafe | Refused: not on the list |
+| The agent pays Bookshop 1 XLM, its third | `4f3eab560279383520e54e7cc9e2d0e487ff578c9513447c8f487cab28fc6010`, 0.0184 XLM |
+| The agent pays Bookshop again | Refused: over the limit |
+| The owner adds a pasted address | `01f55105cea5c158e572175218868026a75f72d633578b16cd5bd2cb36dee9e1`, 0.0117 XLM. A muxed address was refused on the screen first. |
+| The owner takes the key away | `af2bdc516d737c6fdff4ac2d61f1480e0b36a4bf7aa74cf22752db2f1582e2a8`, 0.0039 XLM |
+| The agent pays Bookshop | Refused: no key any more |
+
 ## Not built
 
-- App screens to choose and edit recipients.
+- Veil's assistant holding a key like this and paying under it. On the screen,
+  the page itself plays the agent, with a key made for the visit.
+- The screen in the mobile app.
 - Paying through an x402 facilitator from the wallet under these policies. The
   spending-limit policy emits `spending_limit_enforced`, which stock
   facilitators reject (x402 issue #3764). Veil's own facilitator, or a patched
