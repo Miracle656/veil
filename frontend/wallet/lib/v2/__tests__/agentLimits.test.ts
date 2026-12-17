@@ -8,14 +8,20 @@ import { MAX_ALLOWANCE_RECIPIENTS } from '@veil/v2'
 import { HEADER_PAYMENT_REQUIRED, HEADER_PAYMENT_SIGNATURE, decodeX402Header, encodeX402Header } from '../../x402'
 import { readPaymentRequest } from '../../x402Facilitator'
 import { shopPaymentRequired, shopRequirement } from '../../x402Shop'
+import { MAX_QUESTION_CHARS, type BuyOutcome } from '../../agentAssistant'
 import {
+  ASSISTANT_PATH,
+  ASSISTANT_QUESTION_CHARS,
   MAX_LIMIT_XLM,
   SHOP_NAMES,
   agentBuys,
+  askAssistant,
+  buyOutcome,
   checkNewRecipient,
   parseLimit,
   shopApiUrl,
   whyRefused,
+  type AssistantStep,
 } from '../agentLimits'
 import { V2_TESTNET } from '../config'
 import { xlmContract, type Session } from '../test'
@@ -215,5 +221,97 @@ describe('agentBuys: the agent buys from a shop over x402', () => {
     const s = session(passes)
     await expect(agentBuys(s, shop, ORIGIN, fetchImpl as unknown as typeof fetch)).rejects.toThrow(/more than your limit/)
     expect(s.server.simulateTransaction).not.toHaveBeenCalled()
+  })
+})
+
+describe('askAssistant: the assistant decides, the page pays', () => {
+  const answers = (...bodies: [unknown, number?][]) => {
+    const posted: { url: string; body: unknown }[] = []
+    const fetchImpl = jest.fn(async (url: string, init: RequestInit) => {
+      posted.push({ url, body: JSON.parse(String(init.body)) })
+      const next = bodies.shift()
+      if (!next) throw new Error('No more answers.')
+      return Response.json(next[0], { status: next[1] ?? 200 })
+    })
+    return { fetchImpl: fetchImpl as unknown as typeof fetch, posted }
+  }
+  const soup: BuyOutcome = { outcome: 'bought', item: 'Lentil soup', transaction: 'f'.repeat(64), feeXlm: 0.2 }
+
+  it('makes each purchase asked for, one at a time and in order, then returns the answer', async () => {
+    const server = answers(
+      [{ token: 't1', calls: [{ id: 'a', shop: 'Cafe' }, { id: 'b', shop: 'Market' }], note: 'Buying lunch and fruit.' }],
+      [{ reply: 'I bought lentil soup. The Market was refused: it is not on your list.' }],
+    )
+    const bought: string[] = []
+    const steps: AssistantStep[] = []
+    const reply = await askAssistant(
+      'Lunch and some fruit',
+      async (shop) => {
+        bought.push(shop)
+        return shop === 'Cafe' ? soup : { outcome: 'refused', refusal: 'not-listed' }
+      },
+      { fetchImpl: server.fetchImpl, onStep: (step) => steps.push(step) },
+    )
+
+    expect(reply).toBe('I bought lentil soup. The Market was refused: it is not on your list.')
+    expect(bought).toEqual(['Cafe', 'Market'])
+    expect(server.posted).toEqual([
+      { url: ASSISTANT_PATH, body: { question: 'Lunch and some fruit' } },
+      {
+        url: ASSISTANT_PATH,
+        body: { token: 't1', results: [{ id: 'a', ...soup }, { id: 'b', outcome: 'refused', refusal: 'not-listed' }] },
+      },
+    ])
+    expect(steps).toEqual([
+      { kind: 'thinking' },
+      { kind: 'buying', shop: 'Cafe', note: 'Buying lunch and fruit.' },
+      { kind: 'buying', shop: 'Market', note: 'Buying lunch and fruit.' },
+      { kind: 'thinking' },
+    ])
+  })
+
+  it('reports a purchase that threw as failed, and goes on', async () => {
+    const server = answers([{ token: 't1', calls: [{ id: 'a', shop: 'Cafe' }], note: '' }], [{ reply: 'It did not go through.' }])
+    const reply = await askAssistant(
+      'Lunch',
+      async () => {
+        throw new Error('The network could not be reached.')
+      },
+      { fetchImpl: server.fetchImpl },
+    )
+    expect(reply).toBe('It did not go through.')
+    expect(server.posted[1].body).toEqual({
+      token: 't1',
+      results: [{ id: 'a', outcome: 'failed', error: 'The network could not be reached.' }],
+    })
+  })
+
+  it("shows the server's own words when it says no", async () => {
+    const server = answers([{ error: 'Too many questions from here. Try again within the hour.' }, 429])
+    await expect(askAssistant('Lunch', async () => soup, { fetchImpl: server.fetchImpl })).rejects.toThrow(
+      'Too many questions from here. Try again within the hour.',
+    )
+  })
+
+  it('gives up when the answers never end', async () => {
+    const endless = Array.from({ length: 10 }, (_, i): [unknown] => [{ token: `t${i}`, calls: [{ id: `c${i}`, shop: 'Cafe' }], note: '' }])
+    const server = answers(...endless)
+    const buy = jest.fn(async () => soup)
+    await expect(askAssistant('Lunch', buy, { fetchImpl: server.fetchImpl })).rejects.toThrow(/too many steps/)
+    expect(buy).toHaveBeenCalledTimes(7)
+  })
+
+  it('reports a purchase and a refusal in the shape the server reads', () => {
+    expect(buyOutcome({ done: true, item: 'Soup', hash: 'a'.repeat(64), feeXlm: 0.1 })).toEqual({
+      outcome: 'bought',
+      item: 'Soup',
+      transaction: 'a'.repeat(64),
+      feeXlm: 0.1,
+    })
+    expect(buyOutcome({ done: false, refusal: 'over-limit' })).toEqual({ outcome: 'refused', refusal: 'over-limit' })
+  })
+
+  it("takes questions as long as the server's limit", () => {
+    expect(ASSISTANT_QUESTION_CHARS).toBe(MAX_QUESTION_CHARS)
   })
 })

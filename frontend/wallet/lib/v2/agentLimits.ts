@@ -26,6 +26,7 @@ import {
 } from '@stellar/stellar-sdk'
 import { LEDGERS_PER_DAY, MAX_ALLOWANCE_RECIPIENTS, allowanceGrantArgs, allowanceRecipientArgs } from '@veil/v2'
 
+import type { BuyCall, BuyOutcome, BuyResult } from '../agentAssistant'
 import { X402Refused, fetchWithPayment, type ContractPayer } from '../x402'
 import type { Call, Receipt } from './submit'
 import {
@@ -312,6 +313,69 @@ export async function agentBuys(session: Session, shop: Shop, origin: string, fe
   const refusal = refused(why)
   if (refusal) return refusal
   throw new V2TestError(why)
+}
+
+// ── Veil's assistant decides what to buy (lib/agentAssistant.ts) ───────────
+
+/** Where the page asks Veil's assistant, on this site. */
+export const ASSISTANT_PATH = '/api/agent-limits/assistant'
+/** The longest question the assistant takes, as lib/agentAssistant.ts has it. */
+export const ASSISTANT_QUESTION_CHARS = 300
+/** Answers from the server for one question: one more than its own limit on calls to the model. */
+const ASSISTANT_ROUNDS = 7
+
+/** What the page is doing for the assistant, to show while the person waits. */
+export type AssistantStep = { kind: 'thinking' } | { kind: 'buying'; shop: string; note: string }
+
+/** One purchase, as the page reports it to the assistant. */
+export function buyOutcome(bought: AgentBuy): BuyOutcome {
+  return bought.done
+    ? { outcome: 'bought', item: bought.item, transaction: bought.hash, feeXlm: bought.feeXlm }
+    : { outcome: 'refused', refusal: bought.refusal }
+}
+
+/**
+ * Asks Veil's assistant, which runs on the server, and makes each purchase it
+ * asks for with `buy`, here in the page, so the agent's key never leaves it.
+ * Purchases go one at a time, in the order asked. Returns the answer in words.
+ */
+export async function askAssistant(
+  question: string,
+  buy: (shop: string) => Promise<BuyOutcome>,
+  options: { fetchImpl?: typeof fetch; onStep?: (step: AssistantStep) => void } = {},
+): Promise<string> {
+  const { fetchImpl = fetch, onStep } = options
+  let body: Record<string, unknown> = { question }
+  for (let round = 0; round < ASSISTANT_ROUNDS; round++) {
+    onStep?.({ kind: 'thinking' })
+    const res = await fetchImpl(ASSISTANT_PATH, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const answer = (await res.json().catch(() => null)) as Record<string, unknown> | null
+    if (!res.ok) {
+      throw new V2TestError(typeof answer?.error === 'string' ? answer.error : 'The assistant could not answer just now.')
+    }
+    if (typeof answer?.reply === 'string') return answer.reply
+    if (typeof answer?.token !== 'string' || !Array.isArray(answer.calls)) {
+      throw new V2TestError('The assistant answered in a way this page cannot read.')
+    }
+    const note = typeof answer.note === 'string' ? answer.note : ''
+    const results: BuyResult[] = []
+    for (const call of answer.calls as BuyCall[]) {
+      onStep?.({ kind: 'buying', shop: call.shop, note })
+      let outcome: BuyOutcome
+      try {
+        outcome = await buy(call.shop)
+      } catch (error: unknown) {
+        outcome = { outcome: 'failed', error: error instanceof Error ? error.message : String(error) }
+      }
+      results.push({ id: call.id, ...outcome })
+    }
+    body = { token: answer.token, results }
+  }
+  throw new V2TestError('The assistant took too many steps.')
 }
 
 export type Snapshot = {

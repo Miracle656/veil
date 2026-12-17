@@ -160,10 +160,20 @@ and a testnet run, in which the wallet refused four of seven purchases and
 settled three, are in docs/X402_FACILITATOR.md. Built on 17 December 2026,
 during the hackathon.
 
+## The assistant decides (2026-12-17)
+
+On the same screen you can ask Veil's assistant, which runs on Claude, in
+words. It decides what to buy. The page buys over x402 with the agent's key,
+which never reaches the server. Claude is not told the limit or the list, so
+the wallet's refusals are the chain's, not the model's. The design, its checks
+and a testnet run, in which the wallet settled three of Claude's purchases and
+refused two, are in docs/AGENT_ASSISTANT.md. Built on 17 December 2026, during
+the hackathon.
+
 ## Not built
 
-- Veil's assistant holding a key like this and paying under it. On the screen,
-  the page itself plays the agent, with a key made for the visit.
+- Veil's main assistant, the chat at `/agent`, holding a key like this. Only
+  the screen's assistant uses one, with a key made for the visit.
 - The screen in the mobile app.
 - Paying under these policies through a stock x402 facilitator. They refuse the
   spending limit's event until x402 PR #3399 or a fix like it is released.

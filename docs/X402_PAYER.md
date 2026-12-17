@@ -97,7 +97,7 @@ On mainnet the screen says paying is not switched on. The code path exists: each
 ## What is missing before this is a feature
 
 1. **Something to pay.** As of 2026-11-29 we know of no Nigerian service, and no streaming platform, that accepts x402. The realistic first uses are paid data APIs, and our own endpoints.
-2. **The assistant using it.** Today a person pays from the screen. The assistant paying on its own, inside the allowance, is the next step.
+2. **The assistant using it.** Today a person pays from the screen. The assistant paying on its own, inside the allowance, is the next step. On testnet, a v2 wallet's assistant already buys this way under an agent key (docs/AGENT_ASSISTANT.md).
 3. **A facilitator for mainnet** if Veil is to *sell* over x402. The reference facilitator used above is testnet only. The mainnet ones (OpenZeppelin Channels, AgentSmith) need an API key.
 4. **Our own page rules.** The wallet's content security policy only lets pages talk to a fixed list of hosts. Paying a third-party address from the screen needs that host allowed, or a route on our server that carries the request (never a key).
 5. **CORS.** A browser can only read the price if the seller's server exposes the `PAYMENT-REQUIRED` and `PAYMENT-RESPONSE` headers and allows `PAYMENT-SIGNATURE`. A seller that has not done that cannot be paid from a web page, only through a server in between. That server would carry the request, never a key.
