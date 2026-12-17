@@ -26,6 +26,7 @@ import {
 } from '@stellar/stellar-sdk'
 import { LEDGERS_PER_DAY, MAX_ALLOWANCE_RECIPIENTS, allowanceGrantArgs, allowanceRecipientArgs } from '@veil/v2'
 
+import { X402Refused, fetchWithPayment, type ContractPayer } from '../x402'
 import type { Call, Receipt } from './submit'
 import {
   FUND_XLM,
@@ -255,6 +256,62 @@ export function agentAddsToList(session: Session, recipient: string): Promise<Ag
       helperAuth(session),
     ),
   )
+}
+
+/** What the agent bought over x402, or why the wallet refused to pay. */
+export type AgentBuy =
+  | { done: true; item: string; hash: string; feeXlm: number | null }
+  | { done: false; refusal: Refusal }
+
+/** A shop's paid API, on this site (app/api/x402/shop). */
+export function shopApiUrl(origin: string, shop: Shop): string {
+  const url = new URL('/api/x402/shop', origin)
+  url.searchParams.set('to', shop.address)
+  url.searchParams.set('name', shop.name)
+  return url.toString()
+}
+
+/**
+ * No prompt: the agent buys from a shop's paid API over x402. The shop asks
+ * AGENT_PAYMENT_XLM. The agent signs the payment with its own key, for the
+ * wallet, and the wallet's rules decide: first in the simulation here, before
+ * anything is sent, and again when Veil's facilitator settles it.
+ */
+export async function agentBuys(session: Session, shop: Shop, origin: string, fetchImpl: typeof fetch = fetch): Promise<AgentBuy> {
+  const { main } = requireKey(session)
+  const payer: ContractPayer = { address: main.address, authorize: helperAuth(session) }
+  const refused = (text: string): AgentBuy | null => {
+    const refusal = whyRefused(text)
+    return refusal ? { done: false, refusal } : null
+  }
+  let result
+  try {
+    result = await fetchWithPayment({
+      url: shopApiUrl(origin, shop),
+      policy: { network: 'stellar:testnet', asset: xlmContract(), assetName: 'XLM', maxAmountUnits: stroops(AGENT_PAYMENT_XLM) },
+      payer,
+      networkPassphrase: PASSPHRASE,
+      server: session.server,
+      latestLedger: async () => (await session.server.getLatestLedger()).sequence,
+      fetchImpl,
+    })
+  } catch (error: unknown) {
+    const why = error instanceof X402Refused ? (error.detail ?? error.message) : error instanceof Error ? error.message : String(error)
+    const refusal = refused(why)
+    if (refusal) return refusal
+    throw error
+  }
+  const body = (await result.response.json().catch(() => null)) as
+    | { item?: unknown; error?: unknown; paid?: { transaction?: unknown; feeXlm?: unknown } }
+    | null
+  if (result.response.ok && result.paid && typeof body?.item === 'string') {
+    const hash = typeof body.paid?.transaction === 'string' ? body.paid.transaction : (result.paid.settlement?.transaction ?? '')
+    return { done: true, item: body.item, hash, feeXlm: typeof body.paid?.feeXlm === 'number' ? body.paid.feeXlm : null }
+  }
+  const why = typeof body?.error === 'string' ? body.error : `The shop answered ${result.response.status}.`
+  const refusal = refused(why)
+  if (refusal) return refusal
+  throw new V2TestError(why)
 }
 
 export type Snapshot = {

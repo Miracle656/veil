@@ -89,7 +89,8 @@ export const DEFI_FEATURES: DefiFeature[] = [
     works: {
       now:
         'On testnet, with a test wallet made for the visit: you set the limit and the shops, change the list, and watch ' +
-        'the wallet refuse what the agent may not do. Veil’s assistant does not use such a key yet, and mainnet is not built.',
+        'the agent buy from the shops’ paid APIs over x402, settled by Veil’s own facilitator, while the wallet refuses ' +
+        'what the agent may not do. Veil’s assistant does not use such a key yet, and mainnet is not built.',
       label: 'Set an agent’s limits',
       href: '/agent-limits',
       v2Test: true,

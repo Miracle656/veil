@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { Address, Keypair, Networks, hash, xdr } from '@stellar/stellar-sdk'
+import { Address, Keypair, Networks, StrKey, hash, xdr } from '@stellar/stellar-sdk'
 
 import {
   HEADER_PAYMENT_REQUIRED,
@@ -22,6 +22,7 @@ import {
   payableUrl,
   paymentPayload,
   signatureExpirationLedger,
+  type ContractPayer,
   type PaymentRequired,
   type PaymentRequirements,
   type X402Policy,
@@ -338,5 +339,83 @@ describe('fetchWithPayment', () => {
       'PAYMENT-SIGNATURE',
       'PAYMENT-RESPONSE',
     ])
+  })
+})
+
+describe('paying from a contract account', () => {
+  // A Veil v2 wallet, made up for this file.
+  const wallet = StrKey.encodeContract(Buffer.alloc(32, 5))
+  const signer = (change?: (signed: xdr.SorobanAuthorizationEntry) => void) => {
+    const authorize = jest.fn(async (entry: xdr.SorobanAuthorizationEntry, expirationLedger: number) => {
+      const signed = xdr.SorobanAuthorizationEntry.fromXDR(entry.toXDR())
+      signed.credentials().address().signatureExpirationLedger(expirationLedger)
+      signed.credentials().address().signature(xdr.ScVal.scvVec([xdr.ScVal.scvBytes(Buffer.alloc(64, 2))]))
+      change?.(signed)
+      return signed
+    })
+    return { address: wallet, authorize } satisfies ContractPayer
+  }
+  const build = (payer: ContractPayer) =>
+    buildSignedTransfer({ offer: offer(), payer, networkPassphrase: PASSPHRASE, latestLedger: 5_000_000, nonce: 9n })
+
+  it("asks the wallet to sign the one transfer, valid until the price's expiry, and nothing else", async () => {
+    const payerC = signer()
+    const { transaction, expirationLedger } = await build(payerC)
+    expect(payerC.authorize).toHaveBeenCalledTimes(1)
+    const [entry, asked] = payerC.authorize.mock.calls[0]
+    expect(asked).toBe(expirationLedger)
+    expect(Address.fromScAddress(entry.credentials().address().address()).toString()).toBe(wallet)
+    expect(entry.rootInvocation().subInvocations()).toHaveLength(0)
+    expect(describeSignedTransfer(transaction.toEnvelope().toXDR('base64'), PASSPHRASE)).toMatchObject({
+      from: wallet,
+      signer: wallet,
+      to: seller.publicKey(),
+      amount: 10000n,
+      subInvocations: 0,
+      expirationLedger,
+    })
+  })
+
+  // Breaks: a signer could stretch the permission past the price's timeout.
+  it('refuses a signature for another expiry, and a contract payer that is not a contract', async () => {
+    await expect(build(signer((signed) => signed.credentials().address().signatureExpirationLedger(9_999_999)))).rejects.toThrow(/different expiry/)
+    await expect(build({ address: payer.publicKey(), authorize: jest.fn() })).rejects.toThrow(X402Refused)
+  })
+
+  it("says the wallet refused, keeps the network's reason, and sends nothing", async () => {
+    const refusal = new xdr.DiagnosticEvent({
+      inSuccessfulContractCall: false,
+      event: new xdr.ContractEvent({
+        ext: new xdr.ExtensionPoint(0),
+        contractId: null,
+        type: xdr.ContractEventType.diagnostic(),
+        body: new xdr.ContractEventBody(
+          0,
+          new xdr.ContractEventV0({
+            topics: [xdr.ScVal.scvSymbol('error'), xdr.ScVal.scvError(xdr.ScError.sceContract(4203))],
+            data: xdr.ScVal.scvVoid(),
+          }),
+        ),
+      }),
+    })
+    const server = {
+      simulateTransaction: jest.fn(async () => ({ _parsed: true, id: '1', latestLedger: 1, events: [refusal], error: 'HostError: Error(Auth, InvalidAction)' })),
+    } as unknown as import('@stellar/stellar-sdk').rpc.Server
+    const fetchImpl = jest.fn(
+      async () => ({ status: 402, headers: new Headers({ [HEADER_PAYMENT_REQUIRED]: required() }), text: async () => '' }) as unknown as Response,
+    )
+    const error = await fetchWithPayment({
+      url: 'https://api.example/paid',
+      policy,
+      payer: signer(),
+      networkPassphrase: PASSPHRASE,
+      server,
+      latestLedger: async () => 5_000_000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(X402Refused)
+    expect((error as X402Refused).message).toBe('The wallet refused this payment.')
+    expect((error as X402Refused).detail).toBe('HostError: Error(Auth, InvalidAction) (Error(Contract, #4203))')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 })

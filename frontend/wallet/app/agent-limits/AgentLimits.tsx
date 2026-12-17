@@ -3,8 +3,10 @@
 /**
  * Agent limits, on testnet: the owner gives an agent a key with a daily limit
  * and a list of shops, edits the list, and watches the wallet refuse what the
- * agent may not do. The work is in lib/v2/agentLimits.ts; this screen only
- * runs it and shows what the network answered.
+ * agent may not do. The agent buys from the shops' paid APIs over x402, settled
+ * by Veil's own facilitator, or pays them directly. The work is in
+ * lib/v2/agentLimits.ts; this screen only runs it and shows what the network
+ * answered.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
@@ -14,6 +16,7 @@ import {
   AGENT_PAYMENT_XLM,
   DEFAULT_LIMIT_XLM,
   agentAddsToList,
+  agentBuys,
   agentPays,
   changeList,
   checkNewRecipient,
@@ -32,7 +35,13 @@ import type { Receipt } from '@/lib/v2/submit'
 import { FUND_XLM, createMainAccount, startSession, type Session } from '@/lib/v2/test'
 
 type Who = 'You' | 'Agent'
-type Entry = { id: number; who: Who; text: string; tone: 'done' | 'refused' | 'failed'; receipt?: Receipt }
+/** A transaction to show: its hash, its fee and who paid it. */
+type Proof = { hash: string; feeXlm: number | null; byVeil: boolean; x402?: boolean }
+type Entry = { id: number; who: Who; text: string; tone: 'done' | 'refused' | 'failed'; proof?: Proof }
+/** How the agent pays a shop: buying from its paid API over x402, or a plain transfer. */
+type How = 'x402' | 'direct'
+
+const proofOf = (receipt: Receipt): Proof => ({ hash: receipt.hash, feeXlm: receipt.feeXlm, byVeil: !!receipt.paidBy })
 
 const hint = 'text-[12px] leading-relaxed text-white/45'
 const body = 'text-[13px] leading-relaxed text-white/55'
@@ -75,6 +84,7 @@ export function AgentLimits() {
   const [view, setView] = useState<Snapshot | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [log, setLog] = useState<Entry[]>([])
+  const [how, setHow] = useState<How>('x402')
 
   const [limitText, setLimitText] = useState(String(DEFAULT_LIMIT_XLM))
   const [picked, setPicked] = useState<string[]>([])
@@ -86,7 +96,8 @@ export function AgentLimits() {
   }, [])
 
   const nextId = useRef(0)
-  const record = (entry: Omit<Entry, 'id'>) => setLog((all) => [{ ...entry, id: nextId.current++ }, ...all])
+  const record = ({ receipt, ...entry }: Omit<Entry, 'id'> & { receipt?: Receipt }) =>
+    setLog((all) => [{ ...entry, proof: entry.proof ?? (receipt ? proofOf(receipt) : undefined), id: nextId.current++ }, ...all])
   const nameOf = (address: string) => shopsRef.current.find((s) => s.address === address)?.name ?? short(address)
   const isShop = (address: string) => shopsRef.current.some((s) => s.address === address)
 
@@ -192,6 +203,21 @@ export function AgentLimits() {
     run(`pay:${shop.address}`, 'Agent', `Paying ${shop.name} failed`, async (s) =>
       agentResult(await agentPays(s, shop.address), `Paid ${shop.name} ${AGENT_PAYMENT_XLM} XLM.`, shop.name),
     )
+
+  const buy = (shop: Shop) =>
+    run(`buy:${shop.address}`, 'Agent', `Buying from ${shop.name} failed`, async (s) => {
+      const bought = await agentBuys(s, shop, window.location.origin)
+      if (!bought.done) {
+        record({ who: 'Agent', text: refusalText(bought.refusal, shop.name, key?.limitXlm ?? null), tone: 'refused' })
+        return
+      }
+      record({
+        who: 'Agent',
+        text: `Bought from ${shop.name} over x402 for ${AGENT_PAYMENT_XLM} XLM: “${bought.item}”`,
+        tone: 'done',
+        ...(bought.hash ? { proof: { hash: bought.hash, feeXlm: bought.feeXlm, byVeil: true, x402: true } } : {}),
+      })
+    })
 
   const list = view?.list ?? null
   const unlisted = shops.filter((shop) => !list?.includes(shop.address))
@@ -447,21 +473,41 @@ export function AgentLimits() {
         {key && (
           <AccentCard tone="lilac">
             <SectionLabel tone="lilac">4. The agent tries</SectionLabel>
+            <div className="mt-3 inline-flex p-[3px] rounded-pill border border-lilac/30" role="group" aria-label="How the agent pays">
+              {(['x402', 'direct'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={how === option}
+                  disabled={!free}
+                  onClick={() => setHow(option)}
+                  className={`px-3 py-[6px] rounded-pill text-[12px] transition-colors ${
+                    how === option ? 'bg-lilac text-near-black font-semibold' : 'text-white/60 hover:text-white/80'
+                  }`}
+                >
+                  {option === 'x402' ? 'Buys over x402' : 'Pays directly'}
+                </button>
+              ))}
+            </div>
             <p className={`${hint} mt-2`}>
-              The agent signs with its own key, so there is no prompt. Whether it goes through is up to the wallet.
+              {how === 'x402'
+                ? `Each shop has a paid API that asks ${AGENT_PAYMENT_XLM} XLM over x402. The agent pays it with its own key, so there is no prompt, and Veil's x402 facilitator settles it. Whether it goes through is up to the wallet.`
+                : 'The agent signs with its own key, so there is no prompt. Whether it goes through is up to the wallet.'}
             </p>
             <div className="mt-2">
               {shops.map((shop) => (
                 <ListRow key={shop.address}>
                   <span className="flex flex-col">
-                    <span className="text-[14px] text-off-white">Pay {shop.name} {AGENT_PAYMENT_XLM} XLM</span>
+                    <span className="text-[14px] text-off-white">
+                      {how === 'x402' ? `Buy from ${shop.name}, ${AGENT_PAYMENT_XLM} XLM` : `Pay ${shop.name} ${AGENT_PAYMENT_XLM} XLM`}
+                    </span>
                     <span className={hint}>
                       {key.removed ? 'The key was taken away' : list?.includes(shop.address) ? 'On the list' : 'Not on the list'}
                       {view?.received[shop.address] ? ` · has received ${view.received[shop.address]} XLM` : ''}
                     </span>
                   </span>
-                  <Pill disabled={!free} onClick={() => pay(shop)}>
-                    {working(`pay:${shop.address}`, 'Try')}
+                  <Pill disabled={!free} onClick={() => (how === 'x402' ? buy(shop) : pay(shop))}>
+                    {working(`${how === 'x402' ? 'buy' : 'pay'}:${shop.address}`, 'Try')}
                   </Pill>
                 </ListRow>
               ))}
@@ -495,12 +541,15 @@ export function AgentLimits() {
                     {entry.tone === 'refused' && <span className="text-teal font-semibold">Refused by the wallet. </span>}
                     <span className={entry.tone === 'failed' ? 'text-[#FF8A80]' : 'text-off-white'}>{entry.text}</span>
                   </p>
-                  {entry.receipt && (
+                  {entry.proof && (
                     <p className={`${hint} mt-1`}>
-                      <a href={explorer('tx', entry.receipt.hash)} target="_blank" rel="noreferrer" className="text-gold hover:underline">
-                        {short(entry.receipt.hash)}
+                      <a href={explorer('tx', entry.proof.hash)} target="_blank" rel="noreferrer" className="text-gold hover:underline">
+                        {short(entry.proof.hash)}
                       </a>
-                      {` · fee ${entry.receipt.feeXlm.toFixed(4)} XLM, ${entry.receipt.paidBy ? 'paid by Veil' : 'paid by the test account'}`}
+                      {` · ${entry.proof.feeXlm === null ? 'fee' : `fee ${entry.proof.feeXlm.toFixed(4)} XLM`}, ${
+                        entry.proof.byVeil ? 'paid by Veil' : 'paid by the test account'
+                      }`}
+                      {entry.proof.x402 ? ', settled by Veil’s x402 facilitator' : ''}
                     </p>
                   )}
                 </li>
