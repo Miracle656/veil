@@ -5,6 +5,12 @@
     "price_guard_deploy_tx": "0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f",
     "price_guard_sources": "scripts/testnet-feeds.json",
     "built_with": "soroban-sdk 30.0.0, rustc 1.100.1, stellar CLI 30.0.1",
-    "deployed": "2026-12-16"
+    "deployed": "2026-12-16",
+    "registry": "CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S",
+    "registry_channel": "unverified",
+    "registry_name": "veil-price-guard",
+    "registry_version": "0.1.0",
+    "registry_publish_tx": "9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097",
+    "registry_register_tx": "ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a"
   }
 }

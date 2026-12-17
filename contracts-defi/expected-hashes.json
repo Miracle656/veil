@@ -1,0 +1,12 @@
+{
+  "toolchain": {
+    "rustc": "1.100.1",
+    "stellar_cli": "30.0.1",
+    "soroban_sdk": "30.0.0",
+    "target": "wasm32v1-none",
+    "build": "stellar contract build --locked"
+  },
+  "wasm": {
+    "veil_price_guard.wasm": "3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430"
+  }
+}

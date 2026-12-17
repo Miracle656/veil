@@ -1,5 +1,8 @@
 # contracts-defi
 
+[![Stellar Registry: unverified/veil-price-guard](https://img.shields.io/badge/Stellar%20Registry-unverified%2Fveil--price--guard-1f6feb)](https://testnet.rgstry.xyz/contracts/unverified)
+[![Build: check it yourself](https://img.shields.io/badge/testnet%20build-check%20it%20yourself-2ea44f)](#prove-it)
+
 Veil's DeFi contracts, built for the Full Orbit hackathon on soroban-sdk 30
 (Protocol 30). They are kept apart from `contracts-v2`, which pins soroban-sdk
 28 for OpenZeppelin's smart-account crates.
@@ -47,6 +50,38 @@ stellar contract invoke --network testnet --source <any identity> \
 `inspect` lists each source as `Fresh`, `Outlier`, `Stale` or `Missing`, and
 the decision as `Accepted`, `TooFewFreshFeeds`, `FeedsDisagree` or
 `UnknownAsset`. `lastprice` gives the SEP-40 answer alone.
+
+### Prove it
+
+The guard is named in the Stellar Registry on testnet, and anyone can check
+that what runs on chain is this source:
+
+```
+scripts/verify.sh <testnet identity>
+```
+
+It rebuilds the wasm from this checkout and compares its SHA-256 with:
+- `expected-hashes.json`;
+- the wasm the deployed guard runs, read from the ledger;
+- the hash the testnet Registry holds for `veil-price-guard`.
+
+It also checks that the Registry's name points to the deployed guard. On
+16 December 2026 all four matched: `3b448f7d…f430`.
+
+The same hash needs the same tools: rustc 1.100.1 and stellar-cli 30.0.1,
+listed in `expected-hashes.json` and recorded in the wasm itself
+(`stellar contract info meta`). The wasm holds no paths from the machine
+that built it.
+
+| | Testnet |
+|---|---|
+| Registry (unverified channel) | `CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S` |
+| Name | `veil-price-guard`, wasm version 0.1.0 |
+| Published | `9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097` |
+| Registered | `ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a` |
+
+A name in the `unverified` channel is self-service. Root names go through
+the Registry's governance, so this one carries the prefix.
 
 ### Build, test, deploy
 
