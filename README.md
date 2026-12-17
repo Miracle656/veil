@@ -382,6 +382,8 @@ and the guard's XLM price, with 14 decimals.
 [`lib/perps.ts`](frontend/wallet/lib/perps.ts) and
 [`app/perps`](frontend/wallet/app/perps/page.tsx).
 
+**Pull request.** [#1616](https://github.com/Miracle656/veil/pull/1616).
+
 **Not done.** Mainnet, and any market but XLM. No closing part of a position,
 no funding payments between longs and shorts, no shares for people who add to
 the pool, and no bot that liquidates. Prices can be minutes old, which a real
