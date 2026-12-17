@@ -1,0 +1,244 @@
+import * as React from 'react'
+import { TextDecoder, TextEncoder } from 'util'
+// @stellar/stellar-sdk needs these at module load; jsdom omits them.
+Object.assign(globalThis, { React, TextDecoder, TextEncoder })
+
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
+
+import { ActivityLog, OWN_LIST, type Entry } from '../agentLimits/ActivityLog'
+import { AgentBar } from '../agentLimits/AgentBar'
+import { AgentPanel, Assistant } from '../agentLimits/AgentPanel'
+import { AllowForm, AllowPanel } from '../agentLimits/AllowPanel'
+import { SHOP_NAMES, type Shop } from '../../lib/v2/agentLimits'
+
+const shops: Shop[] = SHOP_NAMES.map((name) => ({ name, address: Keypair.random().publicKey() }))
+const [cafe, bookshop, market] = shops
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+const key = { limitXlm: 3, removed: false }
+
+describe('AllowForm', () => {
+  it('waits for a test wallet', () => {
+    const onGrant = jest.fn()
+    const { rerender } = render(<AllowForm ready={false} busy={null} onGrant={onGrant} />)
+    expect(button('Give the agent its key').disabled).toBe(true)
+    screen.getByText('Make the test wallet first.')
+    rerender(<AllowForm ready busy={null} onGrant={onGrant} />)
+    fireEvent.click(button('Give the agent its key'))
+    expect(onGrant).toHaveBeenCalledWith(5, ['Cafe'])
+  })
+
+  it('gives the limit and the shops that were picked', () => {
+    const onGrant = jest.fn()
+    render(<AllowForm ready busy={null} onGrant={onGrant} />)
+    fireEvent.change(screen.getByLabelText('Daily limit'), { target: { value: '2.5' } })
+    fireEvent.click(button('Market'))
+    fireEvent.click(button('Cafe'))
+    fireEvent.click(button('Give the agent its key'))
+    expect(onGrant).toHaveBeenCalledWith(2.5, ['Market'])
+  })
+
+  it('says what is wrong, and gives no key meanwhile', () => {
+    render(<AllowForm ready busy={null} onGrant={jest.fn()} />)
+    fireEvent.change(screen.getByLabelText('Daily limit'), { target: { value: '99' } })
+    screen.getByText(/^At most 15 XLM a day/)
+    fireEvent.click(button('Cafe'))
+    screen.getByText('Pick at least one shop.')
+    expect(button('Give the agent its key').disabled).toBe(true)
+  })
+})
+
+describe('AllowPanel', () => {
+  function open(props: Partial<React.ComponentProps<typeof AllowPanel>> = {}) {
+    const onChange = jest.fn().mockResolvedValue(true)
+    const onReadAgain = jest.fn()
+    const view = render(
+      <AllowPanel
+        agentKey={key}
+        spent={1}
+        shops={shops}
+        list={[cafe.address]}
+        unread={false}
+        listContract="C"
+        busy={null}
+        onChange={onChange}
+        onTakeAway={jest.fn()}
+        onReadAgain={onReadAgain}
+        {...props}
+      />,
+    )
+    return { ...view, onChange, onReadAgain }
+  }
+
+  it('lists who may be paid as the contract holds it, and the other shops apart', () => {
+    const { onChange } = open()
+    const listed = within(screen.getByTestId('recipient-list')).getAllByRole('listitem')
+    expect(listed.map((row) => row.getAttribute('data-address'))).toEqual([cafe.address])
+    fireEvent.click(button('Remove Cafe'))
+    fireEvent.click(button('Add Bookshop'))
+    expect(onChange.mock.calls.map(([what, address]) => [what, address])).toEqual([
+      ['remove', cafe.address],
+      ['add', bookshop.address],
+    ])
+  })
+
+  it('shows the list as still to come until it is read, and says when it could not be', () => {
+    const { container, rerender, onReadAgain } = open({ list: null })
+    expect(container.querySelectorAll('.skeleton').length).toBeGreaterThan(0)
+    expect(screen.queryByTestId('recipient-list')).toBeNull()
+    rerender(
+      <AllowPanel
+        agentKey={key} spent={0} shops={shops} list={null} unread listContract="C" busy={null}
+        onChange={jest.fn()} onTakeAway={jest.fn()} onReadAgain={onReadAgain}
+      />,
+    )
+    expect(container.querySelectorAll('.skeleton')).toHaveLength(0)
+    fireEvent.click(button('Try again'))
+    expect(onReadAgain).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a muxed address on the page, before any passkey prompt', () => {
+    const { onChange } = open()
+    const muxed = StrKey.encodeMed25519PublicKey(
+      Buffer.concat([StrKey.decodeEd25519PublicKey(market.address), Buffer.alloc(8, 1)]),
+    )
+    fireEvent.change(screen.getByLabelText('Or any other address'), { target: { value: muxed } })
+    fireEvent.click(button('Add this address'))
+    screen.getByText(/not the muxed one/)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps a typed address when adding it fails, and clears it once it is on the list', async () => {
+    const { onChange } = open()
+    const field = screen.getByLabelText<HTMLInputElement>('Or any other address')
+    const address = Keypair.random().publicKey()
+    fireEvent.change(field, { target: { value: ` ${address} ` } })
+    onChange.mockResolvedValueOnce(false)
+    await act(async () => void fireEvent.click(button('Add this address')))
+    expect(onChange).toHaveBeenLastCalledWith('add', address, 'paste')
+    expect(field.value).toContain(address)
+    fireEvent.click(button('Add this address'))
+    await waitFor(() => expect(field.value).toBe(''))
+  })
+
+  it('allows nothing once the key is taken away', () => {
+    open({ agentKey: { ...key, removed: true }, list: null })
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    screen.getByText(/^Nothing\./)
+  })
+})
+
+describe('AgentPanel', () => {
+  const entry = (id: number, rest: Partial<Entry>): Entry => ({ id, who: 'Agent', text: '', tone: 'done', ...rest })
+  function open(props: Partial<React.ComponentProps<typeof AgentPanel>> = {}) {
+    const onTry = jest.fn()
+    const onSelfAdd = jest.fn()
+    render(
+      <AgentPanel
+        shops={shops} list={[cafe.address]} received={{}} keyRemoved={false} log={[]} busy={null} step={null}
+        onTry={onTry} onSelfAdd={onSelfAdd} {...props}
+      >
+        {null}
+      </AgentPanel>,
+    )
+    return { onTry, onSelfAdd }
+  }
+  const card = (name: string) => screen.getByText(name, { selector: '.veil-shop__name' }).closest('li')!
+
+  it('lets every shop be tried, listed or not: the wallet decides', () => {
+    const { onTry } = open()
+    expect(card('Cafe').textContent).toContain('On your list')
+    expect(card('Market').textContent).toContain('Not on your list')
+    fireEvent.click(button('Buy for 1 XLM from Market'))
+    fireEvent.click(button('Pays directly'))
+    fireEvent.click(button('Pay 1 XLM to Market'))
+    expect(onTry.mock.calls).toEqual([[market, 'x402'], [market, 'direct']])
+  })
+
+  it('says nothing about the list before it is read', () => {
+    open({ list: null })
+    expect(card('Cafe').textContent).not.toMatch(/on your list/i)
+  })
+
+  it("shows each shop's latest outcome on its own card", () => {
+    open({
+      received: { [cafe.address]: 1 },
+      log: [
+        entry(2, { about: cafe.address, tone: 'refused', text: 'Cafe is not on the list.' }),
+        entry(1, { about: cafe.address, text: 'Paid Cafe 1 XLM.' }),
+      ],
+    })
+    expect(card('Cafe').textContent).toContain('Refused by the wallet. Cafe is not on the list.')
+    expect(card('Cafe').textContent).toContain('got 1 XLM')
+    expect(card('Cafe').textContent).not.toContain('Paid Cafe')
+    expect(card('Cafe').dataset.tone).toBe('refused')
+    expect(card('Market').dataset.tone).toBeUndefined()
+  })
+
+  it('tries to add a shop the agent may not pay, and shows what came of it', () => {
+    const { onSelfAdd } = open({ log: [entry(1, { about: OWN_LIST, tone: 'refused', text: 'Only your passkey changes the list.' })] })
+    fireEvent.click(button('Try it: put Bookshop on its own list'))
+    expect(onSelfAdd).toHaveBeenCalledWith(bookshop)
+    screen.getByText(/Only your passkey changes the list\./)
+  })
+
+  it('marks the shop the assistant is buying from', () => {
+    open({ busy: 'ask', step: { kind: 'buying', shop: 'Bookshop', note: '' } })
+    expect(card('Bookshop').dataset.working).toBe('true')
+    expect(card('Cafe').dataset.working).toBe('false')
+    expect(button('Buy for 1 XLM from Cafe').disabled).toBe(true)
+  })
+})
+
+describe('Assistant', () => {
+  const ask = () => screen.getByLabelText<HTMLInputElement>('What should the assistant buy?')
+
+  it('keeps the question when it could not finish', async () => {
+    const onAsk = jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    render(<Assistant ready busy={null} step={null} answer={null} onAsk={onAsk} />)
+    fireEvent.click(button('Buy some fresh fruit'))
+    await act(async () => void fireEvent.click(button('Ask')))
+    expect(onAsk).toHaveBeenCalledWith('Buy some fresh fruit')
+    expect(ask().value).toBe('Buy some fresh fruit')
+    await act(async () => void fireEvent.click(button('Ask')))
+    expect(ask().value).toBe('')
+  })
+
+  it('offers no question on a server without the assistant', () => {
+    render(<Assistant ready={false} busy={null} step={null} answer={null} onAsk={jest.fn()} />)
+    screen.getByText('The assistant is not set up on this server.')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('AgentBar and ActivityLog', () => {
+  const figure = (label: string) => screen.getByText(label).nextElementSibling!
+
+  it('claims no figure it has not read', () => {
+    const bar = { wallet: 'C'.padEnd(56, 'A'), agentKey: null, spent: 0, veilPays: true }
+    const { rerender } = render(<AgentBar {...bar} balance={null} />)
+    expect(figure('Balance').querySelector('.skeleton')).not.toBeNull()
+    rerender(<AgentBar {...bar} balance={undefined} />)
+    expect(figure('Balance').textContent).toBe('—')
+    rerender(<AgentBar {...bar} balance={0} />)
+    expect(figure('Balance').textContent).toBe('0 XLM')
+  })
+
+  it('tells a refusal from a failure, and links what reached the network', () => {
+    const hash = 'ab'.repeat(32)
+    render(
+      <ActivityLog
+        log={[
+          { id: 2, who: 'Agent', tone: 'refused', text: 'Cafe is not on the list.' },
+          { id: 1, who: 'You', tone: 'failed', text: 'Adding Cafe failed: timeout' },
+          { id: 0, who: 'You', tone: 'done', text: 'Added Cafe.', proof: { hash, feeXlm: 0.0127, byVeil: true } },
+        ]}
+      />,
+    )
+    const [refused, failed, done] = screen.getAllByRole('listitem')
+    expect(refused.textContent).toBe('Agent: Refused by the wallet. Cafe is not on the list.')
+    expect(failed.textContent).not.toContain('Refused')
+    expect(within(done).getByRole('link').getAttribute('href')).toBe(`https://stellar.expert/explorer/testnet/tx/${hash}`)
+    expect(done.textContent).toContain('fee 0.0127 XLM, paid by Veil')
+  })
+})
