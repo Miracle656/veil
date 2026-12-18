@@ -99,9 +99,14 @@ export interface BlendPosition {
    * it as a specific token.
    */
   assetCode?: string
+  /**
+   * What the position is worth now, interest included, in the asset's smallest
+   * units: its bTokens at the pool's current rate. Not what went in: that is
+   * kept on the device (lib/blendDeposits.ts). The name stays for the copies
+   * Home keeps on the device (lib/homeSnapshot.ts).
+   */
   deposited: string
   bTokenBalance: string
-  accruedInterest: string
 }
 
 /** The status number from a loaded pool, or null when it is missing or not a whole number. */
@@ -165,7 +170,6 @@ export async function loadBlendPositions(
             if (bTokenBalance <= 0n) return null
 
             const deposited = user.getSupply(reserve)
-            const accruedInterest = deposited > bTokenBalance ? deposited - bTokenBalance : 0n
 
             return {
               poolId,
@@ -176,7 +180,6 @@ export async function loadBlendPositions(
               assetCode: pool.metadata.reserveList[reserve.config.index],
               deposited: deposited.toString(),
               bTokenBalance: bTokenBalance.toString(),
-              accruedInterest: accruedInterest.toString(),
             }
           })
           .filter((item): item is BlendPosition => item !== null)
@@ -207,35 +210,53 @@ export async function buildBlendSupplyXdr(params: SupplyParams): Promise<string 
     fromAddress: params.supplierAddress,
     toAddress: params.supplierAddress,
     spenderAddress: params.supplierAddress,
-    requestType: RequestType.Supply,
-    assetContract: params.assetContract,
-    amount: params.amountInStroops,
+    requests: [{ request_type: RequestType.Supply, address: params.assetContract, amount: params.amountInStroops }],
   })
 }
 
-interface WithdrawParams {
+/** One request in a pool's `submit`: what to do, with which asset, and how much of it. */
+export interface BlendRequest {
+  request_type: RequestType
+  /** The asset's contract. */
+  address: string
+  /** In the asset's smallest units, for every request type. */
+  amount: bigint
+}
+
+/**
+ * The request that withdraws a whole supply position worth `value`. A pool
+ * reads a withdraw amount in the asset's own units, never in bTokens, and pays
+ * out the whole position when asked for more than it holds (`apply_withdraw`
+ * in Blend's pool contract, v1 and v2). Twice the value asks for more, however
+ * much interest the position earns before the transaction lands.
+ */
+export function withdrawAllRequest(assetContract: string, value: bigint): BlendRequest {
+  return { request_type: RequestType.Withdraw, address: assetContract, amount: value * 2n }
+}
+
+interface WithdrawAllParams {
   poolId: string
   assetContract: string
-  bTokenAmount: bigint
+  /** What the position is worth now (`BlendPosition.deposited`). */
+  value: bigint
   supplierAddress: string
   sourceAddress: string
 }
 
-/** Build a Blend withdraw (redeem) transaction XDR. */
-export async function buildBlendWithdrawXdr(params: WithdrawParams): Promise<string | null> {
+/** Build a Blend transaction that withdraws a whole supply position, interest included. */
+export async function buildBlendWithdrawAllXdr(params: WithdrawAllParams): Promise<string | null> {
   return buildBlendSubmitXdr({
     poolId: params.poolId,
     sourceAddress: params.sourceAddress,
     fromAddress: params.supplierAddress,
     toAddress: params.supplierAddress,
     spenderAddress: params.supplierAddress,
-    requestType: RequestType.Withdraw,
-    assetContract: params.assetContract,
-    amount: params.bTokenAmount,
+    requests: [withdrawAllRequest(params.assetContract, params.value)],
   })
 }
 
-async function loadPool(poolId: string): Promise<PoolV1 | PoolV2> {
+/** A pool, read as Blend v2 and else as v1. */
+export async function loadPool(poolId: string): Promise<PoolV1 | PoolV2> {
   try {
     return await PoolV2.load(blendNetwork, poolId)
   } catch {
@@ -243,15 +264,14 @@ async function loadPool(poolId: string): Promise<PoolV1 | PoolV2> {
   }
 }
 
-async function buildBlendSubmitXdr(params: {
+/** Build one pool `submit` holding `requests`, which the pool applies in order. */
+export async function buildBlendSubmitXdr(params: {
   poolId: string
   sourceAddress: string
   fromAddress: string
   toAddress: string
   spenderAddress: string
-  requestType: RequestType
-  assetContract: string
-  amount: bigint
+  requests: BlendRequest[]
 }): Promise<string | null> {
   try {
     const rpc = new SorobanRpc.Server(net.rpcUrl)
@@ -261,13 +281,7 @@ async function buildBlendSubmitXdr(params: {
       from: params.fromAddress,
       spender: params.spenderAddress,
       to: params.toAddress,
-      requests: [
-        {
-          request_type: params.requestType,
-          address: params.assetContract,
-          amount: params.amount,
-        },
-      ],
+      requests: params.requests,
     }
 
     let submitOpXdr: string
