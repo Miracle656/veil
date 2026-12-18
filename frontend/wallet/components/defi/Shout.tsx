@@ -1,16 +1,25 @@
 /**
  * A page's opening words, set as the website sets its own: Anton, in capitals,
  * one line to a string. A `*` in a line is where the thing the words are about
- * stands among them: Veil's silver card, or a coin. Its parent is a size
+ * stands among them: Veil's silver card, a coin, or Yield's plant. Its parent is a size
  * container (.veil-feature), so the words fill the column whatever its width.
  */
 import Image from 'next/image'
 
 import { TOKEN_LOGOS } from '@/components/ui/primitives'
+import { Plant } from '@/components/yield/Plant'
 
-export type ShoutThing = 'card' | 'XLM' | 'USDC'
+export type ShoutThing = 'card' | 'XLM' | 'USDC' | 'plant'
 
 function Thing({ is }: { is: ShoutThing }) {
+  if (is === 'plant') {
+    // In flower: it grows in once, with the words.
+    return (
+      <span className="veil-obj veil-obj--plant">
+        <Plant stage={4} />
+      </span>
+    )
+  }
   if (is !== 'card') {
     return (
       <span className="veil-obj veil-obj--coin" data-coin={is}>

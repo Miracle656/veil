@@ -334,7 +334,8 @@ describe('the yield screen', () => {
       received: 219_686_332n,
     })
     await opened()
-    fireEvent.click(screen.getByRole('radio', { name: 'Get test USDC' }))
+    // With none to put in, putting in opens on getting some.
+    fireEvent.click(button('Get USDC (Blend test) first'))
     await screen.findByText('21.97 USDC (Blend test)')
     screen.getByText('21.75 USDC (Blend test)')
     screen.getByText(/^The first time, it also lets your spending account hold USDC \(Blend test\), which locks 0\.5 test XLM\./)
@@ -356,11 +357,38 @@ describe('the yield screen', () => {
   it('asks for no swap until there is a quote to show the least it pays', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182), pool(testnetV21, 0.1836), vault(0)))
     await opened()
-    fireEvent.click(screen.getByRole('radio', { name: 'Get test USDC' }))
+    fireEvent.click(button('Get more'))
+    // Getting test USDC is a step of putting in, so "Put in" stays chosen.
+    const choices = within(screen.getByRole('radiogroup', { name: 'What to do' })).getAllByRole('radio')
+    expect(choices.map((choice) => choice.textContent)).toEqual(['Put in', 'Move', 'Withdraw'])
+    expect(screen.getByRole('radio', { name: 'Put in' }).getAttribute('aria-checked')).toBe('true')
     // Before Soroswap answers, nothing is shown as the least, so nothing can be sent.
     expect(button('Get USDC (Blend test)').disabled).toBe(true)
     await screen.findByText('21.97 USDC (Blend test)')
     expect(button('Get USDC (Blend test)').disabled).toBe(false)
+    fireEvent.click(button('Back to putting in'))
+    screen.getByLabelText('Amount')
+    expect(screen.queryByLabelText('Test XLM to swap')).toBeNull()
+  })
+
+  it('grows the plant with what is in the places, and says the estimated rate on all of it', async () => {
+    mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 30n * USDC), pool(testnetV21, 0.1836), vault(0, 10n * USDC)))
+    await opened()
+    const garden = screen.getByRole('group', { name: 'Yours in the places' })
+    within(garden).getByText('40.00')
+    // 30 at 18.20% and 10 at 0.00%: 13.65% on the 40.
+    within(garden).getByText('USDC (Blend test), earning an estimated 13.65% a year.')
+    expect(garden.querySelector('svg')?.getAttribute('data-stage')).toBe('2')
+    // Each place with money in it says how much; the rest say nothing of it.
+    expect(within(places()).getAllByText('Yours here').length).toBe(2)
+  })
+
+  it('shows a seed and says nothing is in yet when nothing is', async () => {
+    await opened()
+    const garden = screen.getByRole('group', { name: 'Yours in the places' })
+    within(garden).getByText('0.00')
+    within(garden).getByText('Nothing in yet. The plant grows with what you put in.')
+    expect(garden.querySelector('svg')?.getAttribute('data-stage')).toBe('0')
   })
 
   it('says what it cannot know when the places could not be read, and never that nothing is yours', async () => {
@@ -369,7 +397,7 @@ describe('the yield screen', () => {
     await screen.findByText('The places could not be read just now.')
     screen.getByText('The places could not be read just now, so none can be chosen. Read them again in a moment.')
     expect(screen.queryByText('None of these places takes deposits right now.')).toBeNull()
-    screen.getByText('could not be read')
+    screen.getByText('What you have in them could not be read.')
     fireEvent.click(screen.getByRole('radio', { name: 'Move' }))
     screen.getByText('The places could not be read just now, so what you have in them is not known. Read them again in a moment.')
     expect(screen.queryByText(/Nothing of yours is in/)).toBeNull()
@@ -386,7 +414,7 @@ describe('the yield screen', () => {
     await opened()
     screen.getByText('The places could not be read just now, so none can be chosen. Read them again in a moment.')
     expect(screen.queryByText('None of these places takes deposits right now.')).toBeNull()
-    screen.getByText('could not be read')
+    screen.getByText('What you have in them could not be read.')
     fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
     screen.getByText('The places could not be read just now, so what you have in them is not known. Read them again in a moment.')
     expect(screen.queryByText(/Nothing of yours is in/)).toBeNull()

@@ -2,10 +2,11 @@
 
 /**
  * The places of the yield screen's group (app/yield), by estimated rate,
- * highest first: what each pays, what is in it and free to take out now, the
- * spending account's money in it, and the labels Veil read of it. Each label
- * opens "How we know". A place that could not be read says why, after those
- * that were. Spectra stands greyed at the foot: it is on mainnet only.
+ * highest first: what each pays, and the spending account's money in it when
+ * there is some. The labels Veil read of it, among them what is in it and
+ * what is free to take out now, wait under "How Veil knows", so the list stays
+ * short; each label opens the read behind it. A place that could not be read says why,
+ * after those that were. Spectra stands greyed at the foot: it is on mainnet only.
  */
 import { Pending } from '@/components/ui/primitives'
 import { isPending, type Read } from '@/hooks/useReads'
@@ -96,6 +97,7 @@ function Place({
 }) {
   const { figures } = venue
   const status = venue.kind === 'pool' && figures ? poolStatusInfo(venue.status) : null
+  const held = figures?.held ?? null
   return (
     <li className="veil-place" data-unread={figures ? undefined : ''}>
       <div className="veil-place__top">
@@ -115,23 +117,11 @@ function Place({
         )}
       </div>
 
-      {figures ? (
-        <dl className="veil-place__figures">
-          <div>
-            <dt>Yours</dt>
-            <dd>{figures.held === null ? '—' : formatAmount(figures.held)}</dd>
-          </div>
-          <div>
-            <dt>In it</dt>
-            <dd>{formatAmount(figures.size)}</dd>
-          </div>
-          <div>
-            <dt>Free now</dt>
-            <dd>{formatAmount(figures.free)}</dd>
-          </div>
-        </dl>
-      ) : (
-        <p className="veil-place__note">{venue.unread}</p>
+      {!figures && <p className="veil-place__note">{venue.unread}</p>}
+      {held !== null && held > 0n && (
+        <p className="veil-place__yours">
+          Yours here <strong>{formatAmount(held)}</strong>
+        </p>
       )}
 
       {status?.label && (
@@ -140,7 +130,10 @@ function Place({
         </p>
       )}
 
-      <Labels name={venue.name} read={labels} onLabel={onLabel} />
+      <details className="veil-place__more">
+        <summary>How Veil knows</summary>
+        <Labels name={venue.name} read={labels} onLabel={onLabel} />
+      </details>
     </li>
   )
 }
@@ -158,14 +151,17 @@ function Greyed({ place, onLabel }: { place: GreyedVenue; onLabel: (shown: Shown
           <strong>Mainnet only</strong>
         </p>
       </div>
-      <p className="veil-place__note">{place.note}</p>
-      <ul className="veil-place__labels" aria-label={`Labels on ${place.name}`}>
-        <li>
-          <button type="button" aria-haspopup="dialog" onClick={() => onLabel({ place: place.name, label })}>
-            {label.title}
-          </button>
-        </li>
-      </ul>
+      <details className="veil-place__more">
+        <summary>How Veil knows</summary>
+        <p className="veil-place__note">{place.note}</p>
+        <ul className="veil-place__labels" aria-label={`Labels on ${place.name}`}>
+          <li>
+            <button type="button" aria-haspopup="dialog" onClick={() => onLabel({ place: place.name, label })}>
+              {label.title}
+            </button>
+          </li>
+        </ul>
+      </details>
     </li>
   )
 }

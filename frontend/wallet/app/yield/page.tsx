@@ -6,7 +6,9 @@
  * with labels that open how Veil knows what they say, and Spectra greyed, as
  * it is on mainnet only. From the spending account: get test USDC with test
  * XLM, put it into a place, move all of it from one place to another, or
- * withdraw all of it.
+ * withdraw all of it. A plant at the top grows with what is in the places
+ * (components/yield/Plant.tsx); the figures and labels behind each rate wait
+ * under "How Veil knows", so what a user needs comes first.
  *
  * lib/yield/venues.ts reads the places and lib/yield/labels.ts their labels;
  * lib/yield/move.ts and lib/yield/testUsdc.ts send, each after one passkey
@@ -23,9 +25,11 @@ import { PageHeader, Pending } from '@/components/ui/primitives'
 import { HalfMoveNotice } from '@/components/yield/HalfMoveNotice'
 import { LabelSheet, type ShownLabel } from '@/components/yield/LabelSheet'
 import { PlaceList } from '@/components/yield/PlaceList'
+import { Plant } from '@/components/yield/Plant'
 import { YieldTicket, type YieldAction } from '@/components/yield/YieldTicket'
-import { ASSET, betterRateFor, heldIn, timedOut } from '@/components/yield/ui'
+import { ASSET, betterRateFor, heldIn, plantStage, rateOnHeld, timedOut } from '@/components/yield/ui'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { formatApy } from '@/lib/blendReserves'
 import { isPending } from '@/hooks/useReads'
 import { useTestUsdcQuote, useYield } from '@/hooks/useYield'
 import { peekFeePayerAddress } from '@/lib/feePayer'
@@ -122,6 +126,7 @@ export default function YieldPage() {
   const greyed = group?.value?.greyed ?? [SPECTRA_GREYED]
   const better = venues.map((venue) => betterRateFor(venues, venue)).filter((b): b is BetterRate => b !== null)
   const totalHeld = venues.reduce((sum, venue) => sum + heldIn(venue), 0n)
+  const heldRate = rateOnHeld(venues)
   const someUnread = venues.some((venue) => venue.figures === null)
   const noneRead = placesFailed || (venues.length > 0 && venues.every((venue) => venue.figures === null))
 
@@ -366,12 +371,11 @@ export default function YieldPage() {
       <div className="veil-yield">
         <PageHeader
           title="Yield"
-          lead={`Where ${ASSET} earns on Stellar’s testnet, side by side: two Blend lending pools and a DeFindex vault. Each label opens how Veil knows it.`}
+          lead="See what two Blend lending pools and a DeFindex vault pay on test dollars, and move yours between them."
         />
         <ul className="veil-facts">
           <li>Testnet only</li>
           <li>Test dollars, no value</li>
-          <li>Rates are estimates</li>
         </ul>
 
         {noAccount && (
@@ -395,13 +399,34 @@ export default function YieldPage() {
             and the spending account; beside each other where they fit. */}
         <div className="veil-yield-grid">
           <section aria-labelledby="yield-group" data-area="places" className="veil-yield-group">
+            <div className="veil-yield-garden" role="group" aria-label="Yours in the places">
+              <Plant stage={placesPending || noneRead ? 0 : plantStage(totalHeld)} className="veil-yield-garden__plant" />
+              <div className="veil-yield-garden__words">
+                <p className="veil-yield-garden__label">Yours in the places</p>
+                <p className="veil-yield-garden__figure">
+                  {placesPending ? <Pending width="3em" /> : noneRead ? '—' : formatAmount(totalHeld)}
+                </p>
+                <p className="veil-small">
+                  {placesPending
+                    ? '\u00a0'
+                    : noneRead
+                      ? 'What you have in them could not be read.'
+                      : heldRate !== null
+                        ? `${ASSET}${someUnread ? ' in the places read' : ''}, earning an estimated ${formatApy(heldRate)} a year.`
+                        : someUnread
+                          ? 'Nothing in the places read. The plant grows with what you put in.'
+                          : 'Nothing in yet. The plant grows with what you put in.'}
+                </p>
+              </div>
+            </div>
+
             <header className="veil-yield-group__head">
               <div>
                 <h2 id="yield-group" className="veil-h2">
                   {group?.value?.label ?? ASSET}
                 </h2>
                 <p className="veil-small">
-                  Highest estimated rate first.{group?.value ? ` Read at ${clock(group.value.readAt)}.` : ''}
+                  Highest rate first.{group?.value ? ` Read at ${clock(group.value.readAt)}.` : ''}
                 </p>
               </div>
               <button type="button" onClick={readAll} disabled={account === null || busy !== null} className="veil-chip">
@@ -425,7 +450,10 @@ export default function YieldPage() {
 
             <PlaceList venues={venues} greyed={greyed} pending={placesPending} labels={labels} onLabel={setShown} />
 
-            <p className="veil-hint">{RATE_NOTE}</p>
+            <details className="veil-yield-note">
+              <summary>How the rates are estimated</summary>
+              <p className="veil-hint">{RATE_NOTE}</p>
+            </details>
           </section>
 
           <YieldTicket
@@ -471,17 +499,9 @@ export default function YieldPage() {
               <Row label="Test XLM free">
                 {noAccount ? '—' : fundsPending ? <Pending /> : funds === undefined ? 'could not be read' : formatAmount(funds === null ? 0n : funds.xlm)}
               </Row>
-              <Row label="In the places">
-                {placesPending
-                  ? <Pending />
-                  : noneRead
-                    ? 'could not be read'
-                    : `${formatAmount(totalHeld)}${someUnread ? ', in those read' : ''}`}
-              </Row>
             </dl>
             <p className="veil-hint">
-              It holds what comes out of a place, and pays each network fee in test XLM. {ASSET} is Blend’s test token,
-              not the Circle test USDC the rest of the wallet uses. Neither has any value.
+              It pays each network fee in test XLM. {ASSET} is Blend’s test token, apart from the wallet’s Circle test USDC.
             </p>
           </section>
         </div>

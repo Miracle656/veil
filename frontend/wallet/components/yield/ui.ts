@@ -7,6 +7,8 @@ import { poolStatusInfo } from '@/lib/blendStatus'
 import { BLEND_TEST_USDC } from '@/lib/yield/testnet'
 import { betterRate, type BetterRate, type YieldVenue } from '@/lib/yield/venues'
 
+import type { PlantStage } from './Plant'
+
 /** "USDC (Blend test)": Blend's test token, not the Circle test USDC the rest of the wallet uses. */
 export const ASSET = BLEND_TEST_USDC.label
 
@@ -49,6 +51,39 @@ export function betterRateFor(venues: readonly YieldVenue[], from: YieldVenue): 
   )
   if (!better) return null
   return better.gapBps >= LEAST_POINTS * 100 ? better : null
+}
+
+/** One whole unit of the asset, in its smallest units (7 decimals). */
+const WHOLE = 10_000_000n
+
+/**
+ * How grown the yield screen's plant is for `held`, the spending account's
+ * money in the places in smallest units: a seed for none, then a stage more
+ * for under 10, under 100, under 1,000, and 1,000 or more, in flower.
+ */
+export function plantStage(held: bigint): PlantStage {
+  if (held <= 0n) return 0
+  if (held < 10n * WHOLE) return 1
+  if (held < 100n * WHOLE) return 2
+  if (held < 1_000n * WHOLE) return 3
+  return 4
+}
+
+/**
+ * The estimated yearly rate on all of `venues`' money of the spending
+ * account's together: each place's rate weighted by what is in it. Null when
+ * nothing of it is in a place that was read.
+ */
+export function rateOnHeld(venues: readonly YieldVenue[]): number | null {
+  let weight = 0
+  let sum = 0
+  for (const venue of venues) {
+    const held = Number(heldIn(venue))
+    if (!venue.figures || held <= 0) continue
+    weight += held
+    sum += held * venue.figures.rate
+  }
+  return weight > 0 ? sum / weight : null
 }
 
 /** Whether a transaction's error says the network did not confirm it in time: then it may still have gone through. */

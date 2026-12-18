@@ -109,7 +109,11 @@ On 18 December 2026, on testnet, in the web wallet:
 - **The screen:** `frontend/wallet/app/yield/page.tsx`, with `components/yield/`
   and `hooks/useYield.ts`.
 - **The reads and the transactions:** `lib/yield/` and `lib/defindex.ts`.
-- **The tests:** `components/__tests__/YieldScreen.test.tsx` and `lib/__tests__/yield*.test.ts`.
+- **The tests:** `components/__tests__/YieldScreen.test.tsx`, `components/__tests__/yieldPlant.test.tsx` and `lib/__tests__/yield*.test.ts`.
+- **What the screen shows first:** what a user needs (each rate, yours in each
+  place, and the total beside a plant that grows with it). The labels and the
+  rate note are folded under **How Veil knows**; [YIELD_ROUTER.md](../YIELD_ROUTER.md)
+  says where everything is.
 - **The live run:** six transactions on testnet on 18 December 2026, through the
   screen's own code with the testnet deployer as the spending account: test USDC
   bought, put into the vault, moved to TestnetV2 and withdrawn. They are listed in

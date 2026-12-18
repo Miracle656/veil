@@ -1,10 +1,11 @@
 'use client'
 
 /**
- * The yield screen's ticket (app/yield), its one block of colour: get test
- * USDC with the spending account's test XLM, put it into a place, move all of
- * it from one place to another, or withdraw all of it. Each asks for the
- * passkey once. A move is two transactions, and says so.
+ * The yield screen's ticket (app/yield), its one block of colour: put test
+ * USDC into a place, move all of it from one place to another, or withdraw all
+ * of it. Getting test USDC with the spending account's test XLM is a step of
+ * putting in, opened from it. Each asks for the passkey once. A move is two
+ * transactions, and says so.
  */
 import { useId, useState } from 'react'
 
@@ -20,8 +21,8 @@ import { ASSET, canPayOut, heldIn, takesDeposits } from './ui'
 
 export type YieldAction = 'get' | 'put' | 'move' | 'out'
 
+/** The three choices. Getting test USDC is a step of putting in, so "Put in" stays chosen through it. */
 const ACTIONS: readonly { id: YieldAction; label: string }[] = [
-  { id: 'get', label: 'Get test USDC' },
   { id: 'put', label: 'Put in' },
   { id: 'move', label: 'Move' },
   { id: 'out', label: 'Withdraw' },
@@ -222,14 +223,20 @@ export function YieldTicket({
 
   return (
     <section
-      aria-label="Get, put in, move or withdraw"
+      aria-label="Put in, move or withdraw"
       data-area={area}
       data-long={action === 'put' && usdcText.length > 7 ? '' : undefined}
       className="veil-form on-sand veil-yield-ticket"
     >
       <div role="radiogroup" aria-label="What to do" className="veil-seg">
         {ACTIONS.map((a) => (
-          <button key={a.id} type="button" role="radio" aria-checked={action === a.id} onClick={() => onAction(a.id)}>
+          <button
+            key={a.id}
+            type="button"
+            role="radio"
+            aria-checked={action === a.id || (a.id === 'put' && action === 'get')}
+            onClick={() => onAction(a.id)}
+          >
             {a.label}
           </button>
         ))}
@@ -237,6 +244,12 @@ export function YieldTicket({
 
       {action === 'get' && (
         <>
+          <div className="veil-yield-ticket__step">
+            <p>Get {ASSET}</p>
+            <button type="button" onClick={() => onAction('put')} className="veil-inline">
+              Back to putting in
+            </button>
+          </div>
           <div>
             <div className="veil-form__line">
               <label htmlFor="yield-xlm">Test XLM to swap</label>
@@ -280,8 +293,7 @@ export function YieldTicket({
               {funds && !funds.canHold
                 ? `The first time, it also lets your spending account hold ${ASSET}, which locks 0.5 test XLM. `
                 : ''}
-              One passkey approval. Soroswap is asked again just before the swap, which pays no less than the amount
-              above; if the rate has fallen below it by then, nothing is swapped. Test tokens have no value.
+              One passkey approval. If the rate falls below the least shown before it runs, nothing is swapped.
             </p>
           </div>
         </>
@@ -303,6 +315,14 @@ export function YieldTicket({
               <label htmlFor="yield-usdc">Amount</label>
               <span>
                 {spendingPending ? <Pending width="2.8em" /> : usdc === undefined ? '—' : formatAmount(usdc)} to put in
+                {usdc !== undefined && usdc > 0n && (
+                  <>
+                    {' · '}
+                    <button type="button" onClick={() => onAction('get')} disabled={busy !== null} className="veil-inline">
+                      Get more
+                    </button>
+                  </>
+                )}
               </span>
             </div>
             <div className="veil-form__amount">

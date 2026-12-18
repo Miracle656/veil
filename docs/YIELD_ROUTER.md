@@ -19,6 +19,31 @@ places, sorted by estimated rate, highest first:
 The screen states facts and never gives advice. Every rate is an estimate and
 leaves out BLND rewards.
 
+## What the screen shows first, and what it folds away
+
+What a user needs is in view. The detail behind it is one tap away on the
+screen, and all of it is in this file.
+
+- **Yours in the places**, at the top: the spending account's money in the
+  places, beside a plant that grows with it. It is a seed when there is none,
+  then grows a stage under 10, under 100 and under 1,000 USDC (Blend test), and
+  flowers from 1,000. Under the figure: the estimated rate on all of it, each
+  place's rate weighted by what is in it. The plant is a picture only, hidden
+  from screen readers, and under reduced motion it stands grown
+  (`components/yield/Plant.tsx`; `plantStage` and `rateOnHeld` in
+  `components/yield/ui.ts`). The same plant, in flower, stands in Yield's
+  headline at `/defi/yield`.
+- **Each place**: its name, what it is, its estimated rate, and **Yours here**
+  when the spending account has money in it. Its labels, among them what is in
+  it and what is free to take out now, are folded under **How Veil knows**, and
+  each opens the reads behind it (below).
+- **Spectra**: greyed, **Mainnet only**. Why is under its **How Veil knows**.
+- **How the rates are estimated**: folded under the list.
+- **The ticket**: three choices, **Put in**, **Move** and **Withdraw**.
+  Getting test USDC with test XLM is a step of putting in. It opens from
+  **Get more**, beside what you can put in, or from **Get USDC (Blend test)
+  first** when you have none, and **Back to putting in** closes it.
+
 ## What the screen reads
 
 All reads are simulations or Horizon reads. Nothing is signed to read.
@@ -186,7 +211,7 @@ deposit or withdrawal moves the rate, including your own.
 
 ## The labels, and the read behind each
 
-Each label on a place opens **How we know**. It shows the command that repeats
+Each label on a place, under **How Veil knows**, opens **How we know**. It shows the command that repeats
 each read, with full ids, what it returned and when, and the step from those
 answers to the words. If a read gives no answer, the label says "not read" and
 guesses nothing.
@@ -312,7 +337,13 @@ Steps 1 to 5 ran between 12:03:35 and 12:04:00 UTC (ledgers 6314352 to
   steps 4 and 5 together, and one for step 6. A run on the screen with a new
   passkey wallet is still to come.
 - The screen, with live testnet reads, at 320, 375, 390, 820, 1024 and 1440 px
-  wide on 18 December 2026: no sideways scroll at any of them.
+  wide on 18 December 2026: no sideways scroll at any of them. After the plant
+  and the folds were added, the same again at 320, 390 and 1440 px.
+- The plant, read from the chain: 20 put straight into TestnetV2
+  (`29adf128528e44d5c1df159389221c9c3b6a8f2c5e413d6758b57cc4636fa48e`) showed it
+  at its second stage, beside "earning an estimated 18.21% a year". Withdrawing
+  all of it (`2bb1002cd39832f0129ba9ba787a12ddb0f0b2f8825afe12da341b7f85b263dc`)
+  brought back 20.0000185.
 - A half-done move: none seen.
 
 ## What it does not do

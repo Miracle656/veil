@@ -20,8 +20,8 @@ export type DefiFeature = {
   summary: string
   /** Its page's opening words, in two lines, with `*` where `thing` stands among them (components/defi/Shout.tsx). */
   headline: readonly [string, string]
-  /** What the words are about: Veil's silver card, or a coin. */
-  thing: 'card' | 'XLM' | 'USDC'
+  /** What the words are about: Veil's silver card, a coin, or Yield's plant. */
+  thing: 'card' | 'XLM' | 'USDC' | 'plant'
   /** What it does, in three points. For a screen still being built, what it will do. */
   points: readonly { title: string; text: string }[]
   /** What the screen will let you do, in a few plain sentences. */
@@ -106,7 +106,7 @@ export const DEFI_FEATURES: DefiFeature[] = [
     name: 'Yield',
     summary: 'Test USDC in two Blend pools and a DeFindex vault, side by side.',
     headline: ['Where dollars earn,', 'side by side *'],
-    thing: 'USDC',
+    thing: 'plant',
     points: [
       {
         title: 'Three places, by rate',
