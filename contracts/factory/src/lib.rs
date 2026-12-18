@@ -70,7 +70,7 @@ impl Factory {
 
     /// Deploy a new invisible_wallet for the given P-256 public key.
     /// Returns the Address of the newly deployed wallet.
-    pub fn deploy(env: Env, public_key: BytesN<65>, rp_id: soroban_sdk::Bytes, origin: soroban_sdk::Bytes) -> Result<Address, FactoryError> {
+    pub fn deploy(env: Env, public_key: BytesN<65>, rp_id: soroban_sdk::Bytes, origins: soroban_sdk::Vec<soroban_sdk::Bytes>) -> Result<Address, FactoryError> {
         // Step 1: must be initialized
         let wasm_hash = storage::get_wasm_hash(&env)
             .ok_or(FactoryError::NotInitialized)?;
@@ -95,7 +95,7 @@ impl Factory {
             .with_address(env.current_contract_address(), salt.clone())
             .deploy(wasm_hash);
 
-        let init_args: Vec<soroban_sdk::Val> = (public_key.clone(), rp_id, origin).into_val(&env);
+        let init_args: Vec<soroban_sdk::Val> = (public_key.clone(), rp_id, origins).into_val(&env);
         env.invoke_contract::<soroban_sdk::Val>(&wallet_address, &symbol_short!("init"), init_args);
 
         // Step 6: mark as deployed
@@ -164,9 +164,9 @@ mod test {
         Bytes::from_slice(env, b"localhost")
     }
 
-    /// Dummy origin bytes for test deployments (represents a test origin).
-    fn make_origin(env: &Env) -> Bytes {
-        Bytes::from_slice(env, b"http://localhost:3000")
+    /// Dummy origins for test deployments (represents a test origin).
+    fn make_origin(env: &Env) -> soroban_sdk::Vec<Bytes> {
+        soroban_sdk::vec![env, Bytes::from_slice(env, b"http://localhost:3000")]
     }
 
     /// Upload mock wallet WASM and return its hash for use with factory.init().
@@ -375,7 +375,7 @@ mod test {
         let rp_id_a = make_rp_id(&env);
         let origin_a = make_origin(&env);
         let rp_id_b = Bytes::from_slice(&env, b"example.com");
-        let origin_b = Bytes::from_slice(&env, b"https://example.com");
+        let origin_b = soroban_sdk::vec![&env, Bytes::from_slice(&env, b"https://example.com")];
 
         let _ = client.deploy(&pub_key, &rp_id_a, &origin_a);
 

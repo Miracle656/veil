@@ -256,7 +256,7 @@ mod tests {
         client.init(
             &initial_key,
             &soroban_sdk::Bytes::new(&env),
-            &soroban_sdk::Bytes::new(&env),
+            &soroban_sdk::vec![&env, soroban_sdk::Bytes::from_slice(&env, b"https://test.example")],
         );
         client.set_recovery_key(&recovery_addr);
         client.request_recovery(&new_key);
@@ -293,7 +293,7 @@ mod tests {
         client.init(
             &initial_key,
             &soroban_sdk::Bytes::new(&env),
-            &soroban_sdk::Bytes::new(&env),
+            &soroban_sdk::vec![&env, soroban_sdk::Bytes::from_slice(&env, b"https://test.example")],
         );
         client.set_recovery_key(&recovery_addr);
         client.request_recovery(&new_key);
@@ -328,7 +328,7 @@ mod tests {
         client.init(
             &initial_key,
             &soroban_sdk::Bytes::new(&env),
-            &soroban_sdk::Bytes::new(&env),
+            &soroban_sdk::vec![&env, soroban_sdk::Bytes::from_slice(&env, b"https://test.example")],
         );
         client.set_recovery_key(&recovery_addr);
         client.request_recovery(&new_key);
@@ -381,7 +381,7 @@ mod tests {
         client.init(
             &initial_key,
             &soroban_sdk::Bytes::new(&env),
-            &soroban_sdk::Bytes::new(&env),
+            &soroban_sdk::vec![&env, soroban_sdk::Bytes::from_slice(&env, b"https://test.example")],
         );
         client.set_recovery_key(&recovery_addr);
         client.request_recovery(&key1);

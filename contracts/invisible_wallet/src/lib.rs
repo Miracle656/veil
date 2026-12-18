@@ -32,6 +32,11 @@ pub use recovery::{PendingRecoveryStatus, RecoverySource};
 /// Recovery timelock duration: 3 days in seconds.
 const RECOVERY_DELAY_SECONDS: u64 = 259_200;
 
+/// The most WebAuthn origins one wallet accepts. A passkey has one `rp_id` on
+/// every platform but a different origin on each (web, the Android app, ...),
+/// so the wallet holds a short list. `__check_auth` walks it on every spend.
+const MAX_ORIGINS: u32 = 4;
+
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -108,6 +113,8 @@ pub enum WalletError {
     /// A key that has spend limits tried to make a call whose token movement
     /// cannot be determined, so it cannot be budgeted.
     SpendLimitUnsupportedCall   = 31,
+    /// `init` was given no origin, an empty one, or more than `MAX_ORIGINS`.
+    InvalidOrigins              = 32,
 }
 
 #[contract]
@@ -128,14 +135,18 @@ impl InvisibleWallet {
         env: Env,
         initial_signer: BytesN<65>,
         rp_id: Bytes,
-        origin: Bytes,
+        origins: Vec<Bytes>,
     ) -> Result<(), WalletError> {
         if storage::signer_count(&env) > 0 {
             return Err(WalletError::AlreadyInitialized);
         }
+        if origins.is_empty() || origins.len() > MAX_ORIGINS || origins.iter().any(|o| o.is_empty())
+        {
+            return Err(WalletError::InvalidOrigins);
+        }
         storage::init_signers(&env, &initial_signer);
         storage::set_rp_id(&env, &rp_id);
-        storage::set_origin(&env, &origin);
+        storage::set_origins(&env, &origins);
         // Step 0 — Initialise nonce to 0 (explicitly, though storage helper defaults to 0).
         env.storage().instance().set(&DataKey::Nonce, &0u64);
         Ok(())
@@ -466,9 +477,10 @@ impl InvisibleWallet {
         let rp_id = storage::get_rp_id(&env).ok_or(WalletError::RpIdMismatch)?;
         auth::verify_rp_id(&env, &rp_id, &auth_data)?;
 
-        // Step 5 — Origin binding.
-        let origin = storage::get_origin(&env).ok_or(WalletError::OriginMismatch)?;
-        auth::verify_origin(&client_data_json, &origin)?;
+        // Step 5 — Origin binding: the assertion must come from one of the
+        // origins fixed at init.
+        let origins = storage::get_origins(&env).ok_or(WalletError::OriginMismatch)?;
+        auth::verify_origin_in(&client_data_json, &origins)?;
 
         // Step 6 — Per-key, per-token 24-hour spend limits.
         //
@@ -1013,7 +1025,7 @@ mod test {
         let (_, pub_bytes) = test_keypair();
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://localhost:5173");
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
     }
 
     #[test]
@@ -1025,9 +1037,9 @@ mod test {
         let pub_key = BytesN::from_array(&env, &pub_bytes);
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://localhost:5173");
-        client.init(&pub_key, &rp_id, &origin);
+        client.init(&pub_key, &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
         assert_eq!(
-            client.try_init(&pub_key, &rp_id, &origin),
+            client.try_init(&pub_key, &rp_id, &soroban_sdk::vec![&env, origin.clone()]),
             Err(Ok(WalletError::AlreadyInitialized))
         );
     }
@@ -1046,7 +1058,7 @@ mod test {
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://localhost:5173");
 
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         let index = client.add_signer(&BytesN::from_array(&env, &pub_bytes_2));
         assert_eq!(index, 1);
@@ -1067,7 +1079,7 @@ mod test {
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://localhost:5173");
 
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
         client.add_signer(&BytesN::from_array(&env, &pub_bytes_2));
         client.remove_signer(&0);
 
@@ -1086,7 +1098,7 @@ mod test {
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://localhost:5173");
 
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         assert_eq!(
             client.try_remove_signer(&0),
@@ -1105,7 +1117,7 @@ mod test {
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://localhost:5173");
 
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         let (_, pub_bytes_2) = second_keypair();
         client.add_signer(&BytesN::from_array(&env, &pub_bytes_2));
@@ -1140,7 +1152,7 @@ mod test {
         let old_key = BytesN::from_array(&env, &old_pub);
         let new_key = BytesN::from_array(&env, &new_pub);
 
-        client.init(&old_key, &rp_id, &origin);
+        client.init(&old_key, &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
         let count_before = client.get_signers().len();
 
         client.rotate_signer(&old_key, &new_key);
@@ -1171,7 +1183,7 @@ mod test {
         let second_key = BytesN::from_array(&env, &second_pub);
         let new_key    = BytesN::from_array(&env, &new_pub);
 
-        client.init(&first_key, &rp_id, &origin);
+        client.init(&first_key, &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
         client.add_signer(&second_key);
 
         // Rotate only the first signer; the second must remain untouched.
@@ -1196,7 +1208,7 @@ mod test {
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://localhost:5173");
 
-        client.init(&BytesN::from_array(&env, &old_pub), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &old_pub), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         assert_eq!(
             client.try_rotate_signer(
@@ -1222,7 +1234,7 @@ mod test {
         let first_key  = BytesN::from_array(&env, &first_pub);
         let second_key = BytesN::from_array(&env, &second_pub);
 
-        client.init(&first_key, &rp_id, &origin);
+        client.init(&first_key, &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
         client.add_signer(&second_key);
 
         // Rotating onto an already-registered key would create a duplicate.
@@ -1244,7 +1256,7 @@ mod test {
         let origin = bytes_from_str(&env, "https://localhost:5173");
 
         let key = BytesN::from_array(&env, &pub_bytes);
-        client.init(&key, &rp_id, &origin);
+        client.init(&key, &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         assert_eq!(
             client.try_rotate_signer(&key, &key),
@@ -1270,7 +1282,7 @@ mod test {
         let new_key = BytesN::from_array(&env, &new_pub);
 
         // init does not require auth; the rotation below does.
-        client.init(&old_key, &rp_id, &origin);
+        client.init(&old_key, &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         // No env.mock_all_auths() → require_auth() panics with "Unauthorized".
         client.rotate_signer(&old_key, &new_key);
@@ -1451,7 +1463,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://test.example");
-        client.init(&BytesN::from_array(&env, &pub_bytes_1), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes_1), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
         client.add_signer(&BytesN::from_array(&env, &pub_bytes_2));
 
         let payload = [7u8; 32];
@@ -1483,7 +1495,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://test.example");
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         let (auth_data_raw, challenge_b64, sig_bytes) =
             make_webauthn_fixture(&signing_key, &payload, b"localhost");
@@ -1512,7 +1524,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://test.example");
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         let (auth_data_raw, challenge_b64, sig_bytes) =
             make_webauthn_fixture(&signing_key, &payload, b"localhost");
@@ -1541,7 +1553,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
         let rp_id  = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://test.example");
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         let (auth_data_raw, challenge_b64, sig_bytes) =
             make_webauthn_fixture(&signing_key, &payload, b"localhost");
@@ -1580,7 +1592,7 @@ mod test {
         
         let rp_id = bytes_from_str(&env, "localhost");
         let origin = bytes_from_str(&env, "https://test.example");
-        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &origin);
+        client.init(&BytesN::from_array(&env, &pub_bytes), &rp_id, &soroban_sdk::vec![&env, origin.clone()]);
 
         let spender = Address::generate(&env);
         let token = Address::generate(&env);
@@ -1618,7 +1630,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
         
         let (_, pub_bytes) = test_keypair();
-        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &bytes_from_str(&env, "https://test.example"));
+        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &soroban_sdk::vec![&env, bytes_from_str(&env, "https://test.example")]);
 
         let spender = Address::generate(&env);
         let token = Address::generate(&env);
@@ -1648,7 +1660,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
         
         let (_, pub_bytes) = test_keypair();
-        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &bytes_from_str(&env, "https://test.example"));
+        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &soroban_sdk::vec![&env, bytes_from_str(&env, "https://test.example")]);
 
         let spender = Address::generate(&env);
         let token = Address::generate(&env);
@@ -1680,7 +1692,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
         
         let (_, pub_bytes) = test_keypair();
-        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &bytes_from_str(&env, "https://test.example"));
+        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &soroban_sdk::vec![&env, bytes_from_str(&env, "https://test.example")]);
 
         let spender = Address::generate(&env);
         let token = Address::generate(&env);
@@ -1712,7 +1724,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
         
         let (_, pub_bytes) = test_keypair();
-        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &bytes_from_str(&env, "https://test.example"));
+        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &soroban_sdk::vec![&env, bytes_from_str(&env, "https://test.example")]);
 
         let spender = Address::generate(&env);
         let token = Address::generate(&env);
@@ -1732,7 +1744,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
 
         let (_, pub_bytes) = test_keypair();
-        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &bytes_from_str(&env, "https://test.example"));
+        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &soroban_sdk::vec![&env, bytes_from_str(&env, "https://test.example")]);
 
         let spender = Address::generate(&env);
         let token = Address::generate(&env);
@@ -1767,7 +1779,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
 
         let (_, pub_bytes) = test_keypair();
-        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &bytes_from_str(&env, "https://test.example"));
+        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &soroban_sdk::vec![&env, bytes_from_str(&env, "https://test.example")]);
 
         let spender = Address::generate(&env);
         let token = Address::generate(&env);
@@ -1802,7 +1814,7 @@ mod test {
         let client = InvisibleWalletClient::new(&env, &contract_id);
 
         let (_, pub_bytes) = test_keypair();
-        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &bytes_from_str(&env, "https://test.example"));
+        client.init(&BytesN::from_array(&env, &pub_bytes), &bytes_from_str(&env, "localhost"), &soroban_sdk::vec![&env, bytes_from_str(&env, "https://test.example")]);
 
         let spender = Address::generate(&env);
         let token = Address::generate(&env);
@@ -1823,5 +1835,125 @@ mod test {
         let signature = spender.to_val();
         let res = client.try___check_auth(&BytesN::from_array(&env, &[0; 32]), &signature, &Vec::from_array(&env, [context]));
         assert_eq!(res, Err(Ok(WalletError::InsufficientAllowance)));
+    }
+
+    // ── Multi-origin tests (#1003) ───────────────────────────────────────────
+
+    const WEB_ORIGIN: &str = "https://app.useveilapp.xyz";
+    const ANDROID_ORIGIN: &str =
+        "android:apk-key-hash:D9qli1VVzfL7b5X0pddQcUG1tB6298g7VBbxvJkJV0Q";
+    const APP_RP_ID: &str = "app.useveilapp.xyz";
+
+    /// A signature from `signing_key` over `payload`, as made on `origin`.
+    fn assertion_from(env: &Env, origin: &str, payload: &[u8; 32], nonce: u64) -> Val {
+        let (signing_key, pub_bytes) = test_keypair();
+        let mut auth_data = [0u8; 37];
+        auth_data[..32].copy_from_slice(&Sha256::digest(APP_RP_ID.as_bytes()));
+        auth_data[32] = 0x05;
+
+        let mut cdj = alloc::vec::Vec::new();
+        cdj.extend_from_slice(b"{\"type\":\"webauthn.get\",\"challenge\":\"");
+        cdj.extend_from_slice(&crate::auth::base64url_encode_32(payload));
+        cdj.extend_from_slice(b"\",\"origin\":\"");
+        cdj.extend_from_slice(origin.as_bytes());
+        cdj.extend_from_slice(b"\",\"crossOrigin\":false}");
+
+        let mut h = Sha256::new();
+        h.update(auth_data);
+        h.update(Sha256::digest(&cdj));
+        let message_hash: [u8; 32] = h.finalize().into();
+        let sig: P256Sig = signing_key.sign_prehash(&message_hash).unwrap();
+        let sig: [u8; 64] = sig.normalize_s().unwrap_or(sig).to_bytes().into();
+
+        Vec::<Val>::from_array(env, [
+            BytesN::from_array(env, &pub_bytes).into_val(env),
+            Bytes::from_array(env, &auth_data).into_val(env),
+            Bytes::from_slice(env, &cdj).into_val(env),
+            BytesN::from_array(env, &sig).into_val(env),
+            nonce.into_val(env),
+        ])
+        .into_val(env)
+    }
+
+    fn web_and_android_wallet(env: &Env) -> InvisibleWalletClient<'_> {
+        let client = InvisibleWalletClient::new(env, &env.register_contract(None, InvisibleWallet));
+        let (_, pub_bytes) = test_keypair();
+        client.init(
+            &BytesN::from_array(env, &pub_bytes),
+            &bytes_from_str(env, APP_RP_ID),
+            &soroban_sdk::vec![
+                env,
+                bytes_from_str(env, WEB_ORIGIN),
+                bytes_from_str(env, ANDROID_ORIGIN)
+            ],
+        );
+        client
+    }
+
+    #[test]
+    fn test_one_passkey_signs_from_web_and_android() {
+        let env = Env::default();
+        let client = web_and_android_wallet(&env);
+        let payload = [7u8; 32];
+        let no_contexts = soroban_sdk::Vec::new(&env);
+
+        for (nonce, origin) in [WEB_ORIGIN, ANDROID_ORIGIN, WEB_ORIGIN].iter().enumerate() {
+            let signature = assertion_from(&env, origin, &payload, nonce as u64);
+            client.__check_auth(&BytesN::from_array(&env, &payload), &signature, &no_contexts);
+        }
+
+        assert_eq!(client.get_nonce(), 3);
+    }
+
+    #[test]
+    fn test_origin_outside_the_list_is_refused() {
+        let env = Env::default();
+        let client = web_and_android_wallet(&env);
+        let payload = [7u8; 32];
+        let no_contexts = soroban_sdk::Vec::new(&env);
+
+        for origin in [
+            "https://evil.example",
+            // Shares a prefix with a listed origin, in both directions.
+            "https://app.useveilapp.xyz.evil.example",
+            "https://app.useveilapp.xy",
+            "android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "",
+        ] {
+            let signature = assertion_from(&env, origin, &payload, 0);
+            assert_eq!(
+                client.try___check_auth(&BytesN::from_array(&env, &payload), &signature, &no_contexts),
+                Err(Ok(WalletError::OriginMismatch))
+            );
+        }
+
+        assert_eq!(client.get_nonce(), 0);
+    }
+
+    #[test]
+    fn test_init_refuses_unusable_origin_lists() {
+        let env = Env::default();
+        let (_, pub_bytes) = test_keypair();
+        let key = BytesN::from_array(&env, &pub_bytes);
+        let rp_id = bytes_from_str(&env, APP_RP_ID);
+        let one = bytes_from_str(&env, WEB_ORIGIN);
+
+        let none: soroban_sdk::Vec<Bytes> = soroban_sdk::Vec::new(&env);
+        let with_empty = soroban_sdk::vec![&env, one.clone(), Bytes::new(&env)];
+        let mut too_many = soroban_sdk::Vec::new(&env);
+        for _ in 0..MAX_ORIGINS + 1 {
+            too_many.push_back(one.clone());
+        }
+
+        for origins in [none, with_empty, too_many] {
+            let client =
+                InvisibleWalletClient::new(&env, &env.register_contract(None, InvisibleWallet));
+            assert_eq!(
+                client.try_init(&key, &rp_id, &origins),
+                Err(Ok(WalletError::InvalidOrigins))
+            );
+            // A refused init leaves the wallet able to be initialised.
+            client.init(&key, &rp_id, &soroban_sdk::vec![&env, one.clone()]);
+        }
     }
 }

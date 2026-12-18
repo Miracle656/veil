@@ -128,6 +128,7 @@ The `WalletError` enum is defined in `contracts/invisible_wallet/src/lib.rs`. Wh
 | 29 | `RecoveryKeyRequestPending` | Source only | A recovery-key request (`request_recovery()`) holds the wallet's single recovery slot: returned when starting a recovery in either path, or by `complete_recovery()` | Wait for it and call `finalize_recovery()`, or cancel it with either cancel function |
 | 30 | `SpendLimitTokenNotAllowed` | Source only | A passkey key with spend limits tried to move a token it has no budget for. A key with any limit may move only the tokens it has a limit for | Sign with a key that has no limits, or have the owner add a limit for that token with `set_key_spend_limit()`. `get_key_spend_limit_tokens()` lists the tokens the key may move |
 | 31 | `SpendLimitUnsupportedCall` | Source only | A passkey key with spend limits made a call whose token movement cannot be read (not a SEP-41 `transfer`, `transfer_from`, `burn` or similar, or a contract creation), so it cannot be budgeted. This includes calls to the wallet itself, such as `add_signer()` or `execute()` | Make the call with a key that has no limits. To give the key full access, the owner can remove its limits with `remove_all_key_spend_limits()` |
+| 32 | `InvalidOrigins` | Source only | `init` (through the factory's `deploy`) was given no origin, an empty one, or more than 4 | Pass 1 to 4 origins, none empty. A wallet is spendable only from the origins listed here |
 
 ---
 
