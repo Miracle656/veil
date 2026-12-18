@@ -8,9 +8,10 @@
  *
  * Each market is a contract (contracts-defi/perps) that holds its money and
  * does the arithmetic, priced by a price guard; lib/perpsMarkets.ts lists them
- * and lib/perps.ts reads them and builds the trades. hooks/usePerps.ts keeps
- * what is read of each. This screen only runs the trades, after the passkey,
- * and shows what the network answered.
+ * and lib/perps.ts reads them and builds the trades, only for a contract that
+ * is the market listed. hooks/usePerps.ts keeps what is read of each. This
+ * screen only runs the trades, after the passkey, and shows what the network
+ * answered.
  */
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -19,7 +20,7 @@ import { ArrowUpRight, X } from 'lucide-react'
 import { GuardPanel } from '@/components/perps/GuardPanel'
 import { MarketBar } from '@/components/perps/MarketBar'
 import { MarketPicker } from '@/components/perps/MarketPicker'
-import { OrderTicket, type Side } from '@/components/perps/OrderTicket'
+import { OrderTicket, leverageChoices, type Side } from '@/components/perps/OrderTicket'
 import { PositionsPanel, closingKey, type HeldPosition, type PositionsTab } from '@/components/perps/PositionsPanel'
 import { PriceChart, type ChartLine } from '@/components/perps/PriceChart'
 import { Row, explorer, shortAddress } from '@/components/defi/screen'
@@ -31,8 +32,10 @@ import { isPending } from '@/hooks/useReads'
 import { getNetwork } from '@/lib/network'
 import { passkeyErrorMessage, requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
-import { getTestUsdc, spendingAccountAddress } from '@/lib/payPerUse'
+import { peekFeePayerAddress } from '@/lib/feePayer'
+import { getTestUsdc } from '@/lib/payPerUse'
 import {
+  NotListedError,
   TEST_USDC_FOR_PERPS,
   buildCloseXdr,
   buildOpenXdr,
@@ -80,7 +83,7 @@ export default function PerpsPage() {
   const [chartMs, setChartMs] = useState<number>(15 * 60_000)
   const [side, setSide] = useState<Side>('long')
   const [amount, setAmount] = useState<string>('2')
-  const [leverage, setLeverage] = useState<number>(5)
+  const [chosenLeverage, setLeverage] = useState<number>(5)
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice>(null)
   const [tab, setTab] = useState<PositionsTab>('positions')
@@ -106,11 +109,15 @@ export default function PerpsPage() {
     }
     if (!isTestnet) return
     setLast(walletLocal.getItem(LAST_MARKET))
-    try {
-      setAccount({ owner: spendingAccountAddress() })
-    } catch (error) {
-      setAccount({ owner: null, error })
-    }
+    // Reading needs only the spending account's address, as on the dashboard:
+    // in a session whose key is not set up yet, positions still show, and the
+    // key is needed only when a trade is sent.
+    const spending = peekFeePayerAddress()
+    setAccount(
+      spending
+        ? { owner: spending }
+        : { owner: null, error: new Error('This device has no spending account yet. Return to the dashboard and tap "Set up fee-payer".') },
+    )
   }, [router, isTestnet])
 
   /** Shows a market, in place: Back still leaves the screen. */
@@ -151,6 +158,17 @@ export default function PerpsPage() {
   const market = markets[current.slug]?.value ?? null
   const marketPending = isPending(markets[current.slug])
   const price = market?.price ?? null
+  // A market whose contract is not the one Veil lists shows nothing of its own.
+  const refused = (slug: string) =>
+    markets[slug]?.error instanceof NotListedError || holdings[slug]?.error instanceof NotListedError
+  const currentRefused = refused(current.slug)
+
+  // As much leverage as this market allows: its contract's own config once
+  // read, its listing until then. A choice this market does not offer, made in
+  // one that allows more, becomes the largest it offers below that.
+  const maxLeverage = market?.config.maxLeverage ?? current.maxLeverage
+  const offered = leverageChoices(maxLeverage)
+  const leverage = offered.filter((l) => l <= chosenLeverage).pop() ?? offered[0]
 
   // A balance that could not be read again is unknown, not what it was before the last trade.
   const { usdc, xlm } = balances
@@ -160,15 +178,18 @@ export default function PerpsPage() {
 
   // Nor are the oracles known to agree because they did before the last read failed.
   const guard = guards[current.slug]
-  const guardNow = guard?.error === undefined ? (guard?.value ?? null) : null
+  const guardNow = guard?.error === undefined && !currentRefused ? (guard?.value ?? null) : null
 
-  const positions: HeldPosition[] = PERPS_MARKETS.flatMap((info) =>
-    (holdings[info.slug]?.value ?? []).map((held) => ({ ...held, info, market: markets[info.slug]?.value ?? null })),
-  ).sort((a, b) => a.position.openedAt - b.position.openedAt)
+  // Positions come from each market's last good read, so a refresh that fails
+  // does not take a position, and its Close, off the screen. The markets whose
+  // latest read failed are named beside them (positionsUnread).
+  const positions: HeldPosition[] = PERPS_MARKETS.filter(({ slug }) => !refused(slug))
+    .flatMap((info) =>
+      (holdings[info.slug]?.value ?? []).map((held) => ({ ...held, info, market: markets[info.slug]?.value ?? null })),
+    )
+    .sort((a, b) => a.position.openedAt - b.position.openedAt)
   const here = positions.filter((p) => p.info === current)
-  const positionsUnread = PERPS_MARKETS.filter(
-    ({ slug }) => holdings[slug]?.value === undefined && (noAccount || holdings[slug]?.error !== undefined),
-  )
+  const positionsUnread = noAccount ? PERPS_MARKETS : PERPS_MARKETS.filter(({ slug }) => holdings[slug]?.error !== undefined)
   const readError =
     account?.error ?? markets[current.slug]?.error ?? PERPS_MARKETS.map((m) => holdings[m.slug]?.error).find((e) => e !== undefined)
 
@@ -204,7 +225,7 @@ export default function PerpsPage() {
   const onOpen = () =>
     run('open', async () => {
       if (!owner || collateral === null) return
-      const hash = await send(() => buildOpenXdr(network, current.contract, owner, side === 'long', collateral, leverage))
+      const hash = await send(() => buildOpenXdr(network, current, owner, side === 'long', collateral, leverage))
       const id = await readReturned(network, hash)
       setTab('positions')
       setNotice({
@@ -219,7 +240,7 @@ export default function PerpsPage() {
   const onClose = ({ info, position }: HeldPosition) =>
     run(closingKey(info, position.id), async () => {
       if (!owner) return
-      const hash = await send(() => buildCloseXdr(network, info.contract, owner, position.id))
+      const hash = await send(() => buildCloseXdr(network, info, owner, position.id))
       const paid = await readReturned(network, hash)
       setNotice({
         text:
@@ -254,7 +275,7 @@ export default function PerpsPage() {
           market={market}
           pending={marketPending}
           inspection={guardNow}
-          guardPending={isPending(guard)}
+          guardPending={!currentRefused && isPending(guard)}
           change={changeOf(current)}
         />
         <MarketPicker
@@ -315,6 +336,7 @@ export default function PerpsPage() {
             onSide={setSide}
             leverage={leverage}
             onLeverage={setLeverage}
+            maxLeverage={maxLeverage}
             amount={amount}
             onAmount={setAmount}
             held={spendable}
@@ -349,7 +371,7 @@ export default function PerpsPage() {
           />
 
           <div data-area="side" className="veil-perps-side">
-            <GuardPanel info={current} inspection={guardNow} failed={guard?.error !== undefined} />
+            <GuardPanel info={current} inspection={guardNow} failed={guard?.error !== undefined} refused={currentRefused} />
 
             <section aria-label="Your spending account" className="veil-perps-part">
               <header>

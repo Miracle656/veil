@@ -1,13 +1,28 @@
 /**
  * @jest-environment node
  */
-import { nativeToScVal, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk'
+import {
+  Account,
+  Address,
+  StrKey,
+  TransactionBuilder,
+  nativeToScVal,
+  rpc as SorobanRpc,
+  scValToNative,
+  xdr,
+  type Operation,
+  type Transaction,
+} from '@stellar/stellar-sdk'
 
 import fixtures from './fixtures/perps-testnet.json'
 import {
+  NotListedError,
+  buildCloseXdr,
+  buildOpenXdr,
   formatPnl,
   formatUsdc,
   leverageOf,
+  matchesListing,
   openProblem,
   parseMarket,
   parsePositions,
@@ -17,8 +32,10 @@ import {
   perpsErrorMessage,
   previewOpen,
   readHoldings,
+  readMarket,
   readReturned,
   wholeCents,
+  type Listing,
   type PerpsMarket,
 } from '../perps'
 import { DEFAULT_MARKET } from '../perpsMarkets'
@@ -26,8 +43,60 @@ import { DEFAULT_MARKET } from '../perpsMarkets'
 const scval = (base64: string) => xdr.ScVal.fromXDR(base64, 'base64')
 const net = { rpcUrl: 'https://rpc.invalid', networkPassphrase: 'Test SDF Network ; September 2015' }
 const OWNER = 'GCUDJVB7XYPYOX6QUJVQSVWFX35FUTBKDCFEOJVJ6AI2DMGGDFXMPGMK'
-const MARKET = DEFAULT_MARKET.contract
 const USDC = 10_000_000n
+
+/** A contract id made up for a test, never one that is deployed. */
+const madeUpContract = (fill: number) => StrKey.encodeContract(Buffer.alloc(32, fill))
+
+let contracts = 100
+/**
+ * A listing like the XLM market's, on a contract of its own: what a contract
+ * has answered is remembered, so no two tests share one.
+ */
+const listing = (change: Partial<Listing> = {}): Listing => ({
+  code: DEFAULT_MARKET.code,
+  contract: madeUpContract(++contracts),
+  guard: DEFAULT_MARKET.guard,
+  asset: DEFAULT_MARKET.asset,
+  ...change,
+})
+
+/** The deployed market's answer to market(), with another guard or asset in it. */
+function marketAnswer(change: { guard?: string; asset?: xdr.ScVal } = {}): xdr.ScVal {
+  const entries = scval(fixtures.market)
+    .map()!
+    .map((entry) => {
+      const key = entry.key().sym().toString()
+      if (key === 'guard' && change.guard) return new xdr.ScMapEntry({ key: entry.key(), val: new Address(change.guard).toScVal() })
+      if (key === 'asset' && change.asset) return new xdr.ScMapEntry({ key: entry.key(), val: change.asset })
+      return entry
+    })
+  return xdr.ScVal.scvMap(entries)
+}
+/** SEP-40's `Asset::Stellar(contract)` and `Asset::Other(symbol)`, as a market answers them. */
+const stellarAsset = (contract: string) => xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Stellar'), new Address(contract).toScVal()])
+const otherAsset = (symbol: string) => xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Other'), xdr.ScVal.scvSymbol(symbol)])
+
+type Simulated = { transactionData: object; result: { retval: xdr.ScVal } } | { error: string }
+const answer = (retval: xdr.ScVal): Simulated => ({ transactionData: {}, result: { retval } })
+const refusal = (code: number): Simulated => ({ error: `HostError: Error(Contract, #${code})` })
+
+/** The contract call a transaction makes. */
+const callIn = (tx: Transaction) => (tx.operations[0] as Operation.InvokeHostFunction).func.invokeContract()
+
+/**
+ * Answers each simulation by the contract function it calls, as `answers`
+ * stands when it is asked, and gives back the functions asked, in order.
+ */
+function answering(answers: Record<string, Simulated>): string[] {
+  const asked: string[] = []
+  jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockImplementation(async (tx) => {
+    const fn = callIn(tx as Transaction).functionName().toString()
+    asked.push(fn)
+    return (answers[fn] ?? { error: `Nothing answers ${fn}.` }) as never
+  })
+  return asked
+}
 
 describe('reading the deployed market', () => {
   it('reads market() as the contract answers it', () => {
@@ -155,29 +224,124 @@ describe('readHoldings', () => {
   afterEach(() => jest.restoreAllMocks())
 
   it('values positions when the guard has a price', async () => {
-    jest
-      .spyOn(SorobanRpc.Server.prototype, 'simulateTransaction')
-      .mockResolvedValue({ transactionData: {}, result: { retval: scval(fixtures.quotes) } } as never)
-    const [holding] = await readHoldings(net, MARKET, OWNER)
+    answering({ market: answer(marketAnswer()), quotes: answer(scval(fixtures.quotes)) })
+    const [holding] = await readHoldings(net, listing(), OWNER)
     expect(holding.position.id).toBe(2n)
     expect(holding.quote?.equity).toBe(9_959_999n)
   })
 
   it('still lists positions, without values, when the guard has none', async () => {
-    const simulate = jest
-      .spyOn(SorobanRpc.Server.prototype, 'simulateTransaction')
-      .mockResolvedValueOnce({ error: 'HostError: Error(Contract, #1)' } as never)
-      .mockResolvedValueOnce({ transactionData: {}, result: { retval: scval(fixtures.positions) } } as never)
-    const holdings = await readHoldings(net, MARKET, OWNER)
-    expect(simulate).toHaveBeenCalledTimes(2)
+    const asked = answering({ market: answer(marketAnswer()), quotes: refusal(1), positions: answer(scval(fixtures.positions)) })
+    const holdings = await readHoldings(net, listing(), OWNER)
+    expect([...asked].sort()).toEqual(['market', 'positions', 'quotes'])
     expect(holdings).toEqual([{ position: expect.objectContaining({ id: 2n }), quote: null }])
   })
 
   it('passes any other refusal on as a sentence', async () => {
-    jest
-      .spyOn(SorobanRpc.Server.prototype, 'simulateTransaction')
-      .mockResolvedValue({ error: 'HostError: Error(Contract, #7)' } as never)
-    await expect(readHoldings(net, MARKET, OWNER)).rejects.toThrow('That position is already closed.')
+    answering({ market: answer(marketAnswer()), quotes: refusal(7) })
+    await expect(readHoldings(net, listing(), OWNER)).rejects.toThrow('That position is already closed.')
+  })
+})
+
+describe('a contract is read and traded only as the market Veil lists', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  const otherGuard = () => madeUpContract(1)
+  const anotherAsset = () => madeUpContract(2)
+  /** For a trade that must not get as far as the account it is from. */
+  const watchAccounts = () => jest.spyOn(SorobanRpc.Server.prototype, 'getAccount').mockResolvedValue(new Account(OWNER, '7'))
+
+  it('takes an answer that names the listed guard and asset for that market', () => {
+    const market = parseMarket(marketAnswer())
+    expect(matchesListing(market, DEFAULT_MARKET)).toBe(true)
+    expect(matchesListing(market, { ...DEFAULT_MARKET, guard: otherGuard() })).toBe(false)
+    expect(matchesListing(market, { ...DEFAULT_MARKET, asset: { stellar: anotherAsset() } })).toBe(false)
+    expect(matchesListing(market, { ...DEFAULT_MARKET, asset: { symbol: 'XLM' } })).toBe(false)
+  })
+
+  it('compares an asset known by its symbol, as BTC and ETH are', () => {
+    const btc = parseMarket(marketAnswer({ asset: otherAsset('BTC') }))
+    expect(btc.asset).toBe('BTC')
+    expect(matchesListing(btc, { guard: DEFAULT_MARKET.guard, asset: { symbol: 'BTC' } })).toBe(true)
+    expect(matchesListing(btc, { guard: DEFAULT_MARKET.guard, asset: { symbol: 'ETH' } })).toBe(false)
+    expect(matchesListing(btc, { guard: DEFAULT_MARKET.guard, asset: DEFAULT_MARKET.asset })).toBe(false)
+    const swapped = parseMarket(marketAnswer({ asset: stellarAsset(anotherAsset()) }))
+    expect(matchesListing(swapped, DEFAULT_MARKET)).toBe(false)
+  })
+
+  it('reads a market whose answer matches its listing', async () => {
+    answering({ market: answer(marketAnswer({ asset: otherAsset('BTC') })) })
+    const market = await readMarket(net, listing({ code: 'BTC', asset: { symbol: 'BTC' } }))
+    expect(market.guard).toBe(DEFAULT_MARKET.guard)
+    expect(market.price).toBe(11_963_246_771_929n)
+  })
+
+  it('refuses a contract deployed with another guard, in a sentence that says so', async () => {
+    answering({ market: answer(marketAnswer({ guard: otherGuard(), asset: otherAsset('BTC') })) })
+    const reading = readMarket(net, listing({ code: 'BTC', asset: { symbol: 'BTC' } }))
+    await expect(reading).rejects.toThrow(NotListedError)
+    await expect(reading).rejects.toThrow('The BTC-USD contract does not match Veil’s list, so trading it is off.')
+  })
+
+  it('refuses a contract deployed for another asset, of either kind', async () => {
+    answering({ market: answer(marketAnswer({ asset: stellarAsset(anotherAsset()) })) })
+    await expect(readMarket(net, listing())).rejects.toThrow(NotListedError)
+    jest.restoreAllMocks()
+    answering({ market: answer(marketAnswer({ asset: otherAsset('ETH') })) })
+    await expect(readMarket(net, listing({ code: 'BTC', asset: { symbol: 'BTC' } }))).rejects.toThrow(NotListedError)
+  })
+
+  it('reads no positions from a contract that is not the market listed, though it answers', async () => {
+    const asked = answering({ market: answer(marketAnswer({ guard: otherGuard() })), quotes: answer(scval(fixtures.quotes)) })
+    await expect(readHoldings(net, listing(), OWNER)).rejects.toThrow(NotListedError)
+    expect(asked).toContain('market')
+  })
+
+  it('builds no trade for a contract that is not the market listed', async () => {
+    answering({ market: answer(marketAnswer({ asset: stellarAsset(anotherAsset()) })) })
+    const accounts = watchAccounts()
+    const odd = listing()
+    await expect(buildOpenXdr(net, odd, OWNER, true, 2n * USDC, 5)).rejects.toThrow(NotListedError)
+    await expect(buildCloseXdr(net, odd, OWNER, 2n)).rejects.toThrow(NotListedError)
+    expect(accounts).not.toHaveBeenCalled()
+  })
+
+  it('builds the trade on the listed contract, and asks it what it is only once', async () => {
+    const asked = answering({ market: answer(marketAnswer()) })
+    watchAccounts()
+    const xlm = listing()
+    const built = await buildOpenXdr(net, xlm, OWNER, true, 2n * USDC, 5)
+    const open = callIn(TransactionBuilder.fromXDR(built, net.networkPassphrase) as Transaction)
+    expect(Address.fromScAddress(open.contractAddress()).toString()).toBe(xlm.contract)
+    expect(open.functionName().toString()).toBe('open')
+    expect(open.args().map((arg) => scValToNative(arg))).toEqual([OWNER, true, 2n * USDC, 5])
+
+    const closed = await buildCloseXdr(net, xlm, OWNER, 2n)
+    const close = callIn(TransactionBuilder.fromXDR(closed, net.networkPassphrase) as Transaction)
+    expect(close.functionName().toString()).toBe('close')
+    expect(asked).toEqual(['market'])
+  })
+
+  it('asks a contract once for the readers who come while it answers', async () => {
+    const asked = answering({ market: answer(marketAnswer()), quotes: answer(scval(fixtures.quotes)) })
+    const xlm = listing()
+    const [market, holdings] = await Promise.all([readMarket(net, xlm), readHoldings(net, xlm, OWNER), readMarket(net, xlm)])
+    expect(market.guard).toBe(DEFAULT_MARKET.guard)
+    expect(holdings[0].position.id).toBe(2n)
+    expect(asked.filter((fn) => fn === 'market')).toHaveLength(1)
+  })
+
+  it('asks again once a contract has answered as another market', async () => {
+    const answers = { market: answer(marketAnswer()) }
+    const asked = answering(answers)
+    const accounts = watchAccounts()
+    const xlm = listing()
+    await readMarket(net, xlm)
+    answers.market = answer(marketAnswer({ guard: otherGuard() }))
+    await expect(readMarket(net, xlm)).rejects.toThrow(NotListedError)
+    await expect(buildCloseXdr(net, xlm, OWNER, 2n)).rejects.toThrow(NotListedError)
+    expect(accounts).not.toHaveBeenCalled()
+    expect(asked).toEqual(['market', 'market', 'market'])
   })
 })
 

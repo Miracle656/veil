@@ -95,9 +95,9 @@ and the design and limits in [ADR 0010](docs/adr/0010-price-guard.md).
 [#1615](https://github.com/Miracle656/veil/pull/1615), which deployed it again from the attested build, and
 [#1622](https://github.com/Miracle656/veil/pull/1622), which added BTC and ETH.
 
-**Not done.** A screen in DeFi mode that shows the readings. The
-[perps markets](#a-market-stellar-lacks-perps) are the contracts that use
-the guard's price.
+**Not done.** A screen for the guard's USDC and EURC prices. Its readings for
+XLM, BTC and ETH show on [the perps screen](#a-market-stellar-lacks-perps),
+beside each market it prices.
 
 ### Deposit from any chain
 
@@ -271,7 +271,10 @@ build gave the deployed hash,
 `0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49`, in run
 [50188427997](https://github.com/Miracle656/veil/actions/runs/50188427997) on
 #1622, and on 18 December verify.sh found the four hashes and the Registry's name
-in agreement; GitHub attests the build once #1622 is on `main`.
+in agreement. GitHub's attestation for 0.3.0 comes from run
+[50191948394](https://github.com/Miracle656/veil/actions/runs/50191948394), on
+`main` at commit `0b933977a696305db958b350972a2e2b5712ef1a`; with it,
+verify.sh and verify-perps.sh both end in "All match".
 
 **Pull requests.** [#1604](https://github.com/Miracle656/veil/pull/1604) (the
 Registry and verify.sh) and [#1607](https://github.com/Miracle656/veil/pull/1607)
@@ -352,10 +355,10 @@ and it trades from a passkey wallet, with no seed phrase and one passkey
 confirmation per trade.
 
 [`/perps`](frontend/wallet/app/perps/page.tsx), opened by the Perps card in DeFi
-mode, lets you go long or short on XLM in US dollars at 2x, 5x or 10x, with test
-USDC as collateral. A contract, [`contracts-defi/perps`](contracts-defi/perps/src/lib.rs),
-holds the money, one contract per market: XLM, BTC and ETH run on testnet,
-and the screen trades XLM for now. Traders trade against each market's pool,
+mode, lets you go long or short on XLM, BTC or ETH in US dollars, from 1x to
+10x, with test USDC as collateral. A contract,
+[`contracts-defi/perps`](contracts-defi/perps/src/lib.rs), holds the money, one
+contract per market, each on testnet. Traders trade against each market's pool,
 which Veil funded with 300 test USDC. The guard prices every open, close and
 liquidation; when it has no agreed price, nothing trades. A trade costs 0.10%
 to open and again to close, and 0.03% a day while it is open. When a
@@ -422,10 +425,11 @@ and the guard's price of the market's asset, with 14 decimals.
 [`lib/perps.ts`](frontend/wallet/lib/perps.ts) and
 [`app/perps`](frontend/wallet/app/perps/page.tsx).
 
-**Pull requests.** [#1616](https://github.com/Miracle656/veil/pull/1616), and
-[#1622](https://github.com/Miracle656/veil/pull/1622) for BTC and ETH.
+**Pull requests.** [#1616](https://github.com/Miracle656/veil/pull/1616),
+[#1622](https://github.com/Miracle656/veil/pull/1622) for the BTC and ETH markets, and
+[#1623](https://github.com/Miracle656/veil/pull/1623) for them on the screen.
 
-**Not done.** Mainnet, and BTC and ETH on the screen. No closing part of a position,
+**Not done.** Mainnet. No closing part of a position,
 no funding payments between longs and shorts, no shares for people who add to
 the pool, and no bot that liquidates. Prices can be minutes old, which a real
 market would have to deal with ([ADR 0011](docs/adr/0011-perps.md#what-it-does-not-do)).

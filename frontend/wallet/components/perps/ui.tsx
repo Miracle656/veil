@@ -41,10 +41,8 @@ export function change24hText(change: number): string {
   return `${change >= 0 ? '+' : ''}${change.toFixed(2)}%`
 }
 
-/** Names in a sentence: "Reflector, RedStone and Chainlink". */
-export function listed(names: readonly string[]): string {
-  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
-}
+/** Names in a sentence: "Reflector, RedStone and Chainlink". The lib's words for every market use it too. */
+export { listed } from '@/lib/perpsMarkets'
 
 /** A guard price as a plain number, for the chart. */
 export function priceNumber(price: bigint): number {

@@ -9,7 +9,7 @@ import { Check } from 'lucide-react'
 import { Sheet } from '@/components/ui/Sheet'
 import { Pending } from '@/components/ui/primitives'
 import type { PerpsMarket } from '@/lib/perps'
-import { PERPS_MARKETS, pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
+import { PERPS_MARKETS, oracleCountWords, pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 
 import { AssetMark } from './AssetMark'
 import { change24hText, dollars, signTone, usd } from './ui'
@@ -34,7 +34,12 @@ export function MarketPicker({
   onClose: () => void
 }) {
   return (
-    <Sheet open={open} onClose={onClose} title="Markets" lead="Each is priced by three oracles and settled in USDC on Stellar.">
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Markets"
+      lead={`Each is priced by ${oracleCountWords(PERPS_MARKETS)} oracles and settled in USDC on Stellar.`}
+    >
       <ul className="veil-sheet__list">
         {PERPS_MARKETS.map((info) => {
           const chosen = info.slug === current.slug

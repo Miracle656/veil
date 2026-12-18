@@ -4,10 +4,12 @@ Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
 import { fireEvent, render, screen } from '@testing-library/react'
 
-// Two markets, so there is something to choose whatever the wallet lists.
+// Two markets, so there is something to choose whatever the wallet lists. The
+// second is priced by two oracles, not three.
 jest.mock('../../lib/perpsMarkets', () => {
   const real = jest.requireActual('../../lib/perpsMarkets')
-  return { ...real, PERPS_MARKETS: [real.DEFAULT_MARKET, { ...real.DEFAULT_MARKET, slug: 'btc', code: 'BTC', name: 'Bitcoin', digits: 2 }] }
+  const btc = { ...real.DEFAULT_MARKET, slug: 'btc', code: 'BTC', name: 'Bitcoin', digits: 2, sources: ['Reflector', 'RedStone'] }
+  return { ...real, PERPS_MARKETS: [real.DEFAULT_MARKET, btc] }
 })
 
 import { MarketPicker, type MarketFigures } from '../perps/MarketPicker'
@@ -57,6 +59,11 @@ describe('MarketPicker', () => {
     expect(row('XLM-USD').textContent).not.toContain('Paused')
     expect(row('XLM-USD').querySelectorAll('.skeleton, .veil-pending')).toHaveLength(1)
     expect(row('BTC-USD').querySelectorAll('.skeleton, .veil-pending')).toHaveLength(0)
+  })
+
+  it('says what prices the markets listed, however many oracles each has', () => {
+    open(() => ({ market: null, change: null }))
+    screen.getByText('Each is priced by two or three oracles and settled in USDC on Stellar.')
   })
 
   it('closes from its button and from the backdrop, not from a click inside', () => {

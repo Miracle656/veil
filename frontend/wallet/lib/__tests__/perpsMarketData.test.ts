@@ -1,9 +1,10 @@
 /**
  * @jest-environment node
  */
-import { nativeToScVal, xdr } from '@stellar/stellar-sdk'
+import { StrKey, nativeToScVal, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk'
 
 import fixtures from './fixtures/perps-market-data-testnet.json'
+import perpsFixtures from './fixtures/perps-testnet.json'
 import reflectorFixture from './fixtures/reflector-records-testnet.json'
 
 const mockEntries = jest.fn()
@@ -26,8 +27,10 @@ import {
   periodsFor,
   readDayChange,
   readPrices,
+  readTrades,
   type RawMarketEvent,
 } from '../perpsMarketData'
+import { NotListedError } from '../perps'
 import { DEFAULT_MARKET, type PerpsMarketInfo } from '../perpsMarkets'
 import { parseInspection } from '../priceGuard'
 
@@ -145,6 +148,23 @@ describe('the market’s trades, from its events', () => {
     expect(cursorLedger('')).toBeNull()
     expect(cursorLedger('later')).toBeNull()
   })
+
+  describe('of a contract that is not the market listed', () => {
+    afterEach(() => jest.restoreAllMocks())
+
+    it('reads none, though it has some', async () => {
+      const net = { rpcUrl: 'https://rpc.invalid', networkPassphrase: 'Test SDF Network ; September 2015' }
+      // The deployed XLM market answers, but this listing names another guard for it.
+      const listing = { ...DEFAULT_MARKET, guard: StrKey.encodeContract(Buffer.alloc(32, 3)) }
+      jest
+        .spyOn(SorobanRpc.Server.prototype, 'simulateTransaction')
+        .mockResolvedValue({ transactionData: {}, result: { retval: xdr.ScVal.fromXDR(perpsFixtures.market, 'base64') } } as never)
+      jest.spyOn(SorobanRpc.Server.prototype, 'getHealth').mockResolvedValue({ status: 'healthy', latestLedger: 100, oldestLedger: 1 } as never)
+      const events = fixtures.events.map(event)
+      jest.spyOn(SorobanRpc.Server.prototype, 'getEvents').mockResolvedValue({ events, cursor: '', latestLedger: 100 } as never)
+      await expect(readTrades(net, listing)).rejects.toThrow(NotListedError)
+    })
+  })
 })
 
 describe('the guard’s working, from a real inspect()', () => {
@@ -187,6 +207,8 @@ describe('BTC and ETH, from Reflector’s records', () => {
   it('says where each chart’s prices come from', () => {
     expect(chartWords(BTC).about).toBe('BTC’s average price on major exchanges, published on Stellar testnet by Reflector every 5 minutes.')
     expect(chartWords(DEFAULT_MARKET).about).toBe('XLM/USDC average trade price on Stellar’s mainnet exchange.')
+    expect(chartWords(DEFAULT_MARKET).line).toBe('XLM’s last day on Stellar’s mainnet exchange')
+    expect(chartWords(BTC).line).toBe('BTC’s last day on major exchanges, from Reflector')
   })
 
   it('says plainly when the records cannot be read', async () => {

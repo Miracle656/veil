@@ -2,15 +2,17 @@
  * Veil's perps markets, read and traded from the wallet.
  *
  * A market (contracts-defi/perps, docs/adr/0011-perps.md) lets a person go
- * long or short on one asset's price in US dollars, with up to 10x leverage,
- * using USDC as collateral. Every open and close is priced by the price guard
- * (lib/priceGuard.ts): the median of Reflector, RedStone and Chainlink, and no
- * trade at all when they disagree or are out of date.
+ * long or short on one asset's price in US dollars, with leverage up to what
+ * its settings allow, using USDC as collateral. Every open and close is priced
+ * by its price guard (lib/priceGuard.ts): the median of the oracles it reads
+ * for the asset, and no trade at all when they disagree or are out of date.
  *
- * One contract is one market, and each function here is given the contract it
- * is for; lib/perpsMarkets.ts lists them. Reading is a simulation: no
- * transaction, no fee and no key. A trade is a transaction from the spending
- * account (lib/payPerUse.ts), which holds the USDC, signed by
+ * One contract is one market, and each function here is given the market it
+ * is for, as lib/perpsMarkets.ts lists it. A contract whose own answer names
+ * another guard or asset than its listing is not that market: nothing of it is
+ * read as real and no trade with it is built (readMarket). Reading is a
+ * simulation: no transaction, no fee and no key. A trade is a transaction from
+ * the spending account (lib/payPerUse.ts), which holds the USDC, signed by
  * lib/sorobanTx.ts. The markets are deployed on testnet only.
  */
 import {
@@ -25,6 +27,8 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { inclusionFee } from './fees'
+import { pairOf, type PerpsMarketInfo } from './perpsMarkets'
+import type { GuardAsset } from './priceGuard'
 import { TX_VALID_SECONDS } from './txValidity'
 
 /** USDC has 7 decimals: 1 USDC is 10,000,000 units. */
@@ -374,8 +378,101 @@ async function simulate(net: Net, market: string, fn: string, ...args: xdr.ScVal
   return sim.result.retval
 }
 
-export async function readMarket(net: Net, market: string): Promise<PerpsMarket> {
-  return parseMarket(await simulate(net, market, 'market'))
+// ---- Is the contract the market Veil lists? ----
+
+/** What reading or trading a market needs of its entry in lib/perpsMarkets.ts. */
+export type Listing = Pick<PerpsMarketInfo, 'code' | 'contract' | 'guard' | 'asset'>
+
+/**
+ * A contract whose own answer names another guard or asset than Veil lists for
+ * it: it is not that market, so it is neither shown nor traded.
+ */
+export class NotListedError extends Error {
+  constructor(listing: Pick<Listing, 'code'>) {
+    super(`The ${pairOf(listing)} contract does not match Veil’s list, so trading it is off.`)
+    this.name = 'NotListedError'
+  }
+}
+
+/**
+ * What parseMarket gives as the asset of a market deployed for this one: the
+ * contract's id for a Stellar asset, the symbol for any other. The two cannot
+ * be mistaken for each other: a symbol is at most 32 characters, an id 56.
+ */
+function assetIdOf(asset: GuardAsset): string {
+  return 'stellar' in asset ? asset.stellar : asset.symbol
+}
+
+/** Whether a market's answer names the guard and the asset of its listing. */
+export function matchesListing(market: Pick<PerpsMarket, 'guard' | 'asset'>, listing: Pick<Listing, 'guard' | 'asset'>): boolean {
+  return market.guard === listing.guard && market.asset === assetIdOf(listing.asset)
+}
+
+/**
+ * Listings whose contract has answered as the market they name, by network. A
+ * market's guard and asset are fixed for good when it is deployed, so what is
+ * read of it next, and the trades built for it, need not ask again.
+ */
+const matched = new Set<string>()
+/** The answers being waited for, so that readers who come meanwhile share one question. */
+const asking = new Map<string, Promise<PerpsMarket>>()
+const matchKey = (net: Net, listing: Listing) =>
+  [net.networkPassphrase, listing.contract, listing.guard, assetIdOf(listing.asset)].join(' ')
+
+/**
+ * How long one market() question may take. The RPC client waits for ever, and
+ * every reader of a market shares the question in flight, so one that stalls
+ * must end, for the next refresh to ask again.
+ */
+const ASK_TIMEOUT_MS = 20_000
+
+function withinTime<T>(ask: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new PerpsCallError('The perps market did not answer in time.')), ms)
+  })
+  return Promise.race([ask, late]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * A market's figures, as its contract answers `market()`. Refused with
+ * NotListedError when the answer names another guard or asset than the
+ * listing, which every reader of a market goes through.
+ */
+export function readMarket(net: Net, listing: Listing): Promise<PerpsMarket> {
+  const key = matchKey(net, listing)
+  const asked = asking.get(key)
+  if (asked) return asked
+  const answer = (async () => {
+    const market = parseMarket(await withinTime(simulate(net, listing.contract, 'market'), ASK_TIMEOUT_MS))
+    if (!matchesListing(market, listing)) {
+      matched.delete(key)
+      throw new NotListedError(listing)
+    }
+    matched.add(key)
+    return market
+  })()
+  asking.set(key, answer)
+  const settled = () => void asking.delete(key)
+  answer.then(settled, settled)
+  return answer
+}
+
+/** Resolves once the contract is known to be the market listed; refused as readMarket refuses. */
+async function confirmListing(net: Net, listing: Listing): Promise<void> {
+  if (!matched.has(matchKey(net, listing))) await readMarket(net, listing)
+}
+
+/**
+ * What `reading` gives, but only from a contract known to be the market
+ * listed. Both are asked at once, and a contract that is not the market is
+ * refused as such, whatever became of the reading.
+ */
+export async function ifListed<T>(net: Net, listing: Listing, reading: Promise<T>): Promise<T> {
+  // Its failure is passed on below, once the contract has been checked.
+  reading.catch(() => {})
+  await confirmListing(net, listing)
+  return reading
 }
 
 /**
@@ -383,7 +480,11 @@ export async function readMarket(net: Net, market: string): Promise<PerpsMarket>
  * guard's price now. When the guard has no price the contract will not value
  * them, so they come without a value.
  */
-export async function readHoldings(net: Net, market: string, owner: string): Promise<PerpsHolding[]> {
+export function readHoldings(net: Net, listing: Listing, owner: string): Promise<PerpsHolding[]> {
+  return ifListed(net, listing, readOwnPositions(net, listing.contract, owner))
+}
+
+async function readOwnPositions(net: Net, market: string, owner: string): Promise<PerpsHolding[]> {
   const who = new Address(owner).toScVal()
   try {
     return parseQuotes(await simulate(net, market, 'quotes', who)).map((quote) => ({ position: quote.position, quote }))
@@ -393,11 +494,13 @@ export async function readHoldings(net: Net, market: string, owner: string): Pro
   }
 }
 
-async function buildCall(net: Net, market: string, source: string, fn: string, args: xdr.ScVal[]): Promise<string> {
+/** A transaction for the listed market, built only once its contract is known to be that market. */
+async function buildCall(net: Net, listing: Listing, source: string, fn: string, args: xdr.ScVal[]): Promise<string> {
+  await confirmListing(net, listing)
   const server = new SorobanRpc.Server(net.rpcUrl)
   const account = await server.getAccount(source)
   return new TransactionBuilder(account, { fee: inclusionFee(), networkPassphrase: net.networkPassphrase })
-    .addOperation(new Contract(market).call(fn, ...args))
+    .addOperation(new Contract(listing.contract).call(fn, ...args))
     .setTimeout(TX_VALID_SECONDS)
     .build()
     .toXDR()
@@ -406,13 +509,13 @@ async function buildCall(net: Net, market: string, source: string, fn: string, a
 /** An unsigned transaction from `owner` that opens a position, for lib/sorobanTx.ts. */
 export function buildOpenXdr(
   net: Net,
-  market: string,
+  listing: Listing,
   owner: string,
   long: boolean,
   collateral: bigint,
   leverage: number,
 ): Promise<string> {
-  return buildCall(net, market, owner, 'open', [
+  return buildCall(net, listing, owner, 'open', [
     new Address(owner).toScVal(),
     xdr.ScVal.scvBool(long),
     nativeToScVal(collateral, { type: 'i128' }),
@@ -421,8 +524,8 @@ export function buildOpenXdr(
 }
 
 /** An unsigned transaction from `owner` that closes one of its positions. */
-export function buildCloseXdr(net: Net, market: string, owner: string, id: bigint): Promise<string> {
-  return buildCall(net, market, owner, 'close', [new Address(owner).toScVal(), nativeToScVal(id, { type: 'u64' })])
+export function buildCloseXdr(net: Net, listing: Listing, owner: string, id: bigint): Promise<string> {
+  return buildCall(net, listing, owner, 'close', [new Address(owner).toScVal(), nativeToScVal(id, { type: 'u64' })])
 }
 
 /**

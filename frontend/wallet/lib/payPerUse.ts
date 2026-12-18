@@ -216,11 +216,14 @@ export function spendingAccountAddress(): string {
   return getFeePayerKeypair().publicKey()
 }
 
-/** The spending account's balance in a currency, in smallest units, or null when it has no trustline for it. */
-export async function spendingUnits(currency: PayCurrency = 'USDC'): Promise<bigint | null> {
+/**
+ * The spending account's balance in a currency, in smallest units, or null when it has no trustline for it.
+ * `address` reads it by the account's address, so no signing key is needed.
+ */
+export async function spendingUnits(currency: PayCurrency = 'USDC', address?: string): Promise<bigint | null> {
   const net = getNetwork()
   const asset = currencyAsset(currency)
-  const account = await new Horizon.Server(net.horizonUrl).loadAccount(getFeePayerKeypair().publicKey())
+  const account = await new Horizon.Server(net.horizonUrl).loadAccount(address ?? getFeePayerKeypair().publicKey())
   const line = account.balances.find(
     (b) => 'asset_code' in b && b.asset_code === asset.getCode() && b.asset_issuer === asset.getIssuer(),
   )

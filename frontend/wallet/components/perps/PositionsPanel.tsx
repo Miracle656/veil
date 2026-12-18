@@ -23,9 +23,6 @@ export interface HeldPosition extends PerpsHolding {
 /** What is running while a position is being closed. Each market numbers its own positions. */
 export const closingKey = (info: PerpsMarketInfo, id: bigint) => `close-${info.slug}-${id}`
 
-/** Columns kept for the widest screens. */
-const wideOnly = 'max-2xl:hidden'
-
 /** A trade's time; its date too when it was not today. */
 function tradeTime(iso: string): string {
   const at = new Date(iso)
@@ -61,12 +58,12 @@ export function PositionsPanel({
   info: PerpsMarketInfo
   tab: PositionsTab
   onTab: (tab: PositionsTab) => void
-  /** The trader's positions in every market, oldest first. */
+  /** The trader's positions, oldest first, each market's from its last good read. */
   positions: HeldPosition[]
   /** Some market's positions are being read for the first time. */
   positionsPending: boolean
-  /** The markets whose positions have never been read, because it failed. */
-  positionsUnread: PerpsMarketInfo[]
+  /** The markets whose latest positions read failed. What they held at their last good read is still in `positions`. */
+  positionsUnread: readonly PerpsMarketInfo[]
   market: PerpsMarket | null
   busy: string | null
   onClose: (position: HeldPosition) => void
@@ -145,131 +142,59 @@ function Positions({
 }: {
   positions: HeldPosition[]
   pending: boolean
-  unread: PerpsMarketInfo[]
+  unread: readonly PerpsMarketInfo[]
   busy: string | null
   onClose: (position: HeldPosition) => void
   onMarket: (info: PerpsMarketInfo) => void
 }) {
-  if (positions.length === 0 && pending) return <Reading rows={2} />
-
+  // A market read well before keeps its positions on the list, from that read.
+  const kept = unread.filter((m) => positions.some((p) => p.info === m))
   const missing = unread.length > 0 && (
-    <p className="veil-small py-4">Your {listed(unread.map(pairOf))} positions could not be read just now.</p>
+    <p className="veil-small py-4">
+      Your {listed(unread.map(({ code }) => code))} positions could not be read.
+      {kept.length > 0 && ` Those listed for ${listed(kept.map(({ code }) => code))} are from the last read.`}
+    </p>
   )
   if (positions.length === 0) {
-    return missing || <p className="veil-text py-7">No open positions. Open one with the ticket.</p>
+    // There are none only once every market has answered with none.
+    if (pending || missing) {
+      return (
+        <>
+          {pending && <Reading rows={2} />}
+          {missing}
+        </>
+      )
+    }
+    return <p className="veil-text py-7">No open positions. Open one with the ticket.</p>
   }
 
-  const key = ({ info, position }: HeldPosition) => `${info.slug}-${position.id}`
-  const leverage = ({ position, market }: HeldPosition) => (market ? leverageOf(position, market.config) : undefined)
-  const close = (p: HeldPosition) => (
-    <button
-      type="button"
-      className="vw-pill"
-      aria-label={`Close ${pairOf(p.info)} position ${p.position.id}`}
-      disabled={busy !== null || !p.quote}
-      onClick={() => onClose(p)}
-    >
-      {busy === closingKey(p.info, p.position.id) ? 'Closing…' : 'Close'}
-    </button>
-  )
   const due = positions.filter((p) => p.quote?.liquidatable).map((p) => `${pairOf(p.info)} #${p.position.id}`)
 
   return (
     <>
-      {/* Wide screens: a table. */}
-      <div className="max-md:hidden overflow-x-auto">
-        <table className="veil-table">
-          <thead>
-            <tr>
-              <th>Market</th>
-              <th>Size</th>
-              <th className={wideOnly}>Margin</th>
-              <th>Entry</th>
-              <th className={wideOnly}>Mark</th>
-              <th>Liq. price</th>
-              <th>PnL (ROE)</th>
-              <th>Close pays</th>
-              <th className="is-pinned">
-                <span className="sr-only">Close</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {positions.map((p) => {
-              const { info, position, quote } = p
-              const price = (value: bigint) => usd(value, info.digits)
-              return (
-                <tr key={key(p)}>
-                  <td>
-                    <span className="mr-2">
-                      <Pair position={p} onMarket={onMarket} />
-                    </span>
-                    <SideBadge long={position.long} leverage={leverage(p)} />
-                  </td>
-                  <td>{dollars(position.size)}</td>
-                  <td className={wideOnly}>{dollars(position.collateral)}</td>
-                  <td>{price(position.entryPrice)}</td>
-                  <td className={wideOnly}>{quote ? price(quote.price) : '—'}</td>
-                  <td className={quote?.liquidatable ? DOWN_TEXT : undefined}>{quote ? price(quote.liquidationPrice) : '—'}</td>
-                  <td className={`font-semibold ${signTone(quote?.pnl ?? null)}`}>
-                    {quote ? `${signedDollars(quote.pnl)} (${roe(quote.pnl, position.collateral)})` : 'No price'}
-                  </td>
-                  <td>{quote ? dollars(wholeCents(quote.equity)) : '—'}</td>
-                  <td className="is-pinned">{close(p)}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+      {/* A row of two lines for each position (app/styles/perps.css). Where
+          the panel is wide, the figures' names stand once, above them. */}
+      <div className="veil-positions">
+        <div className="veil-positions__head" aria-hidden="true">
+          <span>Market</span>
+          <span>Size</span>
+          <span>Entry</span>
+          <span>Liq. price</span>
+          <span>PnL (ROE)</span>
+          <span />
+          <span>Margin</span>
+          <span>Mark</span>
+          <span>Close pays</span>
+          <span />
+        </div>
+        <ul>
+          {positions.map((p) => (
+            <Position key={`${p.info.slug}-${p.position.id}`} held={p} busy={busy} onClose={onClose} onMarket={onMarket} />
+          ))}
+        </ul>
       </div>
-
-      {/* Phones: one under another. */}
-      <div className="md:hidden veil-list">
-        {positions.map((p) => {
-          const { info, position, quote } = p
-          const price = (value: bigint) => usd(value, info.digits)
-          return (
-            <div key={key(p)} className="py-5">
-              <div className="flex items-center justify-between gap-3">
-                <span className="flex items-center gap-2">
-                  <Pair position={p} onMarket={onMarket} />
-                  <SideBadge long={position.long} leverage={leverage(p)} />
-                </span>
-                <span className={`font-semibold tabular-nums ${signTone(quote?.pnl ?? null)}`}>
-                  {quote ? `${signedDollars(quote.pnl)} (${roe(quote.pnl, position.collateral)})` : 'No price'}
-                </span>
-              </div>
-              <dl className="veil-stats veil-stats--plain mt-4">
-                <div>
-                  <dt>Size</dt>
-                  <dd>{dollars(position.size)}</dd>
-                </div>
-                <div>
-                  <dt>Entry</dt>
-                  <dd>{price(position.entryPrice)}</dd>
-                </div>
-                <div>
-                  <dt>Liq. price</dt>
-                  <dd className={quote?.liquidatable ? DOWN_TEXT : undefined}>{quote ? price(quote.liquidationPrice) : '—'}</dd>
-                </div>
-                <div>
-                  <dt>Margin</dt>
-                  <dd>{dollars(position.collateral)}</dd>
-                </div>
-                <div>
-                  <dt>Mark</dt>
-                  <dd>{quote ? price(quote.price) : '—'}</dd>
-                </div>
-                <div>
-                  <dt>Close pays</dt>
-                  <dd>{quote ? dollars(wholeCents(quote.equity)) : '—'}</dd>
-                </div>
-              </dl>
-              <div className="mt-4">{close(p)}</div>
-            </div>
-          )
-        })}
-      </div>
+      {/* Another market's positions are still to come. */}
+      {pending && <Reading rows={1} />}
 
       {due.length > 0 && (
         <p className="veil-error py-4" role="alert">
@@ -279,6 +204,67 @@ function Positions({
       )}
       {missing}
     </>
+  )
+}
+
+/**
+ * One position: its market and side, then its figures, then what it would
+ * make or lose and its Close. Wide, the first line holds the market, size,
+ * entry, liquidation price and result; the second the side, margin, mark,
+ * what closing pays and the Close. On a phone each figure has its name above.
+ */
+function Position({
+  held,
+  busy,
+  onClose,
+  onMarket,
+}: {
+  held: HeldPosition
+  busy: string | null
+  onClose: (position: HeldPosition) => void
+  onMarket: (info: PerpsMarketInfo) => void
+}) {
+  const { info, position, quote, market } = held
+  const price = (value: bigint) => usd(value, info.digits)
+  // In the order both layouts read them: across, then the second line.
+  const figures: { label: string; value: string; tone?: string }[] = [
+    { label: 'Size', value: dollars(position.size) },
+    { label: 'Entry', value: price(position.entryPrice) },
+    { label: 'Liq. price', value: quote ? price(quote.liquidationPrice) : '—', tone: quote?.liquidatable ? DOWN_TEXT : undefined },
+    { label: 'Margin', value: dollars(position.collateral) },
+    { label: 'Mark', value: quote ? price(quote.price) : '—' },
+    { label: 'Close pays', value: quote ? dollars(wholeCents(quote.equity)) : '—' },
+  ]
+
+  return (
+    <li className="veil-position">
+      <div className="veil-position__market">
+        <Pair position={held} onMarket={onMarket} />
+        <SideBadge long={position.long} leverage={market ? leverageOf(position, market.config) : undefined} />
+      </div>
+      <dl className="veil-position__figures">
+        {figures.map(({ label, value, tone }) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd className={tone}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={`veil-position__result ${signTone(quote?.pnl ?? null)}`}>
+        {quote ? `${signedDollars(quote.pnl)} (${roe(quote.pnl, position.collateral)})` : 'No price'}
+      </p>
+      <div className="veil-position__close">
+        <button
+          type="button"
+          className="veil-btn veil-btn--sm veil-btn--line"
+          aria-label={`Close ${pairOf(info)} position ${position.id}`}
+          disabled={busy !== null || !quote}
+          onClick={() => onClose(held)}
+        >
+          {busy === closingKey(info, position.id) ? 'Closing…' : 'Close'}
+        </button>
+      </div>
+    </li>
   )
 }
 
