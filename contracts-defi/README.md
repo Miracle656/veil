@@ -191,7 +191,9 @@ the guard's price of the market's asset (14 decimals), or `null` when the
 guard has none.
 `quotes --owner <address>` values a trader's open positions at that price.
 
-The web wallet trades the XLM market at `/perps` (`frontend/wallet/app/perps`).
+The web wallet trades all three markets at `/perps` (`frontend/wallet/app/perps`).
+Before it reads or trades a market, it checks that the contract's guard and asset
+are the ones its list gives (`frontend/wallet/lib/perps.ts`, `readMarket`).
 
 ### Prove it
 
