@@ -48,6 +48,7 @@ import { PENDING_RECOVERY_KEY, RECOVERY_SERVERS_KEY } from '../recovery';
 import { ORIGIN_PERMISSIONS_STORAGE_KEY } from '../permissions';
 import { OFFRAMP_ACTIVE_ORDER_KEY, OFFRAMP_DEPOSIT_ADDRESSES_KEY } from '../offramp';
 import { FEE_PAYER_SOURCE_KEY } from '../feePayerSource';
+import { loadSavedRecipients, saveRecipient, savedRecipientsKey } from '../savedRecipients';
 
 /** The active wallet's own secure-store identifiers. */
 const SECURE_IDENTITY_KEYS = Object.values(SecureKey);
@@ -175,5 +176,50 @@ describe('clearWalletStore', () => {
     // exists rather than callers composing this by hand.
     expect(mockStore.get(WALLET_SESSION_SIGNER_SECRET_KEY)).toBe('secret-material');
     expect(await AsyncStorage.getItem('veil_outbox_v1')).toBe('cached');
+  });
+});
+
+describe('saved recipients on reset (#1428)', () => {
+  // seedWallet() stores 'secret-material' as the active wallet address.
+  const ACTIVE_WALLET = 'secret-material';
+  const OTHER_WALLET = 'COTHERWALLETPLACEHOLDER';
+  // Made-up placeholder, not a real account.
+  const bank = {
+    kind: 'bank' as const,
+    bankCode: '000',
+    bankName: 'Placeholder Bank',
+    accountNumber: '0000000001',
+    accountName: 'TEST ACCOUNT ONE',
+  };
+
+  it("removes the active wallet's saved list on reset", async () => {
+    await seedWallet();
+    await saveRecipient(ACTIVE_WALLET, bank);
+    expect(await AsyncStorage.getItem(savedRecipientsKey(ACTIVE_WALLET))).not.toBeNull();
+
+    await resetWallet();
+
+    expect(await AsyncStorage.getItem(savedRecipientsKey(ACTIVE_WALLET))).toBeNull();
+    expect(await loadSavedRecipients(ACTIVE_WALLET)).toEqual([]);
+  });
+
+  it('clears it with clearWalletStore too, and leaves other wallets alone', async () => {
+    await seedWallet();
+    await saveRecipient(ACTIVE_WALLET, bank);
+    await saveRecipient(OTHER_WALLET, bank);
+
+    await clearWalletStore();
+
+    expect(await loadSavedRecipients(ACTIVE_WALLET)).toEqual([]);
+    expect(await loadSavedRecipients(OTHER_WALLET)).toEqual([bank]);
+  });
+
+  it('a new wallet after a reset starts with no saved recipients', async () => {
+    await seedWallet();
+    await saveRecipient(ACTIVE_WALLET, bank);
+    await resetWallet();
+
+    mockStore.set(SecureKey.walletAddress, 'CNEWWALLETPLACEHOLDER');
+    expect(await loadSavedRecipients('CNEWWALLETPLACEHOLDER')).toEqual([]);
   });
 });
