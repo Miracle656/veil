@@ -42,6 +42,41 @@ export const USDT0_MAINNET_ISSUER = 'GATISXX6BZ6NC7IKQBY37CJD4SOZL3CYZJWXEDG6JVI
 export const USDT0_MAINNET_SAC = 'CBSJZEIO5C7KC2SF3MKSNXXJSW5G3VTNBX4ATMKUI3B2MR4JKM4R26YF'
 export const ETHERFUSE_MAINNET_ISSUER = 'GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC'
 
+/**
+ * Blend's test USDC: USDC issued by Blend's own testnet issuer, the asset
+ * Blend's testnet pools lend and DeFindex's testnet USDC vault holds. Test
+ * money, worth nothing, and a different asset from Circle's testnet USDC
+ * (USDC_TESTNET_ISSUER), which the rest of the wallet uses and which keeps the
+ * name USDC. lib/yield/testnet.ts reads the issuer from here, so this file
+ * stays import-free.
+ *
+ * It is not in ASSET_REGISTRY, which is keyed by code and mirrors the mobile
+ * registry entry for entry. `verifiedAsset` and `formatAssetLabel` know it by
+ * its issuer, on testnet only.
+ */
+export const BLEND_TEST_USDC_ISSUER = 'GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56'
+
+/** What the wallet calls Blend's test USDC, so it is never taken for Circle's. */
+export const BLEND_TEST_USDC_LABEL = 'USDC (Blend test)'
+
+export const BLEND_TEST_USDC_ASSET: RegisteredAsset = {
+  code: 'USDC',
+  issuer: BLEND_TEST_USDC_ISSUER,
+  name: BLEND_TEST_USDC_LABEL,
+  issuerName: 'Blend',
+  network: 'testnet',
+  kind: 'stablecoin',
+}
+
+/** True for Blend's test USDC: code USDC from Blend's test issuer, on testnet. */
+export function isBlendTestUsdc(
+  code: string,
+  issuer: string | null | undefined,
+  network: 'mainnet' | 'testnet',
+): boolean {
+  return network === 'testnet' && code === 'USDC' && issuer === BLEND_TEST_USDC_ISSUER
+}
+
 export const ASSET_REGISTRY: Record<string, RegisteredAsset> = {
   USDC: {
     code: 'USDC',
@@ -204,6 +239,7 @@ export function verifiedAsset(
     if (code.toUpperCase() === 'XLM') return ASSET_REGISTRY.XLM
     return null
   }
+  if (isBlendTestUsdc(code, issuer, network)) return BLEND_TEST_USDC_ASSET
   const registered = ASSET_REGISTRY[code.toUpperCase()]
   if (!registered || registered.code !== code) return null
   return isRegisteredIssuer(code, issuer, network) ? registered : null
@@ -214,6 +250,7 @@ export function formatAssetLabel(
   issuer?: string | null,
   network: 'mainnet' | 'testnet' = 'mainnet',
 ): string {
+  if (isBlendTestUsdc(code, issuer, network)) return BLEND_TEST_USDC_LABEL
   const asset = verifiedAsset(code, issuer, network) ?? (code.toUpperCase() === 'XLM' ? ASSET_REGISTRY.XLM : null)
   if (asset) return asset.code
 

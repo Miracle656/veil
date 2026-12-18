@@ -7,9 +7,11 @@
  * or nothing when they disagree or are out of date.
  *
  * Reading it is a simulation: no transaction, no fee and no key. The guard is
- * deployed on testnet only.
+ * deployed on testnet only. It is read as any SEP-40 feed is (lib/sep40.ts).
  */
-import { Account, Address, Contract, TransactionBuilder, rpc as SorobanRpc, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { scValToNative, xdr } from '@stellar/stellar-sdk'
+
+import { parseSep40PriceData, readSep40LastPrice, sep40AssetKey, simulateCall, type Sep40Asset } from './sep40'
 
 /**
  * The guard on testnet, from contracts-defi/deployments.json: the instance
@@ -19,12 +21,6 @@ export const TESTNET_PRICE_GUARD = 'CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHD
 /** Every guard price is in US dollars with this many decimals. SEP-40 decimals never change. */
 export const GUARD_DECIMALS = 14
 
-/**
- * A simulation needs a source account, but nothing is signed or sent, so it
- * need not exist: this is the account whose key is all zeros.
- */
-const SIMULATION_SOURCE = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF'
-
 export interface GuardPrice {
   /** US dollars, with GUARD_DECIMALS decimals. */
   price: bigint
@@ -33,30 +29,16 @@ export interface GuardPrice {
 }
 
 /** What the guard prices: an asset on Stellar, by its contract, or one that is not, by its symbol. */
-export type GuardAsset = { stellar: string } | { symbol: string }
+export type GuardAsset = Sep40Asset
 
 /** The guard's key for an asset: SEP-40 `Asset::Stellar(contract)` or `Asset::Other(symbol)`. */
 export function guardAssetKey(asset: GuardAsset): xdr.ScVal {
-  return xdr.ScVal.scvVec(
-    'stellar' in asset
-      ? [xdr.ScVal.scvSymbol('Stellar'), new Address(asset.stellar).toScVal()]
-      : [xdr.ScVal.scvSymbol('Other'), xdr.ScVal.scvSymbol(asset.symbol)],
-  )
+  return sep40AssetKey(asset)
 }
 
 /** The guard's `Option<PriceData>`, as a price; null for None or anything else. */
 export function parseGuardPrice(retval: xdr.ScVal): GuardPrice | null {
-  let value: unknown
-  try {
-    value = scValToNative(retval)
-  } catch {
-    return null
-  }
-  if (!value || typeof value !== 'object') return null
-  const { price, timestamp } = value as { price?: unknown; timestamp?: unknown }
-  if (typeof price !== 'bigint' || price <= 0n) return null
-  if (typeof timestamp !== 'bigint') return null
-  return { price, timestamp: Number(timestamp) }
+  return parseSep40PriceData(retval)
 }
 
 /**
@@ -68,14 +50,7 @@ export async function readGuardPrice(
   assetContract: string,
   network: { rpcUrl: string; networkPassphrase: string; guard?: string },
 ): Promise<GuardPrice | null> {
-  const server = new SorobanRpc.Server(network.rpcUrl)
-  const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), { fee: '100', networkPassphrase: network.networkPassphrase })
-    .addOperation(new Contract(network.guard ?? TESTNET_PRICE_GUARD).call('lastprice', guardAssetKey({ stellar: assetContract })))
-    .setTimeout(30)
-    .build()
-  const sim = await server.simulateTransaction(tx)
-  if (!SorobanRpc.Api.isSimulationSuccess(sim) || !sim.result) return null
-  return parseGuardPrice(sim.result.retval)
+  return readSep40LastPrice(network.guard ?? TESTNET_PRICE_GUARD, { stellar: assetContract }, network)
 }
 
 /** What one of the guard's sources said, as `inspect` reports it. */
@@ -144,14 +119,9 @@ export async function readGuardInspection(
   { guard, asset, sources }: { guard: string; asset: GuardAsset; sources: readonly string[] },
   network: { rpcUrl: string; networkPassphrase: string },
 ): Promise<GuardInspection> {
-  const server = new SorobanRpc.Server(network.rpcUrl)
-  const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, '0'), { fee: '100', networkPassphrase: network.networkPassphrase })
-    .addOperation(new Contract(guard).call('inspect', guardAssetKey(asset)))
-    .setTimeout(30)
-    .build()
-  const sim = await server.simulateTransaction(tx)
-  if (!SorobanRpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error('The price guard did not answer.')
-  return parseInspection(sim.result.retval, sources)
+  const retval = await simulateCall(guard, 'inspect', [guardAssetKey(asset)], network)
+  if (!retval) throw new Error('The price guard did not answer.')
+  return parseInspection(retval, sources)
 }
 
 /** A guard price as dollars for people, to `digits` decimals: 107004096129339n → "1.0700". */

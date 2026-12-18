@@ -11,16 +11,21 @@ import { collectLpPriceTargets, resolveLpPositions } from './lpPositions'
 import { getNativeAssetContractId, getNetworkName } from './network'
 import { buildPortfolio, type PortfolioSummary } from './portfolio'
 import type { WalletAsset } from './walletTypes'
+import { BLEND_TEST_USDC } from './yield/testnet'
 
 export type AssetId = { code: string; issuer: string | null }
 
 /** The key prices are kept under: "XLM", or "CODE:ISSUER". */
 export const assetKey = ({ code, issuer }: AssetId): string => (issuer ? `${code}:${issuer}` : code)
 
-/** The asset behind a token contract, when it is XLM or one Veil knows. */
+/**
+ * The asset behind a token contract, when it is XLM or one Veil knows. On
+ * testnet that includes Blend's test USDC, which the yield screen lends.
+ */
 export function assetOfContract(contractId: string): AssetId | null {
   if (contractId === getNativeAssetContractId()) return { code: 'XLM', issuer: null }
   const network = getNetworkName()
+  if (network === 'testnet' && contractId === BLEND_TEST_USDC.contract) return { code: BLEND_TEST_USDC.code, issuer: BLEND_TEST_USDC.issuer }
   const known = Object.entries(KNOWN_SAC_CONTRACT_IDS[network]).find(([, id]) => id === contractId)
   const issuer = known && getAssetIssuer(known[0], network)
   return known && issuer ? { code: known[0], issuer } : null

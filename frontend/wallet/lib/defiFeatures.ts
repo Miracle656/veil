@@ -104,19 +104,42 @@ export const DEFI_FEATURES: DefiFeature[] = [
   {
     slug: 'yield',
     name: 'Yield',
-    summary: 'Idle balances, earning where the rate is best.',
-    headline: ['Earn on dollars *', 'you are not spending'],
+    summary: 'Test USDC in two Blend pools and a DeFindex vault, side by side.',
+    headline: ['Where dollars earn,', 'side by side *'],
     thing: 'USDC',
     points: [
-      { title: 'Compare', text: 'What the Stellar lending and vault protocols pay on each asset, side by side.' },
-      { title: 'Move once', text: 'Send a balance to the best of them in a single approval.' },
-      { title: 'Take it back', text: 'Withdraw to your wallet the same way. Nothing moves without your passkey.' },
+      {
+        title: 'Three places, by rate',
+        text:
+          'Blend’s two testnet lending pools and DeFindex’s USDC vault, highest estimated rate first. Rates are ' +
+          'estimates from Blend’s published formula, and leave out BLND rewards.',
+      },
+      {
+        title: 'Labels with their reads',
+        text:
+          'How much each place has lent out, who can change it, and whether its code matches the published release. ' +
+          'Each label opens the read it rests on, for you to run again.',
+      },
+      {
+        title: 'A move is two transactions',
+        text:
+          'All of it out of one place, then into the other, after one approval with your passkey. If the second does ' +
+          'not go through, the money waits in your spending account until you finish the move or leave it there.',
+      },
     ],
     plan:
-      'Compare what the Stellar lending and vault protocols pay on each asset, and move a balance ' +
-      'to the best one in a single approval.',
-    status: 'building',
-    meanwhile: { label: 'Earn', href: '/earn' },
+      'See what Blend’s two testnet lending pools and DeFindex’s USDC vault pay on test USDC, and what each place ' +
+      'is. Put money in, move it or take it out with your passkey. Veil states the facts and never tells you where ' +
+      'to put your money.',
+    status: 'testnet',
+    works: {
+      now:
+        'On testnet, one group: Blend’s test USDC in two Blend lending pools and a DeFindex vault, with test USDC ' +
+        'bought with test XLM. A move is two transactions, approved with your passkey once. The screen states facts, ' +
+        'never advice. Mainnet is not built.',
+      label: 'Compare rates',
+      href: '/yield',
+    },
   },
   {
     slug: 'cross-chain',

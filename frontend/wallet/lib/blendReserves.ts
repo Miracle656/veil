@@ -12,12 +12,15 @@
  */
 import { Asset } from '@stellar/stellar-sdk'
 
-import { ASSET_REGISTRY } from './assets'
+import { ASSET_REGISTRY, BLEND_TEST_USDC_ASSET } from './assets'
 
 export interface BlendReserve {
   /** The asset's contract id. This, not the code, is what identifies it. */
   asset: string
-  /** The asset's code when the contract id is one Veil has verified, else null. */
+  /**
+   * What to call the asset when its contract id is one Veil has verified: its
+   * code, or "USDC (Blend test)" for Blend's test USDC. Null for anything else.
+   */
   code: string | null
   /** Estimated yearly supply rate, e.g. 0.0647 for 6.47%. */
   supplyApy: number
@@ -29,6 +32,9 @@ export interface BlendReserve {
  * The code for a contract id, from the verified registry only. The pool's own
  * metadata is not trusted for this: anyone can deploy a token that calls
  * itself USDC, and the contract id is what tells them apart.
+ *
+ * Blend's test USDC, on testnet, is named "USDC (Blend test)" rather than
+ * USDC: Blend's testnet pools lend it, and it is not Circle's testnet USDC.
  */
 export function verifiedCodeForContract(
   contractId: string,
@@ -39,6 +45,14 @@ export function verifiedCodeForContract(
     if (Asset.native().contractId(networkPassphrase) === contractId) return 'XLM'
   } catch {
     /* fall through */
+  }
+  if (network === 'testnet') {
+    try {
+      const blendTestUsdc = new Asset(BLEND_TEST_USDC_ASSET.code, BLEND_TEST_USDC_ASSET.issuer)
+      if (blendTestUsdc.contractId(networkPassphrase) === contractId) return BLEND_TEST_USDC_ASSET.name
+    } catch {
+      /* fall through */
+    }
   }
   for (const asset of Object.values(ASSET_REGISTRY)) {
     if (!asset.issuer) continue
@@ -58,7 +72,7 @@ export function reserveFor(reserves: readonly BlendReserve[], assetContract: str
   return reserves.find((r) => r.asset === assetContract) ?? null
 }
 
-/** What to call a reserve on screen: its verified code, or the whole contract id. */
+/** What to call a reserve on screen: the name verifiedCodeForContract gave it, or the whole contract id. */
 export function reserveLabel(reserve: Pick<BlendReserve, 'asset' | 'code'>): string {
   return reserve.code ?? reserve.asset
 }

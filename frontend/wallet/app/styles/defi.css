@@ -77,6 +77,14 @@
 .veil-asked li > :first-child > span { font-size: 0.9375rem; color: var(--muted); }
 .veil-asked li > :last-child { font-weight: 600; }
 .veil-asked li[data-refused] > :last-child { color: var(--down); }
+/* Yield's places: each by name and kind, and Spectra greyed. */
+.veil-placelist { list-style: none; flex: 1 0 auto; width: 100%; max-width: 560px; align-self: center; padding-block: 10px 0; }
+.veil-placelist li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 0; border-bottom: 1px solid var(--line); font-size: 1.0625rem; }
+.veil-placelist li:last-child { border-bottom: 0; }
+.veil-placelist li > :first-child { display: grid; gap: 2px; min-width: 0; }
+.veil-placelist li > :first-child > span { font-size: 0.9375rem; color: var(--muted); }
+.veil-placelist li > :last-child { flex-shrink: 0; font-size: 0.9375rem; font-weight: 600; }
+.veil-placelist li[data-greyed] { color: var(--muted); }
 
 /* ── In words ─────────────────────────────────────────────────────────── */
 .veil-points { display: grid; gap: 36px; margin-top: 36px; }

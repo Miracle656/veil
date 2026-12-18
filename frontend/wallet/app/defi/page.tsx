@@ -44,8 +44,8 @@ export default function DefiPage() {
       <header className="veil-hero">
         <Shout lines={['DeFi you approve', 'with a passkey *']} thing="card" />
         <p className="veil-lead veil-enter" style={enter(1)}>
-          Trade, bring dollars in from other chains, and give an agent a spending limit. It is the same wallet, and
-          nothing moves until you approve it.
+          Trade, see where dollars earn, bring them in from other chains, and give an agent a spending limit. It is the
+          same wallet, and nothing moves until you approve it.
         </p>
         <div className="veil-hero__go veil-enter" style={enter(2)}>
           <Link href={screenOf(perps)} className="veil-btn">{doorOf(perps)}</Link>
@@ -81,6 +81,13 @@ export default function DefiPage() {
           text="Give it a daily limit and a list of shops. The wallet itself refuses everything else."
         />
       </div>
+
+      <FeatureBlock
+        slug="yield"
+        ground="on-teal"
+        title="Where dollars earn, side by side"
+        text="Two Blend lending pools and a DeFindex vault, by estimated rate, each label with the read behind it. A move is two transactions, approved with your passkey once."
+      />
 
       <section className="veil-later" aria-labelledby="defi-later">
         <h2 id="defi-later" className="veil-h2">Not built yet</h2>

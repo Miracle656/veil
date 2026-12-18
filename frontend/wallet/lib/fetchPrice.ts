@@ -1,5 +1,5 @@
-import { isRegisteredIssuer, stellarAssetTypeForCode } from './assets'
-import { getNetwork, getUsdcIssuer } from './network'
+import { isBlendTestUsdc, isRegisteredIssuer, stellarAssetTypeForCode } from './assets'
+import { getNetwork, getNetworkName, getUsdcIssuer } from './network'
 import { within } from './timeLimit'
 
 const LENS_BASE_URL = process.env.NEXT_PUBLIC_LENS_URL ?? 'https://lens-ldtu.onrender.com'
@@ -24,7 +24,8 @@ function assetParam(code: string, issuer: string | null | undefined): string {
  * Returns null on any error (402, network timeout, unknown asset).
  * This is intentionally a best-effort call — callers must handle null gracefully.
  *
- * Dollar stablecoins (USDC, verified USDT0) are treated as 1.0.
+ * Dollar stablecoins (USDC, verified USDT0) are treated as 1.0, and so is
+ * Blend's test USDC on testnet, as Circle's testnet USDC is: test dollars both.
  * An impostor USDT0 is routed by code:issuer to the oracle/SDEX, never treated as 1.0.
  */
 export async function fetchPrice(
@@ -32,7 +33,7 @@ export async function fetchPrice(
   issuer: string | null | undefined,
 ): Promise<number | null> {
   const upper = code.toUpperCase()
-  if (upper === 'USDC' && (!issuer || isRegisteredIssuer('USDC', issuer))) return 1.0
+  if (upper === 'USDC' && (!issuer || isRegisteredIssuer('USDC', issuer) || isBlendTestUsdc(upper, issuer, getNetworkName()))) return 1.0
   if (upper === 'USDT0' && (!issuer || isRegisteredIssuer('USDT0', issuer, 'mainnet'))) return 1.0
 
   const lens = lensPrice(code, issuer)

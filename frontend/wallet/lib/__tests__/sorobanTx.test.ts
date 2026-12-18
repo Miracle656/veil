@@ -46,9 +46,12 @@ jest.mock('@stellar/stellar-sdk', () => {
     }),
   }
 
-  // A minimal Transaction stand-in that records `sign` calls.
+  // A minimal Transaction stand-in that records `sign` calls, with the hash
+  // and time bounds a sent transaction is looked up by.
   const fakeAssembled = {
     sign: jest.fn(),
+    hash: jest.fn(() => ({ toString: () => 'feedc0de' })),
+    timeBounds: { minTime: '0', maxTime: '1800000090' },
     __assembled: true,
   }
 
@@ -99,6 +102,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 
 // ── Import the module under test *after* mocks are in place ──────────────────
 import { signAndSubmitSorobanXdr } from '../sorobanTx'
+import { UnconfirmedTransactionError } from '../txUnconfirmed'
 import { rpc as SorobanRpc } from '@stellar/stellar-sdk'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -202,9 +206,10 @@ describe('signAndSubmitSorobanXdr', () => {
       errorResult: { toXDR: (_: string) => 'DEADBEEF' },
     })
 
-    await expect(signAndSubmitSorobanXdr(baseParams())).rejects.toThrow(
-      'Transaction rejected: DEADBEEF',
-    )
+    const sent = signAndSubmitSorobanXdr(baseParams())
+    await expect(sent).rejects.toThrow('Transaction rejected: DEADBEEF')
+    // Rejected is known not to have gone through.
+    await expect(sent).rejects.not.toBeInstanceOf(UnconfirmedTransactionError)
   })
 
   it('throws "unknown" when sendTransaction ERROR has no errorResult', async () => {
@@ -271,8 +276,51 @@ describe('signAndSubmitSorobanXdr', () => {
 
     expect(caughtError).toBeDefined()
     expect(caughtError!.message).toBe('Transaction timed out - check status manually')
+    // It may still go through: it says so, by its hash and its time bounds.
+    expect(caughtError).toBeInstanceOf(UnconfirmedTransactionError)
+    expect((caughtError as UnconfirmedTransactionError).hash).toBe(TEST_HASH)
+    expect((caughtError as UnconfirmedTransactionError).validUntil).toBe(1_800_000_090)
 
     jest.useRealTimers()
+  })
+
+  // (f2) a look that fails is asked again, not taken as an answer
+  it('asks again when a look fails, and returns the hash once the network confirms it', async () => {
+    jest.useFakeTimers()
+    try {
+      mockSimulate.mockResolvedValue({})
+      mockSendTransaction.mockResolvedValue({ status: 'PENDING', hash: TEST_HASH })
+      // The SDK throws a JSON-RPC error as a plain object, not an Error.
+      mockGetTransaction
+        .mockRejectedValueOnce({ code: 503, message: 'Service Unavailable' })
+        .mockResolvedValueOnce({ status: SorobanRpc.Api.GetTransactionStatus.SUCCESS })
+
+      const promise = signAndSubmitSorobanXdr(baseParams())
+      for (let i = 0; i < 2; i++) {
+        await jest.advanceTimersByTimeAsync(1_000)
+      }
+
+      await expect(promise).resolves.toBe(TEST_HASH)
+      expect(mockGetTransaction).toHaveBeenCalledTimes(2)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  // (f3) a send that loses the network may still have reached it
+  it('says a send that lost the network may have gone through, under the hash it was sent with', async () => {
+    mockSimulate.mockResolvedValue({})
+    mockSendTransaction.mockRejectedValue({ code: -32603, message: 'internal error' })
+
+    const caught = await signAndSubmitSorobanXdr(baseParams()).catch((e: unknown) => e)
+
+    expect(caught).toBeInstanceOf(UnconfirmedTransactionError)
+    expect((caught as UnconfirmedTransactionError).message).toBe(
+      'The network did not answer when the transaction was sent: internal error',
+    )
+    expect((caught as UnconfirmedTransactionError).hash).toBe('feedc0de')
+    expect((caught as UnconfirmedTransactionError).validUntil).toBe(1_800_000_090)
+    expect(mockGetTransaction).not.toHaveBeenCalled()
   })
 
   // (g) success returns the hash

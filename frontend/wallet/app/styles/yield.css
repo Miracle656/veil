@@ -1,0 +1,94 @@
+/* Yield (app/yield/page.tsx): where test USDC earns, side by side. The places
+   down the page, each with its rate, its figures and the labels Veil read of
+   it; the ticket, the one block of colour, and the spending account beside
+   them where they fit, under them where they do not. */
+
+.veil-yield { display: grid; gap: 28px; min-width: 0; container-type: inline-size; }
+.veil-yield > .veil-facts { margin-top: -10px; }
+
+/* Phones: one column, the places first. Wide, the ticket and the spending
+   account in a column of their own beside the places. */
+.veil-yield-grid { display: grid; gap: 36px; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'places' 'ticket' 'side'; }
+.veil-yield-grid > * { min-width: 0; }
+.veil-yield-grid > [data-area='places'] { grid-area: places; }
+.veil-yield-grid > [data-area='ticket'] { grid-area: ticket; }
+.veil-yield-grid > [data-area='side'] { grid-area: side; }
+@container (min-width: 900px) {
+  .veil-yield-grid { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr; gap: 36px 48px; grid-template-areas: 'places ticket' 'places side'; align-items: start; }
+}
+
+/* ── The group and its places ─────────────────────────────────────────── */
+.veil-yield-group { display: grid; align-content: start; gap: 18px; }
+.veil-yield-group__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; }
+.veil-yield-group__head > div { display: grid; gap: 6px; min-width: 0; }
+.veil-yield-group > .veil-hint { max-width: 64ch; margin: 0; }
+
+/* A higher rate elsewhere, said as a fact: a sentence in the page's own
+   colours, so the ticket stays the one block of colour. */
+.veil-yield-better { margin: 0; max-width: 64ch; font-size: 1rem; font-weight: 600; line-height: 1.55; text-wrap: pretty; }
+
+.veil-places { list-style: none; border-top: 1px solid var(--line); }
+.veil-place { display: grid; gap: 14px; padding: 22px 0; border-bottom: 1px solid var(--line); }
+.veil-place__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.veil-place__top > div { display: grid; gap: 2px; min-width: 0; }
+.veil-place__top h3 { overflow-wrap: anywhere; }
+.veil-place__kind { font-size: 0.875rem; color: var(--muted); }
+.veil-place__rate { display: grid; justify-items: end; gap: 4px; flex-shrink: 0; text-align: right; }
+.veil-place__rate > strong { font-family: var(--font-anton), Anton, Impact, sans-serif; font-size: clamp(2rem, 6cqi, 2.75rem); font-weight: 400; line-height: 1; letter-spacing: 0.005em; font-variant-numeric: tabular-nums; }
+.veil-place__rate > span { font-size: 0.8125rem; color: var(--muted); }
+.veil-place__rate.is-off > strong { font-family: inherit; font-size: 0.9375rem; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.veil-place__note { font-size: 0.9375rem; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+
+/* Its figures, each under its name. */
+.veil-place__figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+.veil-place__figures dt { font-size: 0.8125rem; color: var(--muted); }
+.veil-place__figures dd { margin-top: 2px; font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* Its labels: short facts behind a dot, each opening how Veil knows it. */
+.veil-place__labels { display: flex; flex-wrap: wrap; gap: 6px 20px; list-style: none; }
+.veil-place__labels li { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.veil-place__labels li::before { content: ''; flex-shrink: 0; width: 6px; height: 6px; margin-top: 0.62em; border-radius: 50%; background: var(--accent); }
+.veil-place__labels li[data-unread]::before { background: var(--faint); }
+.veil-place__labels button { min-width: 0; padding: 2px 0; font-size: 0.9375rem; line-height: 1.45; color: var(--fg); text-align: left; text-decoration: underline; text-decoration-color: var(--edge); text-decoration-thickness: 1px; text-underline-offset: 4px; overflow-wrap: anywhere; cursor: pointer; }
+.veil-place__labels button:hover { text-decoration-color: currentColor; }
+
+/* Not on testnet: there, but greyed. */
+.veil-place[data-greyed] { color: var(--muted); }
+.veil-place[data-greyed] .veil-place__labels button { color: var(--muted); }
+.veil-place[data-unread] .veil-place__top h3 { color: var(--muted); }
+
+/* ── The ticket ───────────────────────────────────────────────────────── */
+/* What to do is a pill of its own size, not a bar across the ticket. Its four
+   labels need about 300px on one row; in a narrower ticket (phones under about
+   385px wide) they sit two by two, so nothing runs past the ticket. */
+.veil-yield-ticket { container: yield-ticket / inline-size; }
+.veil-yield-ticket > .veil-seg { justify-self: start; max-width: 100%; }
+.veil-yield-ticket.veil-form > .veil-seg > * { font-size: 0.875rem; }
+@container yield-ticket (max-width: 19em) {
+  .veil-yield-ticket.veil-form > .veil-seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-self: stretch; border-radius: 24px; }
+  .veil-yield-ticket.veil-form > .veil-seg > * { white-space: normal; text-wrap: balance; line-height: 1.15; }
+}
+.veil-yield-ticket .veil-form__line + .veil-options { margin-top: 10px; }
+.veil-yield-ticket .veil-option strong { overflow-wrap: anywhere; }
+.veil-yield-ticket .veil-option:has(input:disabled) span { color: var(--faint); }
+
+/* ── The spending account ─────────────────────────────────────────────── */
+.veil-yield-part { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.veil-yield-part > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.veil-yield-part .veil-rows > div { padding: 10px 0; font-size: 0.9375rem; }
+.veil-yield-part .veil-hint { margin: 0; }
+
+/* ── A move that stopped halfway ──────────────────────────────────────── */
+.veil-yield-half { display: grid; justify-items: start; gap: 12px; padding: 22px; border-radius: 22px; }
+.veil-yield-half > p { max-width: 64ch; overflow-wrap: anywhere; }
+.veil-yield-half__go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.veil-yield-half__go > .veil-btn { max-width: 100%; white-space: normal; }
+
+/* ── How we know (components/yield/LabelSheet.tsx) ────────────────────── */
+.veil-know { display: grid; gap: 12px; }
+.veil-know__reads { display: grid; gap: 18px; list-style: none; }
+.veil-know__reads > li { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.veil-know__line { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.veil-know__line .veil-chip { min-height: 32px; padding: 2px 14px; font-size: 0.875rem; }
+.veil-know__code { max-height: 240px; margin: 0; padding: 12px 14px; overflow-y: auto; border-radius: 14px; background: var(--track); font-size: 0.9375rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.veil-know__links { display: grid; justify-items: start; gap: 10px; list-style: none; }
