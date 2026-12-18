@@ -7,7 +7,7 @@ Date: 2026-12-17
 
 Veil runs a small perpetual futures market, `contracts-defi/perps`. A trader puts up USDC and takes a leveraged long or short position on an asset's US dollar price. The position has no expiry. Every open, close and liquidation is priced by Veil's price guard ([ADR 0010](0010-price-guard.md)), the median of Reflector, RedStone and Chainlink.
 
-One contract is one market. On testnet the market is XLM/USD, with Circle's testnet USDC as collateral.
+One contract is one market. On testnet there are three: XLM/USD since 17 December 2026, and BTC/USD and ETH/USD since 18 December, all with Circle's testnet USDC as collateral. They run the same wasm. Only the guard, the asset and the maintenance margin differ: a position can be liquidated when its value falls to 1% of its size on XLM, 2% on BTC and 3% on ETH.
 
 The trader's counterparty is a pool that the contract holds (peer to pool):
 - **What the pool receives:** traders' losses and fees.
@@ -72,6 +72,12 @@ On 17 December 2026, on testnet:
 - **From the web wallet:** `/perps` (`frontend/wallet/app/perps`, with `lib/perps.ts`). A new passkey wallet, in a browser with the wallet's CSP enforced, bought 10 test USDC in `c1417cf62f9790d5909830d17bf0744a7d575f5d79cbfb9121f076f6748a2758`. It opened a 5x long of 2 USDC in `37b17fddc93f8a41b116329fafc1b50c5056b88ec593b532374a75ba8ab75e6d` and closed it for 1.98 USDC in `77c852caf589604a38d79fec95cb02a09865a11d4307855d248c2fafc1de6c38`. Then it opened a 10x short of 1 USDC in `116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f` and closed it for 0.98 USDC in `60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848`.
 - **What a trade costs in network fees:** about 0.34 XLM to open, of which 0.339 is rent for storing the position, and about 0.002 to close. The trader's spending account pays them.
 - **One position is left open.** Position 3 is a 5x long of 2 USDC from a test run that stopped halfway. Its wallet's keys went with that browser, so nobody can close it. It holds back 10 USDC of the pool until XLM falls to $0.0972 or its holding fee wears its collateral down, and then anyone can liquidate it.
+
+On 18 December 2026, on testnet:
+
+- **The BTC and ETH markets**, `CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC` and `CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR`, deployed in `cdbc19e3cef66d65b445aad8404d50fb4a3a153d0129695e6824b81a012d85b5` and `f0bd2695c690b01ecfa2dd75c4e860b05461ab88cf7f97d9b62a9d160735384d` from the same wasm. Both are priced by guard 0.3.0, `CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`, with the assets `{"Other":"BTC"}` and `{"Other":"ETH"}` and the settings in `contracts-defi/scripts/testnet-perps.json`. `scripts/verify-perps.sh` found all three markets as recorded before any money went in.
+- **Their pools**, funded with 300 test USDC each in `0609931cc83c09becbe7617810555f94ff4e8856ba598e30d352cea7c2a62ea2` and `2d090d6576eaa51025ec66924298d396cf609685e95f14059e7c57787c1d6d1f`. The 600 USDC were bought on the testnet exchange with test XLM in `bb6a2b44652dd35737ec7dac2f2df1b1bad5654455fcaab7b309f852ba2ecacf`.
+- **From the terminal:** on BTC, a 5x long of 5 USDC, opened in `ff1616b7fce01bbeea8ead45a0ebdf8d97674698635461a4a55c54d5c65b11a6` and closed for 4.9499995 USDC in `a6d7918bcb74b5f0ffa888e2019252adebc46f6eff21f87163a8f51b4f878c6f`; on ETH, a 5x short of 5 USDC, opened in `4c62e751f9bee712aedcbf638e201ea4d9d0d99241ca43a1b0baea68f2a71dae` and closed for 4.9499995 USDC in `9b2894fb3d07a0fd461a245ae159023da4b2e3a843ada36590f07d76a7739161`.
 
 ## Audit status
 

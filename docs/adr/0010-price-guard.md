@@ -75,6 +75,10 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 - A SEP-55 build, deployed again on 17 December 2026 as `CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD` in transaction `ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92`. Same source and sources; the wasm now names this repository (`source_repo`) and `useveilapp.xyz` (`home_domain`) in its metadata, and hashes to `4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43`. On `main`, CI attests that wasm with GitHub's build provenance, so `stellar contract info build` leads from the deployed contract to the run that built it. The Registry's `veil-price-guard` is version 0.2.0 and points to this guard; the first guard still runs. The wallet reads this one.
 
+- Version 0.3.0, deployed on 18 December 2026 as `CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55` in transaction `206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf`, from the wasm `0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49` (uploaded in `4e0dfc2ecf262e85e2facb10284c3a5d10c8c7e199a62f3e107460736dc3b20c`). It adds BTC and ETH, each read from Reflector, from RedStone's own feed contract for the asset (`Source::RedStone`, read as two plain values) and from Chainlink, which must agree within 1%. On deployment `inspect` accepted all five assets: BTC at 44,654.31 and ETH at 1,434.88, each the median of three fresh readings. The Registry's `veil-price-guard` 0.3.0 was published in `8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257`, and the name moved to this guard in `524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3`. The 17 December guard still prices the XLM market, which reads it for good.
+
+- On 18 December 2026, the RedStone contracts, code and price records that the XLM, BTC and ETH reads touch, and that would have been archived within two months, were extended to ledger 7305773 or later. RedStone's shared feed code would otherwise have been archived around 26 December.
+
 ## Not built
 
 - A screen in the app that shows guarded prices.
