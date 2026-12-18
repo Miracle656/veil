@@ -30,26 +30,31 @@ is in [ADR 0010](../docs/adr/0010-price-guard.md).
 
 ### On testnet
 
-`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`
+Version 0.3.0, `CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`
 ([deployments.json](deployments.json), sources in
 [scripts/testnet-feeds.json](scripts/testnet-feeds.json)), deployed on
-17 December 2026 from the build that CI attests ([Prove it](#prove-it)).
+18 December 2026 from the build that CI attests ([Prove it](#prove-it)). For
+BTC and ETH it reads RedStone's own contract for the asset
+(`Source::RedStone`).
 
-The first guard, `CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`
-(16 December), has the same source and sources, built without the SEP-55
-metadata. It still answers.
+The 17 December guard, `CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD` (version 0.2.0),
+reads XLM, USDC and EURC only. It still answers, and the XLM perps market
+reads it for good. The first guard, `CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`
+(16 December), is that one built without the SEP-55 metadata. It still answers.
 
 | Asset | Key | Sources | Tolerance |
 |---|---|---|---|
 | XLM | `{"Stellar":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"}` | Reflector, RedStone, Chainlink | 1.5 % |
 | USDC | `{"Stellar":"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"}` | Reflector, RedStone, Chainlink | 0.5 % |
 | EURC | `{"Stellar":"CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ"}` | Reflector, Chainlink | 0.5 % |
+| BTC | `{"Other":"BTC"}` | Reflector, RedStone's BTC feed, Chainlink | 1 % |
+| ETH | `{"Other":"ETH"}` | Reflector, RedStone's ETH feed, Chainlink | 1 % |
 
 Read a price, and the working behind it (simulation only, no fee):
 
 ```
 stellar contract invoke --network testnet --source <any identity> \
-  --id CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD \
+  --id CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55 \
   -- inspect --asset '{"Stellar":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"}'
 ```
 
@@ -74,7 +79,8 @@ its SHA-256 with:
 
 It also checks that the Registry's name points to the deployed guard, and
 that GitHub holds a SEP-55 build attestation for the wasm it runs. On
-17 December 2026 the four hashes matched: `4531e4b9…cc43`.
+17 December 2026 the four hashes matched for version 0.2.0, `4531e4b9…cc43`,
+and on 18 December for version 0.3.0, `0ccd56cc…db49`.
 
 **SEP-55.** The wasm names this repository in its metadata
 (`source_repo=github:Miracle656/veil`, with `home_domain=useveilapp.xyz`).
@@ -84,7 +90,7 @@ the deployed contract leads to the run and the commit that built it:
 
 ```
 stellar contract info build --network testnet \
-  --contract-id CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD
+  --contract-id CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55
 ```
 
 That command shows the run; it does not check the source. `verify.sh` does
@@ -98,9 +104,11 @@ that built it.
 | | Testnet |
 |---|---|
 | Registry (unverified channel) | `CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S` |
-| Name | `veil-price-guard`, wasm version 0.2.0 |
+| Name | `veil-price-guard`, wasm version 0.3.0 |
+| Published 0.3.0 (18 Dec) | `8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257` |
+| Name moved to guard 0.3.0 (18 Dec) | `524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3` |
 | Published 0.2.0 (17 Dec) | `6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86` |
-| Name moved to the new guard (17 Dec) | `7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91` |
+| Name moved to guard 0.2.0 (17 Dec) | `7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91` |
 | Published 0.1.0 (16 Dec) | `9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097` |
 | Registered (16 Dec) | `ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a` |
 
@@ -112,7 +120,7 @@ the Registry's governance, so this one carries the prefix.
 ### Build, test, deploy
 
 ```
-cargo test -p veil-price-guard              # 25 tests
+cargo test -p veil-price-guard              # 34 tests
 scripts/build.sh                            # prints target/wasm32v1-none/release/veil_price_guard.wasm
 scripts/deploy.sh <testnet identity>        # deploys with scripts/testnet-feeds.json
 ```
@@ -134,8 +142,8 @@ change to a contract has to update that file in the same pull request. On
 
 `perps` is a perpetual futures market: a trader goes long or short on an
 asset's price in US dollars, with leverage, against a pool, and closes
-whenever they like. One market per contract. On testnet it trades XLM, with
-Circle's testnet USDC as collateral.
+whenever they like. One market per contract. On testnet there are three, XLM,
+BTC and ETH, each with Circle's testnet USDC as collateral.
 
 Every open, close and liquidation is priced by the price guard above. When the
 guard has no agreed price, nothing opens, closes or is liquidated, and
@@ -150,7 +158,7 @@ design, the arithmetic and what it does not do are in
 | Leverage | 1x to 10x |
 | Trading fee | 0.10 % of the size, to open and again to close |
 | Holding fee | 0.03 % of the size a day, by the second |
-| Liquidation | when what a position is worth falls to 1 % of its size |
+| Liquidation | when what a position is worth falls to 1 % of its size on XLM, 2 % on BTC, 3 % on ETH |
 | Liquidator's reward | 0.20 % of the size, at most what is left |
 | Least collateral | 0.1 USDC, after the opening fee |
 | Positions per trader | 10 |
@@ -161,25 +169,29 @@ in reserve, so it can always pay.
 
 ### On testnet
 
-`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`
-([deployments.json](deployments.json), settings in
-[scripts/testnet-perps.json](scripts/testnet-perps.json)), deployed on
-17 December 2026 and priced by the guard
-`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`. Its pool was funded
+| Market | Contract | Priced by | Deployed |
+|---|---|---|---|
+| XLM | `CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26` | guard 0.2.0, `CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD` | 17 December 2026 |
+| BTC | `CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC` | guard 0.3.0, `CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55` | 18 December 2026 |
+| ETH | `CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR` | guard 0.3.0, `CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55` | 18 December 2026 |
+
+The records are in [deployments.json](deployments.json), the settings in
+[scripts/testnet-perps.json](scripts/testnet-perps.json). Each pool was funded
 with 300 test USDC.
 
-Read the market (simulation only, no fee):
+Read a market (simulation only, no fee), here BTC:
 
 ```
 stellar contract invoke --network testnet --source <any identity> \
-  --id CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26 -- market
+  --id CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC -- market
 ```
 
 It gives the pool, what it holds back for open positions, the settings, and
-the guard's XLM price (14 decimals), or `null` when the guard has none.
+the guard's price of the market's asset (14 decimals), or `null` when the
+guard has none.
 `quotes --owner <address>` values a trader's open positions at that price.
 
-The web wallet trades it at `/perps` (`frontend/wallet/app/perps`).
+The web wallet trades the XLM market at `/perps` (`frontend/wallet/app/perps`).
 
 ### Prove it
 
@@ -188,22 +200,24 @@ scripts/verify-perps.sh <testnet identity>
 ```
 
 It rebuilds the market's wasm and compares its SHA-256 with
-`expected-hashes.json` and with the wasm the deployed market runs, checks
-that the market reads the guard in `deployments.json`, and checks GitHub's
-SEP-55 attestation. The market is not in the Registry.
+`expected-hashes.json` and with the wasm each recorded market runs, checks
+that each market reads the guard recorded for it in `deployments.json` with
+the settings in `scripts/testnet-perps.json`, prints each pool, and checks
+GitHub's SEP-55 attestation. It fails when a market with settings has no
+record. The markets are not in the Registry.
 
 ### Build, test, deploy
 
 ```
-cargo test -p veil-perps                    # 28 tests
+cargo test -p veil-perps                    # 30 tests
 scripts/build.sh veil-perps                 # prints target/wasm32v1-none/release/veil_perps.wasm
-scripts/deploy-perps.sh <testnet identity>  # deploys with scripts/testnet-perps.json
+scripts/deploy-perps.sh <testnet identity> <XLM|BTC|ETH>  # deploys that market from scripts/testnet-perps.json
 ```
 
 `deploy-perps.sh` also deploys only the recorded build. The new market's pool
 is empty: fund it with `fund`, as the script says.
 
-One of the 28 tests is a random walk: 300 steps of four traders opening,
+One of the 30 tests is a random walk: 300 steps of four traders opening,
 closing and being liquidated while the price moves. After every step it
 checks the books: the market's USDC equals the pool plus the traders'
 collateral, the pool covers what it holds back, and what it holds back equals

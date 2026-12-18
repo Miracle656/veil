@@ -35,7 +35,7 @@ Every lending or trading app needs a price it can trust. A single oracle is one 
 ## Rules that must hold
 
 - **No single-source answer.** With fewer than two fresh readings the guard answers `None`. It does not fall back to whatever one source says.
-- **A failing source cannot fail the caller.** Every source is called with `try_`. A source that traps, returns an error, has no data or has been archived counts as missing.
+- **A failing source cannot fail the caller.** Every source is called with `try_`. A source that traps, returns an error, has no data or answers in an unexpected shape counts as missing. RedStone's own feeds are asked for the price and its time as two plain values, because a pair of another length would trap the guard instead. An archived source is the exception: the network restores it before the guard runs, at the caller's cost, or refuses a transaction simulated before it lapsed. So the feeds a guard reads are worth keeping alive before a demo.
 - **Fixed sources.** The sources, age limits and tolerances are set in the constructor. There is no admin and no upgrade. To change them, deploy a new guard and point consumers at it.
 - **One scale.** Every price is put on 14 decimals before comparing. SEP-40 sources are rescaled by their own `decimals()`, read on every call because RedStone's owner can change it. Chainlink is asked for 14 decimals directly.
 - **SEP-40 returns `None`, never an error,** for an unknown asset or a period it has no record of.
@@ -62,7 +62,7 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 ## Built
 
-- The contract and 25 tests: agreement, one wild feed outvoted, no agreement refused, stale and future readings, a trapping source, a Chainlink error, a zero price, a source changing its decimals, and every constructor check.
+- The contract and 34 tests: agreement, one wild feed outvoted, no agreement refused, stale and future readings, a trapping source, a Chainlink error, a zero price, a source changing its decimals, RedStone's own feeds (read, outvoted, missing, stale, zero or too large, a new unit of time, new decimals, a new shape), and every constructor check.
 - Deployed on testnet as `CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`, in transaction `0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f`.
 - Read live on 16 December 2026 at 13:55 UTC:
   - XLM: 0.11481253, the median of three fresh readings.
@@ -75,8 +75,11 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 - A SEP-55 build, deployed again on 17 December 2026 as `CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD` in transaction `ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92`. Same source and sources; the wasm now names this repository (`source_repo`) and `useveilapp.xyz` (`home_domain`) in its metadata, and hashes to `4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43`. On `main`, CI attests that wasm with GitHub's build provenance, so `stellar contract info build` leads from the deployed contract to the run that built it. The Registry's `veil-price-guard` is version 0.2.0 and points to this guard; the first guard still runs. The wallet reads this one.
 
+- Version 0.3.0, deployed on 18 December 2026 as `CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55` in transaction `206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf`, from the wasm `0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49` (uploaded in `4e0dfc2ecf262e85e2facb10284c3a5d10c8c7e199a62f3e107460736dc3b20c`). It adds BTC and ETH, each read from Reflector, from RedStone's own feed contract for the asset (`Source::RedStone`, read as two plain values) and from Chainlink, which must agree within 1%. On deployment `inspect` accepted all five assets: BTC at 44,654.31 and ETH at 1,434.88, each the median of three fresh readings. The Registry's `veil-price-guard` 0.3.0 was published in `8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257`, and the name moved to this guard in `524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3`. The 17 December guard still prices the XLM market, which reads it for good.
+
+- On 18 December 2026, the RedStone contracts, code and price records that the XLM, BTC and ETH reads touch, and that would have been archived within two months, were extended to ledger 7305773 or later. RedStone's shared feed code would otherwise have been archived around 26 December.
+
 ## Not built
 
 - A screen in the app that shows guarded prices.
-- The perps market that uses it.
 - Pyth as a fourth source.

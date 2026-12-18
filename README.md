@@ -40,9 +40,9 @@ for the web ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 | [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet | `/receive/other-chain` |
 | [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | `/v2-test` |
 | [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
-| [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps market | `contracts-defi/scripts/verify.sh` |
+| [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
 | [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
-| [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, on testnet. Perps already run on Stellar mainnet | `/perps` |
+| [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, BTC and ETH, on testnet. Perps already run on Stellar mainnet | `/perps` |
 | [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
 | [The other ten](#not-started) | | Not started | |
 
@@ -55,13 +55,14 @@ and Chainlink on testnet), sets aside readings that are stale or too far from
 the rest, and answers with the median when more than half agree, or with the
 mean when its two sources agree. With fewer than two fresh readings it gives no
 price at all. Its sources are fixed when it is deployed, and it has no admin.
+On testnet it prices XLM, USDC, EURC, BTC and ETH.
 
 **Try it.** A read is a simulation: it is free, and nothing is sent.
 
 ```bash
 stellar keys generate judge --network testnet --fund   # or use any testnet identity you have
 stellar contract invoke --network testnet --source judge \
-  --id CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD \
+  --id CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55 \
   -- inspect --asset '{"Stellar":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"}'
 ```
 
@@ -71,25 +72,31 @@ such as `"verdict":"Accepted"`. Prices are in US dollars with 14 decimals, so
 sources in `testnet-feeds.json`: Reflector, RedStone, then Chainlink. For USDC, use
 `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`; for EURC,
 `CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ`, which has two
-sources, Reflector and Chainlink. The refusals, such
+sources, Reflector and Chainlink. For BTC and ETH, use `{"Other":"BTC"}` and
+`{"Other":"ETH"}`; their RedStone reading comes from RedStone's own contract
+for each asset. The refusals, such
 as a wild feed being outvoted or no two feeds agreeing, are covered by
 `cargo test` in `contracts-defi/`.
 
-**Proof.** The guard,
-[`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD),
-deployed on 17 December in
-[`ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92`](https://stellar.expert/explorer/testnet/tx/ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92),
+**Proof.** The guard, version 0.3.0,
+[`CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`](https://stellar.expert/explorer/testnet/contract/CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55),
+deployed on 18 December in
+[`206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf`](https://stellar.expert/explorer/testnet/tx/206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf),
 from the build that CI attests ([Name it and prove it](#name-it-and-prove-it)).
+It added BTC and ETH. The 17 December guard, [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD),
+deployed in [`ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92`](https://stellar.expert/explorer/testnet/tx/ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92),
+reads XLM, USDC and EURC, and still prices the XLM market, which reads it for good.
 The first guard, [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5), deployed on 16 December in
 [`0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f`](https://stellar.expert/explorer/testnet/tx/0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f),
-has the same source and sources and still answers. Its sources are listed in [`testnet-feeds.json`](contracts-defi/scripts/testnet-feeds.json),
-and its design and limits in [ADR 0010](docs/adr/0010-price-guard.md).
+is the 17 December one built without SEP-55 metadata, and still answers. The sources are listed in [`testnet-feeds.json`](contracts-defi/scripts/testnet-feeds.json),
+and the design and limits in [ADR 0010](docs/adr/0010-price-guard.md).
 
 **Pull requests.** [#1602](https://github.com/Miracle656/veil/pull/1602), merged 17 December, and
-[#1615](https://github.com/Miracle656/veil/pull/1615), which deployed it again from the attested build.
+[#1615](https://github.com/Miracle656/veil/pull/1615), which deployed it again from the attested build, and
+[#1622](https://github.com/Miracle656/veil/pull/1622), which added BTC and ETH.
 
 **Not done.** A screen in DeFi mode that shows the readings. The
-[perps market](#a-market-stellar-lacks-perps) is the first contract that uses
+[perps markets](#a-market-stellar-lacks-perps) are the contracts that use
 the guard's price.
 
 ### Deposit from any chain
@@ -229,41 +236,50 @@ Its last line says whether everything matches. The attestation alone, with no
 toolchain:
 
 ```bash
-stellar contract info build --network testnet --contract-id CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD
+stellar contract info build --network testnet --contract-id CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55
 ```
 
 More in [contracts-defi/README.md](contracts-defi/README.md#prove-it).
 
-**New:** the [perps market](#a-market-stellar-lacks-perps) is built, recorded
-and checked the same way. `scripts/verify-perps.sh judge` rebuilds it, compares
-its hash with `expected-hashes.json` and with the wasm the market runs on
+**New:** the [perps markets](#a-market-stellar-lacks-perps) are built, recorded
+and checked the same way. `scripts/verify-perps.sh judge` rebuilds their wasm, compares
+its hash with `expected-hashes.json` and with the wasm each of the three markets runs on
 testnet, `fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a`,
-checks that the market reads the guard above, and checks its attestation. CI
-attests it with the guard's when it lands on `main`. It is not in the Registry.
+checks that each market reads the guard and the settings recorded for it, and checks the attestation. CI
+attests it with the guard's when it lands on `main`. The markets are not in the Registry.
 
-**Proof.** The Registry holds `veil-price-guard` version 0.2.0, published in
-[`6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86`](https://stellar.expert/explorer/testnet/tx/6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86),
-and its name points to the attested guard since
+**Proof.** The Registry holds `veil-price-guard` version 0.3.0, published on 18 December in
+[`8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257`](https://stellar.expert/explorer/testnet/tx/8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257),
+and its name points to guard 0.3.0 since
+[`524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3`](https://stellar.expert/explorer/testnet/tx/524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3).
+Version 0.2.0 was published on 17 December in
+[`6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86`](https://stellar.expert/explorer/testnet/tx/6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86)
+and named in
 [`7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91`](https://stellar.expert/explorer/testnet/tx/7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91).
 Version 0.1.0 and the name were first set on 16 December, in
 [`9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097`](https://stellar.expert/explorer/testnet/tx/9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097)
 and
 [`ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a`](https://stellar.expert/explorer/testnet/tx/ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a).
-CI's Linux build gave the deployed hash,
+For 0.2.0, CI's Linux build gave the deployed hash,
 `4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43`, in run
 [50045710276](https://github.com/Miracle656/veil/actions/runs/50045710276).
 GitHub's attestation for that hash comes from run
 [50051778226](https://github.com/Miracle656/veil/actions/runs/50051778226), on
 `main` at commit `bf734104c843eb43e55af513f21b640bb9e7abb5`, on a GitHub-hosted
-runner. On 17 December, verify.sh passed all five checks.
+runner. On 17 December, verify.sh passed all five checks. For 0.3.0, CI's Linux
+build gave the deployed hash,
+`0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49`, in run
+[50188427997](https://github.com/Miracle656/veil/actions/runs/50188427997) on
+#1622, and on 18 December verify.sh found the four hashes and the Registry's name
+in agreement; GitHub attests the build once #1622 is on `main`.
 
 **Pull requests.** [#1604](https://github.com/Miracle656/veil/pull/1604) (the
 Registry and verify.sh) and [#1607](https://github.com/Miracle656/veil/pull/1607)
-(CI), merged 17 December, and [#1615](https://github.com/Miracle656/veil/pull/1615)
-(SEP-55).
+(CI), merged 17 December, [#1615](https://github.com/Miracle656/veil/pull/1615)
+(SEP-55), and [#1622](https://github.com/Miracle656/veil/pull/1622) (0.3.0).
 
 **Not done.** The scripts and the attestation cover the price guard and the
-perps market, not the v2 wallet's contracts. Only the guard is in the Registry.
+perps markets, not the v2 wallet's contracts. Only the guard is in the Registry.
 
 ### Agent wallet with real limits
 
@@ -338,29 +354,35 @@ confirmation per trade.
 [`/perps`](frontend/wallet/app/perps/page.tsx), opened by the Perps card in DeFi
 mode, lets you go long or short on XLM in US dollars at 2x, 5x or 10x, with test
 USDC as collateral. A contract, [`contracts-defi/perps`](contracts-defi/perps/src/lib.rs),
-holds the money, and traders trade against a pool that Veil funded with 300
-test USDC. The guard prices every open, close and liquidation; when it has no
-agreed price, nothing trades. A trade costs 0.10% to open and again to close,
-and 0.03% a day while it is open. When a position's value falls to 1% of its
-size, anyone can liquidate it. The contract has no admin and cannot be
+holds the money, one contract per market: XLM, BTC and ETH run on testnet,
+and the screen trades XLM for now. Traders trade against each market's pool,
+which Veil funded with 300 test USDC. The guard prices every open, close and
+liquidation; when it has no agreed price, nothing trades. A trade costs 0.10%
+to open and again to close, and 0.03% a day while it is open. When a
+position's value falls to 1% of its size (2% on BTC, 3% on ETH), anyone can
+liquidate it. The contract has no admin and cannot be
 upgraded. Its design and limits are in [ADR 0011](docs/adr/0011-perps.md).
 
 **Try it.** Run the wallet ([How to run](#how-to-run)) and create a wallet.
 Switch to DeFi and tap Perps. "Get 10 test USDC" buys test USDC on the testnet
 exchange with your spending account's test XLM. Then open a position and close
 it; each asks for your passkey, and the screen links each transaction. The
-market itself can be read from the terminal, for free:
+markets can be read from the terminal, for free:
 
 ```bash
 stellar contract invoke --network testnet --source judge \
-  --id CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26 -- market
+  --id CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26 -- market   # XLM
+stellar contract invoke --network testnet --source judge \
+  --id CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC -- market   # BTC
+stellar contract invoke --network testnet --source judge \
+  --id CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR -- market   # ETH
 ```
 
-It prints the pool, what the pool holds back for open positions, the settings,
-and the guard's XLM price, with 14 decimals.
+Each prints the pool, what the pool holds back for open positions, the settings,
+and the guard's price of the market's asset, with 14 decimals.
 
 **Proof.**
-- The market, [`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`](https://stellar.expert/explorer/testnet/contract/CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26),
+- The XLM market, [`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`](https://stellar.expert/explorer/testnet/contract/CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26),
   deployed on 17 December in
   [`9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d`](https://stellar.expert/explorer/testnet/tx/9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d).
   Its pool was funded in
@@ -374,7 +396,25 @@ and the guard's XLM price, with 14 decimals.
   [`116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f`](https://stellar.expert/explorer/testnet/tx/116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f)
   and closed for 0.98 USDC in
   [`60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848`](https://stellar.expert/explorer/testnet/tx/60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848).
-- `cargo test` in `contracts-defi/` runs the market's 28 tests. One is a random
+- The BTC market, [`CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC`](https://stellar.expert/explorer/testnet/contract/CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC), and the ETH market,
+  [`CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR`](https://stellar.expert/explorer/testnet/contract/CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR),
+  deployed on 18 December in
+  [`cdbc19e3cef66d65b445aad8404d50fb4a3a153d0129695e6824b81a012d85b5`](https://stellar.expert/explorer/testnet/tx/cdbc19e3cef66d65b445aad8404d50fb4a3a153d0129695e6824b81a012d85b5)
+  and
+  [`f0bd2695c690b01ecfa2dd75c4e860b05461ab88cf7f97d9b62a9d160735384d`](https://stellar.expert/explorer/testnet/tx/f0bd2695c690b01ecfa2dd75c4e860b05461ab88cf7f97d9b62a9d160735384d),
+  are priced by guard 0.3.0. Their pools were funded with 300 test USDC each in
+  [`0609931cc83c09becbe7617810555f94ff4e8856ba598e30d352cea7c2a62ea2`](https://stellar.expert/explorer/testnet/tx/0609931cc83c09becbe7617810555f94ff4e8856ba598e30d352cea7c2a62ea2)
+  and
+  [`2d090d6576eaa51025ec66924298d396cf609685e95f14059e7c57787c1d6d1f`](https://stellar.expert/explorer/testnet/tx/2d090d6576eaa51025ec66924298d396cf609685e95f14059e7c57787c1d6d1f).
+- From the terminal on 18 December: on BTC, a 5x long of 5 USDC opened in
+  [`ff1616b7fce01bbeea8ead45a0ebdf8d97674698635461a4a55c54d5c65b11a6`](https://stellar.expert/explorer/testnet/tx/ff1616b7fce01bbeea8ead45a0ebdf8d97674698635461a4a55c54d5c65b11a6)
+  and closed for 4.95 USDC in
+  [`a6d7918bcb74b5f0ffa888e2019252adebc46f6eff21f87163a8f51b4f878c6f`](https://stellar.expert/explorer/testnet/tx/a6d7918bcb74b5f0ffa888e2019252adebc46f6eff21f87163a8f51b4f878c6f);
+  on ETH, a 5x short of 5 USDC opened in
+  [`4c62e751f9bee712aedcbf638e201ea4d9d0d99241ca43a1b0baea68f2a71dae`](https://stellar.expert/explorer/testnet/tx/4c62e751f9bee712aedcbf638e201ea4d9d0d99241ca43a1b0baea68f2a71dae)
+  and closed for 4.95 USDC in
+  [`9b2894fb3d07a0fd461a245ae159023da4b2e3a843ada36590f07d76a7739161`](https://stellar.expert/explorer/testnet/tx/9b2894fb3d07a0fd461a245ae159023da4b2e3a843ada36590f07d76a7739161).
+- `cargo test` in `contracts-defi/` runs the market's 30 tests. One is a random
   walk of 300 trades and price moves that checks after every step that the
   books balance and the pool can pay every open position.
 
@@ -382,9 +422,10 @@ and the guard's XLM price, with 14 decimals.
 [`lib/perps.ts`](frontend/wallet/lib/perps.ts) and
 [`app/perps`](frontend/wallet/app/perps/page.tsx).
 
-**Pull request.** [#1616](https://github.com/Miracle656/veil/pull/1616).
+**Pull requests.** [#1616](https://github.com/Miracle656/veil/pull/1616), and
+[#1622](https://github.com/Miracle656/veil/pull/1622) for BTC and ETH.
 
-**Not done.** Mainnet, and any market but XLM. No closing part of a position,
+**Not done.** Mainnet, and BTC and ETH on the screen. No closing part of a position,
 no funding payments between longs and shorts, no shares for people who add to
 the pool, and no bot that liquidates. Prices can be minutes old, which a real
 market would have to deal with ([ADR 0011](docs/adr/0011-perps.md#what-it-does-not-do)).
@@ -490,8 +531,11 @@ run locally only, for now.
 
 | What | Address | Since |
 |---|---|---|
+| Perps market, BTC/USD | [`CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC`](https://stellar.expert/explorer/testnet/contract/CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC) | 18 Dec, new |
+| Perps market, ETH/USD | [`CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR`](https://stellar.expert/explorer/testnet/contract/CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR) | 18 Dec, new |
+| Price guard 0.3.0, read by the BTC and ETH markets | [`CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`](https://stellar.expert/explorer/testnet/contract/CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55) | 18 Dec, new |
 | Perps market, XLM/USD | [`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`](https://stellar.expert/explorer/testnet/contract/CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26) | 17 Dec, new |
-| Price guard | [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD) | 17 Dec, new |
+| Price guard 0.2.0, read by the XLM market | [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD) | 17 Dec, new |
 | Price guard, first deployment | [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5) | 16 Dec, new |
 | Recipient allowlist policy | [`CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC`](https://stellar.expert/explorer/testnet/contract/CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC) | 15 Dec, new |
 | Veil's fee payer for v2 wallets | [`GAFKJMDQKILSZXEPPGEIYRV4ZX6HJ6VGNSTB4GN4GFFJLULWXZNBQKGV`](https://stellar.expert/explorer/testnet/account/GAFKJMDQKILSZXEPPGEIYRV4ZX6HJ6VGNSTB4GN4GFFJLULWXZNBQKGV) | 16 Dec, new |
