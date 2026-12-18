@@ -425,8 +425,9 @@ and the guard's price of the market's asset, with 14 decimals.
 [`lib/perps.ts`](frontend/wallet/lib/perps.ts) and
 [`app/perps`](frontend/wallet/app/perps/page.tsx).
 
-**Pull requests.** [#1616](https://github.com/Miracle656/veil/pull/1616), and
-[#1622](https://github.com/Miracle656/veil/pull/1622) for BTC and ETH.
+**Pull requests.** [#1616](https://github.com/Miracle656/veil/pull/1616),
+[#1622](https://github.com/Miracle656/veil/pull/1622) for the BTC and ETH markets, and
+[#1623](https://github.com/Miracle656/veil/pull/1623) for them on the screen.
 
 **Not done.** Mainnet. No closing part of a position,
 no funding payments between longs and shorts, no shares for people who add to
