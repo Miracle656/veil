@@ -374,7 +374,7 @@ and the guard's XLM price, with 14 decimals.
   [`116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f`](https://stellar.expert/explorer/testnet/tx/116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f)
   and closed for 0.98 USDC in
   [`60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848`](https://stellar.expert/explorer/testnet/tx/60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848).
-- `cargo test` in `contracts-defi/` runs the market's 28 tests. One is a random
+- `cargo test` in `contracts-defi/` runs the market's 30 tests. One is a random
   walk of 300 trades and price moves that checks after every step that the
   books balance and the pool can pay every open position.
 

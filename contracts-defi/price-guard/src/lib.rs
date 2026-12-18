@@ -3,9 +3,10 @@
 //! against two or more independent oracles.
 //!
 //! For each asset it reads every configured source (Reflector, RedStone's
-//! SEP-40 contract, Chainlink's Data Feeds proxy), puts their prices on one
-//! scale, drops any reading that is missing, not positive, older than that
-//! source's own age limit or dated in the future, and then:
+//! SEP-40 contract or its feed for that asset, Chainlink's Data Feeds proxy),
+//! puts their prices on one scale, drops any reading that is missing, not
+//! positive, older than that source's own age limit or dated in the future,
+//! and then:
 //! - with three or more fresh readings, answers with their median, but only
 //!   if more than half of them are within `max_dev_bps` of it;
 //! - with two, answers with their mean, but only if they are within
@@ -26,7 +27,7 @@
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, Address,
-    BytesN, Env, Symbol, Vec, I256,
+    BytesN, Env, Symbol, Vec, I256, U256,
 };
 
 #[cfg(test)]
@@ -89,6 +90,23 @@ pub trait ChainlinkProxy {
     fn latest_round(env: Env, data_id: BytesN<32>, decimals: u32) -> Result<Round, soroban_sdk::Error>;
 }
 
+/// What the guard needs from one of RedStone's price feeds, a contract that
+/// serves a single asset. It is not SEP-40: the price is a U256, and its time
+/// is in Unix milliseconds.
+///
+/// The guard asks for the price and its time as two plain values rather than
+/// through the feed's `read_price_and_timestamp` pair. If an upgrade of the
+/// feed changed a plain value, decoding it fails and the source counts as
+/// missing; a pair of another length would instead trap the guard itself,
+/// and with it every read of the asset. Both reads see the same record, as
+/// nothing can write to the feed between them inside one transaction.
+#[contractclient(name = "RedStoneClient")]
+pub trait RedStoneFeed {
+    fn read_price(env: Env) -> Result<U256, soroban_sdk::Error>;
+    fn read_timestamp(env: Env) -> Result<u64, soroban_sdk::Error>;
+    fn decimals(env: Env) -> u64;
+}
+
 // ---- Configuration ----
 
 /// One source of an asset's price.
@@ -101,6 +119,9 @@ pub enum Source {
     /// Chainlink's Data Feeds proxy: its address, the feed's data id, and the
     /// oldest round accepted, in seconds.
     Chainlink(Address, BytesN<32>, u64),
+    /// RedStone's price feed for this one asset: its address, and the oldest
+    /// price accepted, in seconds.
+    RedStone(Address, u64),
 }
 
 /// The sources for one asset and how far they may disagree.
@@ -323,7 +344,7 @@ fn period_start(env: &Env) -> u64 {
 
 fn max_age(source: &Source) -> u64 {
     match source {
-        Source::Sep40(_, _, age) | Source::Chainlink(_, _, age) => *age,
+        Source::Sep40(_, _, age) | Source::Chainlink(_, _, age) | Source::RedStone(_, age) => *age,
     }
 }
 
@@ -332,6 +353,7 @@ fn read(env: &Env, source: &Source) -> Reading {
     let got = match source {
         Source::Sep40(feed, key, _) => read_sep40(env, feed, key),
         Source::Chainlink(proxy, data_id, _) => read_chainlink(env, proxy, data_id),
+        Source::RedStone(feed, _) => read_redstone(env, feed),
     };
     let Some((price, timestamp)) = got else {
         return Reading::Missing;
@@ -363,6 +385,16 @@ fn read_chainlink(env: &Env, proxy: &Address, data_id: &BytesN<32>) -> Option<(i
         .ok()?
         .ok()?;
     Some((round.answer.to_i128()?, round.timestamp))
+}
+
+fn read_redstone(env: &Env, feed: &Address) -> Option<(i128, u64)> {
+    let client = RedStoneClient::new(env, feed);
+    let price = client.try_read_price().ok()?.ok()?;
+    let milliseconds = client.try_read_timestamp().ok()?.ok()?;
+    let price = i128::try_from(price.to_u128()?).ok()?;
+    // Read every time, as for SEP-40: RedStone's owner can change them.
+    let decimals = u32::try_from(client.try_decimals().ok()?.ok()?).ok()?;
+    Some((rescale(price, decimals)?, milliseconds / 1_000))
 }
 
 /// Puts a price with `from` decimals on the guard's scale.

@@ -14,32 +14,38 @@
     "registry_version": "0.2.0",
     "registry_publish_tx": "6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86",
     "registry_address_update_tx": "7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91",
-    "previous": {
-      "note": "The first guard, from a build without SEP-55 metadata. It still runs and reads the same sources; the Registry keeps its wasm as version 0.1.0.",
-      "price_guard": "CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5",
-      "price_guard_wasm_sha256": "3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430",
-      "price_guard_deploy_tx": "0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f",
-      "deployed": "2026-12-16",
-      "registry_version": "0.1.0",
-      "registry_publish_tx": "9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097",
-      "registry_register_tx": "ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a"
-    },
+    "previous": [
+      {
+        "note": "The first guard, from a build without SEP-55 metadata. It still runs and reads the same sources; the Registry keeps its wasm as version 0.1.0.",
+        "price_guard": "CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5",
+        "price_guard_wasm_sha256": "3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430",
+        "price_guard_deploy_tx": "0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f",
+        "deployed": "2026-12-16",
+        "registry_version": "0.1.0",
+        "registry_publish_tx": "9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097",
+        "registry_register_tx": "ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a"
+      }
+    ],
     "perps": {
-      "market": "XLM/USD, collateral Circle testnet USDC",
-      "contract": "CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26",
       "wasm_sha256": "fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a",
       "upload_tx": "b96ad6812013a0ff07974ac55f73906d4af968bfa34aed05fbab9fe428f33b92",
-      "deploy_tx": "9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d",
-      "guard": "CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD",
       "settings": "scripts/testnet-perps.json",
-      "pool_fund_tx": "3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999",
-      "pool_funded_usdc": "300",
-      "smoke_test": {
-        "note": "From the CLI, by the deployer: a 5x long of 5 USDC, opened and closed.",
-        "open_tx": "0ab84889365209f434bc8cedb3e25b57acd1f24bfb8823457bd508c92379e96a",
-        "close_tx": "af6bf0192c74ac78f5f14644e5f49b8daf6dbe3fc2a4d601f5b6f0e27bd41713"
-      },
-      "deployed": "2026-12-17"
+      "markets": {
+        "XLM": {
+          "market": "XLM/USD, collateral Circle testnet USDC",
+          "contract": "CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26",
+          "deploy_tx": "9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d",
+          "guard": "CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD",
+          "pool_fund_tx": "3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999",
+          "pool_funded_usdc": "300",
+          "smoke_test": {
+            "note": "From the CLI, by the deployer: a 5x long of 5 USDC, opened and closed.",
+            "open_tx": "0ab84889365209f434bc8cedb3e25b57acd1f24bfb8823457bd508c92379e96a",
+            "close_tx": "af6bf0192c74ac78f5f14644e5f49b8daf6dbe3fc2a4d601f5b6f0e27bd41713"
+          },
+          "deployed": "2026-12-17"
+        }
+      }
     }
   }
 }

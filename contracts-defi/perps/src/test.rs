@@ -533,6 +533,53 @@ fn funding_adds_to_the_pool() {
     assert_books(&t);
 }
 
+// ---- Another asset ----
+
+/// $45,763.56, at the guard's 14 decimals.
+const BTC_PRICE: i128 = 4_576_356 * 1_000_000_000_000;
+
+#[test]
+fn a_bitcoin_market_keeps_the_same_arithmetic() {
+    let t = setup();
+    set_price(&t, BTC_PRICE);
+    let long = t.perps.open(&t.trader, &true, &(2 * UNIT), &5);
+    let short = t.perps.open(&t.trader, &false, &(2 * UNIT), &5);
+
+    // Size 10 USDC, less a 0.01 USDC fee. The long's liquidation price is
+    // where 1.99 of collateral less the 0.01 closing fee meets 0.10 of
+    // maintenance: 18.8 % under the entry. The short's is as far above it.
+    let quote = t.perps.quote(&long);
+    assert_eq!(quote.position.collateral, 19_900_000);
+    assert_eq!(quote.liquidation_price, BTC_PRICE * 812 / 1_000);
+    assert_eq!(
+        t.perps.quote(&short).liquidation_price,
+        BTC_PRICE * 1_188 / 1_000
+    );
+    assert!(!quote.liquidatable);
+
+    // Up 2 %: the long gains 0.20 USDC and the short loses it.
+    set_price(&t, BTC_PRICE * 102 / 100);
+    assert_eq!(t.perps.quote(&long).pnl, UNIT / 5);
+    assert_eq!(t.perps.quote(&short).pnl, -(UNIT / 5));
+    assert_eq!(t.perps.close(&t.trader, &long), 2 * UNIT + UNIT / 5 - 200_000);
+    assert_eq!(t.perps.close(&t.trader, &short), 2 * UNIT - UNIT / 5 - 200_000);
+    assert_books(&t);
+}
+
+#[test]
+fn prices_far_above_todays_do_not_overflow() {
+    let t = setup_with_pool(100_000 * UNIT);
+    // $10,000,000 a coin, and the largest position this trader can open.
+    set_price(&t, 10_000_000 * 100_000_000_000_000);
+    let id = t.perps.open(&t.trader, &false, &(1_000 * UNIT), &10);
+    set_price(&t, 20_000_000 * 100_000_000_000_000);
+    let quote = t.perps.quote(&id);
+    assert_eq!(quote.pnl, -(10_000 * UNIT));
+    assert!(quote.liquidatable);
+    assert_eq!(t.perps.close(&t.trader, &id), 0);
+    assert_books(&t);
+}
+
 // ---- Settings ----
 
 fn register_with(config: Config) {
