@@ -40,7 +40,9 @@ function useEvery(ms: number, read: (() => void) | null) {
  * trader's positions in it, then the chosen market's guard, trades and chart.
  * Each part shows as soon as it arrives, and a market seen before shows what
  * was last read of it at once. Nothing is read while `enabled` is false, or
- * read again on a timer while a trade is `busy`.
+ * read again on a timer while a trade is `busy`. What is read of a market's
+ * contract fails, with a sentence that says so, when the contract is not the
+ * market lib/perpsMarkets.ts lists (lib/perps.ts readMarket).
  */
 export function usePerps({
   network,
@@ -67,19 +69,19 @@ export function usePerps({
   const [changes, loadChange] = useReads<number | null>()
 
   const readMarkets = useCallback(() => {
-    for (const m of PERPS_MARKETS) void loadMarket(m.slug, readMarket(network, m.contract))
+    for (const m of PERPS_MARKETS) void loadMarket(m.slug, readMarket(network, m))
   }, [network, loadMarket])
 
   const readAccount = useCallback(() => {
     if (!owner) return
-    for (const m of PERPS_MARKETS) void loadHoldings(m.slug, readHoldings(network, m.contract, owner))
+    for (const m of PERPS_MARKETS) void loadHoldings(m.slug, readHoldings(network, m, owner))
     void loadBalance('usdc', spendingUnits('USDC'))
     void loadBalance('xlm', readXlm(network.horizonUrl, owner))
   }, [network, owner, loadHoldings, loadBalance])
 
   const readCurrent = useCallback(() => {
     void loadGuard(current.slug, readGuardInspection(current, network))
-    void loadTrades(current.slug, readTrades(network, current.contract))
+    void loadTrades(current.slug, readTrades(network, current))
   }, [network, current, loadGuard, loadTrades])
 
   const readChart = useCallback(

@@ -10,18 +10,20 @@
  * from the testnet markets and price guard, whichever network the wallet is
  * on, since the markets are on testnet only. Each part is shown when its own
  * answer comes, and one that got none is a dash rather than a placeholder that
- * never ends. A page opened later starts from what the last one read.
+ * never ends: so is a market whose contract is not the one Veil lists
+ * (lib/perps.ts readMarket). A page opened later starts from what the last one
+ * read.
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { LEVERAGES, type Side } from '@/components/perps/OrderTicket'
+import { leverageChoices, type Side } from '@/components/perps/OrderTicket'
 import { AssetMark } from '@/components/perps/AssetMark'
 import { bpsPercent, change24hText, dollars, usd } from '@/components/perps/ui'
 import { Pending } from '@/components/ui/primitives'
 import { isPending, useReads, type Read } from '@/hooks/useReads'
 import { NETWORKS } from '@/lib/network'
 import { percentFrom, previewOpen, readMarket, type PerpsMarket } from '@/lib/perps'
-import { readDayChange, readPrices, type PricePoint } from '@/lib/perpsMarketData'
+import { chartWords, readDayChange, readPrices, type PricePoint } from '@/lib/perpsMarketData'
 import { DEFAULT_MARKET, PERPS_MARKETS, pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import { readGuardInspection, type GuardInspection } from '@/lib/priceGuard'
 import { timeLabel } from '@/lib/timeLabel'
@@ -71,7 +73,7 @@ export function PerpsLiveProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const load = () => {
       for (const info of PERPS_MARKETS) {
-        void loadMarket(info.slug, inTime(readMarket(NETWORKS.testnet, info.contract)))
+        void loadMarket(info.slug, inTime(readMarket(NETWORKS.testnet, info)))
         void loadPrices(info.slug, inTime(readPrices(info, PERIOD_MS)))
         void loadChange(info.slug, inTime(readDayChange(info)))
       }
@@ -150,7 +152,18 @@ function PriceLine({ points }: { points: PricePoint[] | undefined }) {
 }
 
 /** The gold block: a market's price now, large, over its last day. */
-export function PerpsPanel({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
+export function PerpsPanel({
+  title,
+  text,
+  sayLine = false,
+  children,
+}: {
+  title: string
+  text: string
+  /** Ends the text by saying what the line is, for the market shown. */
+  sayLine?: boolean
+  children?: ReactNode
+}) {
   const { markets, prices, changes } = useLive()
   const [info, setInfo] = useState(DEFAULT_MARKET)
   const market = markets[info.slug]
@@ -163,7 +176,10 @@ export function PerpsPanel({ title, text, children }: { title: string; text: str
       <div className="veil-market__top">
         <div className="veil-market__words">
           <h2 className="veil-h2">{title}</h2>
-          <p className="veil-text">{text}</p>
+          <p className="veil-text">
+            {text}
+            {sayLine && ` The line is ${chartWords(info).line}.`}
+          </p>
           {children}
         </div>
         <div className="veil-market__now">
@@ -206,8 +222,12 @@ export function PerpsTryout() {
   const read = markets[info.slug]
   const market = read?.value
   const price = market?.price ?? null
+  // As much leverage as this market allows: its contract's own config once read, its listing until then.
+  const choices = leverageChoices(market?.config.maxLeverage ?? info.maxLeverage)
+  // A choice this market does not offer is tried at the largest it offers below that.
+  const tried = choices.filter((l) => l <= leverage).pop() ?? choices[0]
   const preview =
-    market && price !== null ? previewOpen(market.config, EXAMPLE_MARGIN, leverage, side === 'long', price) : null
+    market && price !== null ? previewOpen(market.config, EXAMPLE_MARGIN, tried, side === 'long', price) : null
   const move = preview && price !== null ? percentFrom(price, preview.liquidationPrice) : null
   const old = readAt(read)
   // Read, but with no price to work from: that is a dash, not a placeholder.
@@ -243,7 +263,7 @@ export function PerpsTryout() {
       </div>
       <div className="veil-try on-ink">
         <p className="veil-h3">
-          A {leverage}x {side} on {info.code} with 2 USDC{old ? `, at the price from ${old}` : ', at the price now'}
+          A {tried}x {side} on {info.code} with 2 USDC{old ? `, at the price from ${old}` : ', at the price now'}
         </p>
         {PERPS_MARKETS.length > 1 && (
           <div role="radiogroup" aria-label="Market" className="veil-seg veil-seg--wide">
@@ -262,8 +282,8 @@ export function PerpsTryout() {
           ))}
         </div>
         <div role="radiogroup" aria-label="Leverage" className="veil-seg veil-seg--wide">
-          {LEVERAGES.map((x) => (
-            <button key={x} type="button" role="radio" aria-checked={leverage === x} onClick={() => setLeverage(x)}>
+          {choices.map((x) => (
+            <button key={x} type="button" role="radio" aria-checked={tried === x} onClick={() => setLeverage(x)}>
               {x}x
             </button>
           ))}
@@ -281,7 +301,10 @@ export function PerpsTryout() {
   )
 }
 
-/** What each oracle says now, and the middle one, which is what a trade uses. */
+/**
+ * What each oracle says now for the first market, and the middle one, which is
+ * what its trades use. Where there are other markets it says whose they are.
+ */
 export function PerpsReadings() {
   const { guards } = useLive()
   const { slug, sources, digits } = DEFAULT_MARKET
@@ -299,7 +322,7 @@ export function PerpsReadings() {
         )
       })}
       <div>
-        <dt>Used for trades</dt>
+        <dt>{PERPS_MARKETS.length > 1 ? `Used for ${pairOf(DEFAULT_MARKET)} trades` : 'Used for trades'}</dt>
         <dd>{shown(guard, ({ price }) => (price === null ? 'None' : usd(price, digits)))}</dd>
       </div>
     </dl>
@@ -309,18 +332,20 @@ export function PerpsReadings() {
 /** What a trade costs, from the market's own settings. */
 export function PerpsFees() {
   const market = useLive().markets[DEFAULT_MARKET.slug]
+  // Each market has its own settings: say whose these are once there are several.
+  const of = PERPS_MARKETS.length > 1 ? ` on ${pairOf(DEFAULT_MARKET)}` : ''
   return (
     <dl className="veil-rows">
       <div>
-        <dt>Opening</dt>
+        <dt>{`Opening${of}`}</dt>
         <dd>{shown(market, ({ config }) => `${bpsPercent(config.feeBps)} of the size`)}</dd>
       </div>
       <div>
-        <dt>Closing</dt>
+        <dt>{`Closing${of}`}</dt>
         <dd>{shown(market, ({ config }) => `${bpsPercent(config.feeBps)} of the size`)}</dd>
       </div>
       <div>
-        <dt>Holding</dt>
+        <dt>{`Holding${of}`}</dt>
         <dd>{shown(market, ({ config }) => `${bpsPercent(config.holdBpsPerDay)} a day`)}</dd>
       </div>
     </dl>

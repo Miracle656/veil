@@ -19,6 +19,7 @@ import {
 } from '@/components/defi/PerpsShowcase'
 import { Shout } from '@/components/defi/Shout'
 import { DEFI_FEATURES, defiFeature, workingScreen } from '@/lib/defiFeatures'
+import { PERPS_MARKETS, oracleCountWords } from '@/lib/perpsMarkets'
 
 export const dynamicParams = false
 
@@ -82,7 +83,8 @@ export default async function DefiFeaturePage({ params }: { params: Promise<{ fe
         <>
           <PerpsPanel
             title="The price a trade would use now"
-            text="It is the middle of three oracles’ prices. The line is XLM’s last day on Stellar’s mainnet exchange."
+            text={`It is the middle of ${oracleCountWords(PERPS_MARKETS)} oracles’ prices.`}
+            sayLine
           />
           <PerpsTryout />
         </>

@@ -13,9 +13,15 @@ import { priceNumber, usd } from './ui'
 
 export type Side = 'long' | 'short'
 
-/** The leverage the ticket offers; each testnet market allows 1x to 10x. */
-export const LEVERAGES = [1, 2, 3, 5, 10] as const
+/** Steps of leverage a ticket offers, as far as its market allows. */
+const STEPS = [1, 2, 3, 5, 10] as const
 const SHARES = [25, 50, 75, 100] as const
+
+/** The leverage to offer in a market that allows up to `max`: the steps below it, and `max` itself. */
+export function leverageChoices(max: number): number[] {
+  const most = Math.max(1, Math.floor(max))
+  return [...STEPS.filter((step) => step < most), most]
+}
 
 export function OrderTicket({
   info,
@@ -23,6 +29,7 @@ export function OrderTicket({
   onSide,
   leverage,
   onLeverage,
+  maxLeverage = info.maxLeverage,
   amount,
   onAmount,
   held,
@@ -44,6 +51,8 @@ export function OrderTicket({
   onSide: (side: Side) => void
   leverage: number
   onLeverage: (leverage: number) => void
+  /** The most leverage the market allows: its contract's own config once read, its listing until then. */
+  maxLeverage?: number
   amount: string
   onAmount: (amount: string) => void
   /** The spending account's USDC: null without a trustline, undefined while unknown. */
@@ -122,7 +131,7 @@ export function OrderTicket({
           <span>{leverage}x</span>
         </div>
         <div role="radiogroup" aria-label="Leverage" className="veil-seg veil-seg--wide">
-          {LEVERAGES.map((l) => (
+          {leverageChoices(maxLeverage).map((l) => (
             <button key={l} type="button" role="radio" aria-checked={leverage === l} onClick={() => onLeverage(l)}>
               {l}x
             </button>

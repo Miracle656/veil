@@ -11,6 +11,7 @@ import { FeaturePiece } from '@/components/defi/FeaturePiece'
 import { PerpsLiveProvider, PerpsPanel } from '@/components/defi/PerpsShowcase'
 import { Shout } from '@/components/defi/Shout'
 import { DEFI_FEATURES, defiFeature, workingScreen, type DefiFeature } from '@/lib/defiFeatures'
+import { PERPS_MARKETS, leverageWords } from '@/lib/perpsMarkets'
 
 const enter = (step: number) => ({ '--d': step }) as CSSProperties
 
@@ -59,7 +60,7 @@ export default function DefiPage() {
 
       <PerpsLiveProvider>
         <PerpsPanel
-          title="Go long or short, up to 10x"
+          title={`Go long or short, up to ${leverageWords(PERPS_MARKETS)}`}
           text="Put in a few dollars of USDC, pick a side and confirm with your passkey. Each trade settles on Stellar."
         >
           <Link href={screenOf(perps)} className="veil-btn">{doorOf(perps)}</Link>

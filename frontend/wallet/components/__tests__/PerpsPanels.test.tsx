@@ -3,7 +3,7 @@ import { TextDecoder, TextEncoder } from 'util'
 // @stellar/stellar-sdk needs these at module load; jsdom omits them.
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 import { GuardPanel } from '../perps/GuardPanel'
 import { MarketBar } from '../perps/MarketBar'
@@ -116,6 +116,11 @@ describe('GuardPanel', () => {
     expect(screen.getAllByText('Outlier')).toHaveLength(2)
     screen.getByText(/agree within 1\.5%\.$/)
   })
+
+  it('gives each market its own tolerance', () => {
+    render(<GuardPanel info={{ ...BTC, toleranceBps: 100 }} inspection={null} failed={false} />)
+    screen.getByText(/agree within 1%\.$/)
+  })
 })
 
 describe('PositionsPanel', () => {
@@ -127,11 +132,13 @@ describe('PositionsPanel', () => {
       />,
     )
 
+  /** Each position is one item of the list. */
+  const rows = () => screen.getAllByRole('listitem')
+
   it('numbers each position, and names the ones that can be liquidated', () => {
     const losing = held(14n, 0.115, { pnl: -1.04, equity: usdc(0.9), liquidatable: false })
     const { unmount } = open([held(13n, 0.12, { pnl: -1.83, equity: usdc(0.1), liquidatable: true }), losing])
-    const rows = screen.getAllByRole('row').slice(1)
-    expect(rows.map((row) => row.textContent!.match(/#\d+/)![0])).toEqual(['#13', '#14'])
+    expect(rows().map((row) => row.textContent!.match(/#\d+/)![0])).toEqual(['#13', '#14'])
     expect(screen.getByRole('alert').textContent).toMatch(/^XLM-USD #13 has reached its liquidation price/)
     unmount()
     open([losing])
@@ -140,7 +147,7 @@ describe('PositionsPanel', () => {
 
   it('never promises more than closing pays', () => {
     open([held(13n, 0.11, { pnl: 0, equity: 12_374_999n, liquidatable: false })])
-    expect(screen.getAllByRole('row')[1].textContent).toContain('$1.23')
+    expect(rows()[0].textContent).toContain('$1.23')
     expect(document.body.textContent).not.toContain('$1.24')
   })
 
@@ -148,14 +155,37 @@ describe('PositionsPanel', () => {
     const onClose = jest.fn()
     const both = [held(1n, 0.11, level), held(1n, 45_000, level, BTC)]
     const { unmount } = open(both, { onClose })
-    expect(screen.getAllByRole('row')[2].textContent).toContain('$45,000.00')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close BTC-USD position 1' })[0])
+    expect(rows()[1].textContent).toContain('$45,000.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Close BTC-USD position 1' }))
     expect(onClose).toHaveBeenCalledWith(both[1])
     unmount()
 
     open(both, { busy: closingKey(BTC, 1n) })
-    const closing = (pair: string) => screen.getAllByRole('button', { name: `Close ${pair} position 1` })[0].textContent
+    const closing = (pair: string) => screen.getByRole('button', { name: `Close ${pair} position 1` }).textContent
     expect([closing('XLM-USD'), closing('BTC-USD')]).toEqual(['Close', 'Closing…'])
+  })
+
+  it('says the market of each position, with every figure under its name', () => {
+    const onMarket = jest.fn()
+    const losing = { pnl: -0.5, equity: usdc(1.4), liquidatable: false }
+    open([held(1n, 0.11, level), held(2n, 45_000, losing, BTC)], { onMarket })
+    const [xlm, btc] = rows()
+    within(xlm).getByRole('button', { name: 'Show the XLM-USD market' })
+    fireEvent.click(within(btc).getByRole('button', { name: 'Show the BTC-USD market' }))
+    expect(onMarket).toHaveBeenCalledWith(BTC)
+
+    const figure = (name: string) => within(btc).getByText(name).nextElementSibling!.textContent
+    expect(['Size', 'Entry', 'Liq. price', 'Margin', 'Mark', 'Close pays'].map(figure)).toEqual([
+      '$20.00',
+      '$45,000.00',
+      '$40,950.00',
+      '$2.00',
+      '$0.11',
+      '$1.40',
+    ])
+    within(btc).getByText('-$0.50 (-25.0%)')
+    within(btc).getByText('Long 10x')
+    within(btc).getByRole('button', { name: 'Close BTC-USD position 2' })
   })
 
   it('does not take positions it could not read for none', () => {
@@ -164,7 +194,32 @@ describe('PositionsPanel', () => {
     unmount()
     open([], { positionsUnread: [XLM] })
     expect(screen.queryByText(/^No open positions/)).toBeNull()
-    screen.getByText('Your XLM-USD positions could not be read just now.')
+    screen.getByText('Your XLM positions could not be read.')
+  })
+
+  it('says which market could not be read, and still lists the positions of the others', () => {
+    open([held(3n, 0.11, level)], { positionsUnread: [BTC] })
+    expect(rows()).toHaveLength(1)
+    screen.getByRole('button', { name: 'Close XLM-USD position 3' })
+    screen.getByText('Your BTC positions could not be read.')
+    expect(screen.queryByText(/^No open positions/)).toBeNull()
+  })
+
+  it('says there are none only once every market has answered', () => {
+    const { unmount } = open([], { positionsPending: true })
+    expect(screen.queryByText(/^No open positions/)).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Loading')
+    unmount()
+
+    open([], { positionsPending: true, positionsUnread: [BTC] })
+    expect(screen.queryByText(/^No open positions/)).toBeNull()
+    screen.getByText('Your BTC positions could not be read.')
+    cleanup()
+
+    // One market's positions, while another's are still being read.
+    open([held(3n, 0.11, level)], { positionsPending: true })
+    expect(rows()).toHaveLength(1)
+    expect(screen.getByRole('status').textContent).toBe('Loading')
   })
 })
 
@@ -193,6 +248,22 @@ describe('OrderTicket', () => {
     }
     expect(size(0.12, XLM)).toMatch(/^≈ \d\d\.\d\d XLM$/)
     expect(size(45_763.56, BTC)).toMatch(/^≈ 0\.000\d{4} BTC$/)
+  })
+
+  it('offers leverage up to what the market allows, and no more', () => {
+    const choices = (props: Partial<React.ComponentProps<typeof OrderTicket>>) => {
+      const { unmount } = ticket(props)
+      const offered = within(screen.getByRole('radiogroup', { name: 'Leverage' }))
+        .getAllByRole('radio')
+        .map((r) => r.textContent)
+      unmount()
+      return offered
+    }
+    // Its listing until its contract has been read, then the contract's own config.
+    expect(choices({})).toEqual(['1x', '2x', '3x', '5x', '10x'])
+    expect(choices({ info: { ...BTC, maxLeverage: 3 } })).toEqual(['1x', '2x', '3x'])
+    expect(choices({ maxLeverage: 20 })).toEqual(['1x', '2x', '3x', '5x', '10x', '20x'])
+    expect(choices({ maxLeverage: 4 })).toEqual(['1x', '2x', '3x', '4x'])
   })
 
   it('offers test USDC only to an account that has too little for the trade', () => {

@@ -20,6 +20,7 @@ import { rpc as SorobanRpc, scValToNative, type xdr } from '@stellar/stellar-sdk
 
 import { USDC_MAINNET_ISSUER } from './assets'
 import { NETWORKS } from './network'
+import { ifListed, type Listing } from './perps'
 import type { PerpsMarketInfo } from './perpsMarkets'
 import { ReflectorRecords, rpcEntries } from './reflectorHistory'
 
@@ -63,19 +64,21 @@ export function periodsFor(market: PerpsMarketInfo): readonly { label: string; m
   return market.chart.source === 'reflector' ? CANDLE_INTERVALS.filter((p) => p.ms < DAY_MS) : CANDLE_INTERVALS
 }
 
-/** What a market's chart shows, in words. */
-export function chartWords({ code, chart }: PerpsMarketInfo): { about: string; drawing: string; none: string } {
+/** What a market's chart shows, in words; `line` is its last day, as a line of the DeFi pages draws it. */
+export function chartWords({ code, chart }: PerpsMarketInfo): { about: string; drawing: string; none: string; line: string } {
   if (chart.source === 'reflector') {
     return {
       about: `${code}’s average price on major exchanges, published on Stellar testnet by Reflector every 5 minutes.`,
       drawing: `${code}’s average price on major exchanges, from Reflector`,
       none: `Reflector has published no ${code} prices in this stretch.`,
+      line: `${code}’s last day on major exchanges, from Reflector`,
     }
   }
   return {
     about: `${chart.pair} average trade price on ${chart.venue}.`,
     drawing: `${code}’s average price on ${chart.venue}`,
     none: `No trades on ${chart.venue} in this stretch.`,
+    line: `${code}’s last day on ${chart.venue}`,
   }
 }
 
@@ -273,8 +276,16 @@ export function cursorLedger(cursor: string): number | null {
   return Number(BigInt(toid) >> 32n)
 }
 
-/** A market's trades over about the last day, newest first. */
-export async function readTrades(net: { rpcUrl: string }, market: string): Promise<MarketTrade[]> {
+/**
+ * A market's trades over about the last day, newest first. Refused, as
+ * everything read of a market is, when its contract is not the market listed
+ * (lib/perps.ts readMarket).
+ */
+export function readTrades(net: { rpcUrl: string; networkPassphrase: string }, listing: Listing): Promise<MarketTrade[]> {
+  return ifListed(net, listing, readEvents(net, listing.contract))
+}
+
+async function readEvents(net: { rpcUrl: string }, market: string): Promise<MarketTrade[]> {
   const server = new SorobanRpc.Server(net.rpcUrl)
   const health = await server.getHealth()
   // The RPC keeps events for a limited stretch; ask for no more than it has.

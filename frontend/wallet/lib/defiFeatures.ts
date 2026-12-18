@@ -8,7 +8,7 @@
  * today and names the screen that does it, and its tile opens that screen.
  */
 
-import { PERPS_MARKETS } from './perpsMarkets'
+import { PERPS_MARKETS, leverageWords, listed, oracleCountWords, toleranceWords } from './perpsMarkets'
 import { isV2TestOffered } from './v2/config'
 
 export type DefiStatus = 'building' | 'testnet' | 'live'
@@ -39,8 +39,11 @@ export type DefiFeature = {
   meanwhile?: { label: string; href: string }
 }
 
-/** "XLM", or "XLM, BTC and ETH" once those markets are there. */
-const MARKETS = new Intl.ListFormat('en', { type: 'conjunction' }).format(PERPS_MARKETS.map(({ code }) => code))
+/**
+ * "XLM", or "XLM, BTC and ETH" once those markets are there. What Perps says
+ * of every market is made from the list, so it stays true as markets are added.
+ */
+const MARKETS = listed(PERPS_MARKETS.map(({ code }) => code))
 
 export const DEFI_FEATURES: DefiFeature[] = [
   {
@@ -51,19 +54,19 @@ export const DEFI_FEATURES: DefiFeature[] = [
     thing: 'XLM',
     points: [
       {
-        title: 'Long or short, 1x to 10x',
+        title: `Long or short, 1x to ${leverageWords(PERPS_MARKETS)}`,
         text:
           'A long gains when the price rises, a short when it falls. Leverage multiplies the gain and the loss, and ' +
           'sets how far the price can move against you.',
       },
       {
-        title: 'One price from three oracles',
+        title: `One price from ${oracleCountWords(PERPS_MARKETS)} oracles`,
         text:
           'Opening, closing and liquidation all use the price in the middle. When fewer than two are fresh, or no two ' +
-          'agree within 1.5%, nothing trades.',
+          `agree within ${toleranceWords(PERPS_MARKETS)}, nothing trades.`,
       },
       {
-        title: 'Your passkey signs each trade',
+        title: 'Your passkey approves each trade',
         text:
           'No seed phrase and no exchange account. Margin comes from your spending account, and closing pays it back ' +
           'there, with the gain or less the loss.',

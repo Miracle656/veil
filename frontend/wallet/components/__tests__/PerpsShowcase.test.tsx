@@ -3,7 +3,7 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 const mockMarket = jest.fn()
 const mockPrices = jest.fn()
@@ -17,7 +17,7 @@ jest.mock('../../lib/perpsMarketData', () => ({
 }))
 jest.mock('../../lib/priceGuard', () => ({ ...jest.requireActual('../../lib/priceGuard'), readGuardInspection: () => mockGuard() }))
 
-import type { PerpsMarket } from '../../lib/perps'
+import { NotListedError, type PerpsMarket } from '../../lib/perps'
 import type { PricePoint } from '../../lib/perpsMarketData'
 
 const market = {
@@ -32,7 +32,7 @@ const prices = (): PricePoint[] =>
   Array.from({ length: 96 }, (_, i) => ({ time: Date.now() - (96 - i) * 900_000, average: 0.1 + i / 10_000, volume: 1, trades: 1 }))
 
 /** A first visit each time, since the module keeps what it last read. It shares this file's React. */
-function showcase() {
+function showcase({ sayLine = false } = {}) {
   let parts!: typeof import('../defi/PerpsShowcase')
   jest.isolateModules(() => {
     jest.doMock('react', () => React)
@@ -41,7 +41,7 @@ function showcase() {
   const { PerpsLiveProvider, PerpsPanel, PerpsTryout, PerpsFees } = parts
   return render(
     <PerpsLiveProvider>
-      <PerpsPanel title="Perps" text="Go long or short." />
+      <PerpsPanel title="Perps" text="Go long or short." sayLine={sayLine} />
       <PerpsTryout />
       <PerpsFees />
     </PerpsLiveProvider>,
@@ -120,5 +120,29 @@ describe('the perps showcase', () => {
     fireEvent.click(screen.getByRole('radio', { name: '10x' }))
     expect(tryout().textContent).toContain('A 10x short on XLM with 2 USDC, at the price now')
     expect(tryout().textContent).toMatch(/[89]\.\d%is how far the price can rise/)
+  })
+
+  it('shows nothing of a market whose contract is not the one listed', async () => {
+    mockMarket.mockRejectedValue(new NotListedError({ code: 'XLM' }))
+    showcase()
+    await waitFor(() => expect(pending(document.body)).toBe(0))
+    expect(panel().textContent).toContain('—')
+    expect(panel().textContent).not.toContain('in the pool')
+    expect(tryout().textContent).not.toContain('%')
+  })
+
+  it('offers the leverage the market’s contract allows, and tries no more', async () => {
+    mockMarket.mockResolvedValue({ ...market, config: { ...market.config, maxLeverage: 3 } })
+    showcase()
+    const leverage = screen.getByRole('radiogroup', { name: 'Leverage' })
+    await waitFor(() => expect(within(leverage).getAllByRole('radio').map((r) => r.textContent)).toEqual(['1x', '2x', '3x']))
+    // The 5x a visit starts on is tried at the 3x this market allows.
+    expect(within(leverage).getByRole('radio', { name: '3x' }).getAttribute('aria-checked')).toBe('true')
+    expect(tryout().textContent).toContain('A 3x long on XLM with 2 USDC')
+  })
+
+  it('says what the line is, for the market shown', () => {
+    showcase({ sayLine: true })
+    expect(panel().textContent).toContain('Go long or short. The line is XLM’s last day on Stellar’s mainnet exchange.')
   })
 })

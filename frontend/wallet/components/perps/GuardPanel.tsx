@@ -6,7 +6,7 @@
  * book here; this market trades against a pool at the guard's price.
  */
 import { PendingRows } from '@/components/ui/primitives'
-import type { PerpsMarketInfo } from '@/lib/perpsMarkets'
+import { toleranceOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import type { GuardInspection, ReadingState } from '@/lib/priceGuard'
 
 import { ago, listed, usd } from './ui'
@@ -24,27 +24,32 @@ export function GuardPanel({
   info,
   inspection,
   failed,
+  refused = false,
 }: {
   info: PerpsMarketInfo
   inspection: GuardInspection | null
   failed: boolean
+  /** The market's contract is not the one Veil lists, so the guard prices nothing here. */
+  refused?: boolean
 }) {
   const agreed = inspection?.verdict === 'Accepted'
-  const tolerance = `${(info.toleranceBps / 100).toFixed(1)}%`
+  const tolerance = toleranceOf(info)
   const price = (value: bigint) => usd(value, info.digits)
 
   return (
     <section aria-label="Price guard" className="veil-perps-part">
       <header>
         <h2 className="veil-h3">Price guard</h2>
-        {(inspection || failed) && (
+        {(inspection || failed) && !refused && (
           <span className="veil-state" data-tone={!inspection ? 'off' : agreed ? 'up' : 'down'}>
             {!inspection ? 'Unread' : agreed ? 'Agreed' : 'Paused'}
           </span>
         )}
       </header>
 
-      {inspection ? (
+      {refused ? (
+        <p className="veil-small">Not used here: this market’s contract does not match Veil’s list.</p>
+      ) : inspection ? (
         <>
           <dl className="veil-rows">
             {inspection.readings.map((r) => (

@@ -24,10 +24,11 @@ const mockReads = { market: jest.fn(), holdings: jest.fn(), units: jest.fn() }
 const mockOpen = jest.fn(async (..._args: unknown[]) => 'open-xdr')
 const mockClose = jest.fn(async (..._args: unknown[]) => 'close-xdr')
 const mockReturned = jest.fn()
+// Each market is read by its listing; these answer by its contract.
 jest.mock('../../lib/perps', () => ({
   ...jest.requireActual('../../lib/perps'),
-  readMarket: (_net: unknown, contract: string) => mockReads.market(contract),
-  readHoldings: (_net: unknown, contract: string) => mockReads.holdings(contract),
+  readMarket: (_net: unknown, listing: { contract: string }) => mockReads.market(listing.contract),
+  readHoldings: (_net: unknown, listing: { contract: string }) => mockReads.holdings(listing.contract),
   buildOpenXdr: (...args: unknown[]) => mockOpen(...args),
   buildCloseXdr: (...args: unknown[]) => mockClose(...args),
   readReturned: () => mockReturned(),
@@ -53,14 +54,14 @@ const mockSend = jest.fn(async (_args: { xdr: string }) => 'f'.repeat(64))
 jest.mock('../../lib/sorobanTx', () => ({ signAndSubmitSorobanXdr: (args: { xdr: string }) => mockSend(args) }))
 
 import PerpsPage from '../../app/perps/page'
-import type { PerpsHolding, PerpsMarket } from '../../lib/perps'
+import { NotListedError, type PerpsHolding, type PerpsMarket } from '../../lib/perps'
 import { DEFAULT_MARKET } from '../../lib/perpsMarkets'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 const USDC = 10_000_000n
-const at = (price: bigint) =>
+const at = (price: bigint, maxLeverage = 10) =>
   ({
-    config: { maxLeverage: 10, feeBps: 10n, holdBpsPerDay: 3n, maintBps: 100n, liqFeeBps: 20n, minCollateral: 1_000_000n, maxPositions: 10 },
+    config: { maxLeverage, feeBps: 10n, holdBpsPerDay: 3n, maintBps: 100n, liqFeeBps: 20n, minCollateral: 1_000_000n, maxPositions: 10 },
     pool: 300n * USDC, reserved: 0n, collateral: 0n, longSize: 0n, shortSize: 0n, price,
   }) as PerpsMarket
 const XLM_PRICE = 12_000_000_000_000n
@@ -71,6 +72,15 @@ const heldInBtc = {
   position,
   quote: { position, price: BTC_PRICE, pnl: 0n, holdFee: 0n, closeFee: 0n, equity: 19_900_000n, liquidationPrice: 3_700_000_000_000_000_000n, liquidatable: false },
 } as PerpsHolding
+const xlmPosition = { ...position, id: 3n, entryPrice: XLM_PRICE, openedAt: 2 }
+const heldInXlm = {
+  position: xlmPosition,
+  quote: { ...heldInBtc.quote!, position: xlmPosition, price: XLM_PRICE, liquidationPrice: 10_000_000_000_000n },
+} as PerpsHolding
+/** What the BTC contract does when it is not the market listed. */
+const notListed = async (contract: string) => {
+  if (contract === 'CBTC') throw new NotListedError({ code: 'BTC' })
+}
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
@@ -111,8 +121,8 @@ describe('the perps screen', () => {
     await act(async () => { fireEvent.click(button('Open 5x short')) })
 
     expect(mockPasskey).toHaveBeenCalledTimes(1)
-    const [, contract, owner, long, collateral, leverage] = mockOpen.mock.calls[0]
-    expect([contract, owner, long, collateral, leverage]).toEqual(['CBTC', 'GOWNER', false, 2n * USDC, 5])
+    // The trade is built for the market's listing, which it checks the contract against.
+    expect(mockOpen.mock.calls[0].slice(1)).toEqual([expect.objectContaining({ contract: 'CBTC' }), 'GOWNER', false, 2n * USDC, 5])
     expect(mockSend.mock.calls[0][0].xdr).toBe('open-xdr')
     expect((await screen.findByRole('status')).textContent).toContain('Opened a 5x short on BTC-USD with 2.00 USDC, as position 7.')
   })
@@ -130,11 +140,62 @@ describe('the perps screen', () => {
     mockReads.holdings.mockImplementation(async (contract: string) => (contract === 'CBTC' ? [heldInBtc] : []))
     mockReturned.mockResolvedValue(19_800_000n)
     await opened()
-    const [close] = await screen.findAllByRole('button', { name: 'Close BTC-USD position 1' })
+    const close = await screen.findByRole('button', { name: 'Close BTC-USD position 1' })
     await act(async () => { fireEvent.click(close) })
-    const [, contract, , id] = mockClose.mock.calls[0]
-    expect([contract, id]).toEqual(['CBTC', 1n])
+    expect(mockClose.mock.calls[0].slice(1)).toEqual([expect.objectContaining({ contract: 'CBTC' }), 'GOWNER', 1n])
     expect((await screen.findByRole('status')).textContent).toContain('Closed BTC-USD position 1. 1.98 USDC came back')
+  })
+
+  it('neither trades nor shows a market whose contract is not the one listed', async () => {
+    mockQuery = 'market=btc'
+    mockReads.market.mockImplementation(async (contract: string) => {
+      await notListed(contract)
+      return at(XLM_PRICE)
+    })
+    mockReads.holdings.mockImplementation(async (contract: string) => {
+      await notListed(contract)
+      return [heldInXlm]
+    })
+    await opened()
+    await screen.findByText('The BTC-USD contract does not match Veil’s list, so trading it is off.')
+    expect(screen.getByRole('alert').textContent).toBe('The BTC-USD contract does not match Veil’s list, so trading it is off.')
+
+    // No trade can be opened in it, and none is built.
+    const open = button('Open 5x long')
+    expect(open.disabled).toBe(true)
+    await act(async () => { fireEvent.click(open) })
+    expect(mockOpen).not.toHaveBeenCalled()
+    expect(mockPasskey).not.toHaveBeenCalled()
+
+    // Its positions are not taken for none, and the other market's are still listed.
+    screen.getByText('Your BTC positions could not be read.')
+    screen.getByRole('button', { name: 'Close XLM-USD position 3' })
+    expect(screen.queryByText(/^No open positions/)).toBeNull()
+  })
+
+  it('lists the positions it could read, and names the market it could not', async () => {
+    mockReads.holdings.mockImplementation(async (contract: string) => {
+      if (contract === 'CBTC') throw new Error('The network did not answer.')
+      return [heldInXlm]
+    })
+    await opened()
+    await screen.findByRole('button', { name: 'Close XLM-USD position 3' })
+    screen.getByText('Your BTC positions could not be read.')
+    expect(screen.queryByText(/^No open positions/)).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Positions (1)' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('offers the leverage the market’s contract allows, and uses no more', async () => {
+    mockQuery = 'market=btc'
+    mockReads.market.mockImplementation(async (contract: string) => (contract === 'CBTC' ? at(BTC_PRICE, 3) : at(XLM_PRICE)))
+    await opened()
+    const leverage = await screen.findByRole('radiogroup', { name: 'Leverage' })
+    await waitFor(() =>
+      expect(within(leverage).getAllByRole('radio').map((r) => r.textContent)).toEqual(['1x', '2x', '3x']),
+    )
+    // The 5x chosen before is used at the 3x this market allows.
+    await act(async () => { fireEvent.click(button('Open 3x long')) })
+    expect(mockOpen.mock.calls[0][5]).toBe(3)
   })
 
   it('changes market in place, and remembers it on this device', async () => {
