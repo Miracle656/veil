@@ -22,10 +22,11 @@ import {
   loadBlendPools,
   loadBlendPositions,
   buildBlendSupplyXdr,
-  buildBlendWithdrawXdr,
+  buildBlendWithdrawAllXdr,
   type BlendPool,
   type BlendPosition,
 } from '@/lib/blend'
+import { depositedInto, interestEarned, recordDeposit, recordWithdrawnAll } from '@/lib/blendDeposits'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { parseInvestPrefill } from './prefill'
 
@@ -218,6 +219,8 @@ export default function EarnPage() {
         rpcUrl: network.rpcUrl,
         networkPassphrase: network.networkPassphrase,
       })
+      const before = positions.find((p) => p.poolId === selectedPool.id && p.asset === assetContract)
+      recordDeposit(accountAddress, selectedPool.id, assetContract, amountInStroops, BigInt(before?.deposited ?? '0'))
       setTxHash(hash)
       setStep('deposit-done')
       // Refresh positions
@@ -254,12 +257,10 @@ export default function EarnPage() {
         walletSession.getItem('veil_signer_secret') || walletLocal.getItem('veil_signer_secret')
       if (!signerSecret) throw new Error('Signing key not found. Please unlock wallet again.')
 
-      const bTokenAmount = BigInt(selectedPosition.bTokenBalance)
-
-      const xdr = await buildBlendWithdrawXdr({
+      const xdr = await buildBlendWithdrawAllXdr({
         poolId: selectedPosition.poolId,
         assetContract: selectedPosition.asset,
-        bTokenAmount,
+        value: BigInt(selectedPosition.deposited),
         supplierAddress: accountAddress,
         sourceAddress: accountAddress,
       })
@@ -272,6 +273,7 @@ export default function EarnPage() {
         rpcUrl: network.rpcUrl,
         networkPassphrase: network.networkPassphrase,
       })
+      recordWithdrawnAll(accountAddress, selectedPosition.poolId, selectedPosition.asset)
       setTxHash(hash)
       setStep('withdraw-done')
       loadData(accountAddress)
@@ -288,6 +290,11 @@ export default function EarnPage() {
       endTx()
     }
   }
+
+  // What went into the position being withdrawn, and its interest: both null when this device does not know.
+  const withdrawPut =
+    selectedPosition && accountAddress ? depositedInto(accountAddress, selectedPosition.poolId, selectedPosition.asset) : null
+  const withdrawInterest = selectedPosition ? interestEarned(BigInt(selectedPosition.deposited), withdrawPut) : null
 
   return (
     <div className="wallet-shell">
@@ -361,7 +368,10 @@ export default function EarnPage() {
                 </div>
                 {positions.map((pos) => {
                   const code = positionCode(pos)
-                  const interest = Number(pos.accruedInterest) / 1e7
+                  const interest = interestEarned(
+                    BigInt(pos.deposited),
+                    accountAddress ? depositedInto(accountAddress, pos.poolId, pos.asset) : null,
+                  )
                   return (
                     <div key={`${pos.poolId}-${pos.asset}`} className="vw-earn-row vw-earn-row--position">
                       <span className="vw-earn-row__asset">
@@ -375,8 +385,8 @@ export default function EarnPage() {
                         <span className="vw-earn-row__value">
                           {formatTokenAmount(Number(pos.deposited) / 1e7)} {code ?? ''}
                         </span>
-                        {interest > 0 && (
-                          <span className="vw-earn-row__gain">+{formatTokenAmount(interest)} earned</span>
+                        {interest !== null && interest > 0n && (
+                          <span className="vw-earn-row__gain">+{formatTokenAmount(Number(interest) / 1e7)} earned</span>
                         )}
                       </span>
                       <button
@@ -558,15 +568,17 @@ export default function EarnPage() {
                     <span className="vw-sub">{poolName(selectedPosition.poolId)} pool</span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', marginTop: '0.5rem' }}>
-                    <Row
-                      label="Deposited"
-                      value={formatTokenAmount(Number(selectedPosition.deposited) / 1e7)}
-                    />
-                    <Row
-                      label="Interest earned"
-                      value={`+${formatTokenAmount(Number(selectedPosition.accruedInterest) / 1e7)}`}
-                    />
+                    {withdrawPut !== null && (
+                      <Row label="Deposited" value={formatTokenAmount(Number(withdrawPut) / 1e7)} />
+                    )}
+                    {withdrawInterest !== null && (
+                      <Row label="Interest earned" value={`+${formatTokenAmount(Number(withdrawInterest) / 1e7)}`} />
+                    )}
+                    <Row label="Worth now" value={formatTokenAmount(Number(selectedPosition.deposited) / 1e7)} />
                   </div>
+                  {withdrawPut === null && (
+                    <p className="vw-earn-note">This device has no record of what went in, so the interest is not shown.</p>
+                  )}
                   <p className="vw-earn-note">
                     Everything you deposited comes back with its interest, to your spending account.
                   </p>

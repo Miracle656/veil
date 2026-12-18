@@ -1,3 +1,4 @@
+import { forgetBlendDeposits } from './blendDeposits'
 import { forgetHome } from './homeSnapshot'
 import { WALLET_KEYS, getNetworkName, namespaceKey, namespacedStorageAdapter } from './network'
 import { forgetAllUnfinished } from './unfinishedTransfers'
@@ -88,6 +89,7 @@ export const walletSession = createNamespacedStorage('session')
  */
 export function clearActiveNetworkWallet(): void {
   forgetHome()
+  forgetBlendDeposits()
   forgetAllUnfinished()
   for (const key of WALLET_KEYS) {
     walletLocal.removeItem(key)
