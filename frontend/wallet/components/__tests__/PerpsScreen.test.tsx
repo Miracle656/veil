@@ -43,8 +43,9 @@ jest.mock('../../lib/priceGuard', () => ({
   ...jest.requireActual('../../lib/priceGuard'),
   readGuardInspection: async () => ({ verdict: 'Accepted', price: 1n, timestamp: 1, readings: [] }),
 }))
+const mockSpending = jest.fn((): string | null => 'GOWNER')
+jest.mock('../../lib/feePayer', () => ({ peekFeePayerAddress: () => mockSpending() }))
 jest.mock('../../lib/payPerUse', () => ({
-  spendingAccountAddress: () => 'GOWNER',
   spendingUnits: () => mockReads.units(),
   getTestUsdc: jest.fn(),
 }))
@@ -103,6 +104,7 @@ beforeEach(() => {
   mockReads.market.mockImplementation(async (contract: string) => at(contract === 'CBTC' ? BTC_PRICE : XLM_PRICE))
   mockReads.holdings.mockResolvedValue([])
   mockReads.units.mockResolvedValue(10n * USDC)
+  mockSpending.mockReturnValue('GOWNER')
   mockPasskey.mockResolvedValue(undefined)
   mockReturned.mockResolvedValue(7n)
 })
@@ -183,6 +185,29 @@ describe('the perps screen', () => {
     screen.getByText('Your BTC positions could not be read.')
     expect(screen.queryByText(/^No open positions/)).toBeNull()
     expect(screen.getByRole('tab', { name: 'Positions (1)' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('keeps the positions a market showed when a later read of them fails, and says so', async () => {
+    let reads = 0
+    mockReads.holdings.mockImplementation(async (contract: string) => {
+      if (contract !== 'CBTC') return []
+      reads += 1
+      if (reads > 1) throw new Error('The network did not answer.')
+      return [heldInBtc]
+    })
+    await opened()
+    await screen.findByRole('button', { name: 'Close BTC-USD position 1' })
+    // A trade reads everything again, and this time the BTC market does not answer.
+    await act(async () => { fireEvent.click(button('Open 5x long')) })
+    await screen.findByText('Your BTC positions could not be read. Those listed for BTC are from the last read.')
+    screen.getByRole('button', { name: 'Close BTC-USD position 1' })
+  })
+
+  it('reads by the spending account’s address, and says how to set one up when this device has none', async () => {
+    mockSpending.mockReturnValue(null)
+    render(<PerpsPage />)
+    await screen.findByText(/This device has no spending account yet\./)
+    expect(mockReads.holdings).not.toHaveBeenCalled()
   })
 
   it('offers the leverage the market’s contract allows, and uses no more', async () => {

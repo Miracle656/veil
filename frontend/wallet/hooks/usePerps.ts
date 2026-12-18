@@ -75,7 +75,7 @@ export function usePerps({
   const readAccount = useCallback(() => {
     if (!owner) return
     for (const m of PERPS_MARKETS) void loadHoldings(m.slug, readHoldings(network, m, owner))
-    void loadBalance('usdc', spendingUnits('USDC'))
+    void loadBalance('usdc', spendingUnits('USDC', owner))
     void loadBalance('xlm', readXlm(network.horizonUrl, owner))
   }, [network, owner, loadHoldings, loadBalance])
 

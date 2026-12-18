@@ -32,7 +32,8 @@ import { isPending } from '@/hooks/useReads'
 import { getNetwork } from '@/lib/network'
 import { passkeyErrorMessage, requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
-import { getTestUsdc, spendingAccountAddress } from '@/lib/payPerUse'
+import { peekFeePayerAddress } from '@/lib/feePayer'
+import { getTestUsdc } from '@/lib/payPerUse'
 import {
   NotListedError,
   TEST_USDC_FOR_PERPS,
@@ -108,11 +109,15 @@ export default function PerpsPage() {
     }
     if (!isTestnet) return
     setLast(walletLocal.getItem(LAST_MARKET))
-    try {
-      setAccount({ owner: spendingAccountAddress() })
-    } catch (error) {
-      setAccount({ owner: null, error })
-    }
+    // Reading needs only the spending account's address, as on the dashboard:
+    // in a session whose key is not set up yet, positions still show, and the
+    // key is needed only when a trade is sent.
+    const spending = peekFeePayerAddress()
+    setAccount(
+      spending
+        ? { owner: spending }
+        : { owner: null, error: new Error('This device has no spending account yet. Return to the dashboard and tap "Set up fee-payer".') },
+    )
   }, [router, isTestnet])
 
   /** Shows a market, in place: Back still leaves the screen. */
