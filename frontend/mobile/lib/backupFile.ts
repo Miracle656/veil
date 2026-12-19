@@ -73,6 +73,8 @@ export async function collectWalletMetadata(
   const publicKey = await AsyncStorage.getItem(PUBLIC_KEY_KEY);
   const signers = overrides.signers ?? (publicKey ? [{ index: 0, publicKey }] : []);
 
+  const network = getNetwork();
+
   // The passphrase stamps which network the wallet lives on, so it must be the
   // ACTIVE network's, never a hard-coded testnet value — a mainnet backup
   // labelled with the testnet passphrase would restore into the wrong network
@@ -81,10 +83,29 @@ export async function collectWalletMetadata(
   const networkPassphrase =
     overrides.networkPassphrase
     || process.env['EXPO_PUBLIC_NETWORK_PASSPHRASE']?.trim()
-    || getNetwork().networkPassphrase;
+    || network.networkPassphrase;
   if (!networkPassphrase) {
     throw new BackupError(
-      `No network passphrase is configured for ${getNetwork().displayName}.`
+      `No network passphrase is configured for ${network.displayName}.`
+    );
+  }
+
+  // A backup without factoryAddress cannot re-derive the wallet address on
+  // restore. Prefer network-scoped overrides and the active network's
+  // factoryContractId before the bare EXPO_PUBLIC_FACTORY_CONTRACT_ID
+  // fallback (which lib/network.ts treats as testnet-scoped).
+  const scopedFactoryEnv =
+    network.name === 'mainnet'
+      ? process.env['EXPO_PUBLIC_FACTORY_CONTRACT_ID_MAINNET']?.trim()
+      : process.env['EXPO_PUBLIC_FACTORY_CONTRACT_ID_TESTNET']?.trim();
+  const factoryAddress =
+    overrides.factoryAddress?.trim()
+    || scopedFactoryEnv
+    || network.factoryContractId
+    || process.env['EXPO_PUBLIC_FACTORY_CONTRACT_ID']?.trim();
+  if (!factoryAddress) {
+    throw new BackupError(
+      `No factory contract is configured for ${network.displayName}.`
     );
   }
 
@@ -93,8 +114,7 @@ export async function collectWalletMetadata(
     address,
     signers,
     settings: overrides.settings ?? (await readSettings()),
-    factoryAddress:
-      overrides.factoryAddress || process.env['EXPO_PUBLIC_FACTORY_CONTRACT_ID']?.trim() || undefined,
+    factoryAddress,
     networkPassphrase,
     rpId: overrides.rpId || process.env['EXPO_PUBLIC_RP_ID']?.trim() || undefined,
     createdAt: overrides.createdAt ?? Date.now(),
