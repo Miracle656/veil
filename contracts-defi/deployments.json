@@ -37,6 +37,12 @@
         "registry_register_tx": "ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a"
       }
     ],
+    "mainnet_rehearsal": {
+      "note": "A dry run of the mainnet deployment: the same build, deployed with scripts/deploy.sh <identity> testnet, the script and checks the mainnet deployment uses. Not named in the Registry; nothing reads it.",
+      "price_guard": "CBULU4TM4AU7EAVB7Y37TQNH25RZNW2VCURKUZ3NBGUMWFWM2PYSS4YM",
+      "deploy_tx": "4e833ffeb30366133f2353bf483d376abddcf9411784001a006af73e3245a942",
+      "deployed": "2026-12-19"
+    },
     "perps": {
       "wasm_sha256": "fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a",
       "upload_tx": "b96ad6812013a0ff07974ac55f73906d4af968bfa34aed05fbab9fe428f33b92",

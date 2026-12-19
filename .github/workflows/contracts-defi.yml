@@ -57,6 +57,13 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # check-sources.mjs reads every source before a deploy, with the guard's
+      # own rules; its tests hold it to them. Node comes with the runner.
+      - name: Deploy scripts
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+          node --test scripts/check-sources.test.mjs
+
       # soroban-sdk 30 refuses a wasm build that the Stellar CLI did not start,
       # so the contract is built the way it is deployed: `stellar contract build`.
       - name: Install Stellar CLI

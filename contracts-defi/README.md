@@ -8,7 +8,8 @@ Veil's DeFi contracts, built for the Full Orbit hackathon on soroban-sdk 30
 (Protocol 30). They are kept apart from `contracts-v2`, which pins soroban-sdk
 28 for OpenZeppelin's smart-account crates.
 
-Not audited. Testnet only.
+Not audited. On testnet. The price guard's mainnet deployment is ready
+([On mainnet](#on-mainnet)), and nothing is on mainnet yet.
 
 ## Price guard
 
@@ -62,20 +63,83 @@ stellar contract invoke --network testnet --source <any identity> \
 the decision as `Accepted`, `TooFewFreshFeeds`, `FeedsDisagree` or
 `UnknownAsset`. `lastprice` gives the SEP-40 answer alone.
 
+### On mainnet
+
+Not deployed yet. The mainnet sources are in
+[scripts/mainnet-feeds.json](scripts/mainnet-feeds.json): the same three
+oracles on their mainnet contracts, with the same age limits and tolerances as
+on testnet. On mainnet RedStone also prices EURC, so every asset has three
+sources.
+
+| Asset | Key | Sources | Tolerance |
+|---|---|---|---|
+| XLM | `{"Stellar":"CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA"}` | Reflector, RedStone, Chainlink | 1.5 % |
+| USDC | `{"Stellar":"CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"}` | Reflector, RedStone, Chainlink | 0.5 % |
+| EURC | `{"Stellar":"CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV"}` | Reflector, RedStone, Chainlink | 0.5 % |
+| BTC | `{"Other":"BTC"}` | Reflector, RedStone's BTC feed, Chainlink | 1 % |
+| ETH | `{"Other":"ETH"}` | Reflector, RedStone's ETH feed, Chainlink | 1 % |
+
+Reflector is its CEX and DEX feed (`CAFJZQ…DLN`), RedStone its SEP-40 adapter
+(`CBMGLK…YRF`) and its BTC and ETH feeds, and Chainlink its Data Feeds proxy
+(`CDQBHE…ZLZ`), asked for the same data ids as on testnet. The keys are the
+Stellar asset contracts of XLM and of Circle's USDC and EURC.
+
+The sources are fixed for good at deployment, so read them first, the way the
+guard will. This only reads and needs no key. It uses the web wallet's Stellar
+SDK, so run `npm install` in `frontend/wallet` once:
+
+```
+node scripts/check-sources.mjs mainnet
+```
+
+On 19 December 2026 at 14:16 UTC it found all five assets Accepted, each from
+three fresh readings. The widest gap was 0.23 %, on BTC (limit 1 %).
+
+The steps that need the owner's key, where `<identity>` is their Stellar CLI
+identity:
+
+```
+scripts/registry.sh <identity> mainnet publish          # claims the name veil-price-guard for this wasm
+scripts/deploy.sh <identity> mainnet                    # checks the build, the balance and every source, then deploys
+scripts/registry.sh <identity> mainnet name <guard id>  # points the name at the new guard
+VEIL_GUARD=<guard id> scripts/verify.sh mainnet         # until deployments.json records it
+```
+
+`VEIL_DRY_RUN=1` in front of either script runs its checks and simulates,
+sending nothing. On 19 December 2026 both dry runs passed on mainnet, and
+`deploy.sh` deployed a rehearsal guard on testnet,
+`CBULU4TM4AU7EAVB7Y37TQNH25RZNW2VCURKUZ3NBGUMWFWM2PYSS4YM`, which answered
+exactly as the live one for all five assets.
+
+Deploying costs about 27 XLM, and `deploy.sh` wants 30 in the account first.
+Most of it is rent: the wasm and the contract are each paid for 2,073,600
+ledgers (120 days), mainnet's minimum. Extend both before then. One extension
+can reach at most 3,110,400 ledgers (180 days):
+
+```
+NET=(--rpc-url https://mainnet.sorobanrpc.com --network-passphrase "Public Global Stellar Network ; September 2015")
+stellar contract extend "${NET[@]}" --source <identity> --durability persistent --ledgers-to-extend 3000000 --id <guard id>
+stellar contract extend "${NET[@]}" --source <identity> --durability persistent --ledgers-to-extend 3000000 \
+  --wasm-hash 0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49
+```
+
 ### Prove it
 
 The guard is named in the Stellar Registry on testnet, and anyone can check
 that what runs on chain is this source:
 
 ```
-scripts/verify.sh <testnet identity>
+scripts/verify.sh            # testnet
+scripts/verify.sh mainnet    # once deployments.json records the mainnet guard
 ```
+
+It needs no identity: it simulates its reads from the all-zeros account.
 
 It rebuilds the wasm from this checkout with `scripts/build.sh` and compares
 its SHA-256 with:
 - `expected-hashes.json`;
 - the wasm the deployed guard runs, read from the ledger;
-- the hash the testnet Registry holds for `veil-price-guard`.
+- the hash that network's Registry holds for `veil-price-guard`.
 
 It also checks that the Registry's name points to the deployed guard, and
 that GitHub holds a SEP-55 build attestation for the wasm it runs. On
@@ -121,12 +185,16 @@ the Registry's governance, so this one carries the prefix.
 
 ```
 cargo test -p veil-price-guard              # 34 tests
+node --test scripts/check-sources.test.mjs  # the source check keeps the guard's rules
 scripts/build.sh                            # prints target/wasm32v1-none/release/veil_price_guard.wasm
-scripts/deploy.sh <testnet identity>        # deploys with scripts/testnet-feeds.json
+node scripts/check-sources.mjs testnet      # what the guard would answer now from the live sources
+scripts/deploy.sh <identity> testnet        # deploys with scripts/testnet-feeds.json
 ```
 
 `deploy.sh` deploys only a build whose hash is the one in
-`expected-hashes.json`.
+`expected-hashes.json`, and only when every asset is Accepted from the live
+sources. The network settings for all three scripts are in
+[scripts/network.sh](scripts/network.sh).
 
 `Cargo.lock` is committed here (the repository ignores it elsewhere), so the
 build uses the same dependencies every time.

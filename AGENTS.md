@@ -49,12 +49,14 @@ run".
 - Contracts: `cargo test` in `contracts-defi/`, `stellar contract build &&
   cargo test` in `contracts-v2/` (its tests load the built wasm), and
   `cargo test --workspace` in `contracts/`.
-- The DeFi contracts' builds: `scripts/verify.sh <testnet identity>` (the
-  price guard) and `scripts/verify-perps.sh <testnet identity>` (every perps
-  market) in `contracts-defi/` each end in "All match". They need the
+- The DeFi contracts' builds: `scripts/verify.sh` (the price guard on
+  testnet; `scripts/verify.sh mainnet` once it is deployed there) and
+  `scripts/verify-perps.sh <testnet identity>` (every perps market) in
+  `contracts-defi/` each end in "All match". They need the
   toolchain recorded in `contracts-defi/expected-hashes.json`. A change to a
   contract changes its wasm hash, so record the new hash there in the same
-  change.
+  change. `node --test scripts/check-sources.test.mjs` checks that the source
+  check still follows the guard's rules.
 - The v2 contracts on testnet: `npm run v2:e2e` in `sdk/`, with the contract
   ids listed in README.md. Its report ends in `OK`.
 
@@ -64,7 +66,10 @@ CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
 ## Rules
 
 - v2 and all hackathon work stay on testnet. `lib/v2/config.ts` has no mainnet
-  entry, by design.
+  entry, by design. The one exception is the price guard: on 19 December 2026
+  the owner chose to deploy it on mainnet, with their own key, through
+  `contracts-defi/scripts/deploy.sh <identity> mainnet`. The perps markets
+  that read it stay on testnet.
 - Secrets stay on the server. Read `V2_RELAYER_SECRET_KEY`,
   `CCTP_RELAYER_SECRET_KEY` and `ANTHROPIC_API_KEY` through `process.env` in
   server code only, never under a `NEXT_PUBLIC_` name. They live in
