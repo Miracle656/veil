@@ -8,8 +8,8 @@ Veil's DeFi contracts, built for the Full Orbit hackathon on soroban-sdk 30
 (Protocol 30). They are kept apart from `contracts-v2`, which pins soroban-sdk
 28 for OpenZeppelin's smart-account crates.
 
-Not audited. On testnet. The price guard's mainnet deployment is ready
-([On mainnet](#on-mainnet)), and nothing is on mainnet yet.
+Not audited. The price guard runs on mainnet ([On mainnet](#on-mainnet)) and
+on testnet; the perps markets are on testnet only.
 
 ## Price guard
 
@@ -68,7 +68,21 @@ the decision as `Accepted`, `TooFewFreshFeeds`, `FeedsDisagree` or
 
 ### On mainnet
 
-Not deployed yet. The mainnet sources are in
+Version 0.4.0, `CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ`
+([deployments.json](deployments.json)), deployed on 19 December 2026 by the
+owner, from the build that CI attests ([Prove it](#prove-it)). It is named
+`veil-price-guard` in the mainnet Stellar Registry. Nothing in Veil reads it
+yet. Read a price, with no account and nothing sent:
+
+```
+stellar contract invoke --rpc-url https://mainnet.sorobanrpc.com \
+  --network-passphrase "Public Global Stellar Network ; September 2015" \
+  --source GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --send=no \
+  --id CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ \
+  -- inspect --asset '{"Other":"BTC"}'
+```
+
+The mainnet sources are in
 [scripts/mainnet-feeds.json](scripts/mainnet-feeds.json): the same three
 oracles on their mainnet contracts, with the same age limits and tolerances as
 on testnet. On mainnet RedStone also prices EURC, so every asset has three
@@ -95,11 +109,12 @@ SDK, so run `npm install` in `frontend/wallet` once:
 node scripts/check-sources.mjs mainnet
 ```
 
-On 19 December 2026 at 14:16 UTC it found all five assets Accepted, each from
-three fresh readings. The widest gap was 0.23 %, on BTC (limit 1 %).
+Just before the deployment, on 19 December 2026 at 15:57 UTC, it found all
+five assets Accepted, each from three fresh readings. The widest gap was
+0.38 %, on BTC (limit 1 %).
 
-The steps that need the owner's key, where `<identity>` is their Stellar CLI
-identity:
+The deployment took these steps with the owner's key, where `<identity>` is
+their Stellar CLI identity. A later version takes the same ones:
 
 ```
 scripts/registry.sh <identity> mainnet publish          # claims the name veil-price-guard for this wasm
@@ -113,14 +128,20 @@ sending nothing. On 19 December 2026 both dry runs passed on mainnet with
 version 0.4.0, and `deploy.sh` deployed testnet's 0.4.0 guard, which answered
 exactly as 0.3.0 for all five assets.
 
-Deploying costs about 27 XLM, and `deploy.sh` wants 30 in the account first.
-Most of it is rent: the wasm and the contract are each paid for 2,073,600
-ledgers (120 days), mainnet's minimum. Extend both before then. One extension
-can reach at most 3,110,400 ledgers (180 days):
+When mainnet is busy, a transaction can time out unsent. On 19 December the
+first `name` did, at the CLI's default bid of 100 stroops. Check that it did
+not land (the account's sequence number has not moved), then run the step
+again with `STELLAR_INCLUSION_FEE=1000` in front.
+
+The four transactions cost 23.2 XLM, and `deploy.sh` wants 30 in the account
+first. Most of it is rent: the wasm and the contract are each paid for
+2,073,600 ledgers (120 days), mainnet's minimum, so both live until about
+ledger 68,154,501, around 18 April 2027. Extend both by the end of March 2027.
+One extension can reach at most 3,110,400 ledgers (180 days):
 
 ```
 NET=(--rpc-url https://mainnet.sorobanrpc.com --network-passphrase "Public Global Stellar Network ; September 2015")
-stellar contract extend "${NET[@]}" --source <identity> --durability persistent --ledgers-to-extend 3000000 --id <guard id>
+stellar contract extend "${NET[@]}" --source <identity> --durability persistent --ledgers-to-extend 3000000 --id CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ
 stellar contract extend "${NET[@]}" --source <identity> --durability persistent --ledgers-to-extend 3000000 \
   --wasm-hash 9a06ebebee72b0277c3937597a205bea199f3840dcda61149991a48ac4cebe5d
 ```
@@ -132,7 +153,7 @@ that what runs on chain is this source:
 
 ```
 scripts/verify.sh            # testnet
-scripts/verify.sh mainnet    # once deployments.json records the mainnet guard
+scripts/verify.sh mainnet    # the guard on mainnet
 ```
 
 It needs no identity: it simulates its reads from the all-zeros account.
@@ -147,7 +168,7 @@ It also checks that the Registry's name points to the deployed guard, and
 that GitHub holds a SEP-55 build attestation for the wasm it runs. On
 17 December 2026 the four hashes matched for version 0.2.0, `4531e4b9…cc43`,
 on 18 December for version 0.3.0, `0ccd56cc…db49`, and on 19 December for
-version 0.4.0, `9a06ebeb…be5d`.
+version 0.4.0, `9a06ebeb…be5d`, on testnet and then on mainnet.
 
 **SEP-55.** The wasm names this repository in its metadata
 (`source_repo=github:Miracle656/veil`, with `home_domain=useveilapp.xyz`).
@@ -167,6 +188,13 @@ The same hash needs the same tools: rustc 1.100.1 and stellar-cli 30.0.1,
 listed in `expected-hashes.json` and recorded in the wasm itself
 (`stellar contract info meta`). The wasm holds no paths from the machine
 that built it.
+
+| | Mainnet |
+|---|---|
+| Registry (unverified channel) | `CDGXRABY27IUZ5Q5TCA3ALKMJL3QQYUHSD2K5M3APXPSJLCDPVZBZ6OJ` |
+| Name | `veil-price-guard`, wasm version 0.4.0 |
+| Published 0.4.0 (19 Dec) | `18439cd111e7681495a1338df2b3f9128357ac96d35f9753cca446fc1bf177e6` |
+| Name registered (19 Dec) | `82fad170f2a13795bd23d3932a64249e858c7a3a29f5cbc9411c027c4d97a6c8` |
 
 | | Testnet |
 |---|---|

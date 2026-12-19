@@ -36,7 +36,7 @@ for the web ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 
 | Idea, as named on the Ideas tab | Level | Where it stands | Try it |
 |---|---|---|---|
-| [Price guard](#price-guard) | Mild | Done, on testnet | One read from the terminal |
+| [Price guard](#price-guard) | Mild | Done, and live on Stellar mainnet | One read from the terminal |
 | [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet | `/receive/other-chain` |
 | [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | `/v2-test` |
 | [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
@@ -56,6 +56,25 @@ and Chainlink on testnet), sets aside readings that are stale or too far from
 the rest, and answers with the median when more than half agree, or with the
 mean when its two sources agree. With fewer than two fresh readings it gives no
 price at all. Its sources are fixed when it is deployed, and it has no admin.
+
+**On mainnet.** Version 0.4.0 has run on Stellar mainnet since 19 December, as
+[`CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ`](https://stellar.expert/explorer/public/contract/CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ),
+deployed in
+[`dad56af3c575cfa48f906a6881721c9ca29b9122f454d46d009580e78e4ea395`](https://stellar.expert/explorer/public/tx/dad56af3c575cfa48f906a6881721c9ca29b9122f454d46d009580e78e4ea395).
+It reads Reflector, RedStone and Chainlink for XLM, USDC, EURC, BTC and ETH,
+three sources each ([`mainnet-feeds.json`](contracts-defi/scripts/mainnet-feeds.json)),
+and on deployment it accepted all five, each from three fresh readings. It is
+named `veil-price-guard` in the mainnet Stellar Registry, and
+`scripts/verify.sh mainnet` ends in "All match". Nothing in Veil reads it yet;
+the perps markets stay on testnet. To read it, with no account and nothing sent:
+
+```bash
+stellar contract invoke --rpc-url https://mainnet.sorobanrpc.com \
+  --network-passphrase "Public Global Stellar Network ; September 2015" \
+  --source GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --send=no \
+  --id CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ \
+  -- inspect --asset '{"Other":"BTC"}'
+```
 On testnet it prices XLM, USDC, EURC, BTC and ETH.
 
 **Try it.** A read is a simulation: it is free, and nothing is sent.
@@ -101,7 +120,9 @@ and the design and limits in [ADR 0010](docs/adr/0010-price-guard.md).
 
 **Pull requests.** [#1602](https://github.com/Miracle656/veil/pull/1602), merged 17 December, and
 [#1615](https://github.com/Miracle656/veil/pull/1615), which deployed it again from the attested build, and
-[#1622](https://github.com/Miracle656/veil/pull/1622), which added BTC and ETH.
+[#1622](https://github.com/Miracle656/veil/pull/1622), which added BTC and ETH,
+[#1626](https://github.com/Miracle656/veil/pull/1626), which prepared mainnet, and
+[#1627](https://github.com/Miracle656/veil/pull/1627), version 0.4.0, deployed on mainnet.
 
 **Not done.** A screen for the guard's USDC and EURC prices. Its readings for
 XLM, BTC and ETH show on [the perps screen](#a-market-stellar-lacks-perps),
@@ -221,13 +242,15 @@ guard; [`lib/x402Seller.ts`](frontend/wallet/lib/x402Seller.ts) and
 
 ### Name it and prove it
 
-**New:** the price guard is published in the testnet Stellar Registry and named
+**New:** the price guard is published in the Stellar Registry, on testnet and on
+mainnet, and named
 `veil-price-guard`, under the Registry's open `unverified` namespace. One
 script, [`contracts-defi/scripts/verify.sh`](contracts-defi/scripts/verify.sh),
 rebuilds the guard from this source and checks that four SHA-256 hashes match:
 its own build, the hash recorded in
 [`expected-hashes.json`](contracts-defi/expected-hashes.json), the wasm the
-guard runs on testnet, and the wasm the Registry holds under that name. A CI
+guard runs on testnet or mainnet, and the wasm that network's Registry holds
+under that name. A CI
 job tests and rebuilds the guard on every change, on GitHub's Linux machines,
 and gets the same hash as the build that was deployed.
 
@@ -287,11 +310,25 @@ in agreement. GitHub's attestation for 0.3.0 comes from run
 [50191948394](https://github.com/Miracle656/veil/actions/runs/50191948394), on
 `main` at commit `0b933977a696305db958b350972a2e2b5712ef1a`; with it,
 verify.sh and verify-perps.sh both end in "All match".
+For 0.4.0, CI's Linux build gave the deployed hash,
+`9a06ebebee72b0277c3937597a205bea199f3840dcda61149991a48ac4cebe5d`, in run
+[50505630171](https://github.com/Miracle656/veil/actions/runs/50505630171) on
+#1627, and GitHub's attestation comes from run
+[50506247368](https://github.com/Miracle656/veil/actions/runs/50506247368), on
+`main` at commit `12f34ced867e58b21bae78316580c0fc3fe168c1`. On 19 December,
+verify.sh ended in "All match" on testnet and then on mainnet, where the Registry
+([`CDGXRABY27IUZ5Q5TCA3ALKMJL3QQYUHSD2K5M3APXPSJLCDPVZBZ6OJ`](https://stellar.expert/explorer/public/contract/CDGXRABY27IUZ5Q5TCA3ALKMJL3QQYUHSD2K5M3APXPSJLCDPVZBZ6OJ))
+holds `veil-price-guard` 0.4.0, published in
+[`18439cd111e7681495a1338df2b3f9128357ac96d35f9753cca446fc1bf177e6`](https://stellar.expert/explorer/public/tx/18439cd111e7681495a1338df2b3f9128357ac96d35f9753cca446fc1bf177e6),
+and the name was registered in
+[`82fad170f2a13795bd23d3932a64249e858c7a3a29f5cbc9411c027c4d97a6c8`](https://stellar.expert/explorer/public/tx/82fad170f2a13795bd23d3932a64249e858c7a3a29f5cbc9411c027c4d97a6c8).
 
 **Pull requests.** [#1604](https://github.com/Miracle656/veil/pull/1604) (the
 Registry and verify.sh) and [#1607](https://github.com/Miracle656/veil/pull/1607)
 (CI), merged 17 December, [#1615](https://github.com/Miracle656/veil/pull/1615)
-(SEP-55), and [#1622](https://github.com/Miracle656/veil/pull/1622) (0.3.0).
+(SEP-55), [#1622](https://github.com/Miracle656/veil/pull/1622) (0.3.0),
+[#1626](https://github.com/Miracle656/veil/pull/1626) (the mainnet scripts) and
+[#1627](https://github.com/Miracle656/veil/pull/1627) (0.4.0).
 
 **Not done.** The scripts and the attestation cover the price guard and the
 perps markets, not the v2 wallet's contracts. Only the guard is in the Registry.
@@ -595,7 +632,8 @@ the Android branch (#1600 and #1601).
 
 ### Live on Stellar mainnet
 
-Veil's v1 contracts are deployed and transacting on mainnet.
+Veil's v1 contracts are deployed and transacting on mainnet, and the price
+guard built for Full Orbit runs there too.
 
 | | |
 | --- | --- |
@@ -603,6 +641,7 @@ Veil's v1 contracts are deployed and transacting on mainnet.
 | Passkey-authorized payment | [`626e110b61b709afb2d85c14517e7678b95b07e4d49c34a6caff8ee51148ebcc`](https://stellar.expert/explorer/public/tx/626e110b61b709afb2d85c14517e7678b95b07e4d49c34a6caff8ee51148ebcc): a WebAuthn assertion verified on chain by `__check_auth` |
 | Soroswap aggregator swap | [`5e29e3d8cdd27ba25f510e5dbf412e9e6592dabdf761508266a8752bfd096f4f`](https://stellar.expert/explorer/public/tx/5e29e3d8cdd27ba25f510e5dbf412e9e6592dabdf761508266a8752bfd096f4f): 1 XLM to Circle USDC through a live third-party DEX |
 | Web wallet | [app.useveilapp.xyz](https://app.useveilapp.xyz): passkeys bound to an owned domain |
+| Price guard 0.4.0, from Full Orbit | [`CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ`](https://stellar.expert/explorer/public/contract/CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ): named `veil-price-guard` in the Stellar Registry, checked by `contracts-defi/scripts/verify.sh mainnet` ([Name it and prove it](#name-it-and-prove-it)) |
 
 The deployed bytecode matches this repository byte for byte.
 `contracts/expected-hashes.json` records the SHA-256 of each artifact from a

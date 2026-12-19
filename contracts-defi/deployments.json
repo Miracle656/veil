@@ -103,5 +103,22 @@
         }
       }
     }
+  },
+  "mainnet": {
+    "note": "Deployed by the owner with their own key. The contract and its wasm are paid for until ledgers 68154503 and 68154501, about 18 April 2027: extend both before then (README.md, On mainnet).",
+    "price_guard": "CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ",
+    "price_guard_wasm_sha256": "9a06ebebee72b0277c3937597a205bea199f3840dcda61149991a48ac4cebe5d",
+    "price_guard_upload_tx": "48b4c8a7f246c0b4477ddb0b59b756213126fe6521b1fd6c4771a7cd23381122",
+    "price_guard_deploy_tx": "dad56af3c575cfa48f906a6881721c9ca29b9122f454d46d009580e78e4ea395",
+    "price_guard_sources": "scripts/mainnet-feeds.json",
+    "built_with": "scripts/build.sh: soroban-sdk 30.0.0, rustc 1.100.1, stellar CLI 30.0.1",
+    "sep55_meta": "source_repo=github:Miracle656/veil, home_domain=useveilapp.xyz",
+    "deployed": "2026-12-19",
+    "registry": "CDGXRABY27IUZ5Q5TCA3ALKMJL3QQYUHSD2K5M3APXPSJLCDPVZBZ6OJ",
+    "registry_channel": "unverified",
+    "registry_name": "veil-price-guard",
+    "registry_version": "0.4.0",
+    "registry_publish_tx": "18439cd111e7681495a1338df2b3f9128357ac96d35f9753cca446fc1bf177e6",
+    "registry_register_tx": "82fad170f2a13795bd23d3932a64249e858c7a3a29f5cbc9411c027c4d97a6c8"
   }
 }
