@@ -35,6 +35,11 @@ mod test;
 
 /// Prices are reported with 14 decimals, Reflector's own precision.
 pub const DECIMALS: u32 = 14;
+/// The precision the guard asks of Chainlink's Data Feeds proxy: the 18
+/// decimals it stores every feed at, and the precision Chainlink's
+/// documentation tells consumers to ask for. The proxy serves a lower one only
+/// while it is not below the feed's minimum, which Chainlink can raise.
+const CHAINLINK_DECIMALS: u32 = 18;
 /// SEP-40 resolution, in seconds: Reflector's tick, the fastest source.
 pub const RESOLUTION: u32 = 300;
 /// The most sources one asset may have, which bounds the cost of a read.
@@ -379,12 +384,13 @@ fn read_sep40(env: &Env, feed: &Address, key: &Asset) -> Option<(i128, u64)> {
 }
 
 fn read_chainlink(env: &Env, proxy: &Address, data_id: &BytesN<32>) -> Option<(i128, u64)> {
-    // The proxy stores 18 decimals and truncates to the precision asked for.
+    // Read at the full precision and rescaled here, which drops the extra
+    // digits just as the proxy does when asked for fewer.
     let round = ChainlinkClient::new(env, proxy)
-        .try_latest_round(data_id, &DECIMALS)
+        .try_latest_round(data_id, &CHAINLINK_DECIMALS)
         .ok()?
         .ok()?;
-    Some((round.answer.to_i128()?, round.timestamp))
+    Some((rescale(round.answer.to_i128()?, CHAINLINK_DECIMALS)?, round.timestamp))
 }
 
 fn read_redstone(env: &Env, feed: &Address) -> Option<(i128, u64)> {
