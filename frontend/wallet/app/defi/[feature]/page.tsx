@@ -42,6 +42,10 @@ const BLOCK: Record<string, { title: string; text: string }> = {
     title: 'The wallet decides, not the agent',
     text: 'A shop on the list is paid. Any other is refused by the wallet’s own contract, whatever the agent asks.',
   },
+  yield: {
+    title: 'Each label says how Veil knows',
+    text: 'How much a place has lent out, who can change it and whether its code matches the published release, each with the read behind it, for you to run again.',
+  },
 }
 
 export default async function DefiFeaturePage({ params }: { params: Promise<{ feature: string }> }) {

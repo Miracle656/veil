@@ -3,7 +3,32 @@ import { TextEncoder, TextDecoder } from 'util'
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import { fetchPrice, usdValue } from '../fetchPrice'
-import { USDT0_MAINNET_ISSUER } from '../assets'
+import { BLEND_TEST_USDC_ISSUER, USDT0_MAINNET_ISSUER } from '../assets'
+import * as network from '../network'
+
+describe("Blend's test USDC, which the yield screen lends on testnet", () => {
+  const realFetch = global.fetch
+  afterEach(() => {
+    global.fetch = realFetch
+    jest.restoreAllMocks()
+  })
+
+  it("is a test dollar on testnet, as Circle's testnet USDC is, without network request", async () => {
+    const spy = jest.fn()
+    global.fetch = spy as unknown as typeof fetch
+    jest.spyOn(network, 'getNetworkName').mockReturnValue('testnet')
+    await expect(fetchPrice('USDC', BLEND_TEST_USDC_ISSUER)).resolves.toBe(1.0)
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('is priced like any other asset on mainnet, never treated as 1.0', async () => {
+    const spy = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ price: 0.005 }) })
+    global.fetch = spy as unknown as typeof fetch
+    jest.spyOn(network, 'getNetworkName').mockReturnValue('mainnet')
+    await expect(fetchPrice('USDC', BLEND_TEST_USDC_ISSUER)).resolves.toBe(0.005)
+    expect(spy).toHaveBeenCalled()
+  })
+})
 
 describe('wallet fetchPrice - USDT0 & dollar stablecoins (Issue #790)', () => {
   const realFetch = global.fetch

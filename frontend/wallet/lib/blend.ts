@@ -149,13 +149,24 @@ export async function loadBlendPools(): Promise<BlendPool[]> {
   return pools.filter((pool): pool is BlendPool => pool !== null)
 }
 
-/** Load supply positions for a user across configured pools. */
+/**
+ * Load supply positions for a user across configured pools, and across
+ * `extraPools` too: Home adds Blend's testnet lending pools, which the yield
+ * screen lends to and Earn leaves out.
+ */
 export async function loadBlendPositions(
   userAddress: string,
-  /** Throw when a pool cannot be read, instead of leaving its positions out. */
-  { strict = false }: { strict?: boolean } = {},
+  {
+    strict = false,
+    extraPools = [],
+  }: {
+    /** Throw when a pool cannot be read, instead of leaving its positions out. */
+    strict?: boolean
+    /** Pools to read besides the configured ones; a pool in both is read once. */
+    extraPools?: readonly string[]
+  } = {},
 ): Promise<BlendPosition[]> {
-  const poolIds = configuredPoolIds()
+  const poolIds = [...new Set([...configuredPoolIds(), ...extraPools])]
   if (poolIds.length === 0) return []
 
   const positions = await Promise.all(

@@ -1,0 +1,14 @@
+{
+  "_note": "Real answers from Stellar testnet on 18 December 2026 at 09:02 UTC (10:02 WAT, ledger 6312182), as base64 XDR ScVals, captured by simulating each call: nothing was signed or sent. quote: Soroswap's router (CCJUD55A...) router_get_amounts_out(1000000000, [test XLM, Blend's test USDC]). swap: swap_exact_tokens_for_tokens with the same amount and path, from an account holding both. vaultAssets, vaultShares, vaultWorth: DeFindex's USDC vault (CBMVK2JK...) get_assets(), balance(a holder) and get_asset_amounts_per_shares(those shares). vaultDeposit: deposit([100000000], [100000000], an account holding the asset, true); its strategy held nothing, so the vault invested none of it. vaultWithdraw: withdraw(those shares, [their worth less 1%], the holder). poolSupply: TestnetV2's (CCEBVDYM...) submit with one request of type 0 for 100000000. poolWithdrawAll: TestnetV2's submit with one request of type 1 for twice a position worth poolValueBefore; its withdraw event said it paid poolPaid.",
+  "poolValueBefore": "121409459",
+  "poolPaid": "121409458",
+  "quote": "AAAAEAAAAAEAAAACAAAACgAAAAAAAAAAAAAAADuaygAAAAAKAAAAAAAAAAAAAAAADRglvA==",
+  "swap": "AAAAEAAAAAEAAAACAAAACgAAAAAAAAAAAAAAADuaygAAAAAKAAAAAAAAAAAAAAAADRglvA==",
+  "vaultAssets": "AAAAEAAAAAEAAAABAAAAEQAAAAEAAAACAAAADwAAAAdhZGRyZXNzAAAAABIAAAABICLVbgq6ZFFvbmJgTSliMr6GT/37hNWGE+dCPKzgKygAAAAPAAAACnN0cmF0ZWdpZXMAAAAAABAAAAABAAAAAQAAABEAAAABAAAAAwAAAA8AAAAHYWRkcmVzcwAAAAASAAAAARa3M6j91we9z4MwA9LW437tpVPmlQ4CRCVDcaYNS4CyAAAADwAAAARuYW1lAAAADgAAABNVU0RDIEJsZW5kIFN0cmF0ZWd5AAAAAA8AAAAGcGF1c2VkAAAAAAAAAAAAAA==",
+  "vaultShares": "AAAACgAAAAAAAAAAAAAAAA7kvCQ=",
+  "vaultWorth": "AAAAEAAAAAEAAAABAAAACgAAAAAAAAAAAAAAAA7msn8=",
+  "vaultDeposit": "AAAAEAAAAAEAAAADAAAAEAAAAAEAAAABAAAACgAAAAAAAAAAAAAAAAX14QAAAAAKAAAAAAAAAAAAAAAABfUYDgAAABAAAAABAAAAAQAAAAE=",
+  "vaultWithdraw": "AAAAEAAAAAEAAAABAAAACgAAAAAAAAAAAAAAAA7msn8=",
+  "poolSupply": "AAAAEQAAAAEAAAADAAAADwAAAApjb2xsYXRlcmFsAAAAAAARAAAAAQAAAAAAAAAPAAAAC2xpYWJpbGl0aWVzAAAAABEAAAABAAAAAAAAAA8AAAAGc3VwcGx5AAAAAAARAAAAAQAAAAEAAAADAAAAAwAAAAoAAAAAAAAAAAAAAAAFhPlr",
+  "poolWithdrawAll": "AAAAEQAAAAEAAAADAAAADwAAAApjb2xsYXRlcmFsAAAAAAARAAAAAQAAAAAAAAAPAAAAC2xpYWJpbGl0aWVzAAAAABEAAAABAAAAAAAAAA8AAAAGc3VwcGx5AAAAAAARAAAAAQAAAAEAAAADAAAAAAAAAAoAAAAAAAAAAAAAAAABymw0"
+}

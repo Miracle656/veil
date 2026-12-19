@@ -1,0 +1,28 @@
+{
+  "_note": "What blend-sdk 3.3.1's PoolV2.load gave for Blend's two testnet lending pools on 18 December 2026 at 09:03:42 UTC, for the reserve of Blend's test USDC: estSupplyApy, totalSupply(), totalLiabilities() and getUtilizationFloat(). strategySupply is what DeFindex's Blend strategy (CALLOM5I...) had supplied to each, from loadUser(...).getSupply.",
+  "readAt": "2026-12-18T09:03:42.320Z",
+  "pools": [
+    {
+      "id": "CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF",
+      "name": "TestnetV2",
+      "status": 0,
+      "reserveIndex": 3,
+      "estSupplyApy": 0.1819835771327507,
+      "totalSupply": "1793563680694",
+      "totalLiabilities": "1517232383169",
+      "utilization": 0.8459318,
+      "strategySupply": "872690192415"
+    },
+    {
+      "id": "CB3447A446DY3USGWPIDXTNQHF5EX24XDQA2EN6TAZP62JTPBTNOA52Q",
+      "name": "Testnet v2.1",
+      "status": 1,
+      "reserveIndex": 3,
+      "estSupplyApy": 0.1832927847514647,
+      "totalSupply": "1161466428783",
+      "totalLiabilities": "988953809856",
+      "utilization": 0.85147,
+      "strategySupply": "0"
+    }
+  ]
+}

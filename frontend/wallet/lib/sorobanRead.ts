@@ -16,6 +16,7 @@ import {
   nativeToScVal,
   rpc as SorobanRpc,
   scValToNative,
+  xdr,
 } from '@stellar/stellar-sdk'
 
 import { inclusionFee } from './fees'
@@ -61,6 +62,62 @@ export async function simulateRead(
     const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
     if (!result?.retval) return null
     return scValToNative(result.retval)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A contract as its instance ledger entry has it: the code it runs and what it
+ * keeps in instance storage. Some facts are only there, such as whether a
+ * DeFindex vault can have its code replaced, or which backstop a Blend pool has.
+ */
+export interface ContractInstance {
+  /** The SHA-256 of the code the contract runs, in hex; null for a contract built into the network, such as a Stellar Asset Contract. */
+  wasmHash: string | null
+  /**
+   * Instance storage, as native values (scValToNative), by key: a symbol key
+   * by its name ("Admin"), a list key by its parts joined with a space
+   * ("Manager" for `[Manager]`, "AssetStrategySet 0").
+   */
+  storage: Record<string, unknown>
+}
+
+/** An instance storage key as a name: `Admin` → "Admin", `[Manager]` → "Manager", `[AssetStrategySet, 0]` → "AssetStrategySet 0". */
+export function storageKeyName(key: xdr.ScVal): string {
+  const native: unknown = scValToNative(key)
+  return Array.isArray(native) ? native.map(String).join(' ') : String(native)
+}
+
+/** Bytes as lowercase hex, such as a `BytesN<32>` hash scValToNative gave; null for anything that is not bytes. */
+export function bytesToHex(value: unknown): string | null {
+  // isView, not instanceof: a Buffer made in another realm is still bytes.
+  if (!ArrayBuffer.isView(value)) return null
+  const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** A contract-instance ledger entry, as code and storage. Throws when the entry is not a contract instance. */
+export function parseContractInstance(entry: xdr.LedgerEntryData): ContractInstance {
+  const instance = entry.contractData().val().instance()
+  const executable = instance.executable()
+  const wasmHash = executable.switch().name === 'contractExecutableWasm' ? bytesToHex(executable.wasmHash()) : null
+  const storage: Record<string, unknown> = {}
+  for (const item of instance.storage() ?? []) storage[storageKeyName(item.key())] = scValToNative(item.val())
+  return { wasmHash, storage }
+}
+
+/**
+ * Read a contract's instance entry from the ledger: no transaction, no fee.
+ *
+ * Null means "could not read", as with simulateRead: the RPC failed, or no
+ * contract has this id on the network.
+ */
+export async function readContractInstance(rpc: SorobanRpc.Server, contractId: string): Promise<ContractInstance | null> {
+  try {
+    const { entries } = await rpc.getLedgerEntries(new Contract(contractId).getFootprint())
+    const entry = entries[0]?.val
+    return entry ? parseContractInstance(entry) : null
   } catch {
     return null
   }

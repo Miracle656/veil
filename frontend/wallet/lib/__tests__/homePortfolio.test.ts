@@ -8,6 +8,7 @@ import { KNOWN_SAC_CONTRACT_IDS } from '../assets'
 import { assetOfContract, assetsOf, assetsToPrice, isRead, portfolioOf } from '../homePortfolio'
 import { EMPTY_HOME, type Home } from '../homeSnapshot'
 import { getNativeAssetContractId, getUsdcIssuer } from '../network'
+import { BLEND_TEST_USDC } from '../yield/testnet'
 
 const issuer = getUsdcIssuer()
 const usdc = `USDC:${issuer}`
@@ -44,6 +45,10 @@ describe('assetOfContract', () => {
     expect(assetOfContract(KNOWN_SAC_CONTRACT_IDS.testnet.USDC)).toEqual({ code: 'USDC', issuer })
     expect(assetOfContract(Keypair.random().publicKey())).toBeNull()
   })
+
+  it("names Blend's test USDC on testnet, which the yield screen lends", () => {
+    expect(assetOfContract(BLEND_TEST_USDC.contract)).toEqual({ code: 'USDC', issuer: BLEND_TEST_USDC.issuer })
+  })
 })
 
 describe('what needs a price', () => {
@@ -75,6 +80,16 @@ describe('portfolioOf', () => {
   it('values lent XLM, which Blend names only by its contract', () => {
     const { totalUsd } = portfolioOf({ ...known, lending: [lent(getNativeAssetContractId(), '500000000')] })
     expect(totalUsd).toBeCloseTo(25)
+  })
+
+  it("values Blend's test USDC lent from the yield screen, at its test dollar", () => {
+    const blendUsdc = `USDC:${BLEND_TEST_USDC.issuer}`
+    const { totalUsd } = portfolioOf({
+      ...known,
+      lending: [lent(BLEND_TEST_USDC.contract, '200000000')],
+      quotes: { ...known.quotes, [blendUsdc]: { price: 1, at: 1000 } },
+    })
+    expect(totalUsd).toBeCloseTo(40)
   })
 
   it('leaves out what has no price, and does not date the rest by it', () => {

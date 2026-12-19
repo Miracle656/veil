@@ -1,0 +1,25 @@
+/**
+ * A transaction that was sent, or may have been, without the network saying
+ * whether it went through: the connection failed while it was being sent or
+ * while Veil waited for it, or no answer came in time. It may still go
+ * through until its time bounds run out, so nothing about it is known until
+ * its hash is looked up.
+ *
+ * lib/sorobanTx.ts throws it. A screen that catches one says the transaction
+ * may have gone through, links it, and never says that nothing was sent.
+ * It lives on its own, with no imports, so tests that stand in for
+ * lib/sorobanTx.ts can still throw the real thing.
+ */
+export class UnconfirmedTransactionError extends Error {
+  /** The transaction's hash, to look it up by. */
+  readonly hash: string
+  /** The last moment it can go through, in Unix seconds (its time bounds' maxTime); null when it has none. */
+  readonly validUntil: number | null
+
+  constructor(message: string, hash: string, validUntil: number | null) {
+    super(message)
+    this.name = 'UnconfirmedTransactionError'
+    this.hash = hash
+    this.validUntil = validUntil
+  }
+}

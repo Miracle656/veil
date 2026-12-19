@@ -37,9 +37,18 @@ jest.mock('../wraithBase', () => ({ wraithReady: async () => {}, wraithBase: () 
 jest.mock('@veil/events', () => ({ createActivityFeed: () => ({ start: () => {}, stop: () => {} }) }))
 
 import { hydrateActivityFeed } from '../activityFeed'
-import { QUOTE_KEPT_MS, refreshActivity, refreshBalances, refreshHome, refreshQuotes } from '../homeRefresh'
+import {
+  QUOTE_KEPT_MS,
+  lendingReads,
+  refreshActivity,
+  refreshBalances,
+  refreshHome,
+  refreshLending,
+  refreshQuotes,
+} from '../homeRefresh'
 import { homeOf, updateHome } from '../homeSnapshot'
 import { getNativeAssetContractId, getUsdcIssuer } from '../network'
+import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC } from '../yield/testnet'
 
 const xlm = { code: 'XLM', issuer: null }
 const holding = (balance: string) => ({
@@ -240,6 +249,71 @@ describe('history', () => {
     global.fetch = jest.fn().mockRejectedValue(new Error('network'))
     await refreshActivity(wallet, 'spending-1')
     expect(homeOf(wallet).activity).toBeNull()
+  })
+})
+
+describe('lending', () => {
+  const testnetPools = BLEND_LENDING_POOLS_TESTNET.map((pool) => pool.id)
+  /** Blend's test USDC supplied to one of its testnet lending pools, as loadBlendPositions gives it. */
+  const lent = (poolId: string, deposited: string) => ({
+    poolId,
+    asset: BLEND_TEST_USDC.contract,
+    assetCode: BLEND_TEST_USDC.code,
+    deposited,
+    bTokenBalance: deposited,
+  })
+
+  it('on testnet, reads Blend’s two testnet lending pools for the spending account as well as the wallet', async () => {
+    const wallet = openWallet()
+    mockLending.mockImplementation(async (holder: string) =>
+      holder === 'spending-1' ? [lent(testnetPools[0], '1000000000')] : [lent('configured-pool', '20000000')])
+
+    await refreshLending(wallet, 'spending-1')
+
+    expect(testnetPools).toHaveLength(2)
+    expect(mockLending.mock.calls).toEqual([
+      [wallet, { strict: true, extraPools: testnetPools }],
+      ['spending-1', { strict: true, extraPools: testnetPools }],
+    ])
+    expect(homeOf(wallet).lending).toEqual([lent('configured-pool', '20000000'), lent(testnetPools[0], '1000000000')])
+  })
+
+  it('reads the wallet alone when no spending account is known', async () => {
+    const wallet = openWallet()
+    await refreshLending(wallet, null)
+    expect(mockLending.mock.calls).toEqual([[wallet, { strict: true, extraPools: testnetPools }]])
+    expect(homeOf(wallet).lending).toEqual([])
+  })
+
+  it('keeps the positions it knew when one holder gives no answer', async () => {
+    const wallet = openWallet()
+    mockLending.mockImplementation(async (holder: string) => (holder === 'spending-1' ? [lent(testnetPools[1], '5000000')] : []))
+    await refreshLending(wallet, 'spending-1')
+    expect(homeOf(wallet).lending).toEqual([lent(testnetPools[1], '5000000')])
+
+    mockLending.mockImplementation(async (holder: string) => {
+      if (holder === 'spending-1') throw new Error('network')
+      return []
+    })
+    await refreshLending(wallet, 'spending-1')
+    expect(homeOf(wallet).lending).toEqual([lent(testnetPools[1], '5000000')])
+  })
+
+  it('reads the spending account once when it is the wallet itself', () => {
+    expect(lendingReads('wallet-same', 'wallet-same', 'testnet')).toEqual({ holders: ['wallet-same'], extraPools: testnetPools })
+  })
+
+  it('on mainnet, reads the wallet alone, in the configured pools, as before', () => {
+    expect(lendingReads('wallet-main', 'spending-1', 'mainnet')).toEqual({ holders: ['wallet-main'], extraPools: [] })
+  })
+
+  it('reads the spending account’s positions when Home is read again', async () => {
+    const wallet = openWallet()
+    const done: string[] = []
+    await refreshHome(wallet, 'spending-1', (part) => done.push(part))
+    await settled()
+    expect(done).toContain('lending')
+    expect(mockLending.mock.calls.map(([holder]) => holder)).toEqual([wallet, 'spending-1'])
   })
 })
 

@@ -1,12 +1,14 @@
 /**
  * A piece of a DeFi screen on its block of colour (app/defi): the chains USDC
- * can come from, and what a wallet does with an agent's payments. The chains
- * are the real list. The payments are a drawn example, so they carry the test
- * shops' names and price and no balance.
+ * can come from, what a wallet does with an agent's payments, and the places
+ * Yield compares. The chains and the places are the real lists; the places
+ * carry no rate, which only the screen reads live. The payments are a drawn
+ * example, so they carry the test shops' names and price and no balance.
  */
 import { ChainMark } from '@/components/defi/ChainMark'
 import { SOURCE_CHAINS } from '@/lib/cctpChains'
 import { SHOP_PRICE_XLM } from '@/lib/x402Shop'
+import { BLEND_LENDING_POOLS_TESTNET, DEFINDEX_USDC_VAULT_TESTNET } from '@/lib/yield/testnet'
 
 /** `whole` shows every chain; otherwise the list runs off the foot of its block. */
 function Chains({ whole }: { whole: boolean }) {
@@ -45,8 +47,32 @@ function Payments() {
   )
 }
 
+/** The places the yield screen compares, as lib/yield/testnet.ts lists them, and Spectra, on mainnet only. */
+const PLACES = [
+  ...BLEND_LENDING_POOLS_TESTNET.map((pool) => ({ name: pool.name, kind: 'Blend lending pool', on: 'Testnet' })),
+  { name: DEFINDEX_USDC_VAULT_TESTNET.name, kind: 'DeFindex vault', on: 'Testnet' },
+  { name: 'Spectra', kind: 'Not on testnet', on: 'Mainnet only' },
+]
+
+function Places() {
+  return (
+    <ul className="veil-piece on-ink veil-placelist" aria-label="The places it compares">
+      {PLACES.map(({ name, kind, on }) => (
+        <li key={name} data-greyed={on === 'Mainnet only' || undefined}>
+          <span>
+            <strong>{name}</strong>
+            <span>{kind}</span>
+          </span>
+          <span>{on}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function FeaturePiece({ slug, whole = false }: { slug: string; whole?: boolean }) {
   if (slug === 'cross-chain') return <Chains whole={whole} />
   if (slug === 'agent-limits') return <Payments />
+  if (slug === 'yield') return <Places />
   return null
 }
