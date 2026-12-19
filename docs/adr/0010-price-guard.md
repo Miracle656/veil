@@ -39,14 +39,13 @@ Every lending or trading app needs a price it can trust. A single oracle is one 
 - **No single-source answer.** With fewer than two fresh readings the guard answers `None`. It does not fall back to whatever one source says.
 - **A failing source cannot fail the caller.** Every source is called with `try_`. A source that traps, returns an error, has no data or answers in an unexpected shape counts as missing. RedStone's own feeds are asked for the price and its time as two plain values, because a pair of another length would trap the guard instead. An archived source is the exception: the network restores it before the guard runs, at the caller's cost, or refuses a transaction simulated before it lapsed. So the feeds a guard reads are worth keeping alive before a demo.
 - **Fixed sources.** The sources, age limits and tolerances are set in the constructor. There is no admin and no upgrade. To change them, deploy a new guard and point consumers at it.
-- **One scale.** Every price is put on 14 decimals before comparing. SEP-40 sources are rescaled by their own `decimals()`, read on every call because RedStone's owner can change it. Chainlink is asked for 14 decimals directly.
+- **One scale.** Every price is put on 14 decimals before comparing. SEP-40 sources are rescaled by their own `decimals()`, read on every call because RedStone's owner can change it. Chainlink is asked for its full 18 decimals and rescaled the same way; versions before 0.4.0 asked it for 14 directly.
 - **SEP-40 returns `None`, never an error,** for an unknown asset or a period it has no record of.
 
 ## What it does not do
 
 - **No history.** The guard reads live. `price(asset, t)` answers only for the current period, `prices(asset, n)` returns at most one record, and `timestamp` is the start of the current 300-second period. The guard enforces each source's age limit itself, so a consumer does not need to know each provider's heartbeat.
 - **No Pyth.** Pyth on Stellar is pull-only: a backend with an API key fetches a signed update for each transaction. Its Rust crate also needs soroban-sdk 26, so it cannot share a contract with soroban-sdk 30. It can be added later as an optional source.
-- **No say over Chainlink's precision.** The guard asks Chainlink's proxy for 14 decimals. The proxy's owner sets a minimum precision for each feed: 8 for all five on 19 December 2026, read on mainnet. If Chainlink raised a feed's minimum above 14, that feed would read as Missing for good, and the asset would answer from its two other sources. A later version could ask for 18 decimals, the precision the proxy stores, and rescale.
 - **No protection beyond its sources.** If two of three providers are wrong together, the guard is wrong too. Consumers should still apply their own limits, such as a cap on how far a price may move between reads.
 
 ## `inspect`
@@ -65,7 +64,7 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 ## Built
 
-- The contract and 34 tests: agreement, one wild feed outvoted, no agreement refused, stale and future readings, a trapping source, a Chainlink error, a zero price, a source changing its decimals, RedStone's own feeds (read, outvoted, missing, stale, zero or too large, a new unit of time, new decimals, a new shape), and every constructor check.
+- The contract and 36 tests: agreement, one wild feed outvoted, no agreement refused, stale and future readings, a trapping source, a Chainlink error, Chainlink read at its full 18 decimals whatever its minimum precision, with the extra digits dropped as the proxy drops them, a zero price, a source changing its decimals, RedStone's own feeds (read, outvoted, missing, stale, zero or too large, a new unit of time, new decimals, a new shape), and every constructor check.
 - Deployed on testnet as `CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`, in transaction `0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f`.
 - Read live on 16 December 2026 at 13:55 UTC:
   - XLM: 0.11481253, the median of three fresh readings.
@@ -84,8 +83,9 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 - Prepared for mainnet on 19 December 2026. `scripts/check-sources.mjs` reads every source the way the guard does and applies the guard's rules (its own tests in `check-sources.test.mjs`); on testnet it gave the deployed guard's answers to the digit, and on mainnet it found all five assets Accepted, the widest gap 0.23 %. `deploy.sh` and `verify.sh` take the network, `deploy.sh` refuses unless every asset is Accepted from the live sources, and `registry.sh` publishes the wasm and names the guard. A rehearsal on testnet deployed `CBULU4TM4AU7EAVB7Y37TQNH25RZNW2VCURKUZ3NBGUMWFWM2PYSS4YM` with the same script, in transaction `4e833ffeb30366133f2353bf483d376abddcf9411784001a006af73e3245a942`.
 
+- Version 0.4.0, deployed on 19 December 2026 as `CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M` in transaction `f95950fc070dc4d3b1b0065b2073e5ccecc4556661969cb1eb10c028ecabcab1`, from the wasm `9a06ebebee72b0277c3937597a205bea199f3840dcda61149991a48ac4cebe5d` (uploaded in `ffeafb5ff1880be5c7766d7fa92fd1fcdd8ce9903c22f38551a4e3909d4a919c`), with `deploy.sh`. It asks Chainlink's proxy for its full 18 decimals and rescales them itself. Version 0.3.0 asked for 14, which the proxy serves only while it is not below the feed's minimum precision. Chainlink can raise that minimum (8 for all five feeds on mainnet on 19 December) but never above 18, and its documentation tells consumers to ask for 18. The prices are the same, because the proxy truncates to the precision asked for. On mainnet each feed's round read at 14 was its round read at 18 with four digits dropped. On testnet, 0.4.0 and 0.3.0 gave identical `inspect` results for all five assets. Two new tests (36 in all) cover it. In one, Chainlink stops serving below 18; it fails with 0.3.0's request. The other checks the dropped digits. The Registry's `veil-price-guard` 0.4.0 was published in `7fa99ca26488e7259170ab6f4d36c6e0f3532e1d2f425d7938d8239395d6183a`, and the name moved to this guard in `9d130ed8e4540a2bd6767b4c4b7462cb4c066858703b7625f465d2a7669c2bcf`. Guard 0.3.0 still prices the BTC and ETH markets, which read it for good. 0.4.0 is the version for mainnet.
+
 ## Not built
 
 - A screen in the app that shows guarded prices.
 - Pyth as a fourth source.
-- A version that asks Chainlink for 18 decimals.

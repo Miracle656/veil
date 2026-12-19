@@ -53,9 +53,17 @@ impl MockSep40 {
 #[repr(u32)]
 pub enum ProxyReadError {
     NoDataPresent = 50,
+    InvalidDecimals = 51,
 }
 
-/// Chainlink's proxy: stores 18 decimals and truncates to what is asked for.
+#[contracttype]
+enum ChainlinkKey {
+    MinDecimals,
+}
+
+/// Chainlink's proxy: stores 18 decimals and truncates to what is asked for,
+/// from the feed's minimum precision, which Chainlink can raise, up to 18.
+/// The minimum starts at 8, as on mainnet in December 2026.
 #[contract]
 pub struct MockChainlink;
 
@@ -64,7 +72,14 @@ impl MockChainlink {
     pub fn set(env: Env, data_id: BytesN<32>, answer_18: i128, timestamp: u64) {
         env.storage().instance().set(&data_id, &(answer_18, timestamp));
     }
+    pub fn set_min_decimals(env: Env, decimals: u32) {
+        env.storage().instance().set(&ChainlinkKey::MinDecimals, &decimals);
+    }
     pub fn latest_round(env: Env, data_id: BytesN<32>, decimals: u32) -> Result<Round, ProxyReadError> {
+        let min: u32 = env.storage().instance().get(&ChainlinkKey::MinDecimals).unwrap_or(8);
+        if decimals < min || decimals > 18 {
+            return Err(ProxyReadError::InvalidDecimals);
+        }
         let (answer, timestamp): (i128, u64) = env
             .storage()
             .instance()
@@ -351,6 +366,29 @@ fn a_chainlink_error_counts_as_missing() {
     let inspection = w.guard.inspect(&w.xlm);
     assert_eq!(inspection.readings.get(2), Some(Reading::Missing));
     assert_eq!(inspection.price, Some(usd(1190) + (usd(1192) - usd(1190)) / 2));
+}
+
+#[test]
+fn reads_chainlink_at_full_precision_whatever_its_minimum() {
+    let w = World::new();
+    w.prices(usd(1190), usd(1192), usd(1195));
+    // Chainlink stops serving this feed below its full 18 decimals.
+    w.chainlink.set_min_decimals(&18);
+    assert!(w.chainlink.try_latest_round(&w.xlm_id, &DECIMALS).is_err());
+    let inspection = w.guard.inspect(&w.xlm);
+    assert_eq!(inspection.readings.get(2), Some(Reading::Fresh(usd(1195), NOW - 20 * HOUR)));
+    assert_eq!(inspection.price, Some(usd(1192)));
+}
+
+#[test]
+fn drops_chainlinks_extra_digits_as_the_proxy_does() {
+    let w = World::new();
+    w.prices(usd(1190), usd(1192), usd(1195));
+    // Four digits past the guard's 14 decimals, which the guard drops.
+    w.chainlink.set(&w.xlm_id, &(usd(1195) * 10_000 + 9_999), &(NOW - HOUR));
+    let at_14 = w.chainlink.latest_round(&w.xlm_id, &DECIMALS).answer.to_i128();
+    assert_eq!(at_14, Some(usd(1195)));
+    assert_eq!(w.guard.inspect(&w.xlm).readings.get(2), Some(Reading::Fresh(usd(1195), NOW - HOUR)));
 }
 
 #[test]

@@ -31,12 +31,15 @@ is in [ADR 0010](../docs/adr/0010-price-guard.md).
 
 ### On testnet
 
-Version 0.3.0, `CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`
+Version 0.4.0, `CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M`
 ([deployments.json](deployments.json), sources in
 [scripts/testnet-feeds.json](scripts/testnet-feeds.json)), deployed on
-18 December 2026 from the build that CI attests ([Prove it](#prove-it)). For
+19 December 2026 from the build that CI attests ([Prove it](#prove-it)). For
 BTC and ETH it reads RedStone's own contract for the asset
-(`Source::RedStone`).
+(`Source::RedStone`). It asks Chainlink for its full 18 decimals, as Chainlink's
+documentation says to, and rescales them itself. Version 0.3.0,
+`CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`, asked for 14, which works only while
+Chainlink serves a feed that low; it still prices the BTC and ETH markets.
 
 The 17 December guard, `CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD` (version 0.2.0),
 reads XLM, USDC and EURC only. It still answers, and the XLM perps market
@@ -55,7 +58,7 @@ Read a price, and the working behind it (simulation only, no fee):
 
 ```
 stellar contract invoke --network testnet --source <any identity> \
-  --id CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55 \
+  --id CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M \
   -- inspect --asset '{"Stellar":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"}'
 ```
 
@@ -106,10 +109,9 @@ VEIL_GUARD=<guard id> scripts/verify.sh mainnet         # until deployments.json
 ```
 
 `VEIL_DRY_RUN=1` in front of either script runs its checks and simulates,
-sending nothing. On 19 December 2026 both dry runs passed on mainnet, and
-`deploy.sh` deployed a rehearsal guard on testnet,
-`CBULU4TM4AU7EAVB7Y37TQNH25RZNW2VCURKUZ3NBGUMWFWM2PYSS4YM`, which answered
-exactly as the live one for all five assets.
+sending nothing. On 19 December 2026 both dry runs passed on mainnet with
+version 0.4.0, and `deploy.sh` deployed testnet's 0.4.0 guard, which answered
+exactly as 0.3.0 for all five assets.
 
 Deploying costs about 27 XLM, and `deploy.sh` wants 30 in the account first.
 Most of it is rent: the wasm and the contract are each paid for 2,073,600
@@ -120,7 +122,7 @@ can reach at most 3,110,400 ledgers (180 days):
 NET=(--rpc-url https://mainnet.sorobanrpc.com --network-passphrase "Public Global Stellar Network ; September 2015")
 stellar contract extend "${NET[@]}" --source <identity> --durability persistent --ledgers-to-extend 3000000 --id <guard id>
 stellar contract extend "${NET[@]}" --source <identity> --durability persistent --ledgers-to-extend 3000000 \
-  --wasm-hash 0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49
+  --wasm-hash 9a06ebebee72b0277c3937597a205bea199f3840dcda61149991a48ac4cebe5d
 ```
 
 ### Prove it
@@ -144,7 +146,8 @@ its SHA-256 with:
 It also checks that the Registry's name points to the deployed guard, and
 that GitHub holds a SEP-55 build attestation for the wasm it runs. On
 17 December 2026 the four hashes matched for version 0.2.0, `4531e4b9…cc43`,
-and on 18 December for version 0.3.0, `0ccd56cc…db49`.
+on 18 December for version 0.3.0, `0ccd56cc…db49`, and on 19 December for
+version 0.4.0, `9a06ebeb…be5d`.
 
 **SEP-55.** The wasm names this repository in its metadata
 (`source_repo=github:Miracle656/veil`, with `home_domain=useveilapp.xyz`).
@@ -154,7 +157,7 @@ the deployed contract leads to the run and the commit that built it:
 
 ```
 stellar contract info build --network testnet \
-  --contract-id CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55
+  --contract-id CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M
 ```
 
 That command shows the run; it does not check the source. `verify.sh` does
@@ -168,7 +171,9 @@ that built it.
 | | Testnet |
 |---|---|
 | Registry (unverified channel) | `CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S` |
-| Name | `veil-price-guard`, wasm version 0.3.0 |
+| Name | `veil-price-guard`, wasm version 0.4.0 |
+| Published 0.4.0 (19 Dec) | `7fa99ca26488e7259170ab6f4d36c6e0f3532e1d2f425d7938d8239395d6183a` |
+| Name moved to guard 0.4.0 (19 Dec) | `9d130ed8e4540a2bd6767b4c4b7462cb4c066858703b7625f465d2a7669c2bcf` |
 | Published 0.3.0 (18 Dec) | `8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257` |
 | Name moved to guard 0.3.0 (18 Dec) | `524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3` |
 | Published 0.2.0 (17 Dec) | `6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86` |
@@ -184,7 +189,7 @@ the Registry's governance, so this one carries the prefix.
 ### Build, test, deploy
 
 ```
-cargo test -p veil-price-guard              # 34 tests
+cargo test -p veil-price-guard              # 36 tests
 node --test scripts/check-sources.test.mjs  # the source check keeps the guard's rules
 scripts/build.sh                            # prints target/wasm32v1-none/release/veil_price_guard.wasm
 node scripts/check-sources.mjs testnet      # what the guard would answer now from the live sources

@@ -20,7 +20,10 @@ test('reads each kind of source as the guard does', () => {
   const t = 1_797_687_600n
   assert.deepEqual(fromSep40(11_955_188n, t, 8), { price: 11_955_188_000_000n, timestamp: t })
   assert.equal(fromSep40(1n, t, 53), null)
-  assert.deepEqual(fromChainlink(4_715_228_000_000_000_000n, t), { price: 4_715_228_000_000_000_000n, timestamp: t })
+  // Chainlink's BTC round on mainnet, 19 December 2026, read at 18 decimals;
+  // the proxy gave 4_715_228_761_930_352_300 when asked for 14.
+  assert.deepEqual(fromChainlink(47_152_287_619_303_523_000_000n, t), { price: 4_715_228_761_930_352_300n, timestamp: t })
+  assert.equal(fromChainlink(119_444_815_689_569_999n, t).price, 11_944_481_568_956n) // extra digits dropped
   assert.equal(fromChainlink(2n ** 127n, t), null) // an I256 past the i128
   assert.deepEqual(fromRedStone(4_723_016_832_098n, 1_797_687_600_999n, 8n), {
     price: 4_723_016_832_098_000_000n,

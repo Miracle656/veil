@@ -63,7 +63,7 @@ On testnet it prices XLM, USDC, EURC, BTC and ETH.
 ```bash
 stellar keys generate judge --network testnet --fund   # or use any testnet identity you have
 stellar contract invoke --network testnet --source judge \
-  --id CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55 \
+  --id CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M \
   -- inspect --asset '{"Stellar":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"}'
 ```
 
@@ -79,12 +79,19 @@ for each asset. The refusals, such
 as a wild feed being outvoted or no two feeds agreeing, are covered by
 `cargo test` in `contracts-defi/`.
 
-**Proof.** The guard, version 0.3.0,
+**Proof.** The guard, version 0.4.0,
+[`CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M`](https://stellar.expert/explorer/testnet/contract/CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M),
+deployed on 19 December in
+[`f95950fc070dc4d3b1b0065b2073e5ccecc4556661969cb1eb10c028ecabcab1`](https://stellar.expert/explorer/testnet/tx/f95950fc070dc4d3b1b0065b2073e5ccecc4556661969cb1eb10c028ecabcab1),
+from the build that CI attests ([Name it and prove it](#name-it-and-prove-it)).
+It asks Chainlink for its full 18 decimals, so Chainlink cannot drop out by
+no longer serving a lower precision, and it answered exactly as 0.3.0 for all
+five assets. Version 0.3.0,
 [`CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`](https://stellar.expert/explorer/testnet/contract/CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55),
 deployed on 18 December in
 [`206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf`](https://stellar.expert/explorer/testnet/tx/206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf),
-from the build that CI attests ([Name it and prove it](#name-it-and-prove-it)).
-It added BTC and ETH. The 17 December guard, [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD),
+added BTC and ETH, and still prices the BTC and ETH markets, which read it for
+good. The 17 December guard, [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD),
 deployed in [`ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92`](https://stellar.expert/explorer/testnet/tx/ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92),
 reads XLM, USDC and EURC, and still prices the XLM market, which reads it for good.
 The first guard, [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5), deployed on 16 December in
@@ -237,7 +244,7 @@ Its last line says whether everything matches. The attestation alone, with no
 toolchain:
 
 ```bash
-stellar contract info build --network testnet --contract-id CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55
+stellar contract info build --network testnet --contract-id CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M
 ```
 
 More in [contracts-defi/README.md](contracts-defi/README.md#prove-it).
@@ -249,9 +256,13 @@ testnet, `fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a`,
 checks that each market reads the guard and the settings recorded for it, and checks the attestation. CI
 attests it with the guard's when it lands on `main`. The markets are not in the Registry.
 
-**Proof.** The Registry holds `veil-price-guard` version 0.3.0, published on 18 December in
-[`8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257`](https://stellar.expert/explorer/testnet/tx/8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257),
-and its name points to guard 0.3.0 since
+**Proof.** The Registry holds `veil-price-guard` version 0.4.0, published on 19 December in
+[`7fa99ca26488e7259170ab6f4d36c6e0f3532e1d2f425d7938d8239395d6183a`](https://stellar.expert/explorer/testnet/tx/7fa99ca26488e7259170ab6f4d36c6e0f3532e1d2f425d7938d8239395d6183a),
+and its name points to guard 0.4.0 since
+[`9d130ed8e4540a2bd6767b4c4b7462cb4c066858703b7625f465d2a7669c2bcf`](https://stellar.expert/explorer/testnet/tx/9d130ed8e4540a2bd6767b4c4b7462cb4c066858703b7625f465d2a7669c2bcf).
+Version 0.3.0 was published on 18 December in
+[`8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257`](https://stellar.expert/explorer/testnet/tx/8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257)
+and named in
 [`524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3`](https://stellar.expert/explorer/testnet/tx/524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3).
 Version 0.2.0 was published on 17 December in
 [`6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86`](https://stellar.expert/explorer/testnet/tx/6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86)
@@ -536,6 +547,7 @@ run locally only, for now.
 
 | What | Address | Since |
 |---|---|---|
+| Price guard 0.4.0, named in the Registry | [`CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M`](https://stellar.expert/explorer/testnet/contract/CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M) | 19 Dec, new |
 | Perps market, BTC/USD | [`CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC`](https://stellar.expert/explorer/testnet/contract/CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC) | 18 Dec, new |
 | Perps market, ETH/USD | [`CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR`](https://stellar.expert/explorer/testnet/contract/CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR) | 18 Dec, new |
 | Price guard 0.3.0, read by the BTC and ETH markets | [`CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`](https://stellar.expert/explorer/testnet/contract/CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55) | 18 Dec, new |

@@ -30,6 +30,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const DECIMALS = 14n
+/** The precision the guard asks of Chainlink's proxy: the 18 decimals it stores. */
+export const CHAINLINK_DECIMALS = 18n
 export const MAX_CLOCK_SKEW = 60n
 const I128_MAX = 2n ** 127n - 1n
 const I128_MIN = -(2n ** 127n)
@@ -85,9 +87,11 @@ export function fromSep40(price, timestamp, decimals) {
   return p === null ? null : { price: p, timestamp }
 }
 
-/** `read_chainlink`: an I256 answer, asked for at 14 decimals, that must fit an i128. */
+/** `read_chainlink`: an I256 answer at 18 decimals that must fit an i128, put on the guard's 14. */
 export function fromChainlink(answer, timestamp) {
-  return fitsI128(answer) ? { price: answer, timestamp } : null
+  if (!fitsI128(answer)) return null
+  const p = rescale(answer, CHAINLINK_DECIMALS)
+  return p === null ? null : { price: p, timestamp }
 }
 
 /** `read_redstone`: a U256 price that must fit an i128, u64 decimals that must fit a u32, and time in milliseconds. */
@@ -255,7 +259,7 @@ async function main() {
       const [proxy, dataId] = source.Chainlink
       ;[id, , maxAge] = source.Chainlink
       name = 'Chainlink'
-      const args = [xdr.ScVal.scvBytes(Buffer.from(dataId, 'hex')), xdr.ScVal.scvU32(Number(DECIMALS))]
+      const args = [xdr.ScVal.scvBytes(Buffer.from(dataId, 'hex')), xdr.ScVal.scvU32(Number(CHAINLINK_DECIMALS))]
       const r = await call(proxy, 'latest_round', args)
       const round = r ? struct(r, { answer: 'scvI256', round_id: 'scvU64', timestamp: 'scvU64' }) : null
       if (r && !round) note('latest_round: not the Round the guard reads')
