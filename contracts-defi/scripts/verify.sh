@@ -1,38 +1,59 @@
 #!/usr/bin/env bash
-# Checks that the price guard running on testnet is built from this source,
+# Checks that the price guard deployed on a network is built from this source,
 # and that the Stellar Registry's name for it points at it. Reads only: no
-# transaction and no fee.
+# transaction, no fee and no identity.
 #
-#   scripts/verify.sh <identity>          (from contracts-defi/)
+#   scripts/verify.sh [testnet|mainnet]                (from contracts-defi/)
+#   scripts/verify.sh <reader> [testnet|mainnet]
 #
-# <identity> is any Stellar CLI identity (`stellar keys ls`) whose account
-# exists on testnet. It only signs simulations of reads from the Registry.
+# The network is testnet unless mainnet is named. <reader> is optional: a CLI
+# identity or any G-address to simulate the Registry reads from. By default it
+# is the all-zeros account, which a simulation accepts without funds or keys.
 #
-# It compares the wasm's SHA-256 three ways:
+# It compares the wasm's SHA-256 four ways:
 #   1. built here, from this checkout, with scripts/build.sh;
-#   2. run by the deployed guard, read from the ledger;
-#   3. published in the testnet Registry under the guard's name, whose
+#   2. recorded in expected-hashes.json;
+#   3. run by the deployed guard, read from the ledger;
+#   4. published in that network's Registry under the guard's name, whose
 #      registered address must also be the deployed guard.
 # Then it checks the build's SEP-55 attestation: the wasm names this
 # repository in its metadata, and GitHub holds an attestation that a workflow
 # run in it built exactly this wasm (`stellar contract info build`).
 #
+# The guard is the one deployments.json records for the network. Before it is
+# recorded there, VEIL_GUARD=<contract id> checks another.
+#
 # The same hash needs the same tools: the versions in expected-hashes.json,
 # which the wasm also records (`stellar contract info meta`).
 set -euo pipefail
 
-IDENTITY="${1:?usage: verify.sh <identity>}"
-NET=testnet
+case "${1:-}" in
+  testnet | mainnet) NETWORK="$1" READ_AS="${2:-}" ;;
+  *) READ_AS="${1:-}" NETWORK="${2:-testnet}" ;;
+esac
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/network.sh
+source scripts/network.sh "$NETWORK"
+READ_AS="${READ_AS:-$READER}"
 
 field() { sed -n "s/.*\"$1\": \"\\([^\"]*\\)\".*/\\1/p" "$2" | head -1; }
-GUARD="$(field price_guard deployments.json)"
-REGISTRY="$(field registry deployments.json)"
-NAME="$(field registry_name deployments.json)"
 WANT_RUSTC="$(field rustc expected-hashes.json)"
 WANT_CLI="$(field stellar_cli expected-hashes.json)"
 EXPECTED="$(field veil_price_guard.wasm expected-hashes.json)"
+RECORDED="$(python3 -I -c 'import json, sys
+print(json.load(open("deployments.json")).get(sys.argv[1], {}).get("price_guard", ""))' "$NETWORK")"
+GUARD="${VEIL_GUARD:-$RECORDED}"
+if [ -z "$GUARD" ]; then
+  echo "deployments.json records no price guard on $NETWORK yet." >&2
+  echo "Set VEIL_GUARD=<contract id> to check one before it is recorded." >&2
+  exit 1
+fi
 
+if ! command -v rustc >/dev/null; then
+  echo "verify.sh rebuilds the guard from source: put rustc $WANT_RUSTC, with the" >&2
+  echo "wasm32v1-none target, on the PATH first." >&2
+  exit 1
+fi
 HAVE_RUSTC="$(rustc --version | cut -d' ' -f2)"
 HAVE_CLI="$(stellar --version | head -1 | cut -d' ' -f2)"
 if [ "$HAVE_RUSTC" != "$WANT_RUSTC" ] || [ "$HAVE_CLI" != "$WANT_CLI" ]; then
@@ -42,35 +63,35 @@ if [ "$HAVE_RUSTC" != "$WANT_RUSTC" ] || [ "$HAVE_CLI" != "$WANT_CLI" ]; then
   echo
 fi
 
-sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 read_registry() {
-  stellar contract invoke --network "$NET" --source "$IDENTITY" --id "$REGISTRY" --send=no -- "$@" 2>/dev/null | tr -d '"'
+  stellar contract invoke --id "$REGISTRY" --source "$READ_AS" "${NET_ARGS[@]}" --send=no \
+    -- "$@" 2>/dev/null | tr -d '"' || true
 }
 
 BUILT="$(sha256 "$(scripts/build.sh 2>/dev/null)")"
-ONCHAIN="$(stellar contract info hash --contract-id "$GUARD" --network "$NET" 2>/dev/null)"
-REGISTERED="$(read_registry fetch_hash --wasm_name "$NAME")"
-NAMED="$(read_registry fetch_contract_id --contract_name "$NAME")"
+ONCHAIN="$(stellar contract info hash --contract-id "$GUARD" "${NET_ARGS[@]}" 2>/dev/null || true)"
+REGISTERED="$(read_registry fetch_hash --wasm_name "$GUARD_NAME")"
+NAMED="$(read_registry fetch_contract_id --contract_name "$GUARD_NAME")"
 
 printf '%-30s %s\n' \
   "Built here from source" "$BUILT" \
   "Recorded in expected-hashes" "$EXPECTED" \
-  "Run by the guard on testnet" "$ONCHAIN" \
+  "Run by the guard on $NETWORK" "$ONCHAIN" \
   "Published in the Registry" "$REGISTERED" \
-  "Registry name $NAME" "$NAMED"
+  "Registry name $GUARD_NAME" "$NAMED"
 echo
 
 ok=1
 [ "$BUILT" = "$EXPECTED" ] || { echo "MISMATCH: this build is not the recorded one."; ok=0; }
-[ "$ONCHAIN" = "$BUILT" ] || { echo "MISMATCH: the guard on testnet does not run this source."; ok=0; }
+[ "$ONCHAIN" = "$BUILT" ] || { echo "MISMATCH: the guard on $NETWORK does not run this source."; ok=0; }
 [ "$REGISTERED" = "$ONCHAIN" ] || { echo "MISMATCH: the Registry's hash is not the wasm the guard runs."; ok=0; }
-[ "$NAMED" = "$GUARD" ] || { echo "MISMATCH: the Registry's name points to another contract."; ok=0; }
+[ "$NAMED" = "$GUARD" ] || { echo "MISMATCH: the Registry's name points to another contract, or to none."; ok=0; }
 
 # SEP-55: the CLI reads `source_repo` from the wasm on the ledger, fetches
 # GitHub's attestation for its hash, and checks that it names this wasm and
 # this repository. It prints the workflow run and commit that built it.
 echo "SEP-55 build attestation:"
-if stellar contract info build --contract-id "$GUARD" --network "$NET" 2>&1 | sed 's/^/  /'; then
+if stellar contract info build --contract-id "$GUARD" "${NET_ARGS[@]}" 2>&1 | sed 's/^/  /'; then
   echo
 else
   echo
@@ -80,7 +101,7 @@ else
 fi
 
 if [ "$ok" = 1 ]; then
-  echo "All match: $NAME ($GUARD) on testnet runs this source, and GitHub attests the build."
+  echo "All match: $GUARD_NAME ($GUARD) on $NETWORK runs this source, and GitHub attests the build."
 else
   exit 1
 fi

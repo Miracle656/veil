@@ -232,7 +232,7 @@ to the commit and the run that built it. verify.sh checks that too.
 
 **Try it.** From `contracts-defi/`, with the toolchain recorded in
 `expected-hashes.json` (Rust 1.100.1 with the `wasm32v1-none` target, Stellar
-CLI 30.0.1), run `scripts/verify.sh judge`. It only reads and sends nothing.
+CLI 30.0.1), run `scripts/verify.sh`. It needs no account, only reads and sends nothing.
 Its last line says whether everything matches. The attestation alone, with no
 toolchain:
 

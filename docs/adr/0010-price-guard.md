@@ -1,6 +1,6 @@
 # ADR 0010: Price guard, a SEP-40 feed that answers only when oracles agree
 
-Status: accepted, on testnet. Nothing here is on mainnet.
+Status: accepted, on testnet. Ready for mainnet since 19 December 2026; not deployed there yet.
 Date: 2026-12-16
 
 ## Decision
@@ -28,6 +28,8 @@ On testnet the sources are:
 
 RedStone and Chainlink publish when the price moves 0.5 % or after about a day, so a healthy reading can be most of a day old. A single age limit for every source would either let Reflector go stale or throw away healthy Chainlink rounds, so each source has its own.
 
+On mainnet the sources are Reflector's CEX and DEX feed, RedStone's SEP-40 adapter and its BTC and ETH feeds, and Chainlink's Data Feeds proxy, with the same age limits and tolerances (`contracts-defi/scripts/mainnet-feeds.json`). RedStone prices EURC on mainnet, so there every asset has three sources. Mainnet pays rent for at least 120 days up front, so the constructor's 90-day extension does nothing there; the owner extends the guard and its wasm before those days run out.
+
 ## Why
 
 Every lending or trading app needs a price it can trust. A single oracle is one point of failure: if it stalls, gets a unit wrong or is manipulated, the app acts on a bad price. No deployed SEP-40 contract on Stellar takes the median of several providers (research, 15 December 2026). The guard is that contract, and Veil's own perps market will be priced by it.
@@ -44,6 +46,7 @@ Every lending or trading app needs a price it can trust. A single oracle is one 
 
 - **No history.** The guard reads live. `price(asset, t)` answers only for the current period, `prices(asset, n)` returns at most one record, and `timestamp` is the start of the current 300-second period. The guard enforces each source's age limit itself, so a consumer does not need to know each provider's heartbeat.
 - **No Pyth.** Pyth on Stellar is pull-only: a backend with an API key fetches a signed update for each transaction. Its Rust crate also needs soroban-sdk 26, so it cannot share a contract with soroban-sdk 30. It can be added later as an optional source.
+- **No say over Chainlink's precision.** The guard asks Chainlink's proxy for 14 decimals. The proxy's owner sets a minimum precision for each feed: 8 for all five on 19 December 2026, read on mainnet. If Chainlink raised a feed's minimum above 14, that feed would read as Missing for good, and the asset would answer from its two other sources. A later version could ask for 18 decimals, the precision the proxy stores, and rescale.
 - **No protection beyond its sources.** If two of three providers are wrong together, the guard is wrong too. Consumers should still apply their own limits, such as a cap on how far a price may move between reads.
 
 ## `inspect`
@@ -79,7 +82,10 @@ Veil's own contract, not audited. It holds no funds and has no admin.
 
 - On 18 December 2026, the RedStone contracts, code and price records that the XLM, BTC and ETH reads touch, and that would have been archived within two months, were extended to ledger 7305773 or later. RedStone's shared feed code would otherwise have been archived around 26 December.
 
+- Prepared for mainnet on 19 December 2026. `scripts/check-sources.mjs` reads every source the way the guard does and applies the guard's rules (its own tests in `check-sources.test.mjs`); on testnet it gave the deployed guard's answers to the digit, and on mainnet it found all five assets Accepted, the widest gap 0.23 %. `deploy.sh` and `verify.sh` take the network, `deploy.sh` refuses unless every asset is Accepted from the live sources, and `registry.sh` publishes the wasm and names the guard. A rehearsal on testnet deployed `CBULU4TM4AU7EAVB7Y37TQNH25RZNW2VCURKUZ3NBGUMWFWM2PYSS4YM` with the same script, in transaction `4e833ffeb30366133f2353bf483d376abddcf9411784001a006af73e3245a942`.
+
 ## Not built
 
 - A screen in the app that shows guarded prices.
 - Pyth as a fourth source.
+- A version that asks Chainlink for 18 decimals.
