@@ -48,7 +48,7 @@ jobs:
 
       # ── Install Node dependencies (stellar-sdk for smoke script) ──────────
       - name: Install stellar-sdk
-        run: npm install @stellar/stellar-sdk
+        run: npm ci
 
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
