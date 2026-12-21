@@ -59,7 +59,7 @@ import { useTheme } from '../../hooks/useTheme';
 import type { ThemeColors } from '../../lib/theme';
 import { fontFamily } from '../../theme/typography';
 import { formatNaira } from '../../lib/billFlow';
-import { setCashOutHandoff, openCashOutHandoff } from '../../lib/cashOutHandoff';
+import { openCashOutHandoff } from '../../lib/cashOutHandoff';
 
 /**
  * Agent chat (`/agent`) — the assistant can read, explain, and *propose*, but it
