@@ -5,8 +5,8 @@ import {
   type ChatTurn,
   type LlmProvider,
 } from './llm.js'
-import { HORIZON_URL, NETWORK, NETWORK_PASSPHRASE, SOROBAN_RPC_URL } from './network.js'
-import { classifyBalances, describeAsset, getRegisteredAsset } from './assets.js'
+import { HORIZON_URL, NETWORK, NETWORK_PASSPHRASE, SOROBAN_RPC_URL, type StellarNetwork } from './network.js'
+import { classifyBalances, describeAsset, getAssetIssuer, getRegisteredAsset } from './assets.js'
 import { getPrice } from './price.js'
 import { buildPayment, getBalances } from './txBuilder.js'
 import { getTrendingActivity } from './trending.js'
@@ -253,8 +253,8 @@ export const TOOL_REGISTRY: VeilTool[] = [
     input_schema: {
       type: 'object' as const,
       properties: {
-        from_asset: { type: 'string', description: 'Asset code to sell: XLM, USDC, EURC or AQUA' },
-        to_asset: { type: 'string', description: 'Asset code to buy: XLM, USDC, EURC or AQUA' },
+        from_asset: { type: 'string', description: 'Asset code to sell: XLM, USDC, USDT0, USDY, EURC or AQUA. Issued assets are accepted only on networks where they are registered.' },
+        to_asset: { type: 'string', description: 'Asset code to buy: XLM, USDC, USDT0, USDY, EURC or AQUA. Issued assets are accepted only on networks where they are registered.' },
         amount: { type: 'string', description: 'Amount of from_asset to sell, e.g. "10" (omit if the user did not say)' },
       },
       required: ['from_asset', 'to_asset'],
@@ -856,8 +856,24 @@ export interface CashOutIntent {
   rate: number
 }
 
-/** Assets the apps' Swap screens offer. */
-const SWAP_CODES = new Set(['XLM', 'USDC', 'EURC', 'AQUA'])
+/** Keep this destination list in sync with frontend/mobile/lib/swapAssets.ts. */
+export const SWAP_DEST_CODES = ['USDC', 'USDT0', 'USDY', 'EURC', 'AQUA'] as const
+
+/** The Swap screen filters registered destinations for the active network. */
+export function getSupportedSwapCodes(network: StellarNetwork): Set<string> {
+  return new Set(['XLM', ...SWAP_DEST_CODES.filter((code) => getAssetIssuer(code, network) !== null)])
+}
+
+export function isSupportedSwapPair(
+  from: string,
+  to: string,
+  network: StellarNetwork = NETWORK,
+): boolean {
+  const supported = getSupportedSwapCodes(network)
+  return supported.has(from) && supported.has(to) && from !== to
+}
+
+const SWAP_CODES = getSupportedSwapCodes(NETWORK)
 
 /**
  * Run a single agent turn. Used internally by both the server and createVeilAgent.
@@ -1125,8 +1141,10 @@ export async function runAgent(
         const from = String(input.from_asset ?? '').trim().toUpperCase()
         const to = String(input.to_asset ?? '').trim().toUpperCase()
         const amount = input.amount === undefined ? undefined : String(input.amount).trim()
-        if (!SWAP_CODES.has(from) || !SWAP_CODES.has(to) || from === to) {
-          return JSON.stringify({ error: 'Swaps support XLM, USDC, EURC and AQUA, between two different assets.' })
+        if (!isSupportedSwapPair(from, to, NETWORK)) {
+          return JSON.stringify({
+            error: `Swaps support ${Array.from(SWAP_CODES).join(', ')} on ${NETWORK}, between two different assets.`,
+          })
         }
         if (amount !== undefined && !/^\d+(\.\d{1,7})?$/.test(amount)) {
           return JSON.stringify({ error: 'amount must be a plain number like "10" or "2.5"' })
