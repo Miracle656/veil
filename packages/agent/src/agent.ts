@@ -93,6 +93,25 @@ function resolveConfig(config: AgentConfig): ResolvedConfig {
 /** Model rounds per user message before the agent gives up. */
 const MAX_TOOL_ROUNDS = 8
 
+/** Keep this destination list in sync with frontend/mobile/lib/swapAssets.ts. */
+export const SWAP_DEST_CODES = ['USDC', 'USDT0', 'USDY', 'EURC', 'AQUA'] as const
+
+/** The Swap screen filters registered destinations for the active network. */
+export function getSupportedSwapCodes(network: StellarNetwork): Set<string> {
+  return new Set(['XLM', ...SWAP_DEST_CODES.filter((code) => getAssetIssuer(code, network) !== null)])
+}
+
+export function isSupportedSwapPair(
+  from: string,
+  to: string,
+  network: StellarNetwork = NETWORK,
+): boolean {
+  const supported = getSupportedSwapCodes(network)
+  return supported.has(from) && supported.has(to) && from !== to
+}
+
+const SWAP_CODES = getSupportedSwapCodes(NETWORK)
+
 // ── Tools ────────────────────────────────────────────────────────────────────
 
 /**
@@ -253,8 +272,8 @@ export const TOOL_REGISTRY: VeilTool[] = [
     input_schema: {
       type: 'object' as const,
       properties: {
-        from_asset: { type: 'string', description: 'Asset code to sell: XLM, USDC, USDT0, USDY, EURC or AQUA. Issued assets are accepted only on networks where they are registered.' },
-        to_asset: { type: 'string', description: 'Asset code to buy: XLM, USDC, USDT0, USDY, EURC or AQUA. Issued assets are accepted only on networks where they are registered.' },
+        from_asset: { type: 'string', description: `Asset code to sell on ${NETWORK}: ${Array.from(SWAP_CODES).join(', ')}` },
+        to_asset: { type: 'string', description: `Asset code to buy on ${NETWORK}: ${Array.from(SWAP_CODES).join(', ')}` },
         amount: { type: 'string', description: 'Amount of from_asset to sell, e.g. "10" (omit if the user did not say)' },
       },
       required: ['from_asset', 'to_asset'],
@@ -856,24 +875,7 @@ export interface CashOutIntent {
   rate: number
 }
 
-/** Keep this destination list in sync with frontend/mobile/lib/swapAssets.ts. */
-export const SWAP_DEST_CODES = ['USDC', 'USDT0', 'USDY', 'EURC', 'AQUA'] as const
 
-/** The Swap screen filters registered destinations for the active network. */
-export function getSupportedSwapCodes(network: StellarNetwork): Set<string> {
-  return new Set(['XLM', ...SWAP_DEST_CODES.filter((code) => getAssetIssuer(code, network) !== null)])
-}
-
-export function isSupportedSwapPair(
-  from: string,
-  to: string,
-  network: StellarNetwork = NETWORK,
-): boolean {
-  const supported = getSupportedSwapCodes(network)
-  return supported.has(from) && supported.has(to) && from !== to
-}
-
-const SWAP_CODES = getSupportedSwapCodes(NETWORK)
 
 /**
  * Run a single agent turn. Used internally by both the server and createVeilAgent.
