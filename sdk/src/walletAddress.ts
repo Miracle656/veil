@@ -16,13 +16,15 @@ import { StrKey, xdr, hash as stellarHash } from '@stellar/stellar-sdk';
  *
  * @param factoryId        The factory contract's Stellar StrKey.
  * @param publicKeyBytes   The user's uncompressed P-256 public key (65 bytes: 0x04 ‖ x ‖ y).
- * @param networkPassphrase Stellar network passphrase. Defaults to testnet.
+ * @param networkPassphrase Stellar network passphrase. Required — a defaulted
+ *                          testnet passphrase silently derives the wrong address
+ *                          when a caller forgets to pass the active network.
  * @returns The wallet's Stellar contract address in StrKey format.
  */
 export function computeWalletAddress(
     factoryId: string,
     publicKeyBytes: Uint8Array,
-    networkPassphrase = 'Test SDF Network ; September 2015'
+    networkPassphrase: string
 ): string {
     // Step 1: Hash the 65-byte public key → 32-byte salt.
     //   The factory contract calls env.crypto().sha256(&public_key_bytes) for the same reason:
