@@ -90,6 +90,14 @@ export function nextMessageId(prefix = 'm'): string {
   return `${prefix}-${messageCounter}`;
 }
 
+/** Turn a prepared cash-out reply into the in-thread hand-off message. */
+export function createCashOutMessage(
+  text: string,
+  intent: CashOutIntent,
+): Extract<AgentMessage, { kind: 'cashout' }> {
+  return { id: nextMessageId('cashout'), kind: 'cashout', text, intent };
+}
+
 // ── Inline markup ─────────────────────────────────────────────────────────────
 
 export type InlineSegment = { text: string; style: 'plain' | 'strong' | 'code' };
