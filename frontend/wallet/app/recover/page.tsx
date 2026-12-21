@@ -22,6 +22,8 @@ import { deriveP256KeyPair, phraseSpendingKey, plainPhrase } from '@/lib/recover
 import { takeUnlockReturn } from '@/lib/unlockReturn'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+// TODO(#1003): remove platform limitation warning when multi-origin wallets are live
+import { SIGN_IN_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
 
 const network = getNetwork()
 
@@ -476,6 +478,10 @@ export default function RecoverPage() {
           )}
         </div>
       )}
+
+      <p id="platform-limitation-notice" role="note" className="veil-note">
+        {SIGN_IN_LIMITATION_MESSAGE}
+      </p>
 
       <div className="veil-form__go">
         <button type="submit" className="btn-gold" disabled={!ready}>
