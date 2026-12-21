@@ -53,7 +53,6 @@ import { errorMessage } from '../lib/errorMessage';
 import {
   getNairaOrder,
   isNairaOrderTerminal,
-  markNairaOrderEnded,
   saveNairaOrder,
   updateNairaOrder,
 } from '../lib/nairaOrders';
@@ -290,7 +289,7 @@ export default function BuyWithNairaScreen() {
         void (async () => {
           const stored = await getNairaOrder('buy', order.orderId);
           if (stored && !isNairaOrderTerminal(stored.status)) {
-            await markNairaOrderEnded('buy', order.orderId, 'expired');
+            await updateNairaOrder('buy', order.orderId, { status: 'expired' });
           }
         })();
         setStep((s) => (s === 'pay' || s === 'waiting' ? 'expired' : s));
@@ -308,9 +307,7 @@ export default function BuyWithNairaScreen() {
       try {
         const s = await getOnrampStatus(customerRef, order.orderId);
         setStatus(s.status);
-        if (isNairaOrderTerminal(s.status) || /fail|cancel|expire|timeout|refund/i.test(s.status)) {
-          void updateNairaOrder('buy', order.orderId, { status: s.status });
-        }
+        void updateNairaOrder('buy', order.orderId, { status: s.status });
         if (/complete|success|settled/i.test(s.status)) {
           // Settled, so the account must not be restored and offered again.
           void forgetOnrampOrder();

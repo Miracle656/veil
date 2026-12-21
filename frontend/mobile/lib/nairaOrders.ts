@@ -131,33 +131,20 @@ export function sanitizeNairaOrder(raw: NairaOrderInput): PersistedNairaOrder {
   return clean;
 }
 
-async function readRawOrders(): Promise<unknown[]> {
-  const raw = await AsyncStorage.getItem(NAIRA_ORDERS_KEY);
-  if (!raw) return [];
-  const parsed: unknown = JSON.parse(raw);
-  return Array.isArray(parsed) ? parsed : [];
-}
-
 /**
  * The log, newest first. Reading also prunes: a record whose status is terminal
- * but which still carries a read token (written by a build that predates this
- * rule, say) is rewritten without it, so opening the log is itself enough to
- * retire a credential that should already be gone.
+ * but which still carries a read token (written by an old build, say) is
+ * rewritten without it, so opening the log retires a stale credential.
  */
 export async function getNairaOrders(kind?: NairaOrderKind): Promise<PersistedNairaOrder[]> {
   try {
-    const rawList = await readRawOrders();
+    const raw = await AsyncStorage.getItem(NAIRA_ORDERS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    const rawList = Array.isArray(parsed) ? parsed : [];
     const list = rawList.map((item) => sanitizeNairaOrder(item as NairaOrderInput));
-    // `.length` is not enough to detect a pruned token — compare the strings.
-    const pruned = await AsyncStorage.getItem(NAIRA_ORDERS_KEY);
-    const nextJson = JSON.stringify(list);
-    if (pruned !== nextJson && Array.isArray(rawList) && rawList.length === list.length) {
-      // Only rewrite for the sanitized shape; a size change means a new record
-      // raced us, and the next read will settle it.
-      const before = JSON.stringify(rawList);
-      if (before !== nextJson) {
-        await AsyncStorage.setItem(NAIRA_ORDERS_KEY, nextJson).catch(() => undefined);
-      }
+    if (JSON.stringify(rawList) !== JSON.stringify(list)) {
+      await AsyncStorage.setItem(NAIRA_ORDERS_KEY, JSON.stringify(list)).catch(() => undefined);
     }
     const sorted = [...list].sort((a, b) => b.time - a.time);
     return kind ? sorted.filter((o) => o.kind === kind) : sorted;
@@ -185,37 +172,28 @@ export async function saveNairaOrder(order: NairaOrderInput): Promise<PersistedN
     );
 
     let updated: PersistedNairaOrder[];
+    let saved = sanitized;
     if (index >= 0) {
-      const merged: PersistedNairaOrder = {
+      // Keep stored fields the caller did not supply. A partial save must not
+      // reset status or time, and re-sanitizing drops the read token if the
+      // merged status is terminal.
+      saved = sanitizeNairaOrder({
         ...existing[index],
         ...sanitized,
-        // A partial save must not reset the stored status or time to defaults.
         status: order.status === undefined ? existing[index].status : sanitized.status,
         time:
           typeof order.time === 'number' && !Number.isNaN(order.time)
             ? sanitized.time
             : existing[index].time,
-      };
-      if (sanitized.bankName === undefined && existing[index].bankName) {
-        merged.bankName = existing[index].bankName;
-      }
-      if (sanitized.txHash === undefined && existing[index].txHash) {
-        merged.txHash = existing[index].txHash;
-      }
-      if (sanitized.customerRef === undefined && existing[index].customerRef) {
-        merged.customerRef = existing[index].customerRef;
-      }
-      if (sanitized.readToken === undefined && existing[index].readToken) {
-        merged.readToken = existing[index].readToken;
-      }
+      });
       updated = [...existing];
-      updated[index] = merged;
+      updated[index] = saved;
     } else {
       updated = [sanitized, ...existing].slice(0, MAX_NAIRA_ORDERS);
     }
 
     await AsyncStorage.setItem(NAIRA_ORDERS_KEY, JSON.stringify(updated));
-    return sanitized;
+    return saved;
   } catch (err) {
     console.warn('[nairaOrders] failed to save naira order:', err);
     return null;
@@ -241,12 +219,9 @@ export async function updateNairaOrder(
     if (index < 0) return null;
 
     const current = existing[index];
-    const nextStatus = patch.status !== undefined ? String(patch.status) : current.status;
     const updated: PersistedNairaOrder = {
       ...current,
-      kind: current.kind,
-      orderId: current.orderId,
-      status: nextStatus,
+      ...(patch.status !== undefined ? { status: String(patch.status) } : {}),
       ...(patch.amountNGN !== undefined && Number.isFinite(patch.amountNGN)
         ? { amountNGN: patch.amountNGN }
         : {}),
@@ -263,21 +238,6 @@ export async function updateNairaOrder(
     console.warn('[nairaOrders] failed to update naira order:', err);
     return null;
   }
-}
-
-/**
- * Record an ending and retire the read credential with it.
- *
- * Called on settled, failed, refunded, expired and cancelled orders alike: the
- * log's job is an honest status, not a flattering one.
- */
-export async function markNairaOrderEnded(
-  kind: NairaOrderKind,
-  orderId: string,
-  status: string,
-  patch: NairaOrderPatch = {},
-): Promise<PersistedNairaOrder | null> {
-  return updateNairaOrder(kind, orderId, { ...patch, status });
 }
 
 export async function getNairaOrder(

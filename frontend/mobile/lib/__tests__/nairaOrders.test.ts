@@ -20,7 +20,6 @@ import {
   getNairaOrder,
   getNairaOrders,
   isNairaOrderTerminal,
-  markNairaOrderEnded,
   recheckPendingNairaOrders,
   sanitizeNairaOrder,
   saveNairaOrder,
@@ -170,7 +169,7 @@ describe('naira order log', () => {
     await updateNairaOrder('cashout', 'c_token', { status: 'bank_queue' });
     expect((await getNairaOrder('cashout', 'c_token'))?.readToken).toBe('secret-read-token');
 
-    await markNairaOrderEnded('cashout', 'c_token', 'settled');
+    await updateNairaOrder('cashout', 'c_token', { status: 'settled' });
     const ended = await getNairaOrder('cashout', 'c_token');
     expect(ended?.status).toBe('settled');
     expect(ended?.readToken).toBeUndefined();

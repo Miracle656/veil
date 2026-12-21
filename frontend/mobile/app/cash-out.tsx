@@ -50,7 +50,7 @@ import { loadHoldings, type Holding } from '../lib/holdings';
 import { errorMessage } from '../lib/errorMessage';
 import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
 import { consumeCashOutHandoff } from '../lib/cashOutHandoff';
-import { saveNairaOrder, updateNairaOrder } from '../lib/nairaOrders';
+import { saveNairaOrder } from '../lib/nairaOrders';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
 import { useWallet } from '../components/WalletProvider';
@@ -193,19 +193,16 @@ export default function CashOutScreen() {
         deploy: wallet.deploy,
       });
       setPayHash(hash);
-      const recorded = await updateNairaOrder('cashout', order.id, { txHash: hash });
-      if (!recorded) {
-        void saveNairaOrder({
-          kind: 'cashout',
-          orderId: order.id,
-          amountNGN: order.amountNGN,
-          amountCrypto: order.amountStableCoin,
-          asset: (order.coin || 'usdc').toLowerCase(),
-          status,
-          txHash: hash,
-          readToken: order.accessToken,
-        });
-      }
+      void saveNairaOrder({
+        kind: 'cashout',
+        orderId: order.id,
+        amountNGN: order.amountNGN,
+        amountCrypto: order.amountStableCoin,
+        asset: (order.coin || 'usdc').toLowerCase(),
+        status,
+        txHash: hash,
+        readToken: order.accessToken,
+      });
     } catch (err) {
       if (isPasskeyCancellation(err)) {
         // Dismissing the passkey leaves the order where it was, unpaid and
@@ -293,28 +290,6 @@ export default function CashOutScreen() {
         const live = await getOrderStatus(saved.id, saved.token);
         if (!alive) return;
         setStatus(live.status);
-        if (isTerminal(live.status)) {
-          void updateNairaOrder('cashout', saved.id, {
-            status: live.status,
-            ...(Number.isFinite(live.amountNGN) ? { amountNGN: live.amountNGN } : {}),
-            ...(Number.isFinite(live.amountStableCoin)
-              ? { amountCrypto: live.amountStableCoin }
-              : {}),
-          }).then((stored) => {
-            if (stored) return null;
-            return saveNairaOrder({
-              kind: 'cashout',
-              orderId: live.id,
-              amountNGN: live.amountNGN,
-              amountCrypto: live.amountStableCoin,
-              asset: 'usdc',
-              status: live.status,
-            });
-          });
-          setStep('done');
-          void forgetActiveOrder();
-          return;
-        }
         void saveNairaOrder({
           kind: 'cashout',
           orderId: live.id,
@@ -322,8 +297,14 @@ export default function CashOutScreen() {
           amountCrypto: live.amountStableCoin,
           asset: 'usdc',
           status: live.status,
-          readToken: saved.token,
+          // Omitted once the order has ended, so the stored token is dropped.
+          readToken: isTerminal(live.status) ? undefined : saved.token,
         });
+        if (isTerminal(live.status)) {
+          setStep('done');
+          void forgetActiveOrder();
+          return;
+        }
         setOrder({
           id: live.id,
           walletAddress: live.depositAddress ?? '',
@@ -533,20 +514,13 @@ export default function CashOutScreen() {
         setOrder((prev) =>
           prev ? { ...prev, amountStableCoin: s.amountStableCoin, amountNGN: s.amountNGN } : prev,
         );
-        void updateNairaOrder('cashout', order.id, {
+        void saveNairaOrder({
+          kind: 'cashout',
+          orderId: order.id,
+          amountNGN: s.amountNGN,
+          amountCrypto: s.amountStableCoin,
+          asset: 'usdc',
           status: s.status,
-          ...(Number.isFinite(s.amountNGN) ? { amountNGN: s.amountNGN } : {}),
-          ...(Number.isFinite(s.amountStableCoin) ? { amountCrypto: s.amountStableCoin } : {}),
-        }).then((stored) => {
-          if (stored || !isTerminal(s.status)) return null;
-          return saveNairaOrder({
-            kind: 'cashout',
-            orderId: order.id,
-            amountNGN: s.amountNGN,
-            amountCrypto: s.amountStableCoin,
-            asset: 'usdc',
-            status: s.status,
-          });
         });
         if (isTerminal(s.status)) {
           setStep('done');
