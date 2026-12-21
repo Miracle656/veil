@@ -1,5 +1,7 @@
 import { useMemo } from "react";
-import { Pressable, StyleSheet, Text, type ViewStyle } from "react-native";
+import { StyleSheet, Text, type ViewStyle } from "react-native";
+
+import { PressableScale } from "./PressableScale";
 
 import { useTheme } from "../../hooks/useTheme";
 import type { ThemeColors } from "../../lib/theme";
@@ -14,6 +16,7 @@ type ButtonProps = {
   /** Fill the container width, like the web buttons (`width: 100%`). */
   fullWidth?: boolean;
   style?: ViewStyle;
+  testID?: string;
 };
 
 /**
@@ -28,27 +31,29 @@ export function Button({
   disabled = false,
   fullWidth = true,
   style,
+  testID,
 }: ButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const isGold = variant === "gold";
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
+      haptic={isGold}
       onPress={onPress}
-      style={({ pressed }) => [
+      testID={testID}
+      style={[
         styles.base,
         isGold ? styles.gold : styles.ghost,
         fullWidth && styles.fullWidth,
-        pressed && !disabled && styles.pressed,
         disabled && styles.disabled,
         style,
       ]}
     >
       <Text style={[styles.label, isGold ? styles.labelGold : styles.labelGhost]}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 

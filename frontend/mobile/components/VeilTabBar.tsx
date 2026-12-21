@@ -14,6 +14,7 @@ import {
   type IconProps,
 } from './icons';
 import { MoreActionsSheet } from './MoreActionsSheet';
+import { PressableScale } from './ui/PressableScale';
 
 type TabMeta = { label: string; Icon: (p: IconProps) => React.JSX.Element };
 
@@ -128,18 +129,18 @@ function Tab({
 }) {
   const color = tint ?? (focused ? colors.accent : colors.textFaint);
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected: focused }}
       accessibilityLabel={label}
-      style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+      style={styles.tab}
     >
       <Icon size={22} color={color} strokeWidth={focused ? 2 : 1.6} />
       <Text style={[styles.label, focused && styles.labelActive, { color }]} numberOfLines={1}>
         {label}
       </Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
