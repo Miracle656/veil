@@ -48,7 +48,8 @@ jobs:
 
       # ── Install Node dependencies (stellar-sdk for smoke script) ──────────
       - name: Install stellar-sdk
-        run: npm install @stellar/stellar-sdk
+        # Keep the Horizon.Server API used below on the SDK v12 major line.
+        run: npm install --no-save @stellar/stellar-sdk@^12.0.0
 
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
