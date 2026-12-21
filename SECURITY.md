@@ -17,21 +17,17 @@ Once a v1.0 release is cut, the table will track the current stable branch and t
 
 **Do not open a public GitHub issue for security reports.** Doing so discloses the vulnerability before a fix is available.
 
-### Preferred channel
+### How to report
 
-Email **security@invisible-wallet.dev** with:
+Use GitHub's [private vulnerability reporting](https://github.com/Miracle656/veil/security/advisories/new). Only you and the maintainers can see the report.
+
+Include:
 
 - A description of the vulnerability and its potential impact
 - Step-by-step reproduction instructions
 - The affected component(s): contract, SDK, wallet front-end, or agent
 - The affected version(s) or commit range
 - Any suggested mitigations you have identified
-
-PGP-encrypted email is accepted. Request the public key by emailing the address above with subject line `PGP key request` — we will respond with the key before you send sensitive details.
-
-### Backup channel
-
-GitHub's [private vulnerability reporting](https://github.com/Miracle656/veil/security/advisories/new) is also available and preferred when you do not need end-to-end encryption.
 
 ---
 

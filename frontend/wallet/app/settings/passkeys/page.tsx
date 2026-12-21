@@ -1,10 +1,11 @@
 'use client'
 
+import { PendingRows } from '@/components/ui/primitives'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
 import { ChevronLeft, KeyRound, Plus, Trash2 } from 'lucide-react'
-import { useInvisibleWallet, type SignerInfo } from '@veil/sdk'
+import { useInvisibleWallet, createKeypairSigner, type SignerInfo } from '@veil/sdk'
 import { walletConfig } from '@/lib/network'
 import { ensureWalletDeployed, getDeploymentState } from '@/lib/walletDeployment'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
@@ -77,13 +78,13 @@ export default function PasskeysPage() {
     setLoading(true)
     setStatus(null)
     try {
-      const signerKeypair = getSignerKeypair()
+      const signer = createKeypairSigner(getSignerKeypair())
       // add_signer is answered by the contract, so it has to exist first.
       await ensureWalletDeployed(wallet.deploy, walletSession.getItem('invisible_wallet_address'))
       // Never register() here: it rewrites this browser's wallet address and
       // credential, rebinding it to a new, empty wallet and fee payer.
       // registerAdditionalSigner() adds a second key and leaves those alone.
-      const res = await wallet.registerAdditionalSigner(signerKeypair)
+      const res = await wallet.registerAdditionalSigner(signer)
       setStatus(
         res.status === 'active'
           ? { text: `New passkey added at index ${res.signerIndex}. Your wallet address is unchanged.`, ok: true }
@@ -102,9 +103,9 @@ export default function PasskeysPage() {
     setLoading(true)
     setStatus(null)
     try {
-      const signerKeypair = getSignerKeypair()
+      const signer = createKeypairSigner(getSignerKeypair())
       await ensureWalletDeployed(wallet.deploy, walletSession.getItem('invisible_wallet_address'))
-      await wallet.removeSigner(signerKeypair, index)
+      await wallet.removeSigner(signer, index)
       setStatus({ text: `Passkey #${index} removed`, ok: true })
       await fetchSigners()
     } catch (err: unknown) {
@@ -116,7 +117,7 @@ export default function PasskeysPage() {
 
   const chevronRight = (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
-      <path d="M6 3l5 5-5 5" stroke="rgba(246,247,248,0.3)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M6 3l5 5-5 5" stroke="var(--faint)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
   void chevronRight
@@ -130,24 +131,24 @@ export default function PasskeysPage() {
             type="button"
             onClick={() => router.push('/settings')}
             aria-label="Back to settings"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', padding: 0 }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', padding: 0 }}
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.375rem', color: 'var(--off-white)' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--fg)' }}>
             Passkeys
           </h1>
         </div>
 
-        <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.4)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
+        <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
           Each passkey is a separate device credential. Adding a second passkey on a backup laptop, phone or security key lets you recover access if one device is lost. It is added to this same wallet: your address, this browser&apos;s passkey and your fee account stay as they are. The wallet accepts passkeys from this website only, so the Veil mobile app cannot sign for it.
         </p>
 
         {/* Section label */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginBottom: '0.625rem' }}>
-          <KeyRound size={16} color="var(--gold)" strokeWidth={1.75} />
-          <p style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)' }}>
-            REGISTERED PASSKEYS
+          <KeyRound size={16} color="var(--accent)" strokeWidth={1.75} />
+          <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'var(--muted)' }}>
+            Registered passkeys
           </p>
         </div>
 
@@ -159,23 +160,23 @@ export default function PasskeysPage() {
               forever. On a screen about the keys that control the account, the
               difference between "none" and "we could not tell" matters. */}
           {signers.length === 0 && loadState === 'loading' && (
-            <div className="card-md" style={{ textAlign: 'center', padding: '1.5rem' }}>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.3)' }}>Loading passkeys…</p>
+            <div className="card-md" style={{ padding: '0 1.25rem' }}>
+              <PendingRows count={1} className="" icon={36} />
             </div>
           )}
           {signers.length === 0 && loadState === 'ready' && (
             <div className="card-md" style={{ textAlign: 'center', padding: '1.5rem' }}>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.45)' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
                 No passkeys registered on this wallet yet.
               </p>
             </div>
           )}
           {signers.length === 0 && loadState === 'undeployed' && (
             <div className="card-md" style={{ textAlign: 'center', padding: '1.5rem' }}>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.7)', marginBottom: '0.375rem' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '0.375rem' }}>
                 This passkey is your wallet&rsquo;s only signer.
               </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                 Your wallet is set up on-chain the first time it&rsquo;s needed. Adding a backup passkey does that now.
               </p>
             </div>
@@ -185,7 +186,7 @@ export default function PasskeysPage() {
               <p style={{ fontSize: '0.875rem', color: 'var(--danger)', marginBottom: '0.5rem' }}>
                 Could not read this wallet&rsquo;s passkeys.
               </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                 {loadState}
               </p>
               <button className="btn-secondary" style={{ marginTop: '0.875rem' }} onClick={() => void fetchSigners()}>
@@ -207,14 +208,14 @@ export default function PasskeysPage() {
               >
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--off-white)' }}>
+                    <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--fg)' }}>
                       #{s.index}
                     </p>
                     {isThisDevice && (
                       <span style={{
                         fontSize: '0.625rem',
                         background: 'rgba(94, 234, 212, 0.1)',
-                        color: 'var(--teal)',
+                        color: 'var(--up)',
                         padding: '0.125rem 0.375rem',
                         borderRadius: '4px',
                         textTransform: 'uppercase',
@@ -225,7 +226,7 @@ export default function PasskeysPage() {
                       </span>
                     )}
                   </div>
-                  <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.25rem', wordBreak: 'break-all' }}>
+                  <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'var(--muted)', marginTop: '0.25rem', wordBreak: 'break-all' }}>
                     {truncated}
                   </p>
                 </div>
@@ -240,7 +241,7 @@ export default function PasskeysPage() {
                     background: 'none',
                     border: 'none',
                     cursor: canRemove ? 'pointer' : 'not-allowed',
-                    color: canRemove ? 'rgba(220,38,38,0.8)' : 'rgba(246,247,248,0.1)',
+                    color: canRemove ? 'rgba(220,38,38,0.8)' : 'var(--faint)',
                     display: 'flex',
                     alignItems: 'center',
                     flexShrink: 0,
@@ -256,8 +257,8 @@ export default function PasskeysPage() {
 
         {/* Status */}
         {status && (
-          <div className="card-md" style={{ marginBottom: '1rem', borderLeft: `3px solid ${status.ok ? 'var(--teal)' : 'rgba(220,38,38,0.6)'}` }}>
-            <p style={{ fontSize: '0.875rem', color: status.ok ? 'var(--teal)' : 'rgba(220,38,38,0.9)' }}>
+          <div className="card-md" style={{ marginBottom: '1rem', borderLeft: `3px solid ${status.ok ? 'var(--up)' : 'rgba(220,38,38,0.6)'}` }}>
+            <p style={{ fontSize: '0.875rem', color: status.ok ? 'var(--up)' : 'rgba(220,38,38,0.9)' }}>
               {status.text}
             </p>
           </div>
@@ -281,8 +282,8 @@ export default function PasskeysPage() {
           )}
         </button>
 
-        <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.3)', marginTop: '0.875rem', lineHeight: 1.5 }}>
-          Adding a passkey prompts a new biometric registration on this device. The new credential is stored on-chain alongside existing ones.
+        <p style={{ fontSize: '0.75rem', color: 'var(--faint)', marginTop: '0.875rem', lineHeight: 1.5 }}>
+          Adding a passkey asks this device to create one, using your face, fingerprint or screen lock. The new credential is stored on-chain alongside existing ones.
         </p>
       </div>
     </div>

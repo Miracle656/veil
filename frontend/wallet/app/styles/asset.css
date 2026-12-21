@@ -1,0 +1,46 @@
+/* ── Asset page (app/token/[code]/page.tsx) ──────────────────────────────── */
+.vw-backlink { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 14px; padding: 6px 2px; font-size: 13.5px; font-weight: 500; color: var(--muted); background: none; border: 0; cursor: pointer; }
+.vw-backlink:hover { color: var(--fg); }
+.vw-token-hero { padding: 24px 26px; gap: 20px; }
+.vw-token-hero__id { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.vw-token-hero__names { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.vw-token-hero__name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-family: Lora, Georgia, serif; font-weight: 600; font-size: 22px; line-height: 1.2; }
+.vw-token-hero__sub { font-size: 13px; color: var(--muted); }
+.vw-token-hero__figures { min-width: 0; }
+.vw-token-hero__balance { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vw-token-hero__unit { margin-left: 10px; font-size: 20px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+.vw-token-hero__fiat { margin-top: 6px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vw-token-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.vw-token-actions .vw-pill { display: inline-flex; align-items: center; gap: 6px; }
+@media (min-width: 760px) {
+  .vw-token-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'id id' 'figures actions'; align-items: end; column-gap: 24px; }
+  .vw-token-hero__id { grid-area: id; }
+  .vw-token-hero__figures { grid-area: figures; }
+  .vw-token-actions { grid-area: actions; }
+}
+.vw-token-badge { font-family: Inter, system-ui, sans-serif; font-size: 11px; font-weight: 600; color: rgba(212,175,55,0.85); border: 1px solid rgba(212,175,55,0.35); border-radius: 6px; padding: 1px 6px; }
+.vw-token-card { padding: 22px 26px; gap: 10px; }
+.vw-token-kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; }
+.vw-token-kv > span:first-child { color: var(--muted); }
+.vw-token-kv > span:last-child { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.vw-token-note { margin-top: 2px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.vw-token-note--warn { color: var(--accent); }
+.vw-token-issuer { font-family: Inconsolata, monospace; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; color: var(--fg); }
+.vw-token-link { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 500; color: var(--accent); text-decoration: none; }
+.vw-token-link:hover { text-decoration: underline; }
+.vw-token-activity { padding: 8px 26px 16px; }
+.vw-token-activity__head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 16px 0 6px; }
+.vw-token-activity__tools { display: flex; align-items: center; gap: 8px; }
+.vw-token-filter { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 999px; }
+.vw-token-filter button { padding: 5px 12px; border: 0; border-radius: 999px; background: none; font-size: 12.5px; font-weight: 500; color: var(--muted); cursor: pointer; }
+.vw-token-filter button[aria-pressed='true'] { background: rgba(253,218,36,0.14); color: var(--accent); }
+.vw-token-filter button:focus-visible, .vw-token-refresh:focus-visible, .vw-backlink:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.vw-token-refresh { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.vw-token-refresh:hover { color: var(--fg); }
+.vw-token-empty { padding: 14px 0; font-size: 13px; color: var(--muted); }
+@media (max-width: 560px) {
+  .vw-token-hero, .vw-token-card { padding: 20px 18px; }
+  .vw-token-activity { padding: 4px 18px 12px; }
+  .vw-token-hero__balance { font-size: 34px; }
+  .vw-token-actions .vw-pill { flex: 1; justify-content: center; }
+}

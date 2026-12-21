@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { derToRawSignature, bufferToHex, hexToUint8Array } from '@veil/utils'
-import { ensureFeePayer, resetFeePayer } from '@/lib/feePayer'
+import { PHRASE_KEY_ID, adoptPhraseFeePayer, ensureFeePayer, resetFeePayer } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import {
   rpc as SorobanRpc, Contract, TransactionBuilder, BASE_FEE,
@@ -14,12 +14,7 @@ import {
 } from '@stellar/stellar-sdk'
 import { deriveP256KeyPair } from '@/lib/recovery'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
-// TODO(#1003): remove platform limitation check when multi-origin contract ships
-import {
-  fetchContractOrigin,
-  isWrongPlatformOrigin,
-  WRONG_PLATFORM_ERROR_MESSAGE,
-} from '@/lib/platformLimitation'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const network = getNetwork()
 
@@ -56,7 +51,7 @@ export default function RecoverPage() {
         networkPassphrase: network.networkPassphrase,
       })
         .addOperation(walletContract.call('get_signers'))
-        .setTimeout(30)
+        .setTimeout(TX_VALID_SECONDS)
         .build()
 
       const sim = await server.simulateTransaction(tx)
@@ -146,14 +141,19 @@ export default function RecoverPage() {
         )
       }
 
-      // ── 3b. Verify platform compatibility ────────────────────────────────
-      // A wallet deployed from native mobile carries an android: origin that cannot
-      // be signed from the browser until multi-origin check_auth ships (#1003).
-      // TODO(#1003): remove platform limitation check when multi-origin contract ships
-      const contractOrigin = await fetchContractOrigin(network.rpcUrl, walletAddress)
-      if (contractOrigin && isWrongPlatformOrigin(contractOrigin)) {
-        throw new Error(WRONG_PLATFORM_ERROR_MESSAGE)
-      }
+      // The wallet's stored WebAuthn origin is deliberately NOT checked here.
+      //
+      // A wallet made in the mobile app cannot sign for its *contract* on the
+      // web. That is not a reason to refuse the recovery: the passkey above has
+      // just been proved against the contract's own signer, and the spending
+      // account is an ordinary Stellar account whose key this passkey rebuilds
+      // and which the web signs for perfectly well. Refusing here locked a user
+      // out of 31 USDC on 2026-11-14: the phone app had adopted a new spending
+      // account after a reinstall, and this page was the only other way in.
+      //
+      // The lock page had the same gate removed in 18669291 for the same
+      // reason. The limitation is reported where it bites: every contract
+      // signing path maps OriginMismatch through walletContractErrorMessage.
 
       // ── 4. Restore localStorage + session ────────────────────────────────
       walletLocal.setItem('invisible_wallet_address',    walletAddress)
@@ -176,7 +176,7 @@ export default function RecoverPage() {
       const msg = err instanceof Error ? err.message : String(err)
       setError(
         msg.includes('NotAllowedError') || msg.includes('not allowed')
-          ? 'Biometric verification was cancelled. Please try again.'
+          ? 'Passkey verification was cancelled. Please try again.'
           : msg
       )
       setStep('error')
@@ -209,7 +209,7 @@ export default function RecoverPage() {
         networkPassphrase: network.networkPassphrase,
       })
         .addOperation(walletContract.call('get_signers'))
-        .setTimeout(30)
+        .setTimeout(TX_VALID_SECONDS)
         .build()
 
       const sim = await server.simulateTransaction(tx)
@@ -247,7 +247,7 @@ export default function RecoverPage() {
 
       // Store in storage
       walletLocal.setItem('invisible_wallet_address',    walletAddress)
-      walletLocal.setItem('invisible_wallet_key_id',     'recovery')
+      walletLocal.setItem('invisible_wallet_key_id',     PHRASE_KEY_ID)
       walletLocal.setItem('invisible_wallet_public_key', matchedHex)
       walletSession.setItem('invisible_wallet_address', walletAddress)
       walletSession.setItem('invisible_wallet_recovery_private_key', bufferToHex(privateKey))
@@ -255,9 +255,7 @@ export default function RecoverPage() {
       // Derive deterministic fee-payer from the mnemonic seed
       const seed = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(mnemonic))
       const derivedFeePayer = Keypair.fromRawEd25519Seed(Buffer.from(new Uint8Array(seed).slice(0, 32)))
-      walletLocal.setItem('veil_signer_secret', derivedFeePayer.secret())
-      walletLocal.setItem('veil_signer_public_key', derivedFeePayer.publicKey())
-      walletSession.setItem('veil_signer_secret', derivedFeePayer.secret())
+      adoptPhraseFeePayer(derivedFeePayer)
 
       setStep('done')
       setTimeout(() => router.push('/dashboard'), 800)
@@ -281,10 +279,10 @@ export default function RecoverPage() {
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', marginBottom: '2.5rem' }}>
           <VeilMark size={48} />
           <div style={{ textAlign: 'center' }}>
-            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem' }}>
+            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem' }}>
               Recover wallet
             </h1>
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.375rem', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.375rem', lineHeight: 1.6 }}>
               Enter your wallet address, then verify with your passkey
             </p>
           </div>
@@ -293,7 +291,7 @@ export default function RecoverPage() {
         {(step === 'idle' || step === 'error') && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* Tabs */}
-            <div style={{ display: 'flex', borderBottom: '1px solid var(--border-dim)', marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', borderBottom: '1px solid var(--line)', marginBottom: '1rem' }}>
               <button
                 onClick={() => setTab('passkey')}
                 style={{
@@ -301,8 +299,8 @@ export default function RecoverPage() {
                   padding: '0.75rem',
                   background: 'none',
                   border: 'none',
-                  color: tab === 'passkey' ? 'var(--teal)' : 'rgba(246,247,248,0.4)',
-                  borderBottom: tab === 'passkey' ? '2px solid var(--teal)' : 'none',
+                  color: tab === 'passkey' ? 'var(--up)' : 'var(--muted)',
+                  borderBottom: tab === 'passkey' ? '2px solid var(--up)' : 'none',
                   fontWeight: 600,
                   fontSize: '0.875rem',
                   cursor: 'pointer',
@@ -317,8 +315,8 @@ export default function RecoverPage() {
                   padding: '0.75rem',
                   background: 'none',
                   border: 'none',
-                  color: tab === 'paper' ? 'var(--teal)' : 'rgba(246,247,248,0.4)',
-                  borderBottom: tab === 'paper' ? '2px solid var(--teal)' : 'none',
+                  color: tab === 'paper' ? 'var(--up)' : 'var(--muted)',
+                  borderBottom: tab === 'paper' ? '2px solid var(--up)' : 'none',
                   fontWeight: 600,
                   fontSize: '0.875rem',
                   cursor: 'pointer',
@@ -329,8 +327,8 @@ export default function RecoverPage() {
             </div>
 
             <div>
-              <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                WALLET ADDRESS
+              <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                Wallet address
               </label>
               <input
                 className="input-field mono"
@@ -341,15 +339,15 @@ export default function RecoverPage() {
                 autoComplete="off"
                 spellCheck={false}
               />
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.3)', marginTop: '0.5rem', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.75rem', color: 'var(--faint)', marginTop: '0.5rem', lineHeight: 1.5 }}>
                 Find this on another device where your wallet is open — it starts with C.
               </p>
             </div>
 
             {tab === 'paper' && (
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  12-WORD RECOVERY PHRASE
+                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  12-word recovery phrase
                 </label>
                 <textarea
                   className="input-field mono"
@@ -397,7 +395,7 @@ export default function RecoverPage() {
               <div className="spinner spinner-light" />
             </div>
             <p style={{ fontWeight: 500 }}>Waiting for passkey...</p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
               Approve the prompt on your device
             </p>
           </div>
@@ -406,11 +404,11 @@ export default function RecoverPage() {
         {step === 'done' && (
           <div className="card" style={{ textAlign: 'center' }}>
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto 0.75rem' }}>
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
-              <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx="20" cy="20" r="19" stroke="var(--up)" strokeWidth="1.5" />
+              <path d="M13 20.5l5 5 9-9" stroke="var(--up)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             <p style={{ fontWeight: 500 }}>Wallet recovered</p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.375rem' }}>Redirecting to dashboard...</p>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.375rem' }}>Redirecting to dashboard...</p>
           </div>
         )}
       </main>

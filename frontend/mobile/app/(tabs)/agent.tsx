@@ -7,11 +7,11 @@ import { Horizon, Keypair, TransactionBuilder, type Transaction } from '@stellar
  * Same server, same protocol (`packages/agent`), same three-step onboarding and
  * role-aware suggestions. What differs is everything the phone forces:
  *
- *   - The transport lives in `lib/agentSocket.ts` and reconnects with backoff,
- *     because a mobile socket dies routinely — backgrounding the app is enough.
- *     The screen shows connection state instead of pretending it is always up.
- *   - A message typed while the socket is down is queued rather than dropped,
- *     so the reply arrives late rather than never.
+ *   - The transport lives in `lib/agentClient.ts`: one HTTPS POST per message,
+ *     because a mobile network connection drops routinely — backgrounding the
+ *     app is enough — and a serverless route cannot hold a socket.
+ *   - There is no retry and no queue. A request that fails is reported as
+ *     failed, and the user sends the message again.
  *   - The web page renders agent markdown with `dangerouslySetInnerHTML`. React
  *     Native has no innerHTML, so `renderInline` below turns the same `**bold**`
  *     and `` `code` `` markers into nested `<Text>` runs — which also means
@@ -33,6 +33,7 @@ import {
 } from 'react-native';
 
 import { Button, Card, Screen } from '../../components/ui';
+import { SavingsRiskDisclosure } from '../../components/SavingsRiskDisclosure';
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller';
 
 import { ArrowUpIcon, BackIcon } from '../../components/icons';
@@ -49,6 +50,7 @@ import {
   type ProposalStatus,
 } from '../../lib/agentMessages';
 import { useNetwork } from '../../hooks/useNetwork';
+import { isBlendDepositIntent } from '../../lib/blend';
 import { threadBottomInset } from '../../lib/agentComposer';
 import { historyFromMessages, sendAgentMessage, type AgentReply } from '../../lib/agentClient';
 import { setCashOutHandoff } from '../../lib/cashOutHandoff';
@@ -70,9 +72,8 @@ import { fontFamily } from '../../theme/typography';
  * transaction on screen rather than to a generic "are you there" challenge. A
  * declined prompt leaves the proposal unsigned and the funds where they were.
  *
- * Ported from `frontend/wallet/app/agent/page.tsx`. The socket wiring below is
- * deliberately minimal — the durable client, history and reconnect policy belong
- * in `lib/agentSocket.ts` (backlog #65).
+ * Ported from `frontend/wallet/app/agent/page.tsx`. The HTTPS POST transport
+ * lives in `lib/agentClient.ts`.
  */
 
 const SUGGESTIONS = [
@@ -607,10 +608,13 @@ function SwapHandoff({ intent }: { intent: { from: string; to: string; amount?: 
  */
 function InvestHandoff({ intent }: { intent: import('../../lib/agentMessages').InvestIntent }) {
   const router = useRouter();
+  const { network } = useNetwork();
+  const isBlend = isBlendDepositIntent(intent, network);
   return (
-    <View style={{ marginTop: 10 }}>
+    <View style={{ marginTop: 10, gap: 10 }}>
+      <SavingsRiskDisclosure variant={isBlend ? 'blend' : 'general'} network={network} />
       <Button
-label="Open Earn Section"
+        label="Open Earn Section"
         onPress={() => {
           const code = intent.code ?? intent.asset?.code ?? '';
           const issuer = intent.issuer ?? intent.asset?.issuer ?? '';

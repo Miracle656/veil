@@ -233,7 +233,7 @@ export default function PrivateSendPage() {
               background: 'none',
               border: 'none',
               cursor: 'pointer',
-              color: 'var(--off-white)',
+              color: 'var(--fg)',
               display: 'flex',
               alignItems: 'center',
               gap: '0.375rem',
@@ -247,17 +247,16 @@ export default function PrivateSendPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <span
               style={{
-                fontFamily: 'Anton, Impact, sans-serif',
+                fontWeight: 600,
                 fontSize: '0.6875rem',
-                letterSpacing: '0.08em',
                 background: 'rgba(0,167,181,0.15)',
-                color: 'var(--teal)',
+                color: 'var(--up)',
                 padding: '0.2rem 0.5rem',
                 borderRadius: '9999px',
                 border: '1px solid rgba(0,167,181,0.3)',
               }}
             >
-              TESTNET POOL
+              Testnet pool
             </span>
           </div>
         </div>
@@ -265,20 +264,19 @@ export default function PrivateSendPage() {
         {/* Title & Introduction */}
         <div style={{ marginBottom: '1.5rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-            <Shield size={20} color="var(--gold)" />
+            <Shield size={20} color="var(--accent)" />
             <h1
               style={{
                 fontFamily: 'Lora, Georgia, serif',
                 fontWeight: 600,
-                fontStyle: 'italic',
                 fontSize: '1.5rem',
-                color: 'var(--off-white)',
+                color: 'var(--fg)',
               }}
             >
               Private Send
             </h1>
           </div>
-          <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.5 }}>
+          <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
             Send shielded XLM to another registered wallet on Stellar testnet. The transfer
             itself is submitted on chain; what the pool hides from public observers is the
             amount and the recipient.
@@ -311,8 +309,8 @@ export default function PrivateSendPage() {
               style={{
                 padding: '1.25rem',
                 borderRadius: '1rem',
-                background: 'var(--surface)',
-                border: '1px solid var(--border-dim)',
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
                 marginBottom: '1.25rem',
               }}
             >
@@ -320,13 +318,12 @@ export default function PrivateSendPage() {
                 <label
                   htmlFor="private-recipient-input"
                   style={{
-                    fontFamily: 'Anton, Impact, sans-serif',
-                    fontSize: '0.75rem',
-                    letterSpacing: '0.06em',
-                    color: 'rgba(246,247,248,0.5)',
+                    fontWeight: 500,
+                    fontSize: '0.8125rem',
+                    color: 'var(--muted)',
                   }}
                 >
-                  RECIPIENT (CONTACT OR ADDRESS)
+                  Recipient (contact or address)
                 </label>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <button
@@ -336,7 +333,7 @@ export default function PrivateSendPage() {
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
-                      color: 'var(--gold)',
+                      color: 'var(--accent)',
                       fontSize: '0.75rem',
                       display: 'flex',
                       alignItems: 'center',
@@ -352,7 +349,7 @@ export default function PrivateSendPage() {
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
-                      color: 'var(--gold)',
+                      color: 'var(--accent)',
                       fontSize: '0.75rem',
                       display: 'flex',
                       alignItems: 'center',
@@ -387,9 +384,9 @@ export default function PrivateSendPage() {
                   width: '100%',
                   padding: '0.75rem 0.875rem',
                   borderRadius: '0.5rem',
-                  background: 'rgba(255,255,255,0.04)',
-                  border: '1px solid var(--border-dim)',
-                  color: 'var(--off-white)',
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--fg)',
                   fontFamily: 'Inconsolata, monospace',
                   fontSize: '0.875rem',
                   outline: 'none',
@@ -397,14 +394,14 @@ export default function PrivateSendPage() {
               />
 
               {recipientName && (
-                <p style={{ fontSize: '0.8125rem', color: 'var(--gold)', marginTop: '0.5rem' }}>
+                <p style={{ fontSize: '0.8125rem', color: 'var(--accent)', marginTop: '0.5rem' }}>
                   Contact: {recipientName}
                 </p>
               )}
 
               {/* Registry checking status */}
               {lookupState.loading && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem', color: 'rgba(246,247,248,0.5)', fontSize: '0.8125rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem', color: 'var(--muted)', fontSize: '0.8125rem' }}>
                   <Loader2 size={16} className="animate-spin" />
                   <span>Querying SPP Public-Key Registry...</span>
                 </div>
@@ -425,12 +422,12 @@ export default function PrivateSendPage() {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
-                  <ShieldAlert size={22} color="var(--gold)" style={{ flexShrink: 0, marginTop: '0.125rem' }} />
+                  <ShieldAlert size={22} color="var(--accent)" style={{ flexShrink: 0, marginTop: '0.125rem' }} />
                   <div>
-                    <h3 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--gold)', marginBottom: '0.375rem' }}>
+                    <h3 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--accent)', marginBottom: '0.375rem' }}>
                       Recipient not found in the privacy registry
                     </h3>
-                    <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.7)', lineHeight: 1.5, marginBottom: '1rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5, marginBottom: '1rem' }}>
                       {lookupState.error ??
                         (lookupState.result && !lookupState.result.registryFullySynced
                           ? 'This address is not in the registry index yet. Either it has not registered its privacy keys, or the index is still syncing and has not seen it.'
@@ -474,12 +471,12 @@ export default function PrivateSendPage() {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
-                  <ShieldCheck size={20} color="var(--teal)" />
+                  <ShieldCheck size={20} color="var(--up)" />
                   <div>
-                    <p style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--teal)' }}>
+                    <p style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--up)' }}>
                       Found in the SPP public-key registry
                     </p>
-                    <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)', marginTop: '0.125rem', fontFamily: 'Inconsolata, monospace' }}>
+                    <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: '0.125rem', fontFamily: 'Inconsolata, monospace' }}>
                       Note key: {lookupState.result.noteKey ? `${lookupState.result.noteKey.slice(0, 18)}…` : 'registered'}
                     </p>
                   </div>
@@ -520,8 +517,8 @@ export default function PrivateSendPage() {
               style={{
                 padding: '1.25rem',
                 borderRadius: '1rem',
-                background: 'var(--surface)',
-                border: '1px solid var(--border-dim)',
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
                 marginBottom: '1.25rem',
               }}
             >
@@ -533,20 +530,20 @@ export default function PrivateSendPage() {
                   justifyContent: 'space-between',
                   padding: '0.625rem 0.875rem',
                   borderRadius: '0.5rem',
-                  background: 'rgba(255,255,255,0.03)',
+                  background: 'var(--card)',
                   marginBottom: '1.25rem',
                 }}
               >
                 <div>
-                  <span style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', textTransform: 'uppercase' }}>To</span>
-                  <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--off-white)' }}>
+                  <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>To</span>
+                  <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--fg)' }}>
                     {recipient.slice(0, 10)}...{recipient.slice(-8)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setStep('recipient')}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--gold)', fontSize: '0.75rem' }}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', fontSize: '0.75rem' }}
                 >
                   Change
                 </button>
@@ -555,15 +552,15 @@ export default function PrivateSendPage() {
               {/* Balance display. The shielded balance is unknown until the pool
                   syncs; the row says so rather than showing a confident zero. */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '0.75rem', letterSpacing: '0.06em', color: 'rgba(246,247,248,0.5)' }}>
-                  SHIELDED PRIVATE BALANCE (XLM)
+                <span style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'var(--muted)' }}>
+                  Shielded private balance (XLM)
                 </span>
-                <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', color: 'var(--teal)' }}>
+                <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', color: 'var(--up)' }}>
                   {balanceSyncing ? 'Syncing…' : privateBalanceStroops === null ? 'Unavailable' : `${stroopsToXlm(privateBalanceStroops)} XLM`}
                 </span>
               </div>
 
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', lineHeight: 1.5, marginBottom: '0.5rem' }}>
+              <p style={{ fontSize: '0.75rem', color: 'var(--muted)', lineHeight: 1.5, marginBottom: '0.5rem' }}>
                 Spendable shielded XLM. The full balance appears once the pool finishes syncing.
               </p>
 
@@ -580,9 +577,9 @@ export default function PrivateSendPage() {
                     width: '100%',
                     padding: '0.875rem 4rem 0.875rem 1rem',
                     borderRadius: '0.625rem',
-                    background: 'rgba(255,255,255,0.04)',
-                    border: '1px solid var(--border-dim)',
-                    color: 'var(--off-white)',
+                    background: 'var(--card)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--fg)',
                     fontFamily: 'Inconsolata, monospace',
                     fontSize: '1.25rem',
                     outline: 'none',
@@ -601,11 +598,11 @@ export default function PrivateSendPage() {
                     transform: 'translateY(-50%)',
                     background: 'rgba(253, 218, 36, 0.15)',
                     border: '1px solid rgba(253, 218, 36, 0.3)',
-                    color: 'var(--gold)',
+                    color: 'var(--accent)',
                     borderRadius: '0.375rem',
                     padding: '0.25rem 0.5rem',
                     fontSize: '0.6875rem',
-                    fontFamily: 'Anton, Impact, sans-serif',
+                    fontWeight: 600,
                     cursor: 'pointer',
                   }}
                 >
@@ -652,44 +649,44 @@ export default function PrivateSendPage() {
               style={{
                 padding: '1.25rem',
                 borderRadius: '1rem',
-                background: 'var(--surface)',
-                border: '1px solid var(--border-dim)',
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
                 marginBottom: '1.25rem',
               }}
             >
-              <h3 style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)', marginBottom: '1rem' }}>
-                TRANSFER SUMMARY
+              <h3 style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'var(--muted)', marginBottom: '1rem' }}>
+                Transfer summary
               </h3>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0', borderBottom: '1px solid var(--border-dim)' }}>
-                <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)' }}>Amount</span>
-                <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1rem', fontWeight: 600, color: 'var(--off-white)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0', borderBottom: '1px solid var(--line)' }}>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>Amount</span>
+                <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1rem', fontWeight: 600, color: 'var(--fg)' }}>
                   {amount.trim()} XLM
                 </span>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0', borderBottom: '1px solid var(--border-dim)' }}>
-                <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)' }}>Recipient</span>
-                <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--off-white)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0', borderBottom: '1px solid var(--line)' }}>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>Recipient</span>
+                <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.8125rem', color: 'var(--fg)' }}>
                   {recipient.slice(0, 10)}...{recipient.slice(-8)}
                 </span>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0', borderBottom: '1px solid var(--border-dim)' }}>
-                <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)' }}>Privacy Registry</span>
-                <span style={{ fontSize: '0.8125rem', color: 'var(--teal)', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0', borderBottom: '1px solid var(--line)' }}>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>Privacy Registry</span>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--up)', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                   <ShieldCheck size={14} /> In the registry
                 </span>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0' }}>
-                <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)' }}>Payment source</span>
-                <strong style={{ fontSize: '0.8125rem', color: 'var(--off-white)' }}>Spending account</strong>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>Payment source</span>
+                <strong style={{ fontSize: '0.8125rem', color: 'var(--fg)' }}>Spending account</strong>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0' }}>
-                <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)' }}>Network Fee</span>
-                <span style={{ fontSize: '0.8125rem', color: 'var(--gold)' }}>Sponsored by Veil</span>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>Network Fee</span>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--accent)' }}>Sponsored by Veil</span>
               </div>
             </div>
 
@@ -706,12 +703,12 @@ export default function PrivateSendPage() {
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                <Lock size={16} color="var(--teal)" />
-                <h4 style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--teal)' }}>
+                <Lock size={16} color="var(--up)" />
+                <h4 style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--up)' }}>
                   What stays public
                 </h4>
               </div>
-              <ul style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.65)', lineHeight: 1.6, paddingLeft: '1.125rem' }}>
+              <ul style={{ fontSize: '0.75rem', color: 'var(--muted)', lineHeight: 1.6, paddingLeft: '1.125rem' }}>
                 <li><strong>Testnet pool:</strong> the transfer runs against the canonical testnet SPP pool contract.</li>
                 <li><strong>Real transaction:</strong> the pool transaction is submitted on chain and returns a transaction hash.</li>
                 <li><strong>Experimental:</strong> Stellar Private Payments is an unaudited testnet preview.</li>
@@ -747,19 +744,19 @@ export default function PrivateSendPage() {
             style={{
               padding: '2.5rem 1.5rem',
               borderRadius: '1rem',
-              background: 'var(--surface)',
-              border: '1px solid var(--border-dim)',
+              background: 'var(--card)',
+              border: '1px solid var(--line)',
               textAlign: 'center',
             }}
           >
-            <Loader2 size={36} color="var(--gold)" className="animate-spin" style={{ margin: '0 auto 1.25rem' }} />
-            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontSize: '1.25rem', color: 'var(--off-white)', marginBottom: '0.5rem' }}>
+            <Loader2 size={36} color="var(--accent)" className="animate-spin" style={{ margin: '0 auto 1.25rem' }} />
+            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.25rem', color: 'var(--fg)', marginBottom: '0.5rem' }}>
               Proving and submitting…
             </h3>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--gold)', fontFamily: 'Inconsolata, monospace', marginBottom: '1.5rem' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--accent)', fontFamily: 'Inconsolata, monospace', marginBottom: '1.5rem' }}>
               {proofState}
             </p>
-            <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.75rem', color: 'var(--muted)', lineHeight: 1.5 }}>
               The wallet proves and submits inside the testnet pool. Neither your keys nor your private notes leave this device.
             </p>
           </div>
@@ -773,17 +770,17 @@ export default function PrivateSendPage() {
               style={{
                 padding: '2rem 1.5rem',
                 borderRadius: '1rem',
-                background: 'var(--surface)',
-                border: '1px solid var(--border-dim)',
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
                 textAlign: 'center',
                 marginBottom: '1.25rem',
               }}
             >
-              <CheckCircle2 size={44} color="var(--teal)" style={{ margin: '0 auto 1rem' }} />
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontSize: '1.375rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
+              <CheckCircle2 size={44} color="var(--up)" style={{ margin: '0 auto 1rem' }} />
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.375rem', color: 'var(--fg)', marginBottom: '0.375rem' }}>
                 Private send submitted
               </h2>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', marginBottom: '1.5rem' }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginBottom: '1.5rem' }}>
                 {txResult.amount} XLM is on its way inside the testnet pool. Ask the recipient to
                 check their shielded balance once the transaction confirms.
               </p>
@@ -793,15 +790,15 @@ export default function PrivateSendPage() {
                 style={{
                   padding: '0.75rem',
                   borderRadius: '0.5rem',
-                  background: 'rgba(255,255,255,0.03)',
-                  border: '1px solid var(--border-dim)',
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
                   marginBottom: '1rem',
                   textAlign: 'left',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                  <span style={{ fontSize: '0.6875rem', color: 'rgba(246,247,248,0.4)', textTransform: 'uppercase' }}>
-                    TRANSACTION HASH
+                  <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
+                    Transaction hash
                   </span>
                   <button
                     type="button"
@@ -812,12 +809,12 @@ export default function PrivateSendPage() {
                         setTimeout(() => setCopied(false), 2000)
                       }
                     }}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--gold)', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
                   >
                     <Copy size={12} /> {copied ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'var(--off-white)', wordBreak: 'break-all' }}>
+                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'var(--fg)', wordBreak: 'break-all' }}>
                   {txResult.txHash}
                 </p>
               </div>
@@ -834,7 +831,7 @@ export default function PrivateSendPage() {
                   alignItems: 'center',
                   gap: '0.375rem',
                   fontSize: '0.8125rem',
-                  color: 'var(--gold)',
+                  color: 'var(--accent)',
                   textDecoration: 'none',
                   marginBottom: '0.5rem',
                 }}
@@ -842,7 +839,7 @@ export default function PrivateSendPage() {
                 View on Stellar Expert Explorer <ExternalLink size={14} />
               </a>
 
-              <p style={{ fontSize: '0.6875rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
+              <p style={{ fontSize: '0.6875rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
                 The explorer entry is the pool transaction itself — it does not name an amount or a recipient.
               </p>
             </div>
@@ -861,9 +858,9 @@ export default function PrivateSendPage() {
                   flex: 1,
                   padding: '0.75rem',
                   borderRadius: '0.625rem',
-                  border: '1px solid var(--border-dim)',
-                  background: 'var(--surface)',
-                  color: 'var(--off-white)',
+                  border: '1px solid var(--line)',
+                  background: 'var(--card)',
+                  color: 'var(--fg)',
                   fontSize: '0.875rem',
                   cursor: 'pointer',
                 }}

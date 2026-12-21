@@ -62,7 +62,7 @@ npm run build && npm run preview
 const { address, isDeployed, register, deploy, login, logout } = useInvisibleWallet()
 
 await register('alice')        // create passkey, compute wallet address
-await deploy(feePayerSecret)   // deploy the contract via the factory
+await deploy(feePayerKeypair)  // deploy the contract via the factory (wrapped as a TransactionSigner)
 ```
 
 It returns `readonly` refs for `address` / `isDeployed` / `ready` and async

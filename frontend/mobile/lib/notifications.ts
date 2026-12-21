@@ -7,8 +7,9 @@
  * active, the notification body never reveals the amount.
  *
  * The Veil drape mark is configured as the notification icon in app.config.ts
- * (expo-notifications plugin). Push (remote) notifications are explicitly out
- * of scope — local-only keeps the wallet self-contained.
+ * (expo-notifications plugin). Remote push is layered on top in
+ * `lib/pushToken.ts` (#1273) and never replaces these: a user who refuses push
+ * keeps every local notification.
  *
  * Requires a new dev build — notification permissions and the icon cannot be
  * added over the air.
@@ -50,6 +51,12 @@ export function isAppLocked(): boolean {
  * Returns `true` when notifications are authorised (foreground or alert level).
  */
 export async function requestNotificationPermissions(): Promise<boolean> {
+  // `expo-notifications` throws on web rather than reporting "denied", and a
+  // throw here is indistinguishable from a refusal to anyone reading the
+  // result. There is no permission to grant on web, so the honest answer is
+  // no — see `NOTIFICATIONS_SUPPORTED` in hooks/useNotifications.ts.
+  if (Platform.OS === 'web') return false;
+
   const existing = (await Notifications.getPermissionsAsync()) as { granted?: boolean };
   if (existing.granted) return true;
 

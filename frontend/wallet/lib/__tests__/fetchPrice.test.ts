@@ -3,7 +3,32 @@ import { TextEncoder, TextDecoder } from 'util'
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import { fetchPrice, usdValue } from '../fetchPrice'
-import { USDT0_MAINNET_ISSUER } from '../assets'
+import { BLEND_TEST_USDC_ISSUER, USDT0_MAINNET_ISSUER } from '../assets'
+import * as network from '../network'
+
+describe("Blend's test USDC, which the yield screen lends on testnet", () => {
+  const realFetch = global.fetch
+  afterEach(() => {
+    global.fetch = realFetch
+    jest.restoreAllMocks()
+  })
+
+  it("is a test dollar on testnet, as Circle's testnet USDC is, without network request", async () => {
+    const spy = jest.fn()
+    global.fetch = spy as unknown as typeof fetch
+    jest.spyOn(network, 'getNetworkName').mockReturnValue('testnet')
+    await expect(fetchPrice('USDC', BLEND_TEST_USDC_ISSUER)).resolves.toBe(1.0)
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('is priced like any other asset on mainnet, never treated as 1.0', async () => {
+    const spy = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ price: 0.005 }) })
+    global.fetch = spy as unknown as typeof fetch
+    jest.spyOn(network, 'getNetworkName').mockReturnValue('mainnet')
+    await expect(fetchPrice('USDC', BLEND_TEST_USDC_ISSUER)).resolves.toBe(0.005)
+    expect(spy).toHaveBeenCalled()
+  })
+})
 
 describe('wallet fetchPrice - USDT0 & dollar stablecoins (Issue #790)', () => {
   const realFetch = global.fetch
@@ -105,6 +130,48 @@ describe('falls back to the SDEX order book when Lens is unavailable', () => {
     global.fetch = spy as unknown as typeof fetch
 
     await expect(fetchPrice('XLM', null)).resolves.toBeNull()
+  })
+
+  describe('while Lens is silent', () => {
+    let answer: (price: unknown) => void
+    const asked = (spy: jest.Mock) => spy.mock.calls.filter(([u]) => String(u).includes('/order_book')).length
+    const silent = (exchange: unknown) =>
+      jest.fn((url: unknown) =>
+        String(url).includes('/order_book')
+          ? Promise.resolve(exchange)
+          : new Promise((resolve) => {
+              answer = (price) => resolve({ ok: true, json: async () => ({ price }) })
+            }),
+      )
+    beforeEach(() => jest.useFakeTimers())
+    afterEach(() => jest.useRealTimers())
+
+    it('asks the exchange after a second and uses its price', async () => {
+      const spy = silent(book('1.0', '1.1'))
+      global.fetch = spy as unknown as typeof fetch
+      const price = fetchPrice('XLM', null)
+      await jest.advanceTimersByTimeAsync(999)
+      expect(asked(spy)).toBe(0)
+      await jest.advanceTimersByTimeAsync(1)
+      expect(asked(spy)).toBe(1)
+      await expect(price).resolves.toBeCloseTo(1.05, 6)
+    })
+
+    it('still takes a late answer from Lens when the exchange has no price', async () => {
+      global.fetch = silent({ ok: false, status: 404 }) as unknown as typeof fetch
+      const price = fetchPrice('XLM', null)
+      await jest.advanceTimersByTimeAsync(2_000)
+      answer(0.5)
+      await expect(price).resolves.toBe(0.5)
+    })
+
+    it('has no price when neither does', async () => {
+      global.fetch = silent({ ok: false, status: 404 }) as unknown as typeof fetch
+      const price = fetchPrice('XLM', null)
+      await jest.advanceTimersByTimeAsync(2_000)
+      answer('not a number')
+      await expect(price).resolves.toBeNull()
+    })
   })
 
   it('still prefers Lens when it answers', async () => {

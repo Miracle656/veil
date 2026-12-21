@@ -1,4 +1,5 @@
 "use client";
+import { PendingRows } from '@/components/ui/primitives'
 import React, { useState, useEffect, useCallback } from "react";
 import {
   getProposalsOnChain,
@@ -121,13 +122,13 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
       
       {/* 1. Header & Configuration Details */}
       {details && (
-        <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--border-dim)" }}>
+        <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--line)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "1rem", alignItems: "center", marginBottom: "1rem" }}>
             <div>
-              <h2 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontStyle: "italic", fontSize: "1.5rem", color: "var(--off-white)" }}>
+              <h2 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: "1.5rem", color: "var(--fg)" }}>
                 Active Multisig Wallet
               </h2>
-              <p style={{ fontFamily: "Inconsolata, monospace", fontSize: "0.8125rem", color: "var(--gold)", wordBreak: "break-all", marginTop: "0.25rem" }}>
+              <p style={{ fontFamily: "Inconsolata, monospace", fontSize: "0.8125rem", color: "var(--accent)", wordBreak: "break-all", marginTop: "0.25rem" }}>
                 {contractId}
               </p>
             </div>
@@ -157,22 +158,22 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
             </div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "1rem", background: "var(--surface)", padding: "1rem", borderRadius: "8px", border: "1px solid var(--border-dim)" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "1rem", background: "var(--card)", padding: "1rem", borderRadius: "8px", border: "1px solid var(--line)" }}>
             <div>
-              <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase", display: "block" }}>Contract Balance</span>
-              <span style={{ fontFamily: "Inconsolata, monospace", fontSize: "1.125rem", fontWeight: 600, color: "var(--teal)" }}>{details.balanceXlm} XLM</span>
+              <span style={{ fontSize: "0.6875rem", color: "var(--muted)", display: "block" }}>Contract balance</span>
+              <span style={{ fontFamily: "Inconsolata, monospace", fontSize: "1.125rem", fontWeight: 600, color: "var(--up)" }}>{details.balanceXlm} XLM</span>
             </div>
             <div>
-              <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase", display: "block" }}>Threshold</span>
-              <span style={{ fontSize: "1.125rem", fontWeight: 600, color: "var(--off-white)" }}>{details.threshold} of {details.owners.length}</span>
+              <span style={{ fontSize: "0.6875rem", color: "var(--muted)", display: "block" }}>Threshold</span>
+              <span style={{ fontSize: "1.125rem", fontWeight: 600, color: "var(--fg)" }}>{details.threshold} of {details.owners.length}</span>
             </div>
           </div>
 
           <div style={{ marginTop: "1rem" }}>
-            <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", textTransform: "uppercase", display: "block", marginBottom: "0.375rem" }}>Registered Owners</span>
+            <span style={{ fontSize: "0.75rem", color: "var(--muted)", display: "block", marginBottom: "0.375rem" }}>Registered owners</span>
             <div style={{ display: "flex", flexDirection: "column", gap: "0.375rem" }}>
               {details.owners.map((owner, i) => (
-                <div key={i} style={{ fontFamily: "Inconsolata, monospace", fontSize: "0.75rem", color: "var(--off-white)", background: "var(--surface)", padding: "4px 8px", borderRadius: "4px" }}>
+                <div key={i} style={{ fontFamily: "Inconsolata, monospace", fontSize: "0.75rem", color: "var(--fg)", background: "var(--card)", padding: "4px 8px", borderRadius: "4px" }}>
                   #{i + 1}: {owner}
                 </div>
               ))}
@@ -190,26 +191,26 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
        <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "1.5rem" }} className="grid-cols-1 md:grid-cols-2">
         
         {/* 2. Propose New Transaction Form */}
-        <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--border-dim)" }}>
-          <h3 style={{ fontFamily: "Lora, serif", fontStyle: "italic", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
+        <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--line)" }}>
+          <h3 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
             Propose XLM Transfer
           </h3>
           <form onSubmit={handlePropose} style={{ display: "flex", flexDirection: "column", gap: "0.875rem" }}>
             <div>
-              <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", textTransform: "uppercase", marginBottom: "0.25rem" }}>
-                To (Stellar Address)
+              <label style={{ display: "block", fontSize: "0.75rem", color: "var(--muted)", marginBottom: "0.25rem" }}>
+                To (Stellar address)
               </label>
               <input
                 className="input-field"
                 value={toAddress}
                 onChange={(e) => setToAddress(e.target.value)}
                 placeholder="G... or C..."
-                style={{ width: "100%", padding: "0.625rem 0.875rem", borderRadius: "8px", border: "1px solid var(--border-dim)", background: "var(--surface)", color: "var(--off-white)", fontFamily: "Inconsolata, monospace" }}
+                style={{ width: "100%", padding: "0.625rem 0.875rem", borderRadius: "8px", border: "1px solid var(--line)", background: "var(--card)", color: "var(--fg)", fontFamily: "Inconsolata, monospace" }}
               />
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: "0.75rem", color: "var(--text-muted)", textTransform: "uppercase", marginBottom: "0.25rem" }}>
+              <label style={{ display: "block", fontSize: "0.75rem", color: "var(--muted)", marginBottom: "0.25rem" }}>
                 Amount (XLM)
               </label>
               <input
@@ -219,7 +220,7 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
                 value={amountXlm}
                 onChange={(e) => setAmountXlm(e.target.value)}
                 placeholder="0.0"
-                style={{ width: "100%", padding: "0.625rem 0.875rem", borderRadius: "8px", border: "1px solid var(--border-dim)", background: "var(--surface)", color: "var(--off-white)" }}
+                style={{ width: "100%", padding: "0.625rem 0.875rem", borderRadius: "8px", border: "1px solid var(--line)", background: "var(--card)", color: "var(--fg)" }}
               />
             </div>
 
@@ -240,18 +241,17 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
 
         {/* 3. Pending Proposals Queue */}
         <div>
-          <h3 style={{ fontFamily: "Lora, serif", fontStyle: "italic", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
+          <h3 style={{ fontFamily: "Lora, serif", fontWeight: 600, fontSize: "1.25rem", marginBottom: "1rem" }}>
             Proposals Queue
           </h3>
 
           {loading ? (
-            <div style={{ textAlign: "center", padding: "2rem" }}>
-              <div className="spinner" style={{ display: "inline-block", width: "24px", height: "24px" }} />
-              <p style={{ fontSize: "0.875rem", color: "var(--text-muted)", marginTop: "0.5rem" }}>Fetching proposals...</p>
+            <div className="card">
+              <PendingRows count={2} className="vw-assetline" />
             </div>
           ) : proposals.length === 0 ? (
-            <div className="card" style={{ padding: "2rem", textAlign: "center", border: "1px solid var(--border-dim)" }}>
-              <p style={{ fontSize: "0.875rem", color: "var(--text-muted)" }}>No proposed transactions yet.</p>
+            <div className="card" style={{ padding: "2rem", textAlign: "center", border: "1px solid var(--line)" }}>
+              <p style={{ fontSize: "0.875rem", color: "var(--muted)" }}>No proposed transactions yet.</p>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
@@ -264,23 +264,23 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
                     className="card"
                     style={{
                       padding: "1.25rem",
-                      border: "1px solid var(--border-dim)",
+                      border: "1px solid var(--line)",
                       background: tx.executed
                         ? "color-mix(in srgb, var(--teal) 8%, transparent)"
-                        : "var(--surface)",
+                        : "var(--card)",
                       borderColor: tx.executed
                         ? "color-mix(in srgb, var(--teal) 28%, transparent)"
-                        : "var(--border-dim)"
+                        : "var(--line)"
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.75rem", alignItems: "center" }}>
-                      <span style={{ fontSize: "0.75rem", fontWeight: 600, padding: "2px 8px", borderRadius: "100px", background: "var(--surface-md)", color: "var(--off-white)" }}>
+                      <span style={{ fontSize: "0.75rem", fontWeight: 600, padding: "2px 8px", borderRadius: "100px", background: "var(--field)", color: "var(--fg)" }}>
                         Proposal #{tx.id}
                       </span>
                       <span style={{
                         fontSize: "0.75rem",
                         fontWeight: 600,
-                        color: tx.executed ? "var(--teal)" : isApproved ? "var(--gold)" : "var(--text-muted)"
+                        color: tx.executed ? "var(--up)" : isApproved ? "var(--accent)" : "var(--muted)"
                       }}>
                         {tx.executed ? "Executed" : isApproved ? "Awaiting Execution" : "Pending Signatures"}
                       </span>
@@ -288,32 +288,32 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
 
                     <div style={{ display: "flex", flexDirection: "column", gap: "0.375rem", marginBottom: "1rem" }}>
                       <div>
-                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase" }}>Destination</span>
+                        <span style={{ fontSize: "0.6875rem", color: "var(--muted)" }}>Destination</span>
                         <p style={{ fontFamily: "Inconsolata, monospace", fontSize: "0.8125rem", wordBreak: "break-all" }}>{tx.to}</p>
                       </div>
                       <div>
-                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase" }}>Amount</span>
+                        <span style={{ fontSize: "0.6875rem", color: "var(--muted)" }}>Amount</span>
                         <p style={{ fontSize: "1rem", fontWeight: 600 }}>{tx.amount} XLM</p>
                       </div>
                       <div>
-                        <span style={{ fontSize: "0.6875rem", color: "var(--text-muted)", textTransform: "uppercase" }}>Approvals ({tx.approvals.length}/{threshold})</span>
+                        <span style={{ fontSize: "0.6875rem", color: "var(--muted)" }}>Approvals ({tx.approvals.length}/{threshold})</span>
                         {tx.approvals.length > 0 ? (
                           <div style={{ display: "flex", flexDirection: "column", gap: "2px", marginTop: "4px" }}>
                             {tx.approvals.map((app, idx) => (
-                              <div key={idx} style={{ fontSize: "0.6875rem", color: "var(--text-muted)", fontFamily: "Inconsolata, monospace", wordBreak: "break-all" }}>
+                              <div key={idx} style={{ fontSize: "0.6875rem", color: "var(--muted)", fontFamily: "Inconsolata, monospace", wordBreak: "break-all" }}>
                                 ✓ {app}
                               </div>
                             ))}
                           </div>
                         ) : (
-                          <p style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>None yet</p>
+                          <p style={{ fontSize: "0.75rem", color: "var(--muted)" }}>None yet</p>
                         )}
                       </div>
                     </div>
 
                     {/* Sign Action (if not executed) */}
                     {!tx.executed && (
-                      <div style={{ borderTop: "1px dashed var(--border-dim)", paddingTop: "1rem", marginTop: "0.5rem" }}>
+                      <div style={{ borderTop: "1px dashed var(--line)", paddingTop: "1rem", marginTop: "0.5rem" }}>
                         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.5rem" }}>
                           <input
                             type="password"
@@ -325,8 +325,8 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
                               flex: 1,
                               padding: "0.5rem 0.75rem",
                               borderRadius: "6px",
-                              border: "1px solid var(--border-dim)",
-                              background: "var(--surface)",
+                              border: "1px solid var(--line)",
+                              background: "var(--card)",
                               fontSize: "0.8125rem",
                               fontFamily: "Inconsolata, monospace"
                             }}
@@ -336,7 +336,7 @@ export default function PendingQueue({ contractId, onReset }: PendingQueueProps)
                             style={{
                               background: "none",
                               border: "none",
-                              color: "var(--gold)",
+                              color: "var(--accent)",
                               fontSize: "0.75rem",
                               cursor: "pointer",
                               textDecoration: "underline",

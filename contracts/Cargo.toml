@@ -5,6 +5,9 @@ members = [
     "mock-wallet",
     "multisig-wallet",
     "vault",
+    "veil-names",
+    "veil-masquerade",
+    "stealth-announcer",
 ]
 resolver = "2"
 

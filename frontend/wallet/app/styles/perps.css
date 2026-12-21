@@ -1,0 +1,92 @@
+/* Perps, the trading screen (app/perps/page.tsx). The market's name and price
+   across the top, the chart on the page itself with the order ticket beside
+   it, and under them what is open and where the price comes from. The ticket
+   is the one block of colour. */
+
+.veil-perps { display: grid; gap: 28px; min-width: 0; container-type: inline-size; }
+
+.veil-marketbar { display: grid; gap: 22px; }
+.veil-marketbar__top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 32px; }
+.veil-marketbar .veil-title { font-size: clamp(2.25rem, 5.4cqi, 3.75rem); line-height: 1; }
+.veil-marketbar h1 button { display: inline-flex; align-items: center; gap: 0.28em; cursor: pointer; text-transform: inherit; }
+.veil-marketbar h1 svg:last-of-type { transition: transform 200ms var(--ease); }
+.veil-marketbar h1 button:hover > svg:last-of-type { transform: translateY(3px); }
+.veil-marketbar__price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; font-size: 1.0625rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.veil-marketbar__price > .veil-title { font-weight: 400; color: var(--fg); }
+
+/* Figures in a line, each under its name, between two hairlines. */
+.veil-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; padding: 18px 0; border-block: 1px solid var(--line); }
+.veil-stats dt { font-size: 0.875rem; color: var(--muted); }
+.veil-stats dd { margin-top: 3px; font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container (min-width: 560px) { .veil-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (min-width: 860px) { .veil-stats { display: flex; justify-content: space-between; } }
+
+/* Phones: one column. Wider, the ticket beside the price guard under a chart
+   across the top. Where it fits, the trading-screen layout. */
+.veil-perps-grid { display: grid; gap: 36px; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'chart' 'ticket' 'positions' 'side'; }
+.veil-perps-grid > * { min-width: 0; }
+.veil-perps-grid > [data-area='chart'] { grid-area: chart; }
+.veil-perps-grid > [data-area='ticket'] { grid-area: ticket; }
+.veil-perps-grid > [data-area='positions'] { grid-area: positions; }
+.veil-perps-grid > [data-area='side'] { grid-area: side; }
+@container (min-width: 700px) {
+  .veil-perps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'chart chart' 'ticket side' 'positions positions'; }
+}
+@container (min-width: 960px) {
+  .veil-perps-grid { grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; grid-template-areas: 'chart ticket' 'positions side'; }
+}
+
+.veil-perps-chart { display: flex; flex-direction: column; gap: 18px; }
+.veil-perps-chart__top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; }
+.veil-perps-chart__top .veil-hint { flex: 1 1 280px; max-width: 46ch; margin: 0; }
+.veil-perps-chart .veil-seg > * { min-height: 34px; padding: 4px 14px; }
+.veil-perps-chart__plot { position: relative; height: 320px; }
+@container (min-width: 700px) { .veil-perps-chart__plot { height: 400px; } }
+@container (min-width: 960px) { .veil-perps-chart__plot { flex: 1; height: auto; min-height: 440px; } }
+
+/* A long is teal and a short is coral, here and on the positions they open. */
+.veil-form [data-side] > [aria-checked='true'] { color: var(--ink); background: var(--teal); }
+.veil-form [data-side='short'] > [aria-checked='true'] { background: var(--coral); }
+
+.veil-side { display: inline-block; padding: 1px 10px; border-radius: 100px; font-size: 0.8125rem; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+
+/* The trader's positions, in any market. On a phone: the market and what the
+   position makes across the top, its figures each under its name, then its
+   Close. Where the panel is wide, a row of two lines under the names, which
+   stand once: the market, size, entry, liquidation price and result, then the
+   side, margin, mark, what closing pays and the Close. */
+.veil-positions { container-type: inline-size; }
+.veil-positions__head { display: none; }
+.veil-position { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'market result' 'figures figures' 'close close'; align-items: center; gap: 16px; padding: 18px 0; }
+.veil-position + .veil-position { border-top: 1px solid var(--line); }
+.veil-position__market { grid-area: market; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.veil-position__figures { grid-area: figures; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 16px; }
+.veil-position__figures dt { font-size: 0.875rem; color: var(--muted); }
+.veil-position__figures dd { margin-top: 3px; font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.veil-position__result { grid-area: result; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.veil-position__close { grid-area: close; }
+@container (max-width: 339px) { .veil-position__figures { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (min-width: 600px) {
+  .veil-positions__head,
+  .veil-position { grid-template-columns: minmax(0, 1.1fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr); grid-template-rows: auto auto; grid-template-areas: none; gap: 2px 14px; }
+  .veil-positions__head { display: grid; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 0.875rem; color: var(--muted); }
+  .veil-positions__head > :nth-child(5n) { text-align: right; }
+  .veil-position { padding: 12px 0; }
+  .veil-position__market { display: grid; grid-column: 1; grid-row: 1 / 3; grid-template-rows: subgrid; justify-items: start; gap: normal; }
+  .veil-position__figures { grid-column: 2 / 5; grid-row: 1 / 3; grid-template-columns: subgrid; grid-template-rows: subgrid; align-items: center; gap: normal; }
+  .veil-position__figures dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .veil-position__figures dd { margin-top: 0; }
+  .veil-position__result { grid-column: 5; grid-row: 1; }
+  .veil-position__close { grid-column: 5; grid-row: 2; justify-self: end; }
+}
+
+.veil-perps-side { display: grid; align-content: start; gap: 36px; }
+.veil-perps-part { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.veil-perps-part > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.veil-perps-part .veil-rows > div { padding: 10px 0; font-size: 0.9375rem; }
+.veil-perps-part .veil-state { align-items: baseline; }
+.veil-perps-part .veil-state::before { transform: translateY(-2px); }
+.veil-perps-part .veil-rows dd > span:not(.veil-pending) { display: inline-block; min-width: 4.8em; font-weight: 400; color: var(--muted); }
+.veil-perps-part .veil-rows dd > span.text-down { color: var(--down); }
+.veil-perps-part .veil-btn { justify-self: start; }
+.veil-perps-part .veil-hint { margin: 0; }

@@ -17,6 +17,7 @@ import {
 
 import { getNetwork } from './network'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const STROOPS_PER_XLM = 10_000_000n
 
@@ -213,7 +214,7 @@ async function simulateCall(
     networkPassphrase: network.networkPassphrase,
   })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const simulation = await server.simulateTransaction(transaction)

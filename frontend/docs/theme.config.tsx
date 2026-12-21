@@ -56,11 +56,11 @@ function Head() {
       <meta property="og:title" content={pageTitle} />
       <meta property="og:description" content={description} />
       <meta property="og:url" content={url} />
-      <meta property="og:image" content={`${DOCS_URL}/og.png`} />
+      <meta property="og:image" content={`${DOCS_URL}/og-passkey.png`} />
       <meta name="twitter:card" content="summary_large_image" />
       <meta name="twitter:title" content={pageTitle} />
       <meta name="twitter:description" content={description} />
-      <meta name="twitter:image" content={`${DOCS_URL}/og.png`} />
+      <meta name="twitter:image" content={`${DOCS_URL}/og-passkey.png`} />
 
       <link
         href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400;1,600&family=Inter:wght@400;500&family=Anton&display=swap"
@@ -83,7 +83,7 @@ const config: DocsThemeConfig = {
   footer: {
     content: (
       <span style={{ fontFamily: 'Inter, sans-serif', fontSize: '0.75rem', color: '#D6D2C4' }}>
-        © {new Date().getFullYear()} Veil — Powered by Stellar Soroban · WebAuthn / FIDO2 · MIT
+        © {new Date().getFullYear()} Veil, a product of Divinity Labs Limited (RC 10031131) · Powered by Stellar Soroban · WebAuthn / FIDO2 · MIT
       </span>
     ),
   },

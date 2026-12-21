@@ -13,6 +13,10 @@
  * `jest.resetModules()` and a fresh `require` per case, with the env set first.
  */
 
+// @stellar/stellar-sdk needs these at module load; jsdom omits them.
+import { TextDecoder, TextEncoder } from 'util'
+Object.assign(globalThis, { TextDecoder, TextEncoder })
+
 const WRAITH = 'https://wraith.example'
 const TREASURY = 'GB3JS2AJZ3FKIGVOOPXDEYYR3XOHQA474WGCYAMNFSGX6OW5HGWCKUZW'
 const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
@@ -24,8 +28,9 @@ const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
  * explicitly triggers a default parameter, so it would quietly load WITH the
  * URL set and assert nothing.
  */
-function loadModule(baseUrl: string | null = WRAITH) {
+function loadModule(baseUrl: string | null = WRAITH, network: 'mainnet' | 'testnet' = 'mainnet') {
   jest.resetModules()
+  localStorage.setItem('veil_network', network)
   if (baseUrl === null) delete process.env.NEXT_PUBLIC_WRAITH_URL
   else process.env.NEXT_PUBLIC_WRAITH_URL = baseUrl
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -53,6 +58,7 @@ const ENABLED = {
 }
 
 afterEach(() => {
+  localStorage.clear()
   delete process.env.NEXT_PUBLIC_WRAITH_URL
   jest.restoreAllMocks()
 })
@@ -87,6 +93,16 @@ describe('fetchPlatformFee', () => {
     const { fetchPlatformFee } = loadModule()
 
     await expect(fetchPlatformFee('USDT0')).resolves.toBeNull()
+  })
+
+  // Its destination is not an account on testnet, so a testnet payment with the
+  // fee in it fails whole. This broke every XLM send there.
+  it('charges nothing on testnet, and does not ask', async () => {
+    respondWith(ENABLED)
+    const { fetchPlatformFee } = loadModule(WRAITH, 'testnet')
+
+    await expect(fetchPlatformFee('XLM', 100)).resolves.toBeNull()
+    expect(global.fetch).not.toHaveBeenCalled()
   })
 
   it('charges nothing while fees are switched off', async () => {

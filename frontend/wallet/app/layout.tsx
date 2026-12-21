@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { Lora, Inter, Inconsolata, Anton } from "next/font/google";
 import "./globals.css";
+import "./styles";
 
 // Loaded here rather than via an @import in globals.css: the production CSS
 // bundle drops that @import, so the deployed wallet rendered every face in a
@@ -40,6 +41,10 @@ const fontVars = [
 import { InstallBanner } from "./InstallBanner";
 import { SentryInit } from "./SentryInit";
 import { BootnodeBanner } from "./BootnodeBanner";
+import { ConnectResume } from "@/components/ConnectResume";
+import { ModeSplash } from "@/components/ModeSplash";
+import { SIDEBAR_BOOT_SCRIPT } from "@/lib/sidebarState";
+import { WALLET_MODE_BOOT_SCRIPT } from "@/lib/walletMode";
 
 export const metadata: Metadata = {
   // Absolute URLs for og:image and friends. Never derived from the deployment:
@@ -48,7 +53,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://app.useveilapp.xyz"),
   title: "Veil Wallet",
   description:
-    "Your passkey-powered Stellar wallet. No seed phrases. No private keys. Just your fingerprint.",
+    "Your passkey-powered Stellar wallet. No seed phrases. No private keys. Just your passkey.",
   keywords: [
     "Stellar",
     "Soroban",
@@ -58,6 +63,16 @@ export const metadata: Metadata = {
     "biometric",
   ],
   manifest: "/manifest.json",
+  // iOS does not read the manifest's icons for a home-screen shortcut with any
+  // reliability - it wants an apple-touch-icon, and without one it had been
+  // falling back to an icon left over from before the Drape mark existed.
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   openGraph: {
     title: "Veil Wallet",
     description: "Passkey-powered Stellar smart wallet.",
@@ -66,7 +81,7 @@ export const metadata: Metadata = {
     siteName: "Veil",
     images: [
       {
-        url: "/og.png",
+        url: "/og-passkey.png",
         width: 1200,
         height: 630,
         alt: "Veil — a passkey smart wallet on Stellar.",
@@ -78,7 +93,7 @@ export const metadata: Metadata = {
     title: "Veil Wallet",
     description:
       "Passkey-powered Stellar smart wallet. No seed phrases. No private keys.",
-    images: ["/og.png"],
+    images: ["/og-passkey.png"],
   },
 };
 
@@ -97,18 +112,24 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className={fontVars} suppressHydrationWarning>
-      {/* Inline script runs before first paint to apply stored theme and prevent flash */}
+      {/* Inline script runs before first paint to apply the stored theme,
+          sidebar width and Basic/DeFi mode, so none of them flashes. Storage
+          can throw when blocked. */}
       <head>
         <script
           nonce={nonce}
           dangerouslySetInnerHTML={{
-            __html: `(function(){var t=localStorage.getItem('veil_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');})();`,
+            __html: `(function(){try{var t=localStorage.getItem('veil_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');${SIDEBAR_BOOT_SCRIPT}${WALLET_MODE_BOOT_SCRIPT}}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`,
           }}
         />
       </head>
       <body>
         {children}
+        {/* Here, not in AppShell: every route mounts its own AppShell, and a
+            change of mode that moves to another page must keep its splash. */}
+        <ModeSplash />
         <BootnodeBanner />
+        <ConnectResume />
         <InstallBanner />
         <SentryInit />
       </body>

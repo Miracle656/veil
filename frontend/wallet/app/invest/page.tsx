@@ -168,17 +168,16 @@ export default function InvestPage() {
           </svg>
           Dashboard
         </button>
-        <p style={navTitleStyle}>INVEST & ANCHORS</p>
-        <button onClick={() => void handleDiscover(domainInput)} style={{ ...backButtonStyle, color: 'rgba(246,247,248,0.55)' }}>
+        <p style={navTitleStyle}>Invest and anchors</p>
+        <button onClick={() => void handleDiscover(domainInput)} style={{ ...backButtonStyle, color: 'var(--muted)' }}>
           Refresh
         </button>
       </nav>
 
       <main className="wallet-main">
         <div style={{ marginBottom: '1.5rem' }}>
-          <p style={eyebrowStyle}>ANCHOR DIRECTORY</p>
-          <h1 style={headingStyle}>Discover & Invest Assets</h1>
-          <p style={{ color: 'rgba(246,247,248,0.52)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 480 }}>
+          <h1 style={headingStyle}>Discover and invest in assets</h1>
+          <p style={{ color: 'var(--muted)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 480 }}>
             Read an issuer&apos;s stellar.toml (SEP-1) for verified assets and endpoints. Connect to hosted deposit and withdrawal flows authenticated with SEP-10.
           </p>
         </div>
@@ -216,7 +215,7 @@ export default function InvestPage() {
           </div>
 
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.75rem', color: 'var(--warm-grey)', alignSelf: 'center' }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--muted)', alignSelf: 'center' }}>
               Quick select:
             </span>
             {FEATURED_ANCHORS.map((d) => (
@@ -239,21 +238,21 @@ export default function InvestPage() {
           <section className="card" style={{ marginBottom: '2rem', padding: '1.25rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
               <div>
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 600, color: 'var(--off-white)' }}>
+                <h3 style={{ fontSize: '1.2rem', fontWeight: 600, color: 'var(--fg)' }}>
                   {anchorInfo.homeDomain}
                 </h3>
-                <p style={{ fontSize: '0.75rem', color: 'var(--warm-grey)', fontFamily: 'monospace' }}>
+                <p style={{ fontSize: '0.75rem', color: 'var(--muted)', fontFamily: 'monospace' }}>
                   SEP-24: {anchorInfo.transferServerSep24 ? 'Available' : 'None'} | SEP-10: {anchorInfo.webAuthEndpoint ? 'Available' : 'None'}
                 </p>
               </div>
             </div>
 
-            <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--warm-grey)', marginBottom: '0.75rem' }}>
-              OFFERED ASSETS ({anchorInfo.currencies.length})
+            <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--muted)', marginBottom: '0.75rem' }}>
+              Offered assets ({anchorInfo.currencies.length})
             </h4>
 
             {anchorInfo.currencies.length === 0 ? (
-              <p style={{ fontSize: '0.875rem', color: 'var(--warm-grey)' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
                 No verified currencies listed in stellar.toml.
               </p>
             ) : (
@@ -261,18 +260,18 @@ export default function InvestPage() {
                 <div key={`${currency.code}-${currency.issuer || 'native'}`} style={assetRowStyle}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <span style={{ fontWeight: 600, color: 'var(--off-white)', fontSize: '1rem' }}>
+                      <span style={{ fontWeight: 600, color: 'var(--fg)', fontSize: '1rem' }}>
                         {currency.code}
                       </span>
                       {renderBadge(currency)}
                     </div>
                     {currency.issuer && (
-                      <p style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: 'var(--warm-grey)', marginTop: '0.25rem' }}>
+                      <p style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: 'var(--muted)', marginTop: '0.25rem' }}>
                         Issuer: {currency.issuer}
                       </p>
                     )}
                     {currency.name && (
-                      <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.7)', marginTop: '0.125rem' }}>
+                      <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.125rem' }}>
                         {currency.name}
                       </p>
                     )}
@@ -343,7 +342,7 @@ function renderBadge(currency: DiscoveredCurrency) {
     )
   }
   return (
-    <span style={{ ...badgeBase, background: 'rgba(255,255,255,0.06)', color: 'var(--warm-grey)', borderColor: 'rgba(255,255,255,0.1)' }}>
+    <span style={{ ...badgeBase, background: 'var(--field)', color: 'var(--muted)', borderColor: 'var(--line)' }}>
       Unverified
     </span>
   )
@@ -361,7 +360,7 @@ const backButtonStyle: CSSProperties = {
   background: 'none',
   border: 'none',
   cursor: 'pointer',
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
   display: 'flex',
   alignItems: 'center',
   gap: '0.375rem',
@@ -369,24 +368,14 @@ const backButtonStyle: CSSProperties = {
 }
 
 const navTitleStyle: CSSProperties = {
-  fontSize: '0.75rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  letterSpacing: '0.08em',
-  color: 'var(--warm-grey)',
-}
-
-const eyebrowStyle: CSSProperties = {
-  fontSize: '0.75rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  color: 'var(--warm-grey)',
-  letterSpacing: '0.08em',
-  marginBottom: '0.5rem',
+  fontSize: '0.875rem',
+  fontWeight: 600,
+  color: 'var(--fg)',
 }
 
 const headingStyle: CSSProperties = {
   fontFamily: 'Lora, Georgia, serif',
   fontWeight: 600,
-  fontStyle: 'italic',
   fontSize: '1.9rem',
   lineHeight: 1.1,
   marginBottom: '0.5rem',
@@ -395,24 +384,24 @@ const headingStyle: CSSProperties = {
 const sectionHeadingStyle: CSSProperties = {
   fontSize: '0.95rem',
   fontWeight: 600,
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
   marginBottom: '0.75rem',
 }
 
 const inputStyle: CSSProperties = {
   flex: 1,
   background: 'var(--near-black)',
-  border: '1px solid var(--border-dim)',
+  border: '1px solid var(--line)',
   borderRadius: '0.5rem',
   padding: '0.625rem 0.75rem',
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
   fontSize: '0.875rem',
 }
 
 function primaryButtonStyle(disabled: boolean): CSSProperties {
   return {
-    background: disabled ? 'rgba(246,247,248,0.1)' : 'var(--gold)',
-    color: disabled ? 'var(--warm-grey)' : 'var(--near-black)',
+    background: disabled ? 'var(--field)' : 'var(--gold)',
+    color: disabled ? 'var(--muted)' : 'var(--near-black)',
     border: 'none',
     borderRadius: '0.5rem',
     padding: '0.625rem 1rem',
@@ -425,9 +414,9 @@ function primaryButtonStyle(disabled: boolean): CSSProperties {
 
 function chipStyle(active: boolean): CSSProperties {
   return {
-    background: active ? 'rgba(0,167,181,0.2)' : 'rgba(255,255,255,0.05)',
-    border: `1px solid ${active ? '#00a7b5' : 'rgba(255,255,255,0.1)'}`,
-    color: active ? '#00a7b5' : 'var(--warm-grey)',
+    background: active ? 'rgba(0,167,181,0.2)' : 'var(--card)',
+    border: `1px solid ${active ? '#00a7b5' : 'var(--line)'}`,
+    color: active ? '#00a7b5' : 'var(--muted)',
     borderRadius: '1rem',
     padding: '0.25rem 0.75rem',
     fontSize: '0.75rem',
@@ -440,7 +429,7 @@ const assetRowStyle: CSSProperties = {
   justifyContent: 'space-between',
   alignItems: 'center',
   padding: '0.75rem 0',
-  borderTop: '1px solid rgba(255,255,255,0.06)',
+  borderTop: '1px solid var(--line)',
 }
 
 const actionBtnStyle: CSSProperties = {
@@ -455,9 +444,9 @@ const actionBtnStyle: CSSProperties = {
 }
 
 const secondaryActionBtnStyle: CSSProperties = {
-  background: 'rgba(255,255,255,0.08)',
-  color: 'var(--off-white)',
-  border: '1px solid rgba(255,255,255,0.15)',
+  background: 'var(--field)',
+  color: 'var(--fg)',
+  border: '1px solid var(--line)',
   borderRadius: '0.375rem',
   padding: '0.375rem 0.75rem',
   fontWeight: 500,

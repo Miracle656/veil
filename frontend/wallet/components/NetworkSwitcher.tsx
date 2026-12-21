@@ -20,9 +20,9 @@ import {
   type VeilNetworkName,
 } from '@/lib/network'
 
-const OPTIONS: { name: VeilNetworkName; label: string; dot: string }[] = [
-  { name: 'testnet', label: 'Testnet', dot: 'var(--teal)' },
-  { name: 'mainnet', label: 'Mainnet', dot: 'var(--gold)' },
+const OPTIONS: { name: VeilNetworkName; label: string }[] = [
+  { name: 'testnet', label: 'Testnet' },
+  { name: 'mainnet', label: 'Mainnet' },
 ]
 
 export function NetworkSwitcher({ className = '' }: { className?: string }) {
@@ -52,18 +52,14 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
 
   if (!mounted) {
     // Reserve the same height so the sidebar does not jump on hydration.
-    return <div className={`h-[30px] ${className}`} aria-hidden="true" />
+    return <div className={`h-10 ${className}`} aria-hidden="true" />
   }
 
   const active = getNetworkName()
 
   return (
     <div className={className}>
-      <div
-        role="radiogroup"
-        aria-label="Stellar network"
-        className="flex gap-1 bg-[rgba(255,255,255,0.04)] border border-border-dim rounded-pill p-[3px]"
-      >
+      <div role="radiogroup" aria-label="Stellar network" className="veil-seg veil-seg--wide">
         {OPTIONS.map((option) => {
           const isActive = option.name === active
           const disabled = option.name === 'mainnet' && !mainnetReady
@@ -85,18 +81,7 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
                 // Reloads the page on success; nothing after this runs.
                 if (!setActiveNetwork(option.name)) setSwitching(null)
               }}
-              className="flex-1 flex items-center justify-center gap-[6px] rounded-pill px-[10px] py-[5px] text-[11px] font-mono transition-colors duration-150 disabled:cursor-not-allowed"
-              style={{
-                background: isActive ? 'var(--surface-md)' : 'transparent',
-                border: `1px solid ${isActive ? 'var(--gold)' : 'transparent'}`,
-                color: isActive ? 'var(--gold)' : 'rgba(246,247,248,0.5)',
-                opacity: disabled ? 0.4 : 1,
-              }}
             >
-              <span
-                className="w-[6px] h-[6px] rounded-full shrink-0"
-                style={{ background: isActive ? option.dot : 'rgba(246,247,248,0.3)' }}
-              />
               {switching === option.name ? 'Switching…' : option.label}
             </button>
           )

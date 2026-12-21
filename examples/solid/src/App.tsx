@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate, NavLink, useNavigate } from '@solidjs/router';
 import { createSignal, createEffect, onMount, Show } from 'solid-js';
+import { createKeypairSigner } from 'invisible-wallet-sdk';
 import { useInvisibleWallet } from 'invisible-wallet-sdk/solid';
 import {
   appConfig,
@@ -68,7 +69,7 @@ function RegisterPage() {
         }
       }
 
-      const deployed = await wallet.deploy(feePayer.secret(), registration.publicKeyBytes);
+      const deployed = await wallet.deploy(createKeypairSigner(feePayer), registration.publicKeyBytes);
       persistSession(deployed.walletAddress, feePayer.secret(), feePayer.publicKey());
       setStatus('done');
       navigate('/dashboard', { replace: true });

@@ -44,7 +44,7 @@ Open [http://localhost:3000](http://localhost:3000).
 2. A random Stellar keypair is generated as the **fee-payer** and funded via
    Friendbot (testnet only). This keypair pays transaction fees; it does **not**
    control the wallet.
-3. `wallet.deploy(feePayerSecret)` submits a `factory.deploy()` Soroban transaction
+3. `wallet.deploy(createKeypairSigner(feePayer))` submits a `factory.deploy()` Soroban transaction
    and returns the deterministic wallet contract address (`C…`).
 
 ### Balance (`/dashboard`)

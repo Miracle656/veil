@@ -197,7 +197,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
         onClick={(event) => event.stopPropagation()}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-          <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem' }}>
+          <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem' }}>
             Connect dApp
           </h3>
           <button
@@ -205,7 +205,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
               stopScanner()
               onClose()
             }}
-            style={{ border: 'none', background: 'none', color: 'var(--off-white)', fontSize: '1.5rem', cursor: 'pointer' }}
+            style={{ border: 'none', background: 'none', color: 'var(--fg)', fontSize: '1.5rem', cursor: 'pointer' }}
             aria-label="Close"
           >
             ×
@@ -220,9 +220,9 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
                 style={{
                   borderRadius: '999px',
                   border: '1px solid',
-                  borderColor: tab === 'scan' ? 'var(--gold)' : 'var(--border-dim)',
+                  borderColor: tab === 'scan' ? 'var(--accent)' : 'var(--line)',
                   background: tab === 'scan' ? 'rgba(253,218,36,0.12)' : 'transparent',
-                  color: tab === 'scan' ? 'var(--gold)' : 'var(--off-white)',
+                  color: tab === 'scan' ? 'var(--accent)' : 'var(--fg)',
                   padding: '0.4rem 0.9rem',
                   cursor: 'pointer',
                 }}
@@ -234,9 +234,9 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
                 style={{
                   borderRadius: '999px',
                   border: '1px solid',
-                  borderColor: tab === 'paste' ? 'var(--gold)' : 'var(--border-dim)',
+                  borderColor: tab === 'paste' ? 'var(--accent)' : 'var(--line)',
                   background: tab === 'paste' ? 'rgba(253,218,36,0.12)' : 'transparent',
-                  color: tab === 'paste' ? 'var(--gold)' : 'var(--off-white)',
+                  color: tab === 'paste' ? 'var(--accent)' : 'var(--fg)',
                   padding: '0.4rem 0.9rem',
                   cursor: 'pointer',
                 }}
@@ -251,7 +251,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
                   <video ref={videoRef} muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   <canvas ref={canvasRef} style={{ display: 'none' }} />
                 </div>
-                <p style={{ marginTop: '0.75rem', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)' }}>
+                <p style={{ marginTop: '0.75rem', fontSize: '0.8125rem', color: 'var(--muted)' }}>
                   Point the camera at a WalletConnect QR code.
                 </p>
               </div>
@@ -273,7 +273,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
                   style={{
                     display: 'block',
                     fontSize: '0.75rem',
-                    color: 'rgba(246,247,248,0.5)',
+                    color: 'var(--muted)',
                     marginBottom: '0.5rem',
                   }}
                 >
@@ -297,7 +297,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
               </form>
             )}
 
-            <p style={{ marginTop: '1rem', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)' }}>
+            <p style={{ marginTop: '1rem', fontSize: '0.8125rem', color: 'var(--muted)' }}>
               {isPairing ? 'Waiting for dApp session proposal...' : 'Paste or scan a WalletConnect URI to start.'}
             </p>
           </>
@@ -305,7 +305,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
 
         {pendingProposal && (
           <div>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', marginBottom: '0.75rem' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginBottom: '0.75rem' }}>
               Session proposal received
             </p>
             <div className="card-md" style={{ marginBottom: '1rem' }}>
@@ -318,11 +318,11 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
                     width: 40,
                     height: 40,
                     borderRadius: '999px',
-                    border: '1px solid var(--border-dim)',
+                    border: '1px solid var(--line)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: 'var(--gold)',
+                    color: 'var(--accent)',
                     fontWeight: 700,
                   }}>
                     {dappName.slice(0, 1).toUpperCase()}
@@ -330,7 +330,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
                 )}
                 <div>
                   <p style={{ fontSize: '0.95rem', fontWeight: 600 }}>{dappName}</p>
-                  <p style={{ fontSize: '0.8rem', color: 'rgba(246,247,248,0.5)' }}>
+                  <p style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
                     {dappDescription || 'No description provided.'}
                   </p>
                 </div>
@@ -349,7 +349,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
         )}
 
         {error && (
-          <p style={{ marginTop: '0.875rem', color: 'var(--teal)', fontSize: '0.8125rem' }}>
+          <p style={{ marginTop: '0.875rem', color: 'var(--up)', fontSize: '0.8125rem' }}>
             {error}
           </p>
         )}

@@ -27,10 +27,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
       ...page('/es', 0.9),
       alternates: { languages: { en: `${SITE_URL}/`, es: `${SITE_URL}/es` } },
     },
+    page('/wrapped', 0.9),
     page('/products', 0.8),
     page('/products/wallet', 0.8),
     page('/products/agent', 0.6),
     page('/products/lens', 0.5),
     page('/products/wraith', 0.5),
+    page('/terms', 0.3),
+    page('/privacy', 0.3),
   ]
 }

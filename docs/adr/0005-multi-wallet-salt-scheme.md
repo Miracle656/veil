@@ -7,6 +7,11 @@
 | Deciders  | Veil core team                               |
 | Relates   | `docs/CONTRACTS_V2.md` §6, ADR 0001, ADR 0003 |
 
+> **Superseded for v2 by ADR 0007 (2026-12-08).** A second wallet from the
+> same keys and another salt is publicly linked to the first, so v2 never
+> does this. A user's other accounts get keys of their own. This record still
+> describes the v1 factory.
+
 ---
 
 ## Context

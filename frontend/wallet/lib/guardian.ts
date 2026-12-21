@@ -12,6 +12,7 @@ import {
 import type { WebAuthnSignature } from '@veil/sdk'
 import { inclusionFee } from './fees'
 import { walletContractErrorMessage } from './walletContractError'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /**
  * Guardian recovery (#1174) — the on-chain mechanism the wallet contract has
@@ -104,7 +105,7 @@ export async function readPendingRecovery(
     const dummy = new Account(Keypair.random().publicKey(), '0')
     const tx = new TransactionBuilder(dummy, { fee: inclusionFee(), networkPassphrase })
       .addOperation(new Contract(walletAddress).call('get_pending_recovery'))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
     const sim = await rpc.simulateTransaction(tx)
     if (SorobanRpc.Api.isSimulationError(sim)) return null
@@ -277,7 +278,7 @@ export async function cancelPendingRecovery(params: {
     const dummy = new Account(Keypair.random().publicKey(), '0')
     const probe = new TransactionBuilder(dummy, { fee: inclusionFee(), networkPassphrase })
       .addOperation(new Contract(walletAddress).call('get_nonce'))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
     const probeSim = await rpc.simulateTransaction(probe)
     if (!SorobanRpc.Api.isSimulationError(probeSim)) {

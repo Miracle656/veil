@@ -1,5 +1,6 @@
 'use client'
 
+import { Pending } from '@/components/ui/primitives'
 import { inclusionFee } from '@/lib/fees'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -18,6 +19,19 @@ import { beginTx, endTx } from '@/lib/txState'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { fetchPrices } from '@/lib/fetchPrice'
+import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
+import {
+  collectLpPriceTargets,
+  fetchHorizonLiquidityPool,
+  formatPoolSharePct,
+  formatUnderlyingValue,
+  parseLpShares,
+  resolveLpPositions,
+  type HorizonBalanceEntry,
+  type PoolLookupEntry,
+} from '@/lib/lpPositions'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const Server = Horizon.Server
 const network = getNetwork()
@@ -176,9 +190,11 @@ export default function PoolsPage() {
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [signerAddress, setSignerAddress] = useState<string | null>(null)
   const [pools, setPools] = useState<PoolView[]>([])
+  const [poolRecordsById, setPoolRecordsById] = useState<Record<string, PoolLookupEntry>>({})
   const [selectedPoolId, setSelectedPoolId] = useState<string | null>(null)
   const [accountBalances, setAccountBalances] = useState<WalletBalance[]>([])
-  const [positions, setPositions] = useState<Position[]>([])
+  const [accountLoadError, setAccountLoadError] = useState<string | null>(null)
+  const [prices, setPrices] = useState<Record<string, number | null>>({})
   const [loadingPools, setLoadingPools] = useState(true)
   const [loadingAccount, setLoadingAccount] = useState(true)
   const [txState, setTxState] = useState<TxState>('idle')
@@ -189,7 +205,20 @@ export default function PoolsPage() {
   const [depositAmountA, setDepositAmountA] = useState('1')
   const [withdrawShares, setWithdrawShares] = useState('0')
 
+  const { code: currencyCode, rate: fxRate } = useCurrency()
+  useEffect(() => { hydrateCurrency() }, [])
+
   const server = useMemo(() => new Server(network.horizonUrl), [])
+
+  const lpPositions = useMemo(
+    () => resolveLpPositions(accountBalances as HorizonBalanceEntry[], poolRecordsById, prices, network.name),
+    [accountBalances, poolRecordsById, prices],
+  )
+
+  const positions = useMemo<Position[]>(
+    () => lpPositions.map((p) => ({ poolId: p.poolId, shares: p.shares })),
+    [lpPositions],
+  )
 
   useEffect(() => {
     const storedWallet = walletSession.getItem('invisible_wallet_address')
@@ -228,10 +257,18 @@ export default function PoolsPage() {
         throw new Error(`Failed to load pools (${res.status})`)
       }
       const data = await res.json() as { _embedded?: { records?: HorizonPoolRecord[] } }
-      const mapped = (data._embedded?.records ?? [])
+      const records = data._embedded?.records ?? []
+      const mapped = records
         .map(createPoolView)
         .filter((pool): pool is PoolView => pool !== null)
       setPools(mapped)
+      setPoolRecordsById((prev) => {
+        const next: Record<string, PoolLookupEntry> = { ...prev }
+        for (const rec of records) {
+          next[rec.id] = rec
+        }
+        return next
+      })
       setSelectedPoolId((current) => {
         if (current && mapped.some((pool) => pool.id === current)) return current
         return mapped[0]?.id ?? null
@@ -246,11 +283,11 @@ export default function PoolsPage() {
 
   const loadAccount = useCallback(async () => {
     setLoadingAccount(true)
+    setAccountLoadError(null)
     try {
       const signer = getSignerPublicKey()
       if (!signer) {
         setAccountBalances([])
-        setPositions([])
         return
       }
 
@@ -258,20 +295,52 @@ export default function PoolsPage() {
       const balances = account.balances as WalletBalance[]
       setAccountBalances(balances)
 
-      const poolShares = balances
-        .filter((balance) => balance.asset_type === 'liquidity_pool_shares' && balance.liquidity_pool_id)
-        .map((balance) => ({
-          poolId: balance.liquidity_pool_id as string,
-          shares: balance.balance,
-        }))
-      setPositions(poolShares)
-    } catch {
-      setAccountBalances([])
-      setPositions([])
+      const heldShares = parseLpShares(balances as HorizonBalanceEntry[])
+      if (heldShares.length > 0) {
+        const fetched = await Promise.all(
+          heldShares.map(async (share) => [
+            share.poolId,
+            await fetchHorizonLiquidityPool(network.horizonUrl, share.poolId),
+          ] as const),
+        )
+        setPoolRecordsById((prev) => {
+          const next: Record<string, PoolLookupEntry> = { ...prev }
+          for (const [id, result] of fetched) {
+            if (result.status === 'ok' || !(id in next)) {
+              next[id] = result
+            }
+          }
+          return next
+        })
+      }
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number }; name?: string })?.response?.status
+      const name = (err as { name?: string })?.name
+      if (status === 404 || name === 'NotFoundError') {
+        // An unfunded account genuinely does not exist on-chain yet.
+        setAccountBalances([])
+      } else {
+        // Do not claim the user has no LP positions when Horizon could not be reached.
+        setAccountLoadError('Could not load account balances from Horizon. Tap Refresh to try again.')
+      }
     } finally {
       setLoadingAccount(false)
     }
   }, [server])
+
+  const lpPriceTargets = useMemo(
+    () => collectLpPriceTargets(resolveLpPositions(accountBalances as HorizonBalanceEntry[], poolRecordsById, {}, network.name)),
+    [accountBalances, poolRecordsById],
+  )
+
+  useEffect(() => {
+    if (lpPriceTargets.length === 0) return
+    let cancelled = false
+    fetchPrices(lpPriceTargets).then((result) => {
+      if (!cancelled) setPrices(result)
+    }).catch(() => { /* pricing is best-effort */ })
+    return () => { cancelled = true }
+  }, [lpPriceTargets])
 
   const refreshAll = useCallback(async () => {
     await Promise.all([loadPools(), loadAccount()])
@@ -333,10 +402,6 @@ export default function PoolsPage() {
       minAmountB: receivedB * WITHDRAW_BUFFER,
     }
   }, [selectedPool, withdrawShares])
-
-  const poolSharesLabel = selectedPool
-    ? `${canonicalAssetKey(selectedPool.reserves[0].meta)} / ${canonicalAssetKey(selectedPool.reserves[1].meta)}`
-    : 'Select a pool'
 
   const assetTrustlineMissing = useMemo(() => {
     if (!selectedPool || mode !== 'deposit') return false
@@ -426,7 +491,7 @@ export default function PoolsPage() {
         )
       }
 
-      txBuilder.setTimeout(30)
+      txBuilder.setTimeout(TX_VALID_SECONDS)
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
       const result = await server.submitTransaction(tx)
@@ -469,7 +534,7 @@ export default function PoolsPage() {
             background: 'none',
             border: 'none',
             cursor: 'pointer',
-            color: 'var(--off-white)',
+            color: 'var(--fg)',
             display: 'flex',
             alignItems: 'center',
             gap: '0.375rem',
@@ -482,8 +547,8 @@ export default function PoolsPage() {
           Dashboard
         </button>
         <div style={{ textAlign: 'center' }}>
-          <p style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>
-            POOLS
+          <p style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--muted)' }}>
+            Pools
           </p>
         </div>
         <button
@@ -493,7 +558,7 @@ export default function PoolsPage() {
             background: 'none',
             border: 'none',
             cursor: 'pointer',
-            color: 'rgba(246,247,248,0.55)',
+            color: 'var(--muted)',
             display: 'flex',
             alignItems: 'center',
             gap: '0.375rem',
@@ -509,28 +574,28 @@ export default function PoolsPage() {
 
       <main className="wallet-main">
         <div style={{ marginBottom: '1.5rem' }}>
-          <p style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--warm-grey)', letterSpacing: '0.08em', marginBottom: '0.5rem' }}>
-            LIQUIDITY POOLS
+          <p style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--muted)', marginBottom: '0.5rem' }}>
+            Liquidity pools
           </p>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.9rem', lineHeight: 1.1, marginBottom: '0.5rem' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.9rem', lineHeight: 1.1, marginBottom: '0.5rem' }}>
             Put capital to work in the AMM
           </h1>
-          <p style={{ color: 'rgba(246,247,248,0.52)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 460 }}>
+          <p style={{ color: 'var(--muted)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 460 }}>
             Browse active Horizon pools, review the current reserve ratio, and deposit or withdraw with the share estimate shown before you submit.
           </p>
         </div>
 
         {error && (
           <div className="card" style={{ marginBottom: '1rem', borderColor: 'rgba(0,167,181,0.28)', background: 'rgba(0,167,181,0.07)' }}>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--off-white)' }}>{error}</p>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--fg)' }}>{error}</p>
           </div>
         )}
 
         {txState !== 'idle' && txMessage && (
           <div className="card" style={{ marginBottom: '1rem', borderColor: 'rgba(0,167,181,0.24)', background: 'rgba(0,167,181,0.06)' }}>
-            <p style={{ fontSize: '0.875rem', color: 'var(--off-white)', marginBottom: txHash ? '0.375rem' : 0 }}>{txMessage}</p>
+            <p style={{ fontSize: '0.875rem', color: 'var(--fg)', marginBottom: txHash ? '0.375rem' : 0 }}>{txMessage}</p>
             {txHash && (
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)', fontFamily: 'Inconsolata, monospace' }}>
+              <p style={{ fontSize: '0.75rem', color: 'var(--muted)', fontFamily: 'Inconsolata, monospace' }}>
                 {shortHash(txHash)}
               </p>
             )}
@@ -539,11 +604,11 @@ export default function PoolsPage() {
 
         <section style={{ marginBottom: '1.5rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.75rem' }}>
-            <h2 style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--warm-grey)', letterSpacing: '0.08em' }}>
-              AVAILABLE POOLS
+            <h2 style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--muted)' }}>
+              Available pools
             </h2>
-            <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
-              {loadingPools ? 'Loading...' : `${pools.length} found`}
+            <p style={{ fontSize: '0.75rem', color: 'var(--faint)' }}>
+              {loadingPools ? <Pending label="Reading the pools" /> : `${pools.length} found`}
             </p>
           </div>
 
@@ -555,7 +620,7 @@ export default function PoolsPage() {
             </div>
           ) : pools.length === 0 ? (
             <div className="card" style={{ textAlign: 'center' }}>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.45)' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
                 No liquidity pools were returned by Horizon.
               </p>
             </div>
@@ -563,6 +628,7 @@ export default function PoolsPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {pools.map((pool) => {
                 const isSelected = pool.id === selectedPool?.id
+                const heldInPool = lpPositions.find((pos) => pos.poolId === pool.id)
                 return (
                   <button
                     key={pool.id}
@@ -572,21 +638,37 @@ export default function PoolsPage() {
                       width: '100%',
                       textAlign: 'left',
                       cursor: 'pointer',
-                      borderColor: isSelected ? 'var(--gold)' : 'var(--border-dim)',
-                      background: isSelected ? 'var(--surface-md)' : 'var(--surface)',
+                      borderColor: isSelected ? 'var(--accent)' : 'var(--line)',
+                      background: isSelected ? 'var(--field)' : 'var(--card)',
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.65rem' }}>
                       <div>
-                        <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.1rem', marginBottom: '0.3rem' }}>
-                          {pool.reserves[0].meta.code} / {pool.reserves[1].meta.code}
+                        <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.1rem', marginBottom: '0.3rem', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <span>{pool.reserves[0].meta.code} / {pool.reserves[1].meta.code}</span>
+                          {heldInPool && (
+                            <span style={{
+                              fontFamily: 'Inter, sans-serif',
+                              fontStyle: 'normal',
+                              fontSize: '0.65rem',
+                              fontWeight: 700,
+                              letterSpacing: '0.08em',
+                              textTransform: 'uppercase',
+                              color: 'var(--teal, #00A7B5)',
+                              border: '1px solid rgba(0,167,181,0.35)',
+                              borderRadius: '4px',
+                              padding: '1px 6px',
+                            }}>
+                              LP Position · {formatPoolSharePct(heldInPool.shareOfPool)}
+                            </span>
+                          )}
                         </p>
-                        <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.42)' }}>
+                        <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
                           Fee {pool.feeBp / 100}% / {pool.totalTrustlines} trustlines
                         </p>
                       </div>
                       <div style={{ textAlign: 'right' }}>
-                        <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>Total shares</p>
+                        <p style={{ fontSize: '0.75rem', color: 'var(--faint)' }}>Total shares</p>
                         <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.95rem' }}>
                           {formatAmount(pool.totalShares)}
                         </p>
@@ -594,13 +676,13 @@ export default function PoolsPage() {
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem' }}>
                       <div>
-                        <p style={{ fontSize: '0.7rem', color: 'rgba(246,247,248,0.34)', marginBottom: '0.15rem' }}>Reserve A</p>
+                        <p style={{ fontSize: '0.7rem', color: 'var(--faint)', marginBottom: '0.15rem' }}>Reserve A</p>
                         <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem' }}>
                           {formatAmount(pool.reserves[0].amount)} {pool.reserves[0].meta.code}
                         </p>
                       </div>
                       <div style={{ textAlign: 'right' }}>
-                        <p style={{ fontSize: '0.7rem', color: 'rgba(246,247,248,0.34)', marginBottom: '0.15rem' }}>Reserve B</p>
+                        <p style={{ fontSize: '0.7rem', color: 'var(--faint)', marginBottom: '0.15rem' }}>Reserve B</p>
                         <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem' }}>
                           {formatAmount(pool.reserves[1].amount)} {pool.reserves[1].meta.code}
                         </p>
@@ -618,20 +700,23 @@ export default function PoolsPage() {
             <div className="card" style={{ marginBottom: '0.75rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', marginBottom: '0.9rem' }}>
                 <div>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', marginBottom: '0.25rem' }}>Selected pool</p>
-                  <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.4rem' }}>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--faint)', marginBottom: '0.25rem' }}>Selected pool</p>
+                  <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.4rem' }}>
                     {selectedPool.reserves[0].meta.code} / {selectedPool.reserves[1].meta.code}
                   </h2>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.42)', marginTop: '0.35rem' }}>
+                  <p style={{ fontSize: '0.7rem', fontFamily: 'Inconsolata, monospace', color: 'var(--muted)', marginTop: '0.3rem', wordBreak: 'break-all' }}>
+                    {canonicalAssetKey(selectedPool.reserves[0].meta)} / {canonicalAssetKey(selectedPool.reserves[1].meta)}
+                  </p>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: '0.35rem' }}>
                     Pool ID {shortHash(selectedPool.id)}
                   </p>
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>Spot price</p>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--faint)' }}>Spot price</p>
                   <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.95rem' }}>
                     1 {selectedPool.reserves[0].meta.code} ~ {formatAmount(selectedPool.spotPrice, 6)} {selectedPool.reserves[1].meta.code}
                   </p>
-                  <p style={{ fontSize: '0.7rem', color: 'rgba(246,247,248,0.35)', marginTop: '0.2rem' }}>
+                  <p style={{ fontSize: '0.7rem', color: 'var(--faint)', marginTop: '0.2rem' }}>
                     Reverse {formatAmount(selectedPool.reversePrice, 6)} {selectedPool.reserves[0].meta.code} per {selectedPool.reserves[1].meta.code}
                   </p>
                 </div>
@@ -648,9 +733,9 @@ export default function PoolsPage() {
                       borderRadius: 999,
                       border: '1px solid',
                       cursor: 'pointer',
-                      background: mode === item ? 'var(--surface-md)' : 'transparent',
-                      borderColor: mode === item ? 'var(--gold)' : 'var(--border-dim)',
-                      color: mode === item ? 'var(--gold)' : 'var(--off-white)',
+                      background: mode === item ? 'var(--field)' : 'transparent',
+                      borderColor: mode === item ? 'var(--accent)' : 'var(--line)',
+                      color: mode === item ? 'var(--accent)' : 'var(--fg)',
                       fontSize: '0.875rem',
                       fontWeight: 600,
                     }}
@@ -665,10 +750,10 @@ export default function PoolsPage() {
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.4rem' }}>
-                    <label style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>
-                      DEPOSIT AMOUNT
+                    <label style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--muted)' }}>
+                      Deposit amount
                     </label>
-                    <span style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--faint)' }}>
                       In {selectedPool.reserves[0].meta.code}
                     </span>
                   </div>
@@ -683,8 +768,8 @@ export default function PoolsPage() {
                   />
                 </div>
 
-                <div className="card" style={{ padding: '1rem', background: 'rgba(255,255,255,0.02)' }}>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', marginBottom: '0.85rem' }}>
+                <div className="card" style={{ padding: '1rem', background: 'var(--card)' }}>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--faint)', marginBottom: '0.85rem' }}>
                     Preview
                   </p>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
@@ -696,12 +781,12 @@ export default function PoolsPage() {
                 </div>
 
                 {assetTrustlineMissing || shareTrustlineMissing ? (
-                  <div style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', lineHeight: 1.5 }}>
+                  <div style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                     {assetTrustlineMissing ? 'A trustline is missing for one of the pool assets. The transaction will add it automatically if needed. ' : ''}
                     {shareTrustlineMissing ? 'A trustline for pool shares will also be created before the deposit.' : ''}
                   </div>
                 ) : (
-                  <div style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', lineHeight: 1.5 }}>
+                  <div style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                     Your account already has the trustlines needed for this deposit.
                   </div>
                 )}
@@ -718,10 +803,10 @@ export default function PoolsPage() {
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.4rem' }}>
-                    <label style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)' }}>
-                      LP SHARES
+                    <label style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--muted)' }}>
+                      LP shares
                     </label>
-                    <span style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--faint)' }}>
                       {selectedPoolHasPosition ? `You hold ${formatAmount(selectedPosition!.shares)} shares` : 'No position found'}
                     </span>
                   </div>
@@ -736,8 +821,8 @@ export default function PoolsPage() {
                   />
                 </div>
 
-                <div className="card" style={{ padding: '1rem', background: 'rgba(255,255,255,0.02)' }}>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', marginBottom: '0.85rem' }}>
+                <div className="card" style={{ padding: '1rem', background: 'var(--card)' }}>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--faint)', marginBottom: '0.85rem' }}>
                     Estimated withdrawal
                   </p>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
@@ -748,7 +833,7 @@ export default function PoolsPage() {
                 </div>
 
                 {!selectedPoolHasPosition && (
-                  <div style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', lineHeight: 1.5 }}>
+                  <div style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                     No LP balance was found for this pool on the connected account. You can still view the estimate, but the transaction will only succeed if you own shares.
                   </div>
                 )}
@@ -765,22 +850,118 @@ export default function PoolsPage() {
           </section>
         )}
 
-        <section>
+        <section aria-label="Your LP positions">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.75rem' }}>
-            <h2 style={{ fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', color: 'var(--warm-grey)', letterSpacing: '0.08em' }}>
-              YOUR POSITION
+            <h2 style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--muted)' }}>
+              Your LP positions
             </h2>
-            <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)' }}>
-              {loadingAccount ? 'Loading...' : signerAddress ? shortHash(signerAddress) : 'No signer'}
+            <p style={{ fontSize: '0.75rem', color: 'var(--faint)' }}>
+              {loadingAccount ? <Pending label="Reading your account" /> : signerAddress ? shortHash(signerAddress) : 'No signer'}
             </p>
           </div>
 
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            <Row label="Wallet address" value={walletAddress ? shortHash(walletAddress) : '-'} />
-            <Row label="Signer account" value={signerAddress ? shortHash(signerAddress) : '-'} />
-            <Row label="Pool selected" value={selectedPool ? poolSharesLabel : '-'} />
-            <Row label="LP balance" value={selectedPosition ? formatAmount(selectedPosition.shares) : '0'} />
-          </div>
+          {loadingAccount ? (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div className="skeleton" style={{ width: '45%', height: '0.875rem' }} />
+              <div className="skeleton" style={{ width: '75%', height: '1rem' }} />
+            </div>
+          ) : accountLoadError ? (
+            <div className="card" role="alert" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', borderColor: 'rgba(229,72,77,0.35)' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--fg)' }}>
+                {accountLoadError}
+              </p>
+              <Row label="Wallet address" value={walletAddress ? shortHash(walletAddress) : '-'} />
+              <Row label="Signer account" value={signerAddress ? shortHash(signerAddress) : '-'} />
+            </div>
+          ) : lpPositions.length === 0 ? (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
+                No active LP positions on this wallet.
+              </p>
+              <Row label="Wallet address" value={walletAddress ? shortHash(walletAddress) : '-'} />
+              <Row label="Signer account" value={signerAddress ? shortHash(signerAddress) : '-'} />
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {lpPositions.map((pos) => (
+                <div
+                  key={pos.poolId}
+                  className="card"
+                  style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '1rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.1rem' }}>
+                        {pos.pair}
+                      </span>
+                      <span style={{
+                        fontSize: '0.65rem',
+                        fontWeight: 700,
+                        letterSpacing: '0.08em',
+                        textTransform: 'uppercase',
+                        color: 'var(--teal, #00A7B5)',
+                        border: '1px solid rgba(0,167,181,0.35)',
+                        borderRadius: '4px',
+                        padding: '1px 6px',
+                      }}>
+                        LP Position
+                      </span>
+                      {pos.hasUnverifiedLeg && (
+                        <span style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 700,
+                          letterSpacing: '0.08em',
+                          textTransform: 'uppercase',
+                          color: 'rgba(212,175,55,0.85)',
+                          border: '1px solid rgba(212,175,55,0.35)',
+                          borderRadius: '4px',
+                          padding: '1px 6px',
+                        }}>
+                          Unverified
+                        </span>
+                      )}
+                    </div>
+                    <span style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.95rem', fontWeight: 600 }}>
+                      {!pos.hasUnverifiedLeg && pos.valueUsd !== null ? formatFiat(pos.valueUsd, currencyCode, fxRate) : '—'}
+                    </span>
+                  </div>
+                  <Row label="Underlying value" value={formatUnderlyingValue(pos)} />
+                  {pos.underlying
+                    ?.filter((leg) => leg.verification === 'unverified')
+                    .map((leg) => (
+                      <Row
+                        key={leg.priceKey}
+                        label={`${leg.code} issuer (unverified)`}
+                        value={leg.issuer ?? 'unknown'}
+                      />
+                    ))}
+                  <Row label="Share of pool" value={formatPoolSharePct(pos.shareOfPool)} />
+                  <Row label="LP shares" value={formatAmount(pos.shares)} />
+                  <Row label="Pool ID" value={pos.poolId} />
+                  {pools.some((p) => p.id === pos.poolId) && (
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedPoolId(pos.poolId); setMode('withdraw') }}
+                      style={{
+                        alignSelf: 'flex-start',
+                        marginTop: '0.25rem',
+                        background: 'none',
+                        border: '1px solid var(--line)',
+                        borderRadius: '999px',
+                        padding: '0.35rem 0.85rem',
+                        color: 'var(--accent)',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Manage position
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       </main>
     </div>
@@ -790,7 +971,7 @@ export default function PoolsPage() {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: '0.8125rem', color: 'var(--muted)', flexShrink: 0 }}>{label}</span>
       <span style={{ fontSize: '0.875rem', textAlign: 'right', wordBreak: 'break-word' }}>{value}</span>
     </div>
   )

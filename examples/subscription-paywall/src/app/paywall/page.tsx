@@ -4,7 +4,7 @@ import { Suspense, useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
-import { useInvisibleWallet } from 'invisible-wallet-sdk'
+import { createKeypairSigner, useInvisibleWallet } from 'invisible-wallet-sdk'
 import { walletConfig, subscription, getSubscriptionToken } from '@/lib/network'
 import { setWalletCookie } from '@/lib/clientCookies'
 
@@ -74,7 +74,7 @@ function PaywallContent() {
     try {
       const feePayerSecret = localStorage.getItem('veil_fee_payer_secret')
       if (!feePayerSecret) throw new Error('Fee-payer key not found. Re-create your wallet.')
-      const feePayer = Keypair.fromSecret(feePayerSecret)
+      const feePayer = createKeypairSigner(Keypair.fromSecret(feePayerSecret))
 
       const nowSec = Math.floor(Date.now() / 1000)
       const expiry = nowSec + subscription.periodDays * 24 * 60 * 60

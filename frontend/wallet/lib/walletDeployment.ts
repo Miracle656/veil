@@ -14,7 +14,8 @@
  * (fee-payer) account does not touch the contract and needs none of this.
  */
 
-import { Horizon, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk'
+import { Address, Horizon, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk'
+import { createKeypairSigner, type TransactionSigner } from '@veil/sdk'
 
 import { getNetwork } from './network'
 import { peekFeePayerKeypair } from './feePayer'
@@ -77,12 +78,19 @@ export async function getDeploymentState(address: string | null): Promise<Deploy
   if (!address || !address.startsWith('C')) return 'unknown'
   try {
     const server = new SorobanRpc.Server(getNetwork().rpcUrl)
-    await server.getContractData(
-      address,
-      xdr.ScVal.scvLedgerKeyContractInstance(),
-      SorobanRpc.Durability.Persistent,
+    // getLedgerEntries, not getContractData: the SDK's getContractData rejects with the same plain
+    // `{ code: 404 }` object for a missing contract and for a failed request, so the two cannot be
+    // told apart there. Here a missing contract is an empty answer, and only a failure throws.
+    const { entries } = await server.getLedgerEntries(
+      xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: new Address(address).toScAddress(),
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent(),
+        }),
+      ),
     )
-    return 'deployed'
+    return entries.length > 0 ? 'deployed' : 'undeployed'
   } catch (err) {
     return classifyContractDataError(err)
   }
@@ -96,7 +104,7 @@ export async function getDeploymentState(address: string | null): Promise<Deploy
  * throws), so calling this when the state is merely `unknown` is safe.
  */
 export async function ensureWalletDeployed(
-  deploy: (signerSecret: string) => Promise<unknown>,
+  deploy: (signer: TransactionSigner) => Promise<unknown>,
   address: string | null,
 ): Promise<void> {
   if (!address) throw new Error('No wallet address in this session. Unlock the wallet again.')
@@ -116,7 +124,7 @@ export async function ensureWalletDeployed(
   }
 
   try {
-    await deploy(feePayer.secret())
+    await deploy(createKeypairSigner(feePayer))
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     if (/insufficient|underfunded|balance|txInsufficientFee/i.test(message)) {

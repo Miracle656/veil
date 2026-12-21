@@ -21,14 +21,9 @@ import { getWalletAddress, hasUsableWallet } from '../../lib/walletStore';
 import { getFeePayerAddress } from '../../lib/activity';
 import { fundWithFriendbot } from '../../lib/classicWallet';
 import {
-  getNotifIncoming,
-  getNotifOutgoing,
-  isNotifPrefsHydrated,
   subscribeToNotifPrefs,
-  setNotifIncoming,
-  setNotifOutgoing,
+  summarizeNotificationCategories,
 } from '../../lib/notificationPrefs';
-import { requestNotificationPermissions } from '../../lib/notifications';
 import { TRUSTLINE_RESERVE_COST_XLM } from '../../lib/reserves';
 import { walletKind } from '../../lib/secretExport';
 
@@ -139,40 +134,20 @@ export default function SettingsScreen() {
     { key: 'danger', title: 'Danger zone', subtitle: 'Reset this device’s wallet', onPress: () => router.push('/settings/danger') },
   ];
 
-  // Live notification preferences.
-  const notifIncoming = useSyncExternalStore(subscribeToNotifPrefs, getNotifIncoming, getNotifIncoming);
-  const notifOutgoing = useSyncExternalStore(subscribeToNotifPrefs, getNotifOutgoing, getNotifOutgoing);
+  // Live notification category summary (#1287).
+  const notifSummary = useSyncExternalStore(
+    subscribeToNotifPrefs,
+    () => summarizeNotificationCategories(),
+    () => summarizeNotificationCategories(),
+  );
 
   const notifications: Row[] = [
     {
-      key: 'notif-incoming',
-      title: 'Incoming transfers',
-      subtitle: 'Notify when you receive a payment',
-      onPress: () => {
-        void requestNotificationPermissions().then((granted) => {
-          if (!granted) {
-            setNotice({ title: 'Notifications off', message: 'Enable notifications in your device settings to receive alerts.', tone: 'neutral' });
-          } else {
-            void setNotifIncoming(!notifIncoming);
-          }
-        });
-      },
-      switch: { value: notifIncoming, onChange: (v) => {
-        void requestNotificationPermissions().then((granted) => {
-          if (!granted) {
-            setNotice({ title: 'Notifications off', message: 'Enable notifications in your device settings to receive alerts.', tone: 'neutral' });
-          } else {
-            void setNotifIncoming(v);
-          }
-        });
-      } },
-    },
-    {
-      key: 'notif-outgoing',
-      title: 'Outgoing confirmations',
-      subtitle: 'Notify when a sent transaction confirms',
-      onPress: () => void setNotifOutgoing(!notifOutgoing),
-      switch: { value: notifOutgoing, onChange: (v) => void setNotifOutgoing(v) },
+      key: 'notifications',
+      title: 'Notification categories',
+      subtitle: 'Activity, Security, Product & Seasonal — and what this app sends',
+      value: notifSummary,
+      onPress: () => router.push('/settings/notifications'),
     },
   ];
 
@@ -217,6 +192,8 @@ export default function SettingsScreen() {
       switch: { value: !onTestnet, onChange: (v) => handleNetworkToggle(v) },
     },
     { key: 'fee-payer', title: 'Fee payer', subtitle: 'The account that pays network fees, and its balance', onPress: () => router.push('/settings/fee-payer') },
+    { key: 'veil-name', title: 'Veil name', subtitle: 'Get paid by name instead of a 56-character address', onPress: () => router.push('/names') },
+    { key: 'veil-ians', title: 'Veil-ians', subtitle: 'Twenty veiled figures, 5 USDC each, for name holders', onPress: () => router.push('/veil-ians') },
     { key: 'dapps', title: 'Discover dApps', subtitle: 'Browse the Stellar apps Veil can open', onPress: () => router.push('/dapps') },
     { key: 'trustlines', title: 'Trustlines & reserves', subtitle: `Manage enabled assets and reclaim locked reserves (${TRUSTLINE_RESERVE_COST_XLM} XLM each)`, onPress: () => router.push('/assets') },
     { key: 'multisig', title: 'Multisig', subtitle: 'View signers and approval threshold', onPress: () => router.push('/multisig') },

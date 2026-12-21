@@ -10,20 +10,7 @@ export function ThemeToggle() {
     <button
       onClick={toggle}
       aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        width: 40,
-        height: 40,
-        borderRadius: '50%',
-        border: '1px solid var(--border-dim)',
-        background: 'var(--surface)',
-        cursor: 'pointer',
-        color: 'var(--off-white)',
-        transition: 'background 120ms var(--ease), border-color 120ms var(--ease)',
-        flexShrink: 0,
-      }}
+      className="veil-iconbtn"
     >
       {isDark ? <SunIcon /> : <MoonIcon />}
     </button>

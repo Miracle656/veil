@@ -1,9 +1,28 @@
 import { Keypair, TransactionBuilder, rpc as SorobanRpc } from '@stellar/stellar-sdk'
 import { buildSponsoredFeeBumpTransaction } from './feeBump'
+import { UnconfirmedTransactionError } from './txUnconfirmed'
+import { describeFailure } from './walletInvoke'
+
+export { UnconfirmedTransactionError } from './txUnconfirmed'
+
+/** Said when the network has not confirmed a sent transaction in the time Veil waits for it. */
+export const TX_UNCONFIRMED_MESSAGE = 'Transaction timed out - check status manually'
+
+/** A thrown value's message: an Error's, a JSON-RPC error object's, or the value as text. */
+function messageOf(err: unknown): string {
+  if (err instanceof Error) return err.message
+  const message = (err as { message?: unknown } | null | undefined)?.message
+  return typeof message === 'string' ? message : String(err)
+}
 
 /**
  * Sign a Soroban transaction XDR with the fee-payer key and submit via RPC.
  * Returns the transaction hash when the network confirms success.
+ *
+ * Throws a plain Error when it is known not to have gone through: the
+ * simulation failed, the network rejected it, or it failed on chain. Throws
+ * an UnconfirmedTransactionError when it may have: the send or the wait for
+ * it lost the network, or no answer came in time.
  */
 export async function signAndSubmitSorobanXdr(params: {
   xdr: string
@@ -32,8 +51,21 @@ export async function signAndSubmitSorobanXdr(params: {
         sponsor: { secret: params.sponsorSecret },
       })
     : assembled
+  const maxTime = Number(assembled.timeBounds?.maxTime)
+  const validUntil = Number.isFinite(maxTime) && maxTime > 0 ? maxTime : null
 
-  const sendResult = await rpc.sendTransaction(submission)
+  let sendResult: SorobanRpc.Api.SendTransactionResponse
+  try {
+    sendResult = await rpc.sendTransaction(submission)
+  } catch (err) {
+    // The network may have taken it before the connection failed. Its hash is
+    // known before it is sent, so it can still be looked up.
+    throw new UnconfirmedTransactionError(
+      `The network did not answer when the transaction was sent: ${messageOf(err)}`,
+      submission.hash().toString('hex'),
+      validUntil,
+    )
+  }
   if (sendResult.status === 'ERROR') {
     throw new Error(
       `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`
@@ -41,15 +73,21 @@ export async function signAndSubmitSorobanXdr(params: {
   }
 
   for (let i = 0; i < 30; i++) {
-    const result = await rpc.getTransaction(sendResult.hash)
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+    let result: SorobanRpc.Api.GetTransactionResponse | null
+    try {
+      result = await rpc.getTransaction(sendResult.hash)
+    } catch {
+      // A look that failed is not an answer: ask again.
+      result = null
+    }
+    if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed: ${result.status}`)
+        throw new Error(`Transaction failed: ${describeFailure(result, 'swap')}`)
       }
       return sendResult.hash
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000))
   }
 
-  throw new Error('Transaction timed out - check status manually')
+  throw new UnconfirmedTransactionError(TX_UNCONFIRMED_MESSAGE, sendResult.hash, validUntil)
 }

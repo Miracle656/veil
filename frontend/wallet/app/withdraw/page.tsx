@@ -1,4 +1,5 @@
 'use client'
+import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 /**
@@ -102,7 +103,9 @@ export default function WithdrawPage() {
 
     const server = new Server(network.horizonUrl)
     server.loadAccount(publicKey).then(account => {
-      const list: WalletAsset[] = account.balances
+      const list: WalletAsset[] = filterPlainAssetBalances(
+        account.balances as unknown as HorizonBalanceEntry[],
+      )
         .map(b => {
           if (b.asset_type === 'native') {
             return { code: 'XLM', issuer: null, balance: b.balance }
@@ -371,14 +374,14 @@ export default function WithdrawPage() {
       <header className="wallet-nav">
         <button
           onClick={() => { stopPolling(); router.back() }}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
             <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
           Back
         </button>
-        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '1.25rem', letterSpacing: '0.08em', color: 'var(--gold)', userSelect: 'none' }}>
+        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '1.25rem', letterSpacing: '0.08em', color: 'var(--accent)', userSelect: 'none' }}>
           VEIL
         </span>
       </header>
@@ -388,22 +391,22 @@ export default function WithdrawPage() {
         {step === 'form' && (
           <>
             <div style={{ marginBottom: '1.75rem' }}>
-              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', color: 'var(--off-white)', marginBottom: '0.375rem' }}>
+              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', color: 'var(--fg)', marginBottom: '0.375rem' }}>
                 Cash out
               </h1>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)' }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
                 Withdraw to a bank account or mobile money via a Stellar anchor.
               </p>
             </div>
 
             {error && (
-              <p style={{ color: 'var(--teal)', fontSize: '0.8125rem', marginBottom: '1rem' }}>{error}</p>
+              <p style={{ color: 'var(--up)', fontSize: '0.8125rem', marginBottom: '1rem' }}>{error}</p>
             )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  ASSET
+                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Asset
                 </label>
                 <select
                   value={selectedAsset ? `${selectedAsset.code}|${selectedAsset.issuer ?? ''}` : ''}
@@ -412,7 +415,7 @@ export default function WithdrawPage() {
                     setSelected(assets.find(a => a.code === code && (a.issuer ?? '') === issuer) ?? null)
                   }}
                   className="input-field"
-                  style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--off-white)', background: 'var(--surface)' }}
+                  style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--fg)', background: 'var(--card)' }}
                 >
                   {assets.map(a => (
                     <option key={`${a.code}-${a.issuer ?? 'native'}`} value={`${a.code}|${a.issuer ?? ''}`}>
@@ -423,8 +426,8 @@ export default function WithdrawPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  AMOUNT{selectedAsset ? ` (${selectedAsset.code})` : ''}
+                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Amount{selectedAsset ? ` (${selectedAsset.code})` : ''}
                 </label>
                 <input
                   className="input-field"
@@ -439,8 +442,8 @@ export default function WithdrawPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  ANCHOR
+                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Anchor
                 </label>
                 <input
                   className="input-field mono"
@@ -468,7 +471,7 @@ export default function WithdrawPage() {
         {step === 'auth' && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: '4rem', gap: '1rem' }}>
             <div className="spinner spinner-light" style={{ width: '2.5rem', height: '2.5rem' }} />
-            <p style={{ fontSize: '0.9375rem', color: 'rgba(246,247,248,0.55)' }}>
+            <p style={{ fontSize: '0.9375rem', color: 'var(--muted)' }}>
               Authenticating with {anchor}…
             </p>
           </div>
@@ -477,8 +480,8 @@ export default function WithdrawPage() {
         {step === 'iframe' && iframeUrl && (
           <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 8rem)' }}>
             {txnStatus && (
-              <div style={{ padding: '0.625rem 1rem', marginBottom: '0.75rem', background: 'rgba(246,247,248,0.06)', borderRadius: '8px', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', display: 'flex', justifyContent: 'space-between' }}>
-                <span>Status: <strong style={{ color: 'var(--off-white)' }}>{txnStatus.status.replace(/_/g, ' ')}</strong></span>
+              <div style={{ padding: '0.625rem 1rem', marginBottom: '0.75rem', background: 'var(--field)', borderRadius: '8px', fontSize: '0.8125rem', color: 'var(--muted)', display: 'flex', justifyContent: 'space-between' }}>
+                <span>Status: <strong style={{ color: 'var(--fg)' }}>{txnStatus.status.replace(/_/g, ' ')}</strong></span>
                 {txnStatus.amount_in && <span>{txnStatus.amount_in} {txnStatus.amount_in_asset ?? selectedAsset?.code}</span>}
               </div>
             )}
@@ -491,7 +494,7 @@ export default function WithdrawPage() {
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.75rem' }}>
               <button
                 onClick={cancelAndReset}
-                style={{ flex: 1, padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--border-dim)', background: 'transparent', color: 'rgba(246,247,248,0.6)', fontSize: '0.875rem', cursor: 'pointer' }}
+                style={{ flex: 1, padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--line)', background: 'transparent', color: 'var(--muted)', fontSize: '0.875rem', cursor: 'pointer' }}
               >
                 Cancel
               </button>
@@ -500,7 +503,7 @@ export default function WithdrawPage() {
                   href={`${transferServerRef.current}/transaction?id=${txnId}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ flex: 1, padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--border-dim)', background: 'transparent', color: 'rgba(246,247,248,0.6)', fontSize: '0.875rem', cursor: 'pointer', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  style={{ flex: 1, padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid var(--line)', background: 'transparent', color: 'var(--muted)', fontSize: '0.875rem', cursor: 'pointer', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   Check status
                 </a>
@@ -512,10 +515,10 @@ export default function WithdrawPage() {
         {step === 'awaiting-pay' && txnStatus && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             <div>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.5rem' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)', marginBottom: '0.5rem' }}>
                 Send {txnStatus.amount_in ?? amount} {selectedAsset?.code}
               </h2>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.55)', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                 {anchor} is ready for your payment. Approving with your passkey
                 will broadcast a Stellar payment with the anchor&apos;s memo.
               </p>
@@ -535,7 +538,7 @@ export default function WithdrawPage() {
               </button>
               <button
                 onClick={cancelAndReset}
-                style={{ padding: '0.75rem', borderRadius: '0.75rem', border: 'none', background: 'transparent', color: 'rgba(246,247,248,0.4)', fontSize: '0.875rem', cursor: 'pointer' }}
+                style={{ padding: '0.75rem', borderRadius: '0.75rem', border: 'none', background: 'transparent', color: 'var(--muted)', fontSize: '0.875rem', cursor: 'pointer' }}
               >
                 Cancel
               </button>
@@ -549,7 +552,7 @@ export default function WithdrawPage() {
               <div className="spinner spinner-light" />
             </div>
             <p style={{ fontWeight: 500 }}>Waiting for passkey…</p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
               Approve the prompt to authorise the withdrawal payment.
             </p>
           </div>
@@ -561,14 +564,14 @@ export default function WithdrawPage() {
               <div className="spinner spinner-light" />
             </div>
             <div>
-              <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem' }}>
+              <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem' }}>
                 Payment sent — waiting for anchor
               </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
                 {txnStatus?.status?.replace(/_/g, ' ') ?? 'processing'} · this usually takes a couple of minutes.
               </p>
               {paymentHash && (
-                <p style={{ fontSize: '0.6875rem', color: 'rgba(246,247,248,0.3)', fontFamily: 'Inconsolata, monospace', marginTop: '0.5rem', wordBreak: 'break-all' }}>
+                <p style={{ fontSize: '0.6875rem', color: 'var(--faint)', fontFamily: 'Inconsolata, monospace', marginTop: '0.5rem', wordBreak: 'break-all' }}>
                   Stellar tx: {paymentHash.slice(0, 24)}…
                 </p>
               )}
@@ -579,18 +582,18 @@ export default function WithdrawPage() {
         {step === 'done' && (
           <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
             <div style={{ width: '4rem', height: '4rem', borderRadius: '50%', background: 'rgba(253,218,36,0.12)', border: '1px solid rgba(253,218,36,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--gold)' }}>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--accent)' }}>
                 <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             </div>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)', marginBottom: '0.75rem' }}>
               Withdrawal complete
             </h2>
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginBottom: '2rem', lineHeight: 1.5 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '2rem', lineHeight: 1.5 }}>
               The anchor has confirmed your cash-out. Funds should arrive in your bank account shortly.
             </p>
             {txnStatus?.amount_out && (
-              <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.25rem', color: 'var(--gold)', marginBottom: '2rem' }}>
+              <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1.25rem', color: 'var(--accent)', marginBottom: '2rem' }}>
                 {txnStatus.amount_out} {txnStatus.amount_out_asset ?? ''}
               </p>
             )}
@@ -603,16 +606,16 @@ export default function WithdrawPage() {
         {step === 'error' && (
           <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
             <div style={{ width: '4rem', height: '4rem', borderRadius: '50%', background: 'rgba(100,200,180,0.1)', border: '1px solid rgba(100,200,180,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--teal)' }}>
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--up)' }}>
                 <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.75"/>
                 <path d="M12 8v4M12 16h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
               </svg>
             </div>
-            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.5rem', color: 'var(--off-white)', marginBottom: '0.75rem' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)', marginBottom: '0.75rem' }}>
               Something went wrong
             </h2>
             {error && (
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginBottom: '2rem', lineHeight: 1.5 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '2rem', lineHeight: 1.5 }}>
                 {error}
               </p>
             )}
@@ -630,7 +633,7 @@ export default function WithdrawPage() {
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: '0.8125rem', color: 'var(--muted)', flexShrink: 0 }}>{label}</span>
       <span style={{
         fontSize: '0.875rem',
         fontFamily: mono ? 'Inconsolata, monospace' : 'Inter, sans-serif',

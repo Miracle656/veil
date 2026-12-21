@@ -1,4 +1,14 @@
-import { VeilModule, type VeilProvider, STELLAR_NETWORKS } from '../stellarWalletsKit';
+import {
+  VeilModule,
+  type VeilProvider,
+  STELLAR_NETWORKS,
+  VEIL_CONNECT_DOCS,
+  VEIL_NOT_AVAILABLE,
+} from '../stellarWalletsKit';
+
+// A page that implements the popup protocol, for the tests that exercise it.
+const POPUP_URL = 'http://localhost:3000/?connect';
+const POPUP_ORIGIN = 'http://localhost:3000';
 
 describe('VeilModule (Stellar Wallets Kit adapter)', () => {
   let listeners: Set<(e: any) => void>;
@@ -42,7 +52,7 @@ describe('VeilModule (Stellar Wallets Kit adapter)', () => {
       received,
       last: () => received[received.length - 1],
       post(data: unknown) {
-        for (const fn of [...listeners]) fn({ origin: 'https://wallet.useveilapp.xyz', source: popup, data });
+        for (const fn of [...listeners]) fn({ origin: POPUP_ORIGIN, source: popup, data });
       },
       ready() {
         this.post({ veil: 1, type: 'ready' });
@@ -64,13 +74,63 @@ describe('VeilModule (Stellar Wallets Kit adapter)', () => {
   const ACCOUNT = { address: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' };
   const SIGNED = { ...ACCOUNT, hash: 'CAFE', blob: 'AAAAAgAA', signature: 'ff'.repeat(64) };
 
-  test('metadata: hot wallet, available, with icon', async () => {
+  test('metadata: hot wallet with icon', async () => {
     const mod = new VeilModule();
     expect(mod.productId).toBe('veil');
     expect(mod.productName).toBe('Veil');
     expect(mod.productIcon.startsWith('data:image/svg+xml;base64,')).toBe(true);
-    expect(await mod.isAvailable()).toBe(true);
     expect(await mod.isPlatformWrapper()).toBe(false);
+  });
+
+  describe('on a plain website, with no page configured', () => {
+    test('is not available, so a wallet picker does not offer it', async () => {
+      expect(await new VeilModule().isAvailable()).toBe(false);
+    });
+
+    test.each([
+      ['getAddress', (m: VeilModule) => m.getAddress()],
+      ['signTransaction', (m: VeilModule) => m.signTransaction('AAAA')],
+      ['signAuthEntry', (m: VeilModule) => m.signAuthEntry('AAAA')],
+      ['signMessage', (m: VeilModule) => m.signMessage('hi')],
+      ['signAndSubmitTransaction', (m: VeilModule) => m.signAndSubmitTransaction('AAAA')],
+    ])('%s opens nothing and says where to go instead', async (_name, call) => {
+      await expect(call(new VeilModule())).rejects.toEqual(
+        expect.objectContaining({ code: -1, ext: VEIL_NOT_AVAILABLE, message: expect.stringContaining(VEIL_CONNECT_DOCS) }),
+      );
+      expect(dapp.opened).toBe(0);
+    });
+
+    test('never opens the address that was never deployed', async () => {
+      const opened: string[] = [];
+      (window as any).open = (href: string) => {
+        opened.push(href);
+        return popup;
+      };
+      await expect(new VeilModule().getAddress()).rejects.toBeDefined();
+      expect(opened).toEqual([]);
+    });
+  });
+
+  describe('with a page configured', () => {
+    test('is available', async () => {
+      expect(await new VeilModule({ url: POPUP_URL }).isAvailable()).toBe(true);
+    });
+
+    test.each([
+      ['a look-alike', 'https://app.useveilapp.xyz.evil.example/?connect'],
+      ['the address that was never deployed', 'https://wallet.useveilapp.xyz/?connect'],
+      ['plain http on a real host', 'http://app.useveilapp.xyz/?connect'],
+      ['another site', 'https://example.com/'],
+    ])('refuses to open %s', async (_label, url) => {
+      await expect(new VeilModule({ url }).getAddress()).rejects.toEqual(expect.objectContaining({ code: -3 }));
+      expect(dapp.opened).toBe(0);
+    });
+
+    test('opens Veil\'s own origin', async () => {
+      const pending = new VeilModule({ url: 'https://app.useveilapp.xyz/some-page' }).getAddress();
+      expect(dapp.opened).toBe(1);
+      pending.catch(() => undefined);
+    });
   });
 
   test('injected provider: detects window.veil without popup', async () => {
@@ -115,7 +175,7 @@ describe('VeilModule (Stellar Wallets Kit adapter)', () => {
   });
 
   test('popup flow: getAddress connects via popup', async () => {
-    const mod = new VeilModule({ network: STELLAR_NETWORKS.TESTNET });
+    const mod = new VeilModule({ network: STELLAR_NETWORKS.TESTNET, url: POPUP_URL });
     const pending = mod.getAddress();
     expect(dapp.opened).toBe(1);
 
@@ -128,7 +188,7 @@ describe('VeilModule (Stellar Wallets Kit adapter)', () => {
   });
 
   test('popup flow: signTransaction communicates with popup', async () => {
-    const mod = new VeilModule();
+    const mod = new VeilModule({ url: POPUP_URL });
     const pending = mod.signTransaction('AAAA', { networkPassphrase: STELLAR_NETWORKS.PUBLIC, address: ACCOUNT.address });
 
     page.ready();

@@ -64,6 +64,7 @@ export type { AssertionMaterial } from './crypto/assertionKey';
 export * from './signMessage';
 export * from './bulkPayout';
 export * from './counterfactual';
+export { createKeypairSigner } from './signer';
 export type { TransactionSigner, SignTransactionContext, SignerInput } from './signer';
 export * from './claimableBalance';
 export * from './network';
@@ -77,3 +78,5 @@ export * from './signatureVector';
 export * from './sep43';
 
 
+export * from './sessionKey';
+export { AuthEntryRejected, hostFunctionCalls } from './authEntryGuard';

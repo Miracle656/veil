@@ -22,6 +22,7 @@ import {
   type RowOutcome,
 } from '@/lib/bulkPayoutWeb'
 import { submitPayoutRows } from '@/lib/bulkPayoutSubmit'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const Server = Horizon.Server
 
@@ -69,7 +70,7 @@ export default function BulkPayoutPage() {
         amount: row.amount,
       }))
       if (row.memo) builder.addMemo(Memo.text(row.memo))
-      const tx = builder.setTimeout(30).build()
+      const tx = builder.setTimeout(TX_VALID_SECONDS).build()
       tx.sign(feePayerKp)
       const result = await horizonServer.submitTransaction(tx)
       return result.hash
@@ -98,7 +99,7 @@ export default function BulkPayoutPage() {
     // non-native asset row, which is exactly the kind of per-row loss the
     // per-row reporting in this flow exists to prevent.
     if (row.memo) sacBuilder.addMemo(Memo.text(row.memo))
-    const tx = sacBuilder.setTimeout(30).build()
+    const tx = sacBuilder.setTimeout(TX_VALID_SECONDS).build()
 
     const sim = await rpcServer.simulateTransaction(tx)
     if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`)
@@ -168,15 +169,15 @@ export default function BulkPayoutPage() {
 
   return (
     <div className="wallet-shell" style={{ padding: '1.5rem 1.25rem 4rem' }}>
-      <Nav title="Bulk Payout" onBack={() => router.push('/dashboard')} />
+      <Nav title="Bulk payout" onBack={() => router.push('/dashboard')} />
       <div style={{ maxWidth: 560, width: '100%', margin: '0 auto' }}>
         <div style={{ marginBottom: '1.5rem' }}>
-          <PageHeader eyebrow="Payroll" title="Bulk payout" />
+          <PageHeader title="Bulk payout" />
         </div>
 
         {step === 'input' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)' }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)' }}>
               Paste a CSV with columns: recipient, amount, asset, issuer (optional for XLM), memo (optional).
             </p>
             <textarea
@@ -195,7 +196,7 @@ export default function BulkPayoutPage() {
                 </p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
                   {parseErrors.map((e, i) => (
-                    <p key={i} style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)' }}>
+                    <p key={i} style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
                       {e.row > 0 ? `Row ${e.row}: ` : ''}{e.message}
                     </p>
                   ))}
@@ -211,19 +212,19 @@ export default function BulkPayoutPage() {
         {step === 'review' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <Card>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', marginBottom: '0.625rem' }}>
-                {rows.length} RECIPIENT{rows.length === 1 ? '' : 'S'}
+              <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontWeight: 500, marginBottom: '0.625rem' }}>
+                {rows.length} recipient{rows.length === 1 ? '' : 's'}
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 {Object.entries(totals).map(([key, amt]) => (
                   <div key={key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
-                    <span style={{ color: 'rgba(246,247,248,0.6)' }}>{key.split(':')[0]}</span>
-                    <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--gold)' }}>{amt}</span>
+                    <span style={{ color: 'var(--muted)' }}>{key.split(':')[0]}</span>
+                    <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--accent)' }}>{amt}</span>
                   </div>
                 ))}
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                  <span style={{ color: 'rgba(246,247,248,0.4)' }}>Network fee ({rows.length} tx)</span>
-                  <span style={{ fontFamily: 'Inconsolata, monospace', color: 'rgba(246,247,248,0.6)' }}>{feeXlm} XLM</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid var(--line)' }}>
+                  <span style={{ color: 'var(--muted)' }}>Network fee ({rows.length} tx)</span>
+                  <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--muted)' }}>{feeXlm} XLM</span>
                 </div>
               </div>
             </Card>
@@ -235,7 +236,7 @@ export default function BulkPayoutPage() {
             )}
 
             <div style={{ display: 'flex', gap: '0.75rem' }}>
-              <button className="btn" style={{ flex: 1, border: '1px solid var(--border-dim)' }} onClick={() => setStep('input')}>
+              <button className="btn" style={{ flex: 1, border: '1px solid var(--line)' }} onClick={() => setStep('input')}>
                 Back
               </button>
               <button className="btn-gold" style={{ flex: 2 }} onClick={handleSignAndSubmit} disabled={signing}>
@@ -269,7 +270,7 @@ export default function BulkPayoutPage() {
                     style={{
                       fontSize: '0.8125rem',
                       fontFamily: 'Inconsolata, monospace',
-                      color: o.status === 'success' ? 'var(--teal)' : 'rgba(220,38,38,0.9)',
+                      color: o.status === 'success' ? 'var(--up)' : 'rgba(220,38,38,0.9)',
                     }}
                   >
                     {o.status === 'success' ? `✓ ${o.txHash?.slice(0, 10)}…` : `✗ ${o.error}`}

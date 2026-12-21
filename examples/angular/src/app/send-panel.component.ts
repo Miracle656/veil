@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { inject } from '@angular/core';
 
+import { Keypair } from '@stellar/stellar-sdk';
+import { createKeypairSigner } from 'invisible-wallet-sdk';
 import { VeilService } from 'invisible-wallet-sdk/angular';
 
 import { FeePayerService } from './fee-payer.service';
@@ -80,9 +82,9 @@ export class SendPanelComponent {
     const secret = this.feePayer.readSecret();
     if (!secret) {
       const funding = await this.feePayer.ensureFunded();
-      await this.wallet.sendPayment(funding.secret(), recipient, stroops);
+      await this.wallet.sendPayment(createKeypairSigner(funding), recipient, stroops);
       return;
     }
-    await this.wallet.sendPayment(secret, recipient, stroops);
+    await this.wallet.sendPayment(createKeypairSigner(Keypair.fromSecret(secret)), recipient, stroops);
   }
 }
