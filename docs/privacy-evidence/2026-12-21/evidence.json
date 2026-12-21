@@ -1,0 +1,256 @@
+{
+  "issue": 990,
+  "startedAt": "2026-12-21T14:40:46.704Z",
+  "status": "completed",
+  "scope": "Browser SDK integration with disposable testnet signers; does not exercise Veil passkey onboarding or PRF recovery",
+  "package": "stellar-private-payments@0.5.0",
+  "upstreamCommit": "95f1e4590b3ef0bec5d836d2f51d2b47b42e290e",
+  "packageSha256": "92ff2c16a833823b15aba5f195ff227f1674f19c79501a02a274a8733e8bb563",
+  "circuitLockSha256": "2e555890e6e1898336ba57903c290da7ddb7d9d6682d289df62edd13408c0939",
+  "network": "testnet",
+  "rpcUrl": "https://soroban-testnet.stellar.org/",
+  "pool": "CCVQ542UHTVJ7IMRH4A4X5IPPY5FTOHONQLFXBKRAOTSQBIIBW7RR3ZI",
+  "sender": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+  "recipient": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+  "events": [
+    {
+      "at": "2026-12-21T14:42:30.571Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "initialize",
+      "result": {
+        "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+        "pool": "CCVQ542UHTVJ7IMRH4A4X5IPPY5FTOHONQLFXBKRAOTSQBIIBW7RR3ZI"
+      }
+    },
+    {
+      "at": "2026-12-21T14:43:56.132Z",
+      "address": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+      "action": "initialize",
+      "result": {
+        "address": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+        "pool": "CCVQ542UHTVJ7IMRH4A4X5IPPY5FTOHONQLFXBKRAOTSQBIIBW7RR3ZI"
+      }
+    },
+    {
+      "at": "2026-12-21T14:44:14.170Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "signed-transaction",
+      "hash": "e55c32cbc16d4b08654171b272d1b46d3e1353b28121bb7603171faa8551b156"
+    },
+    {
+      "at": "2026-12-21T14:44:32.028Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "register",
+      "result": {
+        "hashes": [
+          "e55c32cbc16d4b08654171b272d1b46d3e1353b28121bb7603171faa8551b156"
+        ],
+        "registered": true
+      }
+    },
+    {
+      "at": "2026-12-21T14:44:36.096Z",
+      "address": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+      "action": "signed-transaction",
+      "hash": "c6253921540038bbc1beedfe3dceb5c94ca23fcfcdf8f963eef179ae43657149"
+    },
+    {
+      "at": "2026-12-21T14:44:56.997Z",
+      "address": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+      "action": "register",
+      "result": {
+        "hashes": [
+          "c6253921540038bbc1beedfe3dceb5c94ca23fcfcdf8f963eef179ae43657149"
+        ],
+        "registered": true
+      }
+    },
+    {
+      "at": "2026-12-21T14:45:36.969Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "signed-transaction",
+      "hash": "b2fe3a51dfddf19982181056a6c848d66f5784f68c95c15deb3b357868b6abdc"
+    },
+    {
+      "at": "2026-12-21T14:45:44.546Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "pool-result",
+      "result": {
+        "status": "ok",
+        "hashes": [
+          "b2fe3a51dfddf19982181056a6c848d66f5784f68c95c15deb3b357868b6abdc"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-21T14:45:44.564Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "shield",
+      "result": {
+        "status": "ok",
+        "hashes": [
+          "b2fe3a51dfddf19982181056a6c848d66f5784f68c95c15deb3b357868b6abdc"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-21T14:46:51.285Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "signed-transaction",
+      "hash": "45ba36c4548cb48e29af22a2af443beafaf1c6b502544f8721feefa689f02301"
+    },
+    {
+      "at": "2026-12-21T14:46:58.966Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "pool-result",
+      "result": {
+        "status": "ok",
+        "hashes": [
+          "45ba36c4548cb48e29af22a2af443beafaf1c6b502544f8721feefa689f02301"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-21T14:46:58.988Z",
+      "address": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+      "action": "send",
+      "result": {
+        "status": "ok",
+        "hashes": [
+          "45ba36c4548cb48e29af22a2af443beafaf1c6b502544f8721feefa689f02301"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-21T14:48:15.370Z",
+      "address": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+      "action": "signed-transaction",
+      "hash": "2c668b5bf36cb959a919a1f25377d3b64878d4ab8ef27309dbdbe33b1c6d4e45"
+    },
+    {
+      "at": "2026-12-21T14:48:18.359Z",
+      "address": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+      "action": "pool-result",
+      "result": {
+        "status": "ok",
+        "hashes": [
+          "2c668b5bf36cb959a919a1f25377d3b64878d4ab8ef27309dbdbe33b1c6d4e45"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-21T14:48:18.400Z",
+      "address": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+      "action": "unshield",
+      "result": {
+        "status": "ok",
+        "hashes": [
+          "2c668b5bf36cb959a919a1f25377d3b64878d4ab8ef27309dbdbe33b1c6d4e45"
+        ]
+      }
+    }
+  ],
+  "transactions": [
+    {
+      "hash": "e55c32cbc16d4b08654171b272d1b46d3e1353b28121bb7603171faa8551b156",
+      "status": "SUCCESS",
+      "ledger": 6368120,
+      "createdAt": "1797864257"
+    },
+    {
+      "hash": "c6253921540038bbc1beedfe3dceb5c94ca23fcfcdf8f963eef179ae43657149",
+      "status": "SUCCESS",
+      "ledger": 6368125,
+      "createdAt": "1797864282"
+    },
+    {
+      "hash": "b2fe3a51dfddf19982181056a6c848d66f5784f68c95c15deb3b357868b6abdc",
+      "status": "SUCCESS",
+      "ledger": 6368137,
+      "createdAt": "1797864342"
+    },
+    {
+      "hash": "45ba36c4548cb48e29af22a2af443beafaf1c6b502544f8721feefa689f02301",
+      "status": "SUCCESS",
+      "ledger": 6368152,
+      "createdAt": "1797864417"
+    },
+    {
+      "hash": "2c668b5bf36cb959a919a1f25377d3b64878d4ab8ef27309dbdbe33b1c6d4e45",
+      "status": "SUCCESS",
+      "ledger": 6368168,
+      "createdAt": "1797864497"
+    }
+  ],
+  "browserVersion": "156.0.8078.4",
+  "nodeVersion": "v24.13.1",
+  "initialPublicBalances": {
+    "sender": "10000.0000000",
+    "recipient": "10000.0000000"
+  },
+  "afterShield": {
+    "senderPrivate": "50000000"
+  },
+  "afterSend": {
+    "senderPrivate": "29000000",
+    "recipientPrivate": "20000000"
+  },
+  "afterUnshield": {
+    "recipientPrivate": "9000000",
+    "recipientPublicBefore": "9999.6134796",
+    "recipientPublicAfter": "10000.5857791"
+  },
+  "chainVerification": {
+    "checkedAt": "2026-12-21T14:48:36.958Z",
+    "transactions": [
+      {
+        "hash": "e55c32cbc16d4b08654171b272d1b46d3e1353b28121bb7603171faa8551b156",
+        "status": "SUCCESS",
+        "ledger": 6368120,
+        "createdAt": "1797864257",
+        "tokenTransfers": []
+      },
+      {
+        "hash": "c6253921540038bbc1beedfe3dceb5c94ca23fcfcdf8f963eef179ae43657149",
+        "status": "SUCCESS",
+        "ledger": 6368125,
+        "createdAt": "1797864282",
+        "tokenTransfers": []
+      },
+      {
+        "hash": "b2fe3a51dfddf19982181056a6c848d66f5784f68c95c15deb3b357868b6abdc",
+        "status": "SUCCESS",
+        "ledger": 6368137,
+        "createdAt": "1797864342",
+        "tokenTransfers": [
+          {
+            "from": "GA45A5CRBTKBJMLOADGBEKXNB3ZXYRYBWO7BHZ2R7FQ3K32B636XRIHA",
+            "to": "CCVQ542UHTVJ7IMRH4A4X5IPPY5FTOHONQLFXBKRAOTSQBIIBW7RR3ZI",
+            "amount": "51000000"
+          }
+        ]
+      },
+      {
+        "hash": "45ba36c4548cb48e29af22a2af443beafaf1c6b502544f8721feefa689f02301",
+        "status": "SUCCESS",
+        "ledger": 6368152,
+        "createdAt": "1797864417",
+        "tokenTransfers": []
+      },
+      {
+        "hash": "2c668b5bf36cb959a919a1f25377d3b64878d4ab8ef27309dbdbe33b1c6d4e45",
+        "status": "SUCCESS",
+        "ledger": 6368168,
+        "createdAt": "1797864497",
+        "tokenTransfers": [
+          {
+            "from": "CCVQ542UHTVJ7IMRH4A4X5IPPY5FTOHONQLFXBKRAOTSQBIIBW7RR3ZI",
+            "to": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+            "amount": "10000000"
+          }
+        ]
+      }
+    ]
+  },
+  "finishedAt": "2026-12-21T14:48:36.960Z"
+}

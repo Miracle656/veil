@@ -25,6 +25,7 @@ const configuredOrigins = [
   process.env.NEXT_PUBLIC_MAINNET_RPC_URL,
   process.env.NEXT_PUBLIC_WRAITH_URL,
   process.env.NEXT_PUBLIC_LENS_URL,
+  process.env.NEXT_PUBLIC_SPP_BOOTNODE_URL,
 ];
 
 function originOf(value) {
@@ -69,6 +70,8 @@ export function middleware(request) {
       "https://api.soroswap.finance",
       "https://open.er-api.com",
       "https://raw.githubusercontent.com",
+      // Pool event history for private payments (lib/privacy/config.ts).
+      "https://bootnode.dev-nethermind.xyz",
       "https://relay.walletconnect.com",
       "wss://relay.walletconnect.com",
       // SEP-1 reads. `loadRegisteredIssuerMetadata` only ever resolves the

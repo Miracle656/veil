@@ -1,10 +1,15 @@
 'use client'
 
-import { TransactionBuilder, hash } from '@stellar/stellar-sdk'
+import { TransactionBuilder, hash, type Keypair } from '@stellar/stellar-sdk'
+import circuitLock from 'stellar-private-payments/circuits/circuits.json'
+import type { ContractConfigInput, WalletSigner } from 'stellar-private-payments'
 import { ensureFeePayer } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import { getConfiguredBootnodeUrl, getSppConfig } from './config'
 import { resolveBootnodeWithFallback } from './bootnode'
+import { SEP53_MESSAGE_PREFIX } from './keys'
+import { SPP_SDK_VERSION } from './sdkVersion'
+import { openPrivacyStorage } from './storage'
 
 export type PrivacyStatus = 'idle' | 'syncing' | 'ready' | 'error'
 
@@ -67,25 +72,31 @@ function toBigInt(value: bigint | number | string): bigint {
   return BigInt(value)
 }
 
-async function getSigner() {
+async function getSpendingKey(): Promise<Keypair> {
   const keypair = await ensureFeePayer()
   if (!keypair) {
     throw new Error('No spending account is available for privacy operations. Fund your fee-payer first.')
   }
 
+  return keypair
+}
+
+function signerFor(keypair: Keypair, onSignTransaction: () => void): WalletSigner {
   return {
     async getPublicKey() {
       return keypair.publicKey()
     },
-    async signMessage(message: string | Uint8Array) {
-      const bytes = typeof message === 'string' ? new TextEncoder().encode(message) : message
-      return keypair.sign(Buffer.from(bytes)).toString('base64')
+    async signMessage(message: string) {
+      // SEP-53, which the SDK checks the signature against before using it.
+      const digest = hash(Buffer.from(SEP53_MESSAGE_PREFIX + message, 'utf8'))
+      return { signedMessage: keypair.sign(digest).toString('base64'), signerAddress: keypair.publicKey() }
     },
     async signTransaction(xdr: string, options?: { networkPassphrase?: string }) {
       const transaction = TransactionBuilder.fromXDR(
         xdr,
         options?.networkPassphrase ?? getNetwork().networkPassphrase,
       )
+      onSignTransaction()
       transaction.sign(keypair)
       return { signedTxXdr: transaction.toXDR(), signerAddress: keypair.publicKey() }
     },
@@ -96,28 +107,71 @@ async function getSigner() {
   }
 }
 
-function getContractConfig(config: NonNullable<ReturnType<typeof getSppConfig>>) {
+function getContractConfig(config: NonNullable<ReturnType<typeof getSppConfig>>): ContractConfigInput {
   const network = getNetwork()
   return {
-    network: network.networkPassphrase,
+    network: network.name,
+    networkPassphrase: network.networkPassphrase,
+    kdf_domain: config.kdfDomain,
     deployer: config.deployer,
     admin: config.admin,
     asp_membership: config.aspMembership,
     asp_non_membership: config.aspNonMembership,
-    verifiers: { B: config.verifiers.standard, B_gvk_T: config.verifiers.traceable },
+    verifiers: {
+      B: config.verifiers.standard,
+      B_gvk_T: config.verifiers.traceable,
+      B_gvk_V: config.verifiers.viewOnly,
+    },
     public_key_registry: config.publicKeyRegistry,
-    pools: config.pools.map((pool) => {
-      const assetKind: 'native' | 'contract' = pool.assetKind === 'native' ? 'native' : 'contract'
-      return {
-        poolContractId: pool.id,
-        tokenContractId: pool.tokenContractId,
-        deploymentLedger: pool.deploymentLedger,
-        enabled: true,
-        policyFlags: [...pool.policyFlags],
-        ...(pool.gvkMode ? { gvkMode: pool.gvkMode } : {}),
-        asset: { kind: assetKind, code: 'XLM', symbol: 'XLM' },
+    pools: config.pools.map((pool) => ({
+      poolContractId: pool.id,
+      tokenContractId: pool.tokenContractId,
+      deploymentLedger: pool.deploymentLedger,
+      enabled: true,
+      policyFlags: [...pool.policyFlags],
+      ...(pool.gvkMode ? { gvkMode: pool.gvkMode, gvkAuthorityPubKey: pool.gvkAuthorityPubKey } : {}),
+      asset: {
+        kind: pool.assetKind,
+        ...(pool.assetCode ? { code: pool.assetCode, issuer: pool.assetIssuer } : {}),
+      },
+    })),
+  }
+}
+
+/** The SDK gave up waiting for one of its workers. */
+function isTimeout(error: unknown): boolean {
+  return /operation timed out/.test(error instanceof Error ? error.message : String(error))
+}
+
+/** The circuit of the pool the wallet uses: block-list policy, no view key. */
+const POOL_CIRCUIT = 'policy_tx_2_2_B'
+
+const PREPARE_ATTEMPTS = 4
+
+/**
+ * Decompress the pool's proving key into the browser's circuit cache.
+ *
+ * The SDK gives a proof 30 seconds, and the first one on a device would have to
+ * do this as well, which a slow device cannot. Done on a worker of its own it
+ * gets 60, and later visits find the key in the cache.
+ *
+ * Past 60 seconds the SDK stops waiting but the worker does not stop working, so
+ * the same worker is asked again: it answers once the key is cached. Freeing it
+ * at the first timeout would throw the work away, on every visit.
+ */
+async function prepareProvingKey(sdk: typeof import('stellar-private-payments'), sdkBaseUrl: string) {
+  const worker = sdk.ProverBridge.spawn(`${sdkBaseUrl}/workers/prover-worker.js`)
+  try {
+    await worker.configureCircuitsBase(`${sdkBaseUrl}/circuits/`, JSON.stringify(circuitLock))
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await worker.prepareCircuits([POOL_CIRCUIT])
+      } catch (error) {
+        if (attempt === PREPARE_ATTEMPTS || !isTimeout(error)) throw error
       }
-    }),
+    }
+  } finally {
+    worker.free()
   }
 }
 
@@ -133,14 +187,28 @@ async function initClient(): Promise<PrivacyClient> {
     throw new Error('SPP pool is not configured for this network yet.')
   }
 
+  // Before the SDK loads, so a wallet with no spending key stops here.
+  const keypair = await getSpendingKey()
   const module = await import('stellar-private-payments')
-  const storage = await module.Storage.open()
+  await module.default()
+
+  const sdkBaseUrl = `${window.location.origin}/spp/${SPP_SDK_VERSION}`
+  const storage = await openPrivacyStorage(
+    module,
+    keypair,
+    sppConfig.publicKeyRegistry,
+    `${sdkBaseUrl}/workers/storage-worker.js`,
+  )
   const network = getNetwork()
   const client = await module.Client.new({
     rpcUrl: network.rpcUrl,
     storage,
     contractConfig: getContractConfig(sppConfig),
-    circuitsBaseUrl: `${window.location.origin}/spp/circuits/`,
+    // Bundled with the app, so the circuits the server sends are checked
+    // against hashes it cannot change.
+    circuitLock,
+    circuitsBaseUrl: `${sdkBaseUrl}/circuits/`,
+    proverWorkerUrl: `${sdkBaseUrl}/workers/prover-worker.js`,
     // Probe Veil's own archive and fall back to Nethermind's when it is
     // unreachable (#719). Resolving here rather than trusting the static
     // config is what makes the BootnodeBanner's claim true: the banner
@@ -149,36 +217,67 @@ async function initClient(): Promise<PrivacyClient> {
     bootnodeUrl: await resolveBootnodeWithFallback(getConfiguredBootnodeUrl()),
   })
 
-  const signer = await getSigner()
   // `userAddress` is deliberately omitted: SPP resolves it from
   // `signer.getPublicKey()` and defaults `signerAddress` to it. Passing the
   // wallet's `C…` contract address here while signing with the `G…` spending
   // account would pair an address with a key that cannot authorise for it.
-  const account = await client.account({ networkPassphrase: network.networkPassphrase }, signer as any)
+  let transactionsSigned = 0
+  const signer = signerFor(keypair, () => { transactionsSigned += 1 })
+  const account = await client.account({ networkPassphrase: network.networkPassphrase }, signer)
+  // Kept in the encrypted database, so this signs only the first time.
+  await account.derivePrivacyKeys()
 
   const pool = await account.pool({ poolContract: sppConfig.pools[0].id })
+
+  // Started now, so it is usually done by the time the user confirms. If it
+  // fails, the proof still runs and does this work itself.
+  const provingKeyReady = prepareProvingKey(module, sdkBaseUrl).catch((error) => {
+    console.warn('[privacy] could not prepare the proving key ahead of time', error)
+  })
+
+  /**
+   * Run a payment, once more if its proof ran out of time.
+   *
+   * The first proof on a page also loads the proving key, and a slow device can
+   * overrun the SDK's limit doing both. The worker keeps the loaded key, so the
+   * second proof is quicker. Repeating is safe only because nothing was signed:
+   * a payment that got as far as a signature may be on chain, and is never
+   * repeated.
+   */
+  const pay = async (operation: () => ReturnType<typeof pool.deposit>): Promise<string> => {
+    await provingKeyReady
+    const signedBefore = transactionsSigned
+    try {
+      return poolExecuteHash(await operation())
+    } catch (error) {
+      if (!isTimeout(error) || transactionsSigned !== signedBefore) throw error
+      return poolExecuteHash(await operation())
+    }
+  }
 
   return {
     async sync() {
       await client.sync()
     },
     async privateBalance() {
+      // The balance counts the notes synced so far, so read it after a sync.
+      await client.sync()
       return BigInt((await pool.balance()) ?? 0)
     },
     async shield(amount) {
       const value = toBigInt(amount)
       if (value <= 0n) throw new Error('Shield amount must be greater than zero.')
-      return poolExecuteHash(await pool.deposit(value))
+      return pay(() => pool.deposit(value))
     },
     async privateSend(recipient, amount) {
       const value = toBigInt(amount)
       if (value <= 0n) throw new Error('Private send amount must be greater than zero.')
-      return poolExecuteHash(await pool.transfer(recipient, value))
+      return pay(() => pool.transfer(recipient, value))
     },
     async unshield(amount, recipient) {
       const value = toBigInt(amount)
       if (value <= 0n) throw new Error('Unshield amount must be greater than zero.')
-      return poolExecuteHash(await pool.withdraw(value, recipient ?? undefined))
+      return pay(() => pool.withdraw(value, recipient ?? undefined))
     },
     async recipientLookup(address) {
       const lookup = await client.recipientLookup(address)

@@ -19,9 +19,15 @@
  * disagreement between the pin and upstream is drift.
  */
 
-import { writeFileSync } from 'fs'
+import { appendFileSync, writeFileSync } from 'fs'
 
-import { SPP_UPSTREAM_DEPLOYMENTS_URL, checkSppDrift, checkSppSdkFreshness } from '../drift'
+import {
+  SPP_UPSTREAM_CIRCUITS_URL,
+  SPP_UPSTREAM_DEPLOYMENTS_URL,
+  checkSppCircuits,
+  checkSppDrift,
+  checkSppSdkFreshness,
+} from '../drift'
 
 const live = process.env.SPP_DRIFT_LIVE === '1'
 const warnOnly = process.env.SPP_DRIFT_WARN_ONLY === '1'
@@ -60,6 +66,33 @@ function reportUnknown(message: string): void {
     // instead of reading it. The annotation keeps the outage visible on the
     // run; no report file is written, so the workflow files no issue either.
     reportUnknown(`Upstream SPP deployments unreachable: ${result.error}`)
+    return
+  }
+
+  expect(result.status).toBe('in-sync')
+})
+
+/**
+ * Ours to fix, like the addresses, so it goes in the same report: appended,
+ * because the address check above may have written it already.
+ */
+;(live ? it : it.skip)('installed SPP SDK has the circuits upstream deployed', async () => {
+  const result = await checkSppCircuits()
+
+  if (result.status === 'drift-detected') {
+    const report = `${result.summary}\n\nUpstream source: ${SPP_UPSTREAM_CIRCUITS_URL}\n`
+    const reportPath = process.env.SPP_DRIFT_REPORT
+    if (reportPath) appendFileSync(reportPath, `\n${report}`, 'utf8')
+
+    if (warnOnly) {
+      console.warn(report)
+      return
+    }
+    throw new Error(report)
+  }
+
+  if (result.status === 'upstream-unreachable') {
+    reportUnknown(result.error)
     return
   }
 

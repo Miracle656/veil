@@ -27,19 +27,15 @@ describe('mainnet lockout', () => {
 })
 
 describe('the pools that actually exist', () => {
-  it('pins three testnet pools, all of them XLM', () => {
+  it('pins three XLM pools and one EURC pool on testnet', () => {
     const config = getSppConfig('testnet')
     expect(config).not.toBeNull()
-    // Upstream's 2026-10-19 deployment added a view-only GVK pool next to the
-    // plain and traceable ones.
-    expect(config!.pools).toHaveLength(3)
-    for (const pool of config!.pools) expect(pool.assetKind).toBe('native')
+    expect(config!.pools.map((pool) => pool.assetCode ?? 'XLM')).toEqual(['XLM', 'XLM', 'XLM', 'EURC'])
   })
 
   it('offers XLM and nothing else to withdraw', () => {
-    // The screen used to offer USDC and EURC from a hand-written list. Neither
-    // has a pool, so both were a flow that could only fail — and one of the two
-    // issuer addresses in that list was not a valid Stellar address at all.
+    // EURC has a pool, but the client opens only the first one, which is XLM.
+    // Offering EURC would withdraw XLM under another name.
     expect(withdrawableAssetCodes('testnet')).toEqual(['XLM'])
   })
 

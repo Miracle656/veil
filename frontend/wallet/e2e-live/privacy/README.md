@@ -12,39 +12,18 @@ or the production `lib/privacy/client.ts` adapter**. A successful run must not
 be presented as proof of those paths. The local HTML is a test driver rather
 than an alternative wallet. Never use an existing wallet or mainnet secrets.
 
-## Why this SDK pin is separate from the production dependency
+## The SDK and deployment it runs
 
-The npm release `stellar-private-payments@0.4.0` was built at
-`cebb972b5872cba3a1cc40bcdfab297168ccc1d7`, before the November 20 testnet
-redeployment. It supplies 32-byte encryption keys, whereas the current registry
-requires 1,216-byte X-Wing keys. Its original deployment also starts before the
-public RPC retention window; the hosted archive rejected that older contract
-set with `unsupported filters` during a real Chromium sync probe.
+The wallet's own dependency, `stellar-private-payments@0.5.0` from npm, against
+the testnet deployment it was released for. `sdk-files.json` pins all 90 files
+of the package, and the runner checks every one before it starts Chromium or
+funds an account. `deployments.json` and `circuits.json` are upstream's, copied
+whole. [`SDK_PIN.md`](SDK_PIN.md) records where each comes from.
 
-This fixture instead pins the encrypted SDK produced by upstream's successful
-main-branch **SQLite3MC qualification** workflow, at
-`0ac6da3e171308533b1873155f167a01b69b3aaf`:
+The harness uses a memory-only database key. The wallet derives a recoverable
+one (`lib/privacy/storage.ts`), which this driver does not test.
 
-- Source/workflow: https://github.com/NethermindEth/stellar-private-payments/actions/runs/45198620611
-- Artifact: `sqlite3mc-web-sdk-0ac6da3e171308533b1873155f167a01b69b3aaf`, ID `14831881878`.
-- ZIP SHA-256: `4055905225a56d2b7522a1e3054241e0f3ecec6d523b2730025f58ce2389c298`.
-- Contained `stellar-private-payments-0.4.0.tgz` SHA-256: `16216bf58241d128997b482a2753b4904fe62d0d68f91902288dca4c27bf565b`.
-
-The artifact still identifies itself as `0.4.0`; **it is not the npm release**.
-`sdk-files.json` pins the content of all 83 extracted package files. The runner
-verifies every file before starting Chromium or funding accounts. The separate
-`circuits.json` is copied from the pinned source commit, not trusted from a
-mutable server. `deployments.json` is also copied in full from that commit,
-including all four pools and the GVK metadata. The test selects only the
-standard native XLM pool.
-
-The production npm dependency remains unchanged. Do not install this unpublished
-CI artifact into the production wallet merely to make this diagnostic pass.
-A production upgrade also needs encrypted-storage key wrapping/recovery and
-signer/integration tests; this fixture's memory-only database key is deliberately
-not a production persistence design.
-
-## Install and obtain the pinned build
+## Install
 
 Use Node 20+ and run plain npm commands in `frontend/wallet`:
 
@@ -54,40 +33,19 @@ npx playwright install chromium
 node --test e2e-live/privacy/safety.test.mjs e2e-live/privacy/verify-chain.test.mjs
 ```
 
-Download into a new empty directory, inspect the archive, verify its digest,
-and extract there. Keep working in the repository, not the downloaded directory.
-GitHub Actions artifact download requires an authenticated `gh` account:
-
-```bash
-artifact_dir=$(mktemp -d)
-gh api repos/NethermindEth/stellar-private-payments/actions/artifacts/14831881878/zip > "$artifact_dir/sdk.zip"
-printf '%s  %s\n' 4055905225a56d2b7522a1e3054241e0f3ecec6d523b2730025f58ce2389c298 "$artifact_dir/sdk.zip" | sha256sum -c -
-unzip -l "$artifact_dir/sdk.zip"
-unzip "$artifact_dir/sdk.zip" -d "$artifact_dir"
-printf '%s  %s\n' 16216bf58241d128997b482a2753b4904fe62d0d68f91902288dca4c27bf565b "$artifact_dir/stellar-private-payments-0.4.0.tgz" | sha256sum -c -
-tar -tzf "$artifact_dir/stellar-private-payments-0.4.0.tgz"
-tar -xzf "$artifact_dir/stellar-private-payments-0.4.0.tgz" -C "$artifact_dir"
-```
-
-Artifacts expire. If this artifact is unavailable, do not substitute a newer
-build or npm `0.4.0`. Rebuilding this commit requires the toolchain and steps in
-its `.github/workflows/sqlite3mc.yml`; build reproducibility must be checked
-against `sdk-files.json` before this runner will accept it. If the hashes differ,
-review and explicitly re-pin the SDK/deployment/circuits together in a separate
-commit; do not disable integrity checking.
+If the runner reports that the SDK contents differ, do not disable the check:
+re-pin the SDK, the deployment and the circuits together, in one change with
+`lib/privacy/config.ts`.
 
 ## Run once deliberately
 
 ```bash
-SPP_LIVE_TESTNET=1 \
-SPP_SDK_ROOT="$artifact_dir/package" \
-SPP_EVIDENCE_DIR="$(pwd)/e2e-live/privacy/results/$(date -u +%Y%m%dT%H%M%SZ)" \
-node e2e-live/privacy/run.mjs
+SPP_LIVE_TESTNET=1 node e2e-live/privacy/run.mjs
 ```
 
-On Windows Git Bash, use an absolute Windows-style path for `SPP_SDK_ROOT`, for
-example the full path printed by `cygpath -w "$artifact_dir/package"`. Set
-`SPP_HEADED=1` to watch Chromium.
+Evidence goes to `e2e-live/privacy/results/`, or to `SPP_EVIDENCE_DIR`. Set
+`SPP_HEADED=1` to watch Chromium, and `SPP_SDK_ROOT` (an absolute path) to run
+another copy of the same release.
 
 The driver checks the testnet passphrase and SDK/circuit integrity, initializes
 two isolated browser storage partitions, prepares only `policy_tx_2_2_B` and

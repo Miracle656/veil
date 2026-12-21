@@ -1,0 +1,30 @@
+{
+  "startedAt": "2026-12-21T20:45:57.503Z",
+  "address": "GBT3MSLP36NWJWBSJSR4B6A34SFFH6MXL5CLKMNZGHLUNY34ZT5H3TD3",
+  "recipient": "GA4XIIFOBCSWS343B774W4YQZDN63EJZFY7WQXTTSIKV7LEMVWP7ZLLT",
+  "steps": [
+    {
+      "name": "shield",
+      "hash": "39390b14d57cd094112da9a81428b114a0e5a0561597d0b27f9f6dcc38c00ce4",
+      "status": "SUCCESS",
+      "ledger": 6372497,
+      "seconds": 179
+    },
+    {
+      "name": "send",
+      "hash": "308b8a4d85e8dc195d930bb4f6f2d5784ca0cc43029205cca88ff879b54e8678",
+      "status": "SUCCESS",
+      "ledger": 6372516,
+      "seconds": 102
+    },
+    {
+      "name": "unshield",
+      "hash": "3bf3454fa10fb3cff33c7612938b99ae10a6f863eab51c8518ef92eadb53574d",
+      "status": "SUCCESS",
+      "ledger": 6372534,
+      "seconds": 90
+    }
+  ],
+  "status": "completed",
+  "finishedAt": "2026-12-21T20:52:15.835Z"
+}
