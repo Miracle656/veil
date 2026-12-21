@@ -25,7 +25,7 @@ describe('scheduled workflows stay pinned and honest', () => {
     const fuzz = read('.github/workflows/fuzz.yml');
     assert.match(fuzz, /CARGO_FUZZ_VERSION: \d+\.\d+\.\d+/);
     assert.match(fuzz, /NIGHTLY_TOOLCHAIN: nightly-\d{4}-\d{2}-\d{2}/);
-    assert.match(fuzz, /cargo install cargo-fuzz --version "\$\{CARGO_FUZZ_VERSION\}" --locked/);
+    assert.match(fuzz, /cargo install cargo-fuzz --version "\$\{?CARGO_FUZZ_VERSION\}?" --locked/);
   });
 
   test('fuzz workflow only reports a crash with crash-artifact evidence', () => {
