@@ -125,6 +125,17 @@
       },
       "default": "./dist/stealthAnnouncements.js"
     },
+    "./stealth-payment": {
+      "import": {
+        "types": "./dist/esm/stealthPayment.d.ts",
+        "default": "./dist/esm/stealthPayment.js"
+      },
+      "require": {
+        "types": "./dist/stealthPayment.d.ts",
+        "default": "./dist/stealthPayment.js"
+      },
+      "default": "./dist/stealthPayment.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -167,6 +178,8 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0",
     "@stellar/stellar-sdk": "^15.1.0"
   },
   "peerDependencies": {
