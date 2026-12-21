@@ -16,6 +16,7 @@ import { PENDING_RECOVERY_KEY, RECOVERY_SERVERS_KEY } from './recovery';
 import { ORIGIN_PERMISSIONS_STORAGE_KEY } from './permissions';
 import { OFFRAMP_ACTIVE_ORDER_KEY, OFFRAMP_DEPOSIT_ADDRESSES_KEY } from './offramp';
 import { FEE_PAYER_SOURCE_KEY } from './feePayerSource';
+import { NAIRA_ORDERS_KEY } from './nairaOrders';
 
 /**
  * Thin, typed accessors for the wallet identifiers the app keeps on the device.
@@ -225,6 +226,7 @@ export function walletCacheKeys(): readonly string[] {
     OFFRAMP_DEPOSIT_ADDRESSES_KEY,
     FEE_PAYER_SOURCE_KEY,
     RECOVERY_SERVERS_KEY,
+    NAIRA_ORDERS_KEY,
   ];
 }
 
