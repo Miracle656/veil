@@ -205,7 +205,66 @@ Veil's implementation adheres to this exact error structure across all five meth
 
 ---
 
-## 4. Single Shared Implementation
+## 4. Popup Bridge for Desktop and Mobile Browsers
+
+Inside the Veil in-app dApp browser, `window.veil` is injected and the
+`VeilModule` adapter uses it directly.  On a regular desktop or mobile browser
+(`window.veil` absent), the adapter opens a popup and communicates over
+`postMessage`.
+
+The popup bridge lives at **`/connect/sep43`** in the web wallet
+(`frontend/wallet/app/connect/sep43/page.tsx`).  The adapter opens
+`https://app.useveilapp.xyz/connect/sep43` (the only non-localhost origin
+`veilPageUrl` in the SDK permits).
+
+### Protocol
+
+```
+Wallet → caller on load:  { veil: 1, type: 'ready' }
+Caller → wallet:          { veil: 1, id, type: 'request', method, chain, network, params }
+Wallet → caller on ok:    { veil: 1, id, type: 'result', result }
+Wallet → caller on fail:  { veil: 1, id, type: 'error', error: { code, message } }
+```
+
+### Security controls
+
+| Check | Where |
+|---|---|
+| `event.source === window.opener` | adapter (SDK) and bridge page |
+| `event.origin` exact-matched against `ALLOWED_ORIGINS` | adapter (SDK) and bridge page |
+| `ALLOWED_ORIGINS` contains only `https://app.useveilapp.xyz` and `https://www.useveilapp.xyz` (never the apex) | `lib/sep43Bridge.ts` |
+| `veilPageUrl` refuses any URL not on `https://app.useveilapp.xyz` or localhost | SDK |
+| No auto-approve — user must tap a button before the passkey is asked | bridge page |
+
+### How to use it (dApp developer)
+
+```ts
+import { VeilModule } from '@veil/sdk'
+
+const veil = new VeilModule({
+  url: 'https://app.useveilapp.xyz/connect/sep43',
+  network: Networks.PUBLIC,  // or Networks.TESTNET
+})
+```
+
+Pass the instance to Stellar Wallets Kit's `StellarWalletsKit` or use it
+directly.  `isAvailable()` returns `true` as long as `window.open` exists.
+The popup opens on the first call that needs it (`getAddress`, `signTransaction`,
+etc.) and is reused for 1.5 s afterwards.
+
+### Methods implemented by the bridge
+
+| SEP-43 method | Popup bridge result |
+|---|---|
+| `getAddress` → `connect` | Returns `{ address }` after user confirms |
+| `signTransaction` → `sign` | Simulates in recording mode, signs auth entries with passkey, re-simulates enforce, assembles+fee-payer-signs, returns `{ blob, address }` |
+| `signAuthEntry` | Builds preimage, hashes with network passphrase, signs with passkey, returns `{ signature, address }` |
+| `signMessage` | SHA-256 of message used as WebAuthn challenge, returns full WebAuthn response encoded as base64 JSON |
+
+The bridge page tells the user the requesting origin, what they are approving,
+and their wallet address (for `connect`), before asking for their passkey.
+
+## 5. Single Shared Implementation
 
 Veil implements the SEP-43 standard once in `sdk/src/sep43.ts`:
 
