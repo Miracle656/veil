@@ -73,7 +73,10 @@ jobs:
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Run cargo audit
-        working-directory: contracts
+        # Pass --file so cargo audit runs from the repo root, not inside
+        # contracts/. Running inside contracts/ causes rustup to download
+        # the pinned 1.85.0 toolchain from rust-toolchain.toml, which is
+        # unnecessary and can fail under CI constraints.
         run: |
           # RUSTSEC-2026-0009 (time <0.3.47, DoS via RFC 2822 parse recursion):
           # `time` is a host/dev-only dependency — it is NOT in the wasm32 build
@@ -81,7 +84,7 @@ jobs:
           # so the parsing path is unreachable in the deployed contract. Patching
           # forward pulls time-macros, which raises the MSRV to Rust 1.88 and
           # breaks the pinned 1.85 reproducible build.
-          cargo audit --ignore RUSTSEC-2026-0009
+          cargo audit --file contracts/Cargo.lock --ignore RUSTSEC-2026-0009
 
   contracts:
     name: Rust contracts — build & test
