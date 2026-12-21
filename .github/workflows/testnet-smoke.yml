@@ -48,7 +48,7 @@ jobs:
 
       # ── Install Node dependencies (stellar-sdk for smoke script) ──────────
       - name: Install stellar-sdk
-        run: npm install @stellar/stellar-sdk
+        run: npm install @stellar/stellar-sdk@12
 
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
@@ -87,7 +87,7 @@ jobs:
       - name: Fund burner account via Friendbot
         run: |
           set -euo pipefail
-          url="https://friendbot.stellar.org?addr=${{ steps.keygen.outputs.public }}"
+          url="https://friendbot.stellar.org/?addr=${{ steps.keygen.outputs.public }}"
           # Friendbot is a public service: retry the transient answers (429/5xx)
           # instead of failing the nightly on a hiccup, and print the body on a
           # real failure so the reason is visible in the log.
@@ -139,7 +139,7 @@ jobs:
       - name: Fund recipient via Friendbot
         run: |
           set -euo pipefail
-          url="https://friendbot.stellar.org?addr=${{ steps.recipient.outputs.public }}"
+          url="https://friendbot.stellar.org/?addr=${{ steps.recipient.outputs.public }}"
           for attempt in 1 2 3 4 5; do
             code=$(curl -sS -o friendbot_recipient.json -w '%{http_code}' --max-time 60 "$url" || true)
             if [ "$code" = "200" ]; then
@@ -178,8 +178,8 @@ jobs:
             // stellar-sdk v12 moved the Horizon client under the Horizon
             // namespace. A bare Server is undefined, so constructing it threw
             // 'Server is not a constructor' and failed this job every night.
-            // The install step above is unpinned, so it broke on the day v12
-            // published: the check was broken, not the wallet.
+            // The install step above is pinned to v12 so a future major
+            // release cannot silently break this check again.
             const server = new Horizon.Server(horizonUrl);
 
             const senderKp = Keypair.fromSecret(process.env.SENDER_SECRET);
@@ -216,8 +216,8 @@ jobs:
 
               const balance = parseFloat(xlmBalance.balance);
               console.log('Recipient XLM balance:', balance);
-              if (balance < 1) {
-                throw new Error('Expected recipient balance >= 1 XLM, got ' + balance);
+              if (balance < 2) {
+                throw new Error('Expected recipient balance >= 2 XLM (1 funded + 1 sent), got ' + balance);
               }
               console.log('SMOKE TEST PASSED');
             }
