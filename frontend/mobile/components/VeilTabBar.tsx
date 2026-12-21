@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { PressableScale } from './ui/PressableScale';
 import { useRouter } from 'expo-router';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 
@@ -108,18 +109,18 @@ function Tab({
 }) {
   const color = focused ? colors.accent : colors.textFaint;
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected: focused }}
       accessibilityLabel={label}
-      style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+      style={styles.tab}
     >
       <Icon size={22} color={color} strokeWidth={focused ? 2 : 1.6} />
       <Text style={[styles.label, focused && styles.labelActive, { color }]} numberOfLines={1}>
         {label}
       </Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 

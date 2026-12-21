@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { PressableScale } from './ui/PressableScale';
 
 import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
@@ -105,12 +106,12 @@ export function PayForGrid({
       <Text style={styles.heading}>Pay for</Text>
       <View style={styles.grid}>
         {live.map((service) => (
-          <Pressable
+          <PressableScale
             key={service.id}
             onPress={() => onSelect?.(service)}
             accessibilityRole="button"
             accessibilityLabel={`${service.label} — ${service.hint}`}
-            style={({ pressed }) => [styles.cell, { width: cellWidth }, pressed && styles.pressed]}
+            style={[styles.cell, { width: cellWidth }]}
           >
             <View style={[styles.iconWrap, service.accent && styles.iconWrapAccent]}>
               <service.Icon size={20} color={service.accent ? colors.accent : colors.textPrimary} />
@@ -119,15 +120,15 @@ export function PayForGrid({
             <Text style={styles.cellHint} numberOfLines={1}>
               {service.hint}
             </Text>
-          </Pressable>
+          </PressableScale>
         ))}
 
         {onMore ? (
-          <Pressable
+          <PressableScale
             onPress={onMore}
             accessibilityRole="button"
             accessibilityLabel="More — all services"
-            style={({ pressed }) => [styles.cell, { width: cellWidth }, pressed && styles.pressed]}
+            style={[styles.cell, { width: cellWidth }]}
           >
             <View style={[styles.iconWrap, styles.iconWrapAccent]}>
               <GridIcon size={20} color={colors.accent} />
@@ -136,7 +137,7 @@ export function PayForGrid({
             <Text style={styles.cellHint} numberOfLines={1}>
               All services
             </Text>
-          </Pressable>
+          </PressableScale>
         ) : null}
       </View>
     </View>
