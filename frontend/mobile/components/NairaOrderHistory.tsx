@@ -51,13 +51,14 @@ export function plainOrderStatus(status: string): {
   if (/pending|processing|awaiting|queued|initiated|progress|wallet worker|bank queue/.test(s)) {
     return { label: 'Pending', tone: 'pending' };
   }
-  if (/complete|success|delivered|settled|disbursed/.test(s)) {
-    return { label: 'Completed', tone: 'done' };
-  }
   if (/refund/.test(s)) return { label: 'Refunded', tone: 'failed' };
   if (/expire|timeout/.test(s)) return { label: 'Expired', tone: 'failed' };
   if (/cancel|revers/.test(s)) return { label: 'Cancelled', tone: 'failed' };
   if (/fail/.test(s)) return { label: 'Failed', tone: 'failed' };
+  // After the failed endings: "timeout: payout never completed" is not a completion.
+  if (/complete|success|delivered|settled|disbursed/.test(s)) {
+    return { label: 'Completed', tone: 'done' };
+  }
   return { label: 'Pending', tone: 'pending' };
 }
 
@@ -217,7 +218,13 @@ export function NairaOrderHistory({ loadOrders, refreshKey = 0 }: NairaOrderHist
                 {selected.bankName ? <ReceiptRow label="Bank" value={selected.bankName} /> : null}
                 {selected.amountCrypto !== undefined && selected.amountCrypto > 0 ? (
                   <ReceiptRow
-                    label={selected.kind === 'buy' ? 'You received' : 'You sent'}
+                    label={
+                      plainOrderStatus(selected.status).tone !== 'done'
+                        ? 'Order amount'
+                        : selected.kind === 'buy'
+                          ? 'You received'
+                          : 'You sent'
+                    }
                     value={`${selected.amountCrypto} ${(selected.asset ?? 'usdc').toUpperCase()}`}
                   />
                 ) : null}
