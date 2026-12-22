@@ -632,7 +632,7 @@ describe('who Veil delivers to on mainnet', () => {
   })
 
   // These are what the wallets on mainnet hold: all twenty were read on 22 December 2026.
-  const madeInTheApp = 'This wallet was made in the Android app and can only be moved from there.'
+  const madeInTheApp = 'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.'
   // Breaks: the web page sends USDC to a wallet it cannot move it from, or a transfer already on its way is not delivered.
   it.each([
     ['the web wallet', VEIL_WEB_ORIGIN, 'https://app.useveilapp.xyz', { ok: true }, { ok: true }],
@@ -666,7 +666,8 @@ describe('who Veil delivers to on mainnet', () => {
       })
       await expect(checkRecipient(VEIL_WALLET, 'mainnet', walletWith(veilStorage()), missing, true)).resolves.toEqual({ ok: true })
       const android = walletWith({ ...veilStorage(), Origin: text(VEIL_ANDROID_ORIGIN) })
-      await expect(checkRecipient(VEIL_WALLET, 'mainnet', android, missing)).resolves.toMatchObject({ code: 'android-wallet' })
+      await expect(checkRecipient(VEIL_WALLET, 'mainnet', android, missing)).resolves.toEqual({ ok: false, reason: noPasskey, code: 'no-passkey' })
+      await expect(checkRecipient(VEIL_WALLET, 'mainnet', android, missing, true)).resolves.toEqual({ ok: true, android: true })
     }
   })
 
@@ -711,6 +712,14 @@ describe('who Veil delivers to on mainnet', () => {
     const reader = walletWith(veilStorage())
     for (const sent of [newPasskey(), 'not a passkey']) {
       await expect(checkRecipient(VEIL_WALLET, 'mainnet', reader, sent)).resolves.toEqual({ ok: false, reason: wrongPasskey })
+    }
+  })
+
+  // Breaks: the page could ask whether they can open a wallet in the app that is not theirs.
+  it('refuses a wallet made in the Android app that does not answer to the passkey sent, without the code that lets it go on', async () => {
+    const android = walletWith({ ...veilStorage(), Origin: text(VEIL_ANDROID_ORIGIN) })
+    for (const sent of [newPasskey(), 'not a passkey']) {
+      await expect(checkRecipient(VEIL_WALLET, 'mainnet', android, sent)).resolves.toEqual({ ok: false, reason: wrongPasskey })
     }
   })
 
