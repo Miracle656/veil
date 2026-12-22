@@ -253,7 +253,11 @@ const badNetwork = () => json({ error: 'Ask with ?network=testnet or ?network=ma
 const callerOf = (req: Request) => req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
 const short = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…` : text)
 const unreachable = (network: CctpNetwork, error: unknown) => {
-  if (network === 'mainnet') mainnetUpstream += 1
+  if (network === 'mainnet') {
+    mainnetUpstream += 1
+    // So the next request reads it at the RPC it will use, and joins no read made at the one left behind.
+    balances.clear()
+  }
   console.error('[cctp deliver]', network, error instanceof Error ? error.message : error)
   return json({ error: 'The network could not be reached. Try again.' }, 502)
 }
@@ -312,8 +316,8 @@ function payerBalance(account: string, url: string): Promise<bigint | null> {
  * looked at.
  *
  * Every mainnet request comes through here first. So an RPC that is down, or
- * whose plan has run out, is passed over here, for the rest of the request too,
- * and nobody is told to try again because of it.
+ * whose plan has run out, is passed over here, for the rest of the request too.
+ * One that dies later on still fails the requests that are at it (502).
  */
 async function mainnetClosed(key: Keypair | null): Promise<Response | null> {
   const upstreams = mainnetUpstreams().length

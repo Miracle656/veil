@@ -1863,6 +1863,56 @@ describe("mainnet's RPC", () => {
     expect(kindsRead(reads).filter((kind) => kind === 'account')).toHaveLength(2)
   })
 
+  // Breaks: a balance read just before an RPC died vouches for it for a minute, and two at once go round in a circle.
+  it('reads the balance again, elsewhere, once one dies in the middle of a request', async () => {
+    const { reads, state, inUse, other } = await two()
+    quiet()
+    const mine = newPasskey()
+    state.wallet = veilWallet({ signers: [mine] })
+    const ask = () => check(VEIL_WALLET, { walletKey: mine })
+    expect((await ask()).status).toBe(200)
+    state.down = [inUse]
+    expect((await ask()).status).toBe(502)
+    reads.length = 0
+    expect((await Promise.all([ask(), ask()])).map((answer) => answer.status)).toEqual([200, 200])
+    expect(reads.map((read) => read.host)).toEqual(reads.map(() => other))
+    expect(kindsRead(reads)).toContain('account')
+  })
+
+  // Breaks: a request joins a read of the balance made at an RPC the route has left since, and passes over the one that works.
+  it('joins no read made at one it has left', async () => {
+    const { state, inUse, ledger } = await two()
+    quiet()
+    quiet('warn')
+    const mine = newPasskey()
+    state.wallet = veilWallet({ signers: [mine] })
+    /** The reads waiting at the first RPC, which dies once the first balance has been read there. */
+    const waiting: { type: string; die: () => void }[] = []
+    const usual = ledger.getMockImplementation()!
+    let answered = 0
+    ledger.mockImplementation(function (this: rpc.Server, ...keys: xdr.LedgerKey[]) {
+      if (new URL(String(this.serverURL)).host !== inUse || answered++ === 0) return usual.apply(this, keys)
+      return new Promise((_, fail) => waiting.push({ type: keys[0].switch().name, die: () => fail(new Error('timeout')) }))
+    })
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    const ask = () => check(VEIL_WALLET, { walletKey: mine })
+
+    const first = ask()
+    await settle()
+    pass(61_000)
+    const second = ask()
+    await settle()
+    expect(waiting.map((read) => read.type)).toEqual(['contractData', 'account'])
+    waiting[0].die()
+    expect((await first).status).toBe(502)
+    // The route is at the RPC that works now. The second still waits at the other.
+    const third = ask()
+    await settle()
+    waiting[1].die()
+    expect([(await second).status, (await third).status]).toEqual([200, 200])
+    expect(waiting).toHaveLength(2)
+  })
+
   it('asks each once when none answers, and says it could not reach the network', async () => {
     const { reads, state } = await two()
     quiet('warn')
