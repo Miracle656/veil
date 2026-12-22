@@ -9,6 +9,7 @@ import { Drape, buildCards } from './cards'
 import { renderShareImage } from './shareImage'
 
 const PAGE_URL = `${SITE_URL}/wrapped`
+const COPY_FAILED = 'The link could not be copied. Copy it by hand:'
 
 /**
  * Plays the cards like a story: a bar per card along the top, tap the right
@@ -16,6 +17,11 @@ const PAGE_URL = `${SITE_URL}/wrapped`
  * the same, for the people reading at a desk.
  */
 type Picture = { file: File; url: string; data: string }
+
+/** True when the key press is aimed at a button or a link, which the browser presses itself. */
+function onButtonOrLink(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('button, a[href], [role="button"], [role="link"]') !== null
+}
 
 function asDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -36,6 +42,9 @@ export function Story({ wrapped, onClose }: { wrapped: Wrapped; onClose: () => v
   const [sheet, setSheet] = useState(false)
   const [note, setNote] = useState('')
   const making = useRef<Promise<Picture> | null>(null)
+  /** What had the focus before the picture opened, to give it back on close. */
+  const opener = useRef<HTMLElement | null>(null)
+  const firstInPicture = useRef<HTMLAnchorElement | null>(null)
 
   /** Draw the picture once and keep it. Every button below works from this one copy. */
   const makePicture = useCallback(() => {
@@ -65,6 +74,9 @@ export function Story({ wrapped, onClose }: { wrapped: Wrapped; onClose: () => v
    * ignored. A picture on screen can always be saved by pressing on it.
    */
   const saveImage = useCallback(async () => {
+    // Taken now: the button is disabled while the picture is made, and a
+    // disabled button can lose the focus before the picture opens.
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setBusy(true)
     try {
       await makePicture()
@@ -111,7 +123,21 @@ export function Story({ wrapped, onClose }: { wrapped: Wrapped; onClose: () => v
 
   const copyLink = useCallback(async () => {
     // The address rides after the #, which browsers never send to a server.
-    await navigator.clipboard?.writeText(`${PAGE_URL}#${wrapped.address}`).catch(() => {})
+    const link = `${PAGE_URL}#${wrapped.address}`
+    // No clipboard (an in-app browser, a page that is not secure) and a refused
+    // copy both count as not copied.
+    const done = navigator.clipboard?.writeText
+      ? await navigator.clipboard.writeText(link).then(
+          () => true,
+          () => false,
+        )
+      : false
+    if (!done) {
+      setCopied(false)
+      setNote(`${COPY_FAILED} ${link}`)
+      return
+    }
+    setNote((n) => (n.startsWith(COPY_FAILED) ? '' : n))
     setCopied(true)
     setTimeout(() => setCopied(false), 2200)
   }, [wrapped.address])
@@ -139,9 +165,25 @@ export function Story({ wrapped, onClose }: { wrapped: Wrapped; onClose: () => v
   const next = useCallback(() => setIndex((i) => Math.min(i + 1, last)), [last])
   const back = useCallback(() => setIndex((i) => Math.max(i - 1, 0)), [])
 
+  const pictureOpen = sheet && picture !== null
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight' || e.key === ' ') {
+      // The picture is a dialog on top of the story. While it is open, Escape
+      // closes only the picture, and no key moves the cards behind it.
+      if (pictureOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          setSheet(false)
+        }
+        return
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        next()
+      } else if (e.key === ' ') {
+        // Space on a button or a link belongs to the browser, which presses it.
+        if (onButtonOrLink(e.target)) return
         e.preventDefault()
         next()
       } else if (e.key === 'ArrowLeft') back()
@@ -149,7 +191,18 @@ export function Story({ wrapped, onClose }: { wrapped: Wrapped; onClose: () => v
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [next, back, onClose])
+  }, [next, back, onClose, pictureOpen])
+
+  // Move the focus into the picture when it opens, and back when it closes.
+  useEffect(() => {
+    if (!pictureOpen) return
+    firstInPicture.current?.focus()
+    return () => {
+      const from = opener.current
+      opener.current = null
+      if (from?.isConnected) from.focus()
+    }
+  }, [pictureOpen])
 
   // A press that turns into a hold is a pause, not a tap.
   const heldSince = useRef(0)
@@ -222,7 +275,7 @@ export function Story({ wrapped, onClose }: { wrapped: Wrapped; onClose: () => v
           <img src={picture.data} alt={`Your Stellar Wrapped ${wrapped.year} picture`} />
           <p>Press and hold the picture to save it, or use a button.</p>
           <div className="sw-save__row">
-            <a className="sw-btn" href={picture.url} download={picture.file.name}>
+            <a ref={firstInPicture} className="sw-btn" href={picture.url} download={picture.file.name}>
               Download
             </a>
             {typeof navigator !== 'undefined' && navigator.canShare?.({ files: [picture.file] }) && (
