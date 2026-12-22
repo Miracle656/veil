@@ -53,6 +53,12 @@ export async function checkAssetOnline(asset, { fetchImpl = globalThis.fetch } =
       throw error;
     }
     if (response.status === 429 || response.status >= 500) networkError = true;
+    // A stellar.toml fetch that fails with any non-2xx (e.g. a CDN 404) is an
+    // infrastructure hiccup at a third party, not evidence the registry is wrong.
+    // The issuer identity check on Horizon is the security gate; toml
+    // corroboration is an extra step that must not fire a registry alert when the
+    // domain's CDN is misconfigured or the file temporarily disappears.
+    if (!response.ok && String(url).includes('/.well-known/stellar.toml')) networkError = true;
     return response;
   };
 
