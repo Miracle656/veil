@@ -42,6 +42,8 @@ import {
 import fixture from '@/lib/__tests__/fixtures/cctp-base-sepolia-to-stellar.json'
 import mainnetFixture from '@/lib/__tests__/fixtures/cctp-base-to-stellar-mainnet.json'
 
+import { mainnetUpstreams } from '@/lib/rpcFailover'
+
 import { GET, POST } from '../route'
 
 const KEY = 'CCTP_RELAYER_SECRET_KEY'
@@ -225,6 +227,8 @@ type Faked = {
   payerStroops?: bigint | null
   /** What cannot be read, as when the RPC is down: a kind of entry ('account', 'contractData') or 'simulate'. */
   offline?: string[]
+  /** The hosts of the RPCs that answer nothing at all. */
+  down?: string[]
   /** Why simulating a wallet's setup fails, the signatures it asks for, and an address it answers with instead. */
   setupError?: string
   setupAuth?: xdr.SorobanAuthorizationEntry[]
@@ -250,6 +254,7 @@ function stellar(faked: Faked = {}) {
     latest: LATEST,
     payerStroops: 1_000_000_000n as bigint | null,
     offline: [] as string[],
+    down: [] as string[],
     sendStatus: 'PENDING' as rpc.Api.SendTransactionStatus,
     outcome: 'SUCCESS',
     ...faked,
@@ -292,7 +297,7 @@ function stellar(faked: Faked = {}) {
     .mockImplementation(async function (this: rpc.Server, ...keys: xdr.LedgerKey[]) {
       const types = keys.map((key): string => key.switch().name)
       reads.push(...types.map((type) => ({ type, host: hostOf(this) })))
-      if (types.some((type) => state.offline.includes(type))) throw new Error('offline')
+      if (state.down.includes(hostOf(this)) || types.some((type) => state.offline.includes(type))) throw new Error('offline')
       return {
         latestLedger: state.latest,
         entries: keys.flatMap((key) => {
@@ -1284,15 +1289,19 @@ describe("mainnet's fee payer", () => {
   it('says so when the balance cannot be read, and reads it again on the next question', async () => {
     const stub = circleAnswers(200, FEES)
     quiet()
+    quiet('warn')
     const { reads, state } = stellar({ offline: ['account'] })
     const res = await get(ON_MAINNET)
     for (const answer of [{ status: res.status, body: await res.json() }, await deliver()]) {
       expect(answer).toEqual({ status: 502, body: { error: 'The network could not be reached. Try again.' } })
     }
     expect(stub).not.toHaveBeenCalled()
+    // Each of the two asked every RPC once.
+    expect(kindsRead(reads)).toEqual(Array(2 * mainnetUpstreams().length).fill('account'))
+    reads.length = 0
     state.offline = []
     expect((await get(ON_MAINNET)).status).toBe(200)
-    expect(kindsRead(reads)).toEqual(['account', 'account', 'account'])
+    expect(kindsRead(reads)).toEqual(['account'])
   })
 })
 
@@ -1802,20 +1811,121 @@ describe("mainnet's chains", () => {
 describe("mainnet's RPC", () => {
   beforeEach(bothKeys)
 
-  // Breaks: one RPC that is down would close mainnet while others could answer.
-  it('moves on to the next one after one fails', async () => {
-    process.env.MAINNET_RPC_URLS = 'https://one.rpc.example,https://two.rpc.example'
+  const HOSTS = ['one.rpc.example', 'two.rpc.example']
+  /** Two to ask, and Stellar behind them, with the one the route is using now. */
+  const two = async () => {
+    process.env.MAINNET_RPC_URLS = HOSTS.map((host) => `https://${host}`).join(',')
     process.env.MAINNET_RPC_PUBLIC_FALLBACK = 'off'
     delete process.env.MAINNET_RPC_URL
     delete process.env.SOROBAN_MAINNET_RPC_URL
     circleAnswers(200, FEES)
-    quiet()
-    const { reads, state } = stellar({ offline: ['account'] })
-    expect((await get(ON_MAINNET)).status).toBe(502)
-    state.offline = []
+    const faked = stellar()
     expect((await get(ON_MAINNET)).status).toBe(200)
-    const [failed, next] = reads.map((read) => read.host)
-    expect([failed, next].sort()).toEqual(['one.rpc.example', 'two.rpc.example'])
+    const inUse = faked.reads[0].host
+    faked.reads.length = 0
+    // Past the time the balance is kept for, so that it is read again.
+    pass(61_000)
+    return { ...faked, inUse, other: HOSTS.find((host) => host !== inUse)! }
+  }
+
+  // Breaks: the first person on every new server is told to try again, because the first RPC in the list is down.
+  it('passes over one that does not answer, for the whole request, and says nothing of it', async () => {
+    const { reads, state, inUse, other } = await two()
+    const warned = quiet('warn')
+    const mine = newPasskey()
+    state.wallet = veilWallet({ signers: [mine] })
+    state.down = [inUse]
+    expect(await check(VEIL_WALLET, { walletKey: mine })).toMatchObject({ status: 200, body: { recipient: { address: VEIL_WALLET, ok: true } } })
+    expect(reads.map((read) => read.host)).toEqual([inUse, ...reads.slice(1).map(() => other)])
+    expect(kindsRead(reads).slice(0, 2)).toEqual(['account', 'account'])
+    expect(reads.length).toBeGreaterThan(2)
+    // It is noted by its place in the list: a URL may carry a key.
+    expect(warned).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(warned.mock.calls)).not.toContain('rpc.example')
+
+    // The next request starts at the one that answered.
+    pass(61_000)
+    reads.length = 0
+    expect((await get(ON_MAINNET)).status).toBe(200)
+    expect(reads.map((read) => read.host)).toEqual([other])
+  })
+
+  // Breaks: each of two requests moves on by one, back to the one that is down, and asks it about the wallet.
+  it('moves on once for all who asked at the same time', async () => {
+    const { reads, state, inUse, other } = await two()
+    quiet('warn')
+    const mine = newPasskey()
+    state.wallet = veilWallet({ signers: [mine] })
+    state.down = [inUse]
+    const ask = () => check(VEIL_WALLET, { walletKey: mine })
+    for (const answer of await Promise.all([ask(), ask()])) expect(answer).toMatchObject({ status: 200, body: { recipient: { ok: true } } })
+    expect(reads.map((read) => read.host)).toEqual([inUse, ...reads.slice(1).map(() => other)])
+    expect(kindsRead(reads).filter((kind) => kind === 'account')).toHaveLength(2)
+  })
+
+  // Breaks: a balance read just before an RPC died vouches for it for a minute, and two at once go round in a circle.
+  it('reads the balance again, elsewhere, once one dies in the middle of a request', async () => {
+    const { reads, state, inUse, other } = await two()
+    quiet()
+    const mine = newPasskey()
+    state.wallet = veilWallet({ signers: [mine] })
+    const ask = () => check(VEIL_WALLET, { walletKey: mine })
+    expect((await ask()).status).toBe(200)
+    state.down = [inUse]
+    expect((await ask()).status).toBe(502)
+    reads.length = 0
+    expect((await Promise.all([ask(), ask()])).map((answer) => answer.status)).toEqual([200, 200])
+    expect(reads.map((read) => read.host)).toEqual(reads.map(() => other))
+    expect(kindsRead(reads)).toContain('account')
+  })
+
+  // Breaks: a request joins a read of the balance made at an RPC the route has left since, and passes over the one that works.
+  it('joins no read made at one it has left', async () => {
+    const { state, inUse, ledger } = await two()
+    quiet()
+    quiet('warn')
+    const mine = newPasskey()
+    state.wallet = veilWallet({ signers: [mine] })
+    /** The reads waiting at the first RPC, which dies once the first balance has been read there. */
+    const waiting: { type: string; die: () => void }[] = []
+    const usual = ledger.getMockImplementation()!
+    let answered = 0
+    ledger.mockImplementation(function (this: rpc.Server, ...keys: xdr.LedgerKey[]) {
+      if (new URL(String(this.serverURL)).host !== inUse || answered++ === 0) return usual.apply(this, keys)
+      return new Promise((_, fail) => waiting.push({ type: keys[0].switch().name, die: () => fail(new Error('timeout')) }))
+    })
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    const ask = () => check(VEIL_WALLET, { walletKey: mine })
+
+    const first = ask()
+    await settle()
+    pass(61_000)
+    const second = ask()
+    await settle()
+    expect(waiting.map((read) => read.type)).toEqual(['contractData', 'account'])
+    waiting[0].die()
+    expect((await first).status).toBe(502)
+    // The route is at the RPC that works now. The second still waits at the other.
+    const third = ask()
+    await settle()
+    waiting[1].die()
+    expect([(await second).status, (await third).status]).toEqual([200, 200])
+    expect(waiting).toHaveLength(2)
+  })
+
+  it('asks each once when none answers, and says it could not reach the network', async () => {
+    const { reads, state } = await two()
+    quiet('warn')
+    quiet()
+    state.down = HOSTS
+    const res = await get(ON_MAINNET)
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 502,
+      body: { error: 'The network could not be reached. Try again.' },
+    })
+    expect(reads.map((read) => read.host).sort()).toEqual(HOSTS)
+    state.down = []
+    expect((await get(ON_MAINNET)).status).toBe(200)
   })
 
   // Breaks: one call that is never answered would hold up every delivery after it.
@@ -1827,11 +1937,14 @@ describe("mainnet's RPC", () => {
     const [stuck, next] = await Promise.all([deliver(), deliver()])
     expect(stuck.status).toBe(502)
     expect(next).toMatchObject({ status: 200, body: { status: 'delivered' } })
-    const asked = [ledger, simulate, account, send].flatMap((spy) => spy.mock.contexts as unknown[])
-    expect(asked.length).toBeGreaterThan(4)
-    for (const server of asked) {
-      expect((server as { httpClient: { defaults: { timeout?: number } } }).httpClient.defaults.timeout).toBe(15_000)
-    }
+    const limitOf = (server: unknown) => (server as { httpClient: { defaults: { timeout?: number } } }).httpClient.defaults.timeout
+    const asked = [simulate, account, send].flatMap((spy) => spy.mock.contexts as unknown[])
+    expect(asked.length).toBeGreaterThan(3)
+    for (const server of asked) expect(limitOf(server)).toBe(15_000)
+    // The fee payer's balance, which comes first and is asked of another RPC if one is slow, has less.
+    const kinds = ledger.mock.calls.map((keys) => keys[0].switch().name)
+    expect(new Set(kinds)).toEqual(new Set(['account', 'contractData']))
+    expect(ledger.mock.contexts.map(limitOf)).toEqual(kinds.map((kind) => (kind === 'account' ? 5_000 : 15_000)))
   })
 
   it('leaves mainnet closed when there is none to ask', async () => {
