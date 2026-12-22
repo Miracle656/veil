@@ -13,7 +13,7 @@ export function shortAddress(address: string): string {
   return `${address.slice(0, 4)}…${address.slice(-4)}`
 }
 
-export const explorer = (kind: 'tx' | 'contract' | 'account', id: string) =>
+export const explorer = (kind: 'tx' | 'contract' | 'account' | 'liquidity-pool', id: string) =>
   `https://stellar.expert/explorer/${getNetworkName() === 'mainnet' ? 'public' : 'testnet'}/${kind}/${id}`
 
 /** A label and its value on one line, in a `veil-rows` list. */
