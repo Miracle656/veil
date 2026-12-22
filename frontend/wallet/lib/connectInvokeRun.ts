@@ -19,32 +19,65 @@ import {
   TransactionBuilder,
   rpc as SorobanRpc,
 } from '@stellar/stellar-sdk'
+import type { TransactionSigner } from '@veil/sdk'
 
-import type { ConnectRequest } from './connect'
-import { invokeArgsToScVals, readAuthEntries, type Approval, type AuthContext, type Movement } from './connectInvoke'
+import type { ConnectApp, ConnectRequest } from './connect'
+import {
+  invokeArgsToScVals,
+  readAuthEntries,
+  type Allowance,
+  type Approval,
+  type AuthContext,
+  type Movement,
+} from './connectInvoke'
 import { inclusionFee } from './fees'
-import { getNetwork, getUsdcIssuer } from './network'
+import { getNetwork, getNetworkName, getUsdcIssuer } from './network'
 import { requirePasskey } from './passkeyAuth'
 import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
-import { getDeploymentState } from './walletDeployment'
+import { ensureWalletDeployed, getUsableDeployment } from './walletDeployment'
 import { invokeAsWallet } from './walletInvoke'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 export type InvokeRequest = Extract<ConnectRequest, { type: 'invoke' }>
 
 export type InvokePreview = {
   approvals: Approval[]
   movements: Movement[]
+  allowances: Allowance[]
   digest: string
   /** The network's charge for the call, in XLM, as the simulation estimates it. */
   feeXlm: string
   /** The spending account (G…) that carries the transaction. */
   spending: string
+  /** The wallet contract is not on chain yet, so approving sets it up first. */
+  needsSetup: boolean
 }
 
 /** A sentence the person can act on. Nothing was signed when this is thrown. */
 export class InvokeRefused extends Error {}
 
-function authContext(wallet: string, spending: string): AuthContext {
+/**
+ * The latest ledger, or null when it could not be read.
+ *
+ * It is only needed to judge how long an allowance lasts. A call with no
+ * allowance does not need it, so a failed read must not stop that call: with
+ * null, an allowance is refused and everything else goes on as before.
+ */
+async function latestLedgerOrNull(server: SorobanRpc.Server): Promise<number | null> {
+  try {
+    const { sequence } = await server.getLatestLedger()
+    return Number.isSafeInteger(sequence) && sequence > 0 ? sequence : null
+  } catch {
+    return null
+  }
+}
+
+function authContext(
+  wallet: string,
+  spending: string,
+  app: ConnectApp,
+  latestLedger: number | null,
+): AuthContext {
   const { networkPassphrase } = getNetwork()
   const knownTokens: Record<string, string> = {
     [Asset.native().contractId(networkPassphrase)]: 'XLM',
@@ -54,11 +87,17 @@ function authContext(wallet: string, spending: string): AuthContext {
   } catch {
     // USDC is not set up on this network: its contract is then shown by id.
   }
-  return { wallet, spending, knownTokens }
+  return {
+    wallet,
+    spending,
+    knownTokens,
+    spenders: app.spenders?.[getNetworkName()] ?? [],
+    latestLedger,
+  }
 }
 
 /** Simulate the call and read what it asks the person to approve. Signs nothing. */
-export async function previewInvoke(request: InvokeRequest, wallet: string): Promise<InvokePreview> {
+export async function previewInvoke(request: InvokeRequest, wallet: string, app: ConnectApp): Promise<InvokePreview> {
   const network = getNetwork()
   const feePayer = getFeePayerKeypair()
   const rpc = new SorobanRpc.Server(network.rpcUrl)
@@ -77,7 +116,7 @@ export async function previewInvoke(request: InvokeRequest, wallet: string): Pro
     networkPassphrase: network.networkPassphrase,
   })
     .addOperation(new Contract(request.contract).call(request.method, ...invokeArgsToScVals(request.args)))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const sim = await rpc.simulateTransaction(tx)
@@ -89,13 +128,14 @@ export async function previewInvoke(request: InvokeRequest, wallet: string): Pro
   }
   const ok = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse
 
-  const reading = readAuthEntries(ok.result?.auth ?? [], authContext(wallet, feePayer.publicKey()))
+  const latestLedger = await latestLedgerOrNull(rpc)
+  const reading = readAuthEntries(ok.result?.auth ?? [], authContext(wallet, feePayer.publicKey(), app, latestLedger))
   if (!reading.ok) throw new InvokeRefused(reading.reason)
 
-  // A call the wallet must approve needs the wallet to exist on chain.
-  if (reading.approvals.some((a) => a.signer === 'wallet') && (await getDeploymentState(wallet)) === 'undeployed') {
-    throw new InvokeRefused('Your wallet is not fully set up yet. Open your Veil dashboard once, then try again.')
-  }
+  // A call the wallet must approve needs the wallet to exist on chain. A wallet is deployed on first
+  // use, and this may be that first use: say so now, and deploy when the person approves.
+  const needsSetup =
+    reading.approvals.some((a) => a.signer === 'wallet') && (await getUsableDeployment(wallet)) === 'undeployed'
 
   const stroops = BigInt(ok.minResourceFee ?? '0') + BigInt(inclusionFee())
   const feeXlm = (Number(stroops) / 1e7).toFixed(7).replace(/0+$/, '').replace(/\.$/, '')
@@ -103,9 +143,11 @@ export async function previewInvoke(request: InvokeRequest, wallet: string): Pro
   return {
     approvals: reading.approvals,
     movements: reading.movements,
+    allowances: reading.allowances,
     digest: reading.digest,
     feeXlm,
     spending: feePayer.publicKey(),
+    needsSetup,
   }
 }
 
@@ -116,16 +158,25 @@ export async function previewInvoke(request: InvokeRequest, wallet: string): Pro
 export async function runInvoke(
   request: InvokeRequest,
   wallet: string,
-  preview: Pick<InvokePreview, 'digest' | 'approvals'>,
+  preview: Pick<InvokePreview, 'digest' | 'approvals' | 'needsSetup'>,
+  app: ConnectApp,
+  deploy: (signer: TransactionSigner) => Promise<unknown>,
+  /** Given the hash just before it is sent. Throws to stop it. */
+  onSending: (hash: string) => void,
 ): Promise<{ hash: string; result: string | null; spending: string }> {
   const network = getNetwork()
   const feePayer = getFeePayerKeypair()
-  const ctx = authContext(wallet, feePayer.publicKey())
+  // Read again at the ledger it is now: an allowance that was inside its time limit when it was
+  // shown is checked against the limit again when it is signed.
+  const latestLedger = await latestLedgerOrNull(new SorobanRpc.Server(network.rpcUrl))
+  const ctx = authContext(wallet, feePayer.publicKey(), app, latestLedger)
 
   // The wallet's own approval is a passkey prompt per tree. A call that only
   // the spending account approves would otherwise go out on a stored key
   // alone, so the passkey is asked for here instead.
   if (!preview.approvals.some((a) => a.signer === 'wallet')) await requirePasskey()
+
+  if (preview.needsSetup) await ensureWalletDeployed(deploy, wallet)
 
   const hash = await invokeAsWallet({
     contractId: request.contract,
@@ -137,6 +188,7 @@ export async function runInvoke(
     rpcUrl: network.rpcUrl,
     networkPassphrase: network.networkPassphrase,
     label: 'connect-invoke',
+    onSending,
     checkAuthEntries: (entries) => {
       const again = readAuthEntries(entries, ctx)
       if (!again.ok) throw new InvokeRefused(again.reason)

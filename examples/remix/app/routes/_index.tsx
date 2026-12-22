@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from '@remix-run/react'
 import type { MetaFunction } from '@remix-run/node'
 import { Keypair, Horizon } from '@stellar/stellar-sdk'
+import { createKeypairSigner } from 'invisible-wallet-sdk'
 import { resolveNetwork, clientEnv } from '~/lib/network'
 
 export const meta: MetaFunction = () => [{ title: 'Veil Wallet — Remix' }]
@@ -57,7 +58,7 @@ export default function Index() {
 
       // 3. Deploy the wallet contract via the factory.
       setStep('deploying')
-      await wallet.deploy(feePayer.secret())
+      await wallet.deploy(createKeypairSigner(feePayer))
 
       setStep('done')
       navigate('/dashboard')

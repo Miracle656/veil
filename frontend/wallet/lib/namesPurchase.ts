@@ -28,14 +28,16 @@ import {
   rpc as SorobanRpc,
   scValToNative,
 } from '@stellar/stellar-sdk'
-import type { WebAuthnSignature } from '@veil/sdk'
+import type { TransactionSigner, WebAuthnSignature } from '@veil/sdk'
 
 import { inclusionFee } from './fees'
 import { namesContractIdFor } from './namesContractId'
 import { invokeAsFeePayer, invokeAsWallet, type AuthEntrySigner } from './walletInvoke'
 import { fetchContractOrigin, isWrongPlatformOrigin } from './platformLimitation'
+import { ensureWalletDeployed } from './walletDeployment'
 import { getNetwork } from './network'
 import { probeAccount, simulateRead } from './sorobanRead'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /** The registry on whichever network the browser is pointed at. */
 function namesContractId(): string | null {
@@ -266,7 +268,7 @@ export async function checkNameAvailability(
           nativeToScVal(years, { type: 'u32' }),
         ),
       )
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
 
     const sim = await rpc.simulateTransaction(tx)
@@ -320,14 +322,21 @@ export async function checkNameAvailability(
  * `register` spends from the contract, so the money has to be there. A classic
  * payment cannot address a contract, so this goes through the USDC SAC, signed
  * by the fee-payer.
+ *
+ * The wallet is set up first, and on mainnet read back with Veil's settings.
+ * If it cannot be, this throws and no USDC moves. `deploy` comes from the
+ * wallet hook.
  */
 export async function topUpWalletUsdc(params: {
   walletAddress: string
   feePayerKeypair: Keypair
   amountStroops: bigint
+  deploy: (signer: TransactionSigner) => Promise<unknown>
 }): Promise<string> {
   const sacId = getUsdcSacId()
   if (!sacId) throw new Error('No USDC contract is configured for this network.')
+
+  await ensureWalletDeployed(params.deploy, params.walletAddress)
 
   const net = getNetwork()
   return invokeAsFeePayer({

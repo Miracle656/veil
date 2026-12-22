@@ -95,6 +95,7 @@ jest.unstable_mockModule('@stellar/stellar-sdk', () => {
 // Dynamic import AFTER mock registration so txBuilder receives the mock
 const { buildPayment, buildSwap } = await import('../txBuilder.js')
 import type { PaymentInput, SwapInput } from '../txBuilder.js'
+import { registeredAsset } from '../assets.js'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -110,6 +111,9 @@ function makeAccount(balances: object[] = [{ asset_type: 'native', balance: '100
   return { id: 'GTEST', balances }
 }
 
+// A recipient with the shape of a real account address (56 characters).
+const DEST = 'G' + 'A'.repeat(55)
+
 // ── buildPayment ──────────────────────────────────────────────────────────────
 
 describe('buildPayment', () => {
@@ -119,21 +123,162 @@ describe('buildPayment', () => {
     mockLoadAccount.mockResolvedValue(makeAccount())
   })
 
+  it('bare registered code resolves to registered issuer', async () => {
+    const input: PaymentInput = { to_address: DEST, asset: 'USDC', amount: 10, wallet_address: 'GSOURCE' }
+    const result = await buildPayment(input)
+    expect(result).toBe('mock-xdr-string')
+    expect(mockOperationPayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destination: DEST,
+        amount: '10.0000000',
+        asset: expect.objectContaining({
+          getCode: expect.any(Function),
+          getIssuer: expect.any(Function),
+        }),
+      }),
+    )
+    const callArg = mockOperationPayment.mock.calls[0][0]
+    expect(callArg.asset.getCode()).toBe('USDC')
+    const expectedIssuer = registeredAsset('USDC')!.issuer
+    expect(callArg.asset.getIssuer()).toBe(expectedIssuer)
+  })
+
+  it('registered code with wrong issuer is refused', async () => {
+    const wrongIssuer = 'G' + 'B'.repeat(55)
+    const input: PaymentInput = {
+      to_address: DEST,
+      asset: `USDC:${wrongIssuer}`,
+      amount: 10,
+      wallet_address: 'GSOURCE',
+    }
+    await expect(buildPayment(input)).rejects.toThrow('does not match')
+    expect(mockOperationPayment).not.toHaveBeenCalled()
+  })
+
+  it('unregistered CODE:ISSUER is accepted', async () => {
+    const customIssuer = 'G' + 'C'.repeat(55)
+    const input: PaymentInput = {
+      to_address: DEST,
+      asset: `CUSTOM:${customIssuer}`,
+      amount: 10,
+      wallet_address: 'GSOURCE',
+    }
+    const result = await buildPayment(input)
+    expect(result).toBe('mock-xdr-string')
+    expect(mockOperationPayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        asset: expect.objectContaining({
+          getCode: expect.any(Function),
+          getIssuer: expect.any(Function),
+        }),
+      }),
+    )
+    const callArg = mockOperationPayment.mock.calls[0][0]
+    expect(callArg.asset.getCode()).toBe('CUSTOM')
+    expect(callArg.asset.getIssuer()).toBe(customIssuer)
+  })
+
+  it('C address recipient returns plain message', async () => {
+    const cAddress = 'C' + 'A'.repeat(55)
+    const input: PaymentInput = {
+      to_address: cAddress,
+      asset: 'XLM',
+      amount: 10,
+      wallet_address: 'GSOURCE',
+    }
+    await expect(buildPayment(input)).rejects.toThrow('Send screen')
+    expect(mockOperationPayment).not.toHaveBeenCalled()
+  })
+
+  it('zero amount is refused', async () => {
+    const input: PaymentInput = {
+      to_address: DEST,
+      asset: 'XLM',
+      amount: 0,
+      wallet_address: 'GSOURCE',
+    }
+    await expect(buildPayment(input)).rejects.toThrow('greater than zero')
+    expect(mockOperationPayment).not.toHaveBeenCalled()
+  })
+
+  it('negative amount is refused', async () => {
+    const input: PaymentInput = {
+      to_address: DEST,
+      asset: 'XLM',
+      amount: -5,
+      wallet_address: 'GSOURCE',
+    }
+    await expect(buildPayment(input)).rejects.toThrow('greater than zero')
+    expect(mockOperationPayment).not.toHaveBeenCalled()
+  })
+
+  it('string amount is refused', async () => {
+    const input = {
+      to_address: DEST,
+      asset: 'XLM',
+      amount: 'five' as unknown as number,
+      wallet_address: 'GSOURCE',
+    }
+    await expect(buildPayment(input)).rejects.toThrow('must be a number')
+    expect(mockOperationPayment).not.toHaveBeenCalled()
+  })
+
+  it('amount with more than seven decimals is refused', async () => {
+    const input: PaymentInput = {
+      to_address: DEST,
+      asset: 'XLM',
+      amount: 1.00000001,
+      wallet_address: 'GSOURCE',
+    }
+    await expect(buildPayment(input)).rejects.toThrow('seven decimal places')
+    expect(mockOperationPayment).not.toHaveBeenCalled()
+  })
+
+  it('memo over 28 bytes is refused', async () => {
+    const longMemo = 'a'.repeat(29)
+    const input: PaymentInput = {
+      to_address: DEST,
+      asset: 'XLM',
+      amount: 1,
+      wallet_address: 'GSOURCE',
+      memo: longMemo,
+    }
+    await expect(buildPayment(input)).rejects.toThrow('28 bytes')
+    expect(mockOperationPayment).not.toHaveBeenCalled()
+  })
+
+  it('valid payment builds without error', async () => {
+    const input: PaymentInput = {
+      to_address: DEST,
+      asset: 'XLM',
+      amount: 1.0,
+      wallet_address: 'GSOURCE',
+    }
+    const result = await buildPayment(input)
+    expect(result).toBe('mock-xdr-string')
+    expect(mockOperationPayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destination: DEST,
+        amount: '1.0000000',
+      }),
+    )
+  })
+
   it('returns an XDR string', async () => {
-    const input: PaymentInput = { to_address: 'GDEST', asset: 'XLM', amount: 10, wallet_address: 'GSOURCE' }
+    const input: PaymentInput = { to_address: DEST, asset: 'XLM', amount: 10, wallet_address: 'GSOURCE' }
     expect(await buildPayment(input)).toBe('mock-xdr-string')
   })
 
   it('passes the correct destination to Operation.payment', async () => {
-    const input: PaymentInput = { to_address: 'GDEST123', asset: 'XLM', amount: 5, wallet_address: 'GSOURCE' }
+    const input: PaymentInput = { to_address: DEST, asset: 'XLM', amount: 5, wallet_address: 'GSOURCE' }
     await buildPayment(input)
     expect(mockOperationPayment).toHaveBeenCalledWith(
-      expect.objectContaining({ destination: 'GDEST123' }),
+      expect.objectContaining({ destination: DEST }),
     )
   })
 
   it('formats amount to 7 decimal places', async () => {
-    const input: PaymentInput = { to_address: 'GDEST', asset: 'XLM', amount: 1.5, wallet_address: 'GSOURCE' }
+    const input: PaymentInput = { to_address: DEST, asset: 'XLM', amount: 1.5, wallet_address: 'GSOURCE' }
     await buildPayment(input)
     expect(mockOperationPayment).toHaveBeenCalledWith(
       expect.objectContaining({ amount: '1.5000000' }),
@@ -141,7 +286,7 @@ describe('buildPayment', () => {
   })
 
   it('adds text memo when memo is provided', async () => {
-    const input: PaymentInput = { to_address: 'GDEST', asset: 'XLM', amount: 1, wallet_address: 'GSOURCE', memo: 'hello' }
+    const input: PaymentInput = { to_address: DEST, asset: 'XLM', amount: 1, wallet_address: 'GSOURCE', memo: 'hello' }
     await buildPayment(input)
     expect(mockAddMemo).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'text', value: 'hello' }),
@@ -149,26 +294,26 @@ describe('buildPayment', () => {
   })
 
   it('does not add memo when memo is absent', async () => {
-    const input: PaymentInput = { to_address: 'GDEST', asset: 'XLM', amount: 1, wallet_address: 'GSOURCE' }
+    const input: PaymentInput = { to_address: DEST, asset: 'XLM', amount: 1, wallet_address: 'GSOURCE' }
     await buildPayment(input)
     expect(mockAddMemo).not.toHaveBeenCalled()
   })
 
   it('sets a 180-second timeout', async () => {
-    const input: PaymentInput = { to_address: 'GDEST', asset: 'XLM', amount: 1, wallet_address: 'GSOURCE' }
+    const input: PaymentInput = { to_address: DEST, asset: 'XLM', amount: 1, wallet_address: 'GSOURCE' }
     await buildPayment(input)
     expect(mockSetTimeout).toHaveBeenCalledWith(180)
   })
 
   it('loads the source account via wallet_address', async () => {
-    const input: PaymentInput = { to_address: 'GDEST', asset: 'XLM', amount: 1, wallet_address: 'GMYWALLET' }
+    const input: PaymentInput = { to_address: DEST, asset: 'XLM', amount: 1, wallet_address: 'GMYWALLET' }
     await buildPayment(input)
     expect(mockLoadAccount).toHaveBeenCalledWith('GMYWALLET')
   })
 
   it('throws when Horizon rejects (invalid wallet_address)', async () => {
     mockLoadAccount.mockRejectedValueOnce(new Error('Account not found'))
-    const input: PaymentInput = { to_address: 'GDEST', asset: 'XLM', amount: 1, wallet_address: 'GINVALID' }
+    const input: PaymentInput = { to_address: DEST, asset: 'XLM', amount: 1, wallet_address: 'GINVALID' }
     await expect(buildPayment(input)).rejects.toThrow('Account not found')
   })
 })
@@ -255,5 +400,33 @@ describe('buildSwap', () => {
     mockLoadAccount.mockRejectedValueOnce(new Error('Account not found'))
     const input: SwapInput = { from_asset: 'XLM', to_asset: 'XLM', amount: 1, wallet_address: 'GINVALID' }
     await expect(buildSwap(input)).rejects.toThrow('Account not found')
+  })
+})
+
+describe('buildPayment refusals', () => {
+  const base = { asset: 'XLM', wallet_address: 'GSOURCE' }
+
+  it('throws PaymentInputError, so a refusal can never be mistaken for a transaction', async () => {
+    await expect(buildPayment({ ...base, to_address: DEST, amount: 0 } as PaymentInput)).rejects.toMatchObject({
+      name: 'PaymentInputError',
+    })
+  })
+
+  it('refuses a recipient that is not an account address', async () => {
+    for (const to_address of ['', 'not-an-address', 'XDEST']) {
+      await expect(buildPayment({ ...base, to_address, amount: 1 } as PaymentInput)).rejects.toThrow('not a valid Stellar address')
+    }
+  })
+
+  it('refuses an amount smaller than the smallest unit instead of rounding it up', async () => {
+    // 1.5e-7 used to pass (no digits after a dot to count) and become 0.0000002.
+    await expect(buildPayment({ ...base, to_address: DEST, amount: 1.5e-7 } as PaymentInput)).rejects.toThrow('seven decimal places')
+    await expect(buildPayment({ ...base, to_address: DEST, amount: 1e-8 } as PaymentInput)).rejects.toThrow('seven decimal places')
+  })
+
+  it('accepts amounts that are exact to seven places', async () => {
+    for (const amount of [1e-7, 0.1, 0.1234567, 25, 1e3]) {
+      await expect(buildPayment({ ...base, to_address: DEST, amount } as PaymentInput)).resolves.toBe('mock-xdr-string')
+    }
   })
 })

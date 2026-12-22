@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
+  import { Keypair } from '@stellar/stellar-sdk';
+  import { createKeypairSigner } from 'invisible-wallet-sdk';
   import { wallet } from '$lib/wallet';
 
   let to = '';
@@ -32,7 +34,7 @@
     try {
       // Native XLM uses 7 decimal places (stroops).
       const amountStroops = BigInt(Math.round(Number(amount) * 10_000_000));
-      const result = await wallet.sendPayment(feePayerSecret, to, amountStroops, undefined, memo || undefined);
+      const result = await wallet.sendPayment(createKeypairSigner(Keypair.fromSecret(feePayerSecret)), to, amountStroops, undefined, memo || undefined);
       txHash = result.transactionHash;
       to = '';
       amount = '';

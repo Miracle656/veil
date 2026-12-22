@@ -1,0 +1,41 @@
+{
+  "XLM": {
+    "asset": { "Stellar": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC" },
+    "collateral": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    "config": {
+      "max_leverage": 10,
+      "fee_bps": 10,
+      "hold_bps_per_day": 3,
+      "maint_bps": 100,
+      "liq_fee_bps": 20,
+      "min_collateral": "1000000",
+      "max_positions": 10
+    }
+  },
+  "BTC": {
+    "asset": { "Other": "BTC" },
+    "collateral": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    "config": {
+      "max_leverage": 10,
+      "fee_bps": 10,
+      "hold_bps_per_day": 3,
+      "maint_bps": 200,
+      "liq_fee_bps": 20,
+      "min_collateral": "1000000",
+      "max_positions": 10
+    }
+  },
+  "ETH": {
+    "asset": { "Other": "ETH" },
+    "collateral": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    "config": {
+      "max_leverage": 10,
+      "fee_bps": 10,
+      "hold_bps_per_day": 3,
+      "maint_bps": 300,
+      "liq_fee_bps": 20,
+      "min_collateral": "1000000",
+      "max_positions": 10
+    }
+  }
+}

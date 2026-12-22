@@ -25,6 +25,7 @@
  * enforce-mode re-simulation to drift.
  */
 
+import { TX_VALID_SECONDS } from './txValidity'
 import {
   Account,
   Contract,
@@ -35,11 +36,40 @@ import {
   rpc as SorobanRpc,
   scValToNative,
   xdr,
+  type Transaction,
 } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 
 import { inclusionFee } from './fees'
+import { refusedMessage } from './horizonError'
+import {
+  LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError, sequenceUsed, withTimeLimit,
+} from './txUnconfirmed'
 import { walletContractErrorMessage } from './walletContractError'
+
+/**
+ * How long a transaction built here stays valid, in seconds.
+ *
+ * It was 30. On a phone with a slow connection, reading the account,
+ * simulating, a fingerprint prompt and sending can use most of that, and the
+ * transaction then expires before a ledger takes it. A real name purchase
+ * failed that way on 2026-11-30. Ninety seconds leaves room, and an expired
+ * transaction still cannot be replayed later.
+ */
+export { TX_VALID_SECONDS }
+
+/**
+ * How many times to ask whether the transaction landed, a second apart.
+ *
+ * Longer than the transaction is valid, on purpose: once this runs out the
+ * transaction can no longer be accepted, so "not seen" means "did not happen"
+ * and not "might still happen".
+ */
+export const TX_WAIT_POLLS = TX_VALID_SECONDS + 15
+
+/** Said when the wait runs out. It used to say only "timed out, check status manually". */
+export const TX_NOT_SEEN_MESSAGE =
+  'This did not go through in time, and it can no longer go through. Check your balance, then try again.'
 
 /** Signs a 32-byte payload with the wallet's passkey, or null if cancelled. */
 export type AuthEntrySigner = (payload: Uint8Array) => Promise<WebAuthnSignature | null>
@@ -64,7 +94,7 @@ export async function getWalletNonce(
       networkPassphrase,
     })
       .addOperation(new Contract(contractAddress).call('get_nonce'))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
     const sim = await rpc.simulateTransaction(probeTx)
     if (SorobanRpc.Api.isSimulationError(sim)) return null
@@ -163,6 +193,75 @@ export interface InvokeAsWalletParams {
    * they are approving uses this to make sure it is still the same thing.
    */
   checkAuthEntries?: (entries: xdr.SorobanAuthorizationEntry[]) => void
+  /** Given the hash once it is signed, just before it is sent, so a caller can keep it first. Throw to stop. */
+  onSending?: (hash: string) => void
+}
+
+/**
+ * Send a signed transaction and wait for it. Resolves with its hash.
+ *
+ * Throws a plain Error when it is known not to have gone through, and an
+ * UnconfirmedTransactionError when the network never said that it did.
+ */
+export async function sendAndWait(
+  rpc: Pick<SorobanRpc.Server, 'sendTransaction' | 'getTransaction'>,
+  tx: Transaction,
+  label: string,
+  onSending?: (hash: string) => void,
+): Promise<string> {
+  const hash = tx.hash().toString('hex')
+  const maxTime = Number(tx.timeBounds?.maxTime)
+  const unconfirmed = (message: string, tooLate = false) =>
+    new UnconfirmedTransactionError(message, hash, maxTime > 0 ? maxTime : null, tooLate)
+  onSending?.(hash)
+
+  let sendResult: SorobanRpc.Api.SendTransactionResponse
+  try {
+    sendResult = await withTimeLimit(rpc.sendTransaction(tx), SEND_LIMIT_MS)
+  } catch {
+    // The network may have taken it before the connection failed, or without saying so.
+    throw unconfirmed(UNCONFIRMED_MESSAGE)
+  }
+  const mayBeIn = sendResult.status === 'ERROR' && sequenceUsed(sendResult)
+  if (sendResult.status === 'ERROR' && !mayBeIn) throw new Error(refusedMessage(sendResult))
+
+  const seen = await lookForTransaction(rpc, sendResult.hash, label, mayBeIn ? SEQUENCE_USED_POLLS : TX_WAIT_POLLS)
+  if (seen === 'went through') return sendResult.hash
+  // Only the network can say that it is not there.
+  if (seen === 'not there' && !mayBeIn) throw unconfirmed(TX_NOT_SEEN_MESSAGE, true)
+  throw unconfirmed(UNCONFIRMED_MESSAGE)
+}
+
+/**
+ * Look a sent transaction up once a second, for about `seconds`. Throws when
+ * it is in a ledger and failed. `no answer` is when the last look had none.
+ */
+export async function lookForTransaction(
+  rpc: Pick<SorobanRpc.Server, 'getTransaction'>,
+  hash: string,
+  label: string,
+  seconds: number,
+): Promise<'went through' | 'not there' | 'no answer'> {
+  const until = Date.now() + seconds * 1_000
+  let looked = false
+  for (let i = 0; i < seconds && Date.now() < until; i++) {
+    let result: SorobanRpc.Api.GetTransactionResponse | null
+    try {
+      result = await withTimeLimit(rpc.getTransaction(hash), LOOK_LIMIT_MS)
+    } catch {
+      // A look that failed is not an answer: ask again.
+      result = null
+    }
+    looked = result !== null
+    if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+      if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+        throw new Error(`Transaction failed: ${describeFailure(result, label)}`)
+      }
+      return 'went through'
+    }
+    await new Promise((r) => setTimeout(r, 1_000))
+  }
+  return looked ? 'not there' : 'no answer'
 }
 
 /**
@@ -200,7 +299,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
     networkPassphrase,
   })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   // 3. Recording-mode simulation discovers the auth entries.
@@ -292,7 +391,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
         source: ihfOp.source,
       }),
     )
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const sim2 = await rpc.simulateTransaction(signedTx)
@@ -315,25 +414,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
   assembled.sign(feePayerKeypair)
 
   // 7. Submit and poll.
-  const sendResult = await rpc.sendTransaction(assembled)
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
-    )
-  }
-
-  for (let i = 0; i < 30; i++) {
-    const result = await rpc.getTransaction(sendResult.hash)
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-      if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed: ${describeFailure(result, label)}`)
-      }
-      return sendResult.hash
-    }
-    await new Promise((r) => setTimeout(r, 1_000))
-  }
-
-  throw new Error('Transaction timed out — check status manually')
+  return sendAndWait(rpc, assembled, label, params.onSending)
 }
 
 /**
@@ -368,7 +449,7 @@ export async function invokeAsFeePayer(params: {
     networkPassphrase,
   })
     .addOperation(new Contract(contractId).call(method, ...args))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const sim = await rpc.simulateTransaction(tx)
@@ -379,23 +460,5 @@ export async function invokeAsFeePayer(params: {
   const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
   assembled.sign(feePayerKeypair)
 
-  const sendResult = await rpc.sendTransaction(assembled)
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
-    )
-  }
-
-  for (let i = 0; i < 30; i++) {
-    const result = await rpc.getTransaction(sendResult.hash)
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-      if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed: ${describeFailure(result, label)}`)
-      }
-      return sendResult.hash
-    }
-    await new Promise((r) => setTimeout(r, 1_000))
-  }
-
-  throw new Error('Transaction timed out — check status manually')
+  return sendAndWait(rpc, assembled, label)
 }

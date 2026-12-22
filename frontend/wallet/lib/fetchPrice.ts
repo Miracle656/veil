@@ -1,8 +1,11 @@
-import { isRegisteredIssuer, stellarAssetTypeForCode } from './assets'
-import { getNetwork, getUsdcIssuer } from './network'
+import { isBlendTestUsdc, isRegisteredIssuer, stellarAssetTypeForCode } from './assets'
+import { getNetwork, getNetworkName, getUsdcIssuer } from './network'
+import { within } from './timeLimit'
 
 const LENS_BASE_URL = process.env.NEXT_PUBLIC_LENS_URL ?? 'https://lens-ldtu.onrender.com'
 const TIMEOUT_MS = 5_000
+/** How long Lens has before the exchange is asked as well. */
+const HEAD_START_MS = 1_000
 
 function assetParam(code: string, issuer: string | null | undefined): string {
   if (code === 'XLM') return 'native'
@@ -11,12 +14,18 @@ function assetParam(code: string, issuer: string | null | undefined): string {
 }
 
 /**
- * Fetch the USDC price of a single asset from the Lens oracle.
+ * The USDC price of a single asset: from the Lens oracle, or from Stellar's own
+ * exchange when Lens has none.
+ *
+ * Lens has a short head start. When it is still silent after that the exchange
+ * is asked as well, and whichever has a price first is used: a price service
+ * that is down then costs a screen a second, not the whole of its time limit.
  *
  * Returns null on any error (402, network timeout, unknown asset).
  * This is intentionally a best-effort call — callers must handle null gracefully.
  *
- * Dollar stablecoins (USDC, verified USDT0) are treated as 1.0.
+ * Dollar stablecoins (USDC, verified USDT0) are treated as 1.0, and so is
+ * Blend's test USDC on testnet, as Circle's testnet USDC is: test dollars both.
  * An impostor USDT0 is routed by code:issuer to the oracle/SDEX, never treated as 1.0.
  */
 export async function fetchPrice(
@@ -24,9 +33,18 @@ export async function fetchPrice(
   issuer: string | null | undefined,
 ): Promise<number | null> {
   const upper = code.toUpperCase()
-  if (upper === 'USDC' && (!issuer || isRegisteredIssuer('USDC', issuer))) return 1.0
+  if (upper === 'USDC' && (!issuer || isRegisteredIssuer('USDC', issuer) || isBlendTestUsdc(upper, issuer, getNetworkName()))) return 1.0
   if (upper === 'USDT0' && (!issuer || isRegisteredIssuer('USDT0', issuer, 'mainnet'))) return 1.0
 
+  const lens = lensPrice(code, issuer)
+  const early = await within(lens.then((price) => ({ price })), HEAD_START_MS)
+  if (early && early.price !== null) return early.price
+  const book = orderBookPrice(code, issuer)
+  return early ? book : firstPrice(lens, book)
+}
+
+/** Lens's price, or null when it has none, refuses, or does not answer in time. */
+async function lensPrice(code: string, issuer: string | null | undefined): Promise<number | null> {
   const assetA = assetParam(code, issuer)
   // Quote everything in USDC, using whichever issuer is canonical here.
   const assetB = `USDC:${getUsdcIssuer()}`
@@ -38,19 +56,31 @@ export async function fetchPrice(
   try {
     const res = await fetch(url, { signal: controller.signal })
     // 402 = payment required, 404 = unknown pair — both are graceful no-price
-    if (!res.ok) return orderBookPrice(code, issuer)
+    if (!res.ok) return null
     const data = (await res.json()) as Record<string, unknown>
     // Lens may return price under different field names
     const price = data.price ?? data.ask ?? data.last ?? data.close
-    if (typeof price === 'number') return price
-    return orderBookPrice(code, issuer)
+    return typeof price === 'number' ? price : null
   } catch {
     // AbortError (timeout), NetworkError, parse error — the oracle is simply
     // not answering, which is not a reason to show no price at all.
-    return orderBookPrice(code, issuer)
+    return null
   } finally {
     clearTimeout(timerId)
   }
+}
+
+/** The first of these to have a price, or null when none of them has one. */
+function firstPrice(...asked: Promise<number | null>[]): Promise<number | null> {
+  return new Promise((resolve) => {
+    let waiting = asked.length
+    for (const answer of asked) {
+      void answer.then((price) => {
+        waiting -= 1
+        if (price !== null || waiting === 0) resolve(price)
+      })
+    }
+  })
 }
 
 /**

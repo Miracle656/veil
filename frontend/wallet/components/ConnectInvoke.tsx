@@ -9,11 +9,13 @@
  * events and lib/connectInvoke.ts for what is refused outright.
  */
 import { useEffect, useState } from 'react'
+import { useInvisibleWallet } from '@veil/sdk'
 
 import type { ConnectApp, ConnectResult } from '@/lib/connect'
 import { InvokeRefused, previewInvoke, runInvoke, type InvokePreview, type InvokeRequest } from '@/lib/connectInvokeRun'
-import { getNetworkName } from '@/lib/network'
+import { getNetworkName, walletConfig } from '@/lib/network'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 
 type Stage =
   | { at: 'reading' }
@@ -35,11 +37,6 @@ function plain(err: unknown): string {
   if (typeof DOMException !== 'undefined' && err instanceof DOMException) return passkeyErrorMessage(err)
   const said = err instanceof Error ? err.message : ''
   if (/cancel/i.test(said)) return 'You cancelled, so nothing was sent.'
-  // The one case where something may have gone out: it was submitted and the
-  // network did not answer in time. Never call that "not sent".
-  if (/timed out/i.test(said)) {
-    return 'Veil sent this but could not confirm it in time. Check your activity in Veil before you try again, so it is not done twice.'
-  }
   return said || 'Something went wrong, so nothing was sent.'
 }
 
@@ -47,6 +44,9 @@ export function ConnectInvoke({
   app,
   request,
   wallet,
+  onSending,
+  onNotSent,
+  onUnconfirmed,
   onDone,
   onCancel,
 }: {
@@ -54,18 +54,25 @@ export function ConnectInvoke({
   request: InvokeRequest
   /** The person's wallet address (C…). */
   wallet: string
+  /** Just before it is sent. Throws to stop it. */
+  onSending: (hash: string) => void
+  /** It is known not to have gone through. */
+  onNotSent: () => void
+  /** It was sent, and the network has not said whether it went through. */
+  onUnconfirmed: () => void
   onDone: (result: Extract<ConnectResult, { ok: true; type: 'invoke' }>) => void
   onCancel: () => void
 }) {
   const [stage, setStage] = useState<Stage>({ at: 'reading' })
+  const { deploy } = useInvisibleWallet(walletConfig)
 
   useEffect(() => {
     let live = true
-    previewInvoke(request, wallet)
+    previewInvoke(request, wallet, app)
       .then((preview) => { if (live) setStage({ at: 'review', preview }) })
       .catch((err) => { if (live) setStage({ at: 'stopped', reason: plain(err) }) })
     return () => { live = false }
-  }, [request, wallet])
+  }, [request, wallet, app])
 
   if (stage.at === 'reading') {
     return (
@@ -98,7 +105,7 @@ export function ConnectInvoke({
   const approve = async () => {
     setStage({ at: 'sending', preview })
     try {
-      const done = await runInvoke(request, wallet, preview)
+      const done = await runInvoke(request, wallet, preview, app, deploy, onSending)
       onDone({
         ok: true,
         type: 'invoke',
@@ -111,6 +118,8 @@ export function ConnectInvoke({
         result: done.result,
       })
     } catch (err) {
+      if (err instanceof UnconfirmedTransactionError) { onUnconfirmed(); return }
+      onNotSent()
       setStage({ at: 'stopped', reason: plain(err) })
     }
   }
@@ -132,15 +141,26 @@ export function ConnectInvoke({
       {request.args.length > 0 && (
         <div>
           <p style={label}>With these values</p>
-          {request.args.map((a, i) => (
-            <p key={i} style={mono}>{i + 1}. {a.value} <span style={{ opacity: 0.5 }}>({a.type})</span></p>
-          ))}
+          {request.args.map((a, i) =>
+            a.type === 'struct' ? (
+              <div key={i}>
+                <p style={mono}>{i + 1}. <span style={{ opacity: 0.5 }}>(struct)</span></p>
+                {a.fields.map((f) => (
+                  <p key={f.name} style={{ ...mono, marginLeft: '0.9rem' }}>
+                    {f.name} = {f.value} <span style={{ opacity: 0.5 }}>({f.type})</span>
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p key={i} style={mono}>{i + 1}. {a.value} <span style={{ opacity: 0.5 }}>({a.type})</span></p>
+            ),
+          )}
         </div>
       )}
 
       <div
         style={{
-          border: '1px solid rgba(255,255,255,0.14)',
+          border: '1px solid var(--line)',
           borderRadius: 12,
           padding: '0.85rem 0.9rem',
           display: 'flex',
@@ -149,7 +169,9 @@ export function ConnectInvoke({
         }}
       >
         <p style={{ fontWeight: 600 }}>
-          {preview.movements.length > 0 ? 'Money this will take from you' : 'This does not take any money from you'}
+          {preview.movements.length > 0 || preview.allowances.length > 0
+            ? 'Money this will take from you'
+            : 'This does not take any money from you'}
         </p>
         {preview.movements.map((m, i) => (
           <div key={i}>
@@ -168,7 +190,23 @@ export function ConnectInvoke({
             )}
           </div>
         ))}
+        {preview.allowances.map((a, i) => (
+          <div key={`allowance-${i}`}>
+            <p>
+              Lets this contract take up to {a.amount} {a.code} from your{' '}
+              {a.from === 'wallet' ? 'wallet' : 'spending account'}, and only until about{' '}
+              {Math.max(1, Math.round((a.expiresInLedgers * 5) / 60))} minutes from now
+            </p>
+            <p style={mono}>{a.spender}</p>
+          </div>
+        ))}
         <p style={label}>Network fee: about {preview.feeXlm} XLM, paid from your spending account.</p>
+        {preview.needsSetup && (
+          <p style={label}>
+            This is your wallet&apos;s first action, so Veil will set it up on the network first. That has a
+            one-time fee, also paid in XLM from your spending account.
+          </p>
+        )}
       </div>
 
       {preview.approvals.length > 0 && (

@@ -1,3 +1,4 @@
+import { wraithBase, wraithReady } from './wraithBase'
 /**
  * CAP-46 NFT holdings, read from the Wraith indexer.
  *
@@ -329,7 +330,8 @@ export async function fetchWalletNFTs(
 
   const includeFixtures = options.includeFixtures ?? envFixtures
   const doFetch = options.fetchImpl ?? fetch
-  const base = options.wraithUrl ?? process.env.NEXT_PUBLIC_WRAITH_URL
+  if (!options.wraithUrl) await wraithReady()
+  const base = options.wraithUrl ?? (wraithBase() || undefined)
 
   const items: NFTItem[] = []
 

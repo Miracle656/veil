@@ -23,6 +23,7 @@ The `invisible-wallet-sdk` is a TypeScript package providing framework adapters 
 | Solid.js | `invisible-wallet-sdk/solid` | `useInvisibleWallet` reactive primitive |
 | Angular | `invisible-wallet-sdk/angular` | `VeilService`, `provideVeil`, and `VeilModule` |
 | Stellar Wallets Kit | `invisible-wallet-sdk/stellar-wallets-kit` | `VeilModule` and `VEIL_ID` for `@creit-tech/stellar-wallets-kit`. Works inside the Veil app's dApp browser only. On a website, use [Veil Connect](/veil-connect) |
+| Stealth announcements | `invisible-wallet-sdk/stealth-announcements` | `readStealthAnnouncements` for reading versioned stealth-payment events |
 
 All framework adapters wrap the same framework-agnostic core (`sdk/src/core.ts`), so they expose an identical set of 26 wallet actions without pulling in other frameworks.
 
@@ -93,9 +94,7 @@ type WalletConfig = {
   autoReplayOnReconnect?: boolean         // Auto-replay offline outbox on browser 'online' event (default: true)
   attestationPolicy?: AttestationPolicy   // Optional WebAuthn attestation verifier run during register()
   requireAttestation?: boolean            // Abort register() if attestationPolicy is set but raw attestation is unavailable (default: false)
-  sponsorSigner?: TransactionSigner       // Optional fee-bump sponsor signer
-  /** @deprecated Use sponsorSigner instead. */
-  sponsorSecret?: string                  // Deprecated: raw sponsor secret key
+  sponsorSigner?: TransactionSigner       // Optional fee-bump sponsor signer (sponsorSecret was removed in 1.0)
   feeBumpBaseFee?: string                 // Base fee for outer fee-bump transaction (default: BASE_FEE)
 }
 ```
@@ -161,7 +160,7 @@ Starters: [`examples/vue/`](https://github.com/Miracle656/veil/tree/main/example
 
 ## Actions
 
-Every method that submits a transaction accepts a `SignerInput` (`TransactionSigner` recommended; passing a `Keypair` or secret string is deprecated so secrets stay off the browser).
+Every method that submits a transaction takes a `TransactionSigner` (`SignerInput` is now an alias for it). Since 1.0, passing a `Keypair` or a secret string throws `Expected a TransactionSigner ...` before anything is submitted. If you already hold a `Keypair` on a server, in tests or in a script, wrap it with `createKeypairSigner(keypair)`. See `docs/MIGRATION_V1_SIGNERS.md`.
 
 ### `register(username?, options?)`
 

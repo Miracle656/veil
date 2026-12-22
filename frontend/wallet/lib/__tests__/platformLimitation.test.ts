@@ -5,10 +5,12 @@ Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: tr
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import {
+  APP_WALLET_DEPOSIT,
   PLATFORM_NAME,
   OTHER_PLATFORM_NAME,
   WALLET_CREATION_LIMITATION_MESSAGE,
   FIRST_SPEND_LIMITATION_MESSAGE,
+  WALLET_SETUP_LIMITATION_MESSAGE,
   WRONG_PLATFORM_ERROR_MESSAGE,
   isNativeOrigin,
   isWebOrigin,
@@ -34,7 +36,9 @@ describe('platformLimitation (web)', () => {
       const allCopy = [
         WALLET_CREATION_LIMITATION_MESSAGE,
         FIRST_SPEND_LIMITATION_MESSAGE,
+        WALLET_SETUP_LIMITATION_MESSAGE,
         WRONG_PLATFORM_ERROR_MESSAGE,
+        ...Object.values(APP_WALLET_DEPOSIT),
       ].join(' ')
 
       // Must never use jargon in user-facing text
@@ -51,6 +55,10 @@ describe('platformLimitation (web)', () => {
       expect(WALLET_CREATION_LIMITATION_MESSAGE).toMatch(/this website only/i)
       expect(FIRST_SPEND_LIMITATION_MESSAGE).toMatch(/this website/i)
       expect(WRONG_PLATFORM_ERROR_MESSAGE).toMatch(/mobile app/i)
+    })
+
+    it('says of a wallet Veil sets up what it says of a first spend', () => {
+      expect(WALLET_SETUP_LIMITATION_MESSAGE).toBe(FIRST_SPEND_LIMITATION_MESSAGE.replace('This first spend', 'This'))
     })
   })
 

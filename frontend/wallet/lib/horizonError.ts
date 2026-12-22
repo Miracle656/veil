@@ -74,7 +74,8 @@ const TRANSACTION_CODES: Record<string, string> = {
   tx_bad_auth: 'This transaction was not signed by a key the account accepts.',
   tx_bad_auth_extra: 'This transaction carried a signature the account does not need.',
   tx_no_source_account: 'The account paying for this transaction does not exist on this network yet.',
-  tx_too_late: 'This transaction expired before it reached the network. Try again.',
+  tx_too_late:
+    'This transaction expired before it reached the network. Nothing was sent. Try again; if it keeps happening, check that your phone’s date and time are set automatically.',
   tx_too_early: 'This transaction was submitted before its valid-from time.',
   tx_failed: 'One of the operations in this transaction failed.',
 }
@@ -151,4 +152,20 @@ export function horizonErrorMessage(value: unknown): string | null {
   }
 
   return tx ? (TRANSACTION_CODES[tx] ?? `The network rejected this transaction (${tx}).`) : null
+}
+
+/**
+ * The same, for a transaction a Soroban node refused when it was sent. The
+ * node gives the code as `txBadAuth`, inside `errorResult`.
+ */
+export function refusedMessage(sent: { errorResult?: unknown }): string {
+  let code: string | null = null
+  try {
+    const result = sent.errorResult as { result(): { switch(): { name: string } } }
+    code = result.result().switch().name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
+  } catch {
+    /* no code we can read */
+  }
+  const said = (code && TRANSACTION_CODES[code]) ?? `The network rejected this transaction${code ? ` (${code})` : ''}.`
+  return said.includes('Nothing was sent') ? said : `Nothing was sent. ${said}`
 }

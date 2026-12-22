@@ -2,6 +2,7 @@ import * as bip39 from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english';
 import { p256 } from '@noble/curves/nist';
 import { sha256 } from '@noble/hashes/sha256';
+import { Keypair } from '@stellar/stellar-sdk';
 import { bufferToHex, hexToUint8Array } from '@veil/utils';
 import {
   Sep30Client,
@@ -22,6 +23,32 @@ export function deriveP256KeyPair(mnemonic: string): { privateKey: Uint8Array; p
   const privateKey = sha256(seed);
   const publicKey = p256.getPublicKey(privateKey, false); // 65-byte uncompressed public key
   return { privateKey, publicKey };
+}
+
+/**
+ * A phrase as it is written down: one plain space between its words. Copied
+ * from a document it can have spaces of other kinds, or several lines.
+ */
+export function plainPhrase(typed: string): string {
+  return typed.normalize('NFKD').trim().split(/\s+/).join(' ');
+}
+
+const spendingKeyOf = (phrase: string) => Keypair.fromRawEd25519Seed(Buffer.from(sha256(new TextEncoder().encode(phrase))));
+
+/**
+ * The spending key of a recovery phrase, made from plainPhrase like the wallet's
+ * own key. Until 22 December 2026 it was made from the phrase as it was typed,
+ * which with odd spaces gives another account. When there is one on Stellar for
+ * `typed`, it is that one, `asTyped`, so that nobody loses sight of what it holds.
+ * Throws when Stellar cannot say.
+ */
+export async function phraseSpendingKey(typed: string, horizonUrl: string): Promise<{ key: Keypair; asTyped: boolean }> {
+  const key = spendingKeyOf(plainPhrase(typed));
+  const before = spendingKeyOf(typed.trim());
+  if (before.publicKey() === key.publicKey()) return { key, asTyped: false };
+  const res = await fetch(`${horizonUrl.replace(/\/$/, '')}/accounts/${before.publicKey()}`);
+  if (!res.ok && res.status !== 404) throw new Error(`Stellar answered with status code ${res.status}.`);
+  return res.ok ? { key: before, asTyped: true } : { key, asTyped: false };
 }
 
 export function signWithP256(payload: Uint8Array, privateKey: Uint8Array): Uint8Array {

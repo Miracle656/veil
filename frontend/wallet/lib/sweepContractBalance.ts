@@ -12,6 +12,7 @@ import type { WebAuthnSignature } from '@veil/sdk'
 
 import { inclusionFee } from './fees'
 import { invokeAsWallet } from './walletInvoke'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /**
  * Sweeps the full XLM balance from the `C…` contract's SAC account to the `G…`
@@ -52,7 +53,7 @@ export async function sweepContractBalance(
     networkPassphrase,
   })
     .addOperation(sac.call('balance', nativeToScVal(contractAddress, { type: 'address' })))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const balanceSim = await rpc.simulateTransaction(balanceTx)

@@ -18,7 +18,8 @@ import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
 import { spendableNativeXlm, type HorizonAccountLike } from './reserves'
 import { sweepContractBalance } from './sweepContractBalance'
 import { buildChangeTrustTx, type HorizonBalanceLike } from './trustlines'
-import { ensureWalletDeployed, getDeploymentState } from './walletDeployment'
+import { ensureWalletDeployed, getUsableDeployment } from './walletDeployment'
+import type { TransactionSigner } from '@veil/sdk'
 
 export const WALLET_NOT_SET_UP_MESSAGE =
   'Your wallet is not fully set up yet. Open your dashboard once, then try again.'
@@ -33,7 +34,7 @@ export const WALLET_NOT_SET_UP_MESSAGE =
 export async function moveAssetToSpending(
   asset: IssuedWalletAsset,
   walletAddress: string,
-  deploy?: (signerSecret: string) => Promise<unknown>,
+  deploy?: (signer: TransactionSigner) => Promise<unknown>,
 ): Promise<string> {
   const network = getNetwork()
   const feePayerKp = getFeePayerKeypair()
@@ -50,7 +51,7 @@ export async function moveAssetToSpending(
 
   if (deploy) {
     await ensureWalletDeployed(deploy, walletAddress)
-  } else if ((await getDeploymentState(walletAddress)) === 'undeployed') {
+  } else if ((await getUsableDeployment(walletAddress)) === 'undeployed') {
     throw new Error(WALLET_NOT_SET_UP_MESSAGE)
   }
 

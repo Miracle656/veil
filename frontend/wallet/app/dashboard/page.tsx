@@ -5,124 +5,100 @@ import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
 
 export const dynamic = 'force-dynamic'
 
-import { inclusionFee } from '@/lib/fees'
-import { Suspense, useEffect, useMemo, useRef, useCallback, useState } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import {
-  Horizon, Keypair, rpc as SorobanRpc, Contract, Account,
-  TransactionBuilder, BASE_FEE, Networks, Asset, nativeToScVal, scValToNative,
-} from '@stellar/stellar-sdk'
-const Server = Horizon.Server
 import { ConnectDAppModal } from '@/components/ConnectDAppModal'
+import { DefiTiles } from '@/components/DefiTiles'
+import { OnNetwork } from '@/components/defi/OnNetwork'
 import { WalletConnectApprovalModal } from '@/components/WalletConnectApprovalModal'
 import { DepositModal } from '@/components/DepositModal'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { PrivateBalanceCard } from '@/components/PrivateBalanceCard'
+import { StealthSweepCard } from '@/components/StealthSweepCard'
+import { isPrivacyEnabled, isStealthEnabled } from '@/lib/privacy/config'
+import { useHome } from '@/hooks/useHome'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
-import { ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics } from '@/lib/feePayer'
-import { fetchPrices } from '@/lib/fetchPrice'
-import { calculateAccountReserve, type AccountReserveBreakdown } from '@/lib/reserves'
+import { useSessionWallet } from '@/hooks/useSessionWallet'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
+import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, keyOnlyHereText, peekFeePayerAddress, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
-import { buildFriendbotUrl, getNativeAssetContractId, getNetwork, getNetworkName, walletConfig } from '@/lib/network'
+import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
+import { forgetMoved, updateHome } from '@/lib/homeSnapshot'
+import { buildFriendbotUrl, getNetwork, getNetworkName, walletConfig } from '@/lib/network'
 import { isMultisigAvailable } from '@/lib/multisigConfig'
 import { sweepContractBalance } from '@/lib/sweepContractBalance'
-import { derToRawSignature, hexToUint8Array } from '@veil/utils'
-import { useInvisibleWallet, type WebAuthnSignature } from '@veil/sdk'
-import { ensureWalletDeployed } from '@/lib/walletDeployment'
-import { getDueSchedules, updateSchedule, advanceNextRun, type PaymentSchedule } from '@/lib/schedules'
-import { Amount, Row, TokenIcon } from '@/components/ui/primitives'
+import { useInvisibleWallet } from '@veil/sdk'
+import { ANOTHER_PASSKEY_MESSAGE, ensureWalletDeployed, otherSettingsMessage } from '@/lib/walletDeployment'
+import { ArrowUpRight, Eye, EyeOff, X } from 'lucide-react'
+import { formatTxAmount } from '@/lib/formatTxAmount'
+import { Amount, Pending, PendingRows, Row } from '@/components/ui/primitives'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
-import { useActivityFeed, initActivityFeed, hydrateActivityFeed, appendActivityFeed } from '@/lib/activityFeed'
-import { mapOperations, mergeHistory, HISTORY_MAX_ROWS, HISTORY_PAGE_SIZE, type HorizonOperation } from '@/lib/walletHistory'
-import { loadBlendPositions, type BlendPosition } from '@/lib/blend'
-import { KNOWN_SAC_CONTRACT_IDS, getAssetIssuer } from '@/lib/assets'
-import { buildPortfolio } from '@/lib/portfolio'
 import { PortfolioSummary } from '@/components/PortfolioSummary'
-import {
-  collectLpPriceTargets,
-  fetchHorizonLiquidityPool,
-  filterPlainAssetBalances,
-  parseLpShares,
-  resolveLpPositions,
-  type HorizonBalanceEntry,
-  type PoolLookupEntry,
-} from '@/lib/lpPositions'
+import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
+import { listed } from '@/lib/perpsMarkets'
+import { moveAssetToSpending } from '@/lib/moveToSpending'
+import { timeLabel } from '@/lib/timeLabel'
+import { yieldIsOpen } from '@/lib/yield/open'
 
 const network = getNetwork()
 
-// ── Types ─────────────────────────────────────────────────────────────────────
+/** Kept for the session once the notice about this account's key was put away. */
+const keyNoticeSeen = (account: string | null | undefined) => `veil_key_notice_seen_${account}`
 
-import type { WalletAsset } from '@/lib/walletTypes'
-import { mergeAssetBalances, readContractAssetBalances } from '@/lib/contractAssets'
-import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
-import { moveAssetToSpending } from '@/lib/moveToSpending'
+/** Numbers older than this say "Updating…" while new ones are read. */
+const OLD_MS = 60_000
+/** The 24h change compares numbers read just now, never remembered ones. */
+const FRESH_MS = 5 * 60_000
 
-// ── Shared types ─────────────────────────────────────────────────────────────
-
-type WraithTransfer = {
-  id: number; eventType: string; fromAddress: string | null
-  toAddress: string | null; amount: string; ledger: number
-  ledgerClosedAt: string; txHash: string; contractId: string
+/** Something that waits for a tap before the rest of Home is any use: what it is, why, and the button, if there is one. */
+function Prompt({ title, children, error, onDismiss, action }: {
+  title: string
+  children: ReactNode
+  error?: string | null
+  onDismiss?: () => void
+  action?: ReactNode
+}) {
+  return (
+    <section className="vw-prompt on-sand">
+      <div className="vw-prompt__text">
+        <h2 className="veil-h3">{title}</h2>
+        <p className="veil-small">{children}</p>
+        {error && <p role="alert" className="veil-error">{error}</p>}
+      </div>
+      {action && <div className="vw-prompt__go">{action}</div>}
+      {onDismiss && (
+        <button type="button" className="vw-prompt__close" onClick={onDismiss} aria-label="Dismiss" title="Dismiss">
+          <X size={18} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      )}
+    </section>
+  )
 }
 
-type WraithPage = { transfers: WraithTransfer[], next_cursor?: string | null }
-
-// ── Module-level cache ────────────────────────────────────────────────────────
-// Survives component unmount/remount within the SPA so navigating away and
-// back doesn't flash the skeleton state. Cleared on hard refresh (intentional).
-// Refetch still happens in the background to keep data fresh.
-// cachedPricesTimestamp travels with cachedPrices: a cached quote must present
-// itself with the time it was actually fetched, not the time it is rendered.
-let cachedAssets:      WalletAsset[]                 | null = null
-let cachedContractXlm: number                        | null = null
-let cachedPrices:      Record<string, number | null>        = {}
-let cachedPricesTimestamp: number | null = null
-
-// ── Dashboard page ────────────────────────────────────────────────────────────
 function DashboardPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   useInactivityLock()
   const wallet = useInvisibleWallet(walletConfig)
 
-  const [walletAddress, setWalletAddress] = useState<string | null>(null)
-  const [assets, setAssets]               = useState<WalletAsset[]>(() => cachedAssets ?? [])
-  const [reserveInfo, setReserveInfo]     = useState<AccountReserveBreakdown | null>(null)
-  const transactions                      = useActivityFeed()
+  const walletAddress = useSessionWallet()
+  // The G… spending account. Undefined until it is known, null when there is none.
+  const [spending, setSpending] = useState<string | null>()
+  const { home, portfolio, pending, waiting, failed, refresh } = useHome(walletAddress, spending)
   const [selectedTx, setSelectedTx]       = useState<TxRecord | null>(null)
-  const [txFilter, setTxFilter]           = useState<'all' | 'transfers' | 'swaps'>('all')
-  const [loading, setLoading]             = useState(cachedAssets === null)
-  const [prices, setPrices]               = useState<Record<string, number | null>>(() => cachedPrices)
-  // Seeded from the price cache, never Date.now(): the timestamp belongs to
-  // the moment the cached prices were collected.
-  const [pricesTimestamp, setPricesTimestamp] = useState<number>(() => cachedPricesTimestamp ?? 0)
-  const [blendPositions, setBlendPositions]   = useState<BlendPosition[]>([])
-  const [lpBalances, setLpBalances]           = useState<HorizonBalanceEntry[]>([])
-  const [lpPoolsById, setLpPoolsById]         = useState<Record<string, PoolLookupEntry>>({})
-  const lpFetchGenRef                         = useRef(0)
   const [isFunding, setIsFunding]         = useState(false)
   const [fundingError, setFundingError]   = useState<string | null>(null)
-  const [copied, setCopied]               = useState(false)
-  const [hasFeePayerKey, setHasFeePayerKey] = useState(true)
-  const [agentBadge, setAgentBadge]         = useState(false)
-  const [contractXlm, setContractXlm]       = useState(() => cachedContractXlm ?? 0)
   const [isSweeping, setIsSweeping]         = useState(false)
   const [sweepError, setSweepError]         = useState<string | null>(null)
   const [sweepDismissed, setSweepDismissed] = useState(false)
-  // Issued assets (USDC…) sitting in the wallet contract, which the web Send,
-  // Swap and Pay screens cannot spend until they are moved.
-  const [walletHeld, setWalletHeld]         = useState<IssuedWalletAsset[]>([])
   const [movingAsset, setMovingAsset]       = useState<string | null>(null)
   const [moveError, setMoveError]           = useState<string | null>(null)
   const [moveDismissed, setMoveDismissed]   = useState(false)
   const [showConnectDapp, setShowConnectDapp] = useState(false)
   const [connectToast, setConnectToast] = useState<string | null>(null)
   const [sep24Modal, setSep24Modal] = useState<'deposit' | 'withdraw' | null>(null)
-  const [wraithInCursor, setWraithInCursor]   = useState<string | null>(null)
-  const [wraithOutCursor, setWraithOutCursor] = useState<string | null>(null)
-  const [hasMorePages, setHasMorePages]       = useState(false)
-  const [isLoadingMore, setIsLoadingMore]     = useState(false)
   // PRF downgrade: surfaced as a dismissible banner (issue #629).
   const [prfDowngradeDismissed, setPrfDowngradeDismissed] = useState(false)
   const [showPrfDowngrade, setShowPrfDowngrade]           = useState(false)
@@ -132,12 +108,20 @@ function DashboardPageContent() {
   // #711: true when this wallet's privacy keys cannot be re-derived from a
   // passkey elsewhere — the private-balance card warns before anything shields.
   const privacyRecoveryUnsupported = usePrivacyRecoveryNotice()
+  // Asked of the key itself, so it is said in every session and not only in the
+  // one that made the key. Put away, it stays away until the next session.
+  const keyOnlyHere = !!spending && spendingKeyOnlyHere() ? keyOnlyHereText() : null
+  const dismissKeyNotice = () => {
+    setPrfDowngradeDismissed(true)
+    walletSession.setItem(keyNoticeSeen(spending), '1')
+  }
 
   // Shoulder-surfing guard. Persisted, but read after mount so the server and
   // client render the same first paint.
   const [hideAmounts, setHideAmounts] = useState(false)
   const hideLoaded = useRef(false)
-  useEffect(() => {
+  // Before the first paint, so a hidden balance never shows for a frame.
+  useLayoutEffect(() => {
     try { setHideAmounts(localStorage.getItem('veil_hide_amounts') === '1') } catch { /* blocked storage */ }
     hideLoaded.current = true
   }, [])
@@ -146,91 +130,72 @@ function DashboardPageContent() {
     try { localStorage.setItem('veil_hide_amounts', hideAmounts ? '1' : '0') } catch { /* blocked storage */ }
   }, [hideAmounts])
 
-  // Time-of-day greeting is resolved after mount: the server's clock and the
-  // viewer's are not the same, and a mismatch breaks hydration.
-  const [greeting, setGreeting] = useState('Welcome back')
-  useEffect(() => {
-    const h = new Date().getHours()
-    setGreeting(h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening')
-  }, [])
-
-  const priceOf = useCallback(
-    (a: { code: string; issuer?: string | null }) =>
-      prices[a.issuer ? `${a.code}:${a.issuer}` : a.code] ?? null,
-    [prices],
-  )
-
   // Balances are priced in USD upstream; this renders them in whichever
   // currency the user picked (naira by default for the launch market).
   const { code: currencyCode, rate: fxRate } = useCurrency()
   useEffect(() => { hydrateCurrency() }, [])
   const usd = (n: number) => formatFiat(n, currencyCode, fxRate)
 
-  // Priced-asset totals feed the 24h-change history only; the number the user
-  // sees is the portfolio card's total, computed once below (#740: one source).
-  const pricedAssets = assets.filter((a) => priceOf(a) != null)
-  const totalUsd = pricedAssets.reduce(
-    (sum, a) => sum + parseFloat(a.balance) * (priceOf(a) as number),
-    0,
-  )
+  // Null means "could not be priced". Holding nothing is worth 0, not unknown.
+  // It takes both accounts to say that: one read and one not leaves it unknown.
+  const allRead = home.contractXlm !== null && home.spendingXlm !== null
+  const holdsNo = (kind: 'cash' | 'lending' | 'invest') => allRead && !portfolio.lines.some((line) => line.kind === kind)
+  const holdsNothing = allRead && portfolio.lines.length === 0 && portfolio.lpPositions.length === 0
+  const money = (value: number | null, isPending: boolean) =>
+    hideAmounts ? '••••' : isPending ? <Pending /> : value === null ? '—' : usd(value)
+
+  // XLM and issued assets (USDC…) in the wallet contract, which the web Send,
+  // Swap and Pay screens cannot spend until they are moved.
+  const contractXlm = home.contractXlm ?? 0
+  const walletHeld = useMemo(() => movableWalletAssets(home.contractAssets ?? []), [home.contractAssets])
+
+  // Only a wallet set up for this website can be asked to move it from here.
+  const inWallet = [
+    ...walletHeld.map((asset) => `${formatTxAmount(asset.balance)} ${asset.code}`),
+    ...(contractXlm > 0 ? [`${formatTxAmount(contractXlm.toFixed(7))} XLM`] : []),
+  ]
+  const setup = useWalletSetup(inWallet.length > 0 ? walletAddress : null)
+  const elsewhere = setup === 'android-app' || setup === 'another-passkey' || setup === 'other-settings' ? setup : null
+  const canMove = setup !== 'reading' && !elsewhere
+  // Put away until the amounts change: there is nothing to do about it here, so it is said once.
+  const [putAway, setPutAway] = useState<string | null>(null)
+  const elsewhereKey = `veil_money_elsewhere_${walletAddress}`
+  useEffect(() => { setPutAway(walletLocal.getItem(elsewhereKey)) }, [elsewhereKey])
 
   // 24h change on the total. Recorded locally rather than fetched: Lens serves
   // a spot price and nothing historical, so this is the change in what the
   // wallet is worth. Null — and so hidden — until a snapshot is a day old.
   const [dayChange, setDayChange] = useState<number | null>(null)
+  const settled = !waiting.has('balances') && !waiting.has('quotes')
   useEffect(() => {
+    const now = Date.now()
+    if (!walletAddress || !settled || now - home.balancesAt > FRESH_MS) return
+    const held = assetsOf(home)
+    const priced = held.flatMap((asset) => {
+      const quote = home.quotes[assetKey(asset)]
+      return quote && quote.price !== null && now - quote.at < FRESH_MS ? [parseFloat(asset.balance) * quote.price] : []
+    })
     // A partial total is not comparable with a full one, and recording it would
     // report a price-feed outage as a loss. Drop the chip entirely until every
     // asset is priced rather than showing a number nobody can act on.
-    if (!walletAddress || !isComparableTotal(assets.length, pricedAssets.length)) {
+    if (!isComparableTotal(held.length, priced.length)) {
       setDayChange(null)
       return
     }
+    const total = priced.reduce((sum, value) => sum + value, 0)
     const key = historyKey(getNetworkName(), walletAddress)
-    const now = Date.now()
-    const history = recordSnapshot(readHistory(key), totalUsd, now)
+    const history = recordSnapshot(readHistory(key), total, now)
     writeHistory(key, history)
-    setDayChange(change24h(history, totalUsd, now))
-  }, [walletAddress, totalUsd, assets.length, pricedAssets.length])
+    setDayChange(change24h(history, total, now))
+  }, [walletAddress, settled, home])
 
-  // Resolve the verified registry's SAC contract IDs to their price keys once,
-  // so Blend positions priced by contract ID can share the wallet's price map.
-  // Merged under the fetched keys — fetched code:issuer entries win, and the
-  // SAC fallback only fills the gaps (#740: lending positions were unpriced).
-  const contractKeys = useMemo(() => {
-    const merged: Record<string, string> = {}
-    for (const [code, sac] of Object.entries(KNOWN_SAC_CONTRACT_IDS[getNetworkName()])) {
-      const issuer = getAssetIssuer(code, getNetworkName())
-      if (issuer) merged[sac] = `${code}:${issuer}`
-    }
-    for (const key of Object.keys(prices)) {
-      merged[key] = key
-    }
-    return merged
-  }, [prices])
-
-  const lpPositions = useMemo(
-    () => resolveLpPositions(lpBalances, lpPoolsById, prices, getNetworkName()),
-    [lpBalances, lpPoolsById, prices],
-  )
-
-  // The portfolio is built once per (assets, positions, lpPositions, prices, contractKeys)
-  // change, not inline in JSX — building it there re-sorted on every render.
-  const portfolio = useMemo(
-    () => buildPortfolio(assets, blendPositions, prices, pricesTimestamp, { contractKeys, lpPositions }),
-    [assets, blendPositions, prices, pricesTimestamp, contractKeys, lpPositions],
-  )
-
-  const recent = transactions.slice(0, 4)
+  const transactions = home.activity
+  const recent = (transactions ?? []).slice(0, 4)
 
   const [multisigAvailable, setMultisigAvailable] = useState(false)
 
-  const horizonNextRef = useRef<(() => Promise<any>) | null>(null)
-
   useEffect(() => {
-    const stored = walletSession.getItem('invisible_wallet_address')
-    if (!stored) { router.replace('/lock'); return }
-    setWalletAddress(stored)
+    if (!walletSession.getItem('invisible_wallet_address')) { router.replace('/lock'); return }
 
     // The chip is the main way into /multisig, and that route is gated on
     // networks where the contract is not installed (#672) — so offering the
@@ -238,10 +203,17 @@ function DashboardPageContent() {
     // mount because the active network lives in localStorage.
     setMultisigAvailable(isMultisigAvailable())
 
-    // Establish the fee-payer for this session (idempotent, fire-and-forget).
+    // An address this device already knows can be read at once. Establish the
+    // fee-payer for this session meanwhile (idempotent, no passkey prompt).
     // PRF wallets keep the seed in sessionStorage only — never copied to
     // localStorage — so the lock protects it at rest (ADR 0003, C3).
-    void ensureFeePayer(undefined, { passive: true }).then(() => {
+    // Before the notice about its key can show, so one put away does not flash.
+    const noticeSeen = () => setPrfDowngradeDismissed(walletSession.getItem(keyNoticeSeen(peekFeePayerAddress())) !== null)
+    noticeSeen()
+    setSpending(peekFeePayerAddress() ?? undefined)
+    void ensureFeePayer(undefined, { passive: true }).catch(() => null).then(() => {
+      noticeSeen()
+      setSpending(peekFeePayerAddress())
       // After the fee-payer is established, check whether a silent PRF→legacy
       // downgrade occurred (issue #629). Show a banner if so.
       setShowPrfDowngrade(isFeePayerPrfDowngrade(getFeePayerDiagnostics()))
@@ -249,365 +221,11 @@ function DashboardPageContent() {
     })
   }, [router])
 
-  const fetchData = useCallback(async () => {
-    if (!walletAddress) return   // keep loading=true until address is ready
-    if (cachedAssets === null) setLoading(true)
-    horizonNextRef.current = null
-    setWraithInCursor(null)
-    setWraithOutCursor(null)
-    setHasMorePages(false)
-
-    const horizonServer = new Server(network.horizonUrl)
-    const rpcServer     = new SorobanRpc.Server(network.rpcUrl)
-
-    // ── 1. Wallet contract (C...) XLM balance via native SAC ────────────────
-    // This is the canonical on-chain balance — survives cache clears and
-    // cross-device recovery because it reads directly from the ledger.
-    let contractXlm = 0
-    try {
-      const sacAddress  = getNativeAssetContractId()
-      const sacContract = new Contract(sacAddress)
-      const dummyKp     = Keypair.random()
-      const dummyAcct   = new Account(dummyKp.publicKey(), '0')
-      const balanceTx   = new TransactionBuilder(dummyAcct, {
-        fee: inclusionFee(), networkPassphrase: network.networkPassphrase,
-      })
-        .addOperation(sacContract.call('balance', nativeToScVal(walletAddress, { type: 'address' })))
-        .setTimeout(30)
-        .build()
-
-      const sim = await rpcServer.simulateTransaction(balanceTx)
-      if (!SorobanRpc.Api.isSimulationError(sim)) {
-        const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
-        if (result) {
-          const stroops = scValToNative(result.retval) as bigint
-          contractXlm  = Number(stroops) / 10_000_000
-        }
-      }
-    } catch { /* contract has no balance entry yet */ }
-
-    cachedContractXlm = contractXlm
-    setContractXlm(contractXlm)
-
-    // ── 2. Fee-payer G... balance (holds the testnet faucet XLM) ────────────
-    const signerSecret    = walletSession.getItem('veil_signer_secret')
-    const signerPublicKey = signerSecret
-      ? Keypair.fromSecret(signerSecret).publicKey()
-      : (walletLocal.getItem('veil_signer_public_key') || null)
-
-    // Track whether fee-payer exists so we can show a recovery banner
-    setHasFeePayerKey(!!signerPublicKey)
-
-    let feePayerXlm = 0
-    let otherAssets: WalletAsset[] = []
-    let txRecords: TxRecord[] = []
-    let rawBalances: HorizonBalanceEntry[] = []
-
-    if (signerPublicKey) {
-      try {
-        const account = await horizonServer.loadAccount(signerPublicKey)
-        rawBalances   = account.balances as unknown as HorizonBalanceEntry[]
-        const native  = rawBalances.find((b) => b.asset_type === 'native')
-        feePayerXlm   = native ? parseFloat(native.balance) : 0
-        const rInfo   = calculateAccountReserve(account as any)
-        setReserveInfo(rInfo)
-
-        // Plain non-XLM asset balances only — LP shares are strictly excluded
-        // so an LP position is never summed into a plain asset balance.
-        otherAssets = filterPlainAssetBalances(rawBalances)
-          .filter(b => b.asset_type !== 'native' && parseFloat(b.balance) > 0)
-          .map(b => ({ code: b.asset_code as string, issuer: b.asset_issuer ?? null, balance: b.balance }))
-
-        // Resolve held AMM LP positions in the background (with a per-pool
-        // timeout) so a slow Horizon never stalls transaction history or the
-        // rest of the dashboard. Only update lpBalances when held LP shares
-        // actually change so users with no LP shares never re-trigger pricing.
-        const heldShares = parseLpShares(rawBalances)
-        const nextLpEntries: HorizonBalanceEntry[] = heldShares.map((s) => ({
-          asset_type: 'liquidity_pool_shares',
-          liquidity_pool_id: s.poolId,
-          balance: s.shares,
-        }))
-        setLpBalances((prev) => {
-          if (
-            prev.length === nextLpEntries.length &&
-            prev.every(
-              (item, idx) =>
-                item.liquidity_pool_id === nextLpEntries[idx].liquidity_pool_id &&
-                item.balance === nextLpEntries[idx].balance,
-            )
-          ) {
-            return prev
-          }
-          return nextLpEntries
-        })
-
-        const gen = ++lpFetchGenRef.current
-        if (heldShares.length > 0) {
-          void Promise.all(
-            heldShares.map(async (share) => [
-              share.poolId,
-              await fetchHorizonLiquidityPool(network.horizonUrl, share.poolId),
-            ] as const),
-          ).then((poolEntries) => {
-            if (lpFetchGenRef.current !== gen) return
-            setLpPoolsById(Object.fromEntries(poolEntries))
-          })
-        } else {
-          setLpPoolsById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
-        }
-
-        // Transaction history. Operations, not payments: the payments feed
-        // leaves out contract calls, so cash-outs and anything else the wallet
-        // contract did never showed here. See lib/walletHistory.ts.
-        const operationsPage = await horizonServer
-          .operations()
-          .forAccount(signerPublicKey)
-          .limit(HISTORY_PAGE_SIZE)
-          .order('desc')
-          .call()
-
-        horizonNextRef.current = operationsPage.records.length >= HISTORY_PAGE_SIZE ? operationsPage.next : null
-        txRecords = mapOperations(
-          operationsPage.records as unknown as HorizonOperation[],
-          [signerPublicKey, walletAddress],
-        )
-      } catch { /* not yet funded */ }
-    }
-
-    // ── 3. Wraith: incoming SAC transfers to the wallet contract ────────────
-    const wraithUrl = process.env.NEXT_PUBLIC_WRAITH_URL
-    let localInCursor: string | null = null
-    let localOutCursor: string | null = null
-    if (wraithUrl) {
-      try {
-        // Incoming: to wallet C... address
-        // Outgoing: from fee-payer G... address (sends go from fee-payer, not contract)
-        const feePayerAddr = signerPublicKey || walletAddress
-        const [inRes, outRes] = await Promise.all([
-          fetch(`${wraithUrl}/transfers/incoming/${walletAddress}?limit=20`),
-          fetch(`${wraithUrl}/transfers/outgoing/${feePayerAddr}?limit=20`),
-        ])
-        const inData  = inRes.ok  ? await inRes.json()  as WraithPage : { transfers: [] as WraithTransfer[], next_cursor: null }
-        const outData = outRes.ok ? await outRes.json() as WraithPage : { transfers: [] as WraithTransfer[], next_cursor: null }
-        localInCursor  = inData.next_cursor  ?? null
-        localOutCursor = outData.next_cursor ?? null
-        setWraithInCursor(localInCursor)
-        setWraithOutCursor(localOutCursor)
-
-        const wraithRecords: TxRecord[] = [
-          ...inData.transfers.map(t => ({
-            id:           `w-${t.id}`,
-            type:         'received' as const,
-            amount:       (Math.abs(Number(t.amount)) / 10_000_000).toFixed(7),
-            asset:        'XLM',
-            counterparty: t.fromAddress ?? 'unknown',
-            timestamp:    Math.floor(new Date(t.ledgerClosedAt).getTime() / 1000),
-            hash:         t.txHash,
-          })),
-          ...outData.transfers.map(t => ({
-            id:           `w-${t.id}`,
-            type:         'sent' as const,
-            amount:       (Math.abs(Number(t.amount)) / 10_000_000).toFixed(7),
-            asset:        'XLM',
-            counterparty: t.toAddress ?? 'unknown',
-            timestamp:    Math.floor(new Date(t.ledgerClosedAt).getTime() / 1000),
-            hash:         t.txHash,
-          })),
-        ]
-
-        // Join the two sources. Never by transaction hash alone: a send and
-        // its fee share one, and that is how the send used to go missing.
-        txRecords = mergeHistory(txRecords, wraithRecords).slice(0, HISTORY_MAX_ROWS)
-      } catch { /* Wraith offline — fall back to Horizon only */ }
-    }
-
-    // ── 4. Check for new incoming transfers → agent notification badge ─────
-    const lastVisit = parseInt(localStorage.getItem('veil_agent_last_visit') ?? '0', 10)
-    const newIncoming = txRecords.filter(
-      tx => tx.type === 'received' && tx.timestamp * 1000 > lastVisit,
-    )
-    if (newIncoming.length > 0) {
-      const latest = newIncoming[0]
-      localStorage.setItem('veil_agent_notification', JSON.stringify({
-        amount: parseFloat(latest.amount).toFixed(2),
-        asset: latest.asset,
-        from: latest.counterparty,
-        timestamp: latest.timestamp,
-      }))
-      setAgentBadge(true)
-    } else {
-      // Check if a stale notification exists
-      setAgentBadge(!!localStorage.getItem('veil_agent_notification'))
-    }
-
-    // ── 5. Combine and display ───────────────────────────────────────────────
-    // XLM was already summed across the contract and the fee-payer; every
-    // other asset came from the fee-payer alone. So USDC sitting in the wallet
-    // contract was invisible, and a wallet could show plenty while the
-    // contract that actually spends it held nothing — which is exactly what
-    // happened the first time somebody tried to buy a name.
-    const contractAssets = await readContractAssetBalances(walletAddress, otherAssets)
-    setWalletHeld(movableWalletAssets(contractAssets))
-    const totalXlm = (contractXlm + feePayerXlm).toFixed(7)
-    const finalAssets: WalletAsset[] = [
-      { code: 'XLM', issuer: null, balance: totalXlm },
-      ...mergeAssetBalances(otherAssets, contractAssets),
-    ]
-    cachedAssets = finalAssets
-    setAssets(finalAssets)
-    // Seed the live feed with history and start streaming from now.
-    // hydrateActivityFeed notifies all subscribers (including useActivityFeed),
-    // so no separate setTransactions call is needed.
-    hydrateActivityFeed(txRecords)
-    if (signerPublicKey) initActivityFeed(signerPublicKey)
-
-    setHasMorePages(horizonNextRef.current !== null || localInCursor !== null || localOutCursor !== null)
-    setLoading(false)
-  }, [walletAddress])
-
-  useEffect(() => {
-    fetchData()
-  }, [fetchData])
-
   useEffect(() => {
     if (!connectToast) return
     const timer = setTimeout(() => setConnectToast(null), 2500)
     return () => clearTimeout(timer)
   }, [connectToast])
-
-  // Re-fetch when user navigates back to this tab/page (e.g. after sending)
-  useEffect(() => {
-    const onVisible = () => { if (document.visibilityState === 'visible') fetchData() }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [fetchData])
-
-  const handleLoadMore = useCallback(async () => {
-    if (!walletAddress) return
-    setIsLoadingMore(true)
-    try {
-      const signerSecret    = walletSession.getItem('veil_signer_secret')
-      const signerPublicKey = signerSecret
-        ? Keypair.fromSecret(signerSecret).publicKey()
-        : (walletLocal.getItem('veil_signer_public_key') || '')
-
-      const additionalRecords: import('@/components/TxDetailSheet').TxRecord[] = []
-
-      if (horizonNextRef.current) {
-        try {
-          const page = await horizonNextRef.current()
-          additionalRecords.push(
-            ...mapOperations(page.records as unknown as HorizonOperation[], [signerPublicKey, walletAddress]),
-          )
-          horizonNextRef.current = page.records.length >= HISTORY_PAGE_SIZE ? page.next : null
-        } catch { /* Horizon unavailable */ }
-      }
-
-      const wraithUrl = process.env.NEXT_PUBLIC_WRAITH_URL
-      let newInCursor: string | null = null
-      let newOutCursor: string | null = null
-
-      if (wraithUrl && (wraithInCursor || wraithOutCursor)) {
-        try {
-          const feePayerAddr = signerPublicKey || walletAddress
-          const fetches: Promise<Response>[] = []
-          if (wraithInCursor)  fetches.push(fetch(`${wraithUrl}/transfers/incoming/${walletAddress}?limit=20&cursor=${wraithInCursor}`))
-          if (wraithOutCursor) fetches.push(fetch(`${wraithUrl}/transfers/outgoing/${feePayerAddr}?limit=20&cursor=${wraithOutCursor}`))
-          const responses = await Promise.all(fetches)
-          let idx = 0
-
-          if (wraithInCursor) {
-            const res = responses[idx++]
-            const data = res.ok ? await res.json() as WraithPage : { transfers: [] as WraithTransfer[], next_cursor: null }
-            newInCursor = data.next_cursor ?? null
-            additionalRecords.push(...data.transfers.map(t => ({
-              id: `w-${t.id}`, type: 'received' as const,
-              amount: (Math.abs(Number(t.amount)) / 10_000_000).toFixed(7), asset: 'XLM',
-              counterparty: t.fromAddress ?? 'unknown',
-              timestamp: Math.floor(new Date(t.ledgerClosedAt).getTime() / 1000),
-              hash: t.txHash,
-            })))
-          }
-
-          if (wraithOutCursor) {
-            const res = responses[idx++]
-            const data = res.ok ? await res.json() as WraithPage : { transfers: [] as WraithTransfer[], next_cursor: null }
-            newOutCursor = data.next_cursor ?? null
-            additionalRecords.push(...data.transfers.map(t => ({
-              id: `w-${t.id}`, type: 'sent' as const,
-              amount: (Math.abs(Number(t.amount)) / 10_000_000).toFixed(7), asset: 'XLM',
-              counterparty: t.toAddress ?? 'unknown',
-              timestamp: Math.floor(new Date(t.ledgerClosedAt).getTime() / 1000),
-              hash: t.txHash,
-            })))
-          }
-        } catch { /* Wraith unavailable — hide button, keep existing list */ }
-      }
-
-      setWraithInCursor(newInCursor)
-      setWraithOutCursor(newOutCursor)
-      setHasMorePages(horizonNextRef.current !== null || newInCursor !== null || newOutCursor !== null)
-      if (additionalRecords.length > 0) appendActivityFeed(additionalRecords)
-    } finally {
-      setIsLoadingMore(false)
-    }
-  }, [walletAddress, wraithInCursor, wraithOutCursor])
-
-  // Fetch live USDC prices from Lens after balances and LP positions load.
-  // Runs in the background — does not block balance rendering and does not
-  // interact with the inactivity lock (no user-activity signals are emitted).
-  // Keyed on a stable string so users with unchanged/empty LP targets never
-  // re-trigger price fetches.
-  const lpPriceTargetKey = useMemo(() => {
-    const targets = collectLpPriceTargets(
-      resolveLpPositions(lpBalances, lpPoolsById, {}, getNetworkName()),
-    )
-    return targets
-      .map((t) => (t.issuer ? `${t.code}:${t.issuer}` : t.code))
-      .sort()
-      .join(',')
-  }, [lpBalances, lpPoolsById])
-
-  useEffect(() => {
-    const lpTargets = lpPriceTargetKey
-      ? lpPriceTargetKey.split(',').map((entry) => {
-          const sep = entry.indexOf(':')
-          return sep === -1
-            ? { code: entry, issuer: null }
-            : { code: entry.slice(0, sep), issuer: entry.slice(sep + 1) }
-        })
-      : []
-    const targets = [
-      ...assets.map(a => ({ code: a.code, issuer: a.issuer })),
-      ...lpTargets,
-    ]
-    if (targets.length === 0) return
-    let cancelled = false
-    fetchPrices(targets).then(result => {
-      if (!cancelled) {
-        // The timestamp travels with the price map into the module cache, so a
-        // remount shows the moment these quotes were collected, not "now".
-        const collectedAt = Date.now()
-        cachedPrices = result
-        cachedPricesTimestamp = collectedAt
-        setPrices(result)
-        setPricesTimestamp(collectedAt)
-      }
-    })
-    return () => { cancelled = true }
-  }, [assets, lpPriceTargetKey])
-
-  // Load Blend lending positions whenever the wallet address is known.
-  // Best-effort: an empty array is a valid portfolio state (no positions).
-  useEffect(() => {
-    if (!walletAddress) return
-    let cancelled = false
-    loadBlendPositions(walletAddress).then(positions => {
-      if (!cancelled) setBlendPositions(positions)
-    }).catch(() => { /* Blend offline — positions stay empty */ })
-    return () => { cancelled = true }
-  }, [walletAddress])
 
   // ── Service worker registration + background polling ─────────────────────
   useEffect(() => {
@@ -618,25 +236,23 @@ function DashboardPageContent() {
     }).catch(() => { /* SW registration failed — non-fatal */ })
   }, [walletAddress])
 
-  // ── Notification permission — ask once after first successful data load ───
+  // ── Notification permission — ask once, when there is a payment to show ───
+  const historyCame = !waiting.has('activity') && recent.length > 0
   useEffect(() => {
-    if (loading || transactions.length === 0) return
+    if (!historyCame) return
     if (typeof Notification === 'undefined') return
     if (Notification.permission !== 'default') return
     if (localStorage.getItem('veil_notif_asked')) return
     localStorage.setItem('veil_notif_asked', '1')
     Notification.requestPermission().catch(() => { /* denied — graceful degradation */ })
-  }, [loading, transactions])
+  }, [historyCame])
 
   // ── Deep-link: ?tx=<hash> from notification tap ───────────────────────────
   useEffect(() => {
     const hash = searchParams?.get('tx')
-    if (!hash || transactions.length === 0) return
-    const tx = transactions.find(t => t.hash === hash)
+    const tx = hash && transactions?.find(t => t.hash === hash)
     if (tx) setSelectedTx(tx)
   }, [searchParams, transactions])
-
-  const xlmBalance = assets.find(a => a.code === 'XLM')?.balance ?? null
 
   const handleFund = async () => {
     setIsFunding(true)
@@ -646,11 +262,18 @@ function DashboardPageContent() {
       // ensureFeePayer re-establishes the fee-payer (PRF-derived when supported,
       // legacy fallback otherwise) without persisting the seed to localStorage.
       const feePayer = await ensureFeePayer()
-      if (!feePayer) throw new Error('No passkey found. Please register again.')
+      if (!feePayer) {
+        throw new Error(
+          walletLocal.getItem('invisible_wallet_key_id') === PHRASE_KEY_ID
+            ? 'This wallet has no spending key here. Recover it again with your 12-word phrase to bring the key back.'
+            : 'No passkey found. Please register again.',
+        )
+      }
       const signerPublicKey = feePayer.publicKey()
 
       if (getNetwork().name !== 'testnet') {
-        await fetchData()
+        setSpending(signerPublicKey)
+        await refresh()
         setFundingError(
           `Fee-payer restored. Fund ${signerPublicKey} with XLM from an external wallet to send or swap on mainnet.`
         )
@@ -659,22 +282,18 @@ function DashboardPageContent() {
 
       const friendbotUrl = buildFriendbotUrl(signerPublicKey)
       if (!friendbotUrl) {
-        await fetchData()
+        setSpending(signerPublicKey)
+        await refresh()
         setFundingError('Friendbot is unavailable.')
         return
       }
 
       const res = await fetch(friendbotUrl)
-      if (!res.ok) {
-        // 400 means the account is already funded — just refresh balances
-        if (res.status === 400) {
-          await fetchData()
-          return
-        }
-        throw new Error('Friendbot failed')
-      }
-      await new Promise(r => setTimeout(r, 2000))
-      await fetchData()
+      // 400 means the account is already funded — just refresh balances
+      if (!res.ok && res.status !== 400) throw new Error('Friendbot failed')
+      setSpending(signerPublicKey)
+      if (res.ok) await new Promise(r => setTimeout(r, 2000))
+      await refresh()
     } catch (err: unknown) {
       setFundingError(err instanceof Error ? err.message : 'Funding failed. Please try again.')
     } finally {
@@ -705,7 +324,9 @@ function DashboardPageContent() {
         network.networkPassphrase,
       )
       setSweepDismissed(false)
-      await fetchData()
+      // It has left the contract whether or not the next read gets an answer.
+      updateHome(walletAddress!, { contractXlm: 0 })
+      await refresh()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       setSweepError(
@@ -727,7 +348,8 @@ function DashboardPageContent() {
     try {
       await moveAssetToSpending(asset, walletAddress!, wallet.deploy)
       setMoveDismissed(false)
-      await fetchData()
+      forgetMoved(walletAddress!, asset)
+      await refresh()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       setMoveError(
@@ -743,284 +365,181 @@ function DashboardPageContent() {
   return (
     <div className="wallet-shell">
 
-      {/* Header */}
-      <header className="wallet-nav">
-        <span style={{
-          fontFamily: 'Anton, Impact, sans-serif',
-          fontSize: '1.25rem', letterSpacing: '0.08em',
-          color: 'var(--gold)', userSelect: 'none',
-        }}>
-          VEIL
-        </span>
-        {walletAddress && (
-          <button
-            onClick={async () => {
-              await navigator.clipboard.writeText(walletAddress)
-              setCopied(true)
-              setTimeout(() => setCopied(false), 2000)
-            }}
-            className='settings-button'
-            style={{ color: "var(--color-muted)"}}
-            title="Copy wallet address"
+      <div className="wallet-main">
+        {/* The card below says it to the eye. */}
+        <h1 className="sr-only">Your wallet</h1>
+
+        {/* ── Things to settle first ── */}
+        {spending === null && (
+          <Prompt
+            title="Signing key not found"
+            error={fundingError}
+            action={
+              <button className="veil-btn veil-btn--sm" onClick={handleFund} disabled={isFunding}>
+                {isFunding ? <><span className="spinner" aria-hidden="true" /> Setting up…</> : 'Set up fee-payer'}
+              </button>
+            }
           >
-            <span className="address-chip">
-              {walletAddress.slice(0, 6)}…{walletAddress.slice(-6)}
-            </span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" style={{ color: copied ? 'var(--teal)' : 'rgba(246,247,248,0.35)', flexShrink: 0 }}>
-              {copied
-                ? <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
-                : <><rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" strokeWidth="1.75"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" stroke="currentColor" strokeWidth="1.75"/></>
-              }
-            </svg>
-          </button>
-        )}
-        <button
-          aria-label='Settings'
-          onClick={() => router.push('/settings')}
-          className='settings-button'
-          style={{ color: "var(--color-muted)"}}
-          title="Settings"
-        >
-          
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.75"/>
-            <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-        </button>
-      </header>
-
-      <main className="wallet-main wallet-main--wide" style={{ paddingTop: '3rem', paddingBottom: '3rem' }}>
-
-
-        {/* ── Header row: greeting, hide-amounts, add money, send ── */}
-        <div className="vw-head">
-          <div>
-            <div className="vw-eyebrow">{greeting}</div>
-            <div className="vw-title">Your wallet</div>
-          </div>
-          <div className="vw-actions">
-            <button className="vw-pill" onClick={() => setHideAmounts(v => !v)}>
-              {hideAmounts ? 'Show balances' : 'Hide balances'}
-            </button>
-            <button className="vw-pill" onClick={() => setSep24Modal('deposit')}>Add money</button>
-            <button className="vw-pill" onClick={() => router.push('/send')}>
-              <span aria-hidden="true">↗</span> Send
-            </button>
-          </div>
-        </div>
-
-        {/* ── Fee-payer missing banner (after cache clear) ── */}
-        {!loading && !hasFeePayerKey && (
-          <div style={{
-            marginBottom: '1.5rem',
-            padding: '1rem 1.25rem',
-            background: 'var(--surface-md)',
-            border: '1px solid var(--border-dim)',
-            borderRadius: '12px',
-          }}>
-            <p style={{ fontSize: '0.875rem', color: 'var(--off-white)', marginBottom: '0.5rem', fontWeight: 500 }}>
-              Signing key not found
-            </p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', marginBottom: '0.875rem', lineHeight: 1.5 }}>
-              Your browser storage was cleared. Tap below to set up a new fee-payer account so you can send, swap, and use the agent.
-            </p>
-            <button
-              className="btn-secondary"
-              onClick={handleFund}
-              disabled={isFunding}
-              style={{ fontSize: '0.875rem', padding: '0.625rem 1.25rem', width: 'auto' }}
-            >
-              {isFunding
-                ? <div className="spinner" style={{ width: '14px', height: '14px' }} />
-                : 'Set up fee-payer'}
-            </button>
-            {fundingError && (
-              <p style={{ color: 'var(--teal)', fontSize: '0.75rem', marginTop: '0.625rem' }}>{fundingError}</p>
-            )}
-          </div>
+            Your browser storage was cleared. Set up a new fee-payer account to send, swap and use the agent again.
+          </Prompt>
         )}
 
-        {/* ── PRF downgrade warning banner (issue #629) ── */}
-        {!loading && showPrfDowngrade && !prfDowngradeDismissed && (
-          <div style={{
-            marginBottom: '1.5rem',
-            padding: '1rem 1.25rem',
-            background: 'rgba(220,38,38,0.06)',
-            border: '1px solid rgba(220,38,38,0.3)',
-            borderRadius: '12px',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <p style={{ fontSize: '0.875rem', color: 'var(--off-white)', fontWeight: 500, marginBottom: '0.375rem' }}>
-                Gas account: this browser can&apos;t derive the preferred one
-              </p>
-              <button
-                id="dashboard-prf-downgrade-dismiss"
-                onClick={() => setPrfDowngradeDismissed(true)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-muted)', fontSize: '1rem', lineHeight: 1, padding: '0 0 0 0.5rem' }}
-                title="Dismiss"
-              >
-                ×
+        {/* A key only this browser has, or a PRF downgrade (issue #629) */}
+        {(showPrfDowngrade || keyOnlyHere) && !prfDowngradeDismissed && (
+          <Prompt
+            title={keyOnlyHere === KEY_ONLY_HERE ? 'Your spending key is only in this browser' : keyOnlyHere ? 'Your spending key may be only in this tab' : 'Gas account: this browser can’t derive the preferred one'}
+            onDismiss={dismissKeyNotice}
+            action={
+              <button className="veil-btn veil-btn--sm veil-btn--line" onClick={() => router.push('/settings/fee-payer')}>
+                {keyOnlyHere ? 'See your spending account' : 'View diagnostics'}
               </button>
-            </div>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', marginBottom: '0.875rem', lineHeight: 1.5 }}>
-              Your wallet address is unaffected — it comes from the passkey itself, not from this. What changed is the account that pays network fees: this browser gave no WebAuthn PRF result, so an older derivation was used. Every device still derives that one too and prefers whichever account actually holds a balance, so once this one is funded it stays yours.{suggestSafari ? ' On iPhone and iPad only Safari offers PRF — open this page in Safari before funding anything if you would rather have the preferred derivation.' : ' Safari on iOS 18.4 or later supports PRF, if you would rather have the preferred derivation.'}
-            </p>
-            <button
-              id="dashboard-prf-downgrade-details"
-              className="btn-gold"
-              onClick={() => router.push('/settings/fee-payer')}
-              style={{ fontSize: '0.875rem', padding: '0.625rem 1.25rem', color: 'var(--color-muted)' }}
-            >
-              View diagnostics
-            </button>
-          </div>
-        )}
-
-        {/* ── Sweep prompt: contract SAC balance detected ── */}
-        {!loading && contractXlm > 0 && !sweepDismissed && (
-          <div style={{
-            marginBottom: '1.5rem',
-            padding: '1rem 1.25rem',
-            background: 'var(--surface-md)',
-            border: '1px solid var(--border-dim)',
-            borderRadius: '12px',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <p style={{ fontSize: '0.875rem', color: 'var(--off-white)', fontWeight: 500, marginBottom: '0.375rem' }}>
-                Funds in contract wallet
-              </p>
-              <button
-                onClick={() => setSweepDismissed(true)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-muted)', fontSize: '1rem', lineHeight: 1, padding: '0 0 0 0.5rem' }}
-                title="Dismiss"
-              >
-                ×
-              </button>
-            </div>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', marginBottom: '0.875rem', lineHeight: 1.5 }}>
-              {contractXlm.toFixed(7)} XLM arrived at your contract address (C…) and can&apos;t be spent directly. Move it to your spending wallet to use it.
-            </p>
-            {sweepError && (
-              <p style={{ color: 'var(--teal)', fontSize: '0.75rem', marginBottom: '0.625rem' }}>{sweepError}</p>
+            }
+          >
+            {keyOnlyHere ? (
+              <>
+                {keyOnlyHere}
+                {keyOnlyHere === KEY_ONLY_HERE && suggestSafari && ' On iPhone and iPad, Safari can make a key from your passkey instead, for another spending account. Open this page there before you put money in.'}
+              </>
+            ) : (
+              <>
+                Your wallet address is unaffected: it comes from the passkey itself, not from this. What changed is the account that pays network fees. This browser gave no WebAuthn PRF result, so an older derivation was used. Every device still derives that one too and prefers whichever account holds a balance, so once this one is funded it stays yours.{suggestSafari ? ' On iPhone and iPad only Safari offers PRF: open this page in Safari before funding anything if you would rather have the preferred derivation.' : ' Safari on iOS 18.4 or later supports PRF, if you would rather have the preferred derivation.'}
+              </>
             )}
-            <button
-              className="btn-secondary"
-              onClick={handleSweep}
-              disabled={isSweeping}
-              style={{ fontSize: '0.875rem', padding: '0.625rem 1.25rem', width: 'auto' }}
-            >
-              {isSweeping
-                ? <div className="spinner" style={{ width: '14px', height: '14px' }} />
-                : 'Move to spending wallet'}
-            </button>
-          </div>
+          </Prompt>
         )}
 
-
-        {/* ── Move prompt: USDC (or another issued asset) held by the contract ── */}
-        {!loading && walletHeld.length > 0 && !moveDismissed && (
-          <div style={{
-            marginBottom: '1.5rem',
-            padding: '1rem 1.25rem',
-            background: 'var(--surface-md)',
-            border: '1px solid var(--border-dim)',
-            borderRadius: '12px',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <p style={{ fontSize: '0.875rem', color: 'var(--off-white)', fontWeight: 500, marginBottom: '0.375rem' }}>
-                Money in your wallet address
-              </p>
-              <button
-                onClick={() => setMoveDismissed(true)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-muted)', fontSize: '1rem', lineHeight: 1, padding: '0 0 0 0.5rem' }}
-                title="Dismiss"
-              >
-                ×
+        {/* XLM at the contract address, which nothing here can spend until it is moved */}
+        {contractXlm > 0 && canMove && !sweepDismissed && (
+          <Prompt
+            title="Funds in contract wallet"
+            error={sweepError}
+            onDismiss={() => setSweepDismissed(true)}
+            action={
+              <button className="veil-btn veil-btn--sm" onClick={handleSweep} disabled={isSweeping}>
+                {isSweeping ? <><span className="spinner" aria-hidden="true" /> Moving…</> : 'Move to spending wallet'}
               </button>
-            </div>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', marginBottom: '0.875rem', lineHeight: 1.5 }}>
-              Send, Swap and Pay use your spending wallet. Move this there to use it. You will be asked for your passkey.
-            </p>
-            {moveError && (
-              <p style={{ color: 'var(--teal)', fontSize: '0.75rem', marginBottom: '0.625rem' }}>{moveError}</p>
-            )}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-              {walletHeld.map((asset) => {
-                const key = `${asset.code}:${asset.issuer}`
-                return (
-                  <button
-                    key={key}
-                    className="btn-secondary"
-                    onClick={() => handleMoveAsset(asset)}
-                    disabled={movingAsset !== null}
-                    style={{ fontSize: '0.875rem', padding: '0.625rem 1.25rem', width: 'auto' }}
-                  >
-                    {movingAsset === key
-                      ? <div className="spinner" style={{ width: '14px', height: '14px' }} />
-                      : `Move ${asset.balance} ${asset.code} to spending wallet`}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
+            }
+          >
+            {formatTxAmount(contractXlm.toFixed(7))} XLM arrived at your contract address (C…) and can&apos;t be spent directly. Move it to your spending wallet to use it.
+          </Prompt>
         )}
 
-        {/* ── Three-column layout: center + right rail ──
-            The row container. `.vw-center-col` and `.vw-rail` were written as
-            flex children and left as plain siblings, so they stacked and the
-            rail rendered full width under the activity feed instead of beside
-            it. The CSS for the layout was there the whole time; nothing put the
-            two columns in a row. */}
-        {/* ── Balance plate and earning: full width, above the columns ──
-            One total, one source: the plate and the portfolio card both read
-            the memoized buildPortfolio result (#740), so the headline number
-            and the bucket split can never disagree with each other. */}
-          <div className="vw-balance-row">
-            <div className="vw-silver">
-              <div className="vw-silver__sheen" />
+        {/* The same for USDC and other issued assets */}
+        {walletHeld.length > 0 && canMove && !moveDismissed && (
+          <Prompt
+            title="Money in your wallet address"
+            error={moveError}
+            onDismiss={() => setMoveDismissed(true)}
+            action={walletHeld.map((asset) => {
+              const key = `${asset.code}:${asset.issuer}`
+              return (
+                <button key={key} className="veil-btn veil-btn--sm" onClick={() => handleMoveAsset(asset)} disabled={movingAsset !== null}>
+                  {movingAsset === key
+                    ? <><span className="spinner" aria-hidden="true" /> Moving…</>
+                    : `Move ${formatTxAmount(asset.balance)} ${asset.code} to spending wallet`}
+                </button>
+              )
+            })}
+          >
+            Send, Swap and Pay use your spending wallet. Move this there to use it. You will be asked for your passkey.
+          </Prompt>
+        )}
+
+        {/* The same money when this website cannot sign for the wallet: where it can be used, and no button that would only fail. */}
+        {inWallet.length > 0 && elsewhere && putAway !== inWallet.join() && (
+          <Prompt
+            title={elsewhere === 'android-app' ? 'Money to use from your phone' : 'Money in your wallet address'}
+            onDismiss={() => { walletLocal.setItem(elsewhereKey, inWallet.join()); setPutAway(inWallet.join()) }}
+          >
+            {listed(inWallet)} {inWallet.length > 1 ? 'are' : 'is'} in this wallet&apos;s own address.{' '}
+            {elsewhere === 'android-app'
+              ? 'The Veil app on Android set this wallet up on Stellar, so only the app can move money out of it. Open it on your phone and tap Send. Your balance here counts this too.'
+              : elsewhere === 'another-passkey'
+                ? ANOTHER_PASSKEY_MESSAGE
+                : otherSettingsMessage(walletAddress!)}
+          </Prompt>
+        )}
+
+        {/* ── The balance ──
+            One total, one source: the card and the list of assets both read the
+            memoized buildPortfolio result (#740), so the two can never disagree.
+            It opens with the numbers from last time and renews them where they
+            stand. */}
+        <section className="vw-silver on-steel" aria-busy={pending.total} aria-label="Balance">
+          <div className="vw-silver__sheen" />
+          <div className="vw-silver__top">
+            <div>
               <div className="vw-silver__label">Total balance</div>
-              <div className="vw-silver__amountrow">
-                <div className="vw-silver__amount">
-                  {hideAmounts ? '••••' : (portfolio.totalUsd !== null ? usd(portfolio.totalUsd) : '—')}
-                </div>
-                {!hideAmounts && dayChange !== null && (
-                  <span className={'vw-silver__delta ' + (dayChange >= 0 ? 'vw-silver__delta--up' : 'vw-silver__delta--down')}>
-                    {dayChange >= 0 ? '▲' : '▼'} {Math.abs(dayChange).toFixed(2)}% · 24h
-                  </span>
+              <div className="vw-silver__status" role="status">
+                {waiting.has('balances') ? (
+                  isRead(home)
+                    ? Date.now() - home.balancesAt > OLD_MS && 'Updating…'
+                    : <span className="sr-only">Loading your balance</span>
+                ) : failed && (
+                  <>
+                    {home.balancesAt > 0
+                      ? `Not updated since ${timeLabel(home.balancesAt)}`
+                      : isRead(home) ? 'Some of it could not be read' : 'Could not be read'}
+                    <button type="button" onClick={() => void refresh()}>Try again</button>
+                  </>
                 )}
               </div>
-              <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '24px', gap: '12px', flexWrap: 'wrap' }}>
-                {([['Cash', portfolio.cashUsd], ['Lending', portfolio.lendingUsd], ['Invest', portfolio.investUsd]] as const).map(([label, bucketUsd]) => (
-                  <div key={label} style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: '10px', letterSpacing: '0.12em', textTransform: 'uppercase', color: 'rgba(15,15,15,0.6)', fontWeight: 700 }}>{label}</div>
-                    <div style={{ fontSize: '15px', fontWeight: 700, color: '#0F0F0F', whiteSpace: 'nowrap' }}>
-                      {hideAmounts ? '••••' : (bucketUsd !== null ? usd(bucketUsd) : '—')}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              {reserveInfo && !hideAmounts && (
-                <div style={{ position: 'relative', marginTop: '10px', fontSize: '11px', color: '#0F0F0F', opacity: 0.8, lineHeight: 1.4 }}>
-                  Reserved: <strong>{reserveInfo.totalReserve.toFixed(1)} XLM</strong> ({reserveInfo.reason})
-                </div>
-              )}
             </div>
+            <button
+              type="button"
+              className="veil-iconbtn"
+              onClick={() => setHideAmounts(v => !v)}
+              aria-label={hideAmounts ? 'Show balances' : 'Hide balances'}
+              title={hideAmounts ? 'Show balances' : 'Hide balances'}
+            >
+              {hideAmounts ? <EyeOff size={19} strokeWidth={1.75} /> : <Eye size={19} strokeWidth={1.75} />}
+            </button>
+          </div>
 
-            <div className="vw-panel" style={{ flex: 1, minWidth: 0, padding: '26px 28px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
-                <div className="vw-label">Earning</div>
-                <div className="vw-meta">Blend USDC pool</div>
-              </div>
-              <p style={{ fontSize: '14px', color: 'rgba(246,247,248,0.6)', lineHeight: 1.7, marginTop: '16px' }}>
-                Idle USDC can earn in the Blend pool. Nothing is deposited automatically —
-                you approve every move with your passkey.
-              </p>
-              <div style={{ flex: 1 }} />
-              <button className="vw-pill" style={{ alignSelf: 'flex-start', marginTop: '18px' }} onClick={() => router.push('/earn')}>
-                Open earn
-              </button>
+          <div className="vw-silver__amountrow">
+            <div className="veil-figure" data-testid="home-total">
+              {money(portfolio.totalUsd ?? (holdsNothing ? 0 : null), pending.total)}
+            </div>
+            {!hideAmounts && dayChange !== null && (
+              <span className={'vw-silver__delta ' + (dayChange >= 0 ? 'vw-silver__delta--up' : 'vw-silver__delta--down')}>
+                {dayChange >= 0 ? 'Up' : 'Down'} {Math.abs(dayChange).toFixed(2)}% in 24 hours
+              </span>
+            )}
+          </div>
+
+          <div className="vw-silver__foot">
+            <dl className="vw-silver__buckets">
+              {([
+                ['Cash', portfolio.cashUsd ?? (holdsNo('cash') ? 0 : null), pending.total],
+                ['Lending', portfolio.lendingUsd ?? (home.lending?.length === 0 ? 0 : null), pending.lending],
+                ['Invest', portfolio.investUsd ?? (holdsNo('invest') ? 0 : null), pending.total],
+              ] as const).map(([label, bucketUsd, isPending]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{money(bucketUsd, isPending)}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="vw-silver__go">
+              <button className="veil-btn" onClick={() => router.push('/send')}>Send</button>
+              <button className="veil-btn veil-btn--line" onClick={() => router.push('/receive')}>Receive</button>
+              <button className="veil-btn veil-btn--line" onClick={() => setSep24Modal('deposit')}>Add money</button>
             </div>
           </div>
+
+          {home.reserve && !hideAmounts && (
+            <p className="vw-silver__reserve">
+              {home.reserve.totalReserve.toFixed(1)} XLM is set aside as the network&apos;s reserve for this account, so it can&apos;t be spent.
+            </p>
+          )}
+        </section>
+
+        {/* ── DeFi, in DeFi mode only (lib/walletMode.ts). Always rendered and
+            shown by CSS from the attribute on <html>, so it is there from first
+            paint instead of popping in after hydration. ── */}
+        <div className="veil-defi-only">
+          <DefiTiles />
+        </div>
 
         {/* ── Shielded pool balance. Flag-gated inside the card (V131); the
             scan stub below stands in for the V134 client until it lands. */}
@@ -1031,39 +550,27 @@ function DashboardPageContent() {
           recoveryWarning={privacyRecoveryUnsupported}
         />
 
-        {/* ── Portfolio summary: total value split by cash, lending, invest, and LP positions ── */}
-        {(assets.length > 0 || blendPositions.length > 0 || lpPositions.length > 0) && (
-          <PortfolioSummary
-            portfolio={portfolio}
-            currencyCode={currencyCode}
-            fxRate={fxRate}
-            hideAmounts={hideAmounts}
-            walletAddress={walletAddress}
-          />
-        )}
+        {/* ── Stealth receipts: delayed sweeps into this wallet. Testnet-only
+            preview, gated on the privacy flag and the stealth flag. */}
+        {isPrivacyEnabled() && isStealthEnabled() && <StealthSweepCard />}
 
-        {/* ── Two columns below the balance: assets wide on the left,
-            activity and the agent narrow on the right, as the design has it.
-            `.vw-center-col` and `.vw-rail` were written as flex children and
-            left as plain siblings, so they stacked and the rail rendered full
-            width under the feed. The layout CSS was there the whole time;
-            nothing put the two columns in a row. */}
+        {/* ── What you hold, and what happened ── */}
         <div className="vw-dash-row">
-        <div className="vw-center-col">
-          {/* ── Activity feed ── */}
-          <div className="vw-panel" style={{ padding: '8px 26px 16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px', padding: '20px 0 4px' }}>
-              <div className="vw-label">Activity</div>
-              <button className="vw-meta" style={{ background: 'none', border: 0, cursor: 'pointer' }} onClick={() => router.push('/activity')}>See all</button>
+          <section className="vw-center-col" aria-labelledby="home-activity">
+            <div className="vw-dash-head">
+              <h2 id="home-activity" className="veil-h2">Activity</h2>
+              <Link className="vw-link" href="/activity">See all</Link>
             </div>
-            {recent.length === 0 ? (
-              <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '14px 0' }}>
-                {loading ? 'Loading…' : 'Nothing yet.'}
+            {pending.activity ? (
+              <PendingRows count={4} className="vw-listrow" />
+            ) : recent.length === 0 ? (
+              <p className="veil-text py-4">
+                {transactions ? 'Nothing yet.' : 'Your activity could not be read. It is tried again when you come back to this page.'}
               </p>
             ) : recent.map((tx) => (
-              <Row key={tx.id} className="vw-listrow" onClick={() => setSelectedTx(tx)}>
-                <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-                  <span style={{ fontSize: '14px', fontWeight: 500 }}>
+              <Row key={tx.id} onClick={() => setSelectedTx(tx)}>
+                <span className="grid gap-0.5 min-w-0">
+                  <span className="font-semibold">
                     {tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swapped' : 'Received'}
                   </span>
                   <span className="vw-meta">
@@ -1072,100 +579,76 @@ function DashboardPageContent() {
                       : tx.counterparty}
                   </span>
                 </span>
-                <Amount className={`text-sm font-semibold shrink-0 ${tx.type === 'received' ? 'text-teal' : 'text-off-white'}`}>
+                <Amount className={`font-semibold shrink-0 ${tx.type === 'received' ? 'text-up' : ''}`}>
                   {hideAmounts
                     ? '••••'
-                    : (tx.type === 'sent' ? '-' : tx.type === 'received' ? '+' : '') + tx.amount + ' ' + tx.asset}
+                    : (tx.type === 'sent' ? '-' : tx.type === 'received' ? '+' : '') + formatTxAmount(tx.amount) + ' ' + tx.asset}
                 </Amount>
               </Row>
             ))}
-          </div>
+          </section>
 
-          {/* ── Agent card (center bottom) ── */}
-          <div className="vw-agent">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: 'rgba(183,172,232,0.16)', border: '1px solid rgba(183,172,232,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px', color: '#B7ACE8', flexShrink: 0 }}>✦</div>
-              <div className="vw-label vw-label--lilac">Agent</div>
-            </div>
-            <div style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontWeight: 600, fontSize: '19px', lineHeight: 1.4 }}>
-              &ldquo;Swap 10 XLM to USDC and send it to Ada.&rdquo;
-            </div>
-            <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.55)', lineHeight: 1.6 }}>
-              It builds the transactions. You sign each one with your passkey.
-            </p>
-            <button
-              onClick={() => router.push('/agent')}
-              style={{ border: '1px solid rgba(183,172,232,0.35)', color: '#B7ACE8', background: 'none', borderRadius: '100px', padding: '10px 20px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', marginTop: '4px' }}
-            >
-              Open agent
-            </button>
+          {/* The home screen's one list of holdings: the same buildPortfolio
+              result the card reads (#740). */}
+          <div className="vw-rail">
+            <PortfolioSummary
+              portfolio={portfolio}
+              currencyCode={currencyCode}
+              fxRate={fxRate}
+              hideAmounts={hideAmounts}
+              walletAddress={walletAddress}
+              loading={pending.assets}
+              unread={!allRead}
+              pricing={pending.total}
+              onManage={() => router.push('/assets')}
+              onOpenLine={(line) => router.push(
+                line.issuer && line.status !== 'unresolved'
+                  ? '/token/' + line.code + '?issuer=' + line.issuer
+                  : '/token/' + line.code,
+              )}
+            />
           </div>
         </div>
 
-        {/* ── Right rail: the single asset list. Fed by the same portfolio
-            lines the buckets above use — one implementation, one source of
-            truth (#740). */}
-        <div className="vw-rail">
-          <div className="vw-panel" style={{ padding: '8px 28px 18px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px', padding: '20px 0 6px' }}>
-              <div className="vw-label">Assets</div>
-              <button className="vw-meta" style={{ background: 'none', border: 0, cursor: 'pointer' }} onClick={() => router.push('/assets')}>Manage</button>
-            </div>
-            {loading && portfolio.lines.length === 0 ? (
-              <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '16px 0' }}>Loading…</p>
-            ) : portfolio.lines.length === 0 ? (
-              <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '16px 0' }}>
-                No assets yet. Fund this address to get started.
+        {/* ── Where to go next ── */}
+        <div className="veil-fit">
+          <div className="veil-panels vw-home-next">
+            <section className="veil-panel on-teal">
+              <h2 className="veil-h2">Earn on dollars you are not spending</h2>
+              <p className="veil-text">
+                <OnNetwork
+                  testnet="Idle USDC can earn interest in a Blend pool. Nothing is deposited unless you approve it with your passkey."
+                  mainnet={
+                    yieldIsOpen()
+                      ? 'Lend 1 to 100 USDC at a time through a Blend pool and earn interest. The pool is another team’s contracts, and your USDC can be lost. Nothing is deposited unless you approve it with your passkey.'
+                      : 'New deposits are closed for now. If you have lent USDC, it is in Earn, and you can take it out.'
+                  }
+                />
               </p>
-            ) : portfolio.lines.map((line) => (
-              <Row
-                key={line.code + '-' + (line.issuer ?? 'native')}
-                className="vw-listrow"
-                onClick={() => router.push(
-                  line.issuer && line.status !== 'unresolved'
-                    ? '/token/' + line.code + '?issuer=' + line.issuer
-                    : '/token/' + line.code,
-                )}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
-                  <TokenIcon code={line.code} size={38} />
-                  <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-                    <span style={{ fontSize: '15px', fontWeight: 600 }}>{line.code}</span>
-                    <span className="vw-meta">
-                      {hideAmounts
-                        ? '••••'
-                        : line.status === 'unresolved'
-                          ? 'Unknown contract'
-                          : parseFloat(line.amount).toFixed(4) + ' ' + line.code}
-                    </span>
-                  </span>
-                </span>
-                <Amount className="text-[15px] font-semibold shrink-0">
-                  {hideAmounts ? '••••' : (line.valueUsd !== null ? usd(line.valueUsd) : '—')}
-                </Amount>
-              </Row>
-            ))}
+              <Link href="/earn" className="veil-link mt-auto">Open Earn <ArrowUpRight size={18} aria-hidden="true" /></Link>
+            </section>
+            <section className="veil-panel on-lilac">
+              <h2 className="veil-h2">Type what you want done</h2>
+              <p className="veil-text">
+                Try &ldquo;swap 10 XLM to USDC and send it to Ada&rdquo;. The agent prepares the transactions and you approve each one with your passkey.
+              </p>
+              <Link href="/agent" className="veil-link mt-auto">Open the agent <ArrowUpRight size={18} aria-hidden="true" /></Link>
+            </section>
           </div>
         </div>
-        </div>
 
-        {/* ── The routes the sidebar does not carry ───────────────────────
-            Below the balance, not above it. The design opens on the money;
-            these are somewhere to go afterwards, and they are the only way to
-            reach Assets, Vault, Pools, NFTs and dApp connections at all. */}
-        <div className="vw-more vw-more--scroll">
-          <button className="vw-chip" onClick={() => router.push('/assets')}>Assets</button>
-          <button className="vw-chip" onClick={() => setSep24Modal('withdraw')}>Withdraw</button>
-          <button className="vw-chip" onClick={() => router.push('/vault')}>Vault</button>
-          <button className="vw-chip" onClick={() => router.push('/pools')}>Pools</button>
-          <button className="vw-chip" onClick={() => router.push('/nfts')}>NFTs</button>
-          {multisigAvailable ? (
-            <button className="vw-chip" onClick={() => router.push('/multisig')}>Multisig</button>
-          ) : null}
-          <button className="vw-chip" onClick={() => setShowConnectDapp(true)}>Connect dApp</button>
-        </div>
-
-      </main>
+        {/* The routes the menu does not carry: the only way to reach Assets,
+            Vault, Pools, NFTs and dApp connections. */}
+        <nav className="vw-more" aria-label="More of your wallet">
+          <Link className="vw-link" href="/assets">Assets</Link>
+          <button type="button" className="vw-link" onClick={() => setSep24Modal('withdraw')}>Withdraw</button>
+          <Link className="vw-link" href="/vault">Vault</Link>
+          <Link className="vw-link" href="/pools">Pools</Link>
+          <Link className="vw-link" href="/nfts">NFTs</Link>
+          {multisigAvailable ? <Link className="vw-link" href="/multisig">Multisig</Link> : null}
+          <button type="button" className="vw-link" onClick={() => setShowConnectDapp(true)}>Connect dApp</button>
+        </nav>
+      </div>
 
       {selectedTx && (
         <TxDetailSheet tx={selectedTx} onClose={() => setSelectedTx(null)} />
@@ -1180,25 +663,7 @@ function DashboardPageContent() {
         }}
       />
 
-      {connectToast && (
-        <div
-          style={{
-            position: 'fixed',
-            left: '50%',
-            bottom: '1.25rem',
-            transform: 'translateX(-50%)',
-            zIndex: 70,
-            background: 'rgba(32, 34, 38, 0.95)',
-            border: '1px solid var(--border-dim)',
-            borderRadius: '999px',
-            padding: '0.625rem 0.95rem',
-            color: 'var(--off-white)',
-            fontSize: '0.8125rem',
-          }}
-        >
-          {connectToast}
-        </div>
-      )}
+      {connectToast && <div role="status" className="veil-toast">{connectToast}</div>}
 
       <WalletConnectApprovalModal />
 
@@ -1215,31 +680,8 @@ function DashboardPageContent() {
 
 export default function DashboardPage() {
   return (
-    <Suspense fallback={<div className="wallet-shell"><main className="wallet-main" /></div>}>
+    <Suspense fallback={<div className="wallet-shell"><div className="wallet-main" /></div>}>
       <DashboardPageContent />
     </Suspense>
-  )
-}
-
-function ActionButton({ label, onClick, icon, badge }: { label: string; onClick: () => void; icon: React.ReactNode; badge?: boolean }) {
-  return (
-    <button
-      onClick={onClick}
-      className="card action-btn"
-    >
-      {badge && (
-        <span style={{
-          position: 'absolute', top: '8px', right: '8px',
-          width: '10px', height: '10px', borderRadius: '50%',
-          background: 'var(--gold)',
-          border: '2px solid var(--near-black)',
-          animation: 'badgePulse 2s ease-in-out infinite',
-        }} />
-      )}
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: 'var(--gold)' }}>
-        {icon}
-      </svg>
-      <span>{label}</span>
-    </button>
   )
 }

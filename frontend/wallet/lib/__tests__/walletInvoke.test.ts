@@ -24,12 +24,18 @@ import {
 } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 
+import { refusedMessage } from '../horizonError'
+import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE } from '../txUnconfirmed'
+
 import {
   describeFailure,
   getWalletNonce,
   invokeAsFeePayer,
   invokeAsWallet,
   type AuthEntrySigner,
+  TX_NOT_SEEN_MESSAGE,
+  TX_VALID_SECONDS,
+  TX_WAIT_POLLS,
 } from '../walletInvoke'
 import { WRONG_PLATFORM_ERROR_MESSAGE } from '../platformLimitation'
 
@@ -239,10 +245,10 @@ function buildDiagnosticContractErrorMeta(
   return xdr.TransactionMeta.fromXDR(raw.toXDR('base64'), 'base64')
 }
 
-function buildErrorTransactionResult(): xdr.TransactionResult {
+function buildErrorTransactionResult(why = xdr.TransactionResultResult.txFailed([])): xdr.TransactionResult {
   const raw = new xdr.TransactionResult({
     feeCharged: xdr.Int64.fromString('100'),
-    result: xdr.TransactionResultResult.txFailed([]),
+    result: why,
     ext: new xdr.TransactionResultExt(0),
   })
   return xdr.TransactionResult.fromXDR(raw.toXDR('base64'), 'base64')
@@ -791,7 +797,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow(`Transaction rejected: ${errResult.toXDR('base64')}`)
+      ).rejects.toThrow(refusedMessage({ errorResult: errResult }))
     })
 
     it('throws when polled transaction status is FAILED', async () => {
@@ -863,14 +869,14 @@ describe('walletInvoke', () => {
 
       // Attach rejection handler before advancing timers so Node never flags an unhandled rejection.
       const assertion = expect(promise).rejects.toThrow(
-        'Transaction timed out — check status manually',
+        TX_NOT_SEEN_MESSAGE,
       )
 
       // Wait for crypto.subtle.digest and submission to reach the polling loop.
       await sent
       await jest.runAllTimersAsync()
       await assertion
-      expect(rpc.getTransaction).toHaveBeenCalledTimes(30)
+      expect(rpc.getTransaction).toHaveBeenCalledTimes(TX_WAIT_POLLS)
     })
   })
 
@@ -947,7 +953,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow(`Transaction rejected: ${errResult.toXDR('base64')}`)
+      ).rejects.toThrow(refusedMessage({ errorResult: errResult }))
     })
 
     it('throws when polled transaction status is FAILED', async () => {
@@ -992,12 +998,12 @@ describe('walletInvoke', () => {
       })
 
       const assertion = expect(promise).rejects.toThrow(
-        'Transaction timed out — check status manually',
+        TX_NOT_SEEN_MESSAGE,
       )
 
       await jest.runAllTimersAsync()
       await assertion
-      expect(rpc.getTransaction).toHaveBeenCalledTimes(30)
+      expect(rpc.getTransaction).toHaveBeenCalledTimes(TX_WAIT_POLLS)
     })
   })
 
@@ -1036,5 +1042,113 @@ describe('walletInvoke', () => {
     it('falls back to the status when resultMetaXdr is missing and no resultXdr is present', () => {
       expect(describeFailure({ status: 'FAILED' })).toBe('FAILED')
     })
+  })
+})
+
+describe('a transaction the network does not confirm', () => {
+  afterEach(() => jest.useRealTimers())
+  const send = (over: Record<string, unknown>) => {
+    const rpc = createMockRpc({ simulateTransaction: jest.fn().mockResolvedValue(buildSimSuccess()), ...over })
+    const sent = invokeAsFeePayer({
+      contractId: TARGET_CONTRACT_ID,
+      method: 'transfer',
+      args: [],
+      feePayerKeypair: FEE_PAYER_KP,
+      rpcUrl: RPC_URL,
+      networkPassphrase: Networks.TESTNET,
+    })
+    return { rpc, sent }
+  }
+  const hashOf = (rpc: { sendTransaction: jest.Mock }) => (rpc.sendTransaction.mock.calls[0][0] as Transaction).hash().toString('hex')
+
+  // Breaks: one look that failed turns a payment that went through into one that failed.
+  it('is asked about again when a look fails', async () => {
+    jest.useFakeTimers()
+    const { sent } = send({
+      getTransaction: jest.fn().mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue({ status: SorobanRpc.Api.GetTransactionStatus.SUCCESS }),
+    })
+    await jest.advanceTimersByTimeAsync(1_100)
+    expect(await sent).toBe(FAKE_TX_HASH)
+  })
+
+  it.each([
+    ['sending it got no answer', { sendTransaction: jest.fn().mockRejectedValue(new Error('Failed to fetch')) }],
+    ['no look at it was answered', { getTransaction: jest.fn().mockRejectedValue(new Error('Failed to fetch')) }],
+  ])('is not called failed, and its hash is given, when %s', async (_case, over) => {
+    jest.useFakeTimers()
+    const { rpc, sent } = send(over)
+    const caught = sent.catch((err: unknown) => err)
+    await jest.runAllTimersAsync()
+    expect(await caught).toMatchObject({ name: 'UnconfirmedTransactionError', message: UNCONFIRMED_MESSAGE, hash: hashOf(rpc as never) })
+  })
+
+  // Breaks: the screen waits for minutes, without a word, after the money has left.
+  it.each([
+    ['sending it', { sendTransaction: jest.fn(() => new Promise(() => {})) }, 31_000],
+    ['a look at it', { getTransaction: jest.fn(() => new Promise(() => {})) }, 120_000],
+  ])('is not waited for without end when %s is never answered', async (_case, over, ms) => {
+    jest.useFakeTimers()
+    const { sent } = send(over)
+    const caught = sent.catch((err: unknown) => err)
+    await jest.advanceTimersByTimeAsync(ms)
+    expect(await Promise.race([caught, 'still waiting'])).toMatchObject({ name: 'UnconfirmedTransactionError', message: UNCONFIRMED_MESSAGE, tooLate: false })
+  })
+
+  it('says that it is too late for it when the network does not have it after its last moment', async () => {
+    jest.useFakeTimers()
+    const { sent } = send({ getTransaction: jest.fn().mockResolvedValue({ status: 'NOT_FOUND' }) })
+    const caught = sent.catch((err: unknown) => err)
+    await jest.runAllTimersAsync()
+    expect(await caught).toMatchObject({ message: TX_NOT_SEEN_MESSAGE, tooLate: true })
+  })
+})
+
+// The second provider the proxy asks refuses a transaction that the first one took (lib/rpcFailover.ts).
+describe('a transaction refused because its sequence number is used', () => {
+  afterEach(() => jest.useRealTimers())
+  const send = (getTransaction: jest.Mock) => {
+    jest.useFakeTimers()
+    const refused = { status: 'ERROR', hash: FAKE_TX_HASH, errorResult: buildErrorTransactionResult(xdr.TransactionResultResult.txBadSeq()) }
+    createMockRpc({ simulateTransaction: jest.fn().mockResolvedValue(buildSimSuccess()), sendTransaction: jest.fn().mockResolvedValue(refused), getTransaction })
+    return invokeAsFeePayer({
+      contractId: TARGET_CONTRACT_ID,
+      method: 'transfer',
+      args: [],
+      feePayerKeypair: FEE_PAYER_KP,
+      rpcUrl: RPC_URL,
+      networkPassphrase: Networks.TESTNET,
+    }).catch((err: unknown) => err)
+  }
+
+  // Breaks: a payment that went through is called failed, and paid again.
+  it('went through when the network has it', async () => {
+    const sent = send(jest.fn().mockResolvedValueOnce({ status: 'NOT_FOUND' }).mockResolvedValue({ status: 'SUCCESS' }))
+    await jest.advanceTimersByTimeAsync(1_100)
+    expect(await sent).toBe(FAKE_TX_HASH)
+  })
+
+  it('is not known when the network does not have it, and is not waited for long', async () => {
+    const look = jest.fn().mockResolvedValue({ status: 'NOT_FOUND' })
+    const sent = send(look)
+    await jest.runAllTimersAsync()
+    expect(await sent).toMatchObject({ name: 'UnconfirmedTransactionError', message: UNCONFIRMED_MESSAGE })
+    expect(look).toHaveBeenCalledTimes(SEQUENCE_USED_POLLS)
+  })
+})
+
+describe('how long a transaction is waited for', () => {
+  it('is valid for long enough to survive a slow phone connection', () => {
+    expect(TX_VALID_SECONDS).toBeGreaterThanOrEqual(60)
+    // Not so long that a signed transaction lingers.
+    expect(TX_VALID_SECONDS).toBeLessThanOrEqual(180)
+  })
+
+  it('is waited for longer than it is valid, so giving up means it did not happen', () => {
+    expect(TX_WAIT_POLLS).toBeGreaterThan(TX_VALID_SECONDS)
+  })
+
+  it('tells the person what to do, not to "check status manually"', () => {
+    expect(TX_NOT_SEEN_MESSAGE).toMatch(/Check your balance/)
+    expect(TX_NOT_SEEN_MESSAGE).not.toMatch(/manually/)
   })
 })

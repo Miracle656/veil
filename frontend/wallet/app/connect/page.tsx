@@ -23,6 +23,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 
 import { ConnectInvoke } from '@/components/ConnectInvoke'
+import { TxLink } from '@/components/ui/Job'
 import {
   getConnectApp,
   isAllowedContract,
@@ -34,7 +35,7 @@ import {
   type ConnectApp,
   type PendingConnect,
 } from '@/lib/connect'
-import { ALLOW_DEMO_APP, answer, clearPending, readPending, writePending } from '@/lib/connectWindow'
+import { ALLOW_DEMO_APP, answer, clearPending, markSent, readPending, writePending } from '@/lib/connectWindow'
 import { getAssetIssuer } from '@/lib/assets'
 import { getNetworkName } from '@/lib/network'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
@@ -54,7 +55,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem 1rem' }}>
       <div className="card" style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
-        <p style={{ fontSize: '0.75rem', letterSpacing: '0.08em', textTransform: 'uppercase', opacity: 0.55 }}>
+        <p style={{ fontSize: '0.8125rem', fontWeight: 600, opacity: 0.6 }}>
           Veil Connect
         </p>
         {children}
@@ -112,6 +113,12 @@ function Connect() {
       return
     }
 
+    // The timeout below is only for an app that never sends anything. Once a
+    // request has been accepted it must not fire: the person may read the
+    // screen for as long as they like.
+    let timer: number | undefined
+    let accepted = false
+
     const onMessage = (event: MessageEvent) => {
       // The browser vouches for `origin`. Nothing else in the message does.
       if (event.source !== opener || !isAllowedOrigin(found, event.origin)) return
@@ -120,6 +127,8 @@ function Connect() {
       const parsed = parseConnectRequest(raw)
       if (!parsed.ok) { setProblem(parsed.reason); return }
       const next: PendingConnect = { appId: found.id, origin: event.origin, request: parsed.request }
+      accepted = true
+      window.clearTimeout(timer)
       writePending(next)
       setPending(next)
     }
@@ -131,7 +140,8 @@ function Connect() {
       try { opener.postMessage(readyMessage(), origin) } catch { /* not that origin */ }
     }
 
-    const timer = window.setTimeout(() => {
+    timer = window.setTimeout(() => {
+      if (accepted) return
       setProblem((current) => current ?? `${found.name} did not send a request. Close this window and try again.`)
     }, REQUEST_TIMEOUT_MS)
 
@@ -146,11 +156,14 @@ function Connect() {
     window.setTimeout(() => { try { window.close() } catch { /* stays open */ } }, 600)
   }, [])
 
-  const cancel = useCallback(() => {
+  const leave = useCallback((message: string) => {
     if (pending) answer(pending, { ok: false, error: 'cancelled' })
     clearPending()
-    close('Cancelled. You can close this window.')
+    close(message)
   }, [pending, close])
+  const cancel = useCallback(() => leave('Cancelled. You can close this window.'), [leave])
+  // The app is told what it is told when the window is closed.
+  const leaveSent = useCallback(() => leave('You can close this window.'), [leave])
 
   const shareAddress = useCallback(() => {
     if (!pending) return
@@ -214,6 +227,20 @@ function Connect() {
     return <Shell><Title>Waiting for the request…</Title></Shell>
   }
 
+  if (pending.sent) {
+    return (
+      <Shell>
+        <Title>This was sent, but it is not confirmed yet.</Title>
+        <p style={{ opacity: 0.8 }}>
+          {app.name} asked for it. It may still go through, so look it up before you do it again. {app.name} may say
+          that it was cancelled.
+        </p>
+        <p><TxLink hash={pending.sent.hash} network={pending.sent.network} /></p>
+        <button className="btn-gold" onClick={leaveSent}>Back to {app.name}</button>
+      </Shell>
+    )
+  }
+
   if (wallet !== 'open') {
     return (
       <Shell>
@@ -221,7 +248,7 @@ function Connect() {
         <p style={{ opacity: 0.8 }}>
           {wallet === 'locked'
             ? 'Unlock your wallet to continue. You will come back here straight after.'
-            : 'You do not have a Veil wallet in this browser yet. Create one with your fingerprint or face. It takes about a minute, and you will come back here straight after.'}
+            : 'You do not have a Veil wallet in this browser yet. Create one with a passkey, using your face, fingerprint or screen lock. It takes about a minute, and you will come back here straight after.'}
         </p>
         <button className="btn-gold" onClick={() => router.push(wallet === 'locked' ? '/lock' : '/')}>
           {wallet === 'locked' ? 'Unlock my wallet' : 'Create my wallet'}
@@ -270,6 +297,9 @@ function Connect() {
           request={request}
           wallet={address}
           onCancel={cancel}
+          onSending={(hash) => markSent(pending, hash)}
+          onNotSent={() => writePending(pending)}
+          onUnconfirmed={() => setPending(readPending())}
           onDone={(result) => {
             const delivered = answer(pending, result)
             clearPending()

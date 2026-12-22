@@ -50,7 +50,10 @@ passkey.
 - Call from a click or tap. Browsers block a window opened any other way.
 - A call rejects with an error whose `code` is `cancelled` (the person closed
   the window or pressed Cancel), `refused` (Veil would not take the request,
-  see `message`), or `blocked` (the browser blocked the window).
+  see `message`), or `blocked` (the browser blocked the window). `cancelled`
+  does not prove that nothing was sent: when the network has not confirmed a
+  payment or a call yet, the person can still go back to you. Look on chain
+  before you ask them to do it again.
 - One payment may be at most 1000 (USDC or XLM) during the pilot.
 - When adding naira, the person can choose to receive USDC: Veil swaps the
   delivered XLM for them in the same flow.
@@ -87,6 +90,9 @@ credit anything:
    or fewer** (a text memo holds no more). A longer reference is not cut to
    fit: no memo is written and `memo` in the result is `null`. Keep references
    short, and keep personal details out of them, because a memo is public.
+   - Stellar takes no memo on a payment to a `C…` contract, so that payment
+     never has one and `memo` is `null`. Its hash does not say which order it
+     is for. Use a `G…` address if your server has to know that from the chain.
 5. Accept each hash **once**. Store it with the reference and refuse a repeat.
 6. Check `network` is `mainnet`.
 
@@ -157,10 +163,15 @@ approved.
 **What Veil refuses, whatever the contract does:**
 
 - a contract that is not registered for your app id on that network;
-- `approve` on any token (a standing allowance);
+- `approve` on any token (a standing allowance), except a short, capped one to
+  a contract the app has listed as a spender: the token is XLM or USDC, the
+  person's own address gives it, the amount is at most 1,000, and it ends within
+  150 ledgers (about twelve minutes). The person sees it next to the money that
+  leaves;
 - any call into the person's own wallet contract;
 - deploying a contract;
-- more than 1,000 XLM or 1,000 USDC leaving in one request;
+- more than 1,000 XLM or 1,000 USDC leaving in one request, counting every
+  transfer and every allowance in it together;
 - a call that needs approval from an address that is not the person's.
 
 If what the call would do changes between the screen the person read and the
@@ -190,17 +201,24 @@ only to the origin that asked. So nobody can ask for a payment in an app's
 name from a link in a chat or from another site.
 
 An app that calls contracts also lists them there, per network, each written
-in full. `invoke()` is refused for any contract not on the app's list.
+in full. `invoke()` is refused for any contract not on the app's list. An app
+whose call has to give a contract an allowance (Circle's token messenger takes
+USDC with `transfer_from`) also lists that spender, per network.
 
 Before adding an app, know who runs it and what it does. The app's users
 become Veil users, and their naira moves through Veil's payment provider.
 
-## Testing from your own machine (Stake-Sync)
+## Testing from your own machine
 
-While you build, use the app id `stakesync-test` from a page on
-`http://localhost:3000`. It talks to the live wallet, so payments are real:
-use small amounts. People see the name "Stake-Sync (test)". On your live site
-use `stakesync`. The test id is removed when the pilot goes live.
+While you build, use your test app id from a page on your own machine. It
+talks to the live wallet on mainnet, so payments are real: use small amounts.
+People see "(test)" after the app's name. On your live site use the live id.
+A test id is removed when the partner goes live.
+
+| Partner | Live id | Test id | Test page |
+|---|---|---|---|
+| Stake-Sync | `stakesync` | `stakesync-test` | `http://localhost:3000` |
+| Santa | `santa` | `santa-test` | `http://localhost:8791` |
 
 ## Trying it locally
 

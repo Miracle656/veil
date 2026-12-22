@@ -125,6 +125,9 @@
        * Argument types: address, bool, u32, i32, u64, i64, u128, i128, string,
        * symbol, bytes (hex). Pass large numbers as strings.
        *
+       * A struct is { type: 'struct', fields: [{ name, type, value }, ...] }: named
+       * fields, each one single value (no struct inside a struct).
+       *
        * Resolves with { hash, network, contract, method, signer, from, result }.
        * `signer` is the C… wallet that approved. `from` is the G… account that
        * carried the transaction. `result` is the contract's return value as
@@ -136,6 +139,16 @@
         var given = call.args || []
         for (var i = 0; i < given.length; i++) {
           var a = given[i] || {}
+          if (a.type === 'struct') {
+            var fields = []
+            var given_fields = a.fields || []
+            for (var j = 0; j < given_fields.length; j++) {
+              var f = given_fields[j] || {}
+              fields.push({ name: f.name, type: f.type, value: f.value === undefined || f.value === null ? f.value : String(f.value) })
+            }
+            args.push({ type: 'struct', fields: fields })
+            continue
+          }
           args.push({ type: a.type, value: a.value === undefined || a.value === null ? a.value : String(a.value) })
         }
         return open(appId, { type: 'invoke', contract: call.contract, method: call.method, args: args })

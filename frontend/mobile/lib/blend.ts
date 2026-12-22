@@ -62,6 +62,8 @@ function blendNet(): Network {
 export const DEFAULT_BLEND_MAINNET_POOL_ID =
   'CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD';
 
+export const BLEND_FIXED_V2_MAINNET_POOL_ID = DEFAULT_BLEND_MAINNET_POOL_ID;
+
 const DEFAULT_POOL_IDS: Record<'mainnet' | 'testnet', string> = {
   mainnet: DEFAULT_BLEND_MAINNET_POOL_ID,
   testnet: '',
@@ -120,6 +122,22 @@ export function earnAssetFor(assetId: string): EarnAsset | null {
   const usdc = new Asset('USDC', usdcIssuer);
   if (assetId === usdc.contractId(net.networkPassphrase)) return 'USDC';
   return null;
+}
+
+/**
+ * Whether an agent invest intent targets a Blend lending-pool deposit on the
+ * active network, as opposed to a general issued-asset purchase (e.g. USDY).
+ */
+export function isBlendDepositIntent(
+  intent: { code?: string; issuer?: string; asset?: { code: string; issuer: string } },
+  network = getNetwork()
+): boolean {
+  const code = (intent.code ?? intent.asset?.code ?? '').trim().toUpperCase();
+  const issuer = (intent.issuer ?? intent.asset?.issuer ?? '').trim();
+  if (!code) return false;
+  if (code === 'XLM') return issuer === '';
+  if (code === 'USDC') return issuer !== '' && issuer === usdcIssuerFor(network.name);
+  return false;
 }
 
 /**

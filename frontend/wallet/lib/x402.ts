@@ -22,11 +22,17 @@
  *     request. Anything else is refused and nothing is signed.
  *   - The signature expires within the timeout the server asked for.
  *
- * The payer is the spending account (a classic G… account whose key this
- * browser holds). A passkey smart wallet cannot pay x402 directly today: the
- * scheme's signature shape is an ed25519 account's. Money reaches the
- * spending account from the wallet under the assistant's allowance, which the
- * wallet contract caps on chain (lib/assistantAllowance.ts).
+ * The payer is either of two kinds of account:
+ *
+ *   - The spending account, a classic G… account whose key this browser
+ *     holds. Money reaches it from the v1 wallet under the assistant's
+ *     allowance, which that wallet contract caps on chain
+ *     (lib/assistantAllowance.ts).
+ *   - A Veil v2 wallet, a contract (C…) account, which signs the permission
+ *     its own way: for an agent, with the agent's key under its allowance,
+ *     which the wallet limits on chain (lib/v2/agentLimits.ts). The reference
+ *     facilitator cannot settle such a payment yet, so it goes to Veil's own
+ *     (lib/x402Facilitator.ts).
  *
  * Wire format, from the x402 v2 HTTP transport and the Stellar exact scheme:
  * each header carries base64 of a JSON object.
@@ -45,6 +51,8 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk'
+
+import { contractErrors } from './v2/submit'
 
 export const X402_VERSION = 2
 export const HEADER_PAYMENT_REQUIRED = 'PAYMENT-REQUIRED'
@@ -108,19 +116,41 @@ export interface SettlementResponse {
 /** What the person allows. Nothing outside it is ever signed. */
 export interface X402Policy {
   network: X402StellarNetwork
-  /** The one token that may be spent, by contract id (USDC's, from the verified registry). */
+  /** The one token that may be spent, by contract id (USDC's or EURC's, from the verified registry). */
   asset: string
+  /** The token's name, for people: "USDC". */
+  assetName?: string
   /** The most one request may cost, in the token's smallest unit. */
   maxAmountUnits: bigint
 }
 
-/** A refusal, with a sentence a person can read. Nothing was signed. */
+/**
+ * A refusal, with a sentence a person can read. Nothing was sent. `detail`,
+ * when present, is the network's own reason, with any contract error codes.
+ */
 export class X402Refused extends Error {
-  constructor(message: string, readonly code: string) {
+  constructor(message: string, readonly code: string, readonly detail?: string) {
     super(message)
     this.name = 'X402Refused'
   }
 }
+
+/**
+ * A contract account that pays: its address, and how it signs the one
+ * permission (an authorization entry, valid until `expirationLedger`).
+ */
+export interface ContractPayer {
+  address: string
+  authorize: (entry: xdr.SorobanAuthorizationEntry, expirationLedger: number) => Promise<xdr.SorobanAuthorizationEntry>
+}
+
+/** Who pays: a classic account by its key, or a contract account by its signer. */
+export type X402Payer = Keypair | ContractPayer
+
+const isContractPayer = (payer: X402Payer): payer is ContractPayer =>
+  typeof (payer as ContractPayer).authorize === 'function'
+
+export const payerAddress = (payer: X402Payer): string => (isContractPayer(payer) ? payer.address : payer.publicKey())
 
 // ── Reading headers ─────────────────────────────────────────────────────────
 
@@ -214,7 +244,7 @@ export function offerProblem(offer: PaymentRequirements, policy: X402Policy): { 
     return { code: 'network', message: 'It asks to be paid on a different network from the one this wallet is on.' }
   }
   if (!StrKey.isValidContract(offer.asset) || offer.asset !== policy.asset) {
-    return { code: 'asset', message: 'It asks to be paid in a token other than USDC.' }
+    return { code: 'asset', message: `It asks to be paid in a token other than ${policy.assetName ?? 'the one you chose'}.` }
   }
   // A classic account only. A contract as the recipient is not what this scheme pays.
   if (!StrKey.isValidEd25519PublicKey(offer.payTo)) {
@@ -286,20 +316,23 @@ function transferArgs(payer: string, offer: PaymentRequirements): xdr.ScVal[] {
  */
 export async function buildSignedTransfer(input: {
   offer: PaymentRequirements
-  payer: Keypair
+  payer: X402Payer
   networkPassphrase: string
   latestLedger: number
   nonce: bigint
 }): Promise<{ transaction: Transaction; expirationLedger: number }> {
   const { offer, payer, networkPassphrase, latestLedger, nonce } = input
-  const payerAddress = payer.publicKey()
-  const args = transferArgs(payerAddress, offer)
+  const from = payerAddress(payer)
+  if (isContractPayer(payer) && !StrKey.isValidContract(from)) {
+    throw new X402Refused('The paying wallet is not a contract account.', 'self_check')
+  }
+  const args = transferArgs(from, offer)
   const expirationLedger = signatureExpirationLedger(latestLedger, offer.maxTimeoutSeconds)
 
   const unsigned = new xdr.SorobanAuthorizationEntry({
     credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
       new xdr.SorobanAddressCredentials({
-        address: Address.fromString(payerAddress).toScAddress(),
+        address: Address.fromString(from).toScAddress(),
         nonce: xdr.Int64.fromString(nonce.toString()),
         signatureExpirationLedger: 0,
         signature: xdr.ScVal.scvVoid(),
@@ -317,7 +350,13 @@ export async function buildSignedTransfer(input: {
       subInvocations: [],
     }),
   })
-  const signed = await authorizeEntry(unsigned, payer, expirationLedger, networkPassphrase)
+  const signed = isContractPayer(payer)
+    ? await payer.authorize(unsigned, expirationLedger)
+    : await authorizeEntry(unsigned, payer, expirationLedger, networkPassphrase)
+  // The signer chooses nothing: the expiry signed must be the one asked for.
+  if (signed.credentials().address().signatureExpirationLedger() !== expirationLedger) {
+    throw new X402Refused('The payment was signed for a different expiry. Nothing was sent.', 'self_check')
+  }
 
   const source = new Account(PLACEHOLDER_SOURCE, '0')
   const built = new TransactionBuilder(source, { fee: '100', networkPassphrase })
@@ -435,7 +474,7 @@ export interface PreparedPayment {
 export async function preparePayment(input: {
   required: PaymentRequired
   policy: X402Policy
-  payer: Keypair
+  payer: X402Payer
   networkPassphrase: string
   server: SorobanRpc.Server
   latestLedger: number
@@ -450,16 +489,26 @@ export async function preparePayment(input: {
     nonce: input.nonce ?? randomNonce(),
   })
   const xdrText = transaction.toEnvelope().toXDR('base64')
-  assertMatchesOffer(xdrText, offer, input.payer.publicKey(), input.networkPassphrase)
+  const from = payerAddress(input.payer)
+  assertMatchesOffer(xdrText, offer, from, input.networkPassphrase)
 
   // With the signed permission attached the network checks the signature and
-  // the balance for real. A payment that would fail is stopped here.
+  // the balance for real, and a contract account applies its own rules. A
+  // payment that would fail is stopped here.
   const sim = await input.server.simulateTransaction(transaction)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new X402Refused('The payment would not go through. Check the spending account has enough USDC.', 'would_fail')
+    const codes = contractErrors(sim.events ?? []).filter((code) => !sim.error.includes(code))
+    const detail = `${sim.error}${codes.length ? ` (${codes.join(', ')})` : ''}`
+    throw new X402Refused(
+      isContractPayer(input.payer)
+        ? 'The wallet refused this payment.'
+        : `The payment would not go through. Check the spending account has enough ${input.policy.assetName ?? 'of that token'}.`,
+      'would_fail',
+      detail,
+    )
   }
   const assembled = SorobanRpc.assembleTransaction(transaction, sim).build()
-  assertMatchesOffer(assembled.toEnvelope().toXDR('base64'), offer, input.payer.publicKey(), input.networkPassphrase)
+  assertMatchesOffer(assembled.toEnvelope().toXDR('base64'), offer, from, input.networkPassphrase)
 
   return {
     offer,
@@ -504,7 +553,8 @@ export function payableUrl(input: string): URL {
 }
 
 export interface X402FetchResult {
-  response: Response
+  /** Null when the payment was handed over and no answer came: it may have been taken. */
+  response: Response | null
   /** Set when a payment was made for this request. */
   paid: { offer: PaymentRequirements; settlement: SettlementResponse | null } | null
 }
@@ -519,7 +569,7 @@ export async function fetchWithPayment(input: {
   url: string
   init?: RequestInit
   policy: X402Policy
-  payer: Keypair
+  payer: X402Payer
   networkPassphrase: string
   server: SorobanRpc.Server
   latestLedger: () => Promise<number>
@@ -549,7 +599,8 @@ export async function fetchWithPayment(input: {
 
   const headers = new Headers(input.init?.headers)
   headers.set(HEADER_PAYMENT_SIGNATURE, prepared.header)
-  const second = await doFetch(url.toString(), { ...base, headers })
+  const second = await doFetch(url.toString(), { ...base, headers }).catch(() => null)
+  if (!second) return { response: null, paid: { offer: prepared.offer, settlement: null } }
   return {
     response: second,
     paid: { offer: prepared.offer, settlement: parseSettlement(second.headers.get(HEADER_PAYMENT_RESPONSE)) },

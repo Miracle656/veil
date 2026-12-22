@@ -518,8 +518,7 @@ describe('LP position recognition and valuation', () => {
       }),
     )
 
-    expect(html).toContain('LP Positions')
-    expect(html).toContain('LP Position')
+    expect(html).toContain('LP positions')
     expect(html).toContain('XLM / USDC')
     expect(html).toContain('500 XLM + 50 USDC')
     expect(html).toContain('5.00% of pool')
@@ -536,20 +535,19 @@ describe('LP position recognition and valuation', () => {
 
   // ── Web pools page placeholder audit ──────────────────────────────────────
 
-  it('web pools page has no hardcoded pool data, shows account load errors, full pool IDs, CODE:ISSUER, and original defaults', () => {
-    const poolsPagePath = path.resolve(__dirname, '../../app/pools/page.tsx')
-    const source = fs.readFileSync(poolsPagePath, 'utf8')
+  it('web pools page reads live pools, shows load errors, links each pool, and has no hardcoded pool data', () => {
+    const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../..', file), 'utf8')
+    const list = read('lib/pools/list.ts')
+    const ticket = read('components/pools/PoolTicket.tsx')
+    const yours = read('components/pools/YourPools.tsx')
+    const source = [read('app/pools/page.tsx'), list, ticket, yours].join('\n')
 
-    // Must fetch live pools from Horizon, use lpPositions, show full pool IDs,
-    // surface account load errors, and keep CODE:ISSUER + original defaults
-    expect(source).toContain('/liquidity_pools')
-    expect(source).toContain("from '@/lib/lpPositions'")
-    expect(source).toContain('canonicalAssetKey(selectedPool.reserves[0].meta)')
-    expect(source).toContain('accountLoadError')
-    expect(source).toContain('value={pos.poolId}')
-    expect(source).not.toContain('shortPoolId(pos.poolId)')
-    expect(source).toContain("useState('1')")
-    expect(source).toContain("useState('0')")
+    // Each pool is read from Horizon by its own id, and each links to the whole of it: its id and its tokens' issuers.
+    expect(list).toContain('fetchHorizonLiquidityPool(horizonUrl, id)')
+    expect(list).toContain("from '../lpPositions'")
+    expect(ticket).toContain("explorer('liquidity-pool', pool.id)")
+    expect(yours).toContain("explorer('liquidity-pool', id)")
+    expect(source).toContain('What you have in the pools could not be read just now.')
 
     // Must not contain hardcoded pool fixtures, invented APRs, or fabricated share counts
     expect(source).not.toMatch(/\bconst\s+POOLS\s*[:=]/)

@@ -369,10 +369,12 @@ describe('retryWhileBusy', () => {
 
   it('waits and tries again when the payment service is busy, then succeeds', async () => {
     const waits: number[] = []
-    const request = jest.fn().mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockResolvedValue('order')
+    const request = jest.fn().mockRejectedValueOnce(busy()).mockResolvedValue('order')
     await expect(retryWhileBusy(request, { wait: async (ms) => void waits.push(ms) })).resolves.toBe('order')
-    expect(request).toHaveBeenCalledTimes(3)
-    expect(waits).toEqual(BUSY_RETRY_DELAYS_MS.slice(0, 2))
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(waits).toEqual(BUSY_RETRY_DELAYS_MS)
+    // One patient retry only: more requests add to the provider's refusals.
+    expect(BUSY_RETRY_DELAYS_MS).toHaveLength(1)
   })
 
   it('gives up after the last wait and throws the busy error', async () => {

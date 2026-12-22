@@ -6,6 +6,8 @@ import type { NairaCoin } from '@/lib/ngn'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { fetchPlatformFee, type PlatformFee } from '@/lib/platformFee'
 import { spendableNativeXlm } from '@/lib/reserves'
+import { submitClassic } from '@/lib/submitClassic'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const Server = Horizon.Server
 
@@ -30,8 +32,11 @@ export async function previewBillSpendFee(params: {
   amount: string | number
   coin: NairaCoin
   feePayerAddress: string | null
+  /** A payment Veil has chosen to carry free, such as airtime in December. */
+  noVeilFee?: boolean
 }): Promise<PlatformFee | null> {
   const { amount, coin, feePayerAddress } = params
+  if (params.noVeilFee) return null
   const amountNumber = Number(amount)
   if (!feePayerAddress || !Number.isFinite(amountNumber) || amountNumber <= 0) return null
 
@@ -67,6 +72,8 @@ export async function previewBillSpendFee(params: {
  * Destination is the classic `G…` address returned by the bill reservation.
  * The payment signs with the fee-payer passkey, applying the Veil platform fee as an
  * additional payment operation when the balance covers both.
+ *
+ * Throws an UnconfirmedTransactionError when it was sent and may have gone through.
  */
 export async function sendBillPayment(params: {
   destination: string
@@ -74,6 +81,8 @@ export async function sendBillPayment(params: {
   coin: NairaCoin
   signerSecret: string
   skipPasskey?: boolean
+  /** A payment Veil has chosen to carry free. Must match what the preview was told. */
+  noVeilFee?: boolean
 }): Promise<string> {
   const { destination, amount, coin, signerSecret, skipPasskey = false } = params
   const amountNumber = Number(amount)
@@ -120,10 +129,10 @@ export async function sendBillPayment(params: {
       asset,
       amount: String(amountNumber),
     }))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
 
   // Append platform fee if affordable
-  const platformFee = await fetchPlatformFee(coin.toUpperCase(), amountNumber)
+  const platformFee = params.noVeilFee ? null : await fetchPlatformFee(coin.toUpperCase(), amountNumber)
   if (platformFee) {
     const feeHeld = (account.balances as HorizonBalance[]).find((b) =>
       platformFee.assetIssuer === null
@@ -147,6 +156,5 @@ export async function sendBillPayment(params: {
 
   const tx = builder.build()
   tx.sign(feePayerKp)
-  const result = await horizonServer.submitTransaction(tx)
-  return result.hash
+  return submitClassic(horizonServer, tx)
 }

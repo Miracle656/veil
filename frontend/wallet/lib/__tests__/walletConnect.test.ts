@@ -120,7 +120,7 @@ let rpc: {
   getLatestLedger: jest.SpyInstance
   getAccount: jest.SpyInstance
   sendTransaction: jest.SpyInstance
-  getContractData: jest.SpyInstance
+  getLedgerEntries: jest.SpyInstance
 }
 let passkey: jest.Mock
 let txSign: jest.SpyInstance
@@ -266,8 +266,8 @@ async function load(opts: { init?: boolean } = {}) {
     sendTransaction: jest
       .spyOn(proto, 'sendTransaction')
       .mockResolvedValue({ status: 'PENDING', hash: 'c'.repeat(64) }),
-    // getDeploymentState reads the contract instance; resolving means deployed.
-    getContractData: jest.spyOn(proto, 'getContractData').mockResolvedValue({}),
+    // On testnet a contract instance being there means deployed.
+    getLedgerEntries: jest.spyOn(proto, 'getLedgerEntries').mockResolvedValue({ entries: [{}] }),
   }
   txSign = jest.spyOn(sdk.Transaction.prototype, 'sign')
 
@@ -464,10 +464,20 @@ describe('requests that are refused before anything is signed', () => {
   it('stops with the activation message when the wallet contract is not deployed', async () => {
     // __check_auth runs on chain; a passkey signature for a contract that does not
     // exist is guaranteed to be rejected, so the user is not asked for one.
-    rpc.getContractData.mockRejectedValue(new Error('HostError: Error(Storage, MissingValue)'))
+    rpc.getLedgerEntries.mockResolvedValue({ entries: [] })
     await wc.handleSignXdrRequest(request('stellar_signXDR', dappTxXdr()))
     expect(lastResponse().error.code).toBe(5000)
     expect(lastResponse().error.message).toContain(feePayer.publicKey())
+    expect(passkey).not.toHaveBeenCalled()
+    expectNothingSigned()
+  })
+
+  it('stops at a wallet that is not set up for this website, before asking for a passkey', async () => {
+    const deployment = require('../walletDeployment') as typeof import('../walletDeployment')
+    const message = deployment.otherSettingsMessage(WALLET)
+    jest.spyOn(deployment, 'getUsableDeployment').mockRejectedValue(new deployment.WalletSettingsError(message))
+    await wc.handleSignXdrRequest(request('stellar_signXDR', dappTxXdr()))
+    expect(lastResponse().error).toEqual({ code: 5000, message })
     expect(passkey).not.toHaveBeenCalled()
     expectNothingSigned()
   })

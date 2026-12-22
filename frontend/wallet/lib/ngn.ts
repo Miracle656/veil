@@ -31,8 +31,10 @@
 
 import { walletLocal } from './walletStorage'
 import { getNetworkName } from './network'
+import { WRAITH_DIRECT_URL, wraithBase, wraithReady } from './wraithBase'
 
-const BASE_URL = process.env.NEXT_PUBLIC_WRAITH_URL?.replace(/\/+$/, '') ?? ''
+// Direct, or through this site when the backend's host cannot be reached: see wraithBase.ts.
+const BASE_URL = WRAITH_DIRECT_URL
 
 /** Matches wraith's own per-operation ceiling, retries included. */
 const TIMEOUT_MS = 40_000
@@ -42,6 +44,14 @@ export class NairaUnavailable extends Error {}
 
 /** Thrown when wraith did not answer in time. */
 export class NairaTimeout extends Error {}
+
+/**
+ * Thrown when the request never got an answer at all: the phone was offline,
+ * the connection dropped, or the backend was restarting. The browser reports
+ * all of these as a bare `TypeError: Failed to fetch`. It says nothing about
+ * what was sent, so a screen must not present it as a rejection of it.
+ */
+export class NairaUnreachable extends Error {}
 
 /**
  * Strip the provider's name out of anything a user will read.
@@ -59,7 +69,18 @@ export function withoutProviderName(message: string): string {
 }
 
 /** Waits between tries when the payment service says it is busy. */
-export const BUSY_RETRY_DELAYS_MS = [2_000, 4_000, 6_000]
+export const BUSY_RETRY_DELAYS_MS = [8_000]
+
+/**
+ * What to say when the payment service is still busy after waiting.
+ *
+ * Measured on 2026-11-30: its refusals of new orders do not clear in seconds
+ * and come with no "try again in". Sending more requests only adds to them,
+ * so there is one patient retry, and then the person is told how long to
+ * leave it.
+ */
+export const BUSY_ORDER_MESSAGE =
+  'The payment service is busy right now and is not taking new orders. Wait about 20 minutes, then try once. Pressing again sooner makes the wait longer.'
 
 /**
  * Whether an error is the payment service's own "too many requests".
@@ -151,7 +172,7 @@ async function call<T>(
     try {
       return await attempt<T>(path, init)
     } catch (err) {
-      const transient = err instanceof NairaUnavailable
+      const transient = err instanceof NairaUnavailable || err instanceof NairaUnreachable
       const delay = RETRY_DELAYS_MS[i]
       if (
         !repeatable
@@ -173,7 +194,9 @@ async function attempt<T>(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const res = await fetch(`${BASE_URL}${path}`, {
+    // Which way to go is settled before the request, never by sending it twice.
+    await wraithReady()
+    const res = await fetch(`${wraithBase()}${path}`, {
       method: init.method ?? 'GET',
       signal: controller.signal,
       headers: {
@@ -204,6 +227,10 @@ async function attempt<T>(
     if (err instanceof NairaUnavailable) throw err
     if ((err as Error)?.name === 'AbortError') {
       throw new NairaTimeout('The service did not respond in time.')
+    }
+    // fetch rejects with a TypeError only when no response arrived.
+    if (err instanceof TypeError) {
+      throw new NairaUnreachable('Could not reach the service.')
     }
     throw err
   } finally {

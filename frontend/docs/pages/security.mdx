@@ -76,7 +76,7 @@ The table below summarises key threats at a glance. See the full **[Threat Model
 
 | Threat | Mitigation | Notes |
 |---|---|---|
-| Stolen device | Biometric required at sign time | Attacker still needs fingerprint/face |
+| Stolen device | Biometric required at sign time | Attacker still needs the face, fingerprint or PIN |
 | Malware on device | Secure enclave isolation | JS cannot access private key |
 | Phishing (wrong origin) | WebAuthn origin binding | Authenticator embeds origin in `clientDataJSON`; contract can validate |
 | Signature replay | Challenge binding to `signature_payload` | Each tx has unique payload |

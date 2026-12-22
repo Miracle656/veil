@@ -3,13 +3,15 @@
 import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { LockKeyhole, Fingerprint, AlertCircle } from 'lucide-react'
+import { Shout } from '@/components/defi/Shout'
+import { Front } from '@/components/ui/Front'
 import { computeWalletAddress, useInvisibleWallet } from '@veil/sdk'
 import { ensureFeePayer } from '@/lib/feePayer'
 import { FEE_PAYER_PRF_SALT, type PrfEvaluator } from '@veil/prf'
 import { getNetwork, getNetworkName, walletConfig } from '@/lib/network'
 import { adoptPasskeyFromOtherNetwork, walletLocal, walletSession } from '@/lib/walletStorage'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { takeUnlockReturn } from '@/lib/unlockReturn'
 
 /**
  * The active network's wallet address for a stored passkey public key, or null.
@@ -54,6 +56,7 @@ export default function LockPage() {
   const handleUnlock = useCallback(async () => {
     setError(null)
     setIsUnlocking(true)
+    let unlocked = false
 
     try {
       // Step 1 — Require a real WebAuthn biometric assertion.
@@ -172,95 +175,42 @@ export default function LockPage() {
       // sessionStorage only — nothing plaintext is restored to localStorage, so
       // the lock actually protects the key at rest (ADR 0003, C3). Legacy wallets
       // restore from localStorage without a prompt. Best-effort — a failure here
-      // must not block entry to the dashboard.
+      // must not block entry to the wallet.
       await ensureFeePayer(prfEvaluator).catch(() => null)
 
-      router.replace('/dashboard')
+      // Back to the page that was opened, or Home. The page is given once, so
+      // the button stays busy until this screen is left.
+      unlocked = true
+      router.replace(takeUnlockReturn() ?? '/dashboard')
 
     } catch (err: unknown) {
       setError(passkeyErrorMessage(err))
     } finally {
-      setIsUnlocking(false)
+      if (!unlocked) setIsUnlocking(false)
     }
   }, [wallet, router])
 
+  const busy = isUnlocking || wallet.isPending
+
   return (
-    <div
-      className="wallet-shell"
-      style={{ justifyContent: 'center', alignItems: 'center', padding: '2rem 1.25rem' }}
-    >
-      <div style={{ maxWidth: 400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2.5rem' }}>
-        {/* The switcher must sit inside a landmark (axe "region" rule), so it
-            lives inside the main below rather than above it. */}
-
-        <header style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'center' }}>
-           {/* Veil wordmark — Anton ALL CAPS per Stellar brand manual */}
-        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '2rem', letterSpacing: '0.08em', color: 'var(--gold)', userSelect: 'none' }}>
-          VEIL
-        </span>
-        </header>
-       
-        <main style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: '2rem 1.25rem' }}>
-        <div style={{ width: '100%', maxWidth: 260, margin: '0 auto 1.75rem' }}>
-          <NetworkSwitcher />
-        </div>
-        {/* Lock card */}
-        <div
-          className="card"
-          style={{ maxWidth:400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2.5rem'}}
-        >
-          {/* Lock icon */}
-          <div style={{
-            width: 64, height: 64, borderRadius: '50%',
-            background: 'var(--surface-md)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <LockKeyhole size={28} color="rgba(246,247,248,0.6)" strokeWidth={1.5} />
-          </div>
-
-          {/* Copy — heading uses Lora SemiBold Italic per brand */}
-          <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
-            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem', color: 'var(--off-white)' }}>
-              Wallet locked
-            </h1>
-            <p className='text-muted'>
-              Your session was locked after a period of inactivity.
-              <br />
-              Verify your identity to continue.
-            </p>
-          </div>
-
-          {/* Error state */}
-          {error && (
-            <div style={{
-              width: '100%', display: 'flex', alignItems: 'flex-start', gap: '0.625rem',
-              borderRadius: 12, background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.20)',
-              padding: '0.75rem 1rem',
-            }}>
-              <AlertCircle size={16} color="rgba(252,165,165,1)" strokeWidth={1.5} style={{ flexShrink: 0, marginTop: 2 }} />
-              <p style={{ fontSize: '0.875rem', color: 'rgba(252,165,165,1)', lineHeight: 1.4 }}>{error}</p>
-            </div>
-          )}
-
-          {/* Unlock button — .btn-gold from globals.css */}
-          <button
-            type="button"
-            onClick={handleUnlock}
-            disabled={isUnlocking || wallet.isPending}
-            className="btn-gold"
-          >
-            <Fingerprint size={20} strokeWidth={1.5} />
-            {isUnlocking || wallet.isPending ? 'Verifying…' : 'Unlock with passkey'}
-          </button>
-
-          {/* Subtle hint */}
-          <p style={{ fontSize: '0.75rem', color: 'var(--color-muted)', textAlign: 'center' }}>
-            Your biometric is your key — no password needed.
+    <Front action={<NetworkSwitcher className="w-[212px]" />}>
+      <div className="veil-open" data-short>
+        <Shout lines={['Unlock your', 'wallet *']} thing="card" />
+        {/* This screen is both the way back in after the inactivity lock and the
+            first one for anyone returning with a wallet, so it does not claim
+            either reason. */}
+        <p className="veil-lead">
+          Use your passkey to open it. Veil also locks itself after a while with no activity.
+        </p>
+        <button type="button" onClick={handleUnlock} disabled={busy} className="veil-btn">
+          {busy ? 'Verifying…' : 'Unlock with passkey'}
+        </button>
+        {error && (
+          <p role="alert" className="veil-error">
+            {error}
           </p>
-        </div>
-        </main>
+        )}
       </div>
-    </div>
+    </Front>
   )
 }
-

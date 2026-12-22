@@ -33,7 +33,7 @@ describe('the origin mismatch a user actually hit', () => {
   it('names it instead of printing the host error', () => {
     const message = walletContractErrorMessage(REAL_ORIGIN_MISMATCH)
     expect(message).toBeTruthy()
-    expect(message).toMatch(/created/i)
+    expect(message).toMatch(/set up by the Veil mobile app/i)
     expect(message).toMatch(/cannot be signed here/i)
   })
 

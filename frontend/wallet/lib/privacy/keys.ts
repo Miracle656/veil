@@ -154,7 +154,7 @@ export function signPrivacyKeyDerivation(
 export async function isPrivacyRecoverySupported(evaluator?: PrfEvaluator): Promise<boolean> {
   const mode = getFeePayerMode()
   if (mode === null) return true // nothing established yet — no wallet to warn about
-  if (mode === 'legacy' || mode === 'random') return false
+  if (mode !== 'prf-raw' && mode !== 'prf-hkdf') return false
   // prf-raw / prf-hkdf are PRF-derived by definition; confirm the authenticator
   // still answers with a PRF (a synced passkey can move to a non-PRF device).
   const credentialId = walletLocal.getItem('invisible_wallet_key_id')

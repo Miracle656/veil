@@ -1,0 +1,121 @@
+name: DeFi contracts
+
+# The contracts-defi workspace (soroban-sdk 30): its tests and a release build
+# of each contract to wasm (the price guard and the perps market), on every
+# change to it, and on main a SEP-55 attestation of both wasms. No other
+# workflow covers it: ci.yml and contract-ci.yml build contracts/ only. The
+# workspace commits its Cargo.lock, so --locked builds against the same
+# dependencies as the deployed wasms.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'contracts-defi/**'
+      - '.github/workflows/contracts-defi.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'contracts-defi/**'
+      - '.github/workflows/contracts-defi.yml'
+  # To attest main's build again by hand, for example after a failed run.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: DeFi contracts - test and build
+    runs-on: ubuntu-latest
+    # id-token and attestations are for the SEP-55 attestation below, made on
+    # main only. Pull requests from forks get neither, and skip that step.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: contracts-defi
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The exact compiler the deployed wasm was built with
+      # (expected-hashes.json), so the rebuild below can match it byte for byte.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.100.1
+          targets: wasm32v1-none
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: contracts-defi
+
+      - name: Test
+        run: cargo test --locked
+
+      # check-sources.mjs reads every source before a deploy, with the guard's
+      # own rules; its tests hold it to them. Node comes with the runner.
+      - name: Deploy scripts
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+          node --test scripts/check-sources.test.mjs
+
+      # soroban-sdk 30 refuses a wasm build that the Stellar CLI did not start,
+      # so the contract is built the way it is deployed: `stellar contract build`.
+      - name: Install Stellar CLI
+        working-directory: .
+        run: |
+          stellar_version='30.0.1'
+          stellar_archive="stellar-cli-${stellar_version}-x86_64-unknown-linux-gnu.tar.gz"
+          stellar_url="https://github.com/stellar/stellar-cli/releases/download/v${stellar_version}/${stellar_archive}"
+          stellar_sha256='48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f'
+          stellar_tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$stellar_tmp_dir"' EXIT
+          curl -fsSL "$stellar_url" -o "$stellar_tmp_dir/$stellar_archive"
+          echo "$stellar_sha256  $stellar_tmp_dir/$stellar_archive" | sha256sum --check --status
+          mkdir -p "$HOME/.stellar/bin"
+          tar -xzf "$stellar_tmp_dir/$stellar_archive" -C "$stellar_tmp_dir"
+          install -m 0755 "$stellar_tmp_dir/stellar" "$HOME/.stellar/bin/stellar"
+          echo "$HOME/.stellar/bin" >> "$GITHUB_PATH"
+
+      # The tests build for the host with cfg(test); this catches code that
+      # only fails for the contract's real target. scripts/build.sh is the
+      # one build: it adds the SEP-55 metadata naming this repository.
+      - name: Build wasm
+        run: |
+          scripts/build.sh
+          scripts/build.sh veil-perps
+
+      - name: Wasm size
+        run: ls -l target/wasm32v1-none/release/*.wasm
+
+      # The build must give the hash recorded in expected-hashes.json, which
+      # is also the wasm deployed on testnet. A change to the contract updates
+      # both in the same pull request.
+      - name: Same wasm as recorded
+        run: |
+          ok=1
+          for wasm in veil_price_guard veil_perps; do
+            want="$(sed -n "s/.*\"$wasm.wasm\": \"\([0-9a-f]*\)\".*/\1/p" expected-hashes.json)"
+            have="$(sha256sum "target/wasm32v1-none/release/$wasm.wasm" | cut -d' ' -f1)"
+            echo "$wasm recorded $want"
+            echo "$wasm built    $have"
+            [ -n "$want" ] && [ "$want" = "$have" ] || ok=0
+          done
+          test "$ok" = 1
+
+      # SEP-55: GitHub attests that this run built this wasm from this commit.
+      # The wasm names this repository in its metadata, so anyone holding the
+      # deployed wasm can find the attestation: `stellar contract info build`.
+      # Only on main, and only after the hash check above has passed.
+      - name: Attest the build (SEP-55)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            contracts-defi/target/wasm32v1-none/release/veil_price_guard.wasm
+            contracts-defi/target/wasm32v1-none/release/veil_perps.wasm

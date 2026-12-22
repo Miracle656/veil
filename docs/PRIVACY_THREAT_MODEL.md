@@ -1,7 +1,7 @@
 # Privacy integration — STRIDE threat model
 
 **Status:** Draft · **Scope:** the Veil/Stellar Private Payments (SPP) integration · **Owner:** privacy wave (V131–V149)
-**Read alongside:** `docs/PRIVACY_COST.md` (costs, "integrate don't build"), `docs/adr/0003-fee-payer-key-from-webauthn-prf.md` (key derivation), the issue batch in `scripts/wave-issues-privacy.md`.
+**Read alongside:** `docs/PRIVACY_COST.md` (costs, "integrate don't build"), `docs/adr/0003-fee-payer-key-from-webauthn-prf.md` (key derivation), `docs/adr/0006-stealth-payments-veil-wallet.md` (stealth payments and wallet sweep linkage), the issue batch in `scripts/wave-issues-privacy.md`.
 
 **Reference conventions.** V-numbers point at the privacy wave issue definitions in [scripts/wave-issues-privacy.md](../scripts/wave-issues-privacy.md). Code references are `path:line` into this repo; `sdk/native/…` paths are upstream SPP code ([NethermindEth/stellar-private-payments](https://github.com/NethermindEth/stellar-private-payments)). Once the wave is published, repoint the V-number links at the GitHub issue URLs.
 
@@ -202,4 +202,4 @@ Ranked by what would hurt first:
 
 - Revisit on any privacy release, on SPP upstream updates that change derivation/storage/disclosure code, on any update to the pinned `shaibuafeez/stealth` reference commit (`faecde092149c21ee0d2cdfff17e04e538ba31e4`), and on the move to mainnet (the [maintainer go/no-go](../scripts/wave-issues-privacy.md#not-contributor-issues--maintainer-tasks)).
 - The strongest low-cost checks are the ones already in tests: `SPP_REQUIRED_METHODS` coverage ([`rpcFailover.test.ts:100`](../frontend/wallet/lib/__tests__/rpcFailover.test.ts)), the V132 cross-platform key vectors, and the ed25519 stealth hostile-input + reference-vector suites.
-- Report findings per [`SECURITY.md`](../SECURITY.md) (coordinated disclosure; `security@invisible-wallet.dev`). SPP-side findings go upstream to Nethermind.
+- Report findings per [`SECURITY.md`](../SECURITY.md) (coordinated disclosure, through GitHub private vulnerability reporting). SPP-side findings go upstream to Nethermind.

@@ -3,18 +3,19 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
-import { VeilMark } from '@/components/ui/VeilMark'
+import { Shout } from '@/components/defi/Shout'
+import { Front } from '@/components/ui/Front'
+import { Stage, WholeAddress, useStepFocus } from '@/components/ui/Job'
 import { OnboardingTutorial } from '@/components/OnboardingTutorial'
 import { useInvisibleWallet } from '@veil/sdk'
-import { ensureFeePayer } from '@/lib/feePayer'
+import { useContractAddress } from '@/hooks/useContractAddress'
+import { ensureFeePayer, getFeePayerMode } from '@/lib/feePayer'
 import { buildFriendbotUrl, getNetwork, walletConfig } from '@/lib/network'
 import { trackWalletCreated } from '@/lib/supabase'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { isIOSInAppBrowser, passkeyFailureMessage } from '@/lib/iosBrowser'
 // TODO(#1003): remove platform limitation warning when multi-origin contract ships
 import { WALLET_CREATION_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
-
-const network = getNetwork()
 
 type Step = 'landing' | 'registering' | 'deploying' | 'done'
 
@@ -26,7 +27,10 @@ export default function OnboardingPage() {
   const [inAppBrowser, setInAppBrowser] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [address, setAddress] = useState<string | null>(null)
+  const [spending, setSpending] = useState<string | null>(null)
+  const contract = useContractAddress(address)
   const [showTutorial, setShowTutorial] = useState(false)
+  const words = useStepFocus<HTMLDivElement>(step)
 
   useEffect(() => {
     // If a wallet already exists, go straight to the lock/unlock screen
@@ -80,7 +84,12 @@ export default function OnboardingPage() {
       // back to the legacy credential-ID derivation. ensureFeePayer persists the
       // seed per mode — PRF → sessionStorage only, legacy → localStorage.
       const established = await ensureFeePayer()
-      if (!established) throw new Error('Could not establish fee-payer key')
+      if (!established) {
+        // Asked and dismissed, when its passkey makes the key. Otherwise the passkey was not what was missing.
+        throw new Error(getFeePayerMode()?.startsWith('prf')
+          ? 'Your passkey was not used, so the wallet is not ready yet. Tap Create wallet again and approve it.'
+          : 'Veil could not make the key of your spending account in this browser, so the wallet is not ready yet.')
+      }
       signerKeypair = established
       const signerSecret = signerKeypair.secret()
 
@@ -100,7 +109,8 @@ export default function OnboardingPage() {
 
       // No deploy here. The wallet address is a pure function of the factory,
       // the network and the passkey's public key — `register` already computed
-      // and stored it — so it exists and can receive before the contract does.
+      // and stored it — so it is known before the contract is there. On mainnet
+      // this screen shows it once the contract is, and the spending address until then.
       // Deploying at creation put a brand new mainnet user in front of "fund
       // this signer account" before they had a wallet at all. The contract is
       // deployed on first use instead (lib/walletDeployment.ts), as on mobile.
@@ -109,6 +119,7 @@ export default function OnboardingPage() {
 
       walletSession.setItem('invisible_wallet_address', walletAddress)
       setAddress(walletAddress)
+      setSpending(signerKeypair.publicKey())
       setStep('done')
       success = true
 
@@ -123,8 +134,10 @@ export default function OnboardingPage() {
       setStep('landing')
     }
 
-    // Navigate outside try/catch so a routing error can't reset the page to 'landing'
-    if (success) {
+    // Navigate outside try/catch so a routing error can't reset the page to 'landing'.
+    // On mainnet the screen stays until "Open wallet" is pressed: it says which
+    // address to receive with, and that takes longer than a moment to read.
+    if (success && getNetwork().name !== 'mainnet') {
       await new Promise(r => setTimeout(r, 1200))
       router.push('/dashboard')
     }
@@ -135,165 +148,89 @@ export default function OnboardingPage() {
   }
 
   return (
-    <>
-    <main>
+    <Front>
       {showTutorial && <OnboardingTutorial onComplete={handleTutorialComplete} />}
-      <div
-        className="wallet-shell"
-        style={{ justifyContent: 'center', alignItems: 'center', padding: '2rem 1.25rem', minHeight: '100dvh' }}
-      >
-        <div style={{ maxWidth: 400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+      <div ref={words} className="veil-open">
+        {/* The same first line as the website, so a visitor who tapped "Create
+            a wallet" there lands on the same promise. */}
+        <Shout lines={['The passkey wallet', 'for everyday * money', 'on Stellar *']} thing={['card', 'XLM']} />
 
-          {/* ── Hero ── */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2rem', marginBottom: '3rem', textAlign: 'center' }}>
-
-            {/* Biometric pulse ring */}
-            <div className="biometric-pulse" style={{ width: 96, height: 96 }}>
-              <VeilMark size={64} />
-            </div>
-
-            {/* Headline + lede */}
-            <div>
-              <h1
-                style={{
-                  fontFamily: 'Lora, Georgia, serif',
-                  fontWeight: 600,
-                  fontStyle: 'italic',
-                  fontSize: 'clamp(1.75rem, 6vw, 2.25rem)',
-                  lineHeight: 1.25,
-                  color: 'var(--off-white)',
-                  marginBottom: '1rem',
-                }}
-              >
-                Your passkey is{' '}
-                <span className="hl" style={{ color: 'var(--gold)', fontStyle: 'italic' }}>
-                  your wallet.
-                </span>
-              </h1>
-              <p style={{ fontSize: '0.9375rem', color: 'rgba(246,247,248,0.5)', lineHeight: 1.6 }}>
-                No seed phrase. No password. Just your biometric — securing a smart contract wallet on Stellar.
+        {step === 'landing' && (
+          <>
+            <p className="veil-lead">
+              Hold dollars, send them in seconds, buy airtime, pay bills and cash out to your bank. There is no seed
+              phrase. You unlock it the way you unlock your phone.
+            </p>
+            {inAppBrowser && (
+              <p role="status" className="veil-note on-sand">
+                You&rsquo;re in another app&rsquo;s browser, which can&rsquo;t create a passkey. Tap the &hellip; menu and
+                choose <strong>Open in Safari</strong> first.
               </p>
-            </div>
-          </div>
-
-          {/* ── CTAs ── */}
-          {step === 'landing' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', width: '100%' }}>
-              {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
-              <div
-                id="platform-limitation-notice"
-                style={{
-                  fontSize: '0.8125rem',
-                  lineHeight: 1.5,
-                  color: 'rgba(246,247,248,0.7)',
-                  backgroundColor: 'rgba(255, 255, 255, 0.04)',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  borderRadius: 10,
-                  padding: '0.75rem 1rem',
-                  textAlign: 'center',
-                }}
-              >
-                {WALLET_CREATION_LIMITATION_MESSAGE}
-              </div>
-              {inAppBrowser && (
-                <div
-                  role="status"
-                  style={{
-                    border: '1px solid rgba(253,218,36,0.4)',
-                    background: 'rgba(253,218,36,0.08)',
-                    borderRadius: '0.75rem',
-                    padding: '0.75rem 1rem',
-                    textAlign: 'center',
-                    marginBottom: '0.75rem',
-                  }}
-                >
-                  You&rsquo;re in another app&rsquo;s browser, which can&rsquo;t create a passkey.
-                  Tap the &hellip; menu and choose <strong>Open in Safari</strong> first.
-                </div>
-              )}
-              <button id="onboarding-create" className="btn-gold" onClick={handleCreate}>
+            )}
+            <div className="veil-open__go">
+              <button id="onboarding-create" type="button" className="veil-btn" onClick={handleCreate}>
                 Create wallet
               </button>
-              <button id="onboarding-recover" className="btn-ghost" onClick={() => router.push('/recover')}>
+              <button id="onboarding-recover" type="button" className="veil-btn veil-btn--line" onClick={() => router.push('/recover')}>
                 Recover existing wallet
               </button>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', marginTop: '0.5rem', lineHeight: 1.5 }}>
+            </div>
+            {error && (
+              <p role="alert" className="veil-error">
+                {error}
+              </p>
+            )}
+            <div className="veil-open__small">
+              {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
+              <p id="platform-limitation-notice">{WALLET_CREATION_LIMITATION_MESSAGE}</p>
+              <p>
                 By creating or recovering a wallet you agree to our{' '}
                 {/* Underlined: a link told apart from its sentence by colour alone
-                    fails the accessibility audit, and is invisible to anyone
-                    who cannot see the gold. */}
-                <a href="https://www.useveilapp.xyz/terms" target="_blank" rel="noreferrer" style={{ color: 'var(--gold)', textDecoration: 'underline' }}>Terms</a>
+                    fails the accessibility audit, and is invisible to anyone who
+                    cannot see the colour. */}
+                <a href="https://www.useveilapp.xyz/terms" target="_blank" rel="noreferrer" className="veil-inline text-fg">Terms</a>
                 {' '}and{' '}
-                <a href="https://www.useveilapp.xyz/privacy" target="_blank" rel="noreferrer" style={{ color: 'var(--gold)', textDecoration: 'underline' }}>Privacy Policy</a>.
-              </p>
-              {error && (
-                <p style={{ fontSize: '0.8125rem', color: 'var(--teal)', textAlign: 'center', marginTop: '0.5rem' }}>
-                  {error}
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* ── In-progress states ── */}
-          {(step === 'registering' || step === 'deploying') && (
-            <div className="card" style={{ textAlign: 'center', width: '100%' }}>
-              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
-                <div className="spinner spinner-light" />
-              </div>
-              <p style={{ fontFamily: 'Inter', fontWeight: 500, color: 'var(--off-white)' }}>
-                {step === 'registering' ? 'Waiting for biometric...' : 'Setting up your wallet...'}
-              </p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
-                {step === 'registering'
-                  ? 'Approve the passkey prompt on your device'
-                  : `Broadcasting to ${network.displayName}`}
+                <a href="https://www.useveilapp.xyz/privacy" target="_blank" rel="noreferrer" className="veil-inline text-fg">Privacy Policy</a>.
               </p>
             </div>
-          )}
+          </>
+        )}
 
-          {/* ── Success ── */}
-          {step === 'done' && address && (
-            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', width: '100%' }}>
-              <div style={{ textAlign: 'center' }}>
-                <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto 0.75rem' }}>
-                  <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
-                  <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem', color: 'var(--off-white)' }}>
-                  Wallet created
-                </p>
-              </div>
-
-              <div>
-                <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-                  YOUR WALLET ADDRESS
-                </p>
-                <div className="address-chip" style={{ width: '100%', justifyContent: 'center', borderRadius: 12, padding: '0.75rem 1rem' }}>
-                  {address.slice(0, 8)}...{address.slice(-8)}
-                </div>
-              </div>
-
-              <button className="btn-gold" onClick={handleContinue}>
+        {step === 'registering' && (
+          <Stage is="wait" title="Waiting for your passkey">
+            <p className="veil-text">Approve the passkey prompt on your device.</p>
+          </Stage>
+        )}
+        {step === 'deploying' && (
+          <Stage is="wait" title="Setting up your wallet">
+            <p className="veil-text">This takes a few seconds.</p>
+          </Stage>
+        )}
+        {step === 'done' && address && (
+          <Stage
+            is="done"
+            title="Wallet created"
+            go={
+              <button type="button" className="btn-gold" onClick={handleContinue}>
                 Open wallet
               </button>
-            </div>
-          )}
-
-          {/* ── WebAuthn footnote. The 0.6 floor keeps every part of the
-              line above WCAG AA 4.5:1 on near-black (0.3 was 2.56:1). */}
-          <p
-            id="webauthn-footnote"
-            style={{ textAlign: 'center', fontSize: '0.75rem', color: 'rgba(246,247,248,0.6)', marginTop: '2.5rem' }}
+            }
           >
-            Secured by{' '}
-            <span style={{ color: 'rgba(246,247,248,0.9)' }}>WebAuthn</span>
-            {' '}on{' '}
-            <span style={{ color: 'rgba(246,247,248,0.9)' }}>Stellar</span>
-          </p>
-
-        </div>
+            {contract.show ? (
+              <div>
+                <p className="veil-label">Your wallet address</p>
+                <WholeAddress value={address} />
+              </div>
+            ) : (
+              <div>
+                <p className="veil-label">Your spending address</p>
+                {spending && <WholeAddress value={spending} />}
+                <p className="veil-hint">{contract.line}</p>
+              </div>
+            )}
+          </Stage>
+        )}
       </div>
-    </main>
-    </>
+    </Front>
   )
 }

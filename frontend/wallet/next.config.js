@@ -30,7 +30,7 @@ const nextConfig = {
       {
         key: "Permissions-Policy",
         value:
-          "camera=(), microphone=(), geolocation=(), payment=(), " +
+          "camera=(self), microphone=(), geolocation=(), payment=(), " +
           "publickey-credentials-get=(self), publickey-credentials-create=(self)",
       },
     ];
@@ -77,6 +77,15 @@ const nextConfig = {
     // The SDK is built in its own workspace before Next compiles the wallet.
     // Leaving normal issuer-relative resolution intact lets SDK output use its
     // own Stellar SDK 17 dependency while wallet code uses its compatible SDK 17.
+    // The line above makes every import look in the wallet's node_modules
+    // first, which is wrong for a package that ships its own, newer copy of a
+    // dependency. @noble/post-quantum (ML-DSA-65, the v2 wallet) needs
+    // @noble/hashes 2.x; given the wallet's 1.x its signing throws. Inside that
+    // package, resolve the ordinary way: nearest node_modules first.
+    config.module.rules.push({
+      test: /[\\/]node_modules[\\/]@noble[\\/]post-quantum[\\/]/,
+      resolve: { modules: ["node_modules"] },
+    });
     // The agent package (packages/agent) is ESM TypeScript that imports its own
     // modules as './network.js' — the extension TypeScript emits. When webpack
     // compiles that source directly, those files only exist as .ts; try .ts first.
@@ -105,6 +114,11 @@ const withPWA = require("next-pwa")({
   // capped number of them after they have actually been looked at.
   publicExcludes: ["!masquerade/**/*"],
   runtimeCaching: [
+    // Whether Veil delivers, and to whom, is asked before money is sent, so it
+    // is always the server's answer now, never one kept from before. First,
+    // because the first rule that matches decides.
+    // `options` must be there: next-pwa adds the offline page's plugin to it.
+    { urlPattern: /\/api\/cctp\//, handler: "NetworkOnly", options: {} },
     ...require("next-pwa/cache"),
     {
       urlPattern: /\/masquerade\/.*\.(?:jpg|json)$/i,

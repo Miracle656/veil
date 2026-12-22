@@ -39,6 +39,7 @@ jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   const MockServer = jest.fn().mockImplementation(() => ({
     loadAccount: mockLoadAccount,
+    checkMemoRequired: async () => {},
     submitTransaction: mockSubmitTransaction,
   }))
   return {
@@ -117,6 +118,24 @@ describe('billSpend', () => {
       })
 
       expect(fee).toBeNull()
+    })
+
+    it('shows no fee, and does not even ask for one, when Veil is carrying the payment free', async () => {
+      mockFetchPlatformFee.mockClear()
+      mockFetchPlatformFee.mockResolvedValue({
+        amount: '1.0',
+        assetCode: 'USDC',
+        assetIssuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+        destination: mockFeePayerKeypair.publicKey(),
+      })
+      const fee = await previewBillSpendFee({
+        amount: '1',
+        coin: 'usdc',
+        feePayerAddress: mockFeePayerKeypair.publicKey(),
+        noVeilFee: true,
+      })
+      expect(fee).toBeNull()
+      expect(mockFetchPlatformFee).not.toHaveBeenCalled()
     })
 
     it('returns null when fee is not configured or fails', async () => {

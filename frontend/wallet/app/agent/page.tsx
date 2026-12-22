@@ -17,6 +17,8 @@ import { getNetwork } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { buildSignAuthEntry } from '@/lib/passkeySigner'
+import { submitClassic } from '@/lib/submitClassic'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import {
   proposalRefusal,
@@ -232,32 +234,32 @@ function renderAgentMarkup(content: string): string {
     .replace(/'/g, '&#39;')
   return escaped
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`(.+?)`/g, '<code style="font-family:Inconsolata,monospace;background:rgba(255,255,255,0.08);padding:1px 5px;border-radius:4px;font-size:0.8125rem">$1</code>')
+    .replace(/`(.+?)`/g, '<code style="font-family:Inconsolata,monospace;background:var(--field);padding:1px 5px;border-radius:4px;font-size:0.8125rem">$1</code>')
 }
 
 // ── User roles ───────────────────────────────────────────────────────────────
 const ROLE_ICONS: Record<string, JSX.Element> = {
   trader: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <path d="M7 10l5-5 5 5M17 14l-5 5-5-5" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <path d="M7 10l5-5 5 5M17 14l-5 5-5-5" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
     </svg>
   ),
   investor: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-      <polyline points="16 7 22 7 22 13" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <polyline points="16 7 22 7 22 13" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
     </svg>
   ),
   saver: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0H5m14 0h2m-16 0H3" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-      <path d="M9 7h6M9 11h6M9 15h4" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round"/>
+      <path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0H5m14 0h2m-16 0H3" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <path d="M9 7h6M9 11h6M9 15h4" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round"/>
     </svg>
   ),
   explorer: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <circle cx="11" cy="11" r="8" stroke="var(--gold)" strokeWidth="2"/>
-      <path d="M21 21l-4.35-4.35" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round"/>
+      <circle cx="11" cy="11" r="8" stroke="var(--accent)" strokeWidth="2"/>
+      <path d="M21 21l-4.35-4.35" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round"/>
     </svg>
   ),
 }
@@ -316,7 +318,7 @@ function buildGreeting(profile: UserProfile, notification?: string | null): stri
 
   switch (profile.role) {
     case 'trader':
-      return `Hey${name}! Ready to trade? I can check live prices, find the best swap routes, and execute trades — all with your biometric approval.`
+      return `Hey${name}! Ready to trade? I can check live prices, find the best swap routes, and execute trades — all with your passkey approval.`
     case 'investor':
       return `Hey${name}! I can help you check your portfolio, find the best rates, and manage your positions. What would you like to review?`
     case 'saver':
@@ -651,13 +653,13 @@ export default function AgentPage() {
       const tx = TransactionBuilder.fromXDR(xdrToSubmit, network.networkPassphrase)
       tx.sign(feePayer)
 
-      const result = await horizonServer.submitTransaction(tx)
+      const hash = await submitClassic(horizonServer, tx)
 
       setMessages((prev) => [
         ...prev,
         {
           role: 'agent',
-          content: `Transaction submitted.\n\nHash: \`${result.hash}\`\n\nSettles in ~5 seconds.`,
+          content: `Transaction submitted.\n\nHash: \`${hash}\`\n\nSettles in ~5 seconds.`,
         },
       ])
     } catch (err: any) {
@@ -666,6 +668,14 @@ export default function AgentPage() {
         setMessages((prev) => [
           ...prev,
           { role: 'agent', content: 'Cancelled — nothing was sent.' },
+        ])
+        return
+      }
+      // It may have gone through, so it is not called failed.
+      if (err instanceof UnconfirmedTransactionError) {
+        setMessages((prev) => [
+          ...prev,
+          { role: 'agent', content: `Sent, not confirmed yet. ${err.message}\n\nHash: \`${err.hash}\`` },
         ])
         return
       }
@@ -724,7 +734,7 @@ export default function AgentPage() {
         <header className="wallet-nav">
           <button
             onClick={() => router.back()}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--warm-grey)', display: 'flex' }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--muted)', display: 'flex' }}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
               <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
@@ -741,7 +751,7 @@ export default function AgentPage() {
               answering two more questions happened on a screen with no title
               on it, which reads as having fallen out of the app. */}
           <div style={{ marginBottom: '1.25rem' }}>
-            <PageHeader eyebrow="Assistant" title="Agent" />
+            <PageHeader title="Agent" />
           </div>
 
           {/* Progress dots */}
@@ -749,7 +759,7 @@ export default function AgentPage() {
             {[0, 1, 2].map(i => (
               <div key={i} style={{
                 width: '8px', height: '8px', borderRadius: '50%',
-                background: i <= onboardingStep ? 'var(--gold)' : 'var(--border-dim)',
+                background: i <= onboardingStep ? 'var(--gold)' : 'var(--line)',
                 transition: 'background 200ms',
               }} />
             ))}
@@ -758,7 +768,7 @@ export default function AgentPage() {
           {/* Step 0: Name */}
           {onboardingStep === 0 && (
             <>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.6 }}>
                 Your agent will greet you by name and personalize conversations.
               </p>
               <input
@@ -783,10 +793,10 @@ export default function AgentPage() {
           {/* Step 1: Role */}
           {onboardingStep === 1 && (
             <>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', textAlign: 'center' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', textAlign: 'center' }}>
                 How do you use your wallet?
               </h2>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.6 }}>
                 This helps your agent give smarter suggestions when you receive funds or ask for help.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -798,23 +808,23 @@ export default function AgentPage() {
                       display: 'flex', alignItems: 'center', gap: '1rem',
                       padding: '1rem 1.25rem', borderRadius: '0.75rem',
                       cursor: 'pointer', textAlign: 'left',
-                      border: draft.role === r.value ? '1.5px solid var(--gold)' : '1px solid var(--border-dim)',
+                      border: draft.role === r.value ? '1.5px solid var(--accent)' : '1px solid var(--line)',
                       background: draft.role === r.value ? 'rgba(253,218,36,0.06)' : 'transparent',
                       transition: 'all 120ms',
                     }}
                   >
                     <span style={{ flexShrink: 0, display: 'flex' }}>{ROLE_ICONS[r.value]}</span>
                     <div>
-                      <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: draft.role === r.value ? 'var(--gold)' : 'var(--off-white)' }}>
+                      <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: draft.role === r.value ? 'var(--accent)' : 'var(--fg)' }}>
                         {r.label}
                       </div>
-                      <div style={{ fontSize: '0.8125rem', color: 'var(--warm-grey)', marginTop: '0.125rem' }}>
+                      <div style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.125rem' }}>
                         {r.desc}
                       </div>
                     </div>
                     {draft.role === r.value && (
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ marginLeft: 'auto', flexShrink: 0 }}>
-                        <path d="M20 6L9 17l-5-5" stroke="var(--gold)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+                        <path d="M20 6L9 17l-5-5" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
                       </svg>
                     )}
                   </button>
@@ -839,10 +849,10 @@ export default function AgentPage() {
           {/* Step 2: Language */}
           {onboardingStep === 2 && (
             <>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', textAlign: 'center' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', textAlign: 'center' }}>
                 Preferred language
               </h2>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.6 }}>
                 Your agent will respond in this language.
               </p>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'center' }}>
@@ -856,9 +866,9 @@ export default function AgentPage() {
                       fontSize: '0.8125rem',
                       fontWeight: 500,
                       cursor: 'pointer',
-                      border: draft.language === lang ? '1.5px solid var(--gold)' : '1px solid var(--border-dim)',
-                      background: draft.language === lang ? 'rgba(253,218,36,0.1)' : 'var(--surface-md)',
-                      color: draft.language === lang ? 'var(--gold)' : 'var(--off-white)',
+                      border: draft.language === lang ? '1.5px solid var(--accent)' : '1px solid var(--line)',
+                      background: draft.language === lang ? 'rgba(253,218,36,0.1)' : 'var(--field)',
+                      color: draft.language === lang ? 'var(--accent)' : 'var(--fg)',
                       transition: 'all 120ms',
                     }}
                   >
@@ -904,7 +914,7 @@ export default function AgentPage() {
           <div className="agent-header__avatar">
             {/* Agent sparkle icon */}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-              <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z" stroke="var(--gold)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+              <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
             {/* Online indicator */}
             <span className="agent-header__online" />
@@ -1022,8 +1032,8 @@ export default function AgentPage() {
                   <div className="agent-tx-card" data-testid="agent-proposal-card">
                     <div className="agent-tx-card__header">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" stroke="var(--gold)" strokeWidth="2"/>
-                        <path d="M7 11V7a5 5 0 0 1 10 0v4" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round"/>
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" stroke="var(--accent)" strokeWidth="2"/>
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round"/>
                       </svg>
                       <span className="agent-tx-card__label">
                         {refusal
@@ -1095,7 +1105,7 @@ export default function AgentPage() {
                           gap: '0.625rem',
                           marginTop: '0.5rem',
                           paddingTop: '0.5rem',
-                          borderTop: '1px solid var(--border-dim)',
+                          borderTop: '1px solid var(--line)',
                         }}
                       >
                         {confirmations.map((item, idx) => (

@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import {
   ALLOWANCE_DAY_CHOICES,
@@ -25,6 +26,7 @@ import {
 import {
   afterProblem,
   afterSuccess,
+  afterUnknown,
   duePlans,
   loadPlans,
   newPlan,
@@ -36,16 +38,20 @@ import {
 } from '@/lib/assistantTopUp'
 import { isNairaNetwork } from '@/lib/ngn'
 import { detectNetwork, MOBILE_NETWORKS } from '@/lib/nigerianNetworks'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletSession } from '@/lib/walletStorage'
 
-const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--warm-grey)', display: 'block', marginBottom: '0.5rem' }
+const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem' }
 const small: React.CSSProperties = { fontSize: '0.75rem', color: 'rgba(214,210,196,0.6)', lineHeight: 1.5 }
-const heading: React.CSSProperties = { fontSize: '0.75rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.08em', color: 'var(--warm-grey)', marginBottom: '0.9rem' }
+const heading: React.CSSProperties = { fontSize: '0.9375rem', fontWeight: 600, color: 'var(--fg)', marginBottom: '0.9rem' }
 const mono: React.CSSProperties = { fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', wordBreak: 'break-all', opacity: 0.75 }
 
 const every = (days: number) => (days === 1 ? 'Every day' : days === 7 ? 'Every week' : 'Every 30 days')
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+const CHANGED_ELSEWHERE =
+  'This top-up was changed in another window while it was being prepared here, so nothing was paid from this one.'
 
 type Notice = { text: string; ok: boolean; hash?: string } | null
 
@@ -118,34 +124,58 @@ export default function AssistantAllowancePage() {
   }
 
   const addPlan = () => {
+    if (!wallet) return
     const amountNgn = Number(ngn)
     const problem = planProblem(phone, network, amountNgn, everyDays)
     if (problem) { setNotice({ text: problem, ok: false }); return }
     const id = `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`
-    keepPlans([...plans, newPlan(phone, network, amountNgn, everyDays, Date.now(), id)])
+    keepPlans([...loadPlans(window.localStorage, wallet), newPlan(phone, network, amountNgn, everyDays, Date.now(), id)])
     setPhone('')
     setNotice({ text: 'Top-up saved. Press "Pay now" for the first one. After that it is paid when it falls due and you open this page.', ok: true })
   }
 
-  const run = useCallback(async (plan: TopUpPlan, current: TopUpPlan[]): Promise<TopUpPlan[]> => {
-    if (!wallet) return current
+  const removePlan = (id: string) => {
+    if (wallet) keepPlans(loadPlans(window.localStorage, wallet).filter((p) => p.id !== id))
+  }
+
+  /** Changes one plan as it is stored, so that nothing older on this screen is written over it. */
+  const changePlan = useCallback((id: string, change: (plan: TopUpPlan) => TopUpPlan) => {
+    if (wallet) keepPlans(loadPlans(window.localStorage, wallet).map((p) => (p.id === id ? change(p) : p)))
+  }, [wallet, keepPlans])
+
+  const run = useCallback(async (plan: TopUpPlan) => {
+    if (!wallet) return
     setBusy(plan.id); setNotice(null)
+    // Every payment moves its date, so another date means that another window has paid it, or is paying it now.
+    const storedDate = () => loadPlans(window.localStorage, wallet).find((p) => p.id === plan.id)?.nextRunAt
+    let date: number | undefined = plan.nextRunAt
     try {
-      const done = await payTopUp(wallet, plan)
+      const done = await payTopUp(wallet, plan, () => {
+        if (storedDate() !== date) throw new Error(CHANGED_ELSEWHERE)
+        // Kept before the draw is sent, so that a reload from here on does not pay it again. When it cannot be kept, nothing is paid.
+        changePlan(plan.id, (p) => afterUnknown(p, Date.now()))
+        date = storedDate()
+      })
       setNotice({
         text: `Paid ₦${plan.amountNgn.toLocaleString('en-US')} of ${plan.network} airtime to ${plan.phone} with ${done.spentUsdc} USDC from the allowance.`,
         ok: true,
         hash: done.drawHash,
       })
-      return current.map((p) => (p.id === plan.id ? afterSuccess(p, Date.now(), done.orderId) : p))
+      // It is paid, whatever this browser keeps of it: what was kept before stays.
+      try { changePlan(plan.id, (p) => afterSuccess(p, Date.now(), done.orderId)) } catch { /* a full or blocked store */ }
     } catch (e) {
-      setNotice({ text: message(e), ok: false })
-      return current.map((p) => (p.id === plan.id ? afterProblem(p, Date.now(), message(e)) : p))
+      const unknown = e instanceof UnconfirmedTransactionError && !e.tooLate
+      setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
+      // What the other window kept of it stays.
+      if (storedDate() !== date) { setPlans(loadPlans(window.localStorage, wallet)); return }
+      try {
+        changePlan(plan.id, (p) => (unknown ? afterUnknown : afterProblem)(p, Date.now(), message(e)))
+      } catch { /* a full or blocked store: what was kept before stays */ }
     } finally {
       setBusy(null)
       void refresh(wallet)
     }
-  }, [wallet, refresh])
+  }, [wallet, refresh, changePlan])
 
   // Pay whatever has fallen due, one at a time, once per visit.
   const [ranDue, setRanDue] = useState(false)
@@ -157,13 +187,13 @@ export default function AssistantAllowancePage() {
     const due = duePlans(plans, Date.now()).filter((p) => p.lastRunAt !== undefined || p.lastProblem !== undefined)
     if (due.length === 0) return
     void (async () => {
-      let current = plans
-      for (const plan of due) current = await run(plan, current)
-      keepPlans(current)
+      for (const plan of due) {
+        // Read again: another window may have paid it while the ones before it were being paid.
+        const stored = loadPlans(window.localStorage, wallet).find((p) => p.id === plan.id)
+        if (stored && duePlans([stored], Date.now()).length > 0) await run(stored)
+      }
     })()
-  }, [ranDue, wallet, allowance, plans, run, keepPlans])
-
-  const payNow = async (plan: TopUpPlan) => keepPlans(await run(plan, plans))
+  }, [ranDue, wallet, allowance, plans, run])
 
   return (
     <div className="wallet-shell">
@@ -171,7 +201,7 @@ export default function AssistantAllowancePage() {
         <button
           onClick={() => router.back()}
           aria-label="Back"
-          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--warm-grey)', display: 'flex' }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--muted)', display: 'flex' }}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
@@ -203,12 +233,15 @@ export default function AssistantAllowancePage() {
         {notice && (
           <div className="card" role={notice.ok ? 'status' : 'alert'} style={{ borderColor: notice.ok ? 'rgba(253,218,36,0.35)' : 'rgba(220,38,38,0.5)' }}>
             <p style={{ fontSize: '0.875rem', lineHeight: 1.5 }}>{notice.text}</p>
-            {notice.hash && <p style={{ ...mono, marginTop: '0.5rem' }}>Transaction {notice.hash}</p>}
+            {notice.hash && <div style={{ ...mono, marginTop: '0.5rem' }}>
+              <p>Transaction {notice.hash}</p>
+              {!notice.ok && <TxLink hash={notice.hash} />}
+            </div>}
           </div>
         )}
 
         <div className="card">
-          <div style={heading}>THE ALLOWANCE</div>
+          <div style={heading}>The allowance</div>
           {loadProblem && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>{loadProblem}</p>}
           {!loadProblem && allowance === undefined && <p style={small}>Reading it from the network…</p>}
           {!loadProblem && allowance === null && <p style={small}>The assistant has no allowance. It cannot pay for anything on its own.</p>}
@@ -250,11 +283,11 @@ export default function AssistantAllowancePage() {
         </div>
 
         <div className="card">
-          <div style={heading}>AIRTIME TOP-UPS</div>
+          <div style={heading}>Airtime top-ups</div>
           {!isNairaNetwork() && <p style={small}>Airtime is available on mainnet only.</p>}
           {plans.length === 0 && <p style={small}>No top-ups yet.</p>}
           {plans.map((plan) => (
-            <div key={plan.id} style={{ borderTop: '1px solid var(--border-dim)', padding: '0.8rem 0' }}>
+            <div key={plan.id} style={{ borderTop: '1px solid var(--line)', padding: '0.8rem 0' }}>
               <p style={{ fontSize: '0.9375rem', fontWeight: 600 }}>
                 ₦{plan.amountNgn.toLocaleString('en-US')} · {plan.network} · {plan.phone}
               </p>
@@ -262,19 +295,19 @@ export default function AssistantAllowancePage() {
                 {every(plan.everyDays)}. {plan.nextRunAt <= Date.now() ? 'Due now.' : `Next ${when(plan.nextRunAt)}.`}
                 {plan.lastRunAt ? ` Last paid ${when(plan.lastRunAt)}.` : ''}
               </p>
-              {plan.lastProblem && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>Last attempt: {plan.lastProblem}</p>}
+              {plan.lastProblem && busy !== plan.id && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>Last attempt: {plan.lastProblem}</p>}
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button className="btn-gold" onClick={() => void payNow(plan)} disabled={busy !== null || !allowance?.usable}>
+                <button className="btn-gold" onClick={() => void run(plan)} disabled={busy !== null || !allowance?.usable}>
                   {busy === plan.id ? 'Paying…' : 'Pay now'}
                 </button>
-                <button className="btn-ghost" onClick={() => keepPlans(plans.filter((p) => p.id !== plan.id))} disabled={busy !== null}>
+                <button className="btn-ghost" onClick={() => removePlan(plan.id)} disabled={busy !== null}>
                   Remove
                 </button>
               </div>
             </div>
           ))}
 
-          <div style={{ borderTop: '1px solid var(--border-dim)', marginTop: '0.5rem', paddingTop: '1rem' }}>
+          <div style={{ borderTop: '1px solid var(--line)', marginTop: '0.5rem', paddingTop: '1rem' }}>
             <label style={label} htmlFor="plan-phone">Phone number</label>
             <input
               id="plan-phone" className="input-field" inputMode="numeric" autoComplete="off" value={phone}

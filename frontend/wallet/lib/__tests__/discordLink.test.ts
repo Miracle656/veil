@@ -30,13 +30,14 @@ import {
   linkChallenge,
   linkDiscord,
   linkStatement,
+  linkScreen,
   normalizeLinkCode,
   unlockSpending,
 } from '../discordLink'
 
-const WALLET = 'CA5TXFITGGMG6HG6FJIHWOTXSZ43EIR4F5UCTAAY5FJWB5FWBG5Z3WPN'
+const WALLET = 'C_TEST_WALLET_ADDRESS'
 const spendingKey = Keypair.random()
-const info = { code: 'ABCD2345', discordUserId: '123456789012345678', discordUsername: 'ada' }
+const info = { code: 'ABCD2345', discordUserId: 'TEST_DISCORD_USER_ID', discordUsername: 'test-user' }
 const fetchMock = jest.fn()
 
 beforeEach(() => {
@@ -55,13 +56,48 @@ beforeEach(() => {
 })
 
 it('builds the same statement as the backend and the phone', () => {
-  const fields = { code: 'ABCD2345', discordUserId: '123456789012345678', wallet: WALLET, spending: null }
+  const fields = { code: 'ABCD2345', discordUserId: 'TEST_DISCORD_USER_ID', wallet: WALLET, spending: null }
   expect(linkStatement(fields)).toBe(
-    'veil-discord-link:v1\ncode=ABCD2345\ndiscord=123456789012345678\n' +
-      'wallet=CA5TXFITGGMG6HG6FJIHWOTXSZ43EIR4F5UCTAAY5FJWB5FWBG5Z3WPN\nspending=',
+    'veil-discord-link:v1\ncode=ABCD2345\ndiscord=TEST_DISCORD_USER_ID\n' +
+      'wallet=C_TEST_WALLET_ADDRESS\nspending=',
   )
   const expected = createHash('sha256').update(linkStatement(fields), 'utf8').digest()
   expect(Buffer.from(linkChallenge(fields)).equals(expected)).toBe(true)
+})
+
+describe('Discord link screen selection', () => {
+  const wallet = { wallet: WALLET, spending: null, spendingLocked: false }
+  const codeInfo = { code: 'ABCD2345', discordUserId: 'TEST_DISCORD_USER_ID', discordUsername: 'test-user' }
+  const linked = { roles: [], incomplete: false, inServer: true }
+
+  it('shows loading before accounts are available', () => {
+    expect(linkScreen({ accounts: undefined, result: null, info: null, onMainnet: true })).toBe('loading')
+  })
+
+  it('shows success after linking', () => {
+    expect(linkScreen({ accounts: wallet, result: linked, info: codeInfo, onMainnet: true })).toBe('success')
+  })
+
+  it('shows the no-wallet screen when there are no linkable accounts', () => {
+    expect(linkScreen({
+      accounts: { wallet: null, spending: null, spendingLocked: false },
+      result: null,
+      info: null,
+      onMainnet: true,
+    })).toBe('no-wallet')
+  })
+
+  it('shows the wrong-network screen before confirmation', () => {
+    expect(linkScreen({ accounts: wallet, result: null, info: codeInfo, onMainnet: false })).toBe('wrong-network')
+  })
+
+  it('shows confirmation when a code is loaded on mainnet', () => {
+    expect(linkScreen({ accounts: wallet, result: null, info: codeInfo, onMainnet: true })).toBe('confirm')
+  })
+
+  it('shows the code form when no code is loaded', () => {
+    expect(linkScreen({ accounts: wallet, result: null, info: null, onMainnet: true })).toBe('code')
+  })
 })
 
 it('reads a code the way a person types it', () => {

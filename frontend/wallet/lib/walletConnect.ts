@@ -45,7 +45,7 @@ async function getWalletNonce(
       networkPassphrase,
     })
       .addOperation(new Contract(contractAddress).call('get_nonce'))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
     const sim = await rpc.simulateTransaction(probeTx)
     if (SorobanRpc.Api.isSimulationError(sim)) return null
@@ -65,7 +65,8 @@ import {
 } from '@veil/sdk'
 import { derToRawSignature, hexToUint8Array } from '@veil/utils'
 import { getNetwork } from './network'
-import { WalletNotActivatedError, getDeploymentState } from './walletDeployment'
+import { WalletNotActivatedError, getUsableDeployment } from './walletDeployment'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const SESSION_STORAGE_KEY = 'veil_walletconnect_sessions'
 const METHODS = [
@@ -404,7 +405,7 @@ async function signXdrPayload(
   // runs on chain. Wallets are deployed on first use now, so stop here with
   // a sentence about what to do, instead of asking for a passkey signature
   // the network is guaranteed to reject.
-  if ((await getDeploymentState(walletAddress)) === 'undeployed') {
+  if ((await getUsableDeployment(walletAddress)) === 'undeployed') {
     throw new WalletNotActivatedError(feePayerKeypair.publicKey())
   }
 
@@ -471,7 +472,7 @@ async function signXdrPayload(
       auth:   authEntries,
       source: ihfOp.source,
     }))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const sim2 = await rpc.simulateTransaction(signedTx)
