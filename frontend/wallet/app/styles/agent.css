@@ -296,9 +296,3 @@
 }
 .agent-send--disabled:hover { background: rgba(253,218,36,0.3); }
 .agent-send--disabled:active { transform: none; }
-
-@media (hover: hover) and (pointer: fine) {
-  .vw-recv-tile:hover { border-color: var(--gold); color: var(--accent); }
-  .vw-recv-tile--gold:hover { color: var(--near-black); }
-  .vw-contract-row:hover { border-color: var(--lilac); }
-}
