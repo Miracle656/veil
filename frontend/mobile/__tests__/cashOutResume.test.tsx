@@ -197,6 +197,23 @@ describe('cash-out screen resume and expiry', () => {
     await unmount(tree);
   });
 
+  it('does not call an order expired when its status shows the deposit arrived', async () => {
+    const elevenMinutesAgo = new Date(Date.now() - 11 * 60 * 1000).toISOString();
+    mockActiveOrder.mockResolvedValue({ id: 'ofr_test_order', token: 'token_test' });
+    mockGetOrderStatus.mockResolvedValue({
+      ...liveOrder(elevenMinutesAgo),
+      status: 'processing: in bank queue',
+    });
+
+    const tree = await renderScreen();
+
+    const pay = buttonWithText(tree, 'Sent — processing your payout');
+    expect(pay.props.disabled).toBe(true);
+    expect(allText(tree)).not.toContain('This order has expired');
+
+    await unmount(tree);
+  });
+
   it('warns after repeated poll failures without calling the order failed', async () => {
     jest.useFakeTimers();
     try {

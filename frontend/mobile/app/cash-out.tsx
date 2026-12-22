@@ -609,10 +609,14 @@ export default function CashOutScreen() {
   const query = bankQuery.trim().toLowerCase();
   const searching = query !== '';
 
-  const expired = isOrderExpired(secondsLeft, payHash);
+  // A deposit sent from another wallet, or by an older app version, has no hash
+  // here, but the provider's status shows that it arrived.
+  const paidRef =
+    payHash ?? (/bank queue|disbursed|settled/i.test(status) ? 'deposit-seen' : null);
+  const expired = isOrderExpired(secondsLeft, paidRef);
   const payDisabled = payDisabledReason({
     busy,
-    payHash,
+    payHash: paidRef,
     secondsLeft,
     statusReadSucceeded,
   });
@@ -1016,8 +1020,7 @@ export default function CashOutScreen() {
 
             {statusRefreshFailed ? (
               <Text style={styles.hint}>
-                We cannot refresh this order&apos;s status right now. Your cash-out is still in
-                progress — check Activity or your bank alerts.
+                We cannot refresh this order&apos;s status right now. We will keep trying.
               </Text>
             ) : null}
 
@@ -1070,7 +1073,7 @@ export default function CashOutScreen() {
               </Pressable>
             ) : null}
 
-            {sendableInstead !== null && payHash === null && !expired ? (
+            {sendableInstead !== null && paidRef === null && !expired ? (
               <Pressable
                 onPress={() => payFromWallet(sendableInstead)}
                 disabled={busy}
@@ -1087,7 +1090,7 @@ export default function CashOutScreen() {
               </Pressable>
             ) : null}
 
-            {payHash === null && !expired ? (
+            {paidRef === null && !expired ? (
               <Pressable
                 onPress={cancelOrder}
                 disabled={busy}
@@ -1104,14 +1107,20 @@ export default function CashOutScreen() {
           <>
             <View style={styles.hairlineCard}>
               <Text style={styles.eyebrow}>
-                {isFailure(status) ? (payHash !== null ? 'REFUNDED' : 'NOT COMPLETED') : 'PAID OUT'}
+                {!isFailure(status)
+                  ? 'PAID OUT'
+                  : status.toLowerCase().includes('refund')
+                    ? 'REFUNDED'
+                    : payHash !== null
+                      ? 'BEING CHECKED'
+                      : 'NOT COMPLETED'}
               </Text>
-              <Text style={[styles.moneyLarge, isFailure(status) && payHash === null ? styles.failed : styles.settled]}>
-                {isFailure(status) && payHash === null ? '—' : `₦${(order?.amountNGN ?? 0).toLocaleString('en-US')}`}
+              <Text style={[styles.moneyLarge, isFailure(status) ? styles.failed : styles.settled]}>
+                {isFailure(status) ? '—' : `₦${(order?.amountNGN ?? 0).toLocaleString('en-US')}`}
               </Text>
               <Text style={styles.hint}>
                 {payHash !== null && isFailure(status) && !status.toLowerCase().includes('refund')
-                  ? 'We received your deposit. We are checking the payout — check Activity or your bank alerts.'
+                  ? 'Your deposit was sent. We are checking the payout — check Activity or your bank alerts.'
                   : describeStatus(status)}
               </Text>
             </View>
