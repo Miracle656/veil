@@ -3,6 +3,7 @@
  * checks. What a person has is always shown and paid out, a pool that did not
  * answer is named, and a transaction the network did not confirm is never
  * called failed. lib/blend.ts is the real one, over a stand-in for Blend's SDK.
+ * The browser is one that never saw Yield's ?try=mainnet link.
  */
 import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
@@ -60,17 +61,25 @@ jest.mock('../../lib/yield/move', () => ({
   readFee: (...args: unknown[]) => mockMove.readFee(...args),
 }))
 
+/** Stands in for the line in lib/yield/openToAll.ts. Open to everyone, unless a test closes it. */
+const mockLine = { open: true }
+jest.mock('../../lib/yield/openToAll', () => ({
+  get MAINNET_OPEN_TO_ALL() {
+    return mockLine.open
+  },
+}))
+
 import { Keypair } from '@stellar/stellar-sdk'
 import EarnPage from '../../app/earn/page'
 import { PasskeyCeremonyError } from '../../lib/passkeyOutcome'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
-import { walletSession } from '../../lib/walletStorage'
+import { walletLocal, walletSession } from '../../lib/walletStorage'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21, MAINNET_USDC } from '../../lib/yield/mainnet'
 import { rememberTry } from '../../lib/yield/open'
 import { keepHalfMove } from '../../lib/yield/unfinished'
 
 const USDC = 10_000_000n
-const CLOSED = 'New deposits open once Veil has tested the new pool with real money.'
+const CLOSED = 'New deposits are closed for now.'
 let me: string
 let account: object
 const place = (pool: { id: string }) => ({ kind: 'pool', id: pool.id, asset: MAINNET_USDC.contract })
@@ -98,7 +107,7 @@ beforeEach(() => {
   mockMove.putIn.mockResolvedValue({ hash: 'a'.repeat(64), amount: 5n * USDC, invested: null })
   mockMove.takeOutAll.mockResolvedValue({ hash: 'a'.repeat(64), amount: 40n * USDC })
   mockMove.readFee.mockResolvedValue(625_602n)
-  rememberTry('?try=mainnet')
+  mockLine.open = true
 })
 afterEach(() => jest.restoreAllMocks())
 
@@ -115,10 +124,19 @@ const depositing = async (amount: string) => {
   fireEvent.change(screen.getByLabelText('Amount to deposit'), { target: { value: amount } })
 }
 
-describe('while Yield is closed on mainnet', () => {
-  beforeEach(() => localStorage.clear())
+describe('closed to the public', () => {
+  beforeEach(() => {
+    mockLine.open = false
+  })
 
-  it('takes no deposit, says when it will, and still pays out what is there', async () => {
+  it('opens in a browser that asked to try Yield, as Yield does', async () => {
+    rememberTry('?try=mainnet')
+    await opened()
+    button('Deposit USDC in the Fixed v2.1 pool')
+    expect(page()).not.toContain(CLOSED)
+  })
+
+  it('takes no deposit, says so, and still pays out what is there', async () => {
     await opened()
     expect(screen.queryByRole('button', { name: /^Deposit/ })).toBeNull()
     expect(document.querySelector('.vw-earn-best')).toBeNull()
@@ -321,6 +339,51 @@ describe('opened from the assistant’s link, with an amount in it', () => {
     screen.getByText('Withdrawal complete')
     expect(form()).toBeNull()
   })
+})
+
+it('says before a deposit that the spending key is only in this browser, when it is, and never for a withdrawal', async () => {
+  const words = 'The key to your spending account is kept only in this browser.'
+  const first = await opened()
+  await depositing('5')
+  expect(page()).not.toContain(words)
+  first.unmount()
+
+  // A random key: kept in localStorage, and not one the passkey's id makes.
+  walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+  walletLocal.setItem('veil_signer_secret', walletSession.getItem('veil_signer_secret')!)
+  await opened()
+  await depositing('5')
+  expect(page()).toContain(words)
+  expect(button('Deposit').disabled).toBe(false)
+  await press('Cancel')
+  await press('Withdraw')
+  expect(page()).not.toContain(words)
+  expect(button('Withdraw all').disabled).toBe(false)
+})
+
+// Breaks: a person presses the button to take their money out, and only then reads that this wallet cannot.
+it('says before the buttons that a wallet recovered from its 12 words cannot use them yet', async () => {
+  const words = 'This wallet was recovered from its 12 words and has no passkey here, so it cannot put money in or take it out yet.'
+  walletLocal.setItem('invisible_wallet_key_id', 'recovery')
+  await opened()
+  await depositing('5')
+  expect(page()).toContain(words)
+  expect(button('Deposit').disabled).toBe(true)
+  await press('Cancel')
+  await press('Withdraw')
+  expect(page()).toContain(words)
+  expect(button('Withdraw all').disabled).toBe(true)
+})
+
+it('sends a device with no spending key to Home, and does not say that something failed', async () => {
+  sessionStorage.clear()
+  walletSession.setItem('invisible_wallet_address', 'CWALLET')
+  render(<EarnPage />)
+  await screen.findByText('This device does not have your spending key')
+  expect(page()).not.toMatch(/did not go through|failed/)
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  await press('Go to Home')
+  expect(jest.requireMock('next/navigation').useRouter().push).toHaveBeenCalledWith('/dashboard')
 })
 
 it('does not call a transaction failed that was never made', async () => {

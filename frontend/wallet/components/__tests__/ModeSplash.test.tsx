@@ -1,5 +1,6 @@
 import * as React from 'react'
-Object.assign(globalThis, { React })
+import { TextDecoder, TextEncoder } from 'util'
+Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
 import { act, fireEvent, render, screen } from '@testing-library/react'
 
@@ -9,6 +10,10 @@ import { getWalletMode, requestWalletMode, setWalletMode } from '../../lib/walle
 // The page the router shows. A test moves it to stand for a finished navigation.
 let mockPath = '/dashboard'
 jest.mock('next/navigation', () => ({ usePathname: () => mockPath }))
+
+// The wallet's network, which a test can turn to mainnet.
+let mockNetwork = 'testnet'
+jest.mock('@/lib/network', () => ({ ...jest.requireActual('@/lib/network'), getNetworkName: () => mockNetwork }))
 
 const splash = () => document.querySelector<HTMLElement>('[data-testid="mode-splash"]')
 
@@ -22,6 +27,7 @@ function reducedMotion(on: boolean) {
 beforeEach(() => {
   jest.useFakeTimers()
   mockPath = '/dashboard'
+  mockNetwork = 'testnet'
   setWalletMode('basic')
   reducedMotion(false)
 })
@@ -189,12 +195,29 @@ describe('requestWalletMode without a splash', () => {
 })
 
 describe('splashItems', () => {
+  it.each([
+    ['live while it is open to everyone', true, 'Live'],
+    ['on testnet while it is closed to the public', false, 'Testnet'],
+  ])('marks Yield on mainnet as %s, and Perps as on testnet', (_case, open, status) => {
+    mockNetwork = 'mainnet'
+    let items!: typeof splashItems
+    jest.isolateModules(() => {
+      jest.doMock('../../lib/yield/openToAll', () => ({ MAINNET_OPEN_TO_ALL: open }))
+      items = jest.requireActual('../ModeSplash').splashItems
+    })
+    jest.dontMock('../../lib/yield/openToAll')
+    const defi = items('defi')
+    expect(defi.find((d) => d.item.label === 'Yield')?.status).toBe(status)
+    expect(defi.find((d) => d.item.label === 'Perps')?.status).toBe('Testnet')
+  })
+
   it('lists the DeFi screens with their status, and the everyday ones for Basic', () => {
     const defi = splashItems('defi')
     expect(defi.map((d) => d.item.label)).toEqual(['Perps', 'Stocks', 'Yield', 'Cross-chain', 'Agent limits', 'Liquidity pools'])
     expect(defi.find((d) => d.item.label === 'Perps')?.status).toBe('Testnet')
     expect(defi.find((d) => d.item.label === 'Stocks')?.status).toBe('Not built yet')
     expect(defi.find((d) => d.item.label === 'Liquidity pools')?.status).toBeNull()
+    expect(defi.find((d) => d.item.label === 'Yield')?.status).toBe('Testnet')
     expect(splashItems('basic').map((d) => d.item.label)).toEqual([
       'Send',
       'Receive',

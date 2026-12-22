@@ -1,7 +1,8 @@
 # Yield router: where test USDC earns, side by side
 
-Status: on testnet, in the web wallet at `/yield`. The mainnet part is built and
-closed: see [Mainnet](#mainnet). Everything before that section describes testnet.
+Status: on testnet, in the web wallet at `/yield`. The mainnet part is built,
+tried with 1 USDC, and closed to the public for now: see [Mainnet](#mainnet).
+Everything before that section describes testnet.
 Built: 18 December 2026, for Stellar Hacks: Full Orbit (idea 10, "Yield router").
 Why it is built this way: [ADR 0012](adr/0012-yield-router.md).
 
@@ -355,9 +356,11 @@ Steps 1 to 5 ran between 12:03:35 and 12:04:00 UTC (ledgers 6314352 to
 
 ## What it does not do
 
-- **Not open on mainnet yet.** See [Mainnet](#mainnet).
-- **One group.** USDC (Blend test) only. Spectra is shown greyed, because its
-  router is not on testnet.
+- **Closed to the public on mainnet for now.** One pool can take new money there,
+  1 to 100 USDC a deposit. Taking money out is always open. See
+  [Mainnet](#mainnet).
+- **One group.** On testnet, USDC (Blend test) only. Spectra is shown greyed,
+  because its router is not on testnet.
 - **No router contract.** A move is two transactions, so it is not atomic (ADR 0012).
 - **No advice and no automatic moves.** Nothing moves unless you approve it.
 - **No BLND rewards**, counted or claimed.
@@ -381,10 +384,29 @@ Steps 1 to 5 ran between 12:03:35 and 12:04:00 UTC (ledgers 6314352 to
 
 ## Mainnet
 
-Closed to everyone until it has been tested with real money: `MAINNET_OPEN_TO_ALL`
-in `lib/yield/openToAll.ts` is false. A browser opens it for itself by visiting
-`/yield?try=mainnet`, and stays open after that. Taking money out does not
-depend on this.
+Closed to the public for now: `MAINNET_OPEN_TO_ALL` in `lib/yield/openToAll.ts`
+is false. That one line opens and closes putting in and moving, on Yield and on
+Earn. **Taking money out is always open**: it never asks that line.
+
+A change to the line reaches every page loaded after it is published. It does not
+reach everybody at once: a page that is already open keeps the line it was loaded
+with until it is loaded again. A browser that has visited `/yield?try=mainnet` can
+put money in whatever the line says. If the line is ever true, that link changes
+nothing you see; the browser only remembers it.
+
+### Tried with real money
+
+On 22 December 2026 the owner used the live page with real money: 1 USDC put in,
+and all of it taken out again. Both went through, and nothing was left in the
+pool. The owner keeps the transaction hashes. That is all that has been tried with
+real money. Not tried:
+
+- taking out part of what is in;
+- a move out of Fixed V2;
+- a deposit from Earn;
+- any amount above 1 USDC.
+
+The tests cover all four, with stand-ins for the network and the pools.
 
 | Place | Contract | Used for |
 |---|---|---|
@@ -398,23 +420,25 @@ Nothing else is used on mainnet. Home counts what is in both.
 **Earn follows Yield on mainnet.** The same switch opens it, for the same 1 to 100
 USDC into the same pool, and it sends through the same code (`putIn` and
 `takeOutAll` in `lib/yield/move.ts`), so the same things are checked. While it is
-closed, Earn shows what people have, pays it out, and says that new deposits open
-once Veil has tested the new pool with real money. On testnet Earn is as it was.
+closed, Earn shows what people have, pays it out, and says that new deposits are
+closed for now. On testnet Earn is as it was.
 
 ### What the screen shows
 
 Mainnet has one place to put money, so the screen compares nothing
 (`components/yield/LendScreen.tsx`, `LendTicket.tsx`).
 
-- **While it is closed**: that it is not open on mainnet yet, and nothing to put
-  in or move. What a person already has in either pool, through Earn, is shown
-  and can be withdrawn there.
-- **Putting in**: the amount, the pool, what it pays now, and what the amount
+- **While it is closed**: that it is closed on mainnet for now, and nothing to
+  put in or move. What a person already has in either pool is shown and can be
+  withdrawn there.
+- **Putting in**, where it is open: the amount, the pool, what it pays now, and what the amount
   would earn in a year at that rate. Above the button: the rate changes all the
   time; the USDC is lent out through Blend, another team's contracts; Veil does
   not hold it or insure it, and it can be lost; how much of the pool is lent out
   and how much is free now; how much one lender holds, below; and the network fee
-  and the XLM it needs.
+  and the XLM it needs. When the only copy of the spending account's key is in this
+  browser (`spendingKeyOnlyHere` in `lib/feePayer.ts`), it says that too, and what
+  cannot be reached if the browser's data is cleared. It stops nothing.
 - **Withdrawing**: what comes out now and, when the pool has less free than that,
   what stays in. The button stays usable when the pool shows nothing free or
   could not be read: Veil reads it again and says what stopped it, if anything
@@ -434,6 +458,10 @@ Earn says the same before its deposit button, names Fixed V2 as an older pool to
 those who have money in it, and links Blend's own pages on
 [lending](https://docs.blend.capital/users/lending-borrowing/lending) and on
 [its risks](https://docs.blend.capital/users/general-faq#are-there-risks-when-using-blend).
+
+Account merge (`/settings/danger`) closes the spending account and clears its key
+from the browser. It stops while anything is lent out from that account, in any
+place Earn or Yield uses, or while that could not be read.
 
 ### One large lender
 

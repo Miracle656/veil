@@ -1,4 +1,8 @@
-/** The yield screen on mainnet (components/yield/LendScreen.tsx), with stand-ins for the network, the pools and the passkey. */
+/**
+ * The yield screen on mainnet (components/yield/LendScreen.tsx), with stand-ins
+ * for the network, the pools and the passkey. The browser is one that never saw
+ * the ?try=mainnet link, unless a test says so.
+ */
 import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
@@ -38,8 +42,23 @@ jest.mock('../../lib/yield/move', () => ({
   sentOutcome: (...args: unknown[]) => mockMove.sentOutcome(...args),
   readFee: (...args: unknown[]) => mockMove.readFee(...args),
 }))
+/** Stands in for the line in lib/yield/openToAll.ts. Open to everyone, unless a test closes it. */
+const mockLine = { open: true }
+jest.mock('../../lib/yield/openToAll', () => ({
+  get MAINNET_OPEN_TO_ALL() {
+    return mockLine.open
+  },
+}))
 const mockSpending = jest.fn((): string | null => 'GOWNER')
-jest.mock('../../lib/feePayer', () => ({ peekFeePayerAddress: () => mockSpending() }))
+const mockOnlyHere = jest.fn(() => false)
+const mockNoPasskey = jest.fn(() => false)
+jest.mock('../../lib/feePayer', () => ({
+  peekFeePayerAddress: () => mockSpending(),
+  spendingKeyOnlyHere: () => mockOnlyHere(),
+  keyOnlyHereText: () => 'The key is only in this browser.',
+  hasNoPasskeyHere: () => mockNoPasskey(),
+  NO_PASSKEY_HERE: 'This wallet has no passkey here.',
+}))
 
 import YieldPage from '../../app/yield/page'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21, MAINNET_USDC } from '../../lib/yield/mainnet'
@@ -79,12 +98,14 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/yield')
   walletSession.setItem('invisible_wallet_address', 'CWALLET')
   mockSpending.mockReturnValue('GOWNER')
+  mockOnlyHere.mockReturnValue(false)
+  mockLine.open = true
   mockGroup.mockResolvedValue(group(fixed()))
   mockMove.readFee.mockResolvedValue(625_602n)
   mockFunds.mockResolvedValue({ canHold: true, usdc: 250n * USDC, xlm: 5n * USDC })
 })
 
-const opened = async (search = '?try=mainnet') => {
+const opened = async (search = '') => {
   window.history.replaceState(null, '', `/yield${search}`)
   const view = render(<YieldPage />)
   await screen.findByRole('heading', { name: BLEND_FIXED_V21.name, level: 3 })
@@ -95,10 +116,14 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name }) a
 const press = (name: string | RegExp) => act(async () => { fireEvent.click(button(name)) })
 const type = (amount: string) => fireEvent.change(screen.getByLabelText('Amount'), { target: { value: amount } })
 
-describe('closed on mainnet', () => {
-  it('says so, and offers nothing to put in or move', async () => {
-    await opened('')
-    screen.getByRole('heading', { name: 'Not open on mainnet yet' })
+describe('closed to the public', () => {
+  beforeEach(() => {
+    mockLine.open = false
+  })
+
+  it('says it is closed, and offers nothing to put in or move', async () => {
+    await opened()
+    screen.getByRole('heading', { name: 'Closed on mainnet for now' })
     expect(screen.queryByLabelText('Amount')).toBeNull()
     expect(screen.queryByRole('button', { name: /put in|move|withdraw/i })).toBeNull()
   })
@@ -106,21 +131,49 @@ describe('closed on mainnet', () => {
   it('still lets a person take out what they have, from either pool', async () => {
     mockGroup.mockResolvedValue(group(fixed(25n * USDC), frozen(40n * USDC)))
     mockMove.takeOutAll.mockResolvedValue({ hash: 'a'.repeat(64), amount: 40n * USDC })
-    await opened('')
+    await opened()
     expect(screen.queryByRole('button', { name: /move/i })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Your money in Fixed V2' }).textContent).toContain('You can withdraw it now, and move it once Yield opens on mainnet.')
     fireEvent.click(screen.getByRole('radio', { name: /^Fixed V2/ }))
     await press('Withdraw all of it')
     expect(mockMove.takeOutAll).toHaveBeenCalledWith(expect.objectContaining({ id: BLEND_FIXED_V2.id }))
     expect((await screen.findByRole('status')).textContent).toContain('Withdrew 40 USDC from Fixed V2 to your spending account.')
   })
 
+  it('can still be tried when no read of the pools came back at all', async () => {
+    mockGroup.mockRejectedValue(new Error('offline'))
+    await opened()
+    expect(button('Withdraw all of it').disabled).toBe(false)
+  })
+
+  it('never stops a withdrawal for the XLM it may lack, and says so', async () => {
+    mockFunds.mockResolvedValue({ canHold: true, usdc: 0n, xlm: 0n })
+    mockGroup.mockResolvedValue(group(fixed(25n * USDC)))
+    await opened()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)) })
+    expect(screen.getByRole('region', { name: 'Yield on mainnet' }).textContent).toContain('You need about 0.0626 XLM free for this, and your spending account has 0.')
+    expect(button('Withdraw all of it').disabled).toBe(false)
+  })
+
   it('stays open in a browser that asked for it', async () => {
-    const first = await opened()
+    const first = await opened('?try=mainnet')
     screen.getByLabelText('Amount')
     first.unmount()
-    await opened('')
+    await opened()
     screen.getByLabelText('Amount')
   })
+})
+
+it('reads the same with ?try=mainnet as without it, while it is open to everyone', async () => {
+  const words = []
+  for (const search of ['', '?try=mainnet']) {
+    localStorage.clear()
+    const { container, unmount } = await opened(search)
+    screen.getByLabelText('Amount')
+    words.push(container.textContent)
+    unmount()
+  }
+  expect(words[1]).toBe(words[0])
 })
 
 describe('putting in', () => {
@@ -213,7 +266,8 @@ describe('taking out', () => {
 
   it('can still be tried when no read of the pools came back at all', async () => {
     mockGroup.mockRejectedValue(new Error('offline'))
-    await opened('')
+    await opened()
+    fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
     expect(button('Withdraw all of it').disabled).toBe(false)
   })
 })
@@ -251,7 +305,7 @@ describe('money left in Fixed V2', () => {
 
 describe('what it costs, said before the button', () => {
   const wait = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)) })
-  const ticket = () => screen.getByRole('region', { name: /Put in or withdraw|Yield on mainnet/ }).textContent!
+  const ticket = () => screen.getByRole('region', { name: 'Put in or withdraw' }).textContent!
 
   it('is the simulated fee for a deposit, and twice it to have free', async () => {
     await opened()
@@ -276,7 +330,8 @@ describe('what it costs, said before the button', () => {
   it('never stops a withdrawal, and says what it may lack', async () => {
     mockFunds.mockResolvedValue({ canHold: true, usdc: 0n, xlm: 0n })
     mockGroup.mockResolvedValue(group(fixed(25n * USDC)))
-    await opened('')
+    await opened()
+    fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
     await wait()
     expect(ticket()).toContain('Network feeup to 0.0626 XLM')
     expect(ticket()).toContain('You need about 0.0626 XLM free for this, and your spending account has 0.')
@@ -287,7 +342,8 @@ describe('what it costs, said before the button', () => {
     mockFunds.mockResolvedValue({ canHold: false, usdc: 0n, xlm: 3n * USDC })
     mockGroup.mockResolvedValue(group(fixed(25n * USDC)))
     mockMove.takeOutAll.mockResolvedValue({ hash: 'a'.repeat(64), amount: 25n * USDC, trustlineHash: 'b'.repeat(64) })
-    await opened('')
+    await opened()
+    fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
     const words = ticket()
     const said = 'Two transactions, approved with your passkey once: the first lets your spending account hold USDC, which locks 0.5 XLM'
     expect(words).toContain(said)
@@ -353,13 +409,13 @@ describe('the largest lender', () => {
 
 describe('a pool that could not be read', () => {
   it('is named, open or closed, with a way to read it again', async () => {
-    for (const search of ['', '?try=mainnet']) {
-      localStorage.clear()
+    for (const open of [true, false]) {
+      mockLine.open = open
       mockGroup.mockResolvedValue(group(fixed(), frozen(0n, unread)))
-      const view = await opened(search)
+      const view = await opened()
       const said = screen.getByText('Fixed V2 could not be read just now, so what you have there is not shown.')
       // Nor is the total a zero.
-      if (search) within(screen.getByRole('group', { name: 'Yours, lent out' })).getByText('—')
+      if (open) within(screen.getByRole('group', { name: 'Yours, lent out' })).getByText('—')
       mockGroup.mockResolvedValue(group(fixed(), frozen(40n * USDC)))
       await act(async () => { fireEvent.click(within(said.parentElement!).getByRole('button', { name: 'Try again' })) })
       expect(screen.queryByText(/could not be read just now, so/)).toBeNull()
@@ -452,13 +508,67 @@ describe('a move that is not finished', () => {
   })
 })
 
+describe('a spending key whose only copy is in this browser', () => {
+  const said = () => screen.queryByText('The key is only in this browser.')
+
+  it('is said before the button that puts money in, and stops nothing', async () => {
+    mockOnlyHere.mockReturnValue(true)
+    await opened()
+    type('10')
+    const go = button('Put in 10 USDC')
+    expect(said()!.compareDocumentPosition(go) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(go.disabled).toBe(false)
+  })
+
+  it('is not said of a withdrawal, nor of a key that can be had again', async () => {
+    mockGroup.mockResolvedValue(group(fixed(25n * USDC)))
+    const first = await opened()
+    expect(said()).toBeNull()
+    first.unmount()
+    mockOnlyHere.mockReturnValue(true)
+    await opened()
+    fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
+    expect(said()).toBeNull()
+    expect(button('Withdraw all of it').disabled).toBe(false)
+  })
+})
+
+// Breaks: a person reads that they can take their money out, and the button then says that they cannot.
+describe('a wallet recovered from its 12 words', () => {
+  const words = 'This wallet has no passkey here.'
+  beforeEach(() => mockNoPasskey.mockReturnValue(true))
+  afterEach(() => mockNoPasskey.mockReturnValue(false))
+
+  it.each([true, false])('reads before the button that it cannot take money out yet (open: %s)', async (open) => {
+    mockLine.open = open
+    mockGroup.mockResolvedValue(group(fixed(25n * USDC), frozen(40n * USDC)))
+    const { container } = await opened()
+    if (open) {
+      type('10')
+      screen.getByText(words, { selector: '[role=alert]' })
+      expect(button('Put in USDC').disabled).toBe(true)
+      fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
+    }
+    expect(screen.getAllByText(words)).toHaveLength(2)
+    expect(button('Withdraw all of it').disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: /move/i })).toBeNull()
+    expect(container.textContent).not.toMatch(/You can (still take|withdraw)/)
+  })
+
+  it('reads it with nothing in the pool, too', async () => {
+    mockLine.open = false
+    const { container } = await opened()
+    expect(container.textContent).toContain(words)
+    expect(container.textContent).not.toMatch(/still take it out/)
+  })
+})
+
 it('says no testnet words, whatever is on it', async () => {
   mockGroup.mockResolvedValue(group(fixed(25n * USDC), frozen(40n * USDC)))
-  for (const search of ['', '?try=mainnet']) {
-    localStorage.clear()
-    const { container, unmount } = await opened(search)
-    // "Tested with real money" is what mainnet is waiting for.
-    expect(container.textContent!.replace('been tested with real money', '')).not.toMatch(/test|DeFindex|Spectra|vault/i)
+  for (const open of [true, false]) {
+    mockLine.open = open
+    const { container, unmount } = await opened()
+    expect(container.textContent).not.toMatch(/test|DeFindex|Spectra|vault/i)
     unmount()
   }
 })

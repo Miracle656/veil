@@ -321,8 +321,8 @@ describe('mainnet', () => {
     const plain = usdc.slice(2).toLowerCase()
     const digest = bytesToHex(keccak_256(new TextEncoder().encode(plain))).slice(2)
     expect('0x' + [...plain].map((c, i) => (parseInt(digest[i], 16) >= 8 ? c.toUpperCase() : c)).join('')).toBe(usdc)
-    // None has delivered a real transfer yet, and only the slow one asks the person to come back.
-    expect(chain.tried).toBeUndefined()
+    // Only Base has delivered a real transfer, and only the slow one asks the person to come back.
+    expect(chain.tried).toBe(name === 'Base' ? true : undefined)
     expect(chain.comeBack).toBe(name === 'Linea' ? true : undefined)
   })
 

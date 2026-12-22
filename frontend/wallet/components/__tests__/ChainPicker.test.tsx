@@ -76,8 +76,8 @@ describe('ChainPicker', () => {
     expect(chain('Base').getAttribute('aria-current')).toBe('true')
     expect(dialog.textContent).toContain('This is real USDC.')
     expect(dialog.textContent).not.toContain('test')
-    // Not tried yet: Veil has not delivered a real transfer from Base mainnet.
-    expect(dialog.textContent).toContain('Veil has not delivered a transfer from Base yet.')
+    // Veil has delivered a real transfer from Base mainnet, so there is nothing to warn of.
+    expect(dialog.textContent).not.toContain('Veil has not delivered a transfer')
     expect(within(dialog).queryByRole('link')).toBeNull()
   })
 
@@ -97,8 +97,8 @@ describe('ChainPicker', () => {
     ])
     for (const row of rows) expect(row.querySelectorAll('svg path').length).toBeGreaterThan(0)
     expect(rows.filter((row) => row.classList.contains('is-soon'))).toHaveLength(8)
-    // The foot speaks of what is open, and of nothing else.
-    expect(dialog.querySelector('footer')?.textContent).toBe('Veil has not delivered a transfer from Base yet.')
+    // The foot speaks of what is open, and of nothing else: a transfer has come from Base, so it has nothing to say.
+    expect(dialog.querySelector('footer')).toBeNull()
   })
 
   it('lets none of the eight be chosen, by click, touch, Enter or Space', () => {
@@ -143,7 +143,7 @@ describe('ChainPicker', () => {
       'World Chain',
     ])
     expect(dialog.querySelectorAll('.is-soon')).toHaveLength(7)
-    expect(dialog.querySelector('footer')?.textContent).toBe('Veil has not delivered a transfer from Base or Polygon yet.')
+    expect(dialog.querySelector('footer')?.textContent).toBe('Veil has not delivered a transfer from Polygon yet.')
     fireEvent.click(chain('Polygon'))
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ name: 'Polygon', chainId: 137 }))
   })
@@ -165,7 +165,7 @@ describe('ChainPicker', () => {
       'Polygon',
       'Avalanche',
     ])
-    expect(dialog.textContent).toContain('Veil has not delivered a transfer from Base, Polygon or Avalanche yet.')
+    expect(dialog.textContent).toContain('Veil has not delivered a transfer from Polygon or Avalanche yet.')
     expect(dialog.textContent).not.toMatch(/Ethereum|Arbitrum|Sepolia/)
   })
 

@@ -12,8 +12,9 @@ import { FeaturePiece } from '@/components/defi/FeaturePiece'
 import { OnNetwork } from '@/components/defi/OnNetwork'
 import { PerpsLiveProvider, PerpsPanel } from '@/components/defi/PerpsShowcase'
 import { Shout } from '@/components/defi/Shout'
-import { CROSS_CHAIN_TRIED, DEFI_FEATURES, OPEN_ON_MAINNET, defiFeature, workingScreen, type DefiFeature } from '@/lib/defiFeatures'
+import { CROSS_CHAIN_TRIED, DEFI_FEATURES, OPEN_ON_MAINNET, defiFeature, testnetOnly, workingScreen, type DefiFeature } from '@/lib/defiFeatures'
 import { PERPS_MARKETS, leverageWords } from '@/lib/perpsMarkets'
+import { MAINNET_OPEN_TO_ALL } from '@/lib/yield/openToAll'
 
 const enter = (step: number) => ({ '--d': step }) as CSSProperties
 
@@ -65,8 +66,13 @@ export default function DefiPage() {
             mainnet={
               <>
                 <li>Cross-chain takes real USDC, to Veil wallets</li>
-                <li>{CROSS_CHAIN_TRIED}</li>
-                <li>Everything but {OPEN_ON_MAINNET} runs on testnet</li>
+                <li>Cross-chain: {CROSS_CHAIN_TRIED.charAt(0).toLowerCase() + CROSS_CHAIN_TRIED.slice(1)}</li>
+                <li>
+                  {MAINNET_OPEN_TO_ALL
+                    ? 'Yield lends real USDC, 1 to 100 at a time'
+                    : 'Yield is closed for now. You can still take out what you have in, with your passkey'}
+                </li>
+                <li>{testnetOnly()} run on testnet</li>
               </>
             }
           />

@@ -110,7 +110,7 @@ function requireForDeposits(place: YieldPlace, net: VeilNetwork): ListedPlace {
 
 /** Throws while putting in and moving are closed on `net` in this browser. */
 function requireOpen(net: VeilNetwork): void {
-  if (!yieldIsOpen(net.name)) throw new Error('Yield is not open on mainnet yet. You can still take money out.')
+  if (!yieldIsOpen(net.name)) throw new Error('Putting money in is closed on mainnet for now. You can still take money out.')
 }
 
 /**

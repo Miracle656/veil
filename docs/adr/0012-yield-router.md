@@ -1,7 +1,7 @@
 # ADR 0012: Yield router: two transactions, the official vault, facts not advice
 
-Status: accepted, on testnet. Built for mainnet and closed there: see the
-[addendum](#addendum-22-december-2026-mainnet).
+Status: accepted, on testnet. Built for mainnet, tried there with 1 USDC, and
+closed to the public for now: see the [addendum](#addendum-22-december-2026-mainnet).
 Date: 2026-12-18
 
 ## Decision
@@ -135,8 +135,15 @@ the code these testnet contracts run. Veil adds no contract.
   swap are not on mainnet.
 - There is still no router contract. Each transaction is checked once more, as it
   will be signed, on the device (`lib/yield/check.ts`).
-- It opens to everyone only after a test with real money, and a deposit is 1 to
-  100 USDC until then and while it is new.
+- It is closed to the public for now. The owner tested it with real money on 22
+  December 2026, with 1 USDC in and out again. Not tried with real money: taking
+  out a part, a move out of Fixed V2, a deposit from Earn, and any amount above 1
+  USDC. A deposit is 1 to 100 USDC while it is new.
+- One line opens and closes putting in and moving (`MAINNET_OPEN_TO_ALL` in
+  `lib/yield/openToAll.ts`), in every page loaded after a change to it is
+  published. A page that is already open keeps the line it was loaded with until
+  it is loaded again, and a browser that used `?try=mainnet` can put money in
+  whatever the line says. Taking money out never depends on it.
 - With one place to put money, the mainnet screen compares nothing. It says what
   the pool pays now, and what can happen to the money, above the button. Money in
   Fixed V2 gets one line and one button to move it.

@@ -50,7 +50,12 @@ jest.mock('../../lib/yield/testUsdc', () => ({
   quoteTestUsdc: async () => 219_686_332n,
 }))
 const mockSpending = jest.fn((): string | null => 'GOWNER')
-jest.mock('../../lib/feePayer', () => ({ peekFeePayerAddress: () => mockSpending() }))
+const mockNoPasskey = jest.fn(() => false)
+jest.mock('../../lib/feePayer', () => ({
+  peekFeePayerAddress: () => mockSpending(),
+  hasNoPasskeyHere: () => mockNoPasskey(),
+  NO_PASSKEY_HERE: 'This wallet has no passkey here.',
+}))
 
 import YieldPage from '../../app/yield/page'
 import { SPECTRA_CONTRACTS_PAGE } from '../yield/PlaceList'
@@ -155,6 +160,18 @@ const opened = async () => {
   await screen.findByRole('heading', { name: 'TestnetV2', level: 3 })
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+
+// Breaks: a wallet with no passkey is offered buttons that can only refuse, and reads that after pressing one.
+it('says before the buttons that a wallet recovered from its 12 words cannot use them yet', async () => {
+  mockNoPasskey.mockReturnValue(true)
+  mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 40n * USDC), pool(testnetV21, 0.1836)))
+  await opened()
+  screen.getByText('This wallet has no passkey here.')
+  fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
+  screen.getByText('This wallet has no passkey here.')
+  expect(button(/^Withdraw/).disabled).toBe(true)
+  mockNoPasskey.mockReturnValue(false)
+})
 
 describe('the yield screen', () => {
   it('lists the places by estimated rate, highest first, with Spectra greyed at the foot', async () => {

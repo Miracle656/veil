@@ -18,7 +18,7 @@ export const SCREENS = {
   send: { title: 'Send', does: 'Send XLM or another asset to an address, a contact or a Veil name.' },
   receive: { title: 'Receive', does: 'Show the spending address (G...) and a QR code to be paid.' },
   swap: { title: 'Swap', does: 'Exchange one asset for another at a live quote.' },
-  earn: { title: 'Earn', does: 'Lend XLM or USDC on Blend for interest, and withdraw it.' },
+  earn: { title: 'Earn', does: 'Lend through a Blend pool for interest, and withdraw it. What you lend can be lost.' },
   invest: { title: 'Invest', does: 'Browse assets such as tokenised treasuries and buy them.' },
   assets: { title: 'Assets', does: 'Add or remove the assets this wallet can hold.' },
   buy_naira: { title: 'Buy with naira', does: 'Add money by bank transfer in naira, received as XLM or USDC.' },

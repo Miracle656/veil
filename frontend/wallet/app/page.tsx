@@ -9,7 +9,7 @@ import { Stage, WholeAddress, useStepFocus } from '@/components/ui/Job'
 import { OnboardingTutorial } from '@/components/OnboardingTutorial'
 import { useInvisibleWallet } from '@veil/sdk'
 import { useContractAddress } from '@/hooks/useContractAddress'
-import { ensureFeePayer } from '@/lib/feePayer'
+import { ensureFeePayer, getFeePayerMode } from '@/lib/feePayer'
 import { buildFriendbotUrl, getNetwork, walletConfig } from '@/lib/network'
 import { trackWalletCreated } from '@/lib/supabase'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
@@ -84,7 +84,12 @@ export default function OnboardingPage() {
       // back to the legacy credential-ID derivation. ensureFeePayer persists the
       // seed per mode — PRF → sessionStorage only, legacy → localStorage.
       const established = await ensureFeePayer()
-      if (!established) throw new Error('Could not establish fee-payer key')
+      if (!established) {
+        // Asked and dismissed, when its passkey makes the key. Otherwise the passkey was not what was missing.
+        throw new Error(getFeePayerMode()?.startsWith('prf')
+          ? 'Your passkey was not used, so the wallet is not ready yet. Tap Create wallet again and approve it.'
+          : 'Veil could not make the key of your spending account in this browser, so the wallet is not ready yet.')
+      }
       signerKeypair = established
       const signerSecret = signerKeypair.secret()
 

@@ -14,6 +14,7 @@ import { Row } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
 import { isPending, type Read } from '@/hooks/useReads'
 import { formatApy } from '@/lib/blendReserves'
+import { NO_PASSKEY_HERE, hasNoPasskeyHere } from '@/lib/feePayer'
 import type { SpendingFunds } from '@/lib/yield/spending'
 import { formatUnits, minimumOut, parseUnits } from '@/lib/yield/testUsdc'
 import { formatAmount, type YieldVenue } from '@/lib/yield/venues'
@@ -220,7 +221,8 @@ export function YieldTicket({
   }
   const nothingHeld = heldWords !== null
 
-  const choosing = busy !== null || !ready
+  const noPasskey = ready && hasNoPasskeyHere()
+  const choosing = busy !== null || !ready || noPasskey
 
   return (
     <section
@@ -242,6 +244,8 @@ export function YieldTicket({
           </button>
         ))}
       </div>
+
+      {noPasskey && <p className="veil-error">{NO_PASSKEY_HERE}</p>}
 
       {action === 'get' && (
         <>

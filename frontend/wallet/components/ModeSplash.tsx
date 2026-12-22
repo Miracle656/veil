@@ -19,7 +19,8 @@ import { createPortal } from 'react-dom'
 import { usePathname } from 'next/navigation'
 
 import { NAV_DEFI, NAV_MAIN, type NavItem } from '@/components/navItems'
-import { DEFI_FEATURES, DEFI_STATUS_LABEL } from '@/lib/defiFeatures'
+import { DEFI_FEATURES, DEFI_STATUS_LABEL, statusOn } from '@/lib/defiFeatures'
+import { getNetworkName } from '@/lib/network'
 import { registerModeSplash, setWalletMode, type ModeFollowUp, type WalletMode } from '@/lib/walletMode'
 
 /** How long each part lasts, in milliseconds. The mode changes when the fade in ends. */
@@ -48,7 +49,7 @@ export const SPLASH_COPY: Record<WalletMode, { title: string; lede: string; foot
   },
 }
 
-/** What the splash lists for a mode: menu entries, with a DeFi screen's status beside it. */
+/** What the splash lists for a mode: menu entries, with a DeFi screen's status on this network beside it. */
 export function splashItems(mode: WalletMode): { item: NavItem; status: string | null }[] {
   if (mode === 'basic') {
     return NAV_MAIN.filter((i) => BASIC_SCREENS.includes(i.href)).map((item) => ({ item, status: null }))
@@ -56,7 +57,7 @@ export function splashItems(mode: WalletMode): { item: NavItem; status: string |
   return NAV_DEFI.filter((i) => i.href !== '/defi').map((item) => {
     const slug = item.href.startsWith('/defi/') ? item.href.slice('/defi/'.length) : null
     const feature = slug ? DEFI_FEATURES.find((f) => f.slug === slug) : undefined
-    return { item, status: feature ? DEFI_STATUS_LABEL[feature.status] : null }
+    return { item, status: feature ? DEFI_STATUS_LABEL[statusOn(feature, getNetworkName())] : null }
   })
 }
 

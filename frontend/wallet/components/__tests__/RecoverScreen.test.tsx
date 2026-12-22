@@ -8,8 +8,10 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
+import { p256 } from '@noble/curves/nist'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { Keypair, rpc as SorobanRpc, StrKey, xdr } from '@stellar/stellar-sdk'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 const push = jest.fn()
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push, replace: push }) }))
@@ -17,7 +19,7 @@ jest.mock('next/navigation', () => ({ useRouter: () => ({ push, replace: push })
 jest.mock('../NetworkSwitcher', () => ({ NetworkSwitcher: () => null }))
 
 import RecoverPage from '../../app/recover/page'
-import { clearFeePayer, ensureFeePayer, keepableSpendingAccount, resetFeePayer } from '../../lib/feePayer'
+import { clearFeePayer, ensureFeePayer, keepableSpendingAccount, peekFeePayerAddress, resetFeePayer, spendingKeyOnlyHere } from '../../lib/feePayer'
 import { deriveP256KeyPair } from '../../lib/recovery'
 import { walletLocal } from '../../lib/walletStorage'
 
@@ -61,6 +63,8 @@ afterEach(() => {
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+/** What it says when a random spending key stayed, as the passkey or the words may make another account. */
+const KEPT = /^This browser kept the spending account it already had\./
 const answers = (phrase: string) =>
   jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue(signersOf(phrase) as never)
 
@@ -78,6 +82,44 @@ it('gives each phrase its own spending key, which Home then keeps', async () => 
     keys.push(fromPhrase)
   }
   expect(keys[0]).not.toBe(keys[1])
+})
+
+// Breaks: recovering the wallet that is already open here takes its random spending key, which has no other copy.
+it('keeps a spending key that is only in this browser when it is this wallet that is recovered', async () => {
+  const random = Keypair.random().secret()
+  const holds = (wallet: string) => {
+    walletLocal.setItem('invisible_wallet_address', wallet)
+    walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+    walletLocal.setItem('veil_signer_secret', random)
+  }
+  const recovered = async () => {
+    void recoverWith(PHRASES[0])
+    await waitFor(() => expect(walletLocal.getItem('invisible_wallet_key_id')).toBe('recovery'))
+    return walletLocal.getItem('veil_signer_secret')
+  }
+  holds(WALLET)
+  expect(await recovered()).toBe(random)
+  expect(spendingKeyOnlyHere()).toBe(true)
+
+  resetFeePayer()
+  holds(StrKey.encodeContract(Buffer.alloc(32, 6)))
+  expect(await recovered()).not.toBe(random)
+  expect(spendingKeyOnlyHere()).toBe(false)
+})
+
+// Breaks: the words make another spending account than the one that opens, and nothing says which one this is.
+it.each([['kept', WALLET], ['taken from the words', StrKey.encodeContract(Buffer.alloc(32, 6))]])('says so only when the spending account here was kept (%s)', async (how, here) => {
+  walletLocal.setItem('invisible_wallet_address', here)
+  walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+  walletLocal.setItem('veil_signer_secret', Keypair.random().secret())
+  answers(PHRASES[0])
+  render(<RecoverPage />)
+  press('Paper Backup')
+  type('Wallet address', WALLET)
+  type('Your 12 words', PHRASES[0])
+  press('Recover with phrase')
+  await screen.findByRole('heading', { name: 'Wallet recovered' })
+  expect(screen.queryByText(KEPT) !== null).toBe(how === 'kept')
 })
 
 describe('a phrase pasted with spaces of another kind', () => {
@@ -251,5 +293,70 @@ describe('the screen', () => {
     expect(screen.getByRole('status').textContent).toMatch(/Open in Safari/)
     press('Paper Backup')
     expect(screen.queryByRole('status')).toBeNull()
+  })
+})
+
+describe('with the passkey', () => {
+  const signer = p256.keygen()
+  const made = new Uint8Array(32).fill(7)
+  const itsKey = Keypair.fromRawEd25519Seed(Buffer.from(made))
+  const realFetch = globalThis.fetch
+  afterEach(() => void Object.assign(globalThis, { fetch: realFetch }))
+
+  /** Recovers WALLET with a passkey that makes `itsKey`, whose account is on Stellar. */
+  async function recovered() {
+    jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue({
+      transactionData: {},
+      result: { retval: xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: xdr.ScVal.scvU32(0), val: xdr.ScVal.scvBytes(Buffer.from(p256.getPublicKey(signer.secretKey, false))) })]) },
+    } as never)
+    Object.assign(globalThis, { PublicKeyCredential: class {}, fetch: async (url: string) => (url.endsWith(itsKey.publicKey()) ? { ok: true, status: 200 } : { ok: false, status: 404 }) })
+    const get = async () => {
+      const authenticatorData = new Uint8Array(37)
+      const clientDataJSON = new TextEncoder().encode('{}')
+      const signed = new Uint8Array([...authenticatorData, ...sha256(clientDataJSON)])
+      const signature = p256.sign(sha256(signed), signer.secretKey).toBytes('der')
+      const own = (bytes: Uint8Array) => new Uint8Array(bytes).buffer
+      return {
+        id: 'QUJDRA',
+        response: { authenticatorData: own(authenticatorData), clientDataJSON: own(clientDataJSON), signature: own(signature) },
+        getClientExtensionResults: () => ({ prf: { results: { first: own(made) } } }),
+      }
+    }
+    Object.defineProperty(navigator, 'credentials', { value: { get }, configurable: true })
+    render(<RecoverPage />)
+    type('Wallet address', WALLET)
+    press('Verify with passkey')
+    await screen.findByRole('heading', { name: 'Wallet recovered' })
+    const said = screen.queryByText(KEPT) !== null
+    cleanup()
+    return said
+  }
+
+  // Breaks: recovering the wallet that is already open here takes its random spending key, which has no other copy.
+  it.each([['pinned', 'random'], ['with another mode pinned', 'prf-raw'], ['with none pinned', null]])('keeps this wallet’s random spending key (%s)', async (_how, mode) => {
+    const random = Keypair.random()
+    walletLocal.setItem('invisible_wallet_address', WALLET)
+    walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+    walletLocal.setItem('veil_signer_secret', random.secret())
+    if (mode) localStorage.setItem('veil_feepayer_mode', mode)
+    expect(await recovered()).toBe(true)
+    expect(peekFeePayerAddress()).toBe(random.publicKey())
+    expect(walletLocal.getItem('veil_signer_secret')).toBe(random.secret())
+    // The other network goes by this too, so it is left as it was.
+    expect(localStorage.getItem('veil_feepayer_mode')).toBe(mode)
+  })
+
+  it('takes away what another wallet left, and a key of this one that can be made again', async () => {
+    for (const [wallet, note] of [[StrKey.encodeContract(Buffer.alloc(32, 6)), 'random'], [WALLET, 'legacy']]) {
+      resetFeePayer()
+      const left = Keypair.random()
+      walletLocal.setItem('invisible_wallet_address', wallet)
+      walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+      walletLocal.setItem('veil_signer_secret', left.secret())
+      localStorage.setItem('veil_signer_secret_mode', `${note} ${left.publicKey()}`)
+      expect(await recovered()).toBe(false)
+      expect(peekFeePayerAddress()).toBe(itsKey.publicKey())
+      expect(walletLocal.getItem('veil_signer_secret')).toBeNull()
+    }
   })
 })

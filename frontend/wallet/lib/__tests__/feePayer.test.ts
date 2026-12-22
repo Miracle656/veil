@@ -27,6 +27,7 @@ import {
   peekFeePayerSecret,
   getFeePayerMode,
   keepableSpendingAccount,
+  spendingKeyOnlyHere,
   needsPasskeyForSpending,
   clearFeePayer,
   resetFeePayer,
@@ -737,6 +738,63 @@ describe('the spending account money may be brought in to', () => {
     sessionStorage.clear()
     localStorage.setItem(PUBKEY, mine.publicKey())
     expect(keepableSpendingAccount()).toBeNull()
+  })
+})
+
+describe('whether the only copy of the spending key is in this browser', () => {
+  const MODE = 'veil_feepayer_mode'
+  beforeEach(() => {
+    global.fetch = jest.fn(async () => ({ ok: false, status: 404 })) as unknown as typeof fetch
+  })
+
+  // Breaks: a person lends more from an account they can lose with this browser's data, and nothing says so.
+  it('is so of a random key, also after a lock', async () => {
+    localStorage.setItem(KEY_ID, CRED)
+    expect(spendingKeyOnlyHere()).toBe(false)
+    expect(await ensureFeePayer(noPrf)).not.toBeNull()
+    expect(getFeePayerMode()).toBe('random')
+    expect(spendingKeyOnlyHere()).toBe(true)
+    clearFeePayer()
+    expect(spendingKeyOnlyHere()).toBe(true)
+  })
+
+  it('is so of a random key kept before Veil noted how each key was made', () => {
+    localStorage.setItem(KEY_ID, CRED)
+    localStorage.setItem(MODE, 'random')
+    localStorage.setItem(SECRET, Keypair.random().secret())
+    expect(spendingKeyOnlyHere()).toBe(true)
+  })
+
+  // Breaks: asking the passkey again on testnet pins PRF for both networks, and mainnet's random key is then taken for the passkey's.
+  it('is so of a random key kept before that, after PRF was pinned on the other network', () => {
+    localStorage.setItem(KEY_ID, CRED)
+    localStorage.setItem(MODE, 'prf-raw')
+    localStorage.setItem(SECRET, Keypair.random().secret())
+    expect(spendingKeyOnlyHere()).toBe(true)
+  })
+
+  it('goes by how the key here was made, whatever mode another tab has pinned since', async () => {
+    localStorage.setItem(KEY_ID, CRED)
+    await ensureFeePayer(noPrf)
+    localStorage.setItem(MODE, 'prf-raw')
+    expect(spendingKeyOnlyHere()).toBe(true)
+  })
+
+  it('is not so of a key the passkey, its id or the recovery phrase makes again', async () => {
+    localStorage.setItem(KEY_ID, CRED)
+    await ensureFeePayer(withPrf)
+    expect(spendingKeyOnlyHere()).toBe(false)
+    localStorage.setItem(MODE, 'random')
+    expect(spendingKeyOnlyHere()).toBe(false)
+
+    resetFeePayer()
+    localStorage.setItem(MODE, 'legacy')
+    await ensureFeePayer(noPrf)
+    expect(spendingKeyOnlyHere()).toBe(false)
+
+    localStorage.setItem(KEY_ID, PHRASE_KEY_ID)
+    adoptPhraseFeePayer(Keypair.random())
+    expect(spendingKeyOnlyHere()).toBe(false)
   })
 })
 

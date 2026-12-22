@@ -10,6 +10,7 @@
  */
 
 import { MAINNET_SOURCE_CHAINS } from './cctpChains'
+import type { VeilNetworkName } from './network'
 import { PERPS_MARKETS, leverageWords, listed, oracleCountWords, toleranceWords } from './perpsMarkets'
 import { isV2TestOffered } from './v2/config'
 import { MAINNET_OPEN_TO_ALL } from './yield/openToAll'
@@ -40,9 +41,10 @@ export type DefiFeature = {
     /**
      * The screen is built for mainnet too: what is true there, said on mainnet
      * in place of `plan`, `now`, the testnet facts and, where given, `points`.
-     * `elsewhere` is what its page on testnet says of mainnet.
+     * `elsewhere` is what its page on testnet says of mainnet, and `live` that
+     * it is open to everyone there.
      */
-    mainnet?: { plan: string; now: string; facts: readonly string[]; elsewhere: string; points?: DefiFeature['points'] }
+    mainnet?: { plan: string; now: string; facts: readonly string[]; elsewhere: string; points?: DefiFeature['points']; live?: boolean }
   }
   /** Something in the wallet today that does part of the job, if anything. */
   meanwhile?: { label: string; href: string }
@@ -59,10 +61,15 @@ const TRIED_FROM = listed(MAINNET_SOURCE_CHAINS.filter(({ tried }) => tried).map
 /** Whether real money has come in through Cross-chain on mainnet yet. */
 export const CROSS_CHAIN_TRIED = TRIED_FROM ? `Real transfers delivered from ${TRIED_FROM}` : 'Not yet tried with real money'
 
-/** What Yield says of mainnet while it is closed there, and once it is not. */
-export const YIELD_ON_MAINNET = MAINNET_OPEN_TO_ALL ? 'Open on mainnet' : 'Not open on mainnet yet'
+/** What was tried with real money, on Yield's own page. */
+const YIELD_TRIED = 'Veil tried it with real money on 22 December 2026: 1 USDC in, and out again.'
+/** What Yield says of mainnet while it is open to everyone there, and while it is not. */
+export const YIELD_ON_MAINNET = MAINNET_OPEN_TO_ALL ? 'Open on mainnet' : 'Closed on mainnet for now'
 /** The DeFi screens open to everyone on mainnet. */
 export const OPEN_ON_MAINNET = MAINNET_OPEN_TO_ALL ? 'Cross-chain and Yield' : 'Cross-chain'
+
+/** What works on testnet and is not built for mainnet, in a sentence. */
+export const testnetOnly = () => listed(DEFI_FEATURES.filter(({ works }) => works && !works.mainnet).map(({ name }) => name))
 
 export const DEFI_FEATURES: DefiFeature[] = [
   {
@@ -164,10 +171,11 @@ export const DEFI_FEATURES: DefiFeature[] = [
           'Lend USDC from your spending account through Blend’s Fixed v2.1 pool, and take it out when you like, as far as ' +
           'the pool has it free. Your passkey approves each time.',
         now: MAINNET_OPEN_TO_ALL
-          ? 'It lends real USDC through Blend’s Fixed v2.1 pool.'
-          : 'Nothing can be put in until it has been tested with real money. What you have lent through Earn can be taken out there now.',
+          ? `It lends real USDC through Blend’s Fixed v2.1 pool. ${YIELD_TRIED} No larger amount has been tried.`
+          : `It is closed to the public for now, so nothing can be put in. ${YIELD_TRIED} You can still take out what you have lent, with your passkey.`,
         facts: [YIELD_ON_MAINNET, '1 to 100 USDC at a time while it is new', 'Blend’s contracts, not Veil’s'],
         elsewhere: YIELD_ON_MAINNET,
+        live: MAINNET_OPEN_TO_ALL,
         points: [
           {
             title: 'Borrowers pay you',
@@ -271,3 +279,7 @@ export const DEFI_STATUS_LABEL: Record<DefiStatus, string> = {
   testnet: 'Testnet',
   live: 'Live',
 }
+
+/** What is true of a feature on the network the wallet is on: one open to everyone on mainnet is live there. */
+export const statusOn = (feature: DefiFeature, network: VeilNetworkName): DefiStatus =>
+  network === 'mainnet' && feature.works?.mainnet?.live ? 'live' : feature.status
