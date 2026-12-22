@@ -47,7 +47,7 @@ const BASE_RESERVE = 5_000_000n
  * locks, which is two reserves, one for each entry and each it sponsors, less
  * those others sponsor for it.
  */
-function freeXlm({ balances = [], subentry_count = 0, num_sponsoring = 0, num_sponsored = 0 }: HorizonAccount): bigint {
+export function freeXlm({ balances = [], subentry_count = 0, num_sponsoring = 0, num_sponsored = 0 }: HorizonAccount): bigint {
   const native = balances.find((b) => b.asset_type === 'native')
   const entries = BigInt(2 + subentry_count + num_sponsoring - num_sponsored)
   const free = balanceUnits(native?.balance) - entries * BASE_RESERVE - balanceUnits(native?.selling_liabilities)
