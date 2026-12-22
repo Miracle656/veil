@@ -2,7 +2,16 @@
 
 /* The EVM wallet the money comes from, and what it holds. */
 .veil-crossing__held { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 0.9375rem; color: var(--muted); }
-.veil-crossing__held > span:first-child { margin-right: auto; }
+.veil-crossing__held > span:first-child { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
+.veil-crossing__other { min-height: 44px; margin-top: 6px; }
+
+/* An EVM wallet's own picture (components/defi/EvmWallets.tsx). */
+.veil-evmicon { flex-shrink: 0; border-radius: 22%; object-fit: contain; }
+.veil-evmicon:not(img) { display: grid; place-items: center; color: var(--muted); }
+
+/* What the EVM wallet is waiting for the person to do. */
+.veil-evmwait { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 14px; justify-self: stretch; font-size: 1rem; line-height: 1.5; }
+.veil-evmwait > button { grid-column: 2; justify-self: start; }
 
 /* The stops, one under another. The stretch a transfer has crossed is solid,
    the one it is on is moving. */

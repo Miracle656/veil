@@ -1,10 +1,10 @@
 /**
  * The browser side of a deposit from another chain (docs/CCTP_DEPOSIT.md).
  *
- * The person's own EVM wallet (MetaMask, or any wallet that injects
- * `window.ethereum`) approves and burns USDC on the source chain. Then Veil's
- * server delivers it on Stellar (app/api/cctp/deliver). Veil never holds an
- * EVM key: the EVM wallet signs and sends both transactions.
+ * The person's own EVM wallet (MetaMask, or any other lib/evmWallets.ts finds)
+ * approves and burns USDC on the source chain. Then Veil's server delivers it
+ * on Stellar (app/api/cctp/deliver). Veil never holds an EVM key: the EVM
+ * wallet signs and sends both transactions.
  *
  * Every function that talks to Veil's server takes the Stellar network,
  * testnet unless said. On mainnet Veil delivers only to Veil wallets it can
@@ -26,10 +26,8 @@ import {
   type RecipientCheck,
   type SourceChain,
 } from './cctp'
+import { EvmRefused, EvmSilent, READ_MS, askPerson, readEvm, type Ask, type Attention, type Eip1193 } from './evmWallets'
 import { forgetUnfinished, keepUnfinished, type Unfinished } from './unfinishedTransfers'
-
-/** The EIP-1193 provider an EVM wallet injects. */
-export type Eip1193 = { request(args: { method: string; params?: unknown }): Promise<unknown> }
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -53,66 +51,73 @@ const pause = (ms: number, signal?: AbortSignal) =>
     })
   })
 
-export function injectedEvm(): Eip1193 | null {
-  if (typeof window === 'undefined') return null
-  const provider = (window as unknown as { ethereum?: Eip1193 }).ethereum
-  return provider && typeof provider.request === 'function' ? provider : null
-}
-
-/** A plain message for what an EVM wallet threw. */
-export function evmErrorMessage(error: unknown): string {
-  const e = error as { code?: number; message?: string }
-  if (e?.code === 4001) return 'You declined it in your EVM wallet.'
-  if (e?.code === -32002) return 'Your EVM wallet is already asking you something. Open it and answer.'
-  return e?.message ? e.message : 'Your EVM wallet refused.'
-}
-
 const chainHex = (chainId: number) => `0x${chainId.toString(16)}`
+
+/** Whether the EVM wallet is on `chain` now. */
+const isOnChain = async (provider: Eip1193, chain: SourceChain) => Number(await readEvm(provider, 'eth_chainId')) === chain.chainId
 
 /**
  * Switch the EVM wallet to `chain`, adding the chain first if the wallet does
  * not know it. A wallet may add a chain and stay where it was, so it is asked
  * where it is before anything is sent.
  */
-export async function switchToChain(provider: Eip1193, chain: SourceChain): Promise<void> {
+export async function switchToChain(provider: Eip1193, chain: SourceChain, attention?: Attention): Promise<void> {
   const move = () =>
-    provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainHex(chain.chainId) }] })
-  const isThere = async () => Number(await provider.request({ method: 'eth_chainId' })) === chain.chainId
+    askPerson(
+      provider,
+      { kind: 'switch', what: `approve the switch to ${chain.name}` },
+      { method: 'wallet_switchEthereumChain', params: [{ chainId: chainHex(chain.chainId) }] },
+      attention,
+    )
+  const isThere = () => isOnChain(provider, chain)
   try {
     await move()
   } catch (error: unknown) {
-    if ((error as { code?: number })?.code !== 4902) throw error
-    await provider.request({
-      method: 'wallet_addEthereumChain',
-      params: [
-        {
-          chainId: chainHex(chain.chainId),
-          chainName: chain.name,
-          nativeCurrency: { ...chain.gas, decimals: 18 },
-          rpcUrls: [chain.rpcUrl],
-          blockExplorerUrls: [chain.explorer],
-        },
-      ],
-    })
+    if (!(error instanceof EvmRefused) || error.code !== 4902) throw error
+    const added = {
+      chainId: chainHex(chain.chainId),
+      chainName: chain.name,
+      nativeCurrency: { ...chain.gas, decimals: 18 },
+      rpcUrls: [chain.rpcUrl],
+      blockExplorerUrls: [chain.explorer],
+    }
+    await askPerson(
+      provider,
+      { kind: 'switch', what: `let it add ${chain.name}` },
+      { method: 'wallet_addEthereumChain', params: [added] },
+      attention,
+    )
     if (!(await isThere())) await move()
   }
   if (!(await isThere())) throw new Error(`Your EVM wallet is on another chain. Switch it to ${chain.name} and try again.`)
 }
 
-export async function connectEvm(provider: Eip1193): Promise<string> {
-  const accounts = (await provider.request({ method: 'eth_requestAccounts' })) as string[] | undefined
-  if (!accounts?.[0]) throw new Error('Your EVM wallet gave no account.')
+/** The account the person lets Veil see, asking them unless they have said so before. */
+export async function connectEvm(provider: Eip1193, attention?: Attention): Promise<string> {
+  const ask: Ask = { kind: 'connect', what: 'approve the connection' }
+  const accounts = (await askPerson(provider, ask, { method: 'eth_requestAccounts' }, attention)) as string[] | undefined
+  // Some wallets, while locked, answer that there is none. 4100 is EIP-1193's word for it.
+  if (!accounts?.[0]) throw new EvmRefused('Your EVM wallet gave no account.', 4100, ask)
   return accounts[0]
 }
 
 async function readUint(provider: Eip1193, to: string, data: string): Promise<bigint> {
-  const out = (await provider.request({ method: 'eth_call', params: [{ to, data }, 'latest'] })) as string
+  const out = (await readEvm(provider, 'eth_call', [{ to, data }, 'latest'])) as string
   return out && out !== '0x' ? BigInt(out) : 0n
 }
 
 /** USDC held on the source chain, in 6-decimal units. */
 export const usdcOnSource = (provider: Eip1193, chain: SourceChain, owner: string) =>
   readUint(provider, chain.usdc, encodeBalanceOf(owner))
+
+/** The same, to show: null when it cannot be read, and 'elsewhere' while the wallet is on another chain. */
+export async function usdcToShow(provider: Eip1193, chain: SourceChain, owner: string): Promise<bigint | null | 'elsewhere'> {
+  try {
+    return (await isOnChain(provider, chain)) ? await usdcOnSource(provider, chain, owner) : 'elsewhere'
+  } catch {
+    return null
+  }
+}
 
 export type DeliveryInfo = {
   relayer: string
@@ -253,14 +258,24 @@ export async function depositRecipient(opts: {
 /** A transaction that was mined and failed, so it moved nothing. */
 class Reverted extends Error {}
 
+/** How long a transaction has to be mined, and how long to wait between two looks. */
+const MINED_MS = 180_000
+const LOOK_MS = 2_000
+
 async function confirmed(provider: Eip1193, chain: SourceChain, hash: string, sleep: (ms: number) => Promise<void>) {
-  for (let tries = 0; tries < 90; tries += 1) {
-    const receipt = (await provider.request({ method: 'eth_getTransactionReceipt', params: [hash] })) as { status?: string } | null
-    if (receipt?.status) {
-      if (receipt.status !== '0x1') throw new Reverted(`The transaction failed on ${chain.name}.`)
-      return
+  for (let waited = 0; waited < MINED_MS; waited += LOOK_MS) {
+    try {
+      const receipt = (await readEvm(provider, 'eth_getTransactionReceipt', [hash])) as { status?: string } | null
+      if (receipt?.status) {
+        if (receipt.status !== '0x1') throw new Reverted(`The transaction failed on ${chain.name}.`)
+        return
+      }
+    } catch (error: unknown) {
+      // One look without an answer says nothing of the transaction. Its time counts.
+      if (!(error instanceof EvmSilent)) throw error
+      waited += READ_MS
     }
-    await sleep(2000)
+    await sleep(LOOK_MS)
   }
   throw new Error(`The transaction was not confirmed on ${chain.name} in time.`)
 }
@@ -279,6 +294,12 @@ export type DepositStep = 'approving' | 'burning'
  * and on mainnet Veil's server is asked whether it will deliver to
  * `recipient` from `chain`, with `walletKey`. A refusal throws, and nothing is
  * sent: a wallet that is not there yet is refused too, so set it up first.
+ *
+ * `attention` can stop it while the EVM wallet waits for the person, which
+ * throws Stopped. The wallet still has the request, and the person may answer
+ * it there: `onLeft` hears it when they do, with the hash of what they sent or
+ * null when they refused. A burn sent that late is kept too. After an approval
+ * that was left, nothing more is asked.
  */
 export async function sendDeposit(opts: {
   provider: Eip1193
@@ -288,7 +309,11 @@ export async function sendDeposit(opts: {
   recipient: string
   amount: bigint
   feeBps: number | null
-  onStep: (step: DepositStep, hash?: string) => void
+  onStep: (step: DepositStep) => void
+  /** The burn was sent, in the transaction `hash`. */
+  onSent?: (hash: string) => void
+  attention?: Attention
+  onLeft?: (step: DepositStep, hash: string | null) => void
   sleep?: (ms: number) => Promise<void>
   network?: CctpNetwork
   /** The wallet's passkey public key as hex, for the mainnet check of `recipient`. */
@@ -297,6 +322,7 @@ export async function sendDeposit(opts: {
   fetchImpl?: Fetch
 }): Promise<string> {
   const { provider, chain, from, wallet, recipient, amount, feeBps, onStep, sleep = pause, network = 'testnet' } = opts
+  const { attention, onSent, onLeft } = opts
   const fast = feeBps === null ? null : { maxFee: fastMaxFee(amount, feeBps) }
   const data = encodeDepositForBurnWithHook(depositBurn(chain, recipient, amount, fast, network))
   const refusal = burnRefusal(data, { chain, recipient, amount, network })
@@ -311,24 +337,48 @@ export async function sendDeposit(opts: {
   const allowance = await readUint(provider, chain.usdc, encodeAllowance(from, chain.tokenMessenger))
   if (allowance < amount) {
     onStep('approving')
-    const approval = (await provider.request({
-      method: 'eth_sendTransaction',
-      params: [{ from, to: chain.usdc, data: encodeApprove(chain.tokenMessenger, amount) }],
-    })) as string
+    const approval = (await askPerson(
+      provider,
+      { kind: 'approve', what: 'allow Circle to take the USDC' },
+      {
+        method: 'eth_sendTransaction',
+        params: [{ from, to: chain.usdc, data: encodeApprove(chain.tokenMessenger, amount) }],
+      },
+      attention,
+      (answer) => answer.then((late) => onLeft?.('approving', late as string), () => onLeft?.('approving', null)),
+    )) as string
     await confirmed(provider, chain, approval, sleep)
   }
-  const hash = (await provider.request({
-    method: 'eth_sendTransaction',
-    params: [{ from, to: chain.tokenMessenger, data }],
-  })) as string
-  onStep('burning', hash)
-  keepUnfinished(wallet, { domain: chain.domain, hash })
-  try {
-    await confirmed(provider, chain, hash, sleep)
-  } catch (error) {
-    if (error instanceof Reverted) forgetUnfinished(wallet, hash)
-    throw error
+  onStep('burning')
+  /** Wait for the burn to be mined. One that failed moved nothing, so it is not kept. */
+  const mined = async (hash: string) => {
+    try {
+      await confirmed(provider, chain, hash, sleep)
+    } catch (error) {
+      if (error instanceof Reverted) forgetUnfinished(wallet, hash)
+      throw error
+    }
   }
+  const hash = (await askPerson(
+    provider,
+    { kind: 'send', what: 'confirm the transfer' },
+    { method: 'eth_sendTransaction', params: [{ from, to: chain.tokenMessenger, data }] },
+    attention,
+    (answer) =>
+      answer.then(
+        (sent) => {
+          const late = sent as string
+          keepUnfinished(wallet, { domain: chain.domain, hash: late })
+          onLeft?.('burning', late)
+          // Said again if it failed, as it is no longer kept.
+          mined(late).catch(() => onLeft?.('burning', late))
+        },
+        () => onLeft?.('burning', null),
+      ),
+  )) as string
+  keepUnfinished(wallet, { domain: chain.domain, hash })
+  onSent?.(hash)
+  await mined(hash)
   return hash
 }
 

@@ -44,6 +44,31 @@ Circle's Stellar guide sets both the mint recipient and the destination caller
 to the forwarder, and Veil delivers only messages that do. The page always
 builds the burn itself, so a person never types these fields.
 
+## The person's EVM wallet
+
+`lib/evmWallets.ts` finds the wallets in the browser and asks them things.
+
+- **Which one.** Each wallet is asked to say who it is (EIP-6963).
+  `window.ethereum` is whichever extension got there last, so it is used only
+  when none answers. With several, the person picks one, and the choice is kept
+  in the session. Every question goes to the connected wallet, never to
+  `window.ethereum` again.
+- **What needs the person** (connecting, changing chain, the two
+  transactions) is asked once and has no time limit. After 1.5 seconds the page
+  names the wallet, says what to do there, and offers to stop. MetaMask's side
+  panel does not show a connection request over an open swap, by its own
+  design, so the words point at its toolbar icon.
+- **Stopping** never takes a request back, as no wallet offers that. A late
+  connection is ignored. A transfer left in the wallet holds back the next one
+  until it is answered there, and if it is confirmed, it is listed as not
+  arrived. That needs the page to stay open.
+- **What needs nobody** (the chain, the balance, the allowance, a receipt) has
+  12 seconds. The balance is read again on `accountsChanged` and
+  `chainChanged`.
+
+MetaMask answers a closed window as a refusal (4001), and no longer tells a page
+that it is locked, so the words for each cover both.
+
 ## Where it can come from
 
 The person picks the chain in a dialog (`SOURCE_CHAINS` in `lib/cctpChains.ts`).
@@ -547,10 +572,12 @@ keeps the message, and it can be delivered later.
 | `frontend/wallet/lib/cctpChains.ts` | The source chains on each network: addresses, gas, fees and times |
 | `frontend/wallet/lib/unfinishedTransfers.ts` | The transfers this browser has sent or been given that have not arrived, per wallet |
 | `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the check before the burn, having a wallet set up, the burn, where it lands, asking Veil to deliver |
+| `frontend/wallet/lib/evmWallets.ts` | Finding the browser's EVM wallets (EIP-6963), asking them and stopping, and the words for what they answer |
 | `frontend/wallet/app/api/cctp/deliver/route.ts` | The delivery route, for both networks |
 | `frontend/wallet/app/api/cctp/deliver/brakes.ts` | The pace: how fast one caller, and Veil, may ask, and whose turn it is |
 | `frontend/wallet/app/receive/other-chain/page.tsx` | The page |
 | `frontend/wallet/components/defi/ChainPicker.tsx` | Choosing the source chain |
+| `frontend/wallet/components/defi/EvmWallets.tsx` | Choosing between several EVM wallets, and what to do while one waits |
 | `frontend/wallet/components/defi/OpenChains.tsx` | Asking which chains are open, again when there is no answer, and listing them |
 | `frontend/wallet/components/defi/BridgeRoute.tsx` | The bridge that shows where a transfer is |
 | `frontend/wallet/spikes/cctpDeliver.manual.ts` | The route against live testnets, delivering nothing new |
