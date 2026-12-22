@@ -47,8 +47,36 @@ jobs:
           echo "$HOME/.stellar/bin" >> "$GITHUB_PATH"
 
       # ── Install Node dependencies (stellar-sdk for smoke script) ──────────
+      # Use the committed lockfile instead of an unpinned `npm install`: v12
+      # moved the Horizon client and silently broke this job for months. The
+      # lockfile pins the SDK the rest of the repo is tested against (14.6.1);
+      # bumping it is now a deliberate change with a reviewed diff.
       - name: Install stellar-sdk
-        run: npm install @stellar/stellar-sdk
+        run: npm ci
+
+      - name: Check testnet services
+        env:
+          HORIZON_URL: https://horizon-testnet.stellar.org
+          RPC_URL: https://soroban-testnet.stellar.org
+        run: |
+          set -euo pipefail
+          sdk_version=$(node -p "JSON.parse(require('fs').readFileSync('node_modules/@stellar/stellar-sdk/package.json', 'utf8')).version")
+          echo "stellar-sdk version: $sdk_version"
+
+          code=$(curl -sS -o horizon_health.json -w '%{http_code}' --max-time 30 "$HORIZON_URL/" || true)
+          echo "Horizon testnet ($HORIZON_URL) HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::Horizon testnet is unhealthy (HTTP $code): $(cat horizon_health.json 2>/dev/null || true)"
+            exit 1
+          fi
+
+          # Diagnostic only: this smoke test sends a classic Horizon payment,
+          # not a Soroban call, so an RPC outage must not fail the classic path.
+          code=$(curl -sS -o rpc_health.json -w '%{http_code}' --max-time 30 \
+            -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' \
+            "$RPC_URL" || true)
+          echo "Soroban RPC ($RPC_URL) HTTP $code: $(cat rpc_health.json 2>/dev/null || true)"
 
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
@@ -175,22 +203,67 @@ jobs:
             } = require('@stellar/stellar-sdk');
 
             const horizonUrl = process.env.HORIZON_URL;
-            // stellar-sdk v12 moved the Horizon client under the Horizon
-            // namespace. A bare Server is undefined, so constructing it threw
-            // 'Server is not a constructor' and failed this job every night.
-            // The install step above is unpinned, so it broke on the day v12
-            // published: the check was broken, not the wallet.
-            const server = new Horizon.Server(horizonUrl);
-
+            const networkPassphrase = process.env.NETWORK_PASSPHRASE;
             const senderKp = Keypair.fromSecret(process.env.SENDER_SECRET);
             const recipientPublic = process.env.RECIPIENT_PUBLIC;
 
-            async function main() {
-              const account = await server.loadAccount(senderKp.publicKey());
+            // stellar-sdk moved the Horizon client under the Horizon
+            // namespace in v12. The lockfile now pins the SDK, but keep a
+            // clear diagnosis if the check itself ever falls out of date.
+            if (!Horizon || typeof Horizon.Server !== 'function') {
+              console.error('SMOKE TEST FAILED: Horizon.Server is missing from @stellar/stellar-sdk — the check is out of date, not the wallet.');
+              process.exit(1);
+            }
+            const server = new Horizon.Server(horizonUrl);
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+            let step = 'initialise';
+            function describe(err) {
+              const status = err && err.response && err.response.status;
+              const data = err && err.response && err.response.data;
+              const parts = [(err && err.message) || String(err)];
+              if (status !== undefined) parts.push('HTTP ' + status);
+              if (data !== undefined) {
+                parts.push(typeof data === 'string' ? data : JSON.stringify(data));
+              }
+              return parts.join(' | ');
+            }
+
+            async function loadAccountWithRetry(publicKey, label) {
+              let lastError;
+              for (let attempt = 1; attempt <= 10; attempt++) {
+                try {
+                  return await server.loadAccount(publicKey);
+                } catch (err) {
+                  lastError = err;
+                  const status = err && err.response && err.response.status;
+                  // 404 right after Friendbot is Horizon ledger lag; 429/5xx
+                  // and network errors are transient. Retry those only.
+                  if (status && status !== 404 && status !== 429 && status < 500) throw err;
+                  console.log(label + ' not ready on Horizon (attempt ' + attempt + '/10, ' + describe(err) + ')');
+                  await sleep(attempt * 2000);
+                }
+              }
+              throw lastError;
+            }
+
+            function xlmBalanceOf(account) {
+              const balance = account.balances.find((b) => b.asset_type === 'native');
+              if (!balance) throw new Error('No XLM balance found');
+              return balance.balance;
+            }
+
+            async function main() {
+              step = 'load sender account from Horizon';
+              const account = await loadAccountWithRetry(senderKp.publicKey(), 'sender');
+
+              step = 'load recipient balance before payment';
+              const before = xlmBalanceOf(await loadAccountWithRetry(recipientPublic, 'recipient'));
+
+              step = 'submit 1 XLM payment to Horizon';
               const tx = new TransactionBuilder(account, {
                 fee: BASE_FEE,
-                networkPassphrase: process.env.NETWORK_PASSPHRASE,
+                networkPassphrase,
               })
                 .addOperation(
                   Operation.payment({
@@ -207,26 +280,51 @@ jobs:
               console.log('Transaction hash:', result.hash);
               console.log('Ledger:', result.ledger);
 
-              // Verify via Horizon that the recipient received funds.
-              const recipientAccount = await server.loadAccount(recipientPublic);
-              const xlmBalance = recipientAccount.balances.find(
-                (b) => b.asset_type === 'native'
-              );
-              if (!xlmBalance) throw new Error('No XLM balance found on recipient');
-
-              const balance = parseFloat(xlmBalance.balance);
-              console.log('Recipient XLM balance:', balance);
-              if (balance < 1) {
-                throw new Error('Expected recipient balance >= 1 XLM, got ' + balance);
+              step = 'verify recipient balance on Horizon';
+              const beforeStroops = BigInt(Math.round(parseFloat(before) * 1e7));
+              const expectedStroops = beforeStroops + 10000000n;
+              let after = before;
+              for (let attempt = 1; attempt <= 10; attempt++) {
+                const recipientAccount = await loadAccountWithRetry(recipientPublic, 'recipient');
+                after = xlmBalanceOf(recipientAccount);
+                const afterStroops = BigInt(Math.round(parseFloat(after) * 1e7));
+                console.log('Recipient XLM balance:', after, '(before ' + before + ')');
+                if (afterStroops >= expectedStroops) {
+                  console.log('SMOKE TEST PASSED');
+                  return;
+                }
+                console.log('Balance not updated yet (attempt ' + attempt + '/10), waiting for Horizon');
+                await sleep(attempt * 2000);
               }
-              console.log('SMOKE TEST PASSED');
+              throw new Error('Expected recipient balance to increase by 1 XLM from ' + before + ', got ' + after);
             }
 
             main().catch((err) => {
-              console.error('SMOKE TEST FAILED:', err.message || err);
+              console.error('SMOKE TEST FAILED');
+              console.error('  Step    :', step);
+              console.error('  Network : testnet (' + horizonUrl + ')');
+              console.error('  Response:', describe(err));
               process.exit(1);
             });
           "
+
+      - name: Probe testnet services after failure
+        if: failure()
+        run: |
+          set -uo pipefail
+          probe() {
+            name="$1"; shift
+            out="$RUNNER_TEMP/service-probe.out"
+            code=$(curl -sS -o "$out" -w '%{http_code}' --max-time 30 "$@" || true)
+            body=$(head -c 300 "$out" 2>/dev/null | tr '\n' ' ' || true)
+            echo "$name: HTTP $code $body"
+          }
+          probe "Friendbot (https://friendbot.stellar.org)" "https://friendbot.stellar.org"
+          probe "Horizon testnet (https://horizon-testnet.stellar.org)" "https://horizon-testnet.stellar.org/"
+          probe "Soroban RPC testnet (https://soroban-testnet.stellar.org)" \
+            -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' \
+            "https://soroban-testnet.stellar.org"
 
       #notify on failure
       # Option A — Slack webhook (set SMOKE_SLACK_WEBHOOK secret in repository settings).
