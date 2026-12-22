@@ -47,8 +47,13 @@ jobs:
           echo "$HOME/.stellar/bin" >> "$GITHUB_PATH"
 
       # ── Install Node dependencies (stellar-sdk for smoke script) ──────────
-      - name: Install stellar-sdk
-        run: npm install @stellar/stellar-sdk
+      # Install from the committed root lockfile (npm ci), not an unpinned
+      # `npm install @stellar/stellar-sdk`: the unpinned install silently
+      # picked up a new major version the day it published and broke this
+      # job (see the Horizon.Server note below). The root package.json pins
+      # the smoke test to stellar-sdk ^14.6.1 on purpose (CONTRIBUTING.md).
+      - name: Install root dependencies from lockfile
+        run: npm ci
 
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
@@ -178,8 +183,10 @@ jobs:
             // stellar-sdk v12 moved the Horizon client under the Horizon
             // namespace. A bare Server is undefined, so constructing it threw
             // 'Server is not a constructor' and failed this job every night.
-            // The install step above is unpinned, so it broke on the day v12
-            // published: the check was broken, not the wallet.
+            // The install step above used to be unpinned, so it broke on the
+            // day v12 published: the check was broken, not the wallet. It now
+            // installs from the root lockfile (npm ci) so a new SDK major
+            // cannot land here unreviewed.
             const server = new Horizon.Server(horizonUrl);
 
             const senderKp = Keypair.fromSecret(process.env.SENDER_SECRET);
