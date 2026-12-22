@@ -4,7 +4,7 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Keypair, type Operation, type Transaction } from '@stellar/stellar-sdk'
+import { Account, Keypair, type Operation, type Transaction } from '@stellar/stellar-sdk'
 
 jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn() }
@@ -14,9 +14,15 @@ jest.mock('../../lib/platformFee', () => ({ fetchPlatformFee: jest.fn() }))
 jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
 jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async () => [] }))
 const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn() }
+/** What a payment to a contract address goes through instead. */
+const soroban = { getAccount: jest.fn(), simulateTransaction: jest.fn(), sendTransaction: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
-  return { ...actual, Horizon: { ...actual.Horizon, Server: jest.fn(() => horizon) } }
+  return {
+    ...actual,
+    Horizon: { ...actual.Horizon, Server: jest.fn(() => horizon) },
+    rpc: { ...actual.rpc, Server: jest.fn(() => soroban), assembleTransaction: (tx: unknown) => ({ build: () => tx }) },
+  }
 })
 
 import SendPage from '../../app/send/page'
@@ -242,5 +248,67 @@ describe('Send', () => {
     expect(screen.getByText(/enough of that asset/)).toBeTruthy()
     fireEvent.click(button('Try again'))
     expect((screen.getByLabelText(/^To$/) as HTMLInputElement).value).toBe(SHOP)
+  })
+})
+
+describe('a payment filled in from a link', () => {
+  const request = (to = SHOP) => `?to=${to}&amount=5&memo=order+7`
+  const confirm = async (query: string) => {
+    await openSend(query)
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    fireEvent.click(button(/^Review/))
+    await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+    fireEvent.click(button('Confirm & sign'))
+  }
+  const amount = () => (screen.getByLabelText(/^Amount in/) as HTMLInputElement).value
+
+  // Breaks: loading the page again fills in a payment that was made, or that may have been.
+  it('is out of the address before it is sent, and stays out when Stellar does not say what became of it', async () => {
+    const addressWhenSent: string[] = []
+    horizon.submitTransaction.mockImplementation(async () => {
+      addressWhenSent.push(window.location.search)
+      throw new Error('Network Error')
+    })
+    await confirm(request())
+    await heading('The payment failed')
+    expect(addressWhenSent).toEqual([''])
+    expect(window.location.pathname + window.location.search).toBe('/send')
+    // It is still on this screen, as it was typed or read.
+    fireEvent.click(button('Try again'))
+    expect(amount()).toBe('5')
+  })
+
+  it('is out of the address once a contract address may have been paid too', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    soroban.sendTransaction.mockRejectedValue(new Error('Network Error'))
+    await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+    await heading('The payment failed')
+    expect(soroban.sendTransaction).toHaveBeenCalledTimes(1)
+    expect(window.location.search).toBe('')
+  })
+
+  // Breaks: a payment that was not made is lost with the next load of the page.
+  it('is in the address again when the passkey prompt is closed', async () => {
+    walletLocal.setItem('invisible_wallet_key_id', btoa('a passkey'))
+    const closed = Object.assign(new Error('closed'), { name: 'NotAllowedError' })
+    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get: jest.fn().mockRejectedValue(closed) } })
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { getRandomValues: (a: Uint8Array) => a } })
+    await confirm(request())
+    await waitFor(() => expect(screen.getByLabelText(/^Amount in/)).toBeTruthy())
+    expect(amount()).toBe('5')
+    await waitFor(() => expect(window.location.search).toBe(request()))
+  })
+
+  it('is in the address again when it was refused before anything was sent', async () => {
+    await openSend(request())
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    fireEvent.click(button(/^Review/))
+    await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+    horizon.loadAccount.mockRejectedValue(new Error('Network Error'))
+    fireEvent.click(button('Confirm & sign'))
+    await heading('The payment failed')
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+    await waitFor(() => expect(window.location.search).toBe(request()))
   })
 })

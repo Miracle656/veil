@@ -43,6 +43,7 @@ import { validateMemoText } from '@/lib/memo'
 
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
+import { takeLinkOut } from '@/lib/linkInAddress'
 import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
@@ -548,6 +549,7 @@ export default function SendPage() {
 
   async function handleSend() {
     beginTx()
+    const link = takeLinkOut()
     setStep('signing')
     setErrorMsg(null)
     try {
@@ -663,6 +665,7 @@ export default function SendPage() {
         await applyTxDeadline(builder, horizonServer)
         const tx = builder.build()
         tx.sign(feePayerKp)
+        link.spent()
         const result = await horizonServer.submitTransaction(tx)
         setPaidFrom(feePayerKp.publicKey())
         setTxHash(result.hash)
@@ -697,6 +700,7 @@ export default function SendPage() {
         const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
         assembled.sign(feePayerKp)
 
+        link.spent()
         const sendResult = await rpcServer.sendTransaction(assembled)
         if (sendResult.status === 'ERROR') {
           throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
@@ -735,6 +739,7 @@ export default function SendPage() {
       setStep('error')
     } finally {
       endTx()
+      link.release()
     }
   }
 

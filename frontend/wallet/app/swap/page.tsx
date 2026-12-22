@@ -48,6 +48,7 @@ import { VeilMark } from '@/components/ui/VeilMark'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { getNetwork } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
+import { takeLinkOut } from '@/lib/linkInAddress'
 import { applyTxDeadline } from '@/lib/txValidity'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
@@ -300,6 +301,7 @@ export default function SwapPage() {
   // ── Swap Execution ──
   async function handleSwap() {
     beginTx()
+    const link = takeLinkOut()
     setStep('swapping')
     setErrorMsg(null)
     try {
@@ -362,6 +364,7 @@ export default function SwapPage() {
           signerSecret,
           rpcUrl: network.rpcUrl,
           networkPassphrase: network.networkPassphrase,
+          onSending: link.spent,
         })
         setTxHash(hash)
         setStep('done')
@@ -448,6 +451,7 @@ export default function SwapPage() {
       await applyTxDeadline(txBuilder, server)
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
+      link.spent()
       const result = await server.submitTransaction(tx)
       setTxHash(result.hash)
       setStep('done')
@@ -474,6 +478,7 @@ export default function SwapPage() {
       setStep('error')
     } finally {
       endTx()
+      link.release()
     }
   }
 

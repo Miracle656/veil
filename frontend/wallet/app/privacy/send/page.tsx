@@ -29,6 +29,7 @@ import {
   type RecipientRegistration,
 } from '@/lib/privacy/client'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
+import { takeLinkOut } from '@/lib/linkInAddress'
 import { StrKey } from '@stellar/stellar-sdk'
 
 type FlowStep = 'recipient' | 'amount' | 'review' | 'submitting' | 'done'
@@ -169,12 +170,16 @@ export default function PrivateSendPage() {
   // hash; anything else (rejection, failure) surfaces as an error and the
   // screen stays on review — the flow never invents a hash.
   async function handleConfirmSend() {
+    const link = takeLinkOut()
     setErrorMsg(null)
     setStep('submitting')
 
     try {
       const client: PrivacyClient = await getPrivacyClient()
-      const txHash = await client.privateSend(recipient.trim(), xlmToStroops(amount))
+      const stroops = xlmToStroops(amount)
+      // It proves and sends in one, and does not say which of the two failed.
+      link.spent()
+      const txHash = await client.privateSend(recipient.trim(), stroops)
 
       // Re-read the shielded balance after the transfer lands.
       const newBalance = await client.privateBalance()
@@ -185,6 +190,8 @@ export default function PrivateSendPage() {
     } catch (err) {
       setErrorMsg(toUserFacingPrivacyError(err))
       setStep('review')
+    } finally {
+      link.release()
     }
   }
 

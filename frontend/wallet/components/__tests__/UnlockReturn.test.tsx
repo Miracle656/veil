@@ -1,7 +1,8 @@
 /**
- * Unlocking goes back to the page that was opened: the real lock page, idle
- * lock and screens, behind a stand-in for Next's router that moves the address
- * and changes the page a moment after it is asked, as the real one does.
+ * Unlocking goes back to the page that was opened: the real layout, lock page,
+ * idle lock and screens, behind a stand-in for Next's router that moves the
+ * address and changes the page a moment after it is asked, as the real one
+ * does, and that notices when a page changes its own address.
  */
 import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
@@ -13,12 +14,12 @@ import { Keypair } from '@stellar/stellar-sdk'
 jest.mock('next/navigation', () => {
   const { useSyncExternalStore } = jest.requireActual('react')
   const listeners = new Set<() => void>()
-  const go = jest.fn((to: string) => {
-    setTimeout(() => {
-      window.history.replaceState(null, '', to)
-      listeners.forEach((changed) => changed())
-    })
-  })
+  const replaceState = window.history.replaceState.bind(window.history)
+  window.history.replaceState = (...to) => {
+    replaceState(...to)
+    listeners.forEach((changed) => changed())
+  }
+  const go = jest.fn((to: string) => { setTimeout(() => window.history.replaceState(null, '', to)) })
   const router = { push: go, replace: go, back: jest.fn() }
   const subscribe = (changed: () => void) => { listeners.add(changed); return () => listeners.delete(changed) }
   const useAt = (part: 'pathname' | 'search') => useSyncExternalStore(subscribe, () => window.location[part])
@@ -29,6 +30,16 @@ jest.mock('next/navigation', () => {
     useSearchParams: () => new URLSearchParams(useAt('search')),
   }
 })
+// What the layout takes from Next's server and build, which are not here.
+jest.mock('next/headers', () => ({ headers: async () => new Headers() }))
+jest.mock('next/font/google', () => {
+  const font = () => ({ variable: 'font' })
+  return { Lora: font, Inter: font, Inconsolata: font, Anton: font }
+})
+jest.mock('../../app/globals.css', () => ({}))
+jest.mock('../../app/styles', () => ({}))
+jest.mock('../../app/SentryInit', () => ({ SentryInit: () => null }))
+jest.mock('../../app/BootnodeBanner', () => ({ BootnodeBanner: () => null }))
 jest.mock('@blend-capital/blend-sdk', () => ({
   PoolV1: {}, PoolV2: {}, PoolContractV1: class {}, PoolContractV2: class {}, RequestType: { Supply: 0, Withdraw: 1 },
 }))
@@ -61,11 +72,10 @@ jest.mock('@stellar/stellar-sdk', () => {
 })
 
 import { usePathname } from 'next/navigation'
+import RootLayout from '../../app/layout'
 import LockPage from '../../app/lock/page'
 import SendPage from '../../app/send/page'
 import YieldPage from '../../app/yield/page'
-import { ConnectResume } from '../ConnectResume'
-import { UnlockReturn } from '../UnlockReturn'
 import { CONNECT_APPS } from '../../lib/connect'
 import { readPending, writePending } from '../../lib/connectWindow'
 import { UNLOCK_RETURN_KEY, visitPage } from '../../lib/unlockReturn'
@@ -77,12 +87,19 @@ const spending = Keypair.random()
 const REQUEST = `/send?to=${SHOP}&amount=12.5&memo=order+7&memo_type=text`
 const SCREENS: Record<string, React.ComponentType> = { '/lock': LockPage, '/send': SendPage, '/yield': YieldPage }
 
-/** The page at the address, and after it what the layout adds, as app/layout.tsx has them. */
-function Site() {
+/** The page at the address. */
+function Page() {
   const pathname = usePathname() ?? ''
   const Screen = SCREENS[pathname]
-  return <>{Screen ? <Screen key={pathname} /> : <h1>{pathname}</h1>}<ConnectResume /><UnlockReturn /></>
+  return Screen ? <Screen key={pathname} /> : <h1>{pathname}</h1>
 }
+/** The page and all that app/layout.tsx puts around it: what is in its <body>. */
+let site: React.ReactElement
+beforeAll(async () => {
+  const html = await RootLayout({ children: <Page /> })
+  const body = React.Children.toArray(html.props.children).find((part) => React.isValidElement(part) && part.type === 'body')
+  site = <>{(body as React.ReactElement<{ children: React.ReactNode }>).props.children}</>
+})
 
 const { router } = jest.requireMock('next/navigation') as { router: { push: jest.Mock } }
 const at = () => window.location.pathname + window.location.search
@@ -93,7 +110,7 @@ function load(address: string) {
   sessionStorage.removeItem(UNLOCK_RETURN_KEY)
   if (kept !== null) sessionStorage.setItem(UNLOCK_RETURN_KEY, kept)
   window.history.replaceState(null, '', address)
-  return render(<Site />)
+  return render(site)
 }
 const lockScreen = () => screen.findByRole('button', { name: 'Unlock with passkey' })
 const unlock = async () => { const button = await lockScreen(); await act(async () => { fireEvent.click(button) }) }
@@ -103,6 +120,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   localStorage.clear()
   sessionStorage.clear()
+  window.matchMedia = jest.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia
   globalThis.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ configured: true }) })) as unknown as typeof fetch
   // A wallet recovered from its phrase opens without a passkey prompt.
   walletLocal.setItem('invisible_wallet_key_id', 'recovery')
@@ -112,7 +130,9 @@ beforeEach(() => {
   horizon.loadAccount.mockResolvedValue({
     balances: [{ asset_type: 'native', balance: '50.0000000', selling_liabilities: '0', buying_liabilities: '0' }],
     subentry_count: 0, num_sponsoring: 0, num_sponsored: 0,
+    accountId: () => spending.publicKey(), sequenceNumber: () => '1', incrementSequenceNumber: () => {},
   })
+  horizon.submitTransaction.mockResolvedValue({ hash: 'ab'.repeat(32) })
 })
 afterEach(() => jest.useRealTimers())
 
@@ -161,6 +181,19 @@ describe('a link opened in a new tab', () => {
   })
 })
 
+describe('a page that changes its query in place, as Perps does with its market', () => {
+  // Breaks: unlocking opens the market that was left, not the one on screen.
+  it('comes back with the query it had last', async () => {
+    walletSession.setItem('invisible_wallet_address', WALLET)
+    load('/perps?market=btc')
+    act(() => window.history.replaceState(null, '', '/perps?market=eth'))
+    walletSession.removeItem('invisible_wallet_address')
+    await act(async () => { router.push('/lock') })
+    await unlock()
+    await arrive('/perps?market=eth')
+  })
+})
+
 describe('a payment request in a link', () => {
   // Breaks: the request is lost, or paid without being read.
   it('is filled in to be read after unlocking, and nothing is sent', async () => {
@@ -187,6 +220,30 @@ describe('a payment request in a link', () => {
     await unlock()
     await arrive(REQUEST)
     expect(await form()).toBe(asOpened)
+  })
+
+  // Breaks: a payment already made is filled in again, one press from being made twice.
+  it('does not come back once it was paid, when changing the network then loads the page again, locked', async () => {
+    walletSession.setItem('invisible_wallet_address', WALLET)
+    walletSession.setItem('veil_signer_secret', spending.secret())
+    const paying = load(REQUEST)
+    await screen.findByText(/available/)
+    fireEvent.click(screen.getByRole('button', { name: /^Review/ }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Confirm & sign' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm & sign' }))
+    await screen.findByRole('heading', { name: 'Sent' })
+    expect(horizon.submitTransaction).toHaveBeenCalledTimes(1)
+
+    // What setActiveNetwork (lib/network.ts) does before it loads the page again.
+    walletSession.removeItem('invisible_wallet_address')
+    paying.unmount()
+    load(at())
+    await arrive('/lock')
+    await unlock()
+    await arrive('/send')
+    await screen.findByText(/available/)
+    expect((screen.getByLabelText(/^To$/) as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText(/^Amount in/) as HTMLInputElement).value).toBe('')
   })
 })
 
@@ -232,6 +289,22 @@ describe('another app’s request', () => {
     await unlock()
     await arrive('/connect?app=santa')
     expect(router.push).toHaveBeenCalledWith('/dashboard')
+  })
+})
+
+describe('an unlock that worked', () => {
+  // Breaks: a second press, while the page loads, finds nothing to go back to and leads Home.
+  it('keeps its button busy until the lock page is left', async () => {
+    load('/yield')
+    await arrive('/lock')
+    const button = await lockScreen()
+    // The next page takes its time.
+    router.push.mockImplementationOnce(() => {})
+    await act(async () => { fireEvent.click(button) })
+    expect(router.push).toHaveBeenLastCalledWith('/yield')
+    expect((button as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { fireEvent.click(button) })
+    expect(router.push).not.toHaveBeenCalledWith('/dashboard')
   })
 })
 

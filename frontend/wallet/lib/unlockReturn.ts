@@ -10,7 +10,9 @@
  * it had just been opened, and the person reads and approves it as ever. It
  * does not come back
  * - once something was sent from that page, so a payment made is not filled in
- *   again: the page comes back without its query;
+ *   again: the page comes back without its query. A page that fills in a
+ *   payment also takes the query out of the address (lib/linkInAddress.ts),
+ *   which holds when the page is loaded again and this memory is gone;
  * - when another app asked for it (lib/connect.ts). That request is kept, and
  *   shown again, by components/ConnectResume.tsx. After the idle lock it is
  *   gone, and a payment without it would never be told to the app that asked.

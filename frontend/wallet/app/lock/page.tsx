@@ -56,6 +56,7 @@ export default function LockPage() {
   const handleUnlock = useCallback(async () => {
     setError(null)
     setIsUnlocking(true)
+    let unlocked = false
 
     try {
       // Step 1 — Require a real WebAuthn biometric assertion.
@@ -177,13 +178,15 @@ export default function LockPage() {
       // must not block entry to the wallet.
       await ensureFeePayer(prfEvaluator).catch(() => null)
 
-      // Back to the page that was opened, or Home.
+      // Back to the page that was opened, or Home. The page is given once, so
+      // the button stays busy until this screen is left.
+      unlocked = true
       router.replace(takeUnlockReturn() ?? '/dashboard')
 
     } catch (err: unknown) {
       setError(passkeyErrorMessage(err))
     } finally {
-      setIsUnlocking(false)
+      if (!unlocked) setIsUnlocking(false)
     }
   }, [wallet, router])
 
