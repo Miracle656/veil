@@ -121,10 +121,10 @@ export async function previewInvoke(request: InvokeRequest, wallet: string, app:
 
   const sim = await rpc.simulateTransaction(tx)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    // The contract refused, or the function or its arguments are wrong. The
-    // raw text is long and technical; the first line is the useful part.
-    const first = String(sim.error).split('\n')[0].slice(0, 200)
-    throw new InvokeRefused(`The contract would not accept this call, so nothing was sent. (${first})`)
+    // The contract refused, or the function or its arguments are wrong. Why is
+    // for the app's own developer, in the console.
+    console.error('[connect] the contract refused:', sim.error)
+    throw new InvokeRefused('The contract would not accept this call, so nothing was sent.')
   }
   const ok = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse
 

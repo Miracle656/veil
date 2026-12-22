@@ -56,6 +56,7 @@ import { createSep43Wallet, type Sep43Wallet } from './sep43';
 import { signMessage } from './signMessage';
 import { buildWebAuthnSignatureVector } from './signatureVector';
 import { latestLedgerSequence } from './latestLedger';
+import { assembleCall, ownFeeBump, tooDearMessage } from './testnetFees';
 import {
     forgetAdditionalSigner,
     guardPrimaryBinding,
@@ -630,6 +631,17 @@ async function waitForTransaction(
     throw new Error(`Transaction ${hash} not confirmed after ${POLL_MAX_ATTEMPTS} attempts`);
 }
 
+/** What a node's refusal of a sent transaction becomes. */
+function rejected(
+    sent: SorobanRpc.Api.SendTransactionResponse,
+    tx: Transaction | FeeBumpTransaction,
+): Error {
+    return new Error(
+        tooDearMessage(sent, tx) ??
+            `Transaction rejected: ${sent.errorResult?.toXDR('base64') ?? 'unknown error'}`
+    );
+}
+
 function resolveSponsor(config: WalletConfig): ResolvedSigner | null {
     if (config.sponsorSigner) return resolveSigner(config.sponsorSigner);
     return null;
@@ -637,7 +649,8 @@ function resolveSponsor(config: WalletConfig): ResolvedSigner | null {
 
 /**
  * Sign `tx` as `signer` (a callback signer, or a deprecated Keypair/secret) and,
- * when a sponsor is configured, wrap it in a fee-bump signed by the sponsor.
+ * when a sponsor is configured, wrap it in a fee-bump signed by the sponsor. On
+ * testnet a fee too large for `tx` itself goes out in a fee-bump of the signer's own.
  */
 export async function signForSubmission(
     tx: Transaction,
@@ -654,7 +667,10 @@ export async function signForSubmission(
     }
 
     const sponsor = resolveSponsor(config);
-    if (!sponsor) return signed;
+    if (!sponsor) {
+        const bump = ownFeeBump(signed, resolved.publicKey);
+        return bump ? signWith(bump, resolved, config.networkPassphrase) : signed;
+    }
 
     const feeBump = TransactionBuilder.buildFeeBumpTransaction(
         sponsor.publicKey,
@@ -1127,14 +1143,12 @@ export class InvisibleWalletCore {
                 );
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -1497,14 +1511,12 @@ export class InvisibleWalletCore {
             throw new Error(`Simulation failed: ${enforce.error}`);
         }
 
-        const assembled = SorobanRpc.assembleTransaction(signed, enforce).build();
+        const assembled = assembleCall(signed, enforce);
         const submissionTx = await signForSubmission(assembled, signer, this.config);
 
         const sendResult = await server.sendTransaction(submissionTx);
         if (sendResult.status === 'ERROR') {
-            throw new Error(
-                `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-            );
+            throw rejected(sendResult, submissionTx);
         }
         onSubmitted?.();
 
@@ -1865,7 +1877,7 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
 
             await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
 
@@ -1873,9 +1885,7 @@ export class InvisibleWalletCore {
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -1982,7 +1992,7 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
 
             // 3. Authorize the rotation with the CURRENT passkey. signAuthEntry reads
             //    the still-current credential from storage, so this must run before we
@@ -1993,9 +2003,7 @@ export class InvisibleWalletCore {
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2075,14 +2083,12 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${errMsg}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2150,14 +2156,12 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${errMsg}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2279,16 +2283,14 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
 
             await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
 
             const submissionTx = await signForSubmission(assembled, signer, this.config);
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2397,7 +2399,7 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
 
             await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
 
@@ -2405,9 +2407,7 @@ export class InvisibleWalletCore {
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2478,7 +2478,7 @@ export class InvisibleWalletCore {
                     throw new Error(`Simulation failed: ${sim.error}`);
                 }
                 await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, rpc, inner);
-                const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+                const assembled = assembleCall(tx, sim);
                 return assembled.toXDR();
             },
             signAuthPayload: async (payloadHash: Uint8Array) => {

@@ -69,8 +69,10 @@ import { EvmIcon, EvmPicker, EvmWait } from '@/components/defi/EvmWallets'
 import { useWalletNetwork } from '@/components/defi/OnNetwork'
 import { useDeliveryInfo } from '@/components/defi/OpenChains'
 import { Shout } from '@/components/defi/Shout'
+import { ShowAround } from '@/components/tour/ShowAround'
 import { WholeAddress, useStepFocus } from '@/components/ui/Job'
 import { Pending, TokenIcon } from '@/components/ui/primitives'
+import { TestFeesNote } from '@/components/ui/TestFeesNote'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { USDC_MAINNET_ISSUER, USDC_TESTNET_ISSUER } from '@/lib/assets'
 import { bringInFound, type Became } from '@/lib/bringInFound'
@@ -1096,6 +1098,7 @@ function BringIn() {
               ? `Delivered ${result.amount} USDC to ${who(result.recipient)}. Veil paid the Stellar fee of ${result.feeXlm} XLM.`
               : `This transfer was already delivered: ${result.amount} USDC to ${who(result.recipient)}.`}
           </p>
+          {result.status === 'delivered' && !onMainnet && <TestFeesNote />}
           {result.recipient === walletAddress() &&
             (arrivedInApp ? (
               <>
@@ -1249,7 +1252,7 @@ function BringIn() {
         Your transfer
       </h2>
 
-      <div>
+      <div data-tour="bridge-amount">
         <div className="veil-form__line">
           <label htmlFor="cctp-amount">
             You send<span className="sr-only">, in USDC</span>
@@ -1312,7 +1315,7 @@ function BringIn() {
         {limit && <p className="veil-error mt-3">{limit}</p>}
       </div>
 
-      <div>
+      <div data-tour="bridge-receive">
         <div className="veil-form__line">
           <span>{useFast ? 'You receive at least' : 'You receive'}</span>
           <span>
@@ -1351,7 +1354,7 @@ function BringIn() {
       </div>
 
       {chain.fast ? (
-        <fieldset className="veil-options" disabled={locked}>
+        <fieldset className="veil-options" data-tour="bridge-speed" disabled={locked}>
           <legend className="sr-only">How fast</legend>
           {speeds.map(({ isFast, name, takes }) => {
             // Circle may not be quoting Fast. Then only Standard is on offer.
@@ -1385,7 +1388,7 @@ function BringIn() {
         </p>
       )}
 
-      <dl className="veil-rows">
+      <dl className="veil-rows" data-tour="bridge-fees">
         <div>
           <dt>Circle&apos;s fee</dt>
           <dd>{quoting ? <Pending /> : useFast ? `Up to ${usdc(circleFee)} USDC` : 'None'}</dd>
@@ -1621,7 +1624,7 @@ function BringIn() {
 
   /** On mainnet, in the form's place while Veil's server does not deliver there. */
   const closedNotice = (
-    <section aria-labelledby="bridge-closed" data-area="form" className="veil-form on-sand">
+    <section aria-labelledby="bridge-closed" data-area="form" data-tour="bridge-closed" data-tour-instead="" className="veil-form on-sand">
       <h2 id="bridge-closed" className="veil-h2">
         Closed on mainnet
       </h2>
@@ -1638,7 +1641,7 @@ function BringIn() {
 
   /** On mainnet, in the form's place when this page is not at the web wallet's own address. */
   const elsewhereNotice = (
-    <section aria-labelledby="bridge-elsewhere" data-area="form" className="veil-form on-sand">
+    <section aria-labelledby="bridge-elsewhere" data-area="form" data-tour="bridge-elsewhere" data-tour-instead="" className="veil-form on-sand">
       <h2 id="bridge-elsewhere" className="veil-h2">
         Open Veil at {MAIN_ADDRESS}
       </h2>
@@ -1801,7 +1804,7 @@ function BringIn() {
   const pasting = busy === 'paste' || (unfolded ?? (hasEvm === false || foundNone))
   /** For a transfer that did not start on this page. Those that did finish by themselves, or are listed with the form. */
   const sentElsewhere = (
-    <section aria-labelledby="bridge-find" className="veil-sentit">
+    <section aria-labelledby="bridge-find" data-tour="bridge-find" className="veil-sentit">
       <div>
         <h2 id="bridge-find" className="veil-h2">
           Sent it, but it isn’t here?
@@ -1811,7 +1814,7 @@ function BringIn() {
           app, with Circle’s CCTP.
         </p>
       </div>
-      <div className="veil-sentit__do">
+      <div className="veil-sentit__do" data-tour="bridge-look">
         {chains.length > 1 && (
           <p className="veil-sentit__from">
             <span aria-hidden="true">It left from</span>
@@ -1904,7 +1907,11 @@ function BringIn() {
   )
 
   return (
-    <div className="veil-feature">
+    <div
+      className="veil-feature"
+      data-tour-hold={locked || confirming !== null || asking !== null || inWallet !== null ? '' : unfinished.length > 0 ? 'self' : undefined}
+      data-tour-wait={hasEvm === null || (info === undefined && !elsewhere && !unreachable) || undefined}
+    >
       <div className="veil-job">
         <header data-area="words">
           <Shout lines={['Bring in', 'USDC *']} thing="USDC" />
@@ -1922,6 +1929,7 @@ function BringIn() {
               </ul>
             </>
           )}
+          <ShowAround place="cross-chain" />
         </header>
 
         {elsewhere ? (

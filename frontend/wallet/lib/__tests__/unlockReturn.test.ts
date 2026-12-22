@@ -67,13 +67,20 @@ describe('what is kept', () => {
   // Breaks: a page left long ago comes up after some later unlock.
   it('is only the last page: another one, or an open wallet, forgets it', () => {
     visitPage('/yield', '')
-    visitPage('/', '')
+    visitPage('/contacts', '')
     expect(takeUnlockReturn()).toBeNull()
 
     visitPage('/yield', '')
     walletSession.setItem('invisible_wallet_address', 'CWALLET')
     visitPage('/activity', '')
     expect(sessionStorage.getItem(UNLOCK_RETURN_KEY)).toBeNull()
+  })
+
+  // Breaks: somebody new who opened /perps makes a wallet and lands on Home.
+  it('waits while a wallet is made or recovered', () => {
+    visitPage('/perps', 'market=btc')
+    for (const between of ['/lock', '/', '/recover', '/lock']) visitPage(between, '')
+    expect(takeUnlockReturn()).toBe('/perps?market=btc')
   })
 
   it('is nothing at all when storage is blocked', () => {

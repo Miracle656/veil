@@ -56,6 +56,7 @@ jest.mock('@/lib/walletDeployment', () => ({
   ANOTHER_PASSKEY_MESSAGE: "This browser's passkey is not one of this wallet's passkeys.",
   otherSettingsMessage: (address: string) => `Do not send money to ${address}.`,
 }))
+jest.mock('@/lib/testMoney', () => ({ isEmptyTestAccount: async () => false, fillTestAccount: async () => {} }))
 jest.mock('@/lib/sweepContractBalance', () => ({ sweepContractBalance: async () => 'hash' }))
 jest.mock('@/lib/moveToSpending', () => ({ moveAssetToSpending: async () => 'hash' }))
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({ deploy: jest.fn() }) }))
@@ -174,6 +175,7 @@ describe('Home', () => {
   })
 
   it('says an empty wallet is worth nothing once both have been', async () => {
+    mockNetwork = 'mainnet'
     answer = {
       parts: { ...priced, spending: 'GSPENDING', spendingXlm: 0, spendingAssets: [], contractXlm: 0, contractAssets: [], balancesAt: Date.now() },
       complete: true,
@@ -182,7 +184,24 @@ describe('Home', () => {
     expect(total()).toBe('$0.00')
   })
 
+  // Breaks: somebody sent here to try things believes they were given a thousand dollars.
+  it('never says dollars of test money', async () => {
+    answer = {
+      parts: { ...priced, spending: 'GSPENDING', spendingXlm: 9_990, spendingAssets: [USDC], contractXlm: 10, contractAssets: [], balancesAt: Date.now() },
+      complete: true,
+    }
+    await open(Home)
+    expect(total()).toBe('10,000 XLM')
+    expect(screen.getByText('Test money, no value')).toBeTruthy()
+    const text = document.body.textContent!
+    expect(text).not.toContain('Total balance')
+    expect(text).not.toMatch(/\$\d/)
+    expect(text).toContain('20 USDC')
+    expect(screen.queryByRole('button', { name: 'Add money' })).toBeNull()
+  })
+
   it('counts money that moved to the spending account once, even when the next read fails', async () => {
+    mockNetwork = 'mainnet'
     const before = { spending: 'GSPENDING', spendingXlm: 1, spendingAssets: [], contractXlm: 1000, contractAssets: [USDC] }
     answer = { parts: { ...priced, ...before, balancesAt: Date.now() }, complete: true }
     await open(Home)

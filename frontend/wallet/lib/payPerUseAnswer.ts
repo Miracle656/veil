@@ -18,7 +18,7 @@ export interface AnswerRow {
 }
 
 export interface ShownAnswer {
-  /** A sentence from the server, when it sent one. */
+  /** A sentence from the server, when it sent one: its answer, or why it gave none. */
   message: string | null
   rows: AnswerRow[]
   /** The exact text, for the "show exactly" fold. */
@@ -58,5 +58,5 @@ export function describeAnswer(raw: string): ShownAnswer {
     rows.push({ label: 'Served', value: served.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) })
   }
 
-  return { message: text(body.message), rows, raw }
+  return { message: text(body.message) ?? text(body.error), rows, raw }
 }

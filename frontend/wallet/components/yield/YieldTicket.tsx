@@ -231,7 +231,7 @@ export function YieldTicket({
       data-long={action === 'put' && usdcText.length > 7 ? '' : undefined}
       className="veil-form on-sand veil-yield-ticket"
     >
-      <div role="radiogroup" aria-label="What to do" className="veil-seg">
+      <div role="radiogroup" aria-label="What to do" data-tour="yield-action" className="veil-seg">
         {ACTIONS.map((a) => (
           <button
             key={a.id}
@@ -315,7 +315,7 @@ export function YieldTicket({
             detail={rateWords}
             allowed={takesDeposits}
           />
-          <div>
+          <div data-tour="yield-amount">
             <div className="veil-form__line">
               <label htmlFor="yield-usdc">Amount</label>
               <span>

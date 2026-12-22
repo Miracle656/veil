@@ -11,6 +11,7 @@ Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Keypair } from '@stellar/stellar-sdk'
 
+jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: async () => false }))
 jest.mock('next/navigation', () => {
   const { useSyncExternalStore } = jest.requireActual('react')
   const listeners = new Set<() => void>()
@@ -332,9 +333,10 @@ describe('an unlock that does not open the wallet', () => {
   it('leads to creating a wallet when this network has none', async () => {
     walletLocal.removeItem('invisible_wallet_address')
     mockLogin.mockResolvedValue(null)
-    load('/yield')
+    load('/send')
     await arrive('/lock')
-    await unlock()
+    const make = await screen.findByRole('button', { name: 'Make it with my passkey' })
+    await act(async () => { fireEvent.click(make) })
     expect((await screen.findByRole('alert')).textContent).toContain('Taking you to create it')
     await waitFor(() => expect(at()).toBe('/'), { timeout: 2_500 })
   })

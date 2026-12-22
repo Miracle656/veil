@@ -27,10 +27,37 @@ Everything in this section was built from 14 December 2026 on, runs on Stellar
 testnet unless it says mainnet, and is merged into `main`. Each idea gives what
 to try, the proof on chain, the code and the pull requests.
 
+**Try it, on the live site.** You need a browser with a passkey, and no wallet
+or money first.
+
+1. Open [app.useveilapp.xyz/perps](https://app.useveilapp.xyz/perps) and press
+   **Try it with test money**. That switches this browser to Stellar's testnet.
+2. Press **Create wallet** and approve it with your passkey. You come back to
+   Perps with a new wallet, which testnet's Friendbot fills with 10,000 XLM.
+   With a Veil wallet on mainnet already, you unlock instead, and that wallet
+   stays as it is.
+3. Press "Get 10 test USDC", open a position, and close it.
+
+[/yield](https://app.useveilapp.xyz/yield) works the same way, and
+[/agent-limits](https://app.useveilapp.xyz/agent-limits) makes its own test
+wallet, with a passkey that [supports PRF](#how-to-run). "Testnet" at the top of every page leads back to
+mainnet. What Veil's server pays for (buying over x402, on `/agent-limits` and
+`/pay-per-use`, and delivering from another chain) works on the live site only
+while that server has its testnet keys, and anywhere if you
+[run it yourself](#how-to-run).
+
+**If testnet's fees look high,** that is testnet. On 22 December 2026 it stored
+more than its target size, and above it Stellar raises the price of storing data
+steeply: opening a perps position took up to 283 XLM in fees. That evening the
+target was raised, and the same took 0.31 XLM. It is test money, with no value,
+and the pages say so while it is high. Mainnet is not affected.
+
 The work sits behind a **Basic | DeFi switch**, a small pill at the top of the
-wallet's home screen. Basic is the everyday wallet; DeFi adds the tools below.
-DeFi tiles for ideas we haven't built say "being built". The switch is merged
-for the web ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
+wallet's home screen. Basic is the everyday wallet; DeFi adds the tools below, in
+a yellow panel. Ideas we haven't built say "Not built yet" there. On the web, a
+short tour explains the tools the first time you switch to DeFi, and "Show me
+around" starts it again. The switch is merged for the web
+([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 `integration/release-next` branch, for Android
 ([#1599](https://github.com/Miracle656/veil/pull/1599)).
 
@@ -131,16 +158,17 @@ beside each market it prices.
 ### Deposit from any chain
 
 [`/receive/other-chain`](frontend/wallet/app/receive/other-chain), linked from
-Receive (on mainnet only while Veil delivers there) and from the Cross-chain
-tile in DeFi mode. Connect an EVM wallet such
+Receive (on mainnet only while Veil delivers there) and from Cross-chain in the
+DeFi panel. Connect an EVM wallet such
 as MetaMask and send USDC from Base Sepolia through Circle's CCTP. Circle burns
 it there. Veil brings Circle's attestation to Stellar and pays the Stellar fee,
 so the wallet needs no XLM, and Circle's forwarder contract pays the wallet in
 that same transaction, so Veil never holds the USDC. A transfer sent some other
 way can be pasted in by its hash and delivered.
 
-**Try it.** First create a testnet wallet on the home page: without one, the
-page sends you to "Unlock your wallet". To send, you need an EVM wallet on Base
+**Try it.** Be on testnet: a local run starts there, and on the live site
+[Perps](https://app.useveilapp.xyz/perps) or Settings switches to it. Without a
+wallet, the page has you make one first. To send, you need an EVM wallet on Base
 Sepolia holding test USDC ([faucet.circle.com](https://faucet.circle.com)) and
 a little Base Sepolia ETH for gas. Without them, paste
 `0x7349296eb332d0f83d78ddf58978609ec8659690c9e495d13263290be402fe27` into
@@ -242,8 +270,8 @@ API and a page to try it, `/pay-per-use`
 converted at the euro rate from Veil's price guard, so it takes EURC only while
 the guard's oracles agree. When they don't, it asks for USDC alone.
 
-**Try it.** Create a testnet wallet, open `/pay-per-use`, and choose "EURC
-(euros)". The wallet's spending account needs an EURC trustline, which the page
+**Try it.** Open `/pay-per-use`, on the live site press "Try it with test money",
+make a wallet if you have none, and choose "EURC (euros)". The wallet's spending account needs an EURC trustline, which the page
 offers to add, and test EURC from [faucet.circle.com](https://faucet.circle.com)
 (Stellar Testnet). Testnet has no market that sells EURC.
 
@@ -369,7 +397,7 @@ wallet contract enforces ([#1519](https://github.com/Miracle656/veil/pull/1519),
   the agent's key may pay only the addresses on its list, and only the owner's
   passkey can change the list ([#1597](https://github.com/Miracle656/veil/pull/1597)).
 - **A screen to set it up.** [`/agent-limits`](frontend/wallet/app/agent-limits),
-  opened from the Agent limits card in DeFi mode, gives an agent its own key,
+  opened with Agent limits in the DeFi panel, gives an agent its own key,
   with a daily limit and a list of shops
   ([#1610](https://github.com/Miracle656/veil/pull/1610)).
 - **Buying over x402.** The agent buys from each shop's paid API, signing with
@@ -388,7 +416,8 @@ wallet contract enforces ([#1519](https://github.com/Miracle656/veil/pull/1519),
 **Try it.** On `/agent-limits`, make a test wallet, give the agent its key with
 a limit and one shop, and have it buy. A shop that isn't on the list, or a
 purchase over the limit, is refused by the wallet contract. Add the shop with
-your passkey, and the agent can buy there. "Ask the assistant" needs
+your passkey, and the agent can buy there. Without Veil's fee payer, choose "Pays
+directly": the test wallet's own account pays. "Or ask Veil's assistant" needs
 `ANTHROPIC_API_KEY`; see [How to run](#how-to-run).
 
 **Proof.**
@@ -424,8 +453,8 @@ pricing and the wallet: every trade uses a price that three oracles agree on,
 and it trades from a passkey wallet, with no seed phrase and one passkey
 confirmation per trade.
 
-[`/perps`](frontend/wallet/app/perps/page.tsx), opened by the Perps card in DeFi
-mode, lets you go long or short on XLM, BTC or ETH in US dollars, from 1x to
+[`/perps`](frontend/wallet/app/perps/page.tsx), opened with Perps in the DeFi
+panel, lets you go long or short on XLM, BTC or ETH in US dollars, from 1x to
 10x, with test USDC as collateral. A contract,
 [`contracts-defi/perps`](contracts-defi/perps/src/lib.rs), holds the money, one
 contract per market, each on testnet. Traders trade against each market's pool,
@@ -436,8 +465,9 @@ position's value falls to 1% of its size (2% on BTC, 3% on ETH), anyone can
 liquidate it. The contract has no admin and cannot be
 upgraded. Its design and limits are in [ADR 0011](docs/adr/0011-perps.md).
 
-**Try it.** Run the wallet ([How to run](#how-to-run)) and create a wallet.
-Switch to DeFi and tap Perps. "Get 10 test USDC" buys test USDC on the testnet
+**Try it.** Open [`/perps`](https://app.useveilapp.xyz/perps) on the live site and
+press "Try it with test money", or [run the wallet](#how-to-run), which starts on
+testnet. Make a wallet with your passkey, and you are back on Perps. "Get 10 test USDC" buys test USDC on the testnet
 exchange with your spending account's test XLM. Then open a position and close
 it; each asks for your passkey, and the screen links each transaction. The
 markets can be read from the terminal, for free:
@@ -520,7 +550,10 @@ deposit addresses, and the other two Wild ideas.
 
 ## How to run
 
-You need Node.js 20.9 or later and Chrome. The contract checks also need
+The quickest way is the live site, with nothing to install: see "Try it, on the
+live site" under [Built for Full Orbit](#built-for-full-orbit). To run the wallet
+yourself, with every testnet page working, you need Node.js 20.9 or later and
+Chrome. The contract checks also need
 [Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli) 30 and
 Rust.
 
@@ -543,7 +576,7 @@ secret. These are the only settings the pages above need on testnet:
 |---|---|---|---|
 | `V2_RELAYER_SECRET_KEY` | `setup:testnet` | Veil's fee payer: pays v2 wallets' fees on `/v2-test` and `/agent-limits`, and the fees of Veil's x402 facilitator | `/api/v2/relay` answers 503, and `/v2-test` pays from a throwaway account instead |
 | `CCTP_RELAYER_SECRET_KEY` | `setup:testnet` | Pays the Stellar fee to deliver USDC sent from Base Sepolia | Deliveries are off, and the page says so |
-| `ANTHROPIC_API_KEY` | you, if you want it | "Ask the assistant" on `/agent-limits` | That section says the assistant isn't set up |
+| `ANTHROPIC_API_KEY` | you, if you want it | "Or ask Veil's assistant" on `/agent-limits` | That section says the assistant isn't set up |
 
 To check the server side, open these. Each should answer with an account
 address, not a 503:
@@ -581,10 +614,12 @@ them with Friendbot, and prints a report that ends in `OK`. Its
 the agent's key couldn't pay an address off its list, or add one to it.
 
 **The live site.** The same pages are deployed at
-[app.useveilapp.xyz](https://app.useveilapp.xyz); switch its network to Testnet.
-The steps where Veil pays fees work there only when
-https://app.useveilapp.xyz/api/v2/relay answers with an address. If it answers
-503, run the wallet locally as above.
+[app.useveilapp.xyz](https://app.useveilapp.xyz). "Try it with test money", or the
+network switch in Settings, takes you to testnet. The steps where Veil pays fees
+work there only when https://app.useveilapp.xyz/api/v2/relay answers with an
+address. If it answers 503, `/v2-test` and "Pays directly" on `/agent-limits`
+still work, paid by a throwaway test account. For the rest, run the wallet
+locally as above.
 
 ### Tests
 

@@ -52,6 +52,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk'
 
+import { assembleCall, feeFits, isTestnet } from '@veil/testnet-fees'
 import { contractErrors } from './v2/submit'
 
 export const X402_VERSION = 2
@@ -507,7 +508,11 @@ export async function preparePayment(input: {
       detail,
     )
   }
-  const assembled = SorobanRpc.assembleTransaction(transaction, sim).build()
+  // The facilitator pays its own fee, not this one, which only has to be writable.
+  const assembled =
+    isTestnet(input.networkPassphrase) && !feeFits(sim)
+      ? assembleCall(transaction, sim)
+      : SorobanRpc.assembleTransaction(transaction, sim).build()
   assertMatchesOffer(assembled.toEnvelope().toXDR('base64'), offer, from, input.networkPassphrase)
 
   return {

@@ -26,7 +26,9 @@ import {
 } from '@/lib/bulkPayoutRecord'
 import { submitPayoutRows } from '@/lib/bulkPayoutSubmit'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { assembleCall, signCall } from '@veil/testnet-fees'
 import { submitClassic } from '@/lib/submitClassic'
+import { notSent } from '@/lib/txFailed'
 import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { lookForTransaction, sendAndWait } from '@/lib/walletInvoke'
 import { TxLink } from '@/components/ui/Job'
@@ -141,10 +143,9 @@ export default function BulkPayoutPage() {
     const tx = sacBuilder.setTimeout(TX_VALID_SECONDS).build()
 
     const sim = await rpcServer.simulateTransaction(tx)
-    if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`)
-    const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
-    assembled.sign(feePayerKp)
-    return sendAndWait(rpcServer, assembled, 'bulk-payout', sending).catch(lookItUp)
+    if (SorobanRpc.Api.isSimulationError(sim)) throw notSent(sim.error)
+    const signed = signCall(assembleCall(tx, sim), feePayerKp)
+    return sendAndWait(rpcServer, signed, 'bulk-payout', sending).catch(lookItUp)
   }
 
   async function handleSignAndSubmit() {

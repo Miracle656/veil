@@ -1,6 +1,7 @@
 /**
  * A piece of a DeFi screen on its block of colour (app/defi): the chains USDC
- * can come from, what a wallet does with an agent's payments, and the places
+ * can come from, what a pool does with two tokens, what a wallet does with an
+ * agent's payments, and the places
  * Yield compares, or on mainnet the one it lends to. The chains and the places are the real lists, on mainnet the
  * chains Veil's server has open and then the others, greyed; the places carry
  * no rate, which only the screen reads live. The payments are a drawn example,
@@ -30,6 +31,29 @@ function Payments() {
             <span>{listed ? 'On your list' : 'Not on your list'}</span>
           </span>
           <span>{listed ? `Paid ${SHOP_PRICE_XLM} XLM` : 'Refused'}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Both ends of a pool, and what happens between them, in words: how much depends on the pool and the day. */
+const POOL_STEPS = [
+  { what: 'You put in', detail: 'Some of each', end: 'XLM and USDC' },
+  { what: 'Somebody swaps', detail: 'Their fee stays in the pool', end: '0.30%' },
+  { what: 'You take out', detail: 'Your share of both, fees included', end: 'XLM and USDC' },
+] as const
+
+function PoolSteps() {
+  return (
+    <ul className="veil-piece on-ink veil-asked" aria-label="An example of what a pool does">
+      {POOL_STEPS.map(({ what, detail, end }) => (
+        <li key={what}>
+          <span>
+            <strong>{what}</strong>
+            <span>{detail}</span>
+          </span>
+          <span>{end}</span>
         </li>
       ))}
     </ul>
@@ -67,6 +91,7 @@ export function FeaturePiece({ slug, whole = false }: { slug: string; whole?: bo
     return <OnNetwork testnet={<ChainList chains={SOURCE_CHAINS} whole={whole} />} mainnet={<OpenChains whole={whole} />} />
   }
   if (slug === 'agent-limits') return <Payments />
+  if (slug === 'pools') return <PoolSteps />
   if (slug === 'yield') {
     return (
       <OnNetwork

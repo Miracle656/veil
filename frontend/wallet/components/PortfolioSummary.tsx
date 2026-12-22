@@ -23,7 +23,7 @@ import {
 } from '@/lib/lpPositions'
 import { Amount, Pending, PendingRows, Row, TokenIcon } from '@/components/ui/primitives'
 import { formatFiat, type CurrencyCode } from '@/lib/currency'
-import { useState, type FormEvent } from 'react'
+import { createContext, useContext, useState, type FormEvent } from 'react'
 import { walletLocal } from '@/lib/walletStorage'
 import { compareCostBasis, readRecordedCostBasis, writeRecordedCostBasis, type RecordedCostBasis } from '@/lib/costBasis'
 import { ETHERFUSE_MAINNET_ISSUER, USDY_MAINNET_ISSUER, getRegisteredAsset } from '@/lib/assets'
@@ -48,6 +48,9 @@ function recordedBasisIssuer(code: string, issuer: string | null): string | null
   return null
 }
 
+/** Whether to say what things are worth. Test money is worth nothing, whatever the price of the real asset. */
+const Worth = createContext(true)
+
 // ── Section header ────────────────────────────────────────────────────────────
 
 function SectionHeader({ label, valueUsd, currencyCode, fxRate, hideAmounts, pricing }: {
@@ -61,9 +64,11 @@ function SectionHeader({ label, valueUsd, currencyCode, fxRate, hideAmounts, pri
   return (
     <div className="vw-assetgroup">
       <h3>{label}</h3>
-      <Amount>
-        {hideAmounts ? '••••' : valueUsd !== null ? formatFiat(valueUsd, currencyCode, fxRate) : pricing ? <Pending /> : '—'}
-      </Amount>
+      {useContext(Worth) && (
+        <Amount>
+          {hideAmounts ? '••••' : valueUsd !== null ? formatFiat(valueUsd, currencyCode, fxRate) : pricing ? <Pending /> : '—'}
+        </Amount>
+      )}
     </div>
   )
 }
@@ -88,6 +93,7 @@ function AssetLine({
   pricing: boolean
   onOpen?: () => void
 }) {
+  const worth = useContext(Worth)
   const basisIssuer = walletAddress ? recordedBasisIssuer(line.code, line.issuer) : null
   const basisKey = basisIssuer && walletAddress
     ? `veil:recorded-cost-basis:v1:${walletAddress}:${basisIssuer}`
@@ -125,7 +131,7 @@ function AssetLine({
 
   const warningLabel =
     line.status === 'unavailable'
-      ? pricing ? null : 'Price unavailable'
+      ? pricing || !worth ? null : 'Price unavailable'
       : line.status === 'unresolved'
         ? 'Unrecognized'
         : null
@@ -157,7 +163,7 @@ function AssetLine({
           </span>
         </span>
         <span className="vw-assetrow__worth">
-          <Amount>{hideAmounts ? '••••' : fiatLabel}</Amount>
+          {worth && <Amount>{hideAmounts ? '••••' : fiatLabel}</Amount>}
           {!hideAmounts && warningLabel && (
             <span
               role="status"
@@ -284,6 +290,7 @@ function LpPositionRow({
   pricing: boolean
   last: boolean
 }) {
+  const worth = useContext(Worth)
   const fiatLabel = !position.hasUnverifiedLeg && position.valueUsd !== null
     ? formatFiat(position.valueUsd, currencyCode, fxRate)
     : pricing && !position.hasUnverifiedLeg ? <Pending /> : '—'
@@ -342,8 +349,8 @@ function LpPositionRow({
         </span>
       </span>
       <span className="vw-assetrow__worth">
-        <Amount>{hideAmounts ? '••••' : fiatLabel}</Amount>
-        {!hideAmounts && warningLabel && (
+        {worth && <Amount>{hideAmounts ? '••••' : fiatLabel}</Amount>}
+        {worth && !hideAmounts && warningLabel && (
           <span role="status" aria-label={warningLabel} className="vw-assetrow__warn">
             <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
             {warningLabel}
@@ -411,6 +418,8 @@ export interface PortfolioSummaryProps {
   loading?: boolean
   /** Holdings have never been read and could not be now, so nothing is known about them. */
   unread?: boolean
+  /** The wallet is on testnet: how much there is, and never what it is worth. */
+  testMoney?: boolean
   /** Some prices are not in yet, so what they leave out is still to come. */
   pricing?: boolean
   /** Opens an asset's own page. Rows are plain when this is left out. */
@@ -440,6 +449,7 @@ export function PortfolioSummary({
   walletAddress,
   loading = false,
   unread = false,
+  testMoney = false,
   pricing = false,
   onOpenLine,
   onManage,
@@ -458,7 +468,7 @@ export function PortfolioSummary({
         </div>
         {loading ? <PendingRows count={2} className="vw-assetline" icon={40} /> : (
           <p className="veil-text py-4">
-            {unread ? 'Your assets could not be read.' : 'No assets yet. Add money to get started.'}
+            {unread ? 'Your assets could not be read.' : testMoney ? 'No assets yet.' : 'No assets yet. Add money to get started.'}
           </p>
         )}
       </section>
@@ -478,12 +488,15 @@ export function PortfolioSummary({
     : '—'
 
   return (
+    <Worth.Provider value={!testMoney}>
     <section aria-label="Assets">
       <div className="vw-dash-head">
         <h2 className="veil-h2">Assets</h2>
-        <Amount className="text-[1.0625rem] font-semibold">
-          {hideAmounts ? '••••' : pricing ? <Pending /> : totalLabel}
-        </Amount>
+        {!testMoney && (
+          <Amount className="text-[1.0625rem] font-semibold">
+            {hideAmounts ? '••••' : pricing ? <Pending /> : totalLabel}
+          </Amount>
+        )}
       </div>
 
       {/* Buckets */}
@@ -538,7 +551,7 @@ export function PortfolioSummary({
         {onManage ? (
           <button type="button" className="vw-link" onClick={onManage}>Manage assets</button>
         ) : <span />}
-        <div>
+        {!testMoney && <div>
           {totalUsd !== null && <span>Priced at {timeLabel(pricedAt)}</span>}
           {unpricedCount > 0 && !pricing && (
             <span role="status" className="vw-assetrow__warn">
@@ -546,8 +559,9 @@ export function PortfolioSummary({
               {unpricedCount} {unpricedCount === 1 ? 'asset' : 'assets'} could not be priced, so the total leaves {unpricedCount === 1 ? 'it' : 'them'} out.
             </span>
           )}
-        </div>
+        </div>}
       </div>
     </section>
+    </Worth.Provider>
   )
 }

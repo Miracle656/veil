@@ -22,6 +22,8 @@ import {
   type PoolUser,
 } from '@blend-capital/blend-sdk'
 import { rpcOptions } from '@/lib/rpcOptions'
+import { assembleCall } from '@veil/testnet-fees'
+import { notSent } from '@/lib/txFailed'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /** The network as it is when something is read or built, never as it was when this module loaded. */
@@ -388,10 +390,10 @@ export async function buildBlendSubmit(params: SubmitParams): Promise<string> {
 
   const sim = await rpc.simulateTransaction(tx)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new Error(`Simulation failed: ${sim.error}`)
+    throw notSent(sim.error)
   }
 
-  return SorobanRpc.assembleTransaction(tx, sim).build().toXDR()
+  return assembleCall(tx, sim).toXDR()
 }
 
 /** The same, giving null when it could not be built. */

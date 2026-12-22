@@ -2,9 +2,9 @@
  * @jest-environment node
  */
 
-import { xdr } from '@stellar/stellar-sdk'
+import { Account, Asset, Keypair, Networks, SorobanDataBuilder, rpc, xdr } from '@stellar/stellar-sdk'
 
-import { contractErrors } from '../submit'
+import { MAY_BE_IN, contractErrors, gotNoAnswer, submitThrough, withAnswerLimit } from '../submit'
 
 const diagnostic = (topics: xdr.ScVal[], inSuccessfulContractCall = false) =>
   new xdr.DiagnosticEvent({
@@ -40,5 +40,39 @@ describe('contractErrors', () => {
     ]
     expect(contractErrors(events)).toEqual([])
     expect(contractErrors([])).toEqual([])
+  })
+})
+
+describe('a node that does not answer', () => {
+  const noAnswer = () => Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
+  const payer = Keypair.random()
+  const call = { contract: Asset.native().contractId(Networks.TESTNET), fn: 'decimals', args: [] }
+  const server = (own: object) =>
+    ({
+      getAccount: async () => new Account(payer.publicKey(), '1'),
+      simulateTransaction: async () => ({ _parsed: true, latestLedger: 1, minResourceFee: '100', transactionData: new SorobanDataBuilder(), result: { auth: [], retval: xdr.ScVal.scvVoid() }, events: [] }),
+      sendTransaction: async () => ({ status: 'PENDING', hash: 'aa' }),
+      ...own,
+    }) as unknown as rpc.Server
+  const submit = (own: object) => submitThrough(server(own), Networks.TESTNET, payer, call)
+
+  // Breaks: a dropped connection leaves "Adding…" on the page for minutes.
+  it('is given up on after 20 seconds', () => {
+    const { httpClient } = withAnswerLimit(new rpc.Server('https://rpc.example')) as unknown as { httpClient: { defaults: { timeout: number } } }
+    expect(httpClient.defaults.timeout).toBe(20_000)
+  })
+
+  // Breaks: a call that may have gone through is called failed, and is made twice.
+  it('once a call is sent, leaves open how it ended', async () => {
+    await expect(submit({ sendTransaction: async () => Promise.reject(noAnswer()) })).rejects.toThrow(MAY_BE_IN)
+    await expect(submit({ pollTransaction: async () => Promise.reject(noAnswer()) })).rejects.toThrow(MAY_BE_IN)
+    await expect(submit({ pollTransaction: async () => ({ status: 'NOT_FOUND' }) })).rejects.toThrow(MAY_BE_IN)
+    await expect(submit({ pollTransaction: async () => ({ status: 'FAILED' }) })).rejects.toThrow('did not succeed')
+  })
+
+  it('before that, is told from any other error', async () => {
+    const error = await submit({ getAccount: async () => Promise.reject(noAnswer()) }).catch((e: unknown) => e)
+    expect(gotNoAnswer(error)).toBe(true)
+    expect(gotNoAnswer(new Error('Account not found'))).toBe(false)
   })
 })

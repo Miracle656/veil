@@ -149,10 +149,28 @@ it('compares three places for Yield on testnet, and says mainnet is closed for n
   expect(within(screen.getByRole('list', { name: 'The places it compares' })).getAllByRole('listitem')).toHaveLength(4)
 })
 
+// Breaks: pools, open on mainnet, are left out of the DeFi screens or said to be a test there.
+describe('Liquidity pools’ own page', () => {
+  it('says on testnet that it is all test money, and that mainnet is open', async () => {
+    const container = await showFeature('pools')
+    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Open on mainnet'])
+    expect(container.querySelector('.veil-lead')?.textContent).toMatch(/^Put test XLM and another test token/)
+    expect(screen.getByRole('link', { name: 'See the pools' }).getAttribute('href')).toBe('/pools')
+  })
+
+  it('says on mainnet that the money is real, and that less can come back', async () => {
+    chosenNetwork.name = 'mainnet'
+    const container = await showFeature('pools')
+    expect(factsOf(container)).toEqual(['Open on mainnet', 'Real money, and you can get back less', 'Only tokens Veil has checked'])
+    screen.getByRole('heading', { name: 'You can get back less' })
+    expect(container.textContent).not.toMatch(NOT_OF_MAINNET)
+  })
+})
+
 describe('the DeFi overview', () => {
   it('says on testnet that it is a testnet, and what of it is open on mainnet', () => {
     const { container } = render(<DefiPage />)
-    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Open on mainnet: Cross-chain'])
+    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Open on mainnet: Cross-chain and Liquidity pools'])
     expect(chainsShown()).toEqual(TEST_CHAINS)
     expect(screen.getByRole('list', { name: 'Chains it can come from' }).className).not.toMatch(/is-short/)
     expect(requests).not.toHaveBeenCalled()
@@ -167,6 +185,7 @@ describe('the DeFi overview', () => {
     expect(factsOf(container)).toEqual([
       'Cross-chain takes real USDC, to Veil wallets',
       'Cross-chain: real transfers delivered from Base',
+      'Liquidity pools take real tokens, only those Veil has checked',
       'Yield is closed for now. You can still take out what you have in, with your passkey',
       'Perps and Agent limits run on testnet',
     ])

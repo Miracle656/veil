@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useInvisibleWallet } from '@veil/sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletConfig } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
@@ -47,7 +48,10 @@ type Step = 'review' | 'signing' | 'working' | 'done'
 /** The one the hero shows, as in the design. */
 const FEATURED = 11
 
-export default function VeilIansPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(VeilIansPage, <h1 className="sr-only">Veil-ians</h1>)
+
+function VeilIansPage() {
   useInactivityLock()
   const { deploy } = useInvisibleWallet(walletConfig)
 

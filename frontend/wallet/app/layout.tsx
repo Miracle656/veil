@@ -43,6 +43,7 @@ import { SentryInit } from "./SentryInit";
 import { BootnodeBanner } from "./BootnodeBanner";
 import { ConnectResume } from "@/components/ConnectResume";
 import { ModeSplash } from "@/components/ModeSplash";
+import { TestnetMark } from "@/components/TestnetMark";
 import { UnlockReturn } from "@/components/UnlockReturn";
 import { SIDEBAR_BOOT_SCRIPT } from "@/lib/sidebarState";
 import { WALLET_MODE_BOOT_SCRIPT } from "@/lib/walletMode";
@@ -125,6 +126,8 @@ export default async function RootLayout({
         />
       </head>
       <body>
+        {/* First, so that the keyboard and a screen reader meet it before the page. */}
+        <TestnetMark />
         {children}
         {/* Here, not in AppShell: every route mounts its own AppShell, and a
             change of mode that moves to another page must keep its splash. */}

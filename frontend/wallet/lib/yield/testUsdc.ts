@@ -31,13 +31,14 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { inclusionFee } from '../fees'
-import { horizonErrorMessage, loadPayingAccount } from '../horizonError'
+import { EMPTY_TEST_WALLET_MESSAGE, horizonErrorMessage, loadPayingAccount } from '../horizonError'
 import { getNetwork } from '../network'
 import { requirePasskey } from '../passkeyAuth'
 import { getFeePayerKeypair } from '../passkeySigner'
 import { TRUSTLINE_RESERVE_COST_XLM, spendableNativeXlm, type HorizonAccountLike } from '../reserves'
 import { simulateRead } from '../sorobanRead'
 import { signAndSubmitSorobanXdr } from '../sorobanTx'
+import { technicalDetail } from '../txFailed'
 import { buildChangeTrustTx, hasTrustline, type HorizonBalanceLike } from '../trustlines'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 import { TX_VALID_SECONDS } from '../txValidity'
@@ -144,11 +145,10 @@ export function canHoldTestUsdc(balances: HorizonBalanceLike[]): boolean {
  * the message lib/sorobanTx.ts gave it.
  */
 export function swapErrorMessage(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err)
-  if (message.includes('Error(Contract, #507)')) {
+  if (technicalDetail(err).includes('Error(Contract, #507)')) {
     return 'The rate moved before the swap went through, and it would have paid less than its minimum. Nothing was swapped. Try again.'
   }
-  return message
+  return err instanceof Error ? err.message : String(err)
 }
 
 /** What getting test USDC did. Amounts are in Blend's test USDC's smallest units. */
@@ -183,7 +183,7 @@ export async function getBlendTestUsdc(xlmIn: bigint = DEFAULT_XLM_IN, atLeast: 
 
   const payer = getFeePayerKeypair()
   const horizon = new Horizon.Server(net.horizonUrl)
-  const account = await loadPayingAccount(() => horizon.loadAccount(payer.publicKey()))
+  const account = await loadPayingAccount(() => horizon.loadAccount(payer.publicKey()), EMPTY_TEST_WALLET_MESSAGE)
   const canHold = canHoldTestUsdc(account.balances as unknown as HorizonBalanceLike[])
 
   const free = Number(spendableNativeXlm(account as unknown as HorizonAccountLike))

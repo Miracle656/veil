@@ -78,7 +78,7 @@ async function main() {
   }
 
   if (!valueOf(text, 'ANTHROPIC_API_KEY')) {
-    console.log('Optional: add your own ANTHROPIC_API_KEY to the same file for "Ask the assistant" on /agent-limits. Without it, that section says the assistant is not set up.')
+    console.log('Optional: add your own ANTHROPIC_API_KEY to the same file for Veil\'s assistant on /agent-limits. Without it, that section says the assistant is not set up.')
   }
   console.log('Done. Start the wallet with `npm run dev`, or restart it if it is running.')
 }

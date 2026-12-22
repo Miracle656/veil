@@ -18,7 +18,7 @@ Object.assign(globalThis, { TextDecoder, TextEncoder })
 
 import { MAINNET_MAX_DEPOSIT, MAINNET_MIN_DEPOSIT, STELLAR_UNITS_PER_CCTP_UNIT, formatStellarUsdc } from '../cctp'
 import { MAINNET_SOURCE_CHAINS } from '../cctpChains'
-import { CROSS_CHAIN_TRIED, DEFI_FEATURES, featureOfScreen, statusOn, workingScreen } from '../defiFeatures'
+import { CROSS_CHAIN_TRIED, DEFI_FEATURES, featureOfScreen, statusLabel, workingScreen } from '../defiFeatures'
 import { DEFAULT_MARKET } from '../perpsMarkets'
 import { depositLimits } from '../yield/open'
 
@@ -104,13 +104,13 @@ describe('what Yield says', () => {
     const { now, facts, elsewhere } = feature.works!.mainnet!
     expect([facts[0], elsewhere]).toEqual(['Open on mainnet', 'Open on mainnet'])
     expect(feature.works?.now).toMatch(/Open on mainnet\.$/)
-    expect(features.OPEN_ON_MAINNET).toBe('Cross-chain and Yield')
+    expect(features.OPEN_ON_MAINNET).toBe('Cross-chain, Liquidity pools and Yield')
     expect(now).toBe(
       'It lends real USDC through Blend’s Fixed v2.1 pool. Veil tried it with real money on 22 December 2026: 1 USDC in, and ' +
         'out again. No larger amount has been tried.',
     )
-    expect(features.statusOn(feature, 'mainnet')).toBe('live')
-    expect(features.statusOn(feature, 'testnet')).toBe('testnet')
+    expect(features.statusLabel(feature, 'mainnet')).toBe('Live')
+    expect(features.statusLabel(feature, 'testnet')).toBe('Testnet')
   })
 
   it('closed to the public, says so, what was tried, and that money can always come out', () => {
@@ -119,16 +119,32 @@ describe('what Yield says', () => {
     const { now, facts, elsewhere } = feature.works!.mainnet!
     expect([facts[0], elsewhere]).toEqual(['Closed on mainnet for now', 'Closed on mainnet for now'])
     expect(feature.works?.now).toMatch(/Closed on mainnet for now\.$/)
-    expect(features.OPEN_ON_MAINNET).toBe('Cross-chain')
+    expect(features.OPEN_ON_MAINNET).toBe('Cross-chain and Liquidity pools')
     expect(now).toBe(
       'It is closed to the public for now, so nothing can be put in. Veil tried it with real money on 22 December 2026: 1 USDC ' +
         'in, and out again. You can still take out what you have lent, with your passkey.',
     )
-    expect(features.statusOn(feature, 'mainnet')).toBe('testnet')
+    expect(features.statusLabel(feature, 'mainnet')).toBe('Closed for now')
   })
 
-  it('marks no other screen live on mainnet', () => {
-    for (const other of DEFI_FEATURES) if (other !== yieldFeature) expect(statusOn(other, 'mainnet')).toBe(other.status)
+  // Breaks: a screen that takes real USDC is marked as practice.
+  it('marks each screen on mainnet with what is true there, as the list of what is open says', () => {
+    for (const open of [true, false]) {
+      const features = withLine(open)
+      const marked = Object.fromEntries(features.DEFI_FEATURES.map((feature) => [feature.name, features.statusLabel(feature, 'mainnet')]))
+      expect(marked).toEqual({
+        Perps: 'Testnet only',
+        'Cross-chain': 'Real USDC',
+        'Liquidity pools': 'Live',
+        Yield: open ? 'Live' : 'Closed for now',
+        'Agent limits': 'Testnet only',
+        Stocks: 'Not built yet',
+      })
+      for (const [name, label] of Object.entries(marked)) {
+        expect([name, ['Live', 'Real USDC'].includes(label)]).toEqual([name, features.OPEN_ON_MAINNET.includes(name)])
+      }
+    }
+    expect(DEFI_FEATURES.filter(({ works }) => works).map((feature) => statusLabel(feature, 'testnet'))).toEqual(Array(5).fill('Testnet'))
   })
 
   it('says a move is two transactions after one passkey approval, and that rates are estimates', () => {

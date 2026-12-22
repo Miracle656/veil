@@ -89,17 +89,17 @@ export const NAV_MULTISIG: NavItem = {
 /**
  * The DeFi group, shown only in DeFi mode (lib/walletMode.ts) between the
  * primary destinations and the footer. Basic mode keeps NAV_MAIN exactly as it
- * was. Liquidity pools already existed but had no menu entry; the rest are the
- * DeFi screens from lib/defiFeatures.ts, in the same order.
+ * was. After the overview come the DeFi screens from lib/defiFeatures.ts, in
+ * the same order.
  */
 export const NAV_DEFI: NavItem[] = [
   { href: '/defi',              label: 'DeFi overview',   Icon: Layers           },
   { href: '/defi/perps',        label: 'Perps',           Icon: ChartCandlestick },
-  { href: '/defi/stocks',       label: 'Stocks',          Icon: ChartLine        },
-  { href: '/defi/yield',        label: 'Yield',           Icon: Sprout           },
   { href: '/defi/cross-chain',  label: 'Cross-chain',     Icon: Waypoints        },
+  { href: '/defi/pools',        label: 'Liquidity pools', Icon: Droplets         },
+  { href: '/defi/yield',        label: 'Yield',           Icon: Sprout           },
   { href: '/defi/agent-limits', label: 'Agent limits',    Icon: ListChecks       },
-  { href: '/pools',             label: 'Liquidity pools', Icon: Droplets         },
+  { href: '/defi/stocks',       label: 'Stocks',          Icon: ChartLine        },
 ]
 
 /**

@@ -27,8 +27,10 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { inclusionFee } from './fees'
+import { EMPTY_TEST_WALLET_MESSAGE, loadPayingAccount } from './horizonError'
 import { pairOf, type PerpsMarketInfo } from './perpsMarkets'
 import type { GuardAsset } from './priceGuard'
+import { TransactionFailedError } from './txFailed'
 import { TX_VALID_SECONDS } from './txValidity'
 
 /** USDC has 7 decimals: 1 USDC is 10,000,000 units. */
@@ -343,11 +345,16 @@ const CONTRACT_ERRORS: Record<number, string> = {
   13: 'Your spending account cannot hold USDC yet. Get test USDC first.',
 }
 
-/** A failed simulation or transaction, as a sentence a person can act on. */
-export function perpsErrorMessage(raw: string): string {
-  const match = /Error\(Contract, #(\d+)\)/.exec(raw)
+/**
+ * A failed simulation or transaction, as a sentence a person can act on. The
+ * contract's own error is looked up in `detail`, what the network answered
+ * (technicalDetail in lib/txFailed.ts), which is itself never shown.
+ */
+export function perpsErrorMessage(raw: string, detail: string = raw): string {
+  const match = /(?:Error\(Contract, #|sceContract=)(\d+)/.exec(detail)
   const known = match ? CONTRACT_ERRORS[Number(match[1])] : undefined
   if (known) return known
+  if (/HostError|Error\(\w+, /.test(raw)) return 'The market could not answer that just now. Nothing moved. Try again in a moment.'
   return raw.split('\n')[0].slice(0, 240) || 'Something went wrong. Please try again.'
 }
 
@@ -498,7 +505,7 @@ async function readOwnPositions(net: Net, market: string, owner: string): Promis
 async function buildCall(net: Net, listing: Listing, source: string, fn: string, args: xdr.ScVal[]): Promise<string> {
   await confirmListing(net, listing)
   const server = new SorobanRpc.Server(net.rpcUrl)
-  const account = await server.getAccount(source)
+  const account = await loadPayingAccount(() => server.getAccount(source), EMPTY_TEST_WALLET_MESSAGE)
   return new TransactionBuilder(account, { fee: inclusionFee(), networkPassphrase: net.networkPassphrase })
     .addOperation(new Contract(listing.contract).call(fn, ...args))
     .setTimeout(TX_VALID_SECONDS)
@@ -526,6 +533,32 @@ export function buildOpenXdr(
 /** An unsigned transaction from `owner` that closes one of its positions. */
 export function buildCloseXdr(net: Net, listing: Listing, owner: string, id: bigint): Promise<string> {
   return buildCall(net, listing, owner, 'close', [new Address(owner).toScVal(), nativeToScVal(id, { type: 'u64' })])
+}
+
+/** How many times an open that somebody else overtook is sent again before the screen says so. */
+const OPEN_AGAIN = 2
+
+const OVERTAKEN_MESSAGE =
+  'It did not go through: somebody else opened a position at the same moment. Nothing moved, and only the network fee was taken. Try again.'
+
+/**
+ * Runs `open`, which builds an open from fresh reads and sends it, and runs it
+ * again when somebody else opened a position first. A position's number is
+ * part of what a transaction says it will write, so of two opens simulated for
+ * the same number, the one that comes second is stopped by the network
+ * ("trying to access contract data key outside of the footprint"). It is known
+ * to have failed and moved nothing, so sending it anew cannot open two. An open
+ * that is not known to have failed is never sent again.
+ */
+export async function openUnlessOvertaken<T>(open: () => Promise<T>): Promise<T> {
+  for (let left = OPEN_AGAIN; ; left--) {
+    try {
+      return await open()
+    } catch (e) {
+      if (!(e instanceof TransactionFailedError) || !e.trapped) throw e
+      if (left === 0) throw new TransactionFailedError(OVERTAKEN_MESSAGE, e.detail)
+    }
+  }
 }
 
 /**

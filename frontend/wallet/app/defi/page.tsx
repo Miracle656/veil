@@ -1,8 +1,8 @@
 /**
  * DeFi overview: what works on testnet, each in a block of its own colour with
  * a piece of the screen that does it, and then what is not built yet, in words
- * only. Cross-chain also runs on mainnet, and Yield is built for it, so there
- * the words say what is true of them.
+ * only. Cross-chain and Liquidity pools also run on mainnet, and Yield is built
+ * for it, so there the words say what is true of them.
  */
 import type { CSSProperties, ReactNode } from 'react'
 import Link from 'next/link'
@@ -47,8 +47,8 @@ export default function DefiPage() {
       <header className="veil-hero">
         <Shout lines={['DeFi you approve', 'with a passkey *']} thing="card" />
         <p className="veil-lead veil-enter" style={enter(1)}>
-          Trade, see where dollars earn, bring them in from other chains, and give an agent a spending limit. It is the
-          same wallet, and nothing moves until you approve it.
+          Trade, bring dollars in from other chains, fill a pool, see where dollars earn, and give an agent a spending
+          limit. It is the same wallet, and nothing moves until you approve it.
         </p>
         <div className="veil-hero__go veil-enter" style={enter(2)}>
           <Link href={screenOf(perps)} className="veil-btn">{doorOf(perps)}</Link>
@@ -67,6 +67,7 @@ export default function DefiPage() {
               <>
                 <li>Cross-chain takes real USDC, to Veil wallets</li>
                 <li>Cross-chain: {CROSS_CHAIN_TRIED.charAt(0).toLowerCase() + CROSS_CHAIN_TRIED.slice(1)}</li>
+                <li>Liquidity pools take real tokens, only those Veil has checked</li>
                 <li>
                   {MAINNET_OPEN_TO_ALL
                     ? 'Yield lends real USDC, 1 to 100 at a time'
@@ -96,12 +97,19 @@ export default function DefiPage() {
           text="Circle moves your USDC across, it lands in this wallet, and Veil pays the Stellar fee."
         />
         <FeatureBlock
-          slug="agent-limits"
-          ground="on-lilac"
-          title="An agent that pays only who you say"
-          text="Give it a daily limit and a list of shops. The wallet itself refuses everything else."
+          slug="pools"
+          ground="on-teal"
+          title="Fill a pool, share its fees"
+          text="Put in two tokens for others to swap between. If their prices move apart, you can get back less than you put in."
         />
       </div>
+
+      <FeatureBlock
+        slug="agent-limits"
+        ground="on-lilac"
+        title="An agent that pays only who you say"
+        text="Give it a daily limit and a list of shops. The wallet itself refuses everything else."
+      />
 
       <FeatureBlock
         slug="yield"

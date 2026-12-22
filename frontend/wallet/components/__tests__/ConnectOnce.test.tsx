@@ -23,6 +23,12 @@ const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, sub
 const soroban = {
   getAccount: jest.fn(), getLatestLedger: jest.fn(), simulateTransaction: jest.fn(), sendTransaction: jest.fn(), getTransaction: jest.fn(),
 }
+// The simulations here name no fee. lib/__tests__/testnetFees.test.ts tries the real one.
+jest.mock('@veil/testnet-fees', () => ({
+  assembleCall: (tx: unknown, sim: unknown) => jest.requireMock('@stellar/stellar-sdk').rpc.assembleTransaction(tx, sim).build(),
+  signCall: (tx: { sign: (key: unknown) => void }, key: unknown) => (tx.sign(key), tx),
+  tooDearMessage: () => null,
+}))
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return {

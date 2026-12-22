@@ -7,7 +7,7 @@
  * transaction is public and would tie its accounts together.
  *
  * `submitThrough` submits from a key held here, such as the test page's
- * throwaway testnet account. `./relay.ts` hands the same signed call to Veil's
+ * throwaway testnet account. Testnet only, like the v2 wallet. `./relay.ts` hands the same signed call to Veil's
  * fee payer instead.
  */
 
@@ -21,6 +21,28 @@ import {
   type Keypair,
   type Transaction,
 } from '@stellar/stellar-sdk';
+
+import { assembleCall, signCall } from '@veil/testnet-fees';
+
+/** A question a node does not answer in this time has failed: a dropped connection can leave one open for minutes. */
+const ANSWER_LIMIT_MS = 20_000;
+
+/** An RPC client with that limit. The SDK has no option for it, so it goes on its HTTP client. */
+export function withAnswerLimit(server: rpc.Server): rpc.Server {
+  const { httpClient } = server as unknown as { httpClient: { defaults: { timeout?: number } } };
+  httpClient.defaults.timeout = ANSWER_LIMIT_MS;
+  return server;
+}
+
+/** Said when a call was sent and nobody knows how it ended. */
+export const MAY_BE_IN = 'The network has not said whether this went through, and it still may. Look at the test wallet before trying again.';
+
+/** Said when a question got no answer. */
+export const NO_ANSWER = 'The network did not answer. Check your connection and try again.';
+
+/** Whether an error is the HTTP client's own, for a question that got no answer. */
+export const gotNoAnswer = (error: unknown): boolean =>
+  error instanceof Error && ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes((error as { code?: string }).code ?? '');
 
 export type Receipt = {
   hash: string;
@@ -128,11 +150,14 @@ export async function submitThrough(
   signAuth?: AuthSigner,
 ): Promise<Receipt> {
   const { tx, sim } = await prepareCall(server, networkPassphrase, submitter.publicKey(), call, signAuth);
-  const prepared = rpc.assembleTransaction(tx, sim).build();
-  prepared.sign(submitter);
-  const sent = await server.sendTransaction(prepared);
+  const prepared = signCall(assembleCall(tx, sim), submitter);
+  const lost = (error: unknown): never => {
+    throw gotNoAnswer(error) ? new Error(MAY_BE_IN) : error;
+  };
+  const sent = await server.sendTransaction(prepared).catch(lost);
   if (sent.status !== 'PENDING') throw new Error(`The network did not accept the transaction (${sent.status}).`);
-  const done = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });
+  const done = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 }).catch(lost);
+  if (done.status === rpc.Api.GetTransactionStatus.NOT_FOUND) throw new Error(MAY_BE_IN);
   if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
     throw new Error(`The transaction did not succeed (${done.status}).`);
   }

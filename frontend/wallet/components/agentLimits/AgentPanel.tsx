@@ -28,6 +28,7 @@ export function AgentPanel({
   log,
   busy,
   step,
+  x402,
   onTry,
   onSelfAdd,
   children,
@@ -43,11 +44,14 @@ export function AgentPanel({
   log: Entry[]
   busy: string | null
   step: AssistantStep | null
+  /** Whether Veil's facilitator runs on this server, which buying over x402 needs. */
+  x402: boolean
   onTry: (shop: Shop, how: How) => void
   onSelfAdd: (shop: Shop) => void
   children: ReactNode
 }) {
-  const [how, setHow] = useState<How>('x402')
+  const [how, setHow] = useState<How>(x402 ? 'x402' : 'direct')
+  const notHere = how === 'x402' && !x402
   const lastAbout = (about: string) => log.find((entry) => entry.about === about)
   // It tries to add a shop it may not pay; when it may pay them all, any shop.
   const target = shops.find(({ address }) => !list?.includes(address)) ?? shops[0]
@@ -73,10 +77,16 @@ export function AgentPanel({
         </div>
       </div>
       <p className="veil-small">
-        {how === 'x402'
-          ? `Each shop has a paid API that asks ${AGENT_PAYMENT_XLM} XLM over x402, settled by Veil’s own facilitator. `
-          : ''}
-        The agent signs with its own key, so you see no prompt. Whether it goes through is up to the wallet.
+        {notHere ? (
+          'Buying over x402 is not set up on this server: it needs Veil’s own facilitator. Choose “Pays directly” to see the wallet decide.'
+        ) : (
+          <>
+            {how === 'x402'
+              ? `Each shop has a paid API that asks ${AGENT_PAYMENT_XLM} XLM over x402, settled by Veil’s own facilitator. `
+              : ''}
+            The agent signs with its own key, so you see no prompt. Whether it goes through is up to the wallet.
+          </>
+        )}
       </p>
 
       <ul className="veil-shops">
@@ -110,6 +120,7 @@ export function AgentPanel({
               <Act
                 id={id}
                 busy={busy}
+                disabled={notHere}
                 label={how === 'x402' ? `${doIt} from ${shop.name}` : `${doIt} to ${shop.name}`}
                 onClick={() => onTry(shop, how)}
               >
@@ -149,6 +160,7 @@ export function AgentPanel({
 /** Say what you want, and Veil's assistant spends from the agent's key to get it. */
 export function Assistant({
   ready,
+  x402,
   busy,
   step,
   answer,
@@ -156,6 +168,8 @@ export function Assistant({
 }: {
   /** Whether this server runs the assistant: null until it answers. */
   ready: boolean | null
+  /** Whether it can buy here: it pays over x402. */
+  x402: boolean
   busy: string | null
   step: AssistantStep | null
   answer: Answer | null
@@ -175,6 +189,8 @@ export function Assistant({
 
       {ready === false ? (
         <p>The assistant is not set up on this server.</p>
+      ) : !x402 ? (
+        <p>The assistant buys over x402, which is not set up on this server.</p>
       ) : (
         <>
           <form
