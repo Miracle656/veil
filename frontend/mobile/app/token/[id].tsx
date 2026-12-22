@@ -474,6 +474,7 @@ const createStyles = (colors: ThemeColors) =>
     // heading's baseline so the section keeps its existing top margin.
     activityHead: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
     },

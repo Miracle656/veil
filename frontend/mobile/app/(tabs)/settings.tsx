@@ -393,7 +393,7 @@ export default function SettingsScreen() {
             key={row.key}
             onPress={row.onPress}
             accessibilityRole="button"
-            accessibilityLabel={row.title}
+            accessibilityLabel={`${row.title}. ${row.subtitle}`}
             style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, pressed && styles.pressed]}
           >
             <View style={styles.rowText}>
