@@ -95,7 +95,7 @@ button.vw-assetrow:hover .vw-assetrow__name { text-decoration: underline; text-u
 .vw-defi__name { font-size: 1.0625rem; font-weight: 600; }
 .vw-defi__sum, .vw-defi__state { font-size: 0.9375rem; line-height: 1.45; color: var(--muted); }
 .vw-defi__state { flex-shrink: 0; }
-@media (min-width: 900px) {
+@container (min-width: 760px) {
   .vw-defi { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; }
   .vw-defi__list { margin: -14px 0; }
 }
