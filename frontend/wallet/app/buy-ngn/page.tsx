@@ -25,6 +25,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { Card, PageHeader, Pending, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { TxLink } from '@/components/ui/Job'
 import { ensureFeePayer } from '@/lib/feePayer'
 import {
   createOnrampOrder,
@@ -68,6 +69,7 @@ import {
 } from '@/lib/nairaAutoConvert'
 import { horizonErrorMessage } from '@/lib/horizonError'
 import { requirePasskey } from '@/lib/passkeyAuth'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 
 type Step = 'amount' | 'pay' | 'done'
 /** Where the automatic XLM → USDC swap is, once the order has settled. */
@@ -76,6 +78,7 @@ type Convert =
   | { state: 'working' }
   | { state: 'done'; result: AutoConvertResult }
   | { state: 'failed'; reason: string }
+  | { state: 'unconfirmed'; hash: string }
 
 // What the person wants to hold. The naira service delivers XLM only, so
 // choosing USDC buys XLM and then offers the conversion (lib/nairaBuy.ts).
@@ -127,6 +130,12 @@ export default function BuyWithNairaPage() {
         setConvert({ state: 'done', result })
       })
       .catch((err: unknown) => {
+        // It may have gone through, so it is not offered again.
+        if (err instanceof UnconfirmedTransactionError) {
+          markAutoConverted(order.orderId, err.hash)
+          setConvert({ state: 'unconfirmed', hash: err.hash })
+          return
+        }
         const reason =
           err instanceof AutoConvertError
             ? err.message
@@ -512,6 +521,13 @@ export default function BuyWithNairaPage() {
                 </p>
                 <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
               </>
+            ) : want === 'usdc' && order && convert.state === 'unconfirmed' ? (
+              <>
+                <p className="text-[15px] font-semibold text-fg mb-2">Swap sent, not confirmed yet</p>
+                <p role="status" className="text-[13px] leading-relaxed text-muted mb-3">{UNCONFIRMED_MESSAGE}</p>
+                <p className="mb-5"><TxLink hash={convert.hash} /></p>
+                <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
+              </>
             ) : want === 'usdc' && order ? (
               <>
                 {convert.state === 'failed' && (
@@ -559,7 +575,7 @@ function Progress({
 }) {
   const paid = stage === 'received' || stage === 'done'
   const delivered = stage === 'done'
-  const steps: { label: string; state: 'done' | 'now' | 'todo' | 'stopped' }[] = [
+  const steps: { label: string; state: 'done' | 'now' | 'todo' | 'stopped' | 'unknown' }[] = [
     {
       label: 'You send the naira',
       state: paid ? 'done' : stage === 'failed' || stage === 'expired' ? 'stopped' : 'now',
@@ -571,14 +587,15 @@ function Progress({
     steps.push({
       label: 'Swapped to USDC',
       state:
-        convert === 'done' ? 'done' : convert === 'working' ? 'now' : convert === 'failed' ? 'stopped' : 'todo',
+        convert === 'done' ? 'done' : convert === 'working' ? 'now' : convert === 'failed' ? 'stopped' : convert === 'unconfirmed' ? 'unknown' : 'todo',
     })
   }
-  const note = { done: ' · done', now: ' · in progress', stopped: ' · stopped', todo: '' }
+  const note = { done: ' · done', now: ' · in progress', stopped: ' · stopped', unknown: ' · not confirmed yet', todo: '' }
   const dot = {
     done: 'bg-gold',
     now: 'bg-gold animate-pulse',
     stopped: 'bg-[rgba(220,38,38,0.9)]',
+    unknown: 'bg-gold',
     todo: 'bg-field',
   }
   return (

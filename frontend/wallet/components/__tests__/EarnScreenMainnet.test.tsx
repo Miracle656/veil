@@ -62,6 +62,7 @@ jest.mock('../../lib/yield/move', () => ({
 
 import { Keypair } from '@stellar/stellar-sdk'
 import EarnPage from '../../app/earn/page'
+import { PasskeyCeremonyError } from '../../lib/passkeyOutcome'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import { walletSession } from '../../lib/walletStorage'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21, MAINNET_USDC } from '../../lib/yield/mainnet'
@@ -273,6 +274,7 @@ describe('opened from the assistant’s link, with an amount in it', () => {
   const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
   beforeEach(() => {
     mockAddress.params = new URLSearchParams({ asset: 'USDC', issuer: MAINNET_USDC.issuer, amount: '5' })
+    window.history.replaceState(null, '', `/earn?${mockAddress.params}`)
   })
 
   // Breaks: the form comes back filled in, as if nothing had been sent, and a second press puts the money in twice.
@@ -292,6 +294,21 @@ describe('opened from the assistant’s link, with an amount in it', () => {
     await settled()
     expect(form()).toBeNull()
     expect(mockMove.putIn).toHaveBeenCalledTimes(1)
+    // Nor does loading the page again bring it back.
+    expect(window.location.pathname + window.location.search).toBe('/earn')
+  })
+
+  it.each([
+    ['the passkey prompt was closed', () => new PasskeyCeremonyError('cancelled', 'Passkey cancelled. Nothing was sent.')],
+    ['it was refused before it was sent', () => new Error('Could not read your spending account just now. Nothing was sent.')],
+  ])('keeps the link in the address when %s', async (_case, why) => {
+    let whileSending: string | undefined
+    mockMove.putIn.mockImplementation(async () => { whileSending = window.location.search; throw why() })
+    render(<EarnPage />)
+    await screen.findByLabelText('Amount to deposit')
+    await press('Deposit')
+    expect(whileSending).toBe('')
+    expect(window.location.search).toBe(`?${mockAddress.params}`)
   })
 
   it('leaves the answer standing after a withdrawal too', async () => {

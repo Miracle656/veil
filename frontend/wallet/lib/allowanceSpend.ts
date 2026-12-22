@@ -42,7 +42,7 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { inclusionFee } from './fees'
-import { describeFailure } from './walletInvoke'
+import { sendAndWait } from './walletInvoke'
 
 /** The wallet contract's own refusals on this path (contracts/invisible_wallet, WalletError). */
 export const ALLOWANCE_ERRORS: Record<number, string> = {
@@ -233,12 +233,15 @@ export function refusalFor(code: number | null, raw: string): AllowanceSpendRefu
  * wallet contract enforces its limit.
  *
  * Resolves with the transaction hash. Throws AllowanceSpendRefused, having
- * sent nothing, when the wallet would refuse.
+ * sent nothing, when the wallet would refuse, and UnconfirmedTransactionError
+ * when it may have gone through.
  */
 export async function spendFromAllowance(
   input: Omit<AllowanceSpendInput, 'spender'>,
   spenderKeypair: Keypair,
   net: { rpcUrl: string; networkPassphrase: string },
+  /** Given the hash just before it is sent. Throw to stop it. */
+  onSending?: (hash: string) => void,
 ): Promise<string> {
   const spender = spenderKeypair.publicKey()
   const rpc = new SorobanRpc.Server(net.rpcUrl)
@@ -270,19 +273,5 @@ export async function spendFromAllowance(
   const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
   assembled.sign(spenderKeypair)
 
-  const sent = await rpc.sendTransaction(assembled)
-  if (sent.status === 'ERROR') {
-    throw new Error(`The network did not accept the payment: ${sent.errorResult?.toXDR('base64') ?? 'unknown'}`)
-  }
-  for (let i = 0; i < 30; i++) {
-    const result = await rpc.getTransaction(sent.hash)
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-      if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`The payment failed: ${describeFailure(result, 'allowance-spend')}`)
-      }
-      return sent.hash
-    }
-    await new Promise((r) => setTimeout(r, 1_000))
-  }
-  throw new Error('The payment timed out. Check your activity before trying again, so it is not sent twice.')
+  return sendAndWait(rpc, assembled, 'allowance-spend', onSending)
 }

@@ -161,6 +161,8 @@ export async function runInvoke(
   preview: Pick<InvokePreview, 'digest' | 'approvals' | 'needsSetup'>,
   app: ConnectApp,
   deploy: (signer: TransactionSigner) => Promise<unknown>,
+  /** Given the hash just before it is sent. Throws to stop it. */
+  onSending: (hash: string) => void,
 ): Promise<{ hash: string; result: string | null; spending: string }> {
   const network = getNetwork()
   const feePayer = getFeePayerKeypair()
@@ -186,6 +188,7 @@ export async function runInvoke(
     rpcUrl: network.rpcUrl,
     networkPassphrase: network.networkPassphrase,
     label: 'connect-invoke',
+    onSending,
     checkAuthEntries: (entries) => {
       const again = readAuthEntries(entries, ctx)
       if (!again.ok) throw new InvokeRefused(again.reason)

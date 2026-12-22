@@ -286,6 +286,19 @@ describe('ensureWalletDeployed retry safety', () => {
     expect(secondSigner.publicKey).toBe(feePayer.publicKey())
   })
 
+  // Breaks: the first call of a new wallet stops because another wallet was set up in the same ledger.
+  it('sets the wallet up once more when the first try failed in its ledger', async () => {
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
+    const failed = new Error('Transaction failed with status: FAILED')
+    deploy.mockRejectedValueOnce(failed)
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
+    expect(deploy).toHaveBeenCalledTimes(2)
+
+    deploy.mockClear().mockRejectedValue(failed)
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).rejects.toThrow('Your wallet could not be set up just now. Try again.')
+    expect(deploy).toHaveBeenCalledTimes(2)
+  })
+
   // Breaks: a deploy that actually landed is submitted again, and the factory's duplicate refusal becomes a permanent error for a live wallet.
   it('does not redeploy when the failed attempt actually landed', async () => {
     getLedgerEntries

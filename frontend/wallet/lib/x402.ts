@@ -553,7 +553,8 @@ export function payableUrl(input: string): URL {
 }
 
 export interface X402FetchResult {
-  response: Response
+  /** Null when the payment was handed over and no answer came: it may have been taken. */
+  response: Response | null
   /** Set when a payment was made for this request. */
   paid: { offer: PaymentRequirements; settlement: SettlementResponse | null } | null
 }
@@ -598,7 +599,8 @@ export async function fetchWithPayment(input: {
 
   const headers = new Headers(input.init?.headers)
   headers.set(HEADER_PAYMENT_SIGNATURE, prepared.header)
-  const second = await doFetch(url.toString(), { ...base, headers })
+  const second = await doFetch(url.toString(), { ...base, headers }).catch(() => null)
+  if (!second) return { response: null, paid: { offer: prepared.offer, settlement: null } }
   return {
     response: second,
     paid: { offer: prepared.offer, settlement: parseSettlement(second.headers.get(HEADER_PAYMENT_RESPONSE)) },

@@ -26,6 +26,7 @@ import { spendableNativeXlm } from '@/lib/reserves'
 import { poolStatusInfo } from '@/lib/blendStatus'
 import { getNetwork } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
+import { takeLinkOut } from '@/lib/linkInAddress'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
@@ -287,6 +288,7 @@ export default function EarnPage() {
   async function handleDeposit() {
     if (!selectedPool || !accountAddress || !depositAmount) return
     beginTx()
+    const link = takeLinkOut()
     setStep('depositing')
     setErrorMsg(null)
     setDoneNote(null)
@@ -296,6 +298,7 @@ export default function EarnPage() {
         const amount = parseUnits(depositAmount)
         if (amount === null) throw new Error('Enter an amount, with up to 7 decimals.')
         const put = await putIn({ kind: 'pool', id: selectedPool.id, asset: MAINNET_USDC.contract }, amount)
+        link.spent()
         setTxHash(put.hash)
         setStep('deposit-done')
         void loadData(accountAddress)
@@ -334,11 +337,14 @@ export default function EarnPage() {
       const hash = await sendRecorded(xdr, signerSecret, selectedPool.id, assetContract, () =>
         recordDeposit(accountAddress, selectedPool.id, assetContract, amountInStroops, heldBefore),
       )
+      link.spent()
       setTxHash(hash)
       setStep('deposit-done')
       // Refresh positions
       loadData(accountAddress)
     } catch (err: unknown) {
+      // It may have gone in. Any other failure put nothing in.
+      if (err instanceof UnconfirmedTransactionError) link.spent()
       // Return to the deposit form untouched; no deposit was submitted.
       if (isPasskeyCancellation(err)) {
         setErrorMsg(null)
@@ -350,6 +356,7 @@ export default function EarnPage() {
       showError(full ? new Error('Pool is at capacity — deposits temporarily unavailable.') : err)
     } finally {
       endTx()
+      link.release()
     }
   }
 

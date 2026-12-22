@@ -15,6 +15,7 @@ import type { ConnectApp, ConnectResult } from '@/lib/connect'
 import { InvokeRefused, previewInvoke, runInvoke, type InvokePreview, type InvokeRequest } from '@/lib/connectInvokeRun'
 import { getNetworkName, walletConfig } from '@/lib/network'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 
 type Stage =
   | { at: 'reading' }
@@ -36,11 +37,6 @@ function plain(err: unknown): string {
   if (typeof DOMException !== 'undefined' && err instanceof DOMException) return passkeyErrorMessage(err)
   const said = err instanceof Error ? err.message : ''
   if (/cancel/i.test(said)) return 'You cancelled, so nothing was sent.'
-  // The one case where something may have gone out: it was submitted and the
-  // network did not answer in time. Never call that "not sent".
-  if (/timed out/i.test(said)) {
-    return 'Veil sent this but could not confirm it in time. Check your activity in Veil before you try again, so it is not done twice.'
-  }
   return said || 'Something went wrong, so nothing was sent.'
 }
 
@@ -48,6 +44,9 @@ export function ConnectInvoke({
   app,
   request,
   wallet,
+  onSending,
+  onNotSent,
+  onUnconfirmed,
   onDone,
   onCancel,
 }: {
@@ -55,6 +54,12 @@ export function ConnectInvoke({
   request: InvokeRequest
   /** The person's wallet address (C…). */
   wallet: string
+  /** Just before it is sent. Throws to stop it. */
+  onSending: (hash: string) => void
+  /** It is known not to have gone through. */
+  onNotSent: () => void
+  /** It was sent, and the network has not said whether it went through. */
+  onUnconfirmed: () => void
   onDone: (result: Extract<ConnectResult, { ok: true; type: 'invoke' }>) => void
   onCancel: () => void
 }) {
@@ -100,7 +105,7 @@ export function ConnectInvoke({
   const approve = async () => {
     setStage({ at: 'sending', preview })
     try {
-      const done = await runInvoke(request, wallet, preview, app, deploy)
+      const done = await runInvoke(request, wallet, preview, app, deploy, onSending)
       onDone({
         ok: true,
         type: 'invoke',
@@ -113,6 +118,8 @@ export function ConnectInvoke({
         result: done.result,
       })
     } catch (err) {
+      if (err instanceof UnconfirmedTransactionError) { onUnconfirmed(); return }
+      onNotSent()
       setStage({ at: 'stopped', reason: plain(err) })
     }
   }

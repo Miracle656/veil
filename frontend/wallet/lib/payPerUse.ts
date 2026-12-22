@@ -180,7 +180,7 @@ export function entryFor(url: string, result: X402FetchResult, now: number): Pai
     amountUnits: result.paid.offer.amount,
     payTo: result.paid.offer.payTo,
     transaction: s?.transaction ?? null,
-    confirmed: s?.success === true && result.response.status === 200,
+    confirmed: s?.success === true && result.response?.status === 200,
     currency: result.paid.offer.asset === testnetEurcContract() ? 'EURC' : 'USDC',
   }
 }
