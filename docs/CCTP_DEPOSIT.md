@@ -6,8 +6,11 @@ source chain through Circle's CCTP V2. Circle attests the burn. Veil hands the
 attested message to Circle's `CctpForwarder` on Stellar, which mints the USDC
 and pays it to the wallet. Veil pays that last transaction's fee.
 
-Testnet only, from nine EVM test chains (below). The page is
-`/receive/other-chain`, linked from Receive on testnet.
+On testnet it takes USDC from nine EVM test chains (below). On mainnet it takes
+it from the chains the server has open, Base alone unless the owner opens more,
+and it is not yet tried with real money ([Mainnet](#mainnet)).
+The page is `/receive/other-chain`, linked from Receive on testnet, and on
+mainnet once Veil delivers there.
 
 ## How a deposit travels
 
@@ -83,6 +86,10 @@ The page chooses before the burn, and shows the choice:
 Paying a G account without the trustline would fail, and the transfer would
 wait undelivered, so the page never aims at one.
 
+On mainnet a deposit always goes to the wallet address (C…), even when the
+spending account trusts Circle's USDC: Veil delivers only to Veil wallets there
+([Mainnet](#mainnet)).
+
 ## What Veil checks before it pays
 
 `POST /api/cctp/deliver` with `{ sourceDomain, transactionHash }`:
@@ -97,15 +104,28 @@ wait undelivered, so the page never aims at one.
 | Its hook names a valid Stellar address | 422 |
 | Its nonce is unused on Stellar (`MessageTransmitter.is_nonce_used`) | 200 `already-delivered`: nothing is sent, nothing is paid |
 | It has not expired (`expirationBlock`, a Stellar ledger) | 422: Circle must attest it again |
-| The simulation succeeds in enforce mode, so the call needs no one's signature | 422 |
+| The simulation succeeds in enforce mode, as Veil's account signs only the fee | 422 |
 | The fee is at most 1 XLM | 422 |
 | Limits: 30 deliveries an hour from one caller, 300 an hour from everyone, and 1,200 lookups an hour from one caller | 429 |
+| Pace: 6 questions at once from one caller and then 1 a second, and 15 calls to Circle at once from the server and then 5 a second | 503, `code: 'busy'`: the page keeps waiting, and asks again in a few seconds |
+
+Circle takes 40 questions a second, and blocks a caller past that for five
+minutes. So the calls to Circle go through a brake, one for each network, as
+each has its own service. Burns that Circle has already answered about have as
+many calls again of their own. The same question asked by several people within
+3 seconds is asked of Circle once.
+
+That is testnet's list. Mainnet runs the same checks against its own
+contracts, and adds a floor on the delivery account's XLM, a minimum amount, a
+check of the recipient, a memory of failed deliveries, a lower fee cap, and a
+new attestation for an expired message ([Mainnet](#mainnet)).
 
 A delivery answers `{ status: 'delivered', hash, recipient, amount, feeXlm }`.
 
 `GET /api/cctp/deliver` gives the fee payer's address, the source chains and
 Circle's Fast fee for each, kept for five minutes because Circle limits how
-often it is asked. The page asks Veil rather than Circle for the fee: the
+often it is asked. While Circle may not be asked, the fee is the last one
+known, or null. The page asks Veil rather than Circle for the fee: the
 wallet's security policy lets its pages reach only a fixed list of hosts, and
 Circle's is not one of them.
 
@@ -114,19 +134,424 @@ Circle's is not one of them.
 Set `CCTP_RELAYER_SECRET_KEY` (server only) to a funded testnet account. Use a
 different account from `V2_RELAYER_SECRET_KEY`, so the two never race for a
 sequence number. `CCTP_RELAYER_RPC_URL` is optional. Unset, the route answers
-503 and the page says Veil is not delivering here.
+503 and the page says Veil is not delivering here. Mainnet has its own key
+([Mainnet](#mainnet)).
+
+## Mainnet
+
+Built, and not yet tried with real money. The page stays closed on mainnet until
+the server has its mainnet delivery key and the delivery account holds at least
+5 XLM. Setting the key opens it, for every mainnet wallet, so the owner makes
+the first real transfers right after ([below](#the-first-real-transfers)).
+
+### What is built
+
+- **One route for both networks.** `/api/cctp/deliver` takes
+  `?network=mainnet` or `?network=testnet`. Without it, it is testnet. Anything
+  else gets 400, with `code: 'bad-network'`. Each network has its own Circle
+  contracts, attestation service, source chains, delivery key, fee cap, hourly
+  limits and queue. The page's calls in `lib/cctpDeposit.ts` take the network
+  too, testnet unless said.
+- **The chains the server has open.** `lib/cctpChains.ts` knows nine mainnet
+  chains ([below](#circles-contracts-and-the-chains)). `CCTP_MAINNET_CHAINS`
+  says which of them are open, and Base alone is while it is not set. The page,
+  Receive and the DeFi screens show the chains the route lists, and no others.
+- **Only at https://app.useveilapp.xyz.** The site a wallet is set up for is
+  that one. The route answers the recipient check and wallet setup only when the
+  request's `Origin` header is exactly that address (403, `code: 'wrong-site'`).
+  At any other address the page shows no mainnet form, and links to the main
+  one. A transfer already burned is delivered whoever asks. For development, a
+  `localhost` page is let through too, unless `NODE_ENV` is `production`: it is
+  there to look at the page, not to send from.
+- **1 to 100 USDC a transfer.** The amount is the burn's, before Circle's Fast
+  fee. The page burns nothing outside these limits. The route delivers nothing
+  under 1 USDC (422, `code: 'below-minimum'`). It does deliver more than 100
+  USDC sent some other way: refusing would only strand the person's own money.
+- **Only to Veil wallets that are there, and that Veil can sign for.** A v1
+  wallet keeps the site and the origin its passkey is used with. So before any
+  money goes to a wallet, the route reads it from the ledger and checks that:
+  - it is a wallet address (C…) whose contract runs the v1 Veil wallet's wasm,
+    `b485f817469402ba4ccc24ea30077308f69589cbe0897db49087b15f58659ea5`;
+  - its site is `app.useveilapp.xyz`, and its origin is the web wallet's,
+    `https://app.useveilapp.xyz`;
+  - it has a signer, and when the wallet's passkey is sent along, that passkey
+    is one of its signers. Before a burn it has to be sent: a browser that has
+    no passkey for the wallet is told to recover the wallet first
+    (`code: 'no-passkey'`).
+
+  Anything else is refused, and nothing is sent. Accounts (G… and M…) are
+  refused too, even one that trusts Circle's USDC: they need a trustline when
+  the delivery lands, and Veil wallets do not.
+- **A wallet made in the Android app is told apart.** It keeps the Android app's
+  origin and is moved from there, so the page burns nothing for it, and says
+  why: "This wallet was made in the Android app and can only be moved from
+  there." (`code: 'android-wallet'`). What wallet setup reads back is held to
+  the same rule. A transfer already burned to such a wallet is still delivered:
+  the answer says `android: true`, and the page says to move it in the app.
+- **A new wallet is set up first, at Veil's cost.** A wallet's address comes
+  from the mainnet factory and its passkey's public key, so a person has it
+  before the wallet is on Stellar. No USDC is sent to it until then: the route
+  refuses it, and says `setup: true` when the passkey sent makes that address.
+  The check before a send then has one more row, which says that Veil sets the
+  wallet up first and pays for it, and a note that this links the wallet to this
+  website, in the words Send uses for a first spend
+  (`lib/platformLimitation.ts`). On Confirm the page asks the route to do so
+  ([below](#setting-a-wallet-up)), asks about the address again, and only then
+  asks the EVM wallet for the burn. So a new wallet can receive without any
+  XLM. If any of it fails, nothing is burned, and the page says why. For a
+  pasted transfer, or one that had not arrived, the page asks with the same note
+  before it has the wallet set up. "Not now" leaves everything as it was.
+- **At most 0.2 XLM per delivery** (1 XLM on testnet). Someone else's real
+  mainnet delivery ([below](#what-was-checked-on-mainnet-with-nothing-sent))
+  was charged 0.0253765 XLM. Mainnet's Soroban fees are surge-priced, so the
+  route bids 0.01 XLM for inclusion, as the wallet does there. The cap includes
+  that bid.
+- **A check before the burn.** Before `sendDeposit` asks the EVM wallet to
+  approve or send anything, it reads back the calldata it built and compares it
+  with the network's own constants, not with values passed in. The chain must be
+  one of Veil's as Veil knows it: its domain, chain id, USDC and
+  `TokenMessengerV2`. The burn must go to domain 27, name Circle's mainnet
+  forwarder as both the mint recipient and the destination caller, burn that
+  chain's USDC, name the wallet's address in its hook, and be for the amount
+  chosen, from 1 to 100 USDC. Then it asks the route whether Veil delivers to
+  that address from that chain. A refusal, or no answer, stops it with nothing
+  sent, so no USDC is burned that Veil would refuse to deliver. On testnet the
+  read-back runs too, asks the server nothing, and passes every burn the page
+  builds.
+- **A confirm step.** Pressing Send asks the route about the address first.
+  When Veil could not sign for the wallet there, the page stops, and warns
+  against sending money to that address at all. When only the chain is refused
+  (`code: 'chain-closed'`), it says that, and nothing about the address.
+  Otherwise it names the chain,
+  the amount, the speed, Circle's fee, what arrives and the whole wallet
+  address, and waits for the person to confirm. The route is asked again just
+  before the EVM wallet is asked to approve or send anything.
+- **Closed while it cannot pay.** `GET /api/cctp/deliver?network=mainnet`
+  answers 503, `code: 'closed'` ("Veil is not delivering cross-chain USDC to
+  Stellar mainnet on this server."), without `CCTP_MAINNET_RELAYER_SECRET_KEY`,
+  while the delivery account is missing or holds less than 5 XLM, when the
+  server has no mainnet RPC to ask, or when `CCTP_MAINNET_CHAINS` names none of
+  Veil's chains. The page is then closed on mainnet, with no link to it from
+  Receive. The route reads the balance at most once a minute per server
+  instance, and logs a warning, with the account's address and balance, below 8
+  XLM. When the balance cannot be read it answers 502.
+- **No answer is not "closed".** When Veil cannot be reached, or answers 502,
+  the page says that, keeps its buttons off, and asks again after 5, 10, 20,
+  then every 30 seconds. Receive and the DeFi screens do the same. The service
+  worker never answers for `/api/cctp/` from its cache (`next.config.js`).
+- **A failed delivery is not tried again at once.** If a delivery fails on
+  Stellar, Veil has paid its fee for nothing, so the route remembers the
+  transfer. For an hour after it failed, the route answers 409,
+  `code: 'delivery-failed'`, with `retryAt`, and the page shows that time. After
+  a second failure it answers 409, `code: 'delivery-failed-twice'`, and does not
+  try it again. Only a transaction that failed on chain counts. The nonce is
+  read once more first: if the transfer was delivered meanwhile, the
+  answer is `already-delivered`, and one that expired on the way is attested
+  again. A send the network did not take cost nothing and does not count: the
+  answer is 503, `code: 'busy'`, or `code: 'closed'` when the delivery account
+  cannot pay. Nor does a result that never came (502). The page keeps a transfer
+  sent from it, to deliver later. A pasted one is not kept, and must be pasted
+  again.
+- **An expired message is attested again.** A Fast message expires about 24
+  hours after the burn (at its `expirationBlock`, a Stellar ledger). The route
+  treats it as expired two ledgers early, as a transaction lands a ledger or two
+  later. Then, if the server has the mainnet key, it asks Circle to attest it
+  again (`POST https://iris-api.circle.com/v2/reattest/{nonce}`, at most once
+  every 10 minutes per transfer) and answers 202 waiting. The page keeps asking,
+  and Veil delivers the new attestation once Circle gives it. Testnet still
+  refuses an expired message with 422.
+- **Waiting through a bad moment.** While the page waits for a delivery on
+  mainnet, a 429, 502, 503 or 504, or a dropped connection, does not end the
+  wait: it says so, and asks again after 5, 10, 20, then every 30 seconds, until
+  its 30 minutes are up. That includes a chain closed while its transfer is on
+  the way: the page shows the route's own words for it. Any other refusal ends
+  the wait. On testnet only `busy` is waited through.
+
+### Setting a wallet up
+
+`POST /api/cctp/deliver?network=mainnet` with
+`{ action: 'set-up-wallet', walletKey }`, the passkey's public key (65 bytes, as
+hex). The delivery account calls the mainnet factory's `deploy` with that key
+and Veil's own site and web origin, which are fixed in `lib/cctp.ts` and never
+the caller's.
+
+- It answers `{ status: 'ready', address, created, hash?, feeXlm? }`, and only
+  after reading the wallet back from the ledger. A wallet that is there already
+  is only read: `created` is false, and nothing is paid. It can take half a
+  minute, and asking again is safe.
+- Before it signs, the simulation must return the address the passkey makes. The
+  delivery account signs only the fee: a call that asks for any other signature
+  is refused.
+- **What it costs Veil.** At most 0.15 XLM a wallet, the 0.01 XLM bid included.
+  Simulated on mainnet on 22 December, it came to 0.0857 XLM. The person pays
+  nothing.
+- **Limits.** 3 wallets a day for one caller (429), and 60 a day from each
+  server instance, so at most 9 XLM a day from each. No wallet is set up while
+  the delivery account holds less than 8 XLM, so that deliveries come first.
+  Past the day's limit, below 8 XLM or above 0.15 XLM the answer is 503,
+  `code: 'setup-closed'`, and deliveries go on.
+- **Its turn.** The limits are taken before the wallet waits its turn, and given
+  back when nothing was sent. One wallet for each caller, and three in all, may
+  be under way or waiting; past that the answer is `busy`. A waiting delivery
+  goes ahead of waiting wallets.
+- Other refusals: 400, `code: 'bad-wallet-key'`; 403, `code: 'wrong-site'`; 422,
+  `code: 'android-wallet'`, or `code: 'recipient-refused'` when the wallet there
+  is not one Veil can sign for; 502, `code: 'setup-failed'`; 503,
+  `code: 'busy'`.
+
+### Circle's contracts and the chains
+
+| | Mainnet |
+|---|---|
+| `CctpForwarder` | `CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T` |
+| `MessageTransmitter` | `CACMENFFJPJMSDAJQLX4R7K3SFZIW2LJSE3R2UMLGSWHFHS353FVXAZV` |
+| `TokenMessengerMinter` | `CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL` |
+| USDC (SAC) | `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75` |
+| Attestation service | `https://iris-api.circle.com` (testnet keeps `https://iris-api-sandbox.circle.com`) |
+| `TokenMessengerV2`, on every chain below | `0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d` |
+
+The first three are on Circle's Stellar contracts page
+(developers.circle.com/cctp/references/stellar-contracts). The USDC contract is
+the Stellar Asset Contract of Circle's USDC, `GA5ZSEJY…KZVN`, the same one
+Veil's v1 contracts use (`contracts/deployments.json`).
+
+| Chain | Domain | Chain id | USDC | Circle's Fast fee | Standard takes | A real transfer |
+|---|---|---|---|---|---|---|
+| Base | 6 | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | 1.3 bps | about 20 minutes | Not yet |
+| Ethereum | 0 | 1 | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | 1 | about 20 minutes | Not yet |
+| Arbitrum | 3 | 42161 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` | 1.4 | about 20 minutes | Not yet |
+| OP Mainnet | 2 | 10 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` | 1.3 | about 20 minutes | Not yet |
+| Polygon | 7 | 137 | `0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359` | no Fast | seconds | Not yet |
+| Avalanche | 1 | 43114 | `0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E` | no Fast | seconds | Not yet |
+| Unichain | 10 | 130 | `0x078D782b760474a361dDA0AF3839290b0EF57AD6` | 2 | about 20 minutes | Not yet |
+| Linea | 11 | 59144 | `0x176211869cA2b568f2A7D4EE941E073a821EE1ff` | 13 | 6 to 32 hours | Not yet |
+| World Chain | 14 | 480 | `0x79A02482A880bCE3F13e09Da970dC34db4CD24d1` | 1.3 | about 20 minutes | Not yet |
+
+The fees are Circle's quotes on 22 December; Standard is free. The page asks for
+them live. Gas is paid in ETH, except POL on Polygon and AVAX on Avalanche.
+
+### What the route checks on mainnet
+
+`POST /api/cctp/deliver?network=mainnet` with
+`{ sourceDomain, transactionHash, walletKey? }` runs the checks
+[above](#what-veil-checks-before-it-pays) against mainnet's contracts, with
+these changes:
+
+| Check | If it fails |
+|---|---|
+| The server has a mainnet RPC and an open chain and, if it has the key, a delivery account that exists and holds at least 5 XLM | 503, `code: 'closed'`, or 502 if the balance cannot be read |
+| The body names one of Veil's chains, and a transaction hash | 400 |
+| That chain is open | 503, `code: 'chain-closed'`: the page keeps waiting |
+| The burn is of 1 USDC or more | 422, `code: 'below-minimum'`, before Veil reads the transfer's state on Stellar |
+| Its nonce is unused, read first from a placeholder account, which needs no key | 200 `already-delivered` |
+| The recipient is a Veil wallet that is there and that Veil can sign for (above), or one made in the Android app | 422, `code: 'recipient-refused'`, with `recipient`, and `setup: true` when `walletKey` makes the address: nothing sent, nothing paid |
+| The message has not expired, nor is about to | 202 `waiting`, while Circle attests it again (with the key) |
+| Its delivery has not failed in the last hour, nor twice | 409, `code: 'delivery-failed'` with `retryAt`, or `code: 'delivery-failed-twice'` |
+| The server has the mainnet key | 503, `code: 'closed'` |
+| The fee, the inclusion bid included, is at most 0.2 XLM | 422 |
+| The network takes the delivery | 503, `code: 'busy'` or `'closed'`: nothing paid, nothing remembered, and the caller's limit is given back |
+| The delivery succeeds on Stellar | 409, `code: 'delivery-failed'`, and it is remembered |
+
+So a server without the key still says whether a transfer was delivered
+already. The nonce, the expiry and the failures are read again just before the
+delivery, because another delivery may have come first. The hourly limits are
+testnet's numbers, counted apart from testnet's. A question about a recipient
+and a wallet to set up each count as a lookup.
+
+`walletKey` always goes in the body, never in the address. The page sends it for
+its own transfers. It leaves it out for a pasted one, which may be for another
+Veil wallet: with it, Veil refuses a wallet that does not answer to that
+passkey. When a transfer is refused and names this wallet, the page asks about
+its own address with the passkey. If the wallet only has to be set up, it asks
+the person, has that done, and asks for the delivery again.
+
+Before a burn, `{ action: 'check-recipient', recipient, walletKey?, sourceDomain? }`
+answers 200 `{ network, recipient: { address, ok, reason?, setup?, code? } }`,
+400 if the recipient is not a Stellar address, 403 (`code: 'wrong-site'`) to a
+page at another address, and 502 when mainnet cannot be read. With
+`sourceDomain`, a chain that is not open is a no, with `code: 'chain-closed'`.
+
+`GET /api/cctp/deliver?network=mainnet` answers
+`{ relayer, network: 'mainnet', sources: [{ name, domain, fastFeeBps }] }`, the
+open chains only.
+
+The route reads and sends through the server's mainnet RPCs, in this order:
+`MAINNET_RPC_URL`, `SOROBAN_MAINNET_RPC_URL`, those in `MAINNET_RPC_URLS`, then
+the public ones in `lib/rpcFailover.ts`. `MAINNET_RPC_PUBLIC_FALLBACK=off`
+leaves the public ones out. After a failed request the route moves on to the
+next one.
+
+### The owner's setup
+
+Once, before the first transfer.
+
+1. Make a new Stellar mainnet account, used only for these deliveries: not the
+   owner's main account, and not a testnet or v2 fee payer. Fund it with 20 XLM,
+   and add no trustlines. It never holds USDC. Below 8 XLM Veil sets no wallets
+   up, and below 5 XLM mainnet closes.
+2. See that the mainnet factory, its wasm and the v1 wallet's wasm have rent
+   left on the ledger, and extend all three if not
+   ([Known limits](#known-limits)).
+3. In Vercel, under Production, set `CCTP_MAINNET_RELAYER_SECRET_KEY` to the
+   account's secret key. Only the server reads it. Never give it a
+   `NEXT_PUBLIC_` name, and never put it in the repository. Leave
+   `CCTP_MAINNET_CHAINS` unset: Base alone is then open.
+4. Redeploy. This opens mainnet deposits for every mainnet wallet, so make the
+   first real transfers (below) straight after.
+5. Open https://app.useveilapp.xyz/api/cctp/deliver?network=mainnet. It must
+   answer with that account's address as `relayer`, `"network": "mainnet"`,
+   and one source, Base (domain 6), with Circle's Fast fee. A 503 means the
+   server has no key, one it cannot read, a delivery account that is missing or
+   holds less than 5 XLM, no mainnet RPC to ask, or a `CCTP_MAINNET_CHAINS`
+   that names none of Veil's chains. A 502 means it could not read the
+   account's balance: try again.
+
+Nothing else needs setting: the route uses the mainnet RPCs the server already
+has.
+
+The key pays fees and nothing else. The delivery account signs only the fee: the
+simulation runs in enforce mode, and a call that asks for any other signature is
+refused. The amount and the recipient are inside Circle's attested message. The
+key controls the account's XLM, and no one's USDC.
+
+### The first real transfers
+
+From the owner's own EVM wallet on Base (MetaMask, with about 5 USDC and a
+little ETH for gas) into the owner's own Veil wallet on mainnet, 1 USDC each:
+
+1. Fast. The page sends it to the wallet address (C…): check that the confirm
+   step names it in full.
+2. Standard, which takes about 20 minutes.
+3. Paste one of these burns' hashes under "Already sent it?". The page should
+   say it was delivered already, with the same amount.
+4. Fast, to a new wallet: create a mainnet wallet with a new passkey, in another
+   browser profile, and send 1 USDC to it before using it for anything. The
+   confirm step should say that Veil sets the wallet up first, and that this
+   links it to this website. Check on stellar.expert that the wallet was there
+   before the burn on Base. Then send a few XLM to that wallet's spending account
+   (G…), which pays for the move and for the USDC trustline, and move the USDC to
+   it. That shows the wallet can sign.
+
+Check each burn on basescan.org, and each delivery on
+stellar.expert/explorer/public: the delivery account paid the fee, and the
+recipient received (amount − Circle's fee) × 10 units. For 1 USDC that is
+10,000,000 units on Standard, and about 9,998,700 on Fast at 1.3 bps.
+
+Record each step here, with full hashes. Then set `tried: true` on
+`BASE_MAINNET` in `lib/cctpChains.ts`: the picker and the DeFi screens then stop
+saying that it was not tried. Only then call mainnet deposits live.
+
+### Opening another chain
+
+One chain at a time, once Base has been tried. The page offers only open chains,
+so opening one opens it for everyone. The first transfer from it is the owner's,
+straight after, before anybody is told of it.
+
+1. In Vercel, under Production, set `CCTP_MAINNET_CHAINS` to every domain to be
+   open, separated by commas, with Base among them: `6,0` for Base and Ethereum.
+   The domains are in the table above. A number that is not one of them opens
+   nothing. Redeploy.
+2. Open https://app.useveilapp.xyz/api/cctp/deliver?network=mainnet, and see
+   that it lists the new chain.
+3. Send one real transfer of 1 USDC from it to the owner's own wallet, and check
+   both transactions as above.
+4. If it arrived, record it here with full hashes, and set `tried: true` on the
+   chain in `lib/cctpChains.ts`. Until then the picker says that Veil has not
+   delivered a transfer from it yet.
+5. If it did not, take the domain out again and redeploy.
+
+Taking a chain out also holds the deliveries already on their way from it: the
+route answers 503, `code: 'chain-closed'`, until it is put back. A page that is
+waiting goes on waiting. The page keeps showing such transfers, and says that
+Veil is not delivering from that chain right now. The USDC is not lost: Circle
+keeps the message, and it can be delivered later.
+
+### Known limits
+
+- The limits and caches live in each server instance's memory: the hourly and
+  daily limits, the pace, Circle's cached fee, the delivery account's balance
+  (kept a minute), the one-at-a-time queue, the failed deliveries and when each
+  expired message was last sent back to Circle. Each instance counts on its own,
+  and a restart forgets them, so a transfer that failed twice may be tried again
+  by another instance. At 0.2 XLM each, 300 deliveries an hour could cost up to
+  60 XLM an hour per instance, and 60 wallets a day up to 9 XLM a day. Each
+  delivery needs a real burn of at least 1 USDC to a Veil wallet.
+- Watch the delivery account's XLM. Below 8 XLM the server logs a warning and
+  sets no more wallets up; below 5 XLM mainnet closes, and the page says so. The
+  5 XLM is the whole balance: the account's 1 XLM reserve, and 20 deliveries at
+  0.2 XLM. Transfers sent before it closed wait at Circle, and can be delivered
+  from the page once it is topped up and open again.
+- When the day's setups are used up, or the delivery account holds less than 8
+  XLM, a new wallet has to wait, or set itself up with its first spend, which
+  needs a little XLM. Nothing is lost: no USDC is sent to a wallet before it is
+  there, and one already on its way waits at Circle.
+- The mainnet factory, its wasm and the v1 wallet's wasm are ledger entries with
+  rent to pay. On 22 December the owner extended them to ledgers 66,658,482,
+  66,658,479 and 66,658,473, about 22 January 2027. If they lapse, setting a
+  wallet up may cost more than 0.15 XLM, and Veil then answers `setup-closed`.
+  The owner extends them with a signed transaction.
+- If the key is ever exposed, empty the account and make a new one. Then set
+  the new secret in Vercel and redeploy.
+- Asking Circle to attest an expired message again is automatic, but only on
+  a server with the mainnet key, and a refusal from Circle is only logged: the
+  route asks Circle again at most every 10 minutes, while the page keeps
+  asking it to deliver. Should that not work, the owner asks by hand, with
+  Circle's `POST /v2/reattest/{nonce}` on `https://iris-api.circle.com`, and
+  then delivers it from "Already sent it?".
+- The recipient check knows only the v1 wallet's wasm, so a v2 wallet, or any
+  other contract, is refused.
+- A wallet signs only where it was made for: one made in the Android app from
+  that app, and one set up from the web from https://app.useveilapp.xyz. The
+  page takes deposits only for the second, and says so for the first.
+- A pasted transfer to another Veil wallet that is not on Stellar yet is
+  refused, and the page says whose it is. It can be delivered from that wallet's
+  own page, which has it set up first.
+- Only the page holds a transfer to 100 USDC.
+
+### What was checked on mainnet, with nothing sent
+
+- **A real transfer, made by others.** A Base to Stellar mainnet transfer that
+  someone else made and delivered on 19 December is the mainnet test fixture
+  (`lib/__tests__/fixtures/cctp-base-to-stellar-mainnet.json`). It was
+  delivered in Stellar transaction
+  `fb3c2448f83545bc213408912edb045b9c606e5d009f2b814bb05a5514e7d25d`
+  (ledger 66078051), one call to the forwarder, charged 0.0253765 XLM. Its
+  message was sent by Base's `TokenMessengerV2` and burned Base's USDC. It
+  names Stellar's `TokenMessengerMinter`, and the forwarder as both the mint
+  recipient and the destination caller: the addresses in the table above. The
+  tests read it with the same parser as testnet's. `checkDeposit` accepts it
+  on mainnet and refuses it on testnet, and refuses testnet's fixture on
+  mainnet.
+- **Circle's contracts.** The three ids from Circle's page exist on mainnet.
+- **The nine routes, on 22 December.** On each source chain: its chain id, that
+  `TokenMessengerV2` names Stellar's minter for domain 27, that its minter lets
+  that USDC be burned, up to 10,000,000 at a time, and that the USDC has 6
+  decimals. On Stellar: that the minter names that chain's messenger, and mints
+  Circle's Stellar USDC for that chain's. A domain that does not exist answers
+  null.
+- **Circle's fee quotes.** `GET https://iris-api.circle.com/v2/burn/USDC/fees/{domain}/27`
+  answered the Fast fees in the table, and 0 for Standard.
+- **The wallets there are.** On 22 December the factory had made 20 wallets, all
+  with Veil's own site. 7 keep the web origin, and 13 the Android app's. A
+  deposit from the page is for the first kind only; a transfer already burned is
+  delivered to both.
+- **Setting a wallet up.** Simulated on mainnet on 22 December: it returned the
+  address the passkey makes, for a resource fee of about 0.0757 XLM, or 0.0857
+  with the bid.
 
 ## The code
 
 | File | What it does |
 |---|---|
-| `frontend/wallet/lib/cctp.ts` | Shared by both sides: Circle's addresses, the hook data, reading a message, the deposit check, the burn's calldata, Circle's fee quote |
-| `frontend/wallet/lib/cctpChains.ts` | The source chains: addresses, gas, fees and times |
+| `frontend/wallet/lib/cctp.ts` | Shared by both sides: Circle's addresses on each network, the hook data, reading a message, the deposit check, mainnet's limits, who it delivers to and how it sets a wallet up, the burn's calldata and reading it back, Circle's fee quote |
+| `frontend/wallet/lib/cctpChains.ts` | The source chains on each network: addresses, gas, fees and times |
 | `frontend/wallet/lib/unfinishedTransfers.ts` | The transfers this browser has sent or been given that have not arrived, per wallet |
-| `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the burn, where it lands, asking Veil to deliver |
-| `frontend/wallet/app/api/cctp/deliver/route.ts` | The delivery route |
+| `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the check before the burn, having a wallet set up, the burn, where it lands, asking Veil to deliver |
+| `frontend/wallet/app/api/cctp/deliver/route.ts` | The delivery route, for both networks |
+| `frontend/wallet/app/api/cctp/deliver/brakes.ts` | The pace: how fast one caller, and Veil, may ask, and whose turn it is |
 | `frontend/wallet/app/receive/other-chain/page.tsx` | The page |
 | `frontend/wallet/components/defi/ChainPicker.tsx` | Choosing the source chain |
+| `frontend/wallet/components/defi/OpenChains.tsx` | Asking which chains are open, again when there is no answer, and listing them |
 | `frontend/wallet/components/defi/BridgeRoute.tsx` | The bridge that shows where a transfer is |
 | `frontend/wallet/spikes/cctpDeliver.manual.ts` | The route against live testnets, delivering nothing new |
 | `frontend/wallet/spikes/cctpDeposit.manual.ts` | A real deposit, Base Sepolia to Stellar, signed with a test key (`spikes/evmSigner.ts`) |
@@ -198,15 +623,17 @@ then held 2.99961 USDC.
 
 ## Not built
 
-- **Mainnet.** It needs Circle's mainnet attestation service and forwarder
-  (`CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T`), a minimum
-  amount, and deliveries limited to Veil wallets, so that strangers' tiny
-  transfers cannot spend the fee payer's XLM.
-- **Real transfers from the other eight chains.** Their routes are read, not
+- **A real transfer on mainnet**, from any chain. The other eight chains stay
+  closed until the owner opens them ([Opening another chain](#opening-another-chain)).
+- **Limits that outlast one server.** On both networks the limits live in each
+  server instance's memory, and so does mainnet's memory of failed deliveries.
+  A shared count, a daily XLM budget, and an alert beyond the server's log when
+  the delivery account runs low are not built.
+- **Real transfers from the other eight test chains.** Their routes are read, not
   yet used. The picker says so until each has `tried: true` in `lib/cctpChains.ts`.
 - **Solana.** It needs a different wallet and burn.
-- **Attesting again.** An expired message (past its `expirationBlock`) is
-  refused with a plain explanation; asking Circle to attest it again is not
-  built.
+- **Attesting again on testnet.** There an expired message (past its
+  `expirationBlock`) is refused with a plain explanation. On mainnet Veil asks
+  Circle to attest it again ([What is built](#what-is-built)).
 - **Leaving Stellar.** Sending USDC out of Veil to another chain is the same
   protocol in reverse and is not built.

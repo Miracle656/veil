@@ -5,15 +5,25 @@
  * `window.ethereum`) approves and burns USDC on the source chain. Then Veil's
  * server delivers it on Stellar (app/api/cctp/deliver). Veil never holds an
  * EVM key: the EVM wallet signs and sends both transactions.
+ *
+ * Every function that talks to Veil's server takes the Stellar network,
+ * testnet unless said. On mainnet Veil delivers only to Veil wallets it can
+ * sign for: those functions also take `walletKey`, the wallet's passkey public
+ * key as hex, and send it in the body, so the server can tell the wallet is the
+ * passkey's own, and set it up first if it is not there yet (setUpWallet).
  */
 
 import {
+  burnRefusal,
   depositBurn,
   encodeAllowance,
   encodeApprove,
   encodeBalanceOf,
   encodeDepositForBurnWithHook,
   fastMaxFee,
+  type CctpNetwork,
+  sourceChains,
+  type RecipientCheck,
   type SourceChain,
 } from './cctp'
 import { forgetUnfinished, keepUnfinished, type Unfinished } from './unfinishedTransfers'
@@ -22,6 +32,17 @@ import { forgetUnfinished, keepUnfinished, type Unfinished } from './unfinishedT
 export type Eip1193 = { request(args: { method: string; params?: unknown }): Promise<unknown> }
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>
+
+/** Veil's delivery route for `network`. Testnet's keeps the address it always had. */
+const deliveryRoute = (network: CctpNetwork) =>
+  network === 'mainnet' ? '/api/cctp/deliver?network=mainnet' : '/api/cctp/deliver'
+/** Ask it something, as JSON. What is undefined is left out. */
+const asked = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
 /** Wait `ms`, or until `signal` says not to. */
 const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -95,20 +116,108 @@ export const usdcOnSource = (provider: Eip1193, chain: SourceChain, owner: strin
 
 export type DeliveryInfo = {
   relayer: string
-  network: 'testnet'
+  network: CctpNetwork
   sources: { name: string; domain: number; fastFeeBps: number | null }[]
 }
 
-/** Whether this server delivers deposits, and Circle's current Fast fee; null if it does not. */
-export async function fetchDeliveryInfo(fetchImpl: Fetch = fetch): Promise<DeliveryInfo | null> {
-  try {
-    const res = await fetchImpl('/api/cctp/deliver', { cache: 'no-store' })
-    if (!res.ok) return null
-    const body = (await res.json()) as DeliveryInfo
-    return typeof body?.relayer === 'string' && Array.isArray(body.sources) ? body : null
-  } catch {
-    return null
+/** Veil's server gave no answer, so whether it delivers is not known. Ask again later. */
+export class DeliveryUnreachable extends Error {
+  constructor() {
+    super('Veil could not reach its server. Check your connection and try again.')
   }
+}
+
+/**
+ * Whether this server delivers deposits to `network`, the chains it takes them
+ * from, and Circle's current Fast fee. Null when it does not deliver there.
+ * On mainnet that is only when the server says so: any other failure throws
+ * DeliveryUnreachable, so a dropped connection is not taken for closed. On
+ * testnet every failure is null.
+ */
+export async function fetchDeliveryInfo(network: CctpNetwork = 'testnet', fetchImpl: Fetch = fetch): Promise<DeliveryInfo | null> {
+  let answered: { ok: boolean; body: (Partial<DeliveryInfo> & { code?: string }) | null } | null = null
+  try {
+    const res = await fetchImpl(deliveryRoute(network), { cache: 'no-store' })
+    answered = { ok: res.ok, body: await res.json() }
+  } catch {
+    // Out of reach, or an answer that is not Veil's.
+  }
+  const body = answered?.body
+  if (answered?.ok && typeof body?.relayer === 'string' && Array.isArray(body.sources)) {
+    // A server that answers for another network does not deliver on this one.
+    return body.network === network ? (body as DeliveryInfo) : null
+  }
+  if (network !== 'mainnet' || body?.code === 'closed') return null
+  throw new DeliveryUnreachable()
+}
+
+/** The source chains `info` says are open, in Veil's order. */
+export const offeredChains = (info: DeliveryInfo): readonly SourceChain[] =>
+  sourceChains(info.network).filter((chain) => info.sources.some((source) => source.domain === chain.domain))
+
+/**
+ * Whether Veil will deliver a deposit to `recipient` on `network`: on mainnet
+ * only to Veil wallets made for the web (checkRecipient in lib/cctp.ts), asked
+ * of Veil's server with the wallet's passkey `walletKey`, and with the chain
+ * it would come from. `setup` on a refusal means the wallet is not there yet
+ * and setUpWallet can put it there, and `code` that the address is not why.
+ * Yes on testnet, without asking. Throws when the server cannot say, a
+ * DeliveryRefused when it answered.
+ */
+export async function checkDeliveryRecipient(
+  recipient: string,
+  network: CctpNetwork = 'testnet',
+  fetchImpl: Fetch = fetch,
+  walletKey?: string | null,
+  sourceDomain?: number,
+): Promise<RecipientCheck> {
+  if (network !== 'mainnet') return { ok: true }
+  let res: Response
+  try {
+    const question = { action: 'check-recipient', recipient, walletKey: walletKey || undefined, sourceDomain }
+    res = await fetchImpl(deliveryRoute(network), asked(question))
+  } catch {
+    throw new Error('Veil could not check where it delivers. Check your connection and try again.')
+  }
+  const body = (await res.json().catch(() => ({}))) as Refusal & {
+    network?: string
+    recipient?: { address?: string; ok?: boolean; reason?: string; setup?: boolean; code?: string }
+  }
+  if (!res.ok) throw refusedWith(res, body, 'Veil could not check where it delivers')
+  const answer = body.recipient
+  if (body.network === network && answer && answer.address === recipient) {
+    if (answer.ok === true) return { ok: true }
+    if (answer.ok === false && typeof answer.reason === 'string') {
+      const reason = answer.reason
+      const code = answer.code
+      if (code === 'android-wallet' || code === 'no-passkey' || code === 'chain-closed') return { ok: false, reason, code }
+      return answer.setup === true ? { ok: false, reason, setup: true } : { ok: false, reason }
+    }
+  }
+  throw new Error('Veil could not check where it delivers.')
+}
+
+/** A wallet that is there and that Veil can sign for. `hash` and `feeXlm` when Veil has just set it up, at its own cost. */
+export type WalletReady = { address: string; created: boolean; hash?: string; feeXlm?: number }
+
+/**
+ * Have Veil's server set up the mainnet wallet `wallet` of the passkey
+ * `walletKey`, before any money is sent to it. Resolves once the server has
+ * read the wallet back, or found it there already. It can take half a minute.
+ * Asking again is safe. Throws DeliveryRefused when the server did not do it.
+ */
+export async function setUpWallet(wallet: string, walletKey: string, fetchImpl: Fetch = fetch): Promise<WalletReady> {
+  let res: Response
+  try {
+    res = await fetchImpl(deliveryRoute('mainnet'), asked({ action: 'set-up-wallet', walletKey }))
+  } catch {
+    throw new Error('Veil could not set your wallet up. Check your connection and try again.')
+  }
+  const body = (await res.json().catch(() => ({}))) as Refusal & { status?: string } & Partial<WalletReady>
+  if (!res.ok) throw refusedWith(res, body, 'Veil could not set your wallet up')
+  const { status, address, created, hash, feeXlm } = body
+  if (status !== 'ready' || address !== wallet) throw new Error('Veil could not set your wallet up.')
+  return { address, created: created === true, hash, feeXlm }
 }
 
 export type Recipient = { address: string; kind: 'spending' | 'wallet' }
@@ -117,7 +226,8 @@ export type Recipient = { address: string; kind: 'spending' | 'wallet' }
  * Where a deposit lands. The spending account, if it already trusts this USDC,
  * because Send, Swap and Pay spend from there. Otherwise the wallet contract,
  * which needs no trustline: the dashboard shows USDC held there and offers to
- * move it.
+ * move it. On mainnet always the wallet contract: Veil delivers only to Veil
+ * wallets there.
  */
 export async function depositRecipient(opts: {
   spending: string | null
@@ -125,9 +235,10 @@ export async function depositRecipient(opts: {
   horizonUrl: string
   usdcIssuer: string
   fetchImpl?: Fetch
+  network?: CctpNetwork
 }): Promise<Recipient> {
-  const { spending, wallet, horizonUrl, usdcIssuer, fetchImpl = fetch } = opts
-  if (!spending) return { address: wallet, kind: 'wallet' }
+  const { spending, wallet, horizonUrl, usdcIssuer, fetchImpl = fetch, network = 'testnet' } = opts
+  if (!spending || network === 'mainnet') return { address: wallet, kind: 'wallet' }
   try {
     const res = await fetchImpl(`${horizonUrl.replace(/\/$/, '')}/accounts/${spending}`)
     if (!res.ok) return { address: wallet, kind: 'wallet' }
@@ -158,10 +269,16 @@ export type DepositStep = 'approving' | 'burning'
 
 /**
  * Burn `amount` (6-decimal units) of USDC on `chain` for `recipient` on
- * Stellar: approve Circle's token messenger if needed, then burn. Fast when
- * `feeBps` is given, else Standard. Resolves with the burn's hash once it is
- * confirmed on the source chain. From the moment it is sent until it is
- * delivered it is kept for `wallet` (lib/unfinishedTransfers.ts).
+ * Stellar `network`: approve Circle's token messenger if needed, then burn.
+ * Fast when `feeBps` is given, else Standard. Resolves with the burn's hash
+ * once it is confirmed on the source chain. From the moment it is sent until
+ * it is delivered it is kept for `wallet` (lib/unfinishedTransfers.ts).
+ *
+ * Before the EVM wallet is asked anything, the burn is read back and checked
+ * against the network's own contracts and chains (burnRefusal in lib/cctp.ts),
+ * and on mainnet Veil's server is asked whether it will deliver to
+ * `recipient` from `chain`, with `walletKey`. A refusal throws, and nothing is
+ * sent: a wallet that is not there yet is refused too, so set it up first.
  */
 export async function sendDeposit(opts: {
   provider: Eip1193
@@ -173,8 +290,24 @@ export async function sendDeposit(opts: {
   feeBps: number | null
   onStep: (step: DepositStep, hash?: string) => void
   sleep?: (ms: number) => Promise<void>
+  network?: CctpNetwork
+  /** The wallet's passkey public key as hex, for the mainnet check of `recipient`. */
+  walletKey?: string | null
+  /** How Veil's server is asked about the recipient, on mainnet. */
+  fetchImpl?: Fetch
 }): Promise<string> {
-  const { provider, chain, from, wallet, recipient, amount, feeBps, onStep, sleep = pause } = opts
+  const { provider, chain, from, wallet, recipient, amount, feeBps, onStep, sleep = pause, network = 'testnet' } = opts
+  const fast = feeBps === null ? null : { maxFee: fastMaxFee(amount, feeBps) }
+  const data = encodeDepositForBurnWithHook(depositBurn(chain, recipient, amount, fast, network))
+  const refusal = burnRefusal(data, { chain, recipient, amount, network })
+  if (refusal) throw new Error(refusal)
+  if (network === 'mainnet') {
+    const answer = await checkDeliveryRecipient(recipient, network, opts.fetchImpl ?? fetch, opts.walletKey, chain.domain)
+    if (!answer.ok) {
+      throw new DeliveryRefused(answer.reason, 422, answer.code ?? (answer.setup ? undefined : 'recipient-refused'))
+    }
+  }
+
   const allowance = await readUint(provider, chain.usdc, encodeAllowance(from, chain.tokenMessenger))
   if (allowance < amount) {
     onStep('approving')
@@ -184,10 +317,9 @@ export async function sendDeposit(opts: {
     })) as string
     await confirmed(provider, chain, approval, sleep)
   }
-  const burn = depositBurn(chain, recipient, amount, feeBps === null ? null : { maxFee: fastMaxFee(amount, feeBps) })
   const hash = (await provider.request({
     method: 'eth_sendTransaction',
-    params: [{ from, to: chain.tokenMessenger, data: encodeDepositForBurnWithHook(burn) }],
+    params: [{ from, to: chain.tokenMessenger, data }],
   })) as string
   onStep('burning', hash)
   keepUnfinished(wallet, { domain: chain.domain, hash })
@@ -200,22 +332,78 @@ export async function sendDeposit(opts: {
   return hash
 }
 
+/** `android`: it went to a wallet made in the Android app, which moves it from there. */
 export type Delivered =
-  | { status: 'delivered'; hash: string; recipient: string; amount: string; feeXlm: number }
-  | { status: 'already-delivered'; recipient: string; amount: string }
+  | { status: 'delivered'; hash: string; recipient: string; amount: string; feeXlm: number; android?: true }
+  | { status: 'already-delivered'; recipient: string; amount: string; android?: true }
 export type DeliveryAnswer = { status: 'waiting'; detail: string } | Delivered
 
-/** Ask Veil's server, once, to deliver the burn `transactionHash` on Stellar. */
-export async function askDelivery(domain: number, transactionHash: string, fetchImpl: Fetch = fetch): Promise<DeliveryAnswer> {
-  const res = await fetchImpl('/api/cctp/deliver', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sourceDomain: domain, transactionHash }),
+/** What Veil's server says when it refuses. */
+type Refusal = { error?: string; code?: string; retryAt?: string; setup?: boolean; recipient?: unknown }
+
+/**
+ * Veil's server did not do what it was asked. `code` names a mainnet refusal
+ * the page may act on:
+ *   'below-minimum'
+ *   'recipient-refused'      with `recipient`, who the transfer is for, and
+ *                            `setup` when setUpWallet can put that wallet there
+ *   'delivery-failed'        tried and failed on Stellar: ask again at `retryAt`
+ *   'delivery-failed-twice'  Veil will not try it again
+ *   'chain-closed'           Veil is not delivering from that chain now
+ *   'android-wallet'         the wallet was made in the Android app, so it is not
+ *                            one to bring USDC to from here
+ *   'no-passkey'             this browser has no passkey for the wallet
+ *   'wrong-site'             this page is not at the web wallet's own address
+ *   'busy'                   ask again in a few seconds
+ *   'closed'                 Veil is not delivering to mainnet now
+ *   'setup-closed'           Veil is not setting wallets up now, and still delivers
+ *   'setup-failed'           the wallet was not set up: try again in a few minutes
+ */
+export class DeliveryRefused extends Error {
+  /** When Veil will try the transfer again. */
+  readonly retryAt?: Date
+  readonly recipient?: string
+  readonly setup: boolean
+
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    more: { retryAt?: string; recipient?: string; setup?: boolean } = {},
+  ) {
+    super(message)
+    const at = more.retryAt ? new Date(more.retryAt) : null
+    this.retryAt = at && !Number.isNaN(at.getTime()) ? at : undefined
+    this.recipient = more.recipient
+    this.setup = more.setup === true
+  }
+}
+
+const refusedWith = (res: Response, body: Refusal, otherwise: string) =>
+  new DeliveryRefused(body.error ?? `${otherwise} (HTTP ${res.status}).`, res.status, body.code, {
+    retryAt: body.retryAt,
+    setup: body.setup,
+    recipient: typeof body.recipient === 'string' ? body.recipient : undefined,
   })
-  const body = (await res.json().catch(() => ({}))) as { status?: string; detail?: string; error?: string }
+
+/**
+ * Ask Veil's server, once, to deliver the burn `transactionHash` on Stellar
+ * `network`. On mainnet `walletKey` goes with it, when the transfer is for the
+ * wallet of that passkey: Veil then refuses a wallet that does not answer to it.
+ */
+export async function askDelivery(
+  domain: number,
+  transactionHash: string,
+  network: CctpNetwork = 'testnet',
+  fetchImpl: Fetch = fetch,
+  walletKey?: string | null,
+): Promise<DeliveryAnswer> {
+  const question = { sourceDomain: domain, transactionHash, walletKey: (network === 'mainnet' && walletKey) || undefined }
+  const res = await fetchImpl(deliveryRoute(network), asked(question))
+  const body = (await res.json().catch(() => ({}))) as Refusal & { status?: string; detail?: string }
   if (res.status === 202 && body.status === 'waiting') return { status: 'waiting', detail: body.detail ?? 'Waiting for Circle.' }
   if (res.ok && (body.status === 'delivered' || body.status === 'already-delivered')) return body as unknown as Delivered
-  throw new Error(body.error ?? `Veil could not deliver it (HTTP ${res.status}).`)
+  throw refusedWith(res, body, 'Veil could not deliver it')
 }
 
 type Waiting = {
@@ -223,25 +411,62 @@ type Waiting = {
   signal?: AbortSignal
   intervalMs?: number
   timeoutMs?: number
+  network?: CctpNetwork
+  /** The wallet's passkey public key as hex, sent with each mainnet question. */
+  walletKey?: string | null
   fetchImpl?: Fetch
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   now?: () => number
 }
 
+/** How long to wait after Veil's server could not answer: longer each time in a row, then 30 seconds. */
+const BACKOFF_MS = [5_000, 10_000, 20_000, 30_000]
+/** Answers that pass: too many questions, the network out of reach, Veil busy or closed for now, or no answer in time. */
+const PASSING = [429, 502, 503, 504]
+
 /**
  * Ask every `intervalMs` until it is delivered, and then forget it for
  * `wallet`. Null when it is still on its way after `timeoutMs`, or when the
- * wait was stopped: it can be asked for again at any time.
+ * wait was stopped: it can be asked for again at any time. On mainnet an
+ * answer that passes (PASSING) is asked again later, after BACKOFF_MS, and on
+ * testnet only 'busy' is; any other refusal throws at once.
  */
 export async function waitForDelivery(
   wallet: string,
   { domain, hash }: Unfinished,
   onWaiting: (detail: string) => void,
-  { signal, intervalMs = 5000, timeoutMs = 30 * 60_000, fetchImpl = fetch, sleep = pause, now = Date.now }: Waiting = {},
+  {
+    signal,
+    intervalMs = 5000,
+    timeoutMs = 30 * 60_000,
+    network = 'testnet',
+    walletKey,
+    fetchImpl = fetch,
+    sleep = pause,
+    now = Date.now,
+  }: Waiting = {},
 ): Promise<Delivered | null> {
   const until = now() + timeoutMs
+  let missed = 0
   for (;;) {
-    const answer = await askDelivery(domain, hash, fetchImpl)
+    let answer: DeliveryAnswer
+    try {
+      answer = await askDelivery(domain, hash, network, fetchImpl, walletKey)
+    } catch (error: unknown) {
+      if (!(error instanceof DeliveryRefused)) throw error
+      const passing = error.code === 'busy' || (network === 'mainnet' && PASSING.includes(error.status))
+      if (!passing) throw error
+      if (signal?.aborted || now() >= until) return null
+      const ms = BACKOFF_MS[Math.min(missed, BACKOFF_MS.length - 1)]
+      missed += 1
+      // A chain that is closed is said to be: the transfer is not lost.
+      const why = error.code === 'chain-closed' ? error.message : 'Veil could not get an answer just now.'
+      onWaiting(`${why} It will ask again in ${ms / 1000} seconds.`)
+      await sleep(ms, signal)
+      if (signal?.aborted) return null
+      continue
+    }
+    missed = 0
     if (answer.status !== 'waiting') {
       forgetUnfinished(wallet, hash)
       return answer

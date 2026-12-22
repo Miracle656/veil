@@ -1,0 +1,115 @@
+/**
+ * Pages the server writes before anyone can tell which network the wallet is
+ * on, opened directly by a wallet on mainnet. React must take over what the
+ * server wrote. When the two differ it throws the whole page away, and with it
+ * the theme, sidebar and mode the boot script put on <html> (app/layout.tsx).
+ */
+import * as React from 'react'
+import { TextDecoder, TextEncoder } from 'util'
+Object.assign(globalThis, { React, TextDecoder, TextEncoder })
+
+import { act, waitFor } from '@testing-library/react'
+import { hydrateRoot, type Root } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
+
+jest.mock('next/navigation', () => {
+  const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
+  return { notFound: jest.fn(), useRouter: () => router }
+})
+// The server's network is testnet, which it has no way to know better, and the browser's is mainnet.
+jest.mock('../../lib/network', () => {
+  const real = jest.requireActual('../../lib/network')
+  const chosen: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
+  return { ...real, chosen, getNetwork: () => real.NETWORKS[chosen.name], getNetworkName: () => chosen.name }
+})
+// Receive reads whether the wallet is set up, once it is in the browser.
+jest.mock('../../lib/walletDeployment', () => ({
+  ANOTHER_PASSKEY_MESSAGE: '',
+  getDeploymentState: jest.fn(),
+  getWalletSetup: async () => 'not-set-up',
+}))
+// Next's own picks its effects by whether there is a window, which jsdom has on the server's side of this test too.
+jest.mock('next/image', () => ({
+  __esModule: true,
+  default: ({ src, alt }: { src: string; alt: string }) => jest.requireActual('react').createElement('img', { src, alt }),
+}))
+// Perps reads its live figures from the network, and has tests of its own.
+jest.mock('../defi/PerpsShowcase', () => ({
+  PerpsLiveProvider: ({ children }: { children: React.ReactNode }) => children,
+  PerpsPanel: () => null,
+  PerpsTryout: () => null,
+  PerpsReadings: () => null,
+  PerpsFees: () => null,
+}))
+
+import DefiPage from '../../app/defi/page'
+import DefiFeaturePage from '../../app/defi/[feature]/page'
+import OtherChainPage from '../../app/receive/other-chain/page'
+import ReceivePage from '../../app/receive/page'
+import { walletSession } from '../../lib/walletStorage'
+
+const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
+
+const WALLET = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'
+const MAINNET_INFO = { relayer: 'G', network: 'mainnet', sources: [{ name: 'Base', domain: 6, fastFeeBps: 1.3 }] }
+/** What the boot script sets on <html> before React runs. */
+const KEPT = { theme: 'light', sidebar: 'collapsed', walletMode: 'defi' }
+
+let root: Root | undefined
+
+beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+  walletSession.setItem('invisible_wallet_address', WALLET)
+  Object.assign(globalThis, { fetch: jest.fn(async () => ({ ok: true, status: 200, json: async () => MAINNET_INFO })) })
+})
+afterEach(() => {
+  act(() => root?.unmount())
+  root = undefined
+  jest.restoreAllMocks()
+})
+
+/** `page` as the server sends it, and then as a wallet on mainnet has it. */
+async function openDirectly(page: React.ReactElement) {
+  const whole = (
+    <html lang="en" suppressHydrationWarning>
+      <head />
+      <body>{page}</body>
+    </html>
+  )
+  chosenNetwork.name = 'testnet'
+  const written = renderToString(whole)
+
+  const received = new DOMParser().parseFromString(written, 'text/html')
+  const words = received.body.textContent ?? ''
+  document.documentElement?.remove()
+  document.append(document.adoptNode(received.documentElement))
+  Object.assign(document.documentElement.dataset, KEPT)
+  chosenNetwork.name = 'mainnet'
+  const complaints: string[] = []
+  jest.spyOn(console, 'error').mockImplementation((...said) => void complaints.push(said.map(String).join(' ')))
+  await act(async () => {
+    root = hydrateRoot(document, whole, { onRecoverableError: (error) => complaints.push(String(error)) })
+  })
+  return { written: words, complaints }
+}
+
+const pages: [string, () => Promise<React.ReactElement>, string][] = [
+  ['Bring in USDC', async () => <OtherChainPage />, 'Real USDC, 1 to 100 at a time'],
+  ['Receive', async () => <ReceivePage />, 'Bring USDC from Base.'],
+  ['the DeFi overview', async () => <DefiPage />, 'Cross-chain takes real USDC, to Veil wallets'],
+  ['Cross-chain’s own page', () => DefiFeaturePage({ params: Promise.resolve({ feature: 'cross-chain' }) }), 'The chains open now'],
+]
+
+it.each(pages)('%s: React keeps what the server wrote, and <html> keeps its settings', async (_page, make, onMainnet) => {
+  const { complaints } = await openDirectly(await make())
+  await waitFor(() => expect(document.body.textContent).toContain(onMainnet))
+  expect(complaints).toEqual([])
+  expect({ ...document.documentElement.dataset }).toEqual(KEPT)
+})
+
+it('Bring in USDC: the server names no network, no chain and no limit', async () => {
+  const { written } = await openDirectly(<OtherChainPage />)
+  expect(written).toMatch(/Bring in USDC/)
+  expect(written).not.toMatch(/Base|Sepolia|Test|Real|mainnet|\d/i)
+})

@@ -37,7 +37,7 @@ for the web ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 | Idea, as named on the Ideas tab | Level | Where it stands | Try it |
 |---|---|---|---|
 | [Price guard](#price-guard) | Mild | Done, and live on Stellar mainnet | One read from the terminal |
-| [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet | `/receive/other-chain` |
+| [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet. Mainnet is built, starting with Base, not yet tried with real money, and closed until the server has its mainnet delivery key | `/receive/other-chain` |
 | [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | `/v2-test` |
 | [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
 | [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
@@ -131,7 +131,8 @@ beside each market it prices.
 ### Deposit from any chain
 
 [`/receive/other-chain`](frontend/wallet/app/receive/other-chain), linked from
-Receive and from the Cross-chain tile in DeFi mode. Connect an EVM wallet such
+Receive (on mainnet only while Veil delivers there) and from the Cross-chain
+tile in DeFi mode. Connect an EVM wallet such
 as MetaMask and send USDC from Base Sepolia through Circle's CCTP. Circle burns
 it there. Veil brings Circle's attestation to Stellar and pays the Stellar fee,
 so the wallet needs no XLM, and Circle's forwarder contract pays the wallet in
@@ -169,7 +170,23 @@ The burns on Base Sepolia and every step are in [CCTP_DEPOSIT.md](docs/CCTP_DEPO
 [#1609](https://github.com/Miracle656/veil/pull/1609) (the Cross-chain tile),
 merged 17 December.
 
-**Not done.** Android, mainnet, and source chains other than Base Sepolia.
+**On mainnet.** Built, and not yet tried with real money. The page stays closed
+on mainnet until the server has its own mainnet delivery key and the delivery
+account holds at least 5 XLM. Setting the key opens it, and the owner makes the
+first real transfers right after. It starts with Base alone. Eight more chains
+are built in. The owner opens them one at a time with a setting
+(`CCTP_MAINNET_CHAINS`), makes one real transfer of 1 USDC from each straight
+after, and takes it out again if that fails. It works only at
+https://app.useveilapp.xyz, takes 1 to 100 USDC a
+transfer, pays at most 0.2 XLM for a delivery, and reads each burn back before
+the EVM wallet is asked to sign it. It delivers only to Veil wallets, so a
+deposit always goes to the wallet's own address (C…), and only once that wallet
+is on Stellar with the web wallet's own settings. A new wallet is set up there
+first, and Veil pays for it, at most 0.15 XLM. The setup and the test plan are in
+[CCTP_DEPOSIT.md](docs/CCTP_DEPOSIT.md#mainnet).
+
+**Not done.** Android, a real transfer on mainnet, and real transfers from the
+test chains other than Base Sepolia.
 
 ### No seed phrase, no fees
 
@@ -516,7 +533,7 @@ Then open http://localhost:3000. The wallet starts on testnet.
 `npm run setup:testnet` makes two throwaway testnet accounts, funds each with
 Friendbot, and writes their secret keys to `frontend/wallet/.env.local`, which
 git ignores. It never replaces a key that is already set, and it prints no
-secret. These are the only settings the pages above need:
+secret. These are the only settings the pages above need on testnet:
 
 | Variable | Set by | What it does | Without it |
 |---|---|---|---|

@@ -4,7 +4,7 @@ Object.assign(globalThis, { React })
 import { fireEvent, render, screen, within } from '@testing-library/react'
 
 import { ChainPicker } from '../defi/ChainPicker'
-import { BASE_SEPOLIA, SOURCE_CHAINS } from '../../lib/cctpChains'
+import { BASE_MAINNET, BASE_SEPOLIA, MAINNET_SOURCE_CHAINS, SOURCE_CHAINS } from '../../lib/cctpChains'
 import type { DeliveryInfo } from '../../lib/cctpDeposit'
 
 // jsdom has <dialog> but not its methods.
@@ -27,7 +27,7 @@ const info: DeliveryInfo = {
 function open(props: Partial<React.ComponentProps<typeof ChainPicker>> = {}) {
   const onPick = jest.fn()
   const onClose = jest.fn()
-  const view = render(<ChainPicker open current={BASE_SEPOLIA} info={info} onPick={onPick} onClose={onClose} {...props} />)
+  const view = render(<ChainPicker open chains={SOURCE_CHAINS} current={BASE_SEPOLIA} info={info} onPick={onPick} onClose={onClose} {...props} />)
   return { ...view, onPick, onClose, dialog: screen.getByRole('dialog', { name: 'Where is your USDC?' }) }
 }
 const chain = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) })
@@ -51,7 +51,7 @@ describe('ChainPicker', () => {
     const { rerender, onPick, onClose } = open({ info: undefined })
     expect(chain('Arbitrum Sepolia').textContent).toBe('Arbitrum Sepolia')
     // Circle quotes no Fast: the transfer is free and slow, so the time is what to say.
-    rerender(<ChainPicker open current={BASE_SEPOLIA} info={null} onPick={onPick} onClose={onClose} />)
+    rerender(<ChainPicker open chains={SOURCE_CHAINS} current={BASE_SEPOLIA} info={null} onPick={onPick} onClose={onClose} />)
     expect(chain('Linea Sepolia').textContent).toBe('Linea Sepolia6 to 32 hours')
   })
 
@@ -59,6 +59,35 @@ describe('ChainPicker', () => {
     const { dialog } = open()
     expect(dialog.textContent).toContain('Veil has delivered real transfers from Base Sepolia.')
     expect(dialog.textContent).toContain('still to be tested')
+  })
+
+  it('offers Base on mainnet, as real USDC, with no test faucet', () => {
+    const mainnet: DeliveryInfo = {
+      relayer: 'G',
+      network: 'mainnet',
+      sources: [{ name: 'Base', domain: BASE_MAINNET.domain, fastFeeBps: 1.3 }],
+    }
+    const { dialog } = open({ network: 'mainnet', chains: [BASE_MAINNET], current: BASE_MAINNET, info: mainnet })
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(1)
+    expect(chain('Base').textContent).toBe('Base0.013% fee')
+    expect(chain('Base').getAttribute('aria-current')).toBe('true')
+    expect(dialog.textContent).toContain('This is real USDC.')
+    expect(dialog.textContent).not.toContain('test')
+    // Not tried yet: Veil has not delivered a real transfer from Base mainnet.
+    expect(dialog.textContent).toContain('Veil has not delivered a transfer from Base yet.')
+    expect(within(dialog).queryByRole('link')).toBeNull()
+  })
+
+  it('offers the chains it is given and no others, and speaks only of those', () => {
+    const chains = MAINNET_SOURCE_CHAINS.filter((c) => ['Base', 'Polygon', 'Avalanche'].includes(c.name))
+    const { dialog } = open({ network: 'mainnet', chains, current: BASE_MAINNET, info: undefined })
+    expect(within(dialog).getAllByRole('listitem').map((item) => item.querySelector('strong')?.textContent)).toEqual([
+      'Base',
+      'Polygon',
+      'Avalanche',
+    ])
+    expect(dialog.textContent).toContain('Veil has not delivered a transfer from Base, Polygon or Avalanche yet.')
+    expect(dialog.textContent).not.toMatch(/Ethereum|Arbitrum|Sepolia/)
   })
 
   it('hands over the chain picked', () => {

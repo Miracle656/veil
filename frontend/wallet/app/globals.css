@@ -547,7 +547,9 @@ select.input-field option { background: var(--paper); color: var(--ink); }
 .veil-option:hover { border-color: currentColor; }
 .veil-option:has(input:checked) { border-color: var(--chosen); background: var(--chosen); color: var(--chosen-on); }
 .veil-option:has(input:checked) span { color: color-mix(in srgb, var(--chosen-on) 74%, transparent); }
-.veil-option:has(input:disabled) { border-color: var(--line); color: var(--faint); cursor: not-allowed; }
+.veil-option:has(input:disabled) { cursor: not-allowed; }
+/* The chosen one keeps its colours, or its name could not be read on them. */
+.veil-option:has(input:disabled):not(:has(input:checked)) { border-color: var(--line); color: var(--faint); }
 .veil-option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
 
 /* Things to tick, one to a row. */

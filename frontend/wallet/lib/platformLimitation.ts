@@ -32,6 +32,13 @@ export const FIRST_SPEND_LIMITATION_MESSAGE =
   'This first spend permanently links your wallet to this website. You will not be able to sign transactions for this wallet from the mobile app.'
 
 /**
+ * Shown where the person agrees to Veil setting their wallet up on Stellar
+ * before a deposit (app/receive/other-chain), which links it in the same way.
+ */
+export const WALLET_SETUP_LIMITATION_MESSAGE =
+  'This permanently links your wallet to this website. You will not be able to sign transactions for this wallet from the mobile app.'
+
+/**
  * Shown when sign-in or signing fails because the wallet was created/deployed on the other platform.
  */
 export const WRONG_PLATFORM_ERROR_MESSAGE =

@@ -111,6 +111,11 @@ const withPWA = require("next-pwa")({
   // capped number of them after they have actually been looked at.
   publicExcludes: ["!masquerade/**/*"],
   runtimeCaching: [
+    // Whether Veil delivers, and to whom, is asked before money is sent, so it
+    // is always the server's answer now, never one kept from before. First,
+    // because the first rule that matches decides.
+    // `options` must be there: next-pwa adds the offline page's plugin to it.
+    { urlPattern: /\/api\/cctp\//, handler: "NetworkOnly", options: {} },
     ...require("next-pwa/cache"),
     {
       urlPattern: /\/masquerade\/.*\.(?:jpg|json)$/i,

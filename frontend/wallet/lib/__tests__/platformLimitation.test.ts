@@ -9,6 +9,7 @@ import {
   OTHER_PLATFORM_NAME,
   WALLET_CREATION_LIMITATION_MESSAGE,
   FIRST_SPEND_LIMITATION_MESSAGE,
+  WALLET_SETUP_LIMITATION_MESSAGE,
   WRONG_PLATFORM_ERROR_MESSAGE,
   isNativeOrigin,
   isWebOrigin,
@@ -34,6 +35,7 @@ describe('platformLimitation (web)', () => {
       const allCopy = [
         WALLET_CREATION_LIMITATION_MESSAGE,
         FIRST_SPEND_LIMITATION_MESSAGE,
+        WALLET_SETUP_LIMITATION_MESSAGE,
         WRONG_PLATFORM_ERROR_MESSAGE,
       ].join(' ')
 
@@ -51,6 +53,10 @@ describe('platformLimitation (web)', () => {
       expect(WALLET_CREATION_LIMITATION_MESSAGE).toMatch(/this website only/i)
       expect(FIRST_SPEND_LIMITATION_MESSAGE).toMatch(/this website/i)
       expect(WRONG_PLATFORM_ERROR_MESSAGE).toMatch(/mobile app/i)
+    })
+
+    it('says of a wallet Veil sets up what it says of a first spend', () => {
+      expect(WALLET_SETUP_LIMITATION_MESSAGE).toBe(FIRST_SPEND_LIMITATION_MESSAGE.replace('This first spend', 'This'))
     })
   })
 

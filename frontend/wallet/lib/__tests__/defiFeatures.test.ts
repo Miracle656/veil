@@ -12,7 +12,13 @@ jest.mock('../perpsMarkets', () => {
   }
 })
 
-import { DEFI_FEATURES, featureOfScreen, workingScreen } from '../defiFeatures'
+import { TextDecoder, TextEncoder } from 'util'
+// The Stellar SDK, which ../cctp loads, needs these as it loads, and jsdom lacks them.
+Object.assign(globalThis, { TextDecoder, TextEncoder })
+
+import { MAINNET_MAX_DEPOSIT, MAINNET_MIN_DEPOSIT, STELLAR_UNITS_PER_CCTP_UNIT, formatStellarUsdc } from '../cctp'
+import { MAINNET_SOURCE_CHAINS } from '../cctpChains'
+import { CROSS_CHAIN_TRIED, DEFI_FEATURES, featureOfScreen, workingScreen } from '../defiFeatures'
 import { DEFAULT_MARKET } from '../perpsMarkets'
 
 describe('featureOfScreen', () => {
@@ -79,6 +85,55 @@ describe('what Yield says', () => {
   it('says the passkey approves, never that it signs', () => {
     expect(words()).toMatch(/approved with your passkey/)
     expect(words()).not.toMatch(/sign(ed|s)? (by|with) (your|the) passkey/i)
+  })
+})
+
+describe('what Cross-chain says', () => {
+  const crossChain = DEFI_FEATURES.find((f) => f.slug === 'cross-chain')!
+  /** CCTP's 6-decimal USDC units as text. */
+  const usdc = (units: bigint) => formatStellarUsdc(units * STELLAR_UNITS_PER_CCTP_UNIT)
+
+  it('works on testnet, and says of mainnet neither that it is live nor that it was tried', () => {
+    expect(crossChain.status).toBe('testnet')
+    expect(crossChain.works?.now).toBe(
+      'On testnet, Base Sepolia is tested from end to end. Eight more test chains are offered and still to be ' +
+        'tested. On mainnet, it is open only while Veil’s server delivers there.',
+    )
+  })
+
+  it('says on mainnet how much, to whom and whether real money was tried, and names no chain that may be closed', () => {
+    const { plan, now, facts } = crossChain.works!.mainnet!
+    const [least, most] = [MAINNET_MIN_DEPOSIT, MAINNET_MAX_DEPOSIT].map(usdc)
+    expect(facts).toEqual([`Real USDC, ${least} to ${most} at a time`, 'Only to Veil wallets', CROSS_CHAIN_TRIED])
+    // Its last words say only what the facts have not said already.
+    expect(now).toBe('It is open only while Veil’s server delivers there, from the chains listed above.')
+    expect([plan, now, ...facts].join(' ')).not.toMatch(/testnet|test dollars|not built|Sepolia|Ethereum/i)
+  })
+
+  it('never says that the same amount arrives, as Circle takes a fee for Fast', () => {
+    expect(crossChain.points[1].text).toBe(
+      'Circle takes it off that chain and issues it on Stellar. Fast costs a small fee, Standard is free.',
+    )
+    expect(crossChain.points.map((p) => p.text).join(' ')).not.toMatch(/same amount/)
+  })
+
+  /** What it says of real money when these mainnet chains are the ones tried. */
+  function triedWith(names: readonly string[]) {
+    let said!: string
+    jest.isolateModules(() => {
+      jest.doMock('../cctpChains', () => ({
+        MAINNET_SOURCE_CHAINS: MAINNET_SOURCE_CHAINS.map((chain) => ({ ...chain, tried: names.includes(chain.name) || undefined })),
+      }))
+      said = jest.requireActual('../defiFeatures').CROSS_CHAIN_TRIED
+    })
+    jest.dontMock('../cctpChains')
+    return said
+  }
+
+  it('says real money was tried only for the chains a real transfer has come from', () => {
+    expect(triedWith([])).toBe('Not yet tried with real money')
+    expect(triedWith(['Base'])).toBe('Real transfers delivered from Base')
+    expect(triedWith(['Base', 'Arbitrum'])).toBe('Real transfers delivered from Base and Arbitrum')
   })
 })
 
