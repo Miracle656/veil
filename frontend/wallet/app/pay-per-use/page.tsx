@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { unitsToUsdc } from '@/lib/assistantAllowance'
 import { getNetwork } from '@/lib/network'
@@ -38,6 +39,7 @@ import {
   type PayCurrency,
   type PriceCheck,
 } from '@/lib/payPerUse'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { describeAnswer } from '@/lib/payPerUseAnswer'
 
@@ -57,7 +59,7 @@ const message = (e: unknown) =>
       : String(e)
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-type Notice = { text: string; ok: boolean } | null
+type Notice = { text: string; ok: boolean; hash?: string } | null
 
 export default function PayPerUsePage() {
   const router = useRouter()
@@ -116,7 +118,10 @@ export default function PayPerUsePage() {
     try {
       await work()
     } catch (e) {
-      setNotice({ text: message(e), ok: false })
+      // The draw from the allowance may have gone through, so the same payment is not offered again.
+      const unknown = e instanceof UnconfirmedTransactionError && !e.tooLate
+      if (unknown) setPrice(null)
+      setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
     } finally {
       setBusy(null)
     }
@@ -132,18 +137,23 @@ export default function PayPerUsePage() {
   const onPay = () =>
     run('pay', async () => {
       if (!wallet) return
+      setAnswer(null)
       await requirePasskey()
       const result = await payAndFetch(wallet, url.trim(), limit, currency)
       const entry = entryFor(url.trim(), result, Date.now())
       if (entry) setPaid(recordPaid(walletLocal, wallet, entry))
-      const text = await result.response.text()
-      setAnswer(text.slice(0, 4000))
+      // Paid or not is known from here on, whatever happens to the answer.
       setPrice(null)
       void refreshHeld(currency)
+      const text = result.response ? await result.response.text().catch(() => null) : null
+      if (text !== null) setAnswer(text.slice(0, 4000))
       if (!result.paid) {
         setNotice({ text: 'It did not ask for payment this time, so nothing was paid.', ok: true })
       } else if (entry?.confirmed) {
-        setNotice({ text: `Paid ${unitsToUsdc(BigInt(entry.amountUnits))} ${entry.currency ?? 'USDC'}.`, ok: true })
+        setNotice({
+          text: `Paid ${unitsToUsdc(BigInt(entry.amountUnits))} ${entry.currency ?? 'USDC'}.${text === null ? ' Its answer could not be read.' : ''}`,
+          ok: true,
+        })
       } else {
         setNotice({
           text: 'The payment was sent, but the server did not confirm it. Check the list below and your activity before paying again.',
@@ -218,6 +228,7 @@ export default function PayPerUsePage() {
               role={notice.ok ? 'status' : 'alert'}
             >
               {notice.text}
+              {notice.hash && <> <TxLink hash={notice.hash} /></>}
             </p>
           </Card>
         )}

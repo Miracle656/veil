@@ -66,6 +66,13 @@ describe('validateRow', () => {
     const atLimit = 'a'.repeat(28)
     expect(validateRow(row({ memo: atLimit }), 1)).toEqual([])
   })
+
+  // Breaks: the row is signed, and Stellar refuses it.
+  it('takes no memo for a contract address', () => {
+    const recipient = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'
+    expect(validateRow(row({ recipient, memo: 'payroll' }), 1)).toEqual([expect.objectContaining({ field: 'memo' })])
+    expect(validateRow(row({ recipient }), 1)).toEqual([])
+  })
 })
 
 describe('validateRows', () => {

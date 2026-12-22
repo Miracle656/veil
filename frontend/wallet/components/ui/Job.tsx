@@ -13,6 +13,7 @@ import { ArrowUpRight } from 'lucide-react'
 
 import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { explorerTxUrl } from '@/lib/about'
+import type { VeilNetworkName } from '@/lib/network'
 
 /**
  * The button that was pressed goes with the step it was on, and with it the
@@ -119,9 +120,14 @@ export function MainnetOnly({ title, children }: { title: string; children: Reac
 }
 
 /** Where anyone can see the transaction for themselves. */
-export function TxLink({ hash, children = <>See it on Stellar&apos;s ledger</> }: { hash: string; children?: ReactNode }) {
+export function TxLink({ hash, network, children = <>See it on Stellar&apos;s ledger</> }: {
+  hash: string
+  /** The network it was sent on, when the wallet may be on another now. */
+  network?: VeilNetworkName
+  children?: ReactNode
+}) {
   return (
-    <a href={explorerTxUrl(hash)} target="_blank" rel="noopener noreferrer" className="veil-link">
+    <a href={explorerTxUrl(hash, network)} target="_blank" rel="noopener noreferrer" className="veil-link">
       {children} <ArrowUpRight size={18} aria-hidden="true" />
     </a>
   )

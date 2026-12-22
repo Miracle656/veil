@@ -4,7 +4,7 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Keypair, type Operation, type Transaction } from '@stellar/stellar-sdk'
+import { Account, Keypair, xdr, type Operation, type Transaction } from '@stellar/stellar-sdk'
 
 jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn() }
@@ -13,10 +13,16 @@ jest.mock('next/navigation', () => {
 jest.mock('../../lib/platformFee', () => ({ fetchPlatformFee: jest.fn() }))
 jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
 jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async () => [] }))
-const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn() }
+const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn() }
+/** What a payment to a contract address goes through instead. */
+const soroban = { getAccount: jest.fn(), simulateTransaction: jest.fn(), sendTransaction: jest.fn(), getTransaction: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
-  return { ...actual, Horizon: { ...actual.Horizon, Server: jest.fn(() => horizon) } }
+  return {
+    ...actual,
+    Horizon: { ...actual.Horizon, Server: jest.fn(() => horizon) },
+    rpc: { ...actual.rpc, Server: jest.fn(() => soroban), assembleTransaction: (tx: unknown) => ({ build: () => tx }) },
+  }
 })
 
 import SendPage from '../../app/send/page'
@@ -242,5 +248,159 @@ describe('Send', () => {
     expect(screen.getByText(/enough of that asset/)).toBeTruthy()
     fireEvent.click(button('Try again'))
     expect((screen.getByLabelText(/^To$/) as HTMLInputElement).value).toBe(SHOP)
+  })
+})
+
+describe('a payment filled in from a link', () => {
+  beforeEach(() => Object.values(soroban).forEach((ask) => ask.mockReset()))
+  const request = (to = SHOP) => `?to=${to}&amount=5${to.startsWith('C') ? '' : '&memo=order+7'}`
+  const confirm = async (query: string) => {
+    await openSend(query)
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    fireEvent.click(button(/^Review/))
+    await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+    fireEvent.click(button('Confirm & sign'))
+  }
+  const amount = () => (screen.getByLabelText(/^Amount in/) as HTMLInputElement).value
+
+  // Breaks: loading the page again fills in a payment that was made, or that may have been.
+  it('is out of the address before it is sent, and stays out when Stellar does not say what became of it', async () => {
+    const addressWhenSent: string[] = []
+    horizon.submitTransaction.mockImplementation(async () => {
+      addressWhenSent.push(window.location.search)
+      throw new Error('Network Error')
+    })
+    await confirm(request())
+    await heading('Sent, not confirmed yet')
+    expect(addressWhenSent).toEqual([''])
+    expect(window.location.pathname + window.location.search).toBe('/send')
+    // Breaks: it is offered again on this screen, and paid twice.
+    expect(screen.queryByRole('button', { name: /again|Confirm|Review/ })).toBeNull()
+    const sent = horizon.submitTransaction.mock.calls[0][0] as Transaction
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(sent.hash().toString('hex'))
+  })
+
+  it('is still on the screen, to try again, when Stellar refused it', async () => {
+    horizon.submitTransaction.mockRejectedValue({ response: { status: 400, data: { extras: { result_codes: { transaction: 'tx_bad_seq' } } } } })
+    await confirm(request())
+    await heading('The payment failed')
+    fireEvent.click(button('Try again'))
+    expect(amount()).toBe('5')
+  })
+
+  // Breaks: Stellar refuses the payment after it was signed, with a raw error.
+  it('takes no memo for a contract address, and says so before anything is signed', async () => {
+    await openSend(`${request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5')}&memo=hello`)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/contract address .* cannot carry a memo/)
+    expect(button(/^Review/).disabled).toBe(true)
+    type(/^Memo/, '')
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+  })
+
+  // Breaks: the screen asks for a passkey that was given, for minutes after the money has left.
+  it('says that it is being sent, with its link, and stops waiting when a contract address gets no answer', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    soroban.sendTransaction.mockReturnValue(new Promise(() => {}))
+    jest.useFakeTimers({ advanceTimers: true })
+    try {
+      await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+      await heading('Sending')
+      const hash = soroban.sendTransaction.mock.calls[0][0].hash().toString('hex')
+      expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(hash)
+      await act(async () => { await jest.advanceTimersByTimeAsync(31_000) })
+      await heading('Sent, not confirmed yet')
+      expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(hash)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('says in words why a payment to a contract address was refused', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    const errorResult = new xdr.TransactionResult({
+      feeCharged: xdr.Int64.fromString('0'), result: xdr.TransactionResultResult.txBadAuth(), ext: new xdr.TransactionResultExt(0),
+    })
+    soroban.sendTransaction.mockResolvedValue({ status: 'ERROR', hash: 'ab'.repeat(32), errorResult })
+    await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+    await heading('The payment failed')
+    expect(screen.getByText('Nothing was sent. This transaction was not signed by a key the account accepts.')).toBeTruthy()
+  })
+
+  // Breaks: one look that failed turns a payment that went through into one that failed.
+  it('looks again when a look at a payment to a contract address fails', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    soroban.sendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'ab'.repeat(32) })
+    soroban.getTransaction.mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue({ status: 'SUCCESS' })
+    await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Sent' })).not.toBeNull(), { timeout: 3_000 })
+    expect(soroban.getTransaction).toHaveBeenCalledTimes(2)
+  })
+
+  // Breaks: a payment that never reached the ledger is shown as sent.
+  it.each(['PENDING', 'TRY_AGAIN_LATER', 'DUPLICATE'])('is not called sent when a contract address never gets it: %s', async (status) => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    soroban.sendTransaction.mockResolvedValue({ status, hash: 'ab'.repeat(32) })
+    soroban.getTransaction.mockResolvedValue({ status: 'NOT_FOUND' })
+    jest.useFakeTimers({ advanceTimers: true })
+    try {
+      await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+      await waitFor(() => expect(soroban.getTransaction).toHaveBeenCalled())
+      await act(async () => { await jest.advanceTimersByTimeAsync(110_000) })
+      await heading('Sent, not confirmed yet')
+      expect(screen.queryByRole('heading', { name: 'Sent' })).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  // Breaks: a payment that went through is called failed when a second provider refuses it, and is paid again.
+  it('is sent when it is refused for a used sequence number but is on the ledger', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    const errorResult = new xdr.TransactionResult({
+      feeCharged: xdr.Int64.fromString('0'), result: xdr.TransactionResultResult.txBadSeq(), ext: new xdr.TransactionResultExt(0),
+    })
+    soroban.sendTransaction.mockResolvedValue({ status: 'ERROR', hash: 'ab'.repeat(32), errorResult })
+    soroban.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+    await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+    await heading('Sent')
+  })
+
+  it('is out of the address once a contract address may have been paid too', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    soroban.sendTransaction.mockRejectedValue(new Error('Network Error'))
+    await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+    await heading('Sent, not confirmed yet')
+    expect(soroban.sendTransaction).toHaveBeenCalledTimes(1)
+    expect(window.location.search).toBe('')
+  })
+
+  // Breaks: a payment that was not made is lost with the next load of the page.
+  it('is in the address again when the passkey prompt is closed', async () => {
+    walletLocal.setItem('invisible_wallet_key_id', btoa('a passkey'))
+    const closed = Object.assign(new Error('closed'), { name: 'NotAllowedError' })
+    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get: jest.fn().mockRejectedValue(closed) } })
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { getRandomValues: (a: Uint8Array) => a } })
+    await confirm(request())
+    await waitFor(() => expect(screen.getByLabelText(/^Amount in/)).toBeTruthy())
+    expect(amount()).toBe('5')
+    await waitFor(() => expect(window.location.search).toBe(request()))
+  })
+
+  it('is in the address again when it was refused before anything was sent', async () => {
+    await openSend(request())
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    fireEvent.click(button(/^Review/))
+    await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+    horizon.loadAccount.mockRejectedValue(new Error('Network Error'))
+    fireEvent.click(button('Confirm & sign'))
+    await heading('The payment failed')
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+    await waitFor(() => expect(window.location.search).toBe(request()))
   })
 })
