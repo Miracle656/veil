@@ -23,8 +23,8 @@ jobs:
     # Skip on dependabot branches so dependency PRs don't trigger a burner-key spend
     if: ${{ !startsWith(github.head_ref, 'dependabot/') }}
     env:
-      # Available to the step `if` below; a step-level env is not in scope for its own `if`.
-      SMOKE_SLACK_WEBHOOK: ${{ secrets.SMOKE_SLACK_WEBHOOK }}
+      # Only says whether the webhook is set; the secret itself stays on the Slack step.
+      HAS_SLACK: ${{ secrets.SMOKE_SLACK_WEBHOOK != '' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -288,7 +288,7 @@ jobs:
 
               // Verify via Horizon that the recipient received the payment.
               // The recipient is funded by Friendbot before this step, so
-              // checking `balance >= 1` would pass even if the payment never
+              // checking for a balance of at least 1 would pass even if the payment never
               // landed. Require the balance to increase by exactly 1 XLM.
               let afterBalance = '';
               let deltaStroops = 0n;
@@ -336,7 +336,9 @@ jobs:
       #notify on failure
       # Option A — Slack webhook (set SMOKE_SLACK_WEBHOOK secret in repository settings).
       - name: Notify Slack on failure
-        if: failure() && env.SMOKE_SLACK_WEBHOOK != ''
+        if: failure() && env.HAS_SLACK == 'true'
+        env:
+          SMOKE_SLACK_WEBHOOK: ${{ secrets.SMOKE_SLACK_WEBHOOK }}
         run: |
           curl -sf -X POST "$SMOKE_SLACK_WEBHOOK" \
             -H 'Content-Type: application/json' \
