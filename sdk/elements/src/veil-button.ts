@@ -17,7 +17,10 @@ import { createInvisibleWallet, type WalletConfig } from 'invisible-wallet-sdk/v
  * <script type="module" src="./veil-button.js"></script>
  *
  * Attributes:
- *   - network          "testnet" (default) | "mainnet"
+ *   - network          "testnet" (default) | "mainnet", in any letter case, spaces
+ *                      around it ignored. Missing or empty means testnet. Any
+ *                      other value is refused with `veil:error` and no passkey
+ *                      prompt, so a typing mistake cannot silently mean testnet.
  *   - factory-address  the Veil factory contract id (C...). Required to compute
  *                      a real wallet address; registration still runs without it.
  *   - rpc-url          Soroban RPC URL. Defaults to the network's public RPC.
@@ -38,6 +41,20 @@ const NETWORK_PASSPHRASES: Record<string, string> = {
 const DEFAULT_RPC: Record<string, string> = {
   testnet: 'https://soroban-testnet.stellar.org',
   mainnet: 'https://mainnet.sorobanrpc.com',
+}
+
+type Network = 'testnet' | 'mainnet'
+
+/**
+ * Read the `network` attribute. Missing or empty is testnet. A value that is
+ * not one of the two networks throws, so the caller can report it instead of
+ * creating a wallet on a network the page did not ask for.
+ */
+function resolveNetwork(value: string | null): Network {
+  const network = (value ?? '').trim().toLowerCase()
+  if (network === '') return 'testnet'
+  if (network === 'testnet' || network === 'mainnet') return network
+  throw new Error(`Unknown network "${(value ?? '').trim()}". Use "testnet" or "mainnet".`)
 }
 
 function toHex(bytes: Uint8Array): string {
@@ -97,12 +114,11 @@ export class VeilButton extends HTMLElement {
   }
 
   private walletConfig(): WalletConfig {
-    const network = (this.getAttribute('network') || 'testnet').toLowerCase()
-    const networkPassphrase = NETWORK_PASSPHRASES[network] || NETWORK_PASSPHRASES.testnet
+    const network = resolveNetwork(this.getAttribute('network'))
     return {
       factoryAddress: this.getAttribute('factory-address') || '',
-      rpcUrl: this.getAttribute('rpc-url') || DEFAULT_RPC[network] || DEFAULT_RPC.testnet,
-      networkPassphrase,
+      rpcUrl: this.getAttribute('rpc-url') || DEFAULT_RPC[network],
+      networkPassphrase: NETWORK_PASSPHRASES[network],
     }
   }
 
@@ -112,10 +128,19 @@ export class VeilButton extends HTMLElement {
 
   private async handleClick() {
     if (this.busy) return
+    // An unknown network is reported before anything else happens: no busy
+    // state, no wallet, no passkey prompt.
+    let config: WalletConfig
+    try {
+      config = this.walletConfig()
+    } catch (err) {
+      this.emit('veil:error', { error: err instanceof Error ? err.message : String(err) })
+      return
+    }
     this.busy = true
     this.render()
     try {
-      const wallet = createInvisibleWallet(this.walletConfig())
+      const wallet = createInvisibleWallet(config)
       const username = this.getAttribute('username') || undefined
       const { walletAddress, publicKeyBytes } = await wallet.register(username)
       this.emit('veil:success', { walletAddress, publicKeyHex: toHex(publicKeyBytes) })
