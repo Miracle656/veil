@@ -71,7 +71,7 @@ const notShown: [string, Kept | null | 'unreadable', string][] = [
   [
     'made in the Android app',
     androidSettings(mine),
-    'This wallet was made in the Android app, which shows its contract address. Here, receive with your spending address.',
+    'This wallet was set up by the Android app, which shows its contract address. Here, receive with your spending address.',
   ],
   [
     'set up with other settings',

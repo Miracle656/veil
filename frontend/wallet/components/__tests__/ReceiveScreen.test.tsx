@@ -1,9 +1,13 @@
-/** Receive (app/receive): when it offers to bring USDC in from another chain. */
+/**
+ * Receive (app/receive): the address first, what the QR and Copy hold, and when
+ * it offers to bring USDC in from another chain.
+ */
 import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Keypair } from '@stellar/stellar-sdk'
 
 jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
@@ -15,10 +19,17 @@ jest.mock('../../lib/network', () => {
   const chosen: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
   return { ...real, chosen, getNetwork: () => real.NETWORKS[chosen.name], getNetworkName: () => chosen.name }
 })
+// One XLM is 0.20 dollars, and the QR is there as the text it holds.
+jest.mock('../../lib/fetchPrice', () => ({ fetchPrice: jest.fn(async () => 0.2) }))
+jest.mock('qrcode.react', () => ({
+  QRCodeCanvas: ({ value }: { value: string }) => jest.requireActual('react').createElement('i', { 'data-qr': value }),
+}))
 
 import ReceivePage from '../../app/receive/page'
 import { MAINNET_SOURCE_CHAINS } from '../../lib/cctpChains'
-import { walletSession } from '../../lib/walletStorage'
+import { getAssetIssuer } from '../../lib/assets'
+import { fetchPrice } from '../../lib/fetchPrice'
+import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
 
@@ -114,5 +125,107 @@ describe('on mainnet', () => {
     } finally {
       jest.useRealTimers()
     }
+  })
+})
+
+describe('the address and what is asked for', () => {
+  const spending = Keypair.random().publicKey()
+  const copied = jest.fn(async (_text: string) => {})
+  const qr = () => document.querySelector('[data-qr]')?.getAttribute('data-qr')
+  const address = () => screen.getByRole('region', { name: 'Spending address' })
+  const amount = () => screen.getByRole('spinbutton', { name: /^Amount in/ })
+  const copy = async (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name }))
+    await screen.findByRole('button', { name: 'Copied' })
+    return copied.mock.calls.at(-1)?.[0]
+  }
+  const open = async () => {
+    veil(reply({}, 404))
+    render(<ReceivePage />)
+    await settle()
+  }
+  beforeEach(() => {
+    copied.mockClear()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: copied }, configurable: true })
+    walletLocal.setItem('veil_signer_public_key', spending)
+  })
+
+  // Breaks: people look for their address and meet an optional form before it.
+  it('puts the address first, then asking for an amount, then the other rows', async () => {
+    await open()
+    const inOrder = [
+      address(),
+      screen.getByRole('region', { name: 'Ask for a set amount' }),
+      screen.getByRole('button', { name: 'Copy contract address' }),
+      link()!,
+      screen.getByRole('link', { name: /^Earn/ }),
+    ]
+    inOrder.slice(1).forEach((part, i) => {
+      expect(inOrder[i].compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+    expect(inOrder.at(-1)?.getAttribute('href')).toBe('/earn')
+  })
+
+  it('shows the whole address in groups of four, and copies it bare', async () => {
+    await open()
+    const groups = Array.from(address().querySelectorAll('.veil-address > span'), (four) => four.textContent)
+    expect(groups).toHaveLength(14)
+    expect(groups.join('')).toBe(spending)
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}`)
+    expect(address().textContent).not.toContain('asks for')
+    expect(screen.getByRole('button', { name: 'Share' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save QR' })).toBeTruthy()
+    expect(await copy('Copy address')).toBe(spending)
+  })
+
+  it('asks for a set asset and amount, names the issuer, and copies the request', async () => {
+    await open()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Asset' }), { target: { value: 'USDC' } })
+    expect(address().textContent).toContain('This QR asks for USDC')
+    fireEvent.change(amount(), { target: { value: '25' } })
+    const issuer = getAssetIssuer('USDC', 'testnet')
+    expect(address().textContent).toContain('This QR asks for 25 USDC')
+    expect(address().textContent).toContain(`Issued by ${issuer}`)
+    expect(screen.getByText(/^The QR now asks for/).textContent).toContain('25 USDC')
+    const asked = `web+stellar:pay?destination=${spending}&amount=25&asset_code=USDC&asset_issuer=${issuer}`
+    expect(qr()).toBe(asked)
+    expect(await copy('Copy request')).toBe(asked)
+  })
+
+  it('leaves out an amount that cannot be asked for, and says so', async () => {
+    await open()
+    fireEvent.change(amount(), { target: { value: '-5' } })
+    expect(screen.getByRole('alert').textContent).toBe('Enter a valid amount')
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}`)
+    expect(address().textContent).not.toContain('asks for')
+  })
+
+  it('turns a picked amount of money into XLM, and a typed one goes before it', async () => {
+    await open()
+    const five = () => screen.getByRole('button', { name: '$5' })
+    fireEvent.click(five())
+    expect(five().getAttribute('aria-pressed')).toBe('true')
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}&amount=25`)
+    expect(address().textContent).toContain('This QR asks for 25 XLM')
+    fireEvent.change(amount(), { target: { value: '3' } })
+    expect(five().getAttribute('aria-pressed')).toBe('false')
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}&amount=3`)
+  })
+
+  it('says that a picked amount is not asked for while XLM has no price', async () => {
+    jest.mocked(fetchPrice).mockResolvedValueOnce(null)
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: '$5' }))
+    expect(screen.getByText(/^Veil has no price for XLM just now/)).toBeTruthy()
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}`)
+  })
+
+  it('says where to get the spending address when this browser has none', async () => {
+    walletLocal.removeItem('veil_signer_public_key')
+    await open()
+    expect(address().textContent).toContain('Set up fee-payer')
+    expect(screen.getByRole('link', { name: 'Open Home' }).getAttribute('href')).toBe('/dashboard')
+    expect(qr()).toBeUndefined()
+    expect(screen.getByRole('button', { name: 'Copy contract address' })).toBeTruthy()
   })
 })

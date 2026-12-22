@@ -567,7 +567,7 @@ export default function SwapPage() {
         )}
 
         {step === 'form' && (
-          <div className="vw-row vw-row--first" style={{ alignItems: 'flex-start' }}>
+          <div className="vw-row vw-row--first vw-row--top">
             <div className="vw-swapcol">
             {/* Pay over receive with the direction toggle on the seam between
                 them, as the mobile app lays it out. Each side names its token

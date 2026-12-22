@@ -20,6 +20,7 @@ import { useHome } from '@/hooks/useHome'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, peekFeePayerAddress } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
 import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
@@ -28,13 +29,14 @@ import { buildFriendbotUrl, getNetwork, getNetworkName, walletConfig } from '@/l
 import { isMultisigAvailable } from '@/lib/multisigConfig'
 import { sweepContractBalance } from '@/lib/sweepContractBalance'
 import { useInvisibleWallet } from '@veil/sdk'
-import { ensureWalletDeployed } from '@/lib/walletDeployment'
+import { ANOTHER_PASSKEY_MESSAGE, ensureWalletDeployed, otherSettingsMessage } from '@/lib/walletDeployment'
 import { ArrowUpRight, Eye, EyeOff, X } from 'lucide-react'
 import { formatTxAmount } from '@/lib/formatTxAmount'
 import { Amount, Pending, PendingRows, Row } from '@/components/ui/primitives'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { PortfolioSummary } from '@/components/PortfolioSummary'
 import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
+import { listed } from '@/lib/perpsMarkets'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
 import { timeLabel } from '@/lib/timeLabel'
 
@@ -45,13 +47,13 @@ const OLD_MS = 60_000
 /** The 24h change compares numbers read just now, never remembered ones. */
 const FRESH_MS = 5 * 60_000
 
-/** Something that waits for a tap before the rest of Home is any use: what it is, why, and the button. */
+/** Something that waits for a tap before the rest of Home is any use: what it is, why, and the button, if there is one. */
 function Prompt({ title, children, error, onDismiss, action }: {
   title: string
   children: ReactNode
   error?: string | null
   onDismiss?: () => void
-  action: ReactNode
+  action?: ReactNode
 }) {
   return (
     <section className="vw-prompt on-sand">
@@ -60,7 +62,7 @@ function Prompt({ title, children, error, onDismiss, action }: {
         <p className="veil-small">{children}</p>
         {error && <p role="alert" className="veil-error">{error}</p>}
       </div>
-      <div className="vw-prompt__go">{action}</div>
+      {action && <div className="vw-prompt__go">{action}</div>}
       {onDismiss && (
         <button type="button" className="vw-prompt__close" onClick={onDismiss} aria-label="Dismiss" title="Dismiss">
           <X size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -134,6 +136,19 @@ function DashboardPageContent() {
   // Swap and Pay screens cannot spend until they are moved.
   const contractXlm = home.contractXlm ?? 0
   const walletHeld = useMemo(() => movableWalletAssets(home.contractAssets ?? []), [home.contractAssets])
+
+  // Only a wallet set up for this website can be asked to move it from here.
+  const inWallet = [
+    ...walletHeld.map((asset) => `${formatTxAmount(asset.balance)} ${asset.code}`),
+    ...(contractXlm > 0 ? [`${formatTxAmount(contractXlm.toFixed(7))} XLM`] : []),
+  ]
+  const setup = useWalletSetup(inWallet.length > 0 ? walletAddress : null)
+  const elsewhere = setup === 'android-app' || setup === 'another-passkey' || setup === 'other-settings' ? setup : null
+  const canMove = setup !== 'reading' && !elsewhere
+  // Put away until the amounts change: there is nothing to do about it here, so it is said once.
+  const [putAway, setPutAway] = useState<string | null>(null)
+  const elsewhereKey = `veil_money_elsewhere_${walletAddress}`
+  useEffect(() => { setPutAway(walletLocal.getItem(elsewhereKey)) }, [elsewhereKey])
 
   // 24h change on the total. Recorded locally rather than fetched: Lens serves
   // a spot price and nothing historical, so this is the change in what the
@@ -369,7 +384,7 @@ function DashboardPageContent() {
         )}
 
         {/* XLM at the contract address, which nothing here can spend until it is moved */}
-        {contractXlm > 0 && !sweepDismissed && (
+        {contractXlm > 0 && canMove && !sweepDismissed && (
           <Prompt
             title="Funds in contract wallet"
             error={sweepError}
@@ -385,7 +400,7 @@ function DashboardPageContent() {
         )}
 
         {/* The same for USDC and other issued assets */}
-        {walletHeld.length > 0 && !moveDismissed && (
+        {walletHeld.length > 0 && canMove && !moveDismissed && (
           <Prompt
             title="Money in your wallet address"
             error={moveError}
@@ -402,6 +417,21 @@ function DashboardPageContent() {
             })}
           >
             Send, Swap and Pay use your spending wallet. Move this there to use it. You will be asked for your passkey.
+          </Prompt>
+        )}
+
+        {/* The same money when this website cannot sign for the wallet: where it can be used, and no button that would only fail. */}
+        {inWallet.length > 0 && elsewhere && putAway !== inWallet.join() && (
+          <Prompt
+            title={elsewhere === 'android-app' ? 'Money to use from your phone' : 'Money in your wallet address'}
+            onDismiss={() => { walletLocal.setItem(elsewhereKey, inWallet.join()); setPutAway(inWallet.join()) }}
+          >
+            {listed(inWallet)} {inWallet.length > 1 ? 'are' : 'is'} in this wallet&apos;s own address.{' '}
+            {elsewhere === 'android-app'
+              ? 'The Veil app on Android set this wallet up on Stellar, so only the app can move money out of it. Open it on your phone and tap Send. Your balance here counts this too.'
+              : elsewhere === 'another-passkey'
+                ? ANOTHER_PASSKEY_MESSAGE
+                : otherSettingsMessage(walletAddress!)}
           </Prompt>
         )}
 
@@ -556,21 +586,23 @@ function DashboardPageContent() {
         </div>
 
         {/* ── Where to go next ── */}
-        <div className="veil-panels vw-home-next">
-          <section className="veil-panel on-teal">
-            <h2 className="veil-h2">Earn on dollars you are not spending</h2>
-            <p className="veil-text">
-              Idle USDC can earn interest in the Blend pool. Nothing is deposited unless you approve it with your passkey.
-            </p>
-            <Link href="/earn" className="veil-link mt-auto">Open Earn <ArrowUpRight size={18} aria-hidden="true" /></Link>
-          </section>
-          <section className="veil-panel on-lilac">
-            <h2 className="veil-h2">Type what you want done</h2>
-            <p className="veil-text">
-              Try &ldquo;swap 10 XLM to USDC and send it to Ada&rdquo;. The agent prepares the transactions and you approve each one with your passkey.
-            </p>
-            <Link href="/agent" className="veil-link mt-auto">Open the agent <ArrowUpRight size={18} aria-hidden="true" /></Link>
-          </section>
+        <div className="veil-fit">
+          <div className="veil-panels vw-home-next">
+            <section className="veil-panel on-teal">
+              <h2 className="veil-h2">Earn on dollars you are not spending</h2>
+              <p className="veil-text">
+                Idle USDC can earn interest in the Blend pool. Nothing is deposited unless you approve it with your passkey.
+              </p>
+              <Link href="/earn" className="veil-link mt-auto">Open Earn <ArrowUpRight size={18} aria-hidden="true" /></Link>
+            </section>
+            <section className="veil-panel on-lilac">
+              <h2 className="veil-h2">Type what you want done</h2>
+              <p className="veil-text">
+                Try &ldquo;swap 10 XLM to USDC and send it to Ada&rdquo;. The agent prepares the transactions and you approve each one with your passkey.
+              </p>
+              <Link href="/agent" className="veil-link mt-auto">Open the agent <ArrowUpRight size={18} aria-hidden="true" /></Link>
+            </section>
+          </div>
         </div>
 
         {/* The routes the menu does not carry: the only way to reach Assets,

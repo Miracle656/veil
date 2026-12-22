@@ -21,6 +21,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 
 import SendPage from '../../app/send/page'
 import { USDC_TESTNET_ISSUER } from '../../lib/assets'
+import { forgetHome, homeOf, updateHome } from '../../lib/homeSnapshot'
 import { fetchPlatformFee, type PlatformFee } from '../../lib/platformFee'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
@@ -75,6 +76,71 @@ async function fill(amount = '12.5') {
   type(/^Amount in/, amount)
   await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
 }
+
+describe('Send, when the balances cannot be read', () => {
+  const WALLET = 'C' + 'A'.repeat(55)
+  const picker = () => screen.getByRole('button', { name: /^Pay with/ })
+  const said = (name: RegExp) => screen.findByText(name)
+  /** What Home read when it was last open. */
+  const homeRead = (spendingAccount = spending.publicKey()) => {
+    homeOf(WALLET)
+    updateHome(WALLET, { spending: spendingAccount, spendingXlm: 20, spendingAssets: [{ code: 'USDC', issuer: USDC_TESTNET_ISSUER, balance: '5.6006055' }] })
+  }
+  beforeEach(() => {
+    forgetHome()
+    horizon.loadAccount.mockRejectedValue(Object.assign(new Error('Too Many Requests'), { response: { status: 429 } }))
+  })
+  afterEach(() => jest.useRealTimers())
+
+  // Breaks: somebody with 5.60 USDC is shown XLM alone, at 0, as if it were all they had.
+  it('keeps what Home last read on offer, USDC first, and says that it is from the last time', async () => {
+    homeRead()
+    render(<SendPage />)
+    await said(/^Veil could not read your balances just now, so these are from the last time\./)
+    expect(picker().textContent).toContain('USDC')
+    expect(screen.getByText('5.6006 USDC available')).not.toBeNull()
+    fireEvent.click(picker())
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('USDC'), expect.stringContaining('XLM')])
+  })
+
+  it('says it cannot tell when nothing was read before, and claims no balance', async () => {
+    render(<SendPage />)
+    await said(/^Veil could not read your balances just now, so it cannot say what you can send\./)
+    expect(screen.queryByText(/available/)).toBeNull()
+    expect(document.body.textContent).not.toMatch(/0 XLM/)
+  })
+
+  it('does not take what Home read of another spending account for this one', async () => {
+    homeRead(Keypair.random().publicKey())
+    render(<SendPage />)
+    await said(/so it cannot say what you can send\./)
+    expect(document.body.textContent).not.toContain('5.6006')
+  })
+
+  it('reads again when asked, and by itself after a few seconds, and then says nothing more of it', async () => {
+    const answers = async () => ({ balances: [usdc, xlm], subentry_count: 1, num_sponsoring: 0, num_sponsored: 0 })
+    const first = render(<SendPage />)
+    await said(/could not read your balances/)
+    horizon.loadAccount.mockImplementation(answers)
+    fireEvent.click(button('Try again'))
+    await screen.findByText('100 USDC available')
+    expect(screen.queryByText(/could not read/)).toBeNull()
+    first.unmount()
+
+    horizon.loadAccount.mockRejectedValueOnce(new Error('Network Error'))
+    render(<SendPage />)
+    await said(/could not read your balances/)
+    await waitFor(() => expect(screen.queryByText('100 USDC available')).not.toBeNull(), { timeout: 4_500 })
+    expect(screen.queryByText(/could not read/)).toBeNull()
+  })
+
+  it('takes an account that is not on Stellar yet for an empty one', async () => {
+    horizon.loadAccount.mockRejectedValue(Object.assign(new Error('Not Found'), { response: { status: 404 } }))
+    render(<SendPage />)
+    await screen.findByText('0 XLM available')
+    expect(screen.queryByText(/could not read/)).toBeNull()
+  })
+})
 
 describe('Send', () => {
   it('shows Veil’s fee before anything is signed, and takes exactly that', async () => {
