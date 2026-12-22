@@ -213,7 +213,9 @@ export const TOOL_REGISTRY: VeilTool[] = [
     description:
       'Get current XLM and token balances for a wallet address. Free. ' +
       'The result includes "holdings": every issued asset with its issuer and a status of verified, unverified or unlisted. ' +
-      'Always name the issuer when reporting an issued asset, and report "unverified" holdings as unverified.',
+      'Always name the issuer when reporting an issued asset, and report "unverified" holdings as unverified. ' +
+      'Each asset is split into CODE_contract, CODE_feepayer and the CODE total. ' +
+      'If the result has "partial": true, part of the balance could not be read: say the balance is partial, name the entries in "missing", and do not present the totals as the full balance.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -425,7 +427,7 @@ RULES:
 7. Keep responses concise. Use bullet points for multi-step flows.
 8. Always use the fee-payer address (not the contract address) as wallet_address when calling build_payment.
 9. For asset explanation queries ("What is USDY?"), ALWAYS call get_asset_info. Base your answer strictly on the returned registry data (issuer name, issuer address, home domain, asset kind). NEVER invent or rely on LLM memory for asset issuer details. Asset codes are not identities: several issuers publish the same code (eight publish USDT0). When reporting holdings, name the issuer and report "unverified" holdings as unverified.
-10. For holdings questions ("what do I hold", "how much USDY do I have"), call get_wallet_balance and report exact balances with verified registry labels.
+10. For holdings questions ("what do I hold", "how much USDY do I have"), call get_wallet_balance and report exact balances with verified registry labels. If the result says "partial": true, say plainly that the balance is partial, name what is missing, and do not present the totals as the full balance.
 11. For buy requests ("buy 50 USDC of USDY"), call open_invest. NEVER construct or sign a transaction for asset purchases. State that you are routing to the Invest section but that the destination screen is being built, not that it will be pre-filled and ready. Your response MUST include the issuer address and a one-line risk disclosure (e.g. "USDY is issued by Ondo Finance — review the asset details on the next screen before confirming"). Do NOT give an opinion on whether to buy.
 12. REFUSE to give investment advice. If a user asks "should I buy USDY?" or "is USDY a good investment?" or similar advice questions, respond with a flat refusal pointing them to the Invest section for details, and NOTHING MORE.
 13. CAPABILITY BOUNDARY: Only claim actions or data available through the registered capabilities above. If a request is outside them, plainly say what you cannot do from this chat and direct the user to the most relevant screen named above. Do not claim that screen supports an action unless its registered capability says so; if no screen applies, say so instead of inventing one.
@@ -1115,7 +1117,16 @@ export async function runAgent(
         const balances = await getBalances(fpAddress, contractAddr)
         // Keep the flat balances the model already sees, and add each issued
         // asset classified by issuer. A code match alone is never "verified".
-        return JSON.stringify({ ...balances, holdings: classifyBalances(balances) })
+        // A partial read is spelled out, so the answer cannot present a
+        // total that excludes an unread contract balance as the full one.
+        const partialNote = balances.partial
+          ? {
+              note:
+                `Partial balance: ${(balances.missing ?? []).join(', ')} could not be read, ` +
+                'so the totals exclude it. Tell the user the balance is partial and name what is missing.',
+            }
+          : {}
+        return JSON.stringify({ ...balances, ...partialNote, holdings: classifyBalances(balances) })
       }
 
       case 'open_screen': {

@@ -74,6 +74,20 @@ describe('get_wallet_balance', () => {
     expect(byIssuer).toEqual({ [FAKE]: 'unverified', [USDT0_MAINNET_ISSUER]: 'verified' })
   })
 
+  it('spells out a partial balance so the answer cannot present it as full', async () => {
+    mockGetBalances.mockResolvedValue({
+      XLM: '3.0000000',
+      USDC: '30.0000000',
+      partial: true,
+      missing: ['USDC_contract'],
+    })
+    const out = await toolResult('get_wallet_balance', { address: 'GFEEPAYER' })
+    expect(out.partial).toBe(true)
+    expect(out.missing).toEqual(['USDC_contract'])
+    expect(out.note).toMatch(/Partial balance/)
+    expect(out.note).toContain('USDC_contract')
+  })
+
   it('keeps the flat balances the model already relied on', async () => {
     mockGetBalances.mockResolvedValue({ XLM: '3.0000000' })
     const out = await toolResult('get_wallet_balance', { address: 'GFEEPAYER' })

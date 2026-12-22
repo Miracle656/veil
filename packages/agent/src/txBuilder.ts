@@ -5,15 +5,10 @@ import {
   Asset,
   BASE_FEE,
   rpc as SorobanRpc,
-  Contract,
-  Account,
-  Keypair,
-  nativeToScVal,
-  scValToNative,
   StrKey,
 } from '@stellar/stellar-sdk'
 import { HORIZON_URL, NETWORK, NETWORK_PASSPHRASE, SOROBAN_RPC_URL, type StellarNetwork } from './network.js'
-import { getRegisteredAsset, isRegisteredIssuer, registeredAsset } from './assets.js'
+import { ALL_REGISTERED_ASSETS, registeredAsset } from './assets.js'
 
 // Network and endpoints come from one place (network.ts). Deciding them here
 // separately is how mainnet signing ended up paired with testnet Horizon.
@@ -210,66 +205,131 @@ export async function buildPayment(input: PaymentInput): Promise<string> {
 }
 
 /**
- * Fetch XLM + token balances.
- * @param feePayerAddress  G... classic account (Horizon)
+ * Balances as flat `CODE`, `CODE_contract`, `CODE_feepayer` and
+ * `CODE:ISSUER` entries (amounts are decimal strings), plus — only when a
+ * contract read failed — `partial: true` and `missing`, naming the contract
+ * balances that could not be read. A missing entry is absent, never a
+ * fabricated zero, and totals then cover only what was read.
+ */
+export interface WalletBalances {
+  [key: string]: string | boolean | string[] | undefined
+  partial?: boolean
+  missing?: string[]
+}
+
+const STROOPS_PER_UNIT = 10_000_000n
+
+/** Horizon decimal string ("12.3400000") to stroops, exactly. */
+function toStroops(balance: string): bigint {
+  const [whole, fraction = ''] = balance.split('.')
+  const sign = whole.startsWith('-') ? -1n : 1n
+  const digits = whole.replace('-', '') || '0'
+  return sign * (BigInt(digits) * STROOPS_PER_UNIT + BigInt(fraction.padEnd(7, '0').slice(0, 7) || '0'))
+}
+
+function fromStroops(stroops: bigint): string {
+  const sign = stroops < 0n ? '-' : ''
+  const abs = stroops < 0n ? -stroops : stroops
+  return `${sign}${abs / STROOPS_PER_UNIT}.${String(abs % STROOPS_PER_UNIT).padStart(7, '0')}`
+}
+
+/**
+ * Fetch XLM + token balances from both places money can sit.
+ * @param feePayerAddress  G... spending account (Horizon)
  * @param contractAddress  C... Soroban wallet contract (Soroban RPC) — optional
  *
- * Returns balances with XLM split into:
- *   XLM_contract   — native XLM held in the smart wallet contract
- *   XLM_feepayer   — native XLM in the fee-payer classic account
- *   XLM            — combined total
- *   plus any token balances (e.g. USDC:ISSUER)
+ * For XLM and for every asset registered on the current network (pinned by
+ * issuer, never matched on code alone — issue #821), the result splits the
+ * balance the same way:
+ *   CODE_contract   — held in the smart wallet contract
+ *   CODE_feepayer   — held in the spending classic account
+ *   CODE            — combined total (`CODE:ISSUER` carries the same total,
+ *                     so classifyBalances classifies the whole holding)
+ * Unregistered or impostor-issuer spending balances keep their
+ * `CODE:ISSUER` entry and are never aliased to a registered code.
+ *
+ * Without a contract address only the spending account is read, as before.
+ * With one, a failed contract read does not hide behind a zero: that
+ * `CODE_contract` entry is absent, `partial` is true and `missing` names it.
  */
 export async function getBalances(
   feePayerAddress: string,
   contractAddress?: string,
-): Promise<Record<string, string>> {
-  const result: Record<string, string> = {}
+): Promise<WalletBalances> {
+  const result: WalletBalances = {}
+  const registry = ALL_REGISTERED_ASSETS.filter((entry) => entry.network === NETWORK).map(
+    (entry) => entry.asset,
+  )
 
-  // ── 1. Fee-payer G... account via Horizon ────────────────────────────────
+  // ── 1. Spending G... account via Horizon ─────────────────────────────────
   const account = await horizon.loadAccount(feePayerAddress)
-  let feePayerXlm = 0
+  let feePayerXlm = 0n
+  const spending = new Map<string, bigint>()
   for (const balance of account.balances) {
     if (balance.asset_type === 'native') {
-      feePayerXlm = parseFloat(balance.balance)
-      result['XLM_feepayer'] = balance.balance
+      feePayerXlm = toStroops(balance.balance)
     } else {
-      const code = (balance as any).asset_code
-      const issuer = (balance as any).asset_issuer
-      const key = `${code}:${issuer}`
-      result[key] = balance.balance
-      const registered = getRegisteredAsset(code)
-      if (registered && isRegisteredIssuer(code, issuer)) {
-        result[registered.code] = balance.balance
+      const code = (balance as any).asset_code as string
+      const issuer = (balance as any).asset_issuer as string
+      const entry = registeredAsset(code, NETWORK)
+      if (entry && entry.issuer === issuer) {
+        spending.set(entry.code, toStroops(balance.balance))
+      } else {
+        // Unlisted, or a registered code from the wrong issuer: keep it
+        // under its own issuer, never under the bare registered code.
+        result[`${code}:${issuer}`] = balance.balance
       }
     }
   }
 
   // ── 2. Smart wallet C... contract via Soroban RPC ────────────────────────
-  let contractXlm = 0
+  // One SAC balance read per asset: native XLM plus each registered asset
+  // at its pinned issuer. No entry means an empty balance, not a failure.
+  const contract = new Map<string, bigint>()
+  const missing: string[] = []
   if (contractAddress) {
-    try {
-      const rpcUrl = SOROBAN_RPC_URL
-      const rpc = new SorobanRpc.Server(rpcUrl)
-      const sacAddress = Asset.native().contractId(networkPassphrase)
-      const sacContract = new Contract(sacAddress)
-      const dummyKp = Keypair.random()
-      const dummyAcct = new Account(dummyKp.publicKey(), '0')
-      const tx = new TransactionBuilder(dummyAcct, { fee: BASE_FEE, networkPassphrase })
-        .addOperation(sacContract.call('balance', nativeToScVal(contractAddress, { type: 'address' })))
-        .setTimeout(30)
-        .build()
-      const sim = await rpc.simulateTransaction(tx)
-      if (!SorobanRpc.Api.isSimulationError(sim)) {
-        const ret = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
-        if (ret) contractXlm = Number(scValToNative(ret.retval) as bigint) / 10_000_000
+    const rpc = new SorobanRpc.Server(SOROBAN_RPC_URL)
+    const reads: { code: string; asset: Asset }[] = [
+      { code: 'XLM', asset: Asset.native() },
+      ...registry.map((entry) => ({ code: entry.code, asset: new Asset(entry.code, entry.issuer) })),
+    ]
+    const settled = await Promise.allSettled(
+      reads.map((read) => rpc.getSACBalance(contractAddress, read.asset, networkPassphrase)),
+    )
+    settled.forEach((outcome, i) => {
+      if (outcome.status === 'fulfilled') {
+        contract.set(reads[i].code, BigInt(outcome.value.balanceEntry?.amount ?? '0'))
+      } else {
+        missing.push(`${reads[i].code}_contract`)
       }
-      result['XLM_contract'] = contractXlm.toFixed(7)
-    } catch { /* contract has no balance yet */ }
+    })
   }
 
-  // ── 3. Combined XLM total ─────────────────────────────────────────────────
-  result['XLM'] = (feePayerXlm + contractXlm).toFixed(7)
+  // ── 3. Split + total per asset ───────────────────────────────────────────
+  const putSplit = (code: string, feepayer: bigint, issuer?: string) => {
+    const contractAmount = contract.get(code)
+    result[`${code}_feepayer`] = fromStroops(feepayer)
+    if (contractAmount !== undefined) result[`${code}_contract`] = fromStroops(contractAmount)
+    const total = fromStroops(feepayer + (contractAmount ?? 0n))
+    result[code] = total
+    if (issuer) result[`${code}:${issuer}`] = total
+  }
 
+  putSplit('XLM', feePayerXlm)
+  for (const entry of registry) {
+    const feepayer = spending.get(entry.code)
+    const contractAmount = contract.get(entry.code)
+    // Skip an asset held nowhere; a failed read still shows, so the known
+    // spending side is reported next to the partial flag naming the rest.
+    if (feepayer === undefined && !contractAmount && !missing.includes(`${entry.code}_contract`)) {
+      continue
+    }
+    putSplit(entry.code, feepayer ?? 0n, entry.issuer)
+  }
+
+  if (missing.length > 0) {
+    result.partial = true
+    result.missing = missing
+  }
   return result
 }
