@@ -34,7 +34,7 @@ import { inclusionFee } from './fees'
 import { getNetwork, getNetworkName, getUsdcIssuer } from './network'
 import { requirePasskey } from './passkeyAuth'
 import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
-import { ensureWalletDeployed, getDeploymentState } from './walletDeployment'
+import { ensureWalletDeployed, getUsableDeployment } from './walletDeployment'
 import { invokeAsWallet } from './walletInvoke'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
@@ -135,7 +135,7 @@ export async function previewInvoke(request: InvokeRequest, wallet: string, app:
   // A call the wallet must approve needs the wallet to exist on chain. A wallet is deployed on first
   // use, and this may be that first use: say so now, and deploy when the person approves.
   const needsSetup =
-    reading.approvals.some((a) => a.signer === 'wallet') && (await getDeploymentState(wallet)) === 'undeployed'
+    reading.approvals.some((a) => a.signer === 'wallet') && (await getUsableDeployment(wallet)) === 'undeployed'
 
   const stroops = BigInt(ok.minResourceFee ?? '0') + BigInt(inclusionFee())
   const feeXlm = (Number(stroops) / 1e7).toFixed(7).replace(/0+$/, '').replace(/\.$/, '')

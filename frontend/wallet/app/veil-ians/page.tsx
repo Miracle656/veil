@@ -21,7 +21,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useInvisibleWallet } from '@veil/sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { walletConfig } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
@@ -47,6 +49,7 @@ const FEATURED = 11
 
 export default function VeilIansPage() {
   useInactivityLock()
+  const { deploy } = useInvisibleWallet(walletConfig)
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [checkedWallet, setCheckedWallet] = useState(false)
@@ -173,6 +176,7 @@ export default function VeilIansPage() {
             walletAddress,
             feePayerKeypair: getFeePayerKeypair(),
             amountStroops: buyer.topUpStroops,
+            deploy,
           })
         }
         setStep('working')

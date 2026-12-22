@@ -2,8 +2,8 @@
  * Deploy-on-first-use for the web wallet.
  *
  * A Veil wallet address is a pure function of the factory, the network and the
- * passkey's public key, so it exists — and can receive — before the contract
- * does. Creation therefore no longer deploys. It used to, which on mainnet meant
+ * passkey's public key, so it is known before the contract is on chain.
+ * Creation therefore no longer deploys. It used to, which on mainnet meant
  * a brand new user was told to fund a signer account they had never heard of
  * before they could have a wallet at all. Mobile never had that wall because it
  * already worked this way; the web now matches it.
@@ -12,13 +12,22 @@
  * answer: spending the contract's own balance, signing for a dApp, and changing
  * signers. Those call `ensureWalletDeployed` first. Sending from the spending
  * (fee-payer) account does not touch the contract and needs none of this.
+ *
+ * On mainnet, "it is deployed" is not enough for them: the contract must also
+ * have Veil's own settings for this website (./walletSetup.ts). Until it does,
+ * they stop, the Names and Veil-ians top-ups move no USDC to it, and Receive
+ * and "Wallet created" give the spending address instead of its address.
  */
 
 import { Address, Horizon, rpc as SorobanRpc, xdr } from '@stellar/stellar-sdk'
 import { createKeypairSigner, type TransactionSigner } from '@veil/sdk'
 
-import { getNetwork } from './network'
+import { getNetwork, walletConfig } from './network'
 import { peekFeePayerKeypair } from './feePayer'
+import { rpcOptions } from './rpcOptions'
+import { WRONG_PLATFORM_ERROR_MESSAGE } from './platformLimitation'
+import { VEIL_RP_ID, VEIL_WEB_ORIGIN, readWalletSetup, type WalletSetup } from './walletSetup'
+import { walletLocal } from './walletStorage'
 
 export type DeploymentState = 'deployed' | 'undeployed' | 'unknown'
 
@@ -37,6 +46,29 @@ export class WalletNotActivatedError extends Error {
     this.name = 'WalletNotActivatedError'
   }
 }
+
+/** The wallet is on mainnet, but this website cannot sign for it, so what needs it stops. */
+export class WalletSettingsError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'WalletSettingsError'
+  }
+}
+
+export const otherSettingsMessage = (address: string) =>
+  `This wallet is not set up with Veil's settings for this website. Do not send money to ${address}. Receive with your spending address instead.`
+
+export const ANOTHER_PASSKEY_MESSAGE =
+  "This browser's passkey is not one of this wallet's passkeys. Open Veil on the device you use for this wallet, or recover it here."
+
+export const WALLET_NOT_READ_MESSAGE =
+  'Veil could not read your wallet on Stellar just now, so it stopped here. Try again in a moment.'
+
+export const SETUP_NOT_SEEN_MESSAGE =
+  "Your wallet's setup has not shown on Stellar yet, so Veil stopped here. Try again in a minute."
+
+export const SETUP_ELSEWHERE_MESSAGE =
+  `Veil sets up mainnet wallets only at ${VEIL_RP_ID}, and this page is somewhere else, so nothing was set up.`
 
 /**
  * Whether the wallet contract exists on chain.
@@ -77,7 +109,7 @@ export function classifyContractDataError(err: unknown): DeploymentState {
 export async function getDeploymentState(address: string | null): Promise<DeploymentState> {
   if (!address || !address.startsWith('C')) return 'unknown'
   try {
-    const server = new SorobanRpc.Server(getNetwork().rpcUrl)
+    const server = new SorobanRpc.Server(getNetwork().rpcUrl, rpcOptions(getNetwork().rpcUrl))
     // getLedgerEntries, not getContractData: the SDK's getContractData rejects with the same plain
     // `{ code: 404 }` object for a missing contract and for a failed request, so the two cannot be
     // told apart there. Here a missing contract is an empty answer, and only a failure throws.
@@ -96,19 +128,87 @@ export async function getDeploymentState(address: string | null): Promise<Deploy
   }
 }
 
+/** The wallet at `address` on mainnet, checked against this browser's passkey. */
+export async function getWalletSetup(address: string): Promise<WalletSetup> {
+  try {
+    const server = new SorobanRpc.Server(getNetwork().rpcUrl, rpcOptions(getNetwork().rpcUrl))
+    return await readWalletSetup(address, server, walletLocal.getItem('invisible_wallet_public_key'))
+  } catch {
+    return 'unknown'
+  }
+}
+
+/**
+ * `getDeploymentState` for anything about to rely on the wallet. On mainnet
+ * `deployed` also means set up for this website with this browser's passkey,
+ * and any other wallet that is there throws, with words for the screen.
+ */
+export async function getUsableDeployment(address: string | null): Promise<DeploymentState> {
+  if (!address || getNetwork().name !== 'mainnet') return getDeploymentState(address)
+  switch (await getWalletSetup(address)) {
+    case 'this-website':
+      return 'deployed'
+    case 'not-set-up':
+      return 'undeployed'
+    case 'unknown':
+      return 'unknown'
+    case 'android-app':
+      throw new WalletSettingsError(WRONG_PLATFORM_ERROR_MESSAGE)
+    case 'another-passkey':
+      throw new WalletSettingsError(ANOTHER_PASSKEY_MESSAGE)
+    case 'other-settings':
+      throw new WalletSettingsError(otherSettingsMessage(address))
+  }
+}
+
+/** Whether `deploy` would write Veil's own settings: it takes them from the config, or else from the page (sdk/src/core.ts). */
+function deploysVeilSettings(): boolean {
+  const rpId = walletConfig.rpId ?? window.location.hostname
+  const origin = walletConfig.origin ?? window.location.origin
+  return rpId === VEIL_RP_ID && origin === VEIL_WEB_ORIGIN
+}
+
+/** How often, and how far apart in ms, a wallet that was just set up is looked for. */
+const SETUP_READS = 5
+const SETUP_READ_GAP = 1_500
+
+/**
+ * The factory's refusal to set a wallet up twice: AlreadyDeployed, in
+ * contracts/factory/src/lib.rs. Only the error itself counts, not one named in
+ * the event log after it.
+ */
+const ALREADY_THERE = /HostError: Error\(Contract, #3\)/
+
+/** Resolves once the wallet that was just set up can be read, with Veil's settings. */
+async function waitUntilUsable(address: string): Promise<void> {
+  for (let read = 0; read < SETUP_READS; read++) {
+    if (read > 0) await new Promise((resolve) => setTimeout(resolve, SETUP_READ_GAP))
+    if ((await getUsableDeployment(address)) === 'deployed') return
+  }
+  throw new Error(SETUP_NOT_SEEN_MESSAGE)
+}
+
 /**
  * Deploy the wallet contract if it is not already on chain.
  *
  * `deploy` comes from the wallet hook, which a plain module cannot reach. It is
- * idempotent at the SDK level (an already-deployed wallet resolves rather than
- * throws), so calling this when the state is merely `unknown` is safe.
+ * safe to call when the state is merely `unknown`: a wallet that is there is not
+ * set up twice, and the factory's refusal is taken as "it is there".
+ *
+ * On mainnet it resolves only once the wallet has been read there with Veil's
+ * settings for this website, so money may be moved to it after this and not
+ * before. A wallet that cannot be read stops it.
  */
 export async function ensureWalletDeployed(
   deploy: (signer: TransactionSigner) => Promise<unknown>,
   address: string | null,
 ): Promise<void> {
   if (!address) throw new Error('No wallet address in this session. Unlock the wallet again.')
-  if ((await getDeploymentState(address)) === 'deployed') return
+  const mainnet = getNetwork().name === 'mainnet'
+  const state = await getUsableDeployment(address)
+  if (state === 'deployed') return
+  if (mainnet && state === 'unknown') throw new Error(WALLET_NOT_READ_MESSAGE)
+  if (mainnet && !deploysVeilSettings()) throw new Error(SETUP_ELSEWHERE_MESSAGE)
 
   const feePayer = peekFeePayerKeypair()
   if (!feePayer) throw new WalletNotActivatedError(null)
@@ -127,9 +227,16 @@ export async function ensureWalletDeployed(
     await deploy(createKeypairSigner(feePayer))
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    if (/insufficient|underfunded|balance|txInsufficientFee/i.test(message)) {
-      throw new WalletNotActivatedError(feePayer.publicKey())
+    // Refused because the wallet is there, even if a read does not show it yet.
+    if (!ALREADY_THERE.test(message)) {
+      // It may have been set up meanwhile, such as from another tab.
+      if (mainnet && (await getUsableDeployment(address)) === 'deployed') return
+      if (/insufficient|underfunded|balance|txInsufficientFee/i.test(message)) {
+        throw new WalletNotActivatedError(feePayer.publicKey())
+      }
+      throw err
     }
-    throw err
   }
+
+  if (mainnet) await waitUntilUsable(address)
 }

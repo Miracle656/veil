@@ -17,6 +17,8 @@ Veil uses a **two-account model** on Stellar:
 
 Horizon only works with classic `G...` accounts — Soroban contract addresses (`C...`) cannot be loaded via `loadAccount`. All sends, swaps, and fee payments go through the fee-payer account. The wallet contract is queried separately via Soroban RPC.
 
+The wallet contract is set up the first time something needs it, not at creation. On mainnet, Receive and "Wallet created" show its address, and the Names and Veil-ians top-ups move USDC to it, only once `lib/walletSetup.ts` has read it on Stellar with Veil's own settings for this website. Until then those two screens give the spending address (`G...`) to receive with.
+
 ---
 
 ## Project structure

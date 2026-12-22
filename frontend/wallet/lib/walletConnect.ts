@@ -65,7 +65,7 @@ import {
 } from '@veil/sdk'
 import { derToRawSignature, hexToUint8Array } from '@veil/utils'
 import { getNetwork } from './network'
-import { WalletNotActivatedError, getDeploymentState } from './walletDeployment'
+import { WalletNotActivatedError, getUsableDeployment } from './walletDeployment'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const SESSION_STORAGE_KEY = 'veil_walletconnect_sessions'
@@ -405,7 +405,7 @@ async function signXdrPayload(
   // runs on chain. Wallets are deployed on first use now, so stop here with
   // a sentence about what to do, instead of asking for a passkey signature
   // the network is guaranteed to reject.
-  if ((await getDeploymentState(walletAddress)) === 'undeployed') {
+  if ((await getUsableDeployment(walletAddress)) === 'undeployed') {
     throw new WalletNotActivatedError(feePayerKeypair.publicKey())
   }
 

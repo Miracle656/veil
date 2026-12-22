@@ -13,6 +13,7 @@ import { fetchPrice } from '@/lib/fetchPrice'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
 import { getNetworkName } from '@/lib/network'
 import { getAssetIssuer } from '@/lib/assets'
+import { useContractAddress } from '@/hooks/useContractAddress'
 
 /** Issued assets a payment request can ask for, when live on the active network. */
 const REQUESTABLE_CODES = ['USDC', 'USDT0'] as const
@@ -296,12 +297,28 @@ function ContractRow({ address }: { address: string }) {
   )
 }
 
+/** The contract row's place while its address is not shown. Nothing to copy. */
+function ContractRowLater({ line }: { line: string }) {
+  return (
+    <div className="vw-contract-row vw-contract-row--later" role="status">
+      <span style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+        <span className="vw-contract-row__badge"><HexagonIcon /></span>
+        <span style={{ minWidth: 0 }}>
+          <span style={{ display: 'block', fontSize: 14, fontWeight: 600 }}>Contract address</span>
+          <span className="vw-recv-auto__body" style={{ display: 'block', marginTop: 1 }}>{line}</span>
+        </span>
+      </span>
+    </div>
+  )
+}
+
 export default function ReceivePage() {
   const router = useRouter()
   const [contractAddress, setContractAddress] = useState<string | null>(null)
   const [feePayerAddress, setFeePayerAddress] = useState<string | null>(null)
   const [selectedAssetCode, setSelectedAssetCode] = useState<string>('XLM')
   const [requestedAmount, setRequestedAmount] = useState<string>('')
+  const contract = useContractAddress(contractAddress)
 
   // Only assets that exist on this network can be requested, and each one's
   // issuer comes from the verified registry — never typed, never inferred.
@@ -412,7 +429,9 @@ export default function ReceivePage() {
             </div>
 
             <div className="vw-recv-side">
-              {contractAddress && <ContractRow address={contractAddress} />}
+              {contractAddress && (contract.show
+                ? <ContractRow address={contractAddress} />
+                : <ContractRowLater line={contract.line} />)}
 
               {/* Testnet only, like the page it opens (docs/CCTP_DEPOSIT.md). */}
               {networkName === 'testnet' && (
