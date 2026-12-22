@@ -303,6 +303,15 @@ describe('with the passkey', () => {
   const realFetch = globalThis.fetch
   afterEach(() => void Object.assign(globalThis, { fetch: realFetch }))
 
+  // Node 20's WebCrypto refuses jsdom's ArrayBuffer, which is not its own, but takes a view of it.
+  const view = (x: unknown) => (Object.prototype.toString.call(x) === '[object ArrayBuffer]' ? new Uint8Array(x as ArrayBuffer) : x)
+  beforeEach(() => {
+    for (const name of ['digest', 'importKey', 'verify'] as const) {
+      const real = (crypto.subtle[name] as (...args: unknown[]) => Promise<never>).bind(crypto.subtle)
+      jest.spyOn(crypto.subtle, name).mockImplementation((...args: unknown[]) => real(...args.map(view)))
+    }
+  })
+
   /** Recovers WALLET with a passkey that makes `itsKey`, whose account is on Stellar. */
   async function recovered() {
     jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue({
