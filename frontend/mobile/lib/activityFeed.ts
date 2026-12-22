@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { AppState, type NativeEventSubscription } from 'react-native';
 
+import { assetCodeForContractId } from './assets';
 import { getNetwork } from './network';
 import { routedWraithUrl } from './wraithBase';
 
@@ -15,6 +16,8 @@ export interface TxRecord {
   timestamp: number;
   hash?: string;
   memo?: string;
+  /** SAC contract id the indexer reported, kept so an unregistered token stays identifiable. */
+  contractId?: string;
   // swap-specific
   destAmount?: string;
   destAsset?: string;
@@ -72,7 +75,7 @@ function notify(): void {
 
 // ── Wraith API helpers ──────────────────────────────────────────────────────
 
-interface WraithTransfer {
+export interface WraithTransfer {
   id: number;
   eventType: string;
   fromAddress: string | null;
@@ -88,21 +91,43 @@ interface WraithResponse {
   transfers: WraithTransfer[];
 }
 
-function wraithTransferToTxRecord(t: WraithTransfer, userAddress: string): TxRecord {
+/**
+ * Map one indexer transfer to a feed record.
+ *
+ * The asset comes from the transfer's `contractId`, resolved through the
+ * verified registry in `lib/assets.ts` (pinned by issuer, per network) —
+ * never assumed to be XLM. A contract no registered asset derives gets a
+ * short neutral label and keeps its contract id on the record, so an unknown
+ * token is shown as unknown rather than mislabelled as the native asset.
+ *
+ * The amount is formatted exactly as `lib/horizonActivity.ts` formats a
+ * Horizon amount (grouped, at most four fraction digits), because
+ * `movementKey` joins hash, type, counterparty, amount and asset: the same
+ * payment arriving from both sources only dedupes when both rows spell the
+ * amount and asset the same way. `5.0000000`/`XLM` against Horizon's
+ * `5`/`USDC` could never match, so one payment was listed twice.
+ *
+ * A path-payment row carries only this one leg — the indexer sends no second
+ * amount or asset — so it is shown as the transfer it is. Inventing a swap
+ * with the same amount and asset on both sides would put made-up figures in
+ * the user's history.
+ */
+export function wraithTransferToTxRecord(
+  t: WraithTransfer,
+  userAddress: string,
+  network: 'mainnet' | 'testnet' = getNetwork().name,
+): TxRecord {
   const isSent =
     t.fromAddress !== null &&
     t.fromAddress.toUpperCase() === userAddress.toUpperCase();
 
-  // Detect swap events from the Wraith eventType
-  const isSwap =
-    t.eventType === 'path_payment' ||
-    t.eventType === 'path_payment_strict_send' ||
-    t.eventType === 'path_payment_strict_receive';
-
-  // Parse amount safely (fall back to '0' if missing or invalid)
+  // Parse amount safely (fall back to '0' if missing or invalid). The indexer
+  // reports raw stroops; Horizon reports a decimal string its `fmt` trims to
+  // a grouped number with at most four fraction digits — mirror that here.
   const rawAmount = t.amount ?? '0';
   const numericAmount = Number(rawAmount);
   const safeAmount = Number.isFinite(numericAmount) ? Math.abs(numericAmount) / 10_000_000 : 0;
+  const amount = safeAmount.toLocaleString('en-US', { maximumFractionDigits: 4 });
 
   // Parse timestamp safely
   let timestamp = 0;
@@ -111,33 +136,24 @@ function wraithTransferToTxRecord(t: WraithTransfer, userAddress: string): TxRec
     if (Number.isFinite(ts)) timestamp = Math.floor(ts / 1000);
   }
 
-  if (isSwap) {
-    return {
-      id: `w-${t.id}`,
-      type: 'swapped',
-      amount: safeAmount.toFixed(7),
-      asset: 'XLM',
-      counterparty: isSent
-        ? t.toAddress ?? 'unknown'
-        : t.fromAddress ?? 'unknown',
-      timestamp,
-      hash: t.txHash,
-      // Swap-specific fields (Wraith may not provide destAmount/destAsset)
-      destAmount: safeAmount.toFixed(7),
-      destAsset: 'XLM',
-    };
-  }
+  const knownCode = t.contractId ? assetCodeForContractId(t.contractId, network) : null;
+  const asset =
+    knownCode ??
+    (t.contractId
+      ? `Unknown token ${t.contractId.slice(0, 4)}\u2026${t.contractId.slice(-4)}`
+      : 'Unknown token');
 
   return {
     id: `w-${t.id}`,
     type: isSent ? 'sent' : 'received',
-    amount: safeAmount.toFixed(7),
-    asset: 'XLM',
+    amount,
+    asset,
     counterparty: isSent
       ? t.toAddress ?? 'unknown'
       : t.fromAddress ?? 'unknown',
     timestamp,
     hash: t.txHash,
+    ...(t.contractId ? { contractId: t.contractId } : {}),
   };
 }
 
