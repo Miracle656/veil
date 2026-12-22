@@ -48,7 +48,9 @@ jobs:
 
       # ── Install Node dependencies (stellar-sdk for smoke script) ──────────
       - name: Install stellar-sdk
-        run: npm install @stellar/stellar-sdk
+        run: |
+          npm install --no-save @stellar/stellar-sdk@^14.6.1
+          node -p "require('@stellar/stellar-sdk/package.json').version"
 
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
@@ -168,7 +170,6 @@ jobs:
               Keypair,
               Horizon,
               TransactionBuilder,
-              Networks,
               Operation,
               Asset,
               BASE_FEE,
@@ -178,8 +179,7 @@ jobs:
             // stellar-sdk v12 moved the Horizon client under the Horizon
             // namespace. A bare Server is undefined, so constructing it threw
             // 'Server is not a constructor' and failed this job every night.
-            // The install step above is unpinned, so it broke on the day v12
-            // published: the check was broken, not the wallet.
+            // Pinning ^14.6.1 above keeps the Horizon.Server API stable.
             const server = new Horizon.Server(horizonUrl);
 
             const senderKp = Keypair.fromSecret(process.env.SENDER_SECRET);
@@ -187,6 +187,12 @@ jobs:
 
             async function main() {
               const account = await server.loadAccount(senderKp.publicKey());
+              const recipientBefore = await server.loadAccount(recipientPublic);
+              const beforeXlm = recipientBefore.balances.find(
+                (b) => b.asset_type === 'native'
+              );
+              if (!beforeXlm) throw new Error('No XLM balance found on recipient before payment');
+              const beforeBalance = parseFloat(beforeXlm.balance);
 
               const tx = new TransactionBuilder(account, {
                 fee: BASE_FEE,
@@ -207,7 +213,7 @@ jobs:
               console.log('Transaction hash:', result.hash);
               console.log('Ledger:', result.ledger);
 
-              // Verify via Horizon that the recipient received funds.
+              // Verify via Horizon that the recipient received the 1 XLM payment.
               const recipientAccount = await server.loadAccount(recipientPublic);
               const xlmBalance = recipientAccount.balances.find(
                 (b) => b.asset_type === 'native'
@@ -215,9 +221,10 @@ jobs:
               if (!xlmBalance) throw new Error('No XLM balance found on recipient');
 
               const balance = parseFloat(xlmBalance.balance);
-              console.log('Recipient XLM balance:', balance);
-              if (balance < 1) {
-                throw new Error('Expected recipient balance >= 1 XLM, got ' + balance);
+              const received = Number((balance - beforeBalance).toFixed(7));
+              console.log('Recipient XLM balance:', balance, '(+' + received + ' XLM)');
+              if (received < 1) {
+                throw new Error('Expected recipient balance to increase by >= 1 XLM, got ' + received);
               }
               console.log('SMOKE TEST PASSED');
             }
