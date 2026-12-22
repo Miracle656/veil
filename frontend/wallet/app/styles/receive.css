@@ -105,6 +105,9 @@
   transition: border-color 120ms var(--ease), transform 120ms var(--ease);
 }
 .vw-contract-row:active { transform: scale(0.97); }
+/* Before the address is shown: words, not a button. */
+.vw-contract-row--later { cursor: default; }
+.vw-contract-row--later:active { transform: none; }
 .vw-contract-row__badge {
   width: 34px;
   height: 34px;
