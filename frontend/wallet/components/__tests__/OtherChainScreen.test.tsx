@@ -227,6 +227,9 @@ const paste = () => within(screen.getByRole('region', { name: 'Already sent it?'
 /** On mainnet, the place above the form for a transfer that has not arrived. */
 const earlier = () => within(screen.getByRole('region', { name: /^Your earlier transfers?$/ }))
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
+/** The mainnet chains in the dialog that are not open, while these are. */
+const soon = (...open: string[]) =>
+  MAINNET_SOURCE_CHAINS.filter(({ name }) => !open.includes(name)).map(({ name }) => `${name}Soon, not available yet`)
 const chainOnTicket = () => ticket().getByRole('button', { name: /^From/ }).textContent
 const notes = () => screen.queryAllByText(/has not arrived yet/).map((p) => p.textContent)
 /** A spending account (G…) that already trusts the USDC of `issuer`. */
@@ -513,8 +516,8 @@ describe('on mainnet', () => {
     expect(asked).toEqual([])
   })
 
-  it('offers Base alone, as real USDC, while Veil lists only that', async () => {
-    evmWallet()
+  it('offers Base alone, as real USDC, while Veil lists only that, and shows the other eight as coming', async () => {
+    const { methods } = evmWallet()
     render(<OtherChainPage />)
     await connect()
     expect(chainOnTicket()).toContain('Base')
@@ -525,8 +528,15 @@ describe('on mainnet', () => {
 
     fireEvent.click(ticket().getByRole('button', { name: /^From/ }))
     const picker = within(screen.getByRole('dialog'))
-    expect(picker.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Base0.013% fee'])
+    expect(picker.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Base0.013% fee', ...soon('Base')])
     expect(picker.queryByRole('link')).toBeNull()
+
+    // Pressing one does nothing: the ticket stays on Base, and the EVM wallet is not asked to move.
+    const before = [...methods]
+    fireEvent.click(picker.getByText('Ethereum'))
+    expect(screen.queryByRole('dialog')).not.toBeNull()
+    expect(chainOnTicket()).toContain('Base')
+    expect(methods).toEqual(before)
   })
 
   it('offers exactly the chains Veil lists, starting on one of them', async () => {
@@ -545,7 +555,7 @@ describe('on mainnet', () => {
     await waitFor(() => expect(chainOnTicket()).toContain('Arbitrum'))
     fireEvent.click(ticket().getByRole('button', { name: /^From/ }))
     const picker = within(screen.getByRole('dialog'))
-    expect(picker.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Arbitrum0.014% fee', 'PolygonNo fee'])
+    expect(picker.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Arbitrum0.014% fee', 'PolygonNo fee', ...soon('Arbitrum', 'Polygon')])
     fireEvent.click(picker.getByRole('button', { name: /^Polygon/ }))
     expect(chainOnTicket()).toContain('Polygon')
 

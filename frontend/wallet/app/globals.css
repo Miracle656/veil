@@ -448,6 +448,16 @@ dialog.veil-sheet[open] { animation: veil-enter 320ms var(--ease) backwards; }
 .veil-sheet__list button > span > span.text-up { color: var(--up); }
 .veil-sheet__list button > span > span.text-down { color: var(--down); }
 .veil-sheet__list button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+/* A row that cannot be chosen yet: words, not a button, ending where the others' words do before their tick. */
+.veil-sheet__list .is-soon { display: flex; align-items: center; gap: 14px; padding: 14px 34px 14px 0; }
+.veil-sheet__list .is-soon strong { flex: 1; min-width: 0; }
+.veil-sheet__list .is-soon > .is-end > span { font-size: 0.9375rem; }
+@media (max-width: 480px) { .veil-sheet__list .is-soon { gap: 10px; padding-right: 30px; } }
+/* A chain that is not open yet, there and in the DeFi screens' lists. Positioned, to hold the words only a screen reader hears. */
+.is-soon { position: relative; color: var(--muted); cursor: default; }
+/* Its mark in greys, drawn together so that a dark one and a pale one both stay readable on the ground they are on. */
+.is-soon > svg { filter: grayscale(1) contrast(0.5) brightness(0.9); opacity: 0.7; }
+.on-ink .is-soon > svg { filter: grayscale(1) contrast(0.5) brightness(1.4); opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) { dialog.veil-sheet[open] { animation: none; } }
 
 /* ── Fields ───────────────────────────────────────────────────────────── */

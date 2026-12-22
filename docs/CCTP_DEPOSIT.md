@@ -154,8 +154,13 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   too, testnet unless said.
 - **The chains the server has open.** `lib/cctpChains.ts` knows nine mainnet
   chains ([below](#circles-contracts-and-the-chains)). `CCTP_MAINNET_CHAINS`
-  says which of them are open, and Base alone is while it is not set. The page,
-  Receive and the DeFi screens show the chains the route lists, and no others.
+  says which of them are open, and Base alone is while it is not set. The page
+  and Receive offer the chains the route lists, and no others. The dialog, the
+  DeFi overview and the Cross-chain page also show the rest of the nine below
+  them, greyed and marked "Soon". Those rows are words, not buttons: no mouse,
+  finger or key can choose one, and a screen reader hears "not available yet".
+  A chain the route starts to list moves up by itself. While mainnet is closed,
+  or Veil cannot be reached, no chain is marked "Soon".
 - **Only at https://app.useveilapp.xyz.** The site a wallet is set up for is
   that one. The route answers the recipient check and wallet setup only when the
   request's `Origin` header is exactly that address (403, `code: 'wrong-site'`).
@@ -444,8 +449,8 @@ saying that it was not tried. Only then call mainnet deposits live.
 ### Opening another chain
 
 One chain at a time, once Base has been tried. The page offers only open chains,
-so opening one opens it for everyone. The first transfer from it is the owner's,
-straight after, before anybody is told of it.
+and marks the others "Soon", so opening one opens it for everyone. The first
+transfer from it is the owner's, straight after, before anybody is told of it.
 
 1. In Vercel, under Production, set `CCTP_MAINNET_CHAINS` to every domain to be
    open, separated by commas, with Base among them: `6,0` for Base and Ethereum.
@@ -551,7 +556,7 @@ keeps the message, and it can be delivered later.
 | `frontend/wallet/app/api/cctp/deliver/brakes.ts` | The pace: how fast one caller, and Veil, may ask, and whose turn it is |
 | `frontend/wallet/app/receive/other-chain/page.tsx` | The page |
 | `frontend/wallet/components/defi/ChainPicker.tsx` | Choosing the source chain |
-| `frontend/wallet/components/defi/OpenChains.tsx` | Asking which chains are open, again when there is no answer, and listing them |
+| `frontend/wallet/components/defi/OpenChains.tsx` | Asking which chains are open, again when there is no answer, and listing them, with the others marked "Soon" |
 | `frontend/wallet/components/defi/BridgeRoute.tsx` | The bridge that shows where a transfer is |
 | `frontend/wallet/spikes/cctpDeliver.manual.ts` | The route against live testnets, delivering nothing new |
 | `frontend/wallet/spikes/cctpDeposit.manual.ts` | A real deposit, Base Sepolia to Stellar, signed with a test key (`spikes/evmSigner.ts`) |

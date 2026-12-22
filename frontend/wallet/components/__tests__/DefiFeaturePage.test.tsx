@@ -53,9 +53,16 @@ beforeEach(() => {
 const showFeature = async (slug: string) => render(await DefiFeaturePage({ params: Promise.resolve({ feature: slug }) })).container
 const factsOf = (container: HTMLElement) => Array.from(container.querySelectorAll('.veil-facts li'), (li) => li.textContent)
 const chainsShown = () =>
-  within(screen.getByRole('list', { name: 'Chains it can come from' }))
+  within(screen.getByRole('list', { name: /^(Chains it can come from|Which chains are open)$/ }))
     .getAllByRole('listitem')
     .map((item) => item.textContent)
+/** Every mainnet chain, with these open and the rest marked as coming, in the order they are shown. */
+const mainnetChains = (...opened: string[]) => [
+  ...opened,
+  ...['Ethereum', 'Arbitrum', 'OP Mainnet', 'Polygon', 'Avalanche', 'Unichain', 'Linea', 'World Chain']
+    .filter((name) => !opened.some((o) => o.startsWith(name)))
+    .map((name) => `${name}Soon, not available yet`),
+]
 const TEST_CHAINS = SOURCE_CHAINS.map(({ name, fast }) => `${name}${fast ? 'Fast' : 'No fee'}`)
 
 describe('Cross-chain’s own page', () => {
@@ -74,20 +81,26 @@ describe('Cross-chain’s own page', () => {
     expect(requests).not.toHaveBeenCalled()
   })
 
-  it('says on mainnet what is true there, with the chains Veil has open and no test chain', async () => {
+  it('says on mainnet what is true there, with the chains Veil has open, then the others as coming, and no test chain', async () => {
     chosenNetwork.name = 'mainnet'
     answer = () => open('Base', 'Polygon')
     const container = await showFeature('cross-chain')
-    await waitFor(() => expect(chainsShown()).toEqual(['BaseFast', 'PolygonNo fee']))
+    await waitFor(() => expect(chainsShown()).toEqual(mainnetChains('BaseFast', 'PolygonNo fee')))
     expect(requests).toHaveBeenCalledWith('/api/cctp/deliver?network=mainnet', { cache: 'no-store' })
-    expect(screen.getByRole('heading', { name: 'The chains open now' })).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Which chains are open' })).not.toBeNull()
     expect(container.textContent).toContain('issues it on Stellar, less its fee if you choose Fast.')
     expect(container.textContent).not.toMatch(/same amount/)
     expect(factsOf(container)).toEqual(['Real USDC, 1 to 100 at a time', 'Only to Veil wallets', 'Not yet tried with real money'])
     expect(container.querySelector('.veil-lead')?.textContent).toBe(crossChain.works?.mainnet?.plan)
     expect(container.querySelector('.veil-today')?.textContent).toBe(crossChain.works?.mainnet?.now)
     expect(container.textContent).not.toMatch(NOT_OF_MAINNET)
-    expect(container.textContent).not.toMatch(/testnet|Ethereum/)
+    expect(container.textContent).not.toMatch(/testnet/)
+    // Nothing in the list, open or not, is there to be pressed.
+    const list = screen.getByRole('list', { name: 'Which chains are open' })
+    expect(list.querySelector('button, a, [tabindex]')).toBeNull()
+    expect(Array.from(list.querySelectorAll('.is-soon'), (li) => li.children[1].textContent)).toEqual([
+      'Ethereum', 'Arbitrum', 'OP Mainnet', 'Avalanche', 'Unichain', 'Linea', 'World Chain',
+    ])
   })
 
   it('shows no chains while mainnet is closed, and says so', async () => {
@@ -95,7 +108,8 @@ describe('Cross-chain’s own page', () => {
     answer = () => reply({ error: 'Closed.', network: 'mainnet', code: 'closed' }, 503)
     await showFeature('cross-chain')
     await screen.findByText('None right now: Veil is not bringing in USDC from other chains on mainnet.')
-    expect(screen.queryByRole('list', { name: 'Chains it can come from' })).toBeNull()
+    expect(document.querySelector('.veil-chainlist')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Soon/)
   })
 
   it('says when Veil cannot be reached, which is not closed, and asks again', async () => {
@@ -106,11 +120,12 @@ describe('Cross-chain’s own page', () => {
       await showFeature('cross-chain')
       await screen.findByText('Veil could not reach its server to ask which chains are open. It will ask again.')
       expect(screen.queryByText(/^None right now/)).toBeNull()
+      expect(document.querySelector('.veil-chainlist')).toBeNull()
       answer = () => open('Base')
       await act(async () => {
         jest.advanceTimersByTime(5_000)
       })
-      await waitFor(() => expect(chainsShown()).toEqual(['BaseFast']))
+      await waitFor(() => expect(chainsShown()).toEqual(mainnetChains('BaseFast')))
     } finally {
       jest.useRealTimers()
     }
@@ -135,12 +150,12 @@ describe('the DeFi overview', () => {
     expect(requests).not.toHaveBeenCalled()
   })
 
-  it('says on mainnet that Cross-chain moves real USDC, and lists only the chains open there', async () => {
+  it('says on mainnet that Cross-chain moves real USDC, and lists the chain open there above the eight that are not', async () => {
     chosenNetwork.name = 'mainnet'
     const { container } = render(<DefiPage />)
-    await waitFor(() => expect(chainsShown()).toEqual(['BaseFast']))
-    // One chain is not given the tall box made for nine.
-    expect(screen.getByRole('list', { name: 'Chains it can come from' }).className).toMatch(/ is-short$/)
+    await waitFor(() => expect(chainsShown()).toEqual(mainnetChains('BaseFast')))
+    // Nine chains fill the box made for nine.
+    expect(screen.getByRole('list', { name: 'Which chains are open' }).className).not.toMatch(/is-short/)
     expect(factsOf(container)).toEqual([
       'Cross-chain takes real USDC, to Veil wallets',
       CROSS_CHAIN_TRIED,

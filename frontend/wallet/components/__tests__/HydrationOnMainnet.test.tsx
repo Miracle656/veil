@@ -98,7 +98,7 @@ const pages: [string, () => Promise<React.ReactElement>, string][] = [
   ['Bring in USDC', async () => <OtherChainPage />, 'Real USDC, 1 to 100 at a time'],
   ['Receive', async () => <ReceivePage />, 'Bring USDC from Base.'],
   ['the DeFi overview', async () => <DefiPage />, 'Cross-chain takes real USDC, to Veil wallets'],
-  ['Cross-chain’s own page', () => DefiFeaturePage({ params: Promise.resolve({ feature: 'cross-chain' }) }), 'The chains open now'],
+  ['Cross-chain’s own page', () => DefiFeaturePage({ params: Promise.resolve({ feature: 'cross-chain' }) }), 'Which chains are open'],
 ]
 
 it.each(pages)('%s: React keeps what the server wrote, and <html> keeps its settings', async (_page, make, onMainnet) => {
