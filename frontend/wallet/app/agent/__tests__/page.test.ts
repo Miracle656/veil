@@ -87,6 +87,9 @@ describe('AgentPage approval flow (#1315)', () => {
       .spyOn(Horizon.Server.prototype, 'submitTransaction')
       .mockResolvedValue({ hash: 'deadbeef1315' } as Horizon.HorizonApi.SubmitTransactionResponse)
 
+    // Asked before it is sent (lib/submitClassic.ts).
+    jest.spyOn(Horizon.Server.prototype, 'checkMemoRequired').mockResolvedValue(undefined)
+
     originalFetch = global.fetch
 
     container = document.createElement('div')
@@ -205,6 +208,23 @@ describe('AgentPage approval flow (#1315)', () => {
     expect(submittedTx.signatures.length).toBe(1)
     expect(container.textContent).toContain('Transaction submitted.')
     expect(container.textContent).toContain('deadbeef1315')
+  })
+
+  // Breaks: a payment that may have gone through is called failed, and asked for again.
+  it('does not call it failed when Stellar did not answer, and gives its hash', async () => {
+    submitSpy.mockRejectedValue(new Error('Network Error'))
+    await sendChatAndReceive({
+      response: 'I prepared your payment.',
+      pendingTxXdr: buildUnsignedTx(feePayer, (b) =>
+        b.addOperation(Operation.payment({ destination: recipient.publicKey(), asset: Asset.native(), amount: '1' })),
+      ),
+    })
+    for (const id of ['review-confirmation-step-button', 'confirm-destination-amount-checkbox', 'confirm-and-sign-button']) {
+      await act(async () => { container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click() })
+    }
+    expect(container.textContent).toContain('Sent, not confirmed yet.')
+    expect(container.textContent).toContain((submitSpy.mock.calls[0][0] as Transaction).hash().toString('hex'))
+    expect(container.textContent).not.toContain('Transaction failed')
   })
 
   it('refuses a transaction containing an unsupported operation and never prompts passkey or signs', async () => {

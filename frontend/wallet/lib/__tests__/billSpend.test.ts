@@ -39,6 +39,7 @@ jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   const MockServer = jest.fn().mockImplementation(() => ({
     loadAccount: mockLoadAccount,
+    checkMemoRequired: async () => {},
     submitTransaction: mockSubmitTransaction,
   }))
   return {

@@ -153,3 +153,19 @@ export function horizonErrorMessage(value: unknown): string | null {
 
   return tx ? (TRANSACTION_CODES[tx] ?? `The network rejected this transaction (${tx}).`) : null
 }
+
+/**
+ * The same, for a transaction a Soroban node refused when it was sent. The
+ * node gives the code as `txBadAuth`, inside `errorResult`.
+ */
+export function refusedMessage(sent: { errorResult?: unknown }): string {
+  let code: string | null = null
+  try {
+    const result = sent.errorResult as { result(): { switch(): { name: string } } }
+    code = result.result().switch().name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
+  } catch {
+    /* no code we can read */
+  }
+  const said = (code && TRANSACTION_CODES[code]) ?? `The network rejected this transaction${code ? ` (${code})` : ''}.`
+  return said.includes('Nothing was sent') ? said : `Nothing was sent. ${said}`
+}

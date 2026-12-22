@@ -11,6 +11,7 @@ import { FEE_PAYER_PRF_SALT, type PrfEvaluator } from '@veil/prf'
 import { getNetwork, getNetworkName, walletConfig } from '@/lib/network'
 import { adoptPasskeyFromOtherNetwork, walletLocal, walletSession } from '@/lib/walletStorage'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { takeUnlockReturn } from '@/lib/unlockReturn'
 
 /**
  * The active network's wallet address for a stored passkey public key, or null.
@@ -55,6 +56,7 @@ export default function LockPage() {
   const handleUnlock = useCallback(async () => {
     setError(null)
     setIsUnlocking(true)
+    let unlocked = false
 
     try {
       // Step 1 — Require a real WebAuthn biometric assertion.
@@ -173,15 +175,18 @@ export default function LockPage() {
       // sessionStorage only — nothing plaintext is restored to localStorage, so
       // the lock actually protects the key at rest (ADR 0003, C3). Legacy wallets
       // restore from localStorage without a prompt. Best-effort — a failure here
-      // must not block entry to the dashboard.
+      // must not block entry to the wallet.
       await ensureFeePayer(prfEvaluator).catch(() => null)
 
-      router.replace('/dashboard')
+      // Back to the page that was opened, or Home. The page is given once, so
+      // the button stays busy until this screen is left.
+      unlocked = true
+      router.replace(takeUnlockReturn() ?? '/dashboard')
 
     } catch (err: unknown) {
       setError(passkeyErrorMessage(err))
     } finally {
-      setIsUnlocking(false)
+      if (!unlocked) setIsUnlocking(false)
     }
   }, [wallet, router])
 

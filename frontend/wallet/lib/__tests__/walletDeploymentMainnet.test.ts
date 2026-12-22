@@ -37,6 +37,7 @@ import { WRONG_PLATFORM_ERROR_MESSAGE } from '../platformLimitation'
 import { sweepContractBalance } from '../sweepContractBalance'
 import {
   SETUP_ELSEWHERE_MESSAGE,
+  SETUP_FAILED_MESSAGE,
   SETUP_NOT_SEEN_MESSAGE,
   WALLET_NOT_READ_MESSAGE,
   WalletNotActivatedError,
@@ -175,7 +176,7 @@ describe('ensureWalletDeployed on mainnet', () => {
 
     nowHolds(null)
     failsWith(null)
-    await expect(ensureWalletDeployed(deploy, WALLET)).rejects.toThrow('Transaction failed with status: FAILED')
+    await expect(ensureWalletDeployed(deploy, WALLET)).rejects.toThrow(SETUP_FAILED_MESSAGE)
   })
 
   // Breaks: a wallet set up a moment ago in another tab ends in the factory's raw error.

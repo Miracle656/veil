@@ -39,16 +39,20 @@ import { forgetMoved, homeOf } from '@/lib/homeSnapshot'
 import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
 import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
 import { spendableNativeXlm } from '@/lib/reserves'
-import { validateMemoText } from '@/lib/memo'
+import { CONTRACT_MEMO_MESSAGE, validateMemoText } from '@/lib/memo'
 
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
+import { takeLinkOut } from '@/lib/linkInAddress'
+import { submitClassic } from '@/lib/submitClassic'
+import { sendAndWait } from '@/lib/walletInvoke'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
-import { getConnectApp, referenceMemo, type PendingConnect } from '@/lib/connect'
-import { ALLOW_DEMO_APP, answer, clearPending, readPending } from '@/lib/connectWindow'
+import { getConnectApp, paymentMemo, type PendingConnect } from '@/lib/connect'
+import { ALLOW_DEMO_APP, answer, clearPending, markSent, readPending, writePending } from '@/lib/connectWindow'
 import { readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, walletBalanceToOffer, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
@@ -62,7 +66,7 @@ import { formatTokenAmount, formatTxAmount } from '@/lib/formatTxAmount'
 
 const network = getNetwork()
 
-type Step = 'form' | 'confirm' | 'signing' | 'done' | 'error'
+type Step = 'form' | 'confirm' | 'signing' | 'done' | 'unconfirmed' | 'error'
 
 interface WalletAsset {
   code: string
@@ -166,7 +170,7 @@ export default function SendPage() {
   const memoIsText = !memoType || String(memoType).toUpperCase().replace(/^MEMO_/, '') === 'TEXT'
   const memoLengthError = memoIsText ? validateMemoText(memo) : null
   /** What the memo field shows: the first reason the memo cannot be sent, if any. */
-  const memoFieldError = memo ? validateMemo(memo, memoType) : null
+  const memoFieldError = memo ? memoProblem() : null
 
   /**
    * Prefill from the query string, so another screen can hand off a payment it
@@ -228,10 +232,10 @@ export default function SendPage() {
   const [connectTold, setConnectTold] = useState(false)
   useEffect(() => {
     const pending = readPending()
-    if (pending?.request.type === 'pay') setConnectPay(pending)
+    if (pending?.request.type === 'pay' && !pending.sent) setConnectPay(pending)
   }, [])
   const connectMemoLocked =
-    connectPay?.request.type === 'pay' && referenceMemo(connectPay.request.reference) !== null
+    connectPay?.request.type === 'pay' && paymentMemo(connectPay.request) !== null
   const connectAppName = connectPay ? getConnectApp(connectPay.appId, ALLOW_DEMO_APP)?.name ?? null : null
   // Tell the app as soon as the payment is through, so closing this window
   // early does not leave it waiting.
@@ -241,7 +245,7 @@ export default function SendPage() {
     // what the app asked for, say so instead of passing it off as its payment.
     const asked = connectPay.request
     const sentTo = (resolvedAddress ?? recipient).trim()
-    const askedMemo = referenceMemo(asked.reference)
+    const askedMemo = paymentMemo(asked)
     const matches = sentTo === asked.to
       && Number(amount) === Number(asked.amount)
       && selectedAsset?.code === asked.asset
@@ -521,6 +525,11 @@ export default function SendPage() {
     }
   }
 
+  function memoProblem(): string | null {
+    if (!memo.trim()) return null
+    return (resolvedAddress ?? recipient).startsWith('C') ? CONTRACT_MEMO_MESSAGE : validateMemo(memo, memoType)
+  }
+
   function validateForm(): boolean {
     const isFederated = recipient.trim().includes('*')
     const validAddress = isFederated
@@ -530,7 +539,7 @@ export default function SendPage() {
     if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) return false
     if (!selectedAsset) return false
     if (lockedAssetMismatch()) return false
-    if (memo.trim() && validateMemo(memo, memoType) !== null) return false
+    if (memoProblem() !== null) return false
     return true
   }
 
@@ -548,6 +557,15 @@ export default function SendPage() {
 
   async function handleSend() {
     beginTx()
+    const link = takeLinkOut()
+    const asked = connectTold ? null : connectPay
+    /** Just before it is sent: from here on it is not offered again, from the link or by the app that asked. */
+    const sending = (hash: string) => {
+      if (asked) markSent(asked, hash)
+      link.spent()
+      setTxHash(hash)
+    }
+    setTxHash(null)
     setStep('signing')
     setErrorMsg(null)
     try {
@@ -556,13 +574,11 @@ export default function SendPage() {
         setStep('error')
         return
       }
-      if (memo.trim()) {
-        const memoErr = validateMemo(memo, memoType)
-        if (memoErr) {
-          setErrorMsg(memoErr)
-          setStep('error')
-          return
-        }
+      const memoErr = memoProblem()
+      if (memoErr) {
+        setErrorMsg(memoErr)
+        setStep('error')
+        return
       }
 
       const signerSecret = walletSession.getItem('veil_signer_secret')
@@ -663,9 +679,9 @@ export default function SendPage() {
         await applyTxDeadline(builder, horizonServer)
         const tx = builder.build()
         tx.sign(feePayerKp)
-        const result = await horizonServer.submitTransaction(tx)
+        const hash = await submitClassic(horizonServer, tx, sending)
         setPaidFrom(feePayerKp.publicKey())
-        setTxHash(result.hash)
+        setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
       } else {
@@ -684,9 +700,7 @@ export default function SendPage() {
             nativeToScVal(destination,            { type: 'address' }),
             nativeToScVal(amountStroops,          { type: 'i128' }),
           ))
-          // The memo rides on this path too. It used to be dropped here, so a
-          // payment to a contract address lost the reference it was sent with.
-          .addMemo(memo.trim() ? buildStellarMemo(memo, memoType) ?? Memo.none() : Memo.none())
+          // No memo: Stellar takes none here, and the form says so (memoProblem).
           .setTimeout(TX_VALID_SECONDS)
           .build()
 
@@ -697,30 +711,22 @@ export default function SendPage() {
         const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
         assembled.sign(feePayerKp)
 
-        const sendResult = await rpcServer.sendTransaction(assembled)
-        if (sendResult.status === 'ERROR') {
-          throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
-        }
-        // Waits a little longer than the transaction is valid, so "not seen"
-        // means it did not happen.
-        for (let i = 0; i < TX_VALID_SECONDS + 15; i++) {
-          const result = await rpcServer.getTransaction(sendResult.hash)
-          if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-            if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-              throw new Error(`Transaction failed: ${result.status}`)
-            }
-            break
-          }
-          await new Promise(r => setTimeout(r, 1_000))
-        }
+        const hash = await sendAndWait(rpcServer, assembled, 'send', sending)
         setPaidFrom(feePayerKp.publicKey())
-        setTxHash(sendResult.hash)
+        setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
       }
 
       setStep('done')
     } catch (err: unknown) {
+      // It may have gone through, so it is not offered again.
+      if (err instanceof UnconfirmedTransactionError) {
+        setTxHash(err.hash)
+        setStep('unconfirmed')
+        return
+      }
+      if (asked) writePending(asked)
       // Closing the passkey sheet (or letting it time out) puts the user back
       // on the form with their details intact. Nothing was submitted.
       if (isPasskeyCancellation(err)) {
@@ -735,6 +741,7 @@ export default function SendPage() {
       setStep('error')
     } finally {
       endTx()
+      link.release()
     }
   }
 
@@ -1073,7 +1080,12 @@ export default function SendPage() {
     </Stage>
   )
 
-  const wait = (
+  const wait = txHash ? (
+    <Stage is="wait" title="Sending" amount={formatTxAmount(amount)} unit={code}>
+      <p className="veil-text">Your payment is on its way. Waiting for Stellar to confirm it.</p>
+      <p><TxLink hash={txHash} /></p>
+    </Stage>
+  ) : (
     <Stage is="wait" title="Waiting for your passkey" amount={formatTxAmount(amount)} unit={code}>
       <p className="veil-text">Approve it, and Veil sends the payment.</p>
     </Stage>
@@ -1102,6 +1114,37 @@ export default function SendPage() {
       }
     >
       <p className="veil-text">To {payee ?? <span className="veil-mono">{shortAddress(destination)}</span>}</p>
+      {txHash && <p><TxLink hash={txHash} /></p>}
+    </Stage>
+  )
+
+  const unconfirmed = (
+    <Stage
+      is="check"
+      title="Sent, not confirmed yet"
+      amount={formatTxAmount(amount)}
+      unit={code}
+      go={
+        <button
+          type="button"
+          className="btn-gold"
+          onClick={() => {
+            if (connectPay && !connectTold) {
+              // The app is told what it is told when the window is closed.
+              answer(connectPay, { ok: false, error: 'cancelled' })
+              clearPending()
+              setConnectTold(true)
+              try { window.close() } catch { /* stays open */ }
+            }
+            router.push('/dashboard')
+          }}
+        >
+          {connectAppName ? `Back to ${connectAppName}` : 'Done'}
+        </button>
+      }
+    >
+      <p className="veil-text">To {payee ?? <span className="veil-mono">{shortAddress(destination)}</span>}</p>
+      <p role="status" className="veil-text">{UNCONFIRMED_MESSAGE}</p>
       {txHash && <p><TxLink hash={txHash} /></p>}
     </Stage>
   )
@@ -1160,12 +1203,12 @@ export default function SendPage() {
   return (
     <>
       <Job
-        step={step}
+        step={step === 'signing' && txHash ? 'sending' : step}
         title={<Shout lines={['Send', 'money *']} thing="card" />}
         lead="To any Stellar address. It arrives in seconds, and it can’t be undone."
         side={beside}
       >
-        {{ form, confirm: check, signing: wait, done, error: failed }[step]}
+        {{ form, confirm: check, signing: wait, done, unconfirmed, error: failed }[step]}
       </Job>
 
       {showPicker && (
