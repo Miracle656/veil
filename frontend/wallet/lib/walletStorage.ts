@@ -83,6 +83,13 @@ export const walletLocal = namespacedStorageAdapter
 export const walletSession = createNamespacedStorage('session')
 
 /**
+ * How the active network's spending key was made, kept next to the key in the
+ * same store and gone with it (lib/feePayer.ts). It has the key's own slot as
+ * its name, so each network has its own.
+ */
+export const spendingKeyKindSlot = () => `${namespaceKey('veil_signer_secret')}_mode`
+
+/**
  * Remove the ACTIVE network's wallet identifiers only — the primitive behind
  * "Reset wallet". Because each key is namespaced, resetting one network cannot
  * touch the other's state. The numbers Home remembered for it go too.
@@ -95,6 +102,8 @@ export function clearActiveNetworkWallet(): void {
     walletLocal.removeItem(key)
     walletSession.removeItem(key)
   }
+  walletLocal.removeItem(spendingKeyKindSlot())
+  walletSession.removeItem(spendingKeyKindSlot())
 }
 
 /**

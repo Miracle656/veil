@@ -92,6 +92,11 @@ CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
   burn only a wallet made for the web passes; one made in the Android app is
   still paid what was already burned to it. A passkey's public key goes to the
   route in the body, never in the address.
+- On mainnet USDC goes to a spending account (G…) only when `checkRecipient` has
+  read that it can be paid Circle's USDC now, for a request that names its Veil
+  wallet and that wallet's passkey, before the burn and before the delivery. The
+  page aims at one only by `keepableSpendingAccount` (`lib/feePayer.ts`): its key
+  is here and can be had again. Muxed addresses are refused.
 - Mainnet deposits work only at https://app.useveilapp.xyz (`bringsToMainnet` in
   `lib/cctp.ts`), in the page and in the route. A localhost page is let through
   outside production, to look at it and not to send from it.

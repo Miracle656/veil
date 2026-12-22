@@ -104,7 +104,7 @@ describe('what Cross-chain says', () => {
   it('says on mainnet how much, to whom and whether real money was tried, and names no chain that may be closed', () => {
     const { plan, now, facts } = crossChain.works!.mainnet!
     const [least, most] = [MAINNET_MIN_DEPOSIT, MAINNET_MAX_DEPOSIT].map(usdc)
-    expect(facts).toEqual([`Real USDC, ${least} to ${most} at a time`, 'Only to Veil wallets', CROSS_CHAIN_TRIED])
+    expect(facts).toEqual([`Real USDC, ${least} to ${most} at a time`, 'Only for Veil wallets', CROSS_CHAIN_TRIED])
     // Its last words say only what the facts have not said already.
     expect(now).toBe('It is open only while Veil’s server delivers there, and only from the chains shown as open above.')
     expect([plan, now, ...facts].join(' ')).not.toMatch(/testnet|test dollars|not built|Sepolia|Ethereum/i)

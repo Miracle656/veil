@@ -2,7 +2,7 @@
  * Veil delivers USDC sent from another chain (docs/CCTP_DEPOSIT.md), on
  * testnet or mainnet: `?network=testnet|mainnet`, testnet when left out.
  *
- * POST { sourceDomain, transactionHash, walletKey? }: a burn on the source
+ * POST { sourceDomain, transactionHash, walletKey?, wallet? }: a burn on the source
  * chain aimed at Stellar through Circle's CctpForwarder. The route asks
  * Circle's attestation service for the message and checks it is a deposit the
  * forwarder can deliver (lib/cctp.ts). Then Veil's fee payer on that network
@@ -21,16 +21,32 @@
  *
  * On mainnet Veil delivers only transfers of 1 USDC or more (422, code
  * 'below-minimum'), from the chains CCTP_MAINNET_CHAINS names (Base alone when
- * it is not set), and only to Veil wallets it can sign for (422, code
- * 'recipient-refused'; checkRecipient in lib/cctp.ts). Two more questions are
- * asked there before a burn. `walletKey` is the wallet's passkey public key as
- * hex; it goes in the body, never in the address.
+ * it is not set), and only to two kinds of address (checkRecipient in
+ * lib/cctp.ts), never to a muxed one (M…). Any other is refused: 422, code
+ * 'recipient-refused'.
  *
- *   POST { action: 'check-recipient', recipient, walletKey?, sourceDomain? }
- *     200 { network, recipient: { address, ok, reason?, setup?, code? } }
+ *   a Veil wallet (C…) that is there and that Veil can sign for;
+ *   a spending account (G…) that can be paid Circle's USDC now, when the request
+ *   names such a wallet as `wallet`, with a passkey it answers to. When only the
+ *   account stands in the way the code says how: 'no-account' it is not on
+ *   Stellar, 'usdc-off' it has no trustline for that USDC, 'usdc-blocked' the
+ *   trustline is not fully authorised, 'usdc-full' it has no room left. It is
+ *   read again before each delivery, and once more when one fails, so nothing is
+ *   sent to an account that cannot take it, and the transfer can be asked for again.
+ *   When a delivery failed before, the answer says so too, with `retryAt` after one.
+ *   The wallet and the passkey named are public, and the ledger does not say which
+ *   account goes with which wallet: naming them does not prove that it is theirs.
+ *
+ * Two more questions are asked there before a burn. `walletKey` is the wallet's
+ * passkey public key as hex; it goes in the body, never in the address.
+ *
+ *   POST { action: 'check-recipient', recipient, walletKey?, wallet?, sourceDomain? }
+ *     200 { network, recipient: { address, ok, reason?, setup?, code?, android? } }
  *     `setup`: there is no wallet there yet, and Veil can set it up. `code`:
- *     'android-wallet', 'no-passkey' or 'chain-closed', when the address itself is not why.
- *     'android-wallet' is said only when the wallet answers to `walletKey`.
+ *     'android-wallet', 'no-passkey', 'chain-closed' or one of the account's
+ *     above, when the address itself is not why. 'android-wallet' is said only
+ *     when the wallet answers to `walletKey`. `android`: a yes to a spending
+ *     account whose wallet was made in the Android app.
  *   POST { action: 'set-up-wallet', walletKey }
  *     200 { status: 'ready', address, created, hash?, feeXlm? }
  *     The mainnet factory deploys the passkey's own wallet, with Veil's
@@ -38,11 +54,12 @@
  *     answer. Veil's fee payer pays, at most MAX_SETUP_STROOPS.
  *
  * Both are the web wallet's, so they are answered only to a page at its own
- * address (bringsToMainnet in lib/cctp.ts; 403, code 'wrong-site'), and only a
- * wallet made for the web passes. For one made in the Android app the page asks
- * the person first, and goes on only with their yes. A transfer already burned is delivered
- * whoever asks, also to a wallet made in the Android app, and the answer then
- * says `android: true`.
+ * address (bringsToMainnet in lib/cctp.ts; 403, code 'wrong-site'), and of the
+ * wallets themselves only one made for the web passes. For one made in the
+ * Android app the page asks the person first, and goes on only with their yes.
+ * A transfer already burned to a wallet is delivered whoever asks, also to one
+ * made in the Android app, and the answer then says `android: true`. One already
+ * burned to a spending account is delivered when its wallet is named, as above.
  *
  * Whether a mainnet transfer was delivered already is read before the key is
  * needed, so that is answered even without one.
@@ -86,6 +103,7 @@ import {
   fastFeeBps,
   formatStellarUsdc,
   hexToBytes,
+  isAccountNeed,
   isStellarAddress,
   mainnetWalletOf,
   parseCctpMessage,
@@ -344,21 +362,28 @@ type Failed = { count: number; at: number; hash: string }
 /** Mainnet transfers whose delivery failed on Stellar, by nonce. Kept in memory: a restart forgets them. */
 const failures = new Map<string, Failed>()
 
+const FAILED_ONCE = 'Veil tried to deliver this transfer and it failed on Stellar.'
+const FAILED_TWICE =
+  'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again by itself.'
+const retryAt = ({ at }: Failed) => new Date(at + FAILED_WAIT_MS).toISOString()
+
 /** The refusal for a transfer that failed `count` times, the last at `at`, as the transaction `hash`. */
-function failedRefusal({ count, at, hash }: Failed): Response {
-  if (count >= 2) {
-    const error = 'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again.'
-    return json({ error, code: 'delivery-failed-twice', hash }, 409)
-  }
-  const error = 'Veil tried to deliver this transfer and it failed on Stellar.'
-  return json({ error, code: 'delivery-failed', hash, retryAt: new Date(at + FAILED_WAIT_MS).toISOString() }, 409)
+function failedRefusal(failed: Failed): Response {
+  const { count, hash } = failed
+  if (count >= 2) return json({ error: FAILED_TWICE, code: 'delivery-failed-twice', hash }, 409)
+  return json({ error: FAILED_ONCE, code: 'delivery-failed', hash, retryAt: retryAt(failed) }, 409)
+}
+
+/** The failures for which a mainnet transfer is not tried now, or null when it may be. */
+function heldBack(nonce: string): Failed | null {
+  const failed = failures.get(nonce)
+  return !failed || (failed.count < 2 && Date.now() >= failed.at + FAILED_WAIT_MS) ? null : failed
 }
 
 /** Why a mainnet transfer that failed before is not tried now, or null when it may be. */
 function failedBefore(nonce: string): Response | null {
-  const failed = failures.get(nonce)
-  if (!failed || (failed.count < 2 && Date.now() >= failed.at + FAILED_WAIT_MS)) return null
-  return failedRefusal(failed)
+  const failed = heldBack(nonce)
+  return failed && failedRefusal(failed)
 }
 
 /** Remember that delivering mainnet transfer `nonce` failed, as `hash`, and say so. */
@@ -482,8 +507,16 @@ const transaction = (network: CctpNetwork, source: Account, op: xdr.Operation) =
 const saysUsed = (sim: rpc.Api.SimulateTransactionResponse) =>
   rpc.Api.isSimulationSuccess(sim) && !!sim.result && scValToNative(sim.result.retval) === true
 
-const refusedRecipient = (recipient: string, { reason, setup, code }: Extract<RecipientCheck, { ok: false }>) =>
-  json({ error: reason, code: code ?? 'recipient-refused', recipient, setup }, 422)
+/** `nonce` is that of the transfer, when it is one that Veil will not deliver there now. */
+const refusedRecipient = (recipient: string, { reason, setup, code }: Extract<RecipientCheck, { ok: false }>, nonce?: string) => {
+  const body = { error: reason, code: code ?? 'recipient-refused', recipient, setup }
+  if (!isAccountNeed(code)) return json(body, 422)
+  // Only a transfer that has left already is refused here for what its account needs.
+  const failed = nonce === undefined ? null : heldBack(nonce)
+  if (failed && failed.count >= 2) return json({ ...body, error: `${FAILED_TWICE} ${reason} Circle keeps your transfer.` }, 422)
+  const kept = `${reason} Nothing is lost: Circle keeps your transfer, and Veil can deliver it once the account can take it.`
+  return json(failed ? { ...body, error: `${FAILED_ONCE} ${kept}`, retryAt: retryAt(failed) } : { ...body, error: kept }, 422)
+}
 
 type Asked = {
   action?: unknown
@@ -491,10 +524,11 @@ type Asked = {
   transactionHash?: unknown
   recipient?: unknown
   walletKey?: unknown
+  wallet?: unknown
 }
 
 /** Asked before a burn on mainnet: whether Veil will deliver to this address, from this chain. */
-async function recipientAnswer(body: Asked, walletKey: string | null, url: string): Promise<Response> {
+async function recipientAnswer(body: Asked, walletKey: string | null, wallet: string | null, url: string): Promise<Response> {
   const { recipient, sourceDomain } = body
   if (typeof recipient !== 'string' || !isStellarAddress(recipient)) {
     return json({ error: 'That recipient is not a Stellar address.' }, 400)
@@ -502,7 +536,7 @@ async function recipientAnswer(body: Asked, walletKey: string | null, url: strin
   try {
     const open = sourceDomain === undefined || openChains('mainnet').some((chain) => chain.domain === sourceDomain)
     const verdict: RecipientCheck = open
-      ? await checkRecipient(recipient, 'mainnet', serverAt(url), walletKey)
+      ? await checkRecipient(recipient, 'mainnet', serverAt(url), walletKey, false, { wallet })
       : { ok: false, reason: 'Veil is not taking deposits from that chain right now.', code: 'chain-closed' }
     return json({ network: 'mainnet', recipient: { address: recipient, ...verdict } })
   } catch (error: unknown) {
@@ -617,12 +651,14 @@ export async function POST(req: Request) {
   const sources = openChains(network)
   const body = (await req.json().catch(() => null)) as Asked | null
   const walletKey = typeof body?.walletKey === 'string' ? body.walletKey.trim() : null
+  /** The Veil wallet a spending account goes with. */
+  const wallet = typeof body?.wallet === 'string' ? body.wallet.trim() : null
   if (network === 'mainnet' && (body?.action === 'check-recipient' || body?.action === 'set-up-wallet')) {
     if (!bringsToMainnet(req.headers.get('origin'))) return wrongSite()
     const url = rpcUrl(network)
     if (!key || !url) return notOffered(network)
     if (!limit.lookupsByCaller.take(caller)) return tooMany()
-    return body.action === 'check-recipient' ? recipientAnswer(body, walletKey, url) : setUpWallet(caller, key, walletKey, url)
+    return body.action === 'check-recipient' ? recipientAnswer(body, walletKey, wallet, url) : setUpWallet(caller, key, walletKey, url)
   }
 
   const source = sources.find((s) => s.domain === body?.sourceDomain)
@@ -690,6 +726,16 @@ export async function POST(req: Request) {
   const circle = CCTP_STELLAR[network]
   /** The recipient is a wallet made in the Android app, on mainnet. Left out of the answer otherwise. */
   let android: true | undefined
+  const toAccount = StrKey.isValidEd25519PublicKey(recipient)
+  /**
+   * After a delivery to a spending account has failed: the refusal that says what
+   * the account needs, when it cannot take the USDC now. Null when that is not why.
+   */
+  const accountRefusal = async (): Promise<Response | null> => {
+    if (network !== 'mainnet' || !toAccount) return null
+    const now = await checkRecipient(recipient, network, server, walletKey, true, { wallet, units }).catch(() => null)
+    return now && !now.ok && isAccountNeed(now.code) ? refusedRecipient(recipient, now, nonce) : null
+  }
   const alreadyDelivered = () => json({ status: 'already-delivered', recipient, amount, android })
   const isNonceUsed = () =>
     new Contract(circle.messageTransmitter).call('is_nonce_used', xdr.ScVal.scvBytes(Buffer.from(hexToBytes(nonce))))
@@ -698,11 +744,11 @@ export async function POST(req: Request) {
       const first = await server.simulateTransaction(transaction(network, new Account(PLACEHOLDER, '0'), isNonceUsed()))
       const used = saysUsed(first)
       // One delivered already is said to be, whatever can be read of its wallet now.
-      const reading = checkRecipient(recipient, network, server, used ? null : walletKey, true)
+      const reading = checkRecipient(recipient, network, server, used ? null : walletKey, true, used ? {} : { wallet, units })
       const verdict = await (used ? reading.catch(() => null) : reading)
-      if (verdict?.ok) android = verdict.android
+      if (verdict?.ok && !toAccount) android = verdict.android
       if (used) return alreadyDelivered()
-      if (verdict && !verdict.ok) return refusedRecipient(recipient, verdict)
+      if (verdict && !verdict.ok) return refusedRecipient(recipient, verdict, nonce)
       // Before the failures: a transfer that failed because it expired needs attesting again, not an hour's wait.
       if (key && expired(first.latestLedger)) return await attestAgain(nonce)
       const failed = failedBefore(nonce)
@@ -736,7 +782,9 @@ export async function POST(req: Request) {
         ),
       )
       const sim = await server.simulateTransaction(tx, undefined, 'enforce')
-      if (rpc.Api.isSimulationError(sim)) return json({ error: `The network refused the delivery: ${short(sim.error)}` }, 422)
+      if (rpc.Api.isSimulationError(sim)) {
+        return (await accountRefusal()) ?? json({ error: `The network refused the delivery: ${short(sim.error)}` }, 422)
+      }
       const prepared = rpc.assembleTransaction(tx, sim).build()
       if (Number(prepared.fee) > MAX_FEE_STROOPS[network]) {
         return json({ error: 'This delivery would cost more than Veil pays for one.' }, 422)
@@ -765,7 +813,9 @@ export async function POST(req: Request) {
           const after = await server.simulateTransaction(build(isNonceUsed())).catch(() => null)
           if (after && saysUsed(after)) return alreadyDelivered()
           if (after && expired(after.latestLedger)) return await attestAgain(nonce)
-          return deliveryFailed(nonce, sent.hash, done.status)
+          // It counts as a failure whatever the reason, which the account may be.
+          const failure = deliveryFailed(nonce, sent.hash, done.status)
+          return (await accountRefusal()) ?? failure
         }
         return json({ error: `The delivery did not succeed (${done.status}).`, hash: sent.hash }, 502)
       }

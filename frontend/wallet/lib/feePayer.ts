@@ -3,7 +3,7 @@ import { deriveFeePayerSeedFromPrf, evaluateFeePayerPrf, type PrfEvaluator } fro
 
 import { deriveFeePayerKeypair } from './deriveFeePayer'
 import { getNetwork } from './network'
-import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { spendingKeyKindSlot, walletLocal, walletSession } from '@/lib/walletStorage'
 
 /**
  * Single accessor for the fee-payer (sponsor) key — the one place the rest of
@@ -124,8 +124,10 @@ export function getFeePayerMode(): FeePayerMode | null {
 export function peekFeePayerSecret(): string | null {
   if (cached) return cached.secret()
   if (!hasWindow()) return null
-  return walletSession.getItem(SECRET) || walletLocal.getItem(SECRET)
+  return storedKey()
 }
+
+const storedKey = () => walletSession.getItem(SECRET) || walletLocal.getItem(SECRET)
 
 /** Convenience: the established fee-payer Keypair, or null. Sync, no prompt. */
 export function peekFeePayerKeypair(): Keypair | null {
@@ -144,6 +146,72 @@ export function peekFeePayerKeypair(): Keypair | null {
  */
 export function peekFeePayerAddress(): string | null {
   return peekFeePayerKeypair()?.publicKey() ?? (hasWindow() ? walletLocal.getItem(PUBKEY) : null)
+}
+
+/**
+ * How a kept key was made. `phrase-as-typed`: from a recovery phrase before
+ * its spaces were evened out (lib/recovery.ts), so the same words typed plainly
+ * make another.
+ */
+type KeyKind = FeePayerMode | 'phrase-as-typed'
+
+/**
+ * Keep `key` in `store`, and next to it how it was made and which key that is
+ * about. The pinned mode cannot say: it is one for both networks, and another
+ * tab may change it.
+ */
+function keepKey(store: typeof walletSession | typeof walletLocal, key: Keypair, kind: KeyKind): void {
+  store.setItem(SECRET, key.secret())
+  store.setItem(PUBKEY, key.publicKey())
+  store.setItem(spendingKeyKindSlot(), `${kind} ${key.publicKey()}`)
+}
+
+function dropKey(store: typeof walletSession | typeof walletLocal): void {
+  store.removeItem(SECRET)
+  store.removeItem(PUBKEY)
+  store.removeItem(spendingKeyKindSlot())
+}
+
+/**
+ * The spending account that USDC from another chain may be sent to
+ * (docs/CCTP_DEPOSIT.md): one this browser can sign for now, with a key that
+ * can be had again. Null when there is none. By how its key was made:
+ *
+ *  - **prf-raw**   yes, once the key is here: the passkey makes it again, here
+ *                  and in the phone app.
+ *  - **phrase**    yes: the recovery phrase makes it again.
+ *  - **prf-hkdf**  no: the passkey makes it too, but a browser that has no mode
+ *                  pinned looks for the prf-raw account first and stops there.
+ *  - **random**    no: its only copy is in this browser.
+ *  - **legacy**    no: its key is not bound to the passkey, so it is for fees.
+ *
+ * How it was made is read next to the key itself, in this network's slot. A key
+ * without that, or with that of another key, is not used.
+ */
+export function keepableSpendingAccount(): string | null {
+  if (!hasWindow()) return null
+  const keyId = walletLocal.getItem(KEY_ID)
+  const store = walletSession.getItem(SECRET) ? walletSession : walletLocal
+  const secret = store.getItem(SECRET)
+  if (!keyId || !secret) return null
+  const kind: KeyKind = keyId === PHRASE_KEY_ID ? 'phrase' : 'prf-raw'
+  try {
+    const account = Keypair.fromSecret(secret).publicKey()
+    return store.getItem(spendingKeyKindSlot()) === `${kind} ${account}` ? account : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the spending account is not known here until the passkey has been
+ * used: this browser has the wallet's passkey, and neither the key nor its
+ * address. False when a passkey would not bring the key back either.
+ */
+export function needsPasskeyForSpending(): boolean {
+  if (!hasWindow() || storedKey() || walletLocal.getItem(PUBKEY)) return false
+  const keyId = walletLocal.getItem(KEY_ID)
+  return !!keyId && keyId !== PHRASE_KEY_ID && !['random', 'phrase'].includes(getFeePayerMode() ?? '')
 }
 
 /**
@@ -215,8 +283,11 @@ export async function ensureFeePayer(
     passive?: boolean
   } = {},
 ): Promise<Keypair | null> {
-  if (cached) return cached
-  if (!hasWindow()) return null
+  if (!hasWindow()) return cached
+  // The idle lock empties the session and not this memory, and another tab may have opened another wallet meanwhile.
+  // Only the key that is stored now is the wallet's. Any other is dropped, and the key is made or read again.
+  if (cached && storedKey() === cached.secret()) return cached
+  cached = null
 
   const pinned = getFeePayerMode()
   const existing = peekFeePayerSecret()
@@ -349,13 +420,11 @@ export async function ensureFeePayer(
 
   cached = chosen.kp
   localStorage.setItem(MODE, chosen.mode)
-  walletSession.setItem(SECRET, chosen.kp.secret())
-  walletSession.setItem(PUBKEY, chosen.kp.publicKey())
+  keepKey(walletSession, chosen.kp, chosen.mode)
   // Only the legacy and random variants cannot be re-derived purely from the passkey,
   // so they are persisted in localStorage; PRF seeds stay session-scoped (ADR 0003, C3).
   if (chosen.mode === 'legacy' || chosen.mode === 'random') {
-    walletLocal.setItem(SECRET, chosen.kp.secret())
-    walletLocal.setItem(PUBKEY, chosen.kp.publicKey())
+    keepKey(walletLocal, chosen.kp, chosen.mode)
   }
 
   const finalCandidates: FeePayerCandidateResult[] = probeResults
@@ -381,16 +450,14 @@ export async function ensureFeePayer(
 /**
  * Take the spending key made from a wallet's recovery phrase, in place of
  * whatever another wallet left on this device. Kept in localStorage, as there
- * is no passkey to derive it from again.
+ * is no passkey to derive it from again. `asTyped`: it is the one the phrase
+ * gave before its spaces were evened out (phraseSpendingKey in lib/recovery.ts).
  */
-export function adoptPhraseFeePayer(key: Keypair): void {
+export function adoptPhraseFeePayer(key: Keypair, { asTyped = false } = {}): void {
   resetFeePayer()
   cached = key
   localStorage.setItem(MODE, 'phrase' satisfies FeePayerMode)
-  for (const store of [walletSession, walletLocal]) {
-    store.setItem(SECRET, key.secret())
-    store.setItem(PUBKEY, key.publicKey())
-  }
+  for (const store of [walletSession, walletLocal]) keepKey(store, key, asTyped ? 'phrase-as-typed' : 'phrase')
 }
 
 /** What a retry did, or why it could not. */
@@ -479,6 +546,7 @@ export async function retryPrfFeePayer(evaluator?: PrfEvaluator): Promise<PrfRet
     if (key.publicKey() === current.publicKey()) {
       // Nothing to move; just record the mode so the ceremony is not repeated.
       localStorage.setItem(MODE, mode)
+      keepKey(walletSession, key, mode)
       return { ok: true, mode, publicKey: key.publicKey(), previousPublicKey: current.publicKey() }
     }
   }
@@ -531,12 +599,10 @@ export async function retryPrfFeePayer(evaluator?: PrfEvaluator): Promise<PrfRet
 
   cached = derived
   localStorage.setItem(MODE, adoptedMode)
-  walletSession.setItem(SECRET, derived.secret())
-  walletSession.setItem(PUBKEY, derived.publicKey())
+  keepKey(walletSession, derived, adoptedMode)
   // A PRF seed is re-derivable from the passkey, so it must not be left in
   // localStorage the way the random key it replaces was (ADR 0003, C3).
-  walletLocal.removeItem(SECRET)
-  walletLocal.removeItem(PUBKEY)
+  dropKey(walletLocal)
 
   setDiagnostics({
     at: new Date().toISOString(),
@@ -623,8 +689,7 @@ async function pickFundedCandidate(
 export function clearFeePayer(): void {
   cached = null
   if (!hasWindow()) return
-  walletSession.removeItem(SECRET)
-  walletSession.removeItem(PUBKEY)
+  dropKey(walletSession)
 }
 
 /**
@@ -635,10 +700,8 @@ export function resetFeePayer(): void {
   cached = null
   cachedDiagnostics = null
   if (!hasWindow()) return
-  walletSession.removeItem(SECRET)
-  walletSession.removeItem(PUBKEY)
+  dropKey(walletSession)
   walletSession.removeItem(DIAGNOSTICS)
-  walletLocal.removeItem(SECRET)
-  walletLocal.removeItem(PUBKEY)
+  dropKey(walletLocal)
   localStorage.removeItem(MODE)
 }
