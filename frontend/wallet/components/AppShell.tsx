@@ -421,7 +421,7 @@ export function AppShell({
           the last row of every tab route sits underneath it. */}
       <main
         className={`flex-1 min-w-0 px-10 pt-7 pb-16 max-lg:pt-[84px] max-lg:px-5 max-lg:pb-12 flex flex-col${
-          showsTabBar(pathname) ? ' max-lg:pb-[calc(72px+env(safe-area-inset-bottom))]' : ''
+          showsTabBar(pathname) ? ' max-lg:pb-[var(--tabbar-space)]' : ''
         }`}
       >
         {/* Basic | DeFi on a wide screen: a small pill floating at the top of
