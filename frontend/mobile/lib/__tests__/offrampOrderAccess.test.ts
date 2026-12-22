@@ -76,6 +76,30 @@ describe('offramp order access', () => {
       await expect(activeOrder()).resolves.toEqual({ id: ORDER_ID });
     });
 
+    it('saves the deposit hash beside the order once it is paid', async () => {
+      const { rememberActiveOrder, activeOrder } = require('../offramp');
+      await rememberActiveOrder(ORDER_ID, TOKEN, 'tx_deposit_hash_123');
+      await expect(activeOrder()).resolves.toEqual({
+        id: ORDER_ID,
+        token: TOKEN,
+        payHash: 'tx_deposit_hash_123',
+      });
+    });
+
+    it('reads a paid order stored before payHash existed', async () => {
+      store[ACTIVE_ORDER_KEY] = JSON.stringify({ id: ORDER_ID, token: TOKEN });
+      const { activeOrder } = require('../offramp');
+      await expect(activeOrder()).resolves.toEqual({ id: ORDER_ID, token: TOKEN });
+    });
+
+    it('stores an unpaid order without a payHash', async () => {
+      const { rememberActiveOrder, activeOrder } = require('../offramp');
+      await rememberActiveOrder(ORDER_ID, TOKEN);
+      const saved = await activeOrder();
+      expect(saved).toEqual({ id: ORDER_ID, token: TOKEN });
+      expect(saved).not.toHaveProperty('payHash');
+    });
+
     it('has nothing to report when nothing is in flight', async () => {
       const { activeOrder } = require('../offramp');
       await expect(activeOrder()).resolves.toBeNull();
