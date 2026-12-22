@@ -439,6 +439,11 @@ export type PendingConnect = {
   /** The origin the request really came from. Results go here only. */
   origin: string
   request: ConnectRequest
+  /**
+   * Set from just before what it asks for is sent, until it is known to have
+   * gone through or not. While it is set the request is not offered again.
+   */
+  sent?: { hash: string }
 }
 
 export const PENDING_KEY = 'veil_connect_pending'
@@ -461,7 +466,11 @@ export function decodePending(raw: string | null, allowDemo = false): PendingCon
   if (!app || typeof p.origin !== 'string' || !isAllowedOrigin(app, p.origin)) return null
   const request = parseConnectRequest(p.request)
   if (!request.ok) return null
-  return { appId: app.id, origin: p.origin, request: request.request }
+  const pending: PendingConnect = { appId: app.id, origin: p.origin, request: request.request }
+  if (p.sent === undefined) return pending
+  const hash = (p.sent as { hash?: unknown } | null)?.hash
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return null
+  return { ...pending, sent: { hash } }
 }
 
 /** The send-page link for a payment request. The issuer comes from Veil, never from the app. */

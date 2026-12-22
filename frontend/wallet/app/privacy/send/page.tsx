@@ -181,9 +181,9 @@ export default function PrivateSendPage() {
       link.spent()
       const txHash = await client.privateSend(recipient.trim(), stroops)
 
-      // Re-read the shielded balance after the transfer lands.
-      const newBalance = await client.privateBalance()
-      setPrivateBalanceStroops(newBalance)
+      // It was sent. The old balance is no longer right, and a new one that
+      // cannot be read is unknown, never a payment that failed.
+      setPrivateBalanceStroops(await client.privateBalance().catch(() => null))
 
       setTxResult({ txHash, amount: amount.trim() })
       setStep('done')
@@ -791,6 +791,12 @@ export default function PrivateSendPage() {
                 {txResult.amount} XLM is on its way inside the testnet pool. Ask the recipient to
                 check their shielded balance once the transaction confirms.
               </p>
+
+              {privateBalanceStroops === null && (
+                <p role="status" style={{ fontSize: '0.8125rem', color: 'var(--fg)', marginBottom: '1.5rem' }}>
+                  Veil could not read your new private balance.
+                </p>
+              )}
 
               {/* Transaction Hash */}
               <div

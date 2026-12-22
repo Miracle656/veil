@@ -37,6 +37,20 @@ export function writePending(pending: PendingConnect): void {
   try { window.sessionStorage.setItem(PENDING_KEY, encodePending(pending)) } catch { /* private window */ }
 }
 
+/**
+ * Keeps that what was asked for is being sent, so that it is not offered again
+ * when the window is loaded again. Call it just before sending: it throws, and
+ * nothing may be sent, when this browser does not keep it.
+ *
+ * `writePending(pending)` takes it back once it is known not to have gone through.
+ */
+export function markSent(pending: PendingConnect, hash: string): void {
+  writePending({ ...pending, sent: { hash } })
+  if (readPending()?.sent?.hash !== hash) {
+    throw new Error('This browser does not let Veil keep a note of what it sends, so nothing was sent.')
+  }
+}
+
 export function clearPending(): void {
   try { window.sessionStorage.removeItem(PENDING_KEY) } catch { /* private window */ }
 }

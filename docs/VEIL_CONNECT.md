@@ -50,7 +50,10 @@ passkey.
 - Call from a click or tap. Browsers block a window opened any other way.
 - A call rejects with an error whose `code` is `cancelled` (the person closed
   the window or pressed Cancel), `refused` (Veil would not take the request,
-  see `message`), or `blocked` (the browser blocked the window).
+  see `message`), or `blocked` (the browser blocked the window). `cancelled`
+  does not prove that nothing was sent: when the network has not confirmed a
+  payment or a call yet, the person can still go back to you. Look on chain
+  before you ask them to do it again.
 - One payment may be at most 1000 (USDC or XLM) during the pilot.
 - When adding naira, the person can choose to receive USDC: Veil swaps the
   delivered XLM for them in the same flow.

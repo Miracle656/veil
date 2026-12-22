@@ -28,6 +28,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 
 import SwapPage from '../../app/swap/page'
 import { getUsdcIssuer } from '../../lib/network'
+import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import { PasskeyCeremonyError } from '../../lib/passkeyOutcome'
 import { walletSession } from '../../lib/walletStorage'
 
@@ -65,15 +66,22 @@ async function confirm() {
   await act(async () => { fireEvent.click(button(/passkey|Confirm/)) })
 }
 
+// Breaks: it reads as failed, and the same swap is made twice.
+async function isNotOfferedAgain(hash: string) {
+  await screen.findByText('Sent, not confirmed yet')
+  expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(hash)
+  expect(screen.queryByRole('button', { name: /again|Confirm|Review/ })).toBeNull()
+}
+
 // Breaks: loading the page again fills in a swap that was made, or that may have been.
 it('is out of the address before it is sent, and stays out when it is not known what became of it', async () => {
   mockSend.mockImplementation(async ({ onSending }: { onSending?: () => void }) => {
     expect(window.location.search).toBe('')
     onSending?.()
-    throw new Error('The network did not answer')
+    throw new UnconfirmedTransactionError('The network did not answer', 'ab'.repeat(32), null)
   })
   await confirm()
-  await screen.findByText('The network did not answer')
+  await isNotOfferedAgain('ab'.repeat(32))
   expect(window.location.pathname + window.location.search).toBe('/swap')
 })
 
@@ -81,8 +89,8 @@ it('is out of the address on Stellar’s own exchange too', async () => {
   mockQuote.mockResolvedValue({ ok: false, kind: 'unavailable', reason: 'No route.' })
   horizon.submitTransaction.mockRejectedValue(new Error('Network Error'))
   await confirm()
-  await screen.findByText('Network Error')
-  expect(horizon.submitTransaction).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(horizon.submitTransaction).toHaveBeenCalledTimes(1))
+  await isNotOfferedAgain(horizon.submitTransaction.mock.calls[0][0].hash().toString('hex'))
   expect(window.location.search).toBe('')
 })
 

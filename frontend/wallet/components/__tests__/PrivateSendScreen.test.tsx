@@ -63,3 +63,22 @@ it('is in the address again when nothing could be sent', async () => {
   expect(mockClient.privateSend).not.toHaveBeenCalled()
   expect(window.location.search).toBe(LINK)
 })
+
+// Breaks: a payment that was made is offered again, with an error, because the balance could not be read after it.
+it('is done once it has a hash, and says when the new balance could not be read', async () => {
+  const hash = 'cd'.repeat(32)
+  mockClient.privateSend.mockResolvedValue(hash)
+  await review()
+  mockClient.privateBalance.mockRejectedValue(new Error('Pool not synced'))
+  await next(/^Confirm/)
+  await screen.findByRole('heading', { name: 'Private send submitted' })
+  expect(screen.getByText(hash)).not.toBeNull()
+  expect(screen.getByRole('status').textContent).toBe('Veil could not read your new private balance.')
+  expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull()
+
+  // The old balance is not offered as the new one.
+  await next(/^Send Another/)
+  fireEvent.change(screen.getByLabelText(/^Recipient/), { target: { value: Keypair.random().publicKey() } })
+  await next(/^Continue/)
+  expect(screen.getByText('Unavailable')).not.toBeNull()
+})

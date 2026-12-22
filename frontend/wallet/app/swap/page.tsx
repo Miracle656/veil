@@ -53,6 +53,9 @@ import { applyTxDeadline } from '@/lib/txValidity'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
+import { submitClassic } from '@/lib/submitClassic'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { TxLink } from '@/components/ui/Job'
 import {
   getSoroswapQuote,
   buildSoroswapSwapXdr,
@@ -79,7 +82,7 @@ const SLIPPAGE_OPTIONS = [
   { label: '1.0%', bps: 100 },
 ]
 
-type Step = 'form' | 'confirm' | 'swapping' | 'done' | 'error'
+type Step = 'form' | 'confirm' | 'swapping' | 'done' | 'unconfirmed' | 'error'
 
 
 // ── Swap Page ─────────────────────────────────────────────────────────────────
@@ -452,10 +455,15 @@ export default function SwapPage() {
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
       link.spent()
-      const result = await server.submitTransaction(tx)
-      setTxHash(result.hash)
+      setTxHash(await submitClassic(server, tx))
       setStep('done')
     } catch (err: unknown) {
+      // It may have gone through, so it is not offered again.
+      if (err instanceof UnconfirmedTransactionError) {
+        setTxHash(err.hash)
+        setStep('unconfirmed')
+        return
+      }
       // A dismissed prompt is not a failed swap: go back to the confirmation
       // the user was reviewing, with no error banner and no transaction built.
       if (isPasskeyCancellation(err)) {
@@ -865,6 +873,19 @@ export default function SwapPage() {
                 </p>
               )}
             </div>
+            <button className="btn-gold" onClick={() => router.push('/dashboard')}>
+              Done
+            </button>
+          </Card>
+        )}
+
+        {step === 'unconfirmed' && (
+          <Card className="flex flex-col gap-5 items-center text-center">
+            <div>
+              <p className="font-lora font-semibold text-[1.25rem]">Sent, not confirmed yet</p>
+              <p role="status" className="text-[13px] text-muted mt-2">{UNCONFIRMED_MESSAGE}</p>
+            </div>
+            {txHash && <TxLink hash={txHash} />}
             <button className="btn-gold" onClick={() => router.push('/dashboard')}>
               Done
             </button>

@@ -156,6 +156,14 @@ describe('what the Veil window remembers', () => {
     expect(decodePending(encodePending(stored()))).toEqual(stored())
   })
 
+  it('keeps that it was sent, and drops one whose note of that cannot be read', () => {
+    const sent = { ...stored(), sent: { hash: 'ab'.repeat(32) } }
+    expect(decodePending(encodePending(sent))).toEqual(sent)
+    for (const bad of [null, {}, { hash: 'ab' }, { hash: 7 }]) {
+      expect(decodePending(JSON.stringify({ ...stored(), sent: bad }))).toBeNull()
+    }
+  })
+
   it('drops a stored value that no longer passes the rules', () => {
     expect(decodePending(null)).toBeNull()
     expect(decodePending('not json')).toBeNull()

@@ -302,6 +302,7 @@ export async function agentBuys(session: Session, shop: Shop, origin: string, fe
     if (refusal) return refusal
     throw error
   }
+  if (!result.response) throw new V2TestError('The shop did not answer, so the payment may still have gone through. Look at your activity first.')
   const body = (await result.response.json().catch(() => null)) as
     | { item?: unknown; error?: unknown; paid?: { transaction?: unknown; feeXlm?: unknown } }
     | null

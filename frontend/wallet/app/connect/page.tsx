@@ -23,6 +23,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 
 import { ConnectInvoke } from '@/components/ConnectInvoke'
+import { TxLink } from '@/components/ui/Job'
 import {
   getConnectApp,
   isAllowedContract,
@@ -34,7 +35,7 @@ import {
   type ConnectApp,
   type PendingConnect,
 } from '@/lib/connect'
-import { ALLOW_DEMO_APP, answer, clearPending, readPending, writePending } from '@/lib/connectWindow'
+import { ALLOW_DEMO_APP, answer, clearPending, markSent, readPending, writePending } from '@/lib/connectWindow'
 import { getAssetIssuer } from '@/lib/assets'
 import { getNetworkName } from '@/lib/network'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
@@ -155,11 +156,14 @@ function Connect() {
     window.setTimeout(() => { try { window.close() } catch { /* stays open */ } }, 600)
   }, [])
 
-  const cancel = useCallback(() => {
+  const leave = useCallback((message: string) => {
     if (pending) answer(pending, { ok: false, error: 'cancelled' })
     clearPending()
-    close('Cancelled. You can close this window.')
+    close(message)
   }, [pending, close])
+  const cancel = useCallback(() => leave('Cancelled. You can close this window.'), [leave])
+  // The app is told what it is told when the window is closed.
+  const leaveSent = useCallback(() => leave('You can close this window.'), [leave])
 
   const shareAddress = useCallback(() => {
     if (!pending) return
@@ -223,6 +227,20 @@ function Connect() {
     return <Shell><Title>Waiting for the request…</Title></Shell>
   }
 
+  if (pending.sent) {
+    return (
+      <Shell>
+        <Title>This was sent, but it is not confirmed yet.</Title>
+        <p style={{ opacity: 0.8 }}>
+          {app.name} asked for it. It may still go through, so look it up before you do it again. {app.name} may say
+          that it was cancelled.
+        </p>
+        <TxLink hash={pending.sent.hash} />
+        <button className="btn-gold" onClick={leaveSent}>Back to {app.name}</button>
+      </Shell>
+    )
+  }
+
   if (wallet !== 'open') {
     return (
       <Shell>
@@ -279,6 +297,9 @@ function Connect() {
           request={request}
           wallet={address}
           onCancel={cancel}
+          onSending={(hash) => markSent(pending, hash)}
+          onNotSent={() => writePending(pending)}
+          onUnconfirmed={() => setPending(readPending())}
           onDone={(result) => {
             const delivered = answer(pending, result)
             clearPending()

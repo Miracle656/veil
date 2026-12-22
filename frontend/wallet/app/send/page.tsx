@@ -44,12 +44,14 @@ import { validateMemoText } from '@/lib/memo'
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
 import { takeLinkOut } from '@/lib/linkInAddress'
+import { submitClassic } from '@/lib/submitClassic'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
 import { getConnectApp, referenceMemo, type PendingConnect } from '@/lib/connect'
-import { ALLOW_DEMO_APP, answer, clearPending, readPending } from '@/lib/connectWindow'
+import { ALLOW_DEMO_APP, answer, clearPending, markSent, readPending, writePending } from '@/lib/connectWindow'
 import { readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, walletBalanceToOffer, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
@@ -63,7 +65,7 @@ import { formatTokenAmount, formatTxAmount } from '@/lib/formatTxAmount'
 
 const network = getNetwork()
 
-type Step = 'form' | 'confirm' | 'signing' | 'done' | 'error'
+type Step = 'form' | 'confirm' | 'signing' | 'done' | 'unconfirmed' | 'error'
 
 interface WalletAsset {
   code: string
@@ -229,7 +231,7 @@ export default function SendPage() {
   const [connectTold, setConnectTold] = useState(false)
   useEffect(() => {
     const pending = readPending()
-    if (pending?.request.type === 'pay') setConnectPay(pending)
+    if (pending?.request.type === 'pay' && !pending.sent) setConnectPay(pending)
   }, [])
   const connectMemoLocked =
     connectPay?.request.type === 'pay' && referenceMemo(connectPay.request.reference) !== null
@@ -550,6 +552,12 @@ export default function SendPage() {
   async function handleSend() {
     beginTx()
     const link = takeLinkOut()
+    const asked = connectTold ? null : connectPay
+    /** Just before it is sent: from here on it is not offered again, from the link or by the app that asked. */
+    const sending = (tx: { hash(): Buffer }) => {
+      if (asked) markSent(asked, tx.hash().toString('hex'))
+      link.spent()
+    }
     setStep('signing')
     setErrorMsg(null)
     try {
@@ -665,10 +673,10 @@ export default function SendPage() {
         await applyTxDeadline(builder, horizonServer)
         const tx = builder.build()
         tx.sign(feePayerKp)
-        link.spent()
-        const result = await horizonServer.submitTransaction(tx)
+        sending(tx)
+        const hash = await submitClassic(horizonServer, tx)
         setPaidFrom(feePayerKp.publicKey())
-        setTxHash(result.hash)
+        setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
       } else {
@@ -700,16 +708,20 @@ export default function SendPage() {
         const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
         assembled.sign(feePayerKp)
 
-        link.spent()
-        const sendResult = await rpcServer.sendTransaction(assembled)
+        sending(assembled)
+        const unconfirmed = () => new UnconfirmedTransactionError(UNCONFIRMED_MESSAGE, assembled.hash().toString('hex'), null)
+        const sendResult = await rpcServer.sendTransaction(assembled).catch(() => { throw unconfirmed() })
         if (sendResult.status === 'ERROR') {
           throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
         }
         // Waits a little longer than the transaction is valid, so "not seen"
-        // means it did not happen.
+        // means it did not happen. A look that failed is not an answer: it is
+        // asked again, and if the last one failed too, nothing is known.
+        let looked = false
         for (let i = 0; i < TX_VALID_SECONDS + 15; i++) {
-          const result = await rpcServer.getTransaction(sendResult.hash)
-          if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+          const result = await rpcServer.getTransaction(sendResult.hash).catch(() => null)
+          looked = result !== null
+          if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
             if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
               throw new Error(`Transaction failed: ${result.status}`)
             }
@@ -717,6 +729,7 @@ export default function SendPage() {
           }
           await new Promise(r => setTimeout(r, 1_000))
         }
+        if (!looked) throw unconfirmed()
         setPaidFrom(feePayerKp.publicKey())
         setTxHash(sendResult.hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
@@ -725,6 +738,13 @@ export default function SendPage() {
 
       setStep('done')
     } catch (err: unknown) {
+      // It may have gone through, so it is not offered again.
+      if (err instanceof UnconfirmedTransactionError) {
+        setTxHash(err.hash)
+        setStep('unconfirmed')
+        return
+      }
+      if (asked) writePending(asked)
       // Closing the passkey sheet (or letting it time out) puts the user back
       // on the form with their details intact. Nothing was submitted.
       if (isPasskeyCancellation(err)) {
@@ -1111,6 +1131,37 @@ export default function SendPage() {
     </Stage>
   )
 
+  const unconfirmed = (
+    <Stage
+      is="check"
+      title="Sent, not confirmed yet"
+      amount={formatTxAmount(amount)}
+      unit={code}
+      go={
+        <button
+          type="button"
+          className="btn-gold"
+          onClick={() => {
+            if (connectPay && !connectTold) {
+              // The app is told what it is told when the window is closed.
+              answer(connectPay, { ok: false, error: 'cancelled' })
+              clearPending()
+              setConnectTold(true)
+              try { window.close() } catch { /* stays open */ }
+            }
+            router.push('/dashboard')
+          }}
+        >
+          {connectAppName ? `Back to ${connectAppName}` : 'Done'}
+        </button>
+      }
+    >
+      <p className="veil-text">To {payee ?? <span className="veil-mono">{shortAddress(destination)}</span>}</p>
+      <p role="status" className="veil-text">{UNCONFIRMED_MESSAGE}</p>
+      {txHash && <p><TxLink hash={txHash} /></p>}
+    </Stage>
+  )
+
   const failed = (
     <Stage
       is="failed"
@@ -1170,7 +1221,7 @@ export default function SendPage() {
         lead="To any Stellar address. It arrives in seconds, and it can’t be undone."
         side={beside}
       >
-        {{ form, confirm: check, signing: wait, done, error: failed }[step]}
+        {{ form, confirm: check, signing: wait, done, unconfirmed, error: failed }[step]}
       </Job>
 
       {showPicker && (

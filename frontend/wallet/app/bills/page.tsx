@@ -49,6 +49,8 @@ import {
   type PersistedBillOrder,
 } from '@/lib/billOrders'
 import { beginTx, endTx } from '@/lib/txState'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { TxLink } from '@/components/ui/Job'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 type Step = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed'
@@ -83,7 +85,9 @@ export default function BillsPage() {
   const [mismatch, setMismatch] = useState(false)
 
   const [orderId, setOrderId] = useState<string | null>(null)
-  const [, setPayHash] = useState<string | null>(null)
+  const [payHash, setPayHash] = useState<string | null>(null)
+  /** The payment was sent, and the network has not said whether it went through. */
+  const [payUnconfirmed, setPayUnconfirmed] = useState(false)
   const [veilFee, setVeilFee] = useState<PlatformFee | null>(null)
   // December: Veil's own fee on airtime is waived. Read after the page loads,
   // so the server and the browser never disagree about the date, and held for
@@ -241,6 +245,7 @@ export default function BillsPage() {
     setError(null)
     setPollErrorCount(0)
     setUnconfirmedReason(null)
+    setPayUnconfirmed(false)
 
     try {
       const amountStableCoin = Number((ngn / rate).toFixed(7))
@@ -288,6 +293,11 @@ export default function BillsPage() {
         coin,
         signerSecret,
         noVeilFee: feeFree,
+      }).catch((err: unknown) => {
+        // It may have been paid, so the order is followed as if it was: paying again would be a second order.
+        if (!(err instanceof UnconfirmedTransactionError)) throw err
+        setPayUnconfirmed(true)
+        return err.hash
       })
       setWaitingForPasskey(false)
       setPayHash(hash)
@@ -923,7 +933,15 @@ export default function BillsPage() {
                   What is known
                 </div>
                 <div className="flex flex-col gap-2 text-[13px] text-muted leading-relaxed">
-                  <div>• Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} left this wallet.</div>
+                  {payUnconfirmed ? (
+                    <div>
+                      • Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} was sent, but the network has not confirmed it.
+                      Look at the payment before you buy again.{' '}
+                      {payHash && <TxLink hash={payHash} />}
+                    </div>
+                  ) : (
+                    <div>• Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} left this wallet.</div>
+                  )}
                   <div>• The {naira(ngn)} airtime may already have arrived on {phoneDigits}.</div>
                   <div>• Check the recipient&apos;s phone balance (dial your network&apos;s balance code) or ask them directly.</div>
                   <div>

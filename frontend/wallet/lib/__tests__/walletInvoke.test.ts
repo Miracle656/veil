@@ -24,6 +24,8 @@ import {
 } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 
+import { UNCONFIRMED_MESSAGE } from '../txUnconfirmed'
+
 import {
   describeFailure,
   getWalletNonce,
@@ -1039,6 +1041,39 @@ describe('walletInvoke', () => {
     it('falls back to the status when resultMetaXdr is missing and no resultXdr is present', () => {
       expect(describeFailure({ status: 'FAILED' })).toBe('FAILED')
     })
+  })
+})
+
+describe('a transaction the network does not confirm', () => {
+  afterEach(() => jest.useRealTimers())
+  const send = (over: Record<string, unknown>) => {
+    const rpc = createMockRpc({ simulateTransaction: jest.fn().mockResolvedValue(buildSimSuccess()), ...over })
+    const sent = invokeAsFeePayer({
+      contractId: TARGET_CONTRACT_ID, method: 'transfer', args: [], feePayerKeypair: FEE_PAYER_KP, rpcUrl: RPC_URL, networkPassphrase: TESTNET,
+    })
+    return { rpc, sent }
+  }
+  const hashOf = (rpc: { sendTransaction: jest.Mock }) => (rpc.sendTransaction.mock.calls[0][0] as Transaction).hash().toString('hex')
+
+  // Breaks: one look that failed turns a payment that went through into one that failed.
+  it('is asked about again when a look fails', async () => {
+    jest.useFakeTimers()
+    const { sent } = send({
+      getTransaction: jest.fn().mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue({ status: SorobanRpc.Api.GetTransactionStatus.SUCCESS }),
+    })
+    await jest.advanceTimersByTimeAsync(1_100)
+    expect(await sent).toBe(FAKE_TX_HASH)
+  })
+
+  it.each([
+    ['sending it got no answer', { sendTransaction: jest.fn().mockRejectedValue(new Error('Failed to fetch')) }],
+    ['no look at it was answered', { getTransaction: jest.fn().mockRejectedValue(new Error('Failed to fetch')) }],
+  ])('is not called failed, and its hash is given, when %s', async (_case, over) => {
+    jest.useFakeTimers()
+    const { rpc, sent } = send(over)
+    const caught = sent.catch((err: unknown) => err)
+    await jest.runAllTimersAsync()
+    expect(await caught).toMatchObject({ name: 'UnconfirmedTransactionError', message: UNCONFIRMED_MESSAGE, hash: hashOf(rpc as never) })
   })
 })
 

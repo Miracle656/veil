@@ -34,6 +34,9 @@ import {
 import { getNetwork } from '@/lib/network'
 import { getDefaultAnchor } from '@/lib/anchors'
 import { beginTx, endTx } from '@/lib/txState'
+import { submitClassic } from '@/lib/submitClassic'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { TxLink } from '@/components/ui/Job'
 
 const Server = Horizon.Server
 const network = getNetwork()
@@ -75,6 +78,8 @@ export default function WithdrawPage() {
   const [txnStatus, setTxnStatus]   = useState<Sep24TransactionStatus | null>(null)
   const [error, setError]           = useState<string | null>(null)
   const [paymentHash, setPaymentHash] = useState<string | null>(null)
+  /** Sent, and the network has not said whether it went through. The anchor says so when it arrives. */
+  const [unconfirmed, setUnconfirmed] = useState(false)
 
   const transferServerRef = useRef<string | null>(null)
   const jwtRef            = useRef<string | null>(null)
@@ -337,9 +342,17 @@ export default function WithdrawPage() {
         .build()
 
       tx.sign(feePayerKp)
-      const result = await horizonServer.submitTransaction(tx)
+      let hash: string
+      try {
+        hash = await submitClassic(horizonServer, tx)
+        setUnconfirmed(false)
+      } catch (err) {
+        if (!(err instanceof UnconfirmedTransactionError)) throw err
+        hash = err.hash
+        setUnconfirmed(true)
+      }
       paymentSentRef.current = true
-      setPaymentHash(result.hash)
+      setPaymentHash(hash)
       setStep('polling')
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -565,11 +578,17 @@ export default function WithdrawPage() {
             </div>
             <div>
               <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem' }}>
-                Payment sent — waiting for anchor
+                {unconfirmed ? 'Payment sent, not confirmed yet' : 'Payment sent — waiting for anchor'}
               </p>
               <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.5rem' }}>
                 {txnStatus?.status?.replace(/_/g, ' ') ?? 'processing'} · this usually takes a couple of minutes.
               </p>
+              {unconfirmed && paymentHash && (
+                <div style={{ fontSize: '0.8125rem', marginTop: '0.5rem' }}>
+                  <p role="status" style={{ marginBottom: '0.5rem' }}>{UNCONFIRMED_MESSAGE}</p>
+                  <TxLink hash={paymentHash} />
+                </div>
+              )}
               {paymentHash && (
                 <p style={{ fontSize: '0.6875rem', color: 'var(--faint)', fontFamily: 'Inconsolata, monospace', marginTop: '0.5rem', wordBreak: 'break-all' }}>
                   Stellar tx: {paymentHash.slice(0, 24)}…

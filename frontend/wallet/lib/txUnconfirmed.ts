@@ -5,7 +5,7 @@
  * through until its time bounds run out, so nothing about it is known until
  * its hash is looked up.
  *
- * lib/sorobanTx.ts throws it. A screen that catches one says the transaction
+ * lib/sorobanTx.ts, lib/walletInvoke.ts and lib/submitClassic.ts throw it. A screen that catches one says the transaction
  * may have gone through, links it, and never says that nothing was sent.
  * It lives on its own, with no imports, so tests that stand in for
  * lib/sorobanTx.ts can still throw the real thing.
@@ -23,3 +23,7 @@ export class UnconfirmedTransactionError extends Error {
     this.validUntil = validUntil
   }
 }
+
+/** Said of one, beside its link. */
+export const UNCONFIRMED_MESSAGE =
+  'The network did not confirm it, so it may still have gone through. Look at the transaction before you try again.'

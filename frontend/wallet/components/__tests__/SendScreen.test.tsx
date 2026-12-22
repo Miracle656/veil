@@ -15,7 +15,7 @@ jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
 jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async () => [] }))
 const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn() }
 /** What a payment to a contract address goes through instead. */
-const soroban = { getAccount: jest.fn(), simulateTransaction: jest.fn(), sendTransaction: jest.fn() }
+const soroban = { getAccount: jest.fn(), simulateTransaction: jest.fn(), sendTransaction: jest.fn(), getTransaction: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return {
@@ -252,6 +252,7 @@ describe('Send', () => {
 })
 
 describe('a payment filled in from a link', () => {
+  beforeEach(() => Object.values(soroban).forEach((ask) => ask.mockReset()))
   const request = (to = SHOP) => `?to=${to}&amount=5&memo=order+7`
   const confirm = async (query: string) => {
     await openSend(query)
@@ -270,12 +271,32 @@ describe('a payment filled in from a link', () => {
       throw new Error('Network Error')
     })
     await confirm(request())
-    await heading('The payment failed')
+    await heading('Sent, not confirmed yet')
     expect(addressWhenSent).toEqual([''])
     expect(window.location.pathname + window.location.search).toBe('/send')
-    // It is still on this screen, as it was typed or read.
+    // Breaks: it is offered again on this screen, and paid twice.
+    expect(screen.queryByRole('button', { name: /again|Confirm|Review/ })).toBeNull()
+    const sent = horizon.submitTransaction.mock.calls[0][0] as Transaction
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(sent.hash().toString('hex'))
+  })
+
+  it('is still on the screen, to try again, when Stellar refused it', async () => {
+    horizon.submitTransaction.mockRejectedValue({ response: { status: 400, data: { extras: { result_codes: { transaction: 'tx_bad_seq' } } } } })
+    await confirm(request())
+    await heading('The payment failed')
     fireEvent.click(button('Try again'))
     expect(amount()).toBe('5')
+  })
+
+  // Breaks: one look that failed turns a payment that went through into one that failed.
+  it('looks again when a look at a payment to a contract address fails', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    soroban.sendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'ab'.repeat(32) })
+    soroban.getTransaction.mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue({ status: 'SUCCESS' })
+    await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Sent' })).not.toBeNull(), { timeout: 3_000 })
+    expect(soroban.getTransaction).toHaveBeenCalledTimes(2)
   })
 
   it('is out of the address once a contract address may have been paid too', async () => {
@@ -283,7 +304,7 @@ describe('a payment filled in from a link', () => {
     soroban.simulateTransaction.mockResolvedValue({})
     soroban.sendTransaction.mockRejectedValue(new Error('Network Error'))
     await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
-    await heading('The payment failed')
+    await heading('Sent, not confirmed yet')
     expect(soroban.sendTransaction).toHaveBeenCalledTimes(1)
     expect(window.location.search).toBe('')
   })

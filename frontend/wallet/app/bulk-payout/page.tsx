@@ -23,10 +23,16 @@ import {
 } from '@/lib/bulkPayoutWeb'
 import { submitPayoutRows } from '@/lib/bulkPayoutSubmit'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { submitClassic } from '@/lib/submitClassic'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 
 const Server = Horizon.Server
 
 type Step = 'input' | 'review' | 'signing' | 'done'
+
+/** Said of a row that was sent and may have been paid. */
+const notConfirmed = (hash: string) =>
+  new Error(`Not confirmed (tx ${hash}). It may have gone through: look it up before you pay this row again.`)
 
 const PLACEHOLDER =
   'recipient,amount,asset,issuer,memo\nGCSWM5I2FRYFIDSVJDGLWDH4TMQZY6IVT4JDF2SCFW6PPJ56TSBH23NO,10,XLM,,\nGCSWM5I2FRYFIDSVJDGLWDH4TMQZY6IVT4JDF2SCFW6PPJ56TSBH23NO,25,USDC,GD2VUFNSFXBAVZEZIU6VRPFU2KMSU4VQKP65SCE4TR5C2MJPLJ6VEAIM,payroll'
@@ -72,8 +78,9 @@ export default function BulkPayoutPage() {
       if (row.memo) builder.addMemo(Memo.text(row.memo))
       const tx = builder.setTimeout(TX_VALID_SECONDS).build()
       tx.sign(feePayerKp)
-      const result = await horizonServer.submitTransaction(tx)
-      return result.hash
+      return submitClassic(horizonServer, tx).catch((err) => {
+        throw err instanceof UnconfirmedTransactionError ? notConfirmed(err.hash) : err
+      })
     }
 
     // Contract recipient, or a non-native asset: go through the SAC transfer,
@@ -105,13 +112,16 @@ export default function BulkPayoutPage() {
     if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`)
     const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
     assembled.sign(feePayerKp)
-    const sendResult = await rpcServer.sendTransaction(assembled)
+    const sendResult = await rpcServer.sendTransaction(assembled).catch(() => {
+      throw notConfirmed(assembled.hash().toString('hex'))
+    })
     if (sendResult.status === 'ERROR') {
       throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
     }
     for (let i = 0; i < 30; i++) {
-      const result = await rpcServer.getTransaction(sendResult.hash)
-      if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+      // A look that failed is not an answer: ask again.
+      const result = await rpcServer.getTransaction(sendResult.hash).catch(() => null)
+      if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
         if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
           throw new Error(`Transaction failed: ${result.status}`)
         }
@@ -123,7 +133,7 @@ export default function BulkPayoutPage() {
     // after 30s. A hash existing is not the same as the payment having
     // happened — resending this row risks a double payment if it does land
     // later, so this must surface as a distinct outcome, not a success.
-    throw new Error(`Not confirmed within 30s (tx ${sendResult.hash}) — check the explorer before resending this row.`)
+    throw notConfirmed(sendResult.hash)
   }
 
   async function handleSignAndSubmit() {

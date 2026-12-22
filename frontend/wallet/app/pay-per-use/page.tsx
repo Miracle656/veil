@@ -132,18 +132,23 @@ export default function PayPerUsePage() {
   const onPay = () =>
     run('pay', async () => {
       if (!wallet) return
+      setAnswer(null)
       await requirePasskey()
       const result = await payAndFetch(wallet, url.trim(), limit, currency)
       const entry = entryFor(url.trim(), result, Date.now())
       if (entry) setPaid(recordPaid(walletLocal, wallet, entry))
-      const text = await result.response.text()
-      setAnswer(text.slice(0, 4000))
+      // Paid or not is known from here on, whatever happens to the answer.
       setPrice(null)
       void refreshHeld(currency)
+      const text = result.response ? await result.response.text().catch(() => null) : null
+      if (text !== null) setAnswer(text.slice(0, 4000))
       if (!result.paid) {
         setNotice({ text: 'It did not ask for payment this time, so nothing was paid.', ok: true })
       } else if (entry?.confirmed) {
-        setNotice({ text: `Paid ${unitsToUsdc(BigInt(entry.amountUnits))} ${entry.currency ?? 'USDC'}.`, ok: true })
+        setNotice({
+          text: `Paid ${unitsToUsdc(BigInt(entry.amountUnits))} ${entry.currency ?? 'USDC'}.${text === null ? ' Its answer could not be read.' : ''}`,
+          ok: true,
+        })
       } else {
         setNotice({
           text: 'The payment was sent, but the server did not confirm it. Check the list below and your activity before paying again.',

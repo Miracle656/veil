@@ -36,10 +36,12 @@ import {
   rpc as SorobanRpc,
   scValToNative,
   xdr,
+  type Transaction,
 } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 
 import { inclusionFee } from './fees'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from './txUnconfirmed'
 import { walletContractErrorMessage } from './walletContractError'
 
 /**
@@ -188,6 +190,61 @@ export interface InvokeAsWalletParams {
    * they are approving uses this to make sure it is still the same thing.
    */
   checkAuthEntries?: (entries: xdr.SorobanAuthorizationEntry[]) => void
+  /** Given the hash once it is signed, just before it is sent, so a caller can keep it first. Throw to stop. */
+  onSending?: (hash: string) => void
+}
+
+/**
+ * Send a signed transaction and wait for it. Resolves with its hash.
+ *
+ * Throws a plain Error when it is known not to have gone through, and an
+ * UnconfirmedTransactionError when the network never said that it did.
+ */
+async function sendAndWait(
+  rpc: SorobanRpc.Server,
+  tx: Transaction,
+  label: string,
+  onSending?: (hash: string) => void,
+): Promise<string> {
+  const hash = tx.hash().toString('hex')
+  const maxTime = Number(tx.timeBounds?.maxTime)
+  const unconfirmed = (message: string) => new UnconfirmedTransactionError(message, hash, maxTime > 0 ? maxTime : null)
+  onSending?.(hash)
+
+  let sendResult: SorobanRpc.Api.SendTransactionResponse
+  try {
+    sendResult = await rpc.sendTransaction(tx)
+  } catch {
+    // The network may have taken it before the connection failed.
+    throw unconfirmed(UNCONFIRMED_MESSAGE)
+  }
+  if (sendResult.status === 'ERROR') {
+    throw new Error(
+      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
+    )
+  }
+
+  let looked = false
+  for (let i = 0; i < TX_WAIT_POLLS; i++) {
+    let result: SorobanRpc.Api.GetTransactionResponse | null
+    try {
+      result = await rpc.getTransaction(sendResult.hash)
+    } catch {
+      // A look that failed is not an answer: ask again.
+      result = null
+    }
+    looked = result !== null
+    if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+      if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+        throw new Error(`Transaction failed: ${describeFailure(result, label)}`)
+      }
+      return sendResult.hash
+    }
+    await new Promise((r) => setTimeout(r, 1_000))
+  }
+
+  // Only the network can say that it is not there.
+  throw unconfirmed(looked ? TX_NOT_SEEN_MESSAGE : UNCONFIRMED_MESSAGE)
 }
 
 /**
@@ -335,25 +392,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
   assembled.sign(feePayerKeypair)
 
   // 7. Submit and poll.
-  const sendResult = await rpc.sendTransaction(assembled)
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
-    )
-  }
-
-  for (let i = 0; i < TX_WAIT_POLLS; i++) {
-    const result = await rpc.getTransaction(sendResult.hash)
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-      if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed: ${describeFailure(result, label)}`)
-      }
-      return sendResult.hash
-    }
-    await new Promise((r) => setTimeout(r, 1_000))
-  }
-
-  throw new Error(TX_NOT_SEEN_MESSAGE)
+  return sendAndWait(rpc, assembled, label, params.onSending)
 }
 
 /**
@@ -399,23 +438,5 @@ export async function invokeAsFeePayer(params: {
   const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
   assembled.sign(feePayerKeypair)
 
-  const sendResult = await rpc.sendTransaction(assembled)
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
-    )
-  }
-
-  for (let i = 0; i < TX_WAIT_POLLS; i++) {
-    const result = await rpc.getTransaction(sendResult.hash)
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-      if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed: ${describeFailure(result, label)}`)
-      }
-      return sendResult.hash
-    }
-    await new Promise((r) => setTimeout(r, 1_000))
-  }
-
-  throw new Error(TX_NOT_SEEN_MESSAGE)
+  return sendAndWait(rpc, assembled, label)
 }

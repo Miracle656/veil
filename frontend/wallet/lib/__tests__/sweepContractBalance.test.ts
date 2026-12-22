@@ -112,7 +112,7 @@ function makeMockAuthEntry() {
   return entry
 }
 
-const mockAssembled = { sign: jest.fn() }
+const mockAssembled = { sign: jest.fn(), hash: () => Buffer.alloc(32, 7) }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
