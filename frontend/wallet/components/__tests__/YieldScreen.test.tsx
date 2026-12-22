@@ -3,9 +3,11 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 // The SDK ships as ES modules, which this test runner does not load; the
+const mockDear = jest.fn(async () => false)
+jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: () => mockDear() }))
 // numbers are the pool contract's own (`RequestType` in pool/src/pool/actions.rs).
 jest.mock('@blend-capital/blend-sdk', () => ({
   PoolV1: {},
@@ -183,6 +185,19 @@ describe('the yield screen', () => {
     within(places()).getByText(SPECTRA_GREYED.note)
     // Read for the spending account, so each place shows the money in it.
     expect(mockGroup).toHaveBeenCalledWith('GOWNER')
+  })
+
+  // Breaks: a person's own test account pays 150 XLM for one call, and nothing says why.
+  it('says why its fees are high, only while storage on testnet is dear', async () => {
+    await opened()
+    await act(async () => undefined)
+    expect(screen.queryByTestId('test-fees-note')).toBeNull()
+    cleanup()
+    mockDear.mockResolvedValueOnce(true)
+    await opened()
+    expect((await screen.findAllByTestId('test-fees-note')).map((note) => note.textContent)).toEqual([
+      'These fees are test money. Storing data on the test network costs far more than usual at the moment.',
+    ])
   })
 
   it('names a higher rate as a fact when another place pays a point more and the money can all come out now', async () => {

@@ -87,6 +87,11 @@ html[data-sidebar='collapsed'] .veil-sidebar .veil-nav-label {
   border: 0;
 }
 
+/* A page opened by a link is scrolled to its first element. On a phone that
+   stops short of the bar, which would cover the page's title: AppShell's top
+   padding there, 84px. */
+@media (max-width: 1023px) { main > * { scroll-margin-top: 84px; } }
+
 /* Phones: a bar with the name, the switch and the menu button. */
 .veil-topbar {
   position: fixed;
@@ -115,6 +120,35 @@ html[data-sidebar='collapsed'] .veil-sidebar .veil-nav-label {
 .veil-topbar .veil-wordmark { font-size: 1.1875rem; gap: 7px; }
 .veil-topbar__menu { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; color: var(--fg); }
 @media (min-width: 1024px) { .veil-topbar { display: none; } }
+
+/* "Testnet" (components/TestnetMark.tsx). In the bar on a phone, between the
+   switch and the menu button and under the open menu; level with the switch at
+   the right edge on a wide screen. A page with a header of its own has it on a
+   line above that, and one with the network switch at the top does without. */
+.veil-testnet { display: flex; justify-content: flex-end; align-items: center; min-height: 44px; padding: 0 20px; background: var(--page); font-size: 0.8125rem; line-height: 1; }
+body:has(.veil-topbar, .veil-front) .veil-testnet { position: fixed; z-index: 35; top: 0; right: 20px; height: 64px; padding: 0; background: none; }
+body:has(.veil-front) .veil-testnet { height: 84px; }
+body:has(.veil-topbar) .veil-testnet { right: 54px; }
+body:has(.veil-front__bar [role='radiogroup']) .veil-testnet { display: none; }
+/* What the switch says when the browser kept nothing: under it, and over the page where it stands in a bar. */
+.veil-network { position: relative; }
+.veil-network > .veil-error { margin-top: 8px; }
+.veil-front__bar .veil-network > .veil-error { position: absolute; z-index: 1; top: 100%; right: 0; width: min(300px, 80vw); background: var(--page); }
+.veil-testnet button { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.veil-testnet strong { font-weight: 600; color: var(--fg); }
+.veil-testnet button strong { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.veil-testnet span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 350px) {
+  .veil-testnet { font-size: 0.6875rem; }
+  body:has(.veil-testnet) .veil-mode-switch--header .veil-mode-switch__opt { padding: 0 8px; }
+}
+@media (min-width: 1024px) {
+  .veil-testnet { padding: 0 40px; font-size: 0.9375rem; }
+  body:has(.veil-topbar) .veil-testnet { top: 6px; right: 40px; }
+  .veil-testnet button strong { text-decoration: none; }
+  .veil-testnet span { position: static; width: auto; height: auto; clip: auto; color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  .veil-testnet button:hover span { color: var(--fg); }
+}
 
 /* The room the bar takes at the foot of a page: the page's own padding and
    anything that floats above the bar are measured from it. None on a wide screen. */

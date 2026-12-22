@@ -123,3 +123,8 @@
   .veil-market__line path, .veil-market__line circle { animation: none; }
   .veil-later a svg { transition: none; }
 }
+
+/* The way to testnet from a page that works only there (components/defi/TryTestnet.tsx). */
+.veil-to-testnet { display: grid; justify-items: start; width: fit-content; gap: 16px; margin-top: 28px; }
+.veil-to-testnet > p { max-width: 46ch; }
+.veil-form .veil-to-testnet { margin-top: 20px; }

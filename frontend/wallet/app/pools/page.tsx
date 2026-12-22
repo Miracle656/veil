@@ -20,6 +20,7 @@ import { explorer, shortAddress } from '@/components/defi/screen'
 import { PoolList } from '@/components/pools/PoolList'
 import { PoolTicket, type PoolAction } from '@/components/pools/PoolTicket'
 import { YourPools } from '@/components/pools/YourPools'
+import { ShowAround } from '@/components/tour/ShowAround'
 import { PageHeader } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { usePools } from '@/hooks/usePools'
@@ -180,8 +181,12 @@ export default function PoolsPage() {
 
   return (
     <>
-      <div className="veil-pools">
-        <PageHeader title="Liquidity pools" lead="Two tokens that others swap between. Put in some of both, and take them out whenever you like." />
+      <div className="veil-pools" data-tour-hold={busy !== null || sent !== null || undefined} data-tour-wait={isPending(pools) || undefined}>
+        <PageHeader
+          title="Liquidity pools"
+          lead="Two tokens that others swap between. Put in some of both, and take them out whenever you like."
+          action={<ShowAround place="pools" />}
+        />
         {network === 'testnet' && (
           <ul className="veil-facts">
             <li>On testnet</li>
@@ -270,7 +275,7 @@ export default function PoolsPage() {
               )
             )}
             {owner && (
-              <p className="veil-hint">
+              <p className="veil-hint" data-tour="pools-account">
                 Money goes in from your spending account,{' '}
                 <a href={explorer('account', owner)} target="_blank" rel="noreferrer" className="veil-mono veil-inline whitespace-nowrap">
                   {shortAddress(owner)}

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { TRUSTLINE_RESERVE_COST_XLM } from '@/lib/reserves'
+import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { useInvisibleWallet, createKeypairSigner, type SignerInfo } from '@veil/sdk'
 import { ensureWalletDeployed, getDeploymentState } from '@/lib/walletDeployment'
@@ -516,6 +517,15 @@ export default function SettingsPage() {
                   {shortAddr}
                 </p>
               </div>
+
+              {/* The network: in the computer's side menu too, and here for a phone. */}
+              <section className="card" aria-labelledby="settings-network">
+                <h2 id="settings-network" style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Network</h2>
+                <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', margin: '0.25rem 0 0.75rem' }}>
+                  Mainnet is real money. Testnet is test money, with no value. Each has its own wallet, and switching changes neither.
+                </p>
+                <NetworkSwitcher className="max-w-[280px]" />
+              </section>
 
               {/* Passkeys card */}
               <button

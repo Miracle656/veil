@@ -231,7 +231,7 @@ function TakeOut({ pool, prices, account, bid, busy, currency, onOut }: Shared &
 /** What a pool pays and what it can cost, said once: by the button, or before a pool is chosen. */
 function How({ pool }: { pool: Pool | null }) {
   return (
-    <div className="veil-pool-ticket__know">
+    <div className="veil-pool-ticket__know" data-tour="pools-know">
       <p>
         Each time somebody swaps through {pool ? 'this pool' : 'a pool'} they pay {((pool?.feeBp ?? 30) / 100).toFixed(2)}%, and you earn a share of
         it. It stays in the pool and comes out with your money.
@@ -314,7 +314,7 @@ export function PoolTicket({
 
   if (!pool) {
     return (
-      <section aria-labelledby="pool-none" data-area="ticket" className="veil-form on-teal veil-pool-ticket">
+      <section aria-labelledby="pool-none" data-area="ticket" data-tour="pools-none" className="veil-form on-teal veil-pool-ticket">
         <h2 id="pool-none" className="veil-h2">
           {unread ? 'This pool could not be read' : 'Choose a pool'}
         </h2>
@@ -329,7 +329,7 @@ export function PoolTicket({
         <h2 className="veil-h2">{pairName(pool)}</h2>
         <PoolCoins pool={pool} size={34} />
       </header>
-      <div role="radiogroup" aria-label="What to do" className="veil-seg">
+      <div role="radiogroup" aria-label="What to do" data-tour="pools-action" className="veil-seg">
         {ACTIONS.map(({ id, label }) => (
           <button key={id} type="button" role="radio" aria-checked={id === action} onClick={() => onAction(id)}>
             {label}

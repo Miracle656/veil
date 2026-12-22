@@ -11,6 +11,7 @@ import { Horizon, TransactionBuilder, type Keypair } from '@stellar/stellar-sdk'
 import { horizonErrorMessage, loadPayingAccount } from '../horizonError'
 import type { VeilNetwork } from '../network'
 import { TRUSTLINE_RESERVE_COST_XLM } from '../reserves'
+import { isTestnet, mostItCosts } from '@veil/testnet-fees'
 import { buildChangeTrustTx, hasTrustline, type HorizonBalanceLike } from '../trustlines'
 import { placesOn } from './places'
 import { formatUnits } from './units'
@@ -30,8 +31,10 @@ const FEE_TO_COUNT_ON = 1_000_000n
 export const XLM_TO_HOLD_USDC = TRUSTLINE_LOCKS + 2n * FEE_TO_COUNT_ON
 
 /** The most a built transaction can cost, in stroops: its simulated fee and its inclusion bid. */
-export const feeOf = (built: string, net: VeilNetwork): bigint =>
-  BigInt(TransactionBuilder.fromXDR(built, net.networkPassphrase).fee)
+export const feeOf = (built: string, net: VeilNetwork): bigint => {
+  const tx = TransactionBuilder.fromXDR(built, net.networkPassphrase)
+  return BigInt(isTestnet(net.networkPassphrase) && !('innerTransaction' in tx) ? mostItCosts(tx) : tx.fee)
+}
 
 const has = (funds: SpendingFunds) => `Your spending account has ${formatUnits(funds.xlm)} free.`
 

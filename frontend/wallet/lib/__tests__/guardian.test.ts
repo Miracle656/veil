@@ -39,6 +39,12 @@ import { Account, Keypair, Networks } from '@stellar/stellar-sdk'
 // ── Module mock ───────────────────────────────────────────────────────────────
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+// The simulations here name no fee. lib/__tests__/testnetFees.test.ts tries the real one.
+jest.mock('@veil/testnet-fees', () => ({
+  assembleCall: (tx: unknown, sim: unknown) => jest.requireMock('@stellar/stellar-sdk').rpc.assembleTransaction(tx, sim).build(),
+  signCall: (tx: { sign: (key: unknown) => void }, key: unknown) => (tx.sign(key), tx),
+  tooDearMessage: () => null,
+}))
 jest.mock('@stellar/stellar-sdk', (): any => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return {

@@ -5,6 +5,7 @@
 import { Check } from 'lucide-react'
 
 import { Stat, explorer, shortAddress } from '@/components/defi/screen'
+import { ShowAround } from '@/components/tour/ShowAround'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 
 export type AgentKey = { limitXlm: number; removed: boolean }
@@ -42,7 +43,11 @@ export function AgentBar({
 }) {
   return (
     <div className="veil-agent__top">
-      <PageHeader title="Agent limits" lead="On testnet, with test money and three test shops." />
+      <PageHeader
+        title="Agent limits"
+        lead="On testnet, with test money and three test shops."
+        action={<ShowAround place="agent-limits" />}
+      />
 
       {!agentKey && <Steps at={wallet ? 1 : 0} />}
 

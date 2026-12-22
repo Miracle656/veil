@@ -17,6 +17,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Asset, Keypair } from '@stellar/stellar-sdk'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { explorer } from '@/components/defi/screen'
+import { TryTestnet } from '@/components/defi/TryTestnet'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { useFee } from '@/hooks/useYield'
 import { PoolStatusNotice } from '@/components/PoolStatusNotice'
@@ -618,7 +619,12 @@ export default function EarnPage() {
                       <span className="vw-sub">Blend</span>
                     </div>
                     {mainnet ? <Refusal text={refusedBy(pool)} /> : <PoolStatusNotice status={pool.status} />}
-                    {!open && <p className="vw-earn-empty">{CLOSED}</p>}
+                    {!open && (
+                      <>
+                        <p className="vw-earn-empty">{CLOSED}</p>
+                        <TryTestnet />
+                      </>
+                    )}
                     {pool.reserves.length === 0 && (
                       <p className="vw-earn-empty">This pool is not lending any asset right now.</p>
                     )}
@@ -848,7 +854,7 @@ export default function EarnPage() {
             {/* ── Error ── */}
             {step === 'error' && (
               <div className="vw-panel vw-earn-card vw-earn-state">
-                <p style={{ fontWeight: 600 }}>{unconfirmed ? 'Not confirmed yet' : mainnet ? 'It did not go through' : 'Transaction failed'}</p>
+                <p style={{ fontWeight: 600 }}>{unconfirmed ? 'Not confirmed yet' : 'It did not go through'}</p>
                 <p className="vw-earn-note" style={{ marginTop: 0 }}>{errorMsg}</p>
                 {unconfirmed && txHash && (
                   <a href={explorer('tx', txHash)} target="_blank" rel="noopener noreferrer" className="vw-earn-disclosure__link" style={{ alignSelf: 'center' }}>

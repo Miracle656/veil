@@ -197,8 +197,8 @@ describe('requestWalletMode without a splash', () => {
 describe('splashItems', () => {
   it.each([
     ['live while it is open to everyone', true, 'Live'],
-    ['on testnet while it is closed to the public', false, 'Testnet'],
-  ])('marks Yield on mainnet as %s, and Perps as on testnet', (_case, open, status) => {
+    ['closed while it is closed to the public', false, 'Closed for now'],
+  ])('marks Yield on mainnet as %s, Perps as on testnet only, and Cross-chain as real', (_case, open, status) => {
     mockNetwork = 'mainnet'
     let items!: typeof splashItems
     jest.isolateModules(() => {
@@ -208,15 +208,16 @@ describe('splashItems', () => {
     jest.dontMock('../../lib/yield/openToAll')
     const defi = items('defi')
     expect(defi.find((d) => d.item.label === 'Yield')?.status).toBe(status)
-    expect(defi.find((d) => d.item.label === 'Perps')?.status).toBe('Testnet')
+    expect(defi.find((d) => d.item.label === 'Perps')?.status).toBe('Testnet only')
+    expect(defi.find((d) => d.item.label === 'Cross-chain')?.status).toBe('Real USDC')
   })
 
   it('lists the DeFi screens with their status, and the everyday ones for Basic', () => {
     const defi = splashItems('defi')
-    expect(defi.map((d) => d.item.label)).toEqual(['Perps', 'Stocks', 'Yield', 'Cross-chain', 'Agent limits', 'Liquidity pools'])
+    expect(defi.map((d) => d.item.label)).toEqual(['Perps', 'Cross-chain', 'Liquidity pools', 'Yield', 'Agent limits', 'Stocks'])
     expect(defi.find((d) => d.item.label === 'Perps')?.status).toBe('Testnet')
     expect(defi.find((d) => d.item.label === 'Stocks')?.status).toBe('Not built yet')
-    expect(defi.find((d) => d.item.label === 'Liquidity pools')?.status).toBeNull()
+    expect(defi.find((d) => d.item.label === 'Liquidity pools')?.status).toBe('Testnet')
     expect(defi.find((d) => d.item.label === 'Yield')?.status).toBe('Testnet')
     expect(splashItems('basic').map((d) => d.item.label)).toEqual([
       'Send',

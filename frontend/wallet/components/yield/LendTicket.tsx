@@ -16,6 +16,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 
 import { Row } from '@/components/defi/screen'
+import { TryTestnet } from '@/components/defi/TryTestnet'
 import { Pending } from '@/components/ui/primitives'
 import { useFee } from '@/hooks/useYield'
 import { formatApy } from '@/lib/blendReserves'
@@ -161,7 +162,7 @@ export function LendTicket({
   if (!open) {
     return (
       <section aria-label="Yield on mainnet" data-area="ticket" className="veil-form on-sand veil-yield-ticket">
-        <div className="veil-yield-ticket__closed">
+        <div className="veil-yield-ticket__closed" data-tour="yield-closed" data-tour-instead="">
           <h2 className="veil-h2">Closed on mainnet for now</h2>
           <p>
             Nothing can be put in or moved here just now.{' '}
@@ -171,6 +172,7 @@ export function LendTicket({
                 ? 'You can still take out what you have in.'
                 : 'If you have USDC in, it shows here, and you can still take it out.'}
           </p>
+          <TryTestnet beside={from !== null} />
         </div>
         {withdraw}
       </section>
@@ -185,7 +187,7 @@ export function LendTicket({
       data-long={putting && typed.length > 7 ? '' : undefined}
       className="veil-form on-sand veil-yield-ticket"
     >
-      <div role="radiogroup" aria-label="What to do" className="veil-seg">
+      <div role="radiogroup" aria-label="What to do" data-tour="yield-action" className="veil-seg">
         {ACTIONS.map(({ id, label }) => (
           <button key={id} type="button" role="radio" aria-checked={(id === 'put') === putting} onClick={() => onAction(id)}>
             {label}
@@ -195,7 +197,7 @@ export function LendTicket({
 
       {putting ? (
         <>
-          <div>
+          <div data-tour="yield-amount">
             <div className="veil-form__line">
               <label htmlFor="yield-usdc">Amount</label>
               <span>{spendingPending ? <Pending width="2.8em" /> : usdc === undefined ? '—' : formatAmount(usdc)} to put in</span>
@@ -231,7 +233,7 @@ export function LendTicket({
             </Row>
             <Row label="Network fee">{feeWords(putFee)}</Row>
           </dl>
-          <div className="veil-yield-ticket__know">
+          <div className="veil-yield-ticket__know" data-tour="yield-know">
             <p>The rate changes all the time.</p>
             <p>
               Your USDC is lent out through Blend, another team’s contracts. Veil does not hold it or insure it, and it can

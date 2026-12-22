@@ -19,6 +19,7 @@ import { Asset, Horizon, Networks, Operation, TransactionBuilder, rpc as Soroban
 
 import { drawFromAllowance, readAssistantAllowance, unitsToUsdc, usdcTokenId, USDC_UNITS } from './assistantAllowance'
 import { EURC_TESTNET_ISSUER } from './assets'
+import { EMPTY_TEST_WALLET_MESSAGE, isHorizonNotFound, loadPayingAccount } from './horizonError'
 import { getNetwork, getUsdcIssuer } from './network'
 import { getFeePayerKeypair } from './passkeySigner'
 import {
@@ -217,14 +218,18 @@ export function spendingAccountAddress(): string {
 }
 
 /**
- * The spending account's balance in a currency, in smallest units, or null when it has no trustline for it.
+ * The spending account's balance in a currency, in smallest units, or null when it has no trustline for it,
+ * which an account that is not on the network yet has not either.
  * `address` reads it by the account's address, so no signing key is needed.
  */
 export async function spendingUnits(currency: PayCurrency = 'USDC', address?: string): Promise<bigint | null> {
   const net = getNetwork()
   const asset = currencyAsset(currency)
-  const account = await new Horizon.Server(net.horizonUrl).loadAccount(address ?? getFeePayerKeypair().publicKey())
-  const line = account.balances.find(
+  const account = await new Horizon.Server(net.horizonUrl).loadAccount(address ?? getFeePayerKeypair().publicKey()).catch((err: unknown) => {
+    if (isHorizonNotFound(err)) return null
+    throw err
+  })
+  const line = account?.balances.find(
     (b) => 'asset_code' in b && b.asset_code === asset.getCode() && b.asset_issuer === asset.getIssuer(),
   )
   if (!line) return null
@@ -304,7 +309,7 @@ export async function getTestUsdc(amount = '0.05'): Promise<string> {
   const horizon = new Horizon.Server(net.horizonUrl)
   const payer = getFeePayerKeypair()
   const usdc = new Asset('USDC', getUsdcIssuer())
-  const account = await horizon.loadAccount(payer.publicKey())
+  const account = await loadPayingAccount(() => horizon.loadAccount(payer.publicKey()), EMPTY_TEST_WALLET_MESSAGE)
   const hasLine = account.balances.some((b) => 'asset_code' in b && b.asset_code === 'USDC' && b.asset_issuer === usdc.getIssuer())
   const builder = new TransactionBuilder(account, { fee: '1000', networkPassphrase: net.networkPassphrase })
   if (!hasLine) builder.addOperation(Operation.changeTrust({ asset: usdc }))
@@ -339,7 +344,7 @@ export async function allowTestEurc(): Promise<string | null> {
   const horizon = new Horizon.Server(net.horizonUrl)
   const payer = getFeePayerKeypair()
   const eurc = currencyAsset('EURC')
-  const account = await horizon.loadAccount(payer.publicKey())
+  const account = await loadPayingAccount(() => horizon.loadAccount(payer.publicKey()), EMPTY_TEST_WALLET_MESSAGE)
   const hasLine = account.balances.some((b) => 'asset_code' in b && b.asset_code === 'EURC' && b.asset_issuer === eurc.getIssuer())
   if (hasLine) return null
   const tx = new TransactionBuilder(account, { fee: '1000', networkPassphrase: net.networkPassphrase })

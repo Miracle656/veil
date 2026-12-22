@@ -11,10 +11,16 @@ import {
   Keypair,
   Networks,
   Operation,
+  SorobanDataBuilder,
+  StrKey,
   TransactionBuilder,
+  xdr,
+  type FeeBumpTransaction,
   type Transaction,
+  type rpc,
 } from '@stellar/stellar-sdk';
 import { signForSubmission } from '../core';
+import { assembleCall } from '../testnetFees';
 import { createKeypairSigner, _resetSignerDeprecationWarnings, type TransactionSigner } from '../signer';
 
 const PASSPHRASE = Networks.TESTNET;
@@ -86,6 +92,35 @@ describe('TransactionSigner callback path', () => {
     await expect(signForSubmission(buildTx(kp.publicKey()), echo, config())).rejects.toThrow(/without adding a signature/);
     const garbage: TransactionSigner = { publicKey: kp.publicKey(), signTransaction: async () => 'not xdr' };
     await expect(signForSubmission(buildTx(kp.publicKey()), garbage, config())).rejects.toThrow(/not a transaction envelope/);
+  });
+
+  // Breaks: once testnet asks more than 429 XLM for it, a wallet cannot be made there at all. On mainnet such a fee is
+  // a mistake, and nothing may be signed that offers it.
+  it('sends a testnet call whose fee does not fit in a transaction in a fee bump of its own', async () => {
+    const kp = Keypair.random();
+    const call = (networkPassphrase: string) =>
+      new TransactionBuilder(new Account(kp.publicKey(), '0'), { fee: BASE_FEE, networkPassphrase })
+        .addOperation(Operation.invokeContractFunction({ contract: StrKey.encodeContract(Buffer.alloc(32, 3)), function: 'deploy', args: [] }))
+        .setTimeout(30)
+        .build();
+    const asks = (stroops: number) =>
+      ({
+        _parsed: true, id: '1', latestLedger: 1, events: [], minResourceFee: String(stroops),
+        transactionData: new SorobanDataBuilder().setResourceFee(stroops),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+      }) as unknown as rpc.Api.SimulateTransactionSuccessResponse;
+    const send = (networkPassphrase: string, stroops: number) =>
+      signForSubmission(assembleCall(call(networkPassphrase), asks(stroops)), backendSigner(kp), config({ networkPassphrase }));
+
+    const dear = (await send(Networks.TESTNET, 5_000_000_000)) as FeeBumpTransaction;
+    expect(dear.feeSource).toBe(kp.publicKey());
+    // 500 XLM, a tenth and 10 XLM of room, and the bid for two operations.
+    expect(dear.fee).toBe('5600000200');
+    expect(kp.verify(dear.hash(), dear.signatures[0].signature())).toBe(true);
+    expect(kp.verify(dear.innerTransaction.hash(), dear.innerTransaction.signatures[0].signature())).toBe(true);
+    expect('innerTransaction' in (await send(Networks.TESTNET, 1_000_000))).toBe(false);
+    expect((await send(Networks.PUBLIC, 1_000_000) as Transaction).fee).toBe('1000100');
+    await expect(send(Networks.PUBLIC, 5_000_000_000)).rejects.toThrow();
   });
 
   it('wraps in a fee bump signed by a sponsorSigner callback', async () => {

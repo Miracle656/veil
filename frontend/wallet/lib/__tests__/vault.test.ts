@@ -49,6 +49,7 @@ import {
   fetchVaultDetails,
 } from '../vault'
 import { getNetwork } from '../network'
+import { FAILED_MESSAGE } from '../txFailed'
 
 const { Keypair, StrKey, Asset, Address, xdr, nativeToScVal, scValToNative } = sdk
 
@@ -267,7 +268,6 @@ function simSuccess(retval: sdk.xdr.ScVal) {
 let rpc: {
   getAccount: jest.SpyInstance
   simulateTransaction: jest.SpyInstance
-  prepareTransaction: jest.SpyInstance
   sendTransaction: jest.SpyInstance
   getTransaction: jest.SpyInstance
 }
@@ -300,6 +300,9 @@ beforeEach(() => {
   rpc = {
     getAccount: jest.spyOn(proto, 'getAccount').mockImplementation(async (pub: any) => new sdk.Account(String(pub), '5')),
     simulateTransaction: jest.spyOn(proto, 'simulateTransaction').mockImplementation(async (tx: any) => {
+      if (tx.operations[0].func.switch().name.startsWith('hostFunctionTypeCreateContract')) {
+        return simSuccess(new Address(deployedId).toScVal())
+      }
       const call = decodeCall(tx)
       try {
         return simSuccess(invoke(call.contractId, call.fn, call.args, tx.source))
@@ -307,7 +310,6 @@ beforeEach(() => {
         return { id: '1', latestLedger: 1000, events: [], error: (e as Error).message }
       }
     }),
-    prepareTransaction: jest.spyOn(proto, 'prepareTransaction').mockImplementation(async (tx: any) => tx),
     sendTransaction: jest.spyOn(proto, 'sendTransaction').mockImplementation(async (tx: any) => {
       const hash = Buffer.from(tx.hash()).toString('hex')
       const op = tx.operations[0]
@@ -459,7 +461,7 @@ describe('the signing key', () => {
     await queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1' })
     expect(rpc.getAccount).toHaveBeenLastCalledWith(OWNER.publicKey())
 
-    await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1', ...as(STRANGER) })).rejects.toThrow('Auth')
+    await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1', ...as(STRANGER) })).rejects.toMatchObject({ detail: expect.stringContaining('Auth') })
     expect(rpc.getAccount).toHaveBeenLastCalledWith(STRANGER.publicKey())
   })
 
@@ -551,12 +553,12 @@ describe('deployAndInitializeVault', () => {
   it('stops if the deployment is rejected or fails, without sending initialize', async () => {
     // Breaks: initialize sent to a contract that does not exist.
     rpc.sendTransaction.mockResolvedValueOnce({ status: 'ERROR', hash: 'x' })
-    await expect(deployAndInitializeVault({ delaySeconds: DELAY, ...as(OWNER) })).rejects.toThrow('deployment was rejected')
+    await expect(deployAndInitializeVault({ delaySeconds: DELAY, ...as(OWNER) })).rejects.toThrow('The network rejected this transaction.')
     expect(rpc.sendTransaction).toHaveBeenCalledTimes(1)
 
     rpc.sendTransaction.mockClear()
     txOutcome = () => ({ status: sdk.rpc.Api.GetTransactionStatus.FAILED })
-    await expect(deployAndInitializeVault({ delaySeconds: DELAY, ...as(OWNER) })).rejects.toThrow('failed with status FAILED')
+    await expect(deployAndInitializeVault({ delaySeconds: DELAY, ...as(OWNER) })).rejects.toThrow(FAILED_MESSAGE)
     expect(rpc.sendTransaction).toHaveBeenCalledTimes(1)
   })
 })
@@ -683,7 +685,7 @@ describe('queueVaultWithdrawal', () => {
     // #8); the client must stop at simulation. Breaks: a refused transaction
     // signed and its fee paid, or the refusal swallowed.
     await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '100.0000001', ...as(OWNER) }))
-      .rejects.toThrow(`#${E.InsufficientAvailableBalance}`)
+      .rejects.toMatchObject({ message: expect.stringMatching(/^[^#]*Nothing moved\.$/), detail: expect.stringContaining(`#${E.InsufficientAvailableBalance}`) })
     expectNothingSignedOrSent()
   })
 
@@ -693,12 +695,12 @@ describe('queueVaultWithdrawal', () => {
     // what is left is allowed. Breaks: the same XLM promised twice.
     await queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '60', ...as(OWNER) })
     await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '40.0000001', ...as(OWNER) }))
-      .rejects.toThrow(`#${E.InsufficientAvailableBalance}`)
+      .rejects.toMatchObject({ message: expect.stringMatching(/^[^#]*Nothing moved\.$/), detail: expect.stringContaining(`#${E.InsufficientAvailableBalance}`) })
     expect(rpc.sendTransaction).toHaveBeenCalledTimes(1)
     await queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '40', ...as(OWNER) })
     expect(vaults.get(VAULT)!.reserved).toBe(100n * XLM)
     await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '0.0000001', ...as(OWNER) }))
-      .rejects.toThrow(`#${E.InsufficientAvailableBalance}`)
+      .rejects.toMatchObject({ message: expect.stringMatching(/^[^#]*Nothing moved\.$/), detail: expect.stringContaining(`#${E.InsufficientAvailableBalance}`) })
   })
 
   it('a cancelled withdrawal releases its reservation', async () => {
@@ -711,7 +713,7 @@ describe('queueVaultWithdrawal', () => {
   it('refuses a key that is not the owner, without signing', async () => {
     // Enforced by the contract (owner.require_auth). Breaks: a stranger queueing
     // a withdrawal of someone else's vault.
-    await expect(queueVaultWithdrawal({ contractId: VAULT, to: STRANGER.publicKey(), amountXlm: '1', ...as(STRANGER) })).rejects.toThrow('Auth')
+    await expect(queueVaultWithdrawal({ contractId: VAULT, to: STRANGER.publicKey(), amountXlm: '1', ...as(STRANGER) })).rejects.toMatchObject({ detail: expect.stringContaining('Auth') })
     expectNothingSignedOrSent()
   })
 })
@@ -740,7 +742,7 @@ describe('cancel and execute', () => {
     // Enforced by the contract (TimelockActive, #7). Breaks: funds leaving
     // before the delay the user chose.
     now += BigInt(DELAY) - 1n
-    await expect(executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })).rejects.toThrow(`#${E.TimelockActive}`)
+    await expect(executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })).rejects.toMatchObject({ message: expect.stringMatching(/^[^#]*Nothing moved\.$/), detail: expect.stringContaining(`#${E.TimelockActive}`) })
     expectNothingSignedOrSent()
     expect(vaults.get(VAULT)!.balance).toBe(100n * XLM)
   })
@@ -759,8 +761,8 @@ describe('cancel and execute', () => {
     await executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })
     txSign.mockClear()
     rpc.sendTransaction.mockClear()
-    await expect(executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })).rejects.toThrow(`#${E.WithdrawalNotPending}`)
-    await expect(cancelVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })).rejects.toThrow(`#${E.WithdrawalNotPending}`)
+    await expect(executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })).rejects.toMatchObject({ message: expect.stringMatching(/^[^#]*Nothing moved\.$/), detail: expect.stringContaining(`#${E.WithdrawalNotPending}`) })
+    await expect(cancelVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })).rejects.toMatchObject({ message: expect.stringMatching(/^[^#]*Nothing moved\.$/), detail: expect.stringContaining(`#${E.WithdrawalNotPending}`) })
     expectNothingSignedOrSent()
   })
 
@@ -770,19 +772,19 @@ describe('cancel and execute', () => {
     now += BigInt(DELAY) * 2n
     txSign.mockClear()
     rpc.sendTransaction.mockClear()
-    await expect(executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })).rejects.toThrow(`#${E.WithdrawalNotPending}`)
+    await expect(executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(OWNER) })).rejects.toMatchObject({ message: expect.stringMatching(/^[^#]*Nothing moved\.$/), detail: expect.stringContaining(`#${E.WithdrawalNotPending}`) })
     expectNothingSignedOrSent()
   })
 
   it('cancel is refused for a key that is not the owner', async () => {
     // Breaks: a stranger cancelling the owner's withdrawal.
-    await expect(cancelVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(STRANGER) })).rejects.toThrow('Auth')
+    await expect(cancelVaultWithdrawal({ contractId: VAULT, withdrawalId: 1, ...as(STRANGER) })).rejects.toMatchObject({ detail: expect.stringContaining('Auth') })
     expectNothingSignedOrSent()
   })
 
   it('an unknown withdrawal id is refused', async () => {
     // Breaks: a stale UI acting on a withdrawal that does not exist.
-    await expect(executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 2, ...as(OWNER) })).rejects.toThrow(`#${E.WithdrawalNotFound}`)
+    await expect(executeVaultWithdrawal({ contractId: VAULT, withdrawalId: 2, ...as(OWNER) })).rejects.toMatchObject({ message: expect.stringMatching(/^[^#]*Nothing moved\.$/), detail: expect.stringContaining(`#${E.WithdrawalNotFound}`) })
     expectNothingSignedOrSent()
   })
 
@@ -805,13 +807,13 @@ describe('submission', () => {
   it('reports a rejected transaction instead of claiming success', async () => {
     // Breaks: the UI saying a withdrawal was queued when it was not.
     rpc.sendTransaction.mockResolvedValueOnce({ status: 'ERROR', hash: 'x', errorResult: undefined })
-    await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1', ...as(OWNER) })).rejects.toThrow('was rejected: unknown error')
+    await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1', ...as(OWNER) })).rejects.toThrow('Nothing was sent. The network rejected this transaction.')
   })
 
   it('reports a transaction that failed on chain', async () => {
     // Breaks: a failed execute shown as "sent".
     txOutcome = () => ({ status: sdk.rpc.Api.GetTransactionStatus.FAILED })
-    await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1', ...as(OWNER) })).rejects.toThrow('failed with status FAILED')
+    await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1', ...as(OWNER) })).rejects.toThrow(FAILED_MESSAGE)
   })
 
   it('times out after 30 polls rather than waiting forever', async () => {
@@ -874,7 +876,7 @@ describe('fetchVaultDetails', () => {
   it('refuses a malformed address and an uninitialised contract', async () => {
     // Breaks: a blank or half-pasted id shown as an empty vault.
     await expect(fetchVaultDetails(VAULT.slice(0, 55))).rejects.toThrow('valid Stellar')
-    await expect(fetchVaultDetails(NOT_A_VAULT)).rejects.toThrow('Could not read get_config')
+    await expect(fetchVaultDetails(NOT_A_VAULT)).rejects.toThrow('Your vault could not be read just now.')
   })
 
   it('refuses a delay too large to represent exactly, rather than rounding it', async () => {

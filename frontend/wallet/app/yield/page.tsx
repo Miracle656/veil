@@ -25,8 +25,12 @@ import { useRouter } from 'next/navigation'
 import { ArrowUpRight, X } from 'lucide-react'
 
 import { useWalletNetwork } from '@/components/defi/OnNetwork'
+import { EmptyTestWallet } from '@/components/defi/EmptyTestWallet'
+import { TryTestnet } from '@/components/defi/TryTestnet'
 import { Row, explorer, shortAddress } from '@/components/defi/screen'
+import { ShowAround } from '@/components/tour/ShowAround'
 import { PageHeader, Pending } from '@/components/ui/primitives'
+import { TestFeesNote } from '@/components/ui/TestFeesNote'
 import { HalfMoveNotice } from '@/components/yield/HalfMoveNotice'
 import { LabelSheet, type ShownLabel } from '@/components/yield/LabelSheet'
 import { LendScreen } from '@/components/yield/LendScreen'
@@ -37,13 +41,14 @@ import { ASSET, betterRateFor, heldIn, plantStage, rateOnHeld, timedOut } from '
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { formatApy } from '@/lib/blendReserves'
 import { isPending } from '@/hooks/useReads'
+import { useTestMoney } from '@/hooks/useTestMoney'
 import { useTestUsdcQuote, useYield } from '@/hooks/useYield'
 import { peekFeePayerAddress } from '@/lib/feePayer'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { beginTx, endTx } from '@/lib/txState'
 import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
-import { walletSession } from '@/lib/walletStorage'
+import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { lookUpMove, type LookedUp } from '@/lib/yield/lookUp'
 import { finishMove, moveAll, putIn, takeOutAll } from '@/lib/yield/move'
 import { rememberTry, yieldIsOpen } from '@/lib/yield/open'
@@ -132,6 +137,8 @@ export default function YieldPage() {
   const mainnet = network === 'mainnet'
   /** Whether money can be put in and moved here. Taking it out never asks. */
   const [open, setOpen] = useState(false)
+  /** It is closed here, and this browser has no wallet on this network. */
+  const [nobody, setNobody] = useState(false)
 
   /** The account that lends, or why there is none. Null until the wallet has been asked, and nothing is read before. */
   const [account, setAccount] = useState<{ owner: string | null; error?: unknown } | null>(null)
@@ -149,15 +156,20 @@ export default function YieldPage() {
   const [unanswered, setUnanswered] = useState(false)
   const [shown, setShown] = useState<ShownLabel | null>(null)
 
-  const { group, spending, labels, readAll } = useYield({ owner, enabled: account !== null, busy: busy !== null })
+  const testMoney = useTestMoney(network === 'testnet' ? owner : null)
+  // Read again once the test money has come, as after anything sent.
+  const { group, spending, labels, readAll } = useYield({ owner, enabled: account !== null, busy: busy !== null || testMoney.filling })
   const quote = useTestUsdcQuote(parseUnits(xlmText), account !== null && action === 'get')
 
   useEffect(() => {
+    if (network === null) return
     if (!walletSession.getItem('invisible_wallet_address')) {
-      router.replace('/lock')
+      // Closed, and nobody here who could have anything to take out: only the way to testnet is left to show.
+      const asked = new URLSearchParams(window.location.search).has('try')
+      if (!asked && !yieldIsOpen(network) && walletLocal.getItem('invisible_wallet_address') === null) setNobody(true)
+      else router.replace('/lock')
       return
     }
-    if (network === null) return
     // "/yield?try=mainnet" opens it in this browser while it is closed to
     // others, and is remembered. Blocked storage keeps it closed then, as
     // lib/yield/move.ts would.
@@ -402,8 +414,23 @@ export default function YieldPage() {
     })
   }
 
+  if (nobody) {
+    return (
+      <>
+        <PageHeader
+          title="Yield"
+          lead="Lend dollars and earn the interest borrowers pay. It is closed on mainnet for now, and works on testnet."
+          action={<ShowAround place="yield" />}
+        />
+        <div data-tour-instead="">
+          <TryTestnet />
+        </div>
+      </>
+    )
+  }
+
   // Nor is it said to be closed before this browser was asked.
-  if (network === null || (mainnet && account === null)) return <PageHeader title="Yield" />
+  if (network === null || (mainnet && account === null)) return <PageHeader title="Yield" action={<ShowAround place="yield" />} />
 
   const accountLink = owner && (
     <a
@@ -418,7 +445,7 @@ export default function YieldPage() {
 
   return (
     <>
-      <div className="veil-yield">
+      <div className="veil-yield" data-tour-hold={busy !== null ? '' : half !== null ? 'self' : undefined} data-tour-wait={placesPending || undefined}>
         <PageHeader
           title="Yield"
           lead={
@@ -426,6 +453,7 @@ export default function YieldPage() {
               ? 'Lend USDC from your spending account, and earn the interest borrowers pay.'
               : 'See what two Blend lending pools and a DeFindex vault pay on test dollars, and move yours between them.'
           }
+          action={<ShowAround place="yield" />}
         />
         {!mainnet && (
           <ul className="veil-facts">
@@ -433,6 +461,8 @@ export default function YieldPage() {
             <li>Test dollars, no value</li>
           </ul>
         )}
+
+        <EmptyTestWallet money={testMoney} />
 
         {noAccount && (
           <p className="veil-error" role="alert">
@@ -550,7 +580,7 @@ export default function YieldPage() {
             onXlmText={setXlmText}
             quote={quote}
             busy={busy}
-            ready={owner !== null}
+            ready={owner !== null && !testMoney.empty}
             onGet={onGet}
             onPut={onPut}
             onMove={onMove}
@@ -573,6 +603,7 @@ export default function YieldPage() {
             <p className="veil-hint">
               It pays each network fee in test XLM. {ASSET} is Blend’s test token, apart from the wallet’s Circle test USDC.
             </p>
+            <TestFeesNote className="veil-hint" />
           </section>
         </div>
         )}

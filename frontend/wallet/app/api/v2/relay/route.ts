@@ -66,8 +66,8 @@ export async function GET() {
   return json({
     relayer: key.publicKey(),
     network: 'testnet',
-    maxFeeXlm: xlm(MAX_FEE_STROOPS.send),
-    maxCreateFeeXlm: xlm(MAX_FEE_STROOPS['create-wallet']),
+    maxFeeXlm: xlm(MAX_FEE_STROOPS),
+    maxCreateFeeXlm: xlm(MAX_FEE_STROOPS),
   })
 }
 
@@ -119,15 +119,17 @@ export async function POST(req: Request) {
 
     return await oneAtATime(async () => {
       const ready = await prepareAsFeePayer(server, key, call)
+      if (!ready.ok && ready.outside !== undefined) {
+        return json({ error: `Veil pays only for calls that stay within its own v2 contracts. This one runs ${ready.outside}.` }, 403)
+      }
       if (!ready.ok) return json({ error: `The network refused this call: ${short(ready.sim.error)}` }, 422)
       // What is signed must still be only the wallets' own authorizations.
       if (!planRelay(call.func, authOf(ready.prepared), scope).ok) return json({ error: 'The call changed while it was prepared.' }, 422)
 
-      const most = MAX_FEE_STROOPS[plan.kind]
-      if (ready.fee > most) {
-        return json({ error: `This call would cost up to ${xlm(ready.fee)} XLM, more than the ${xlm(most)} XLM Veil pays for it.` }, 422)
+      if (ready.fee > MAX_FEE_STROOPS) {
+        return json({ error: `This call would cost up to ${xlm(ready.fee)} XLM, more than the ${xlm(MAX_FEE_STROOPS)} XLM Veil pays for it.` }, 422)
       }
-      const sent = await sendAsFeePayer(server, key, ready.prepared, ready.fee)
+      const sent = await sendAsFeePayer(server, key, ready.prepared, ready.fee, caller)
       if (!sent.ok) return json({ error: sent.error, ...(sent.hash ? { hash: sent.hash } : {}) }, sent.status)
       return json({
         hash: sent.hash,

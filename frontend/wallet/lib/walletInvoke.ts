@@ -36,12 +36,14 @@ import {
   rpc as SorobanRpc,
   scValToNative,
   xdr,
+  type FeeBumpTransaction,
   type Transaction,
 } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 
 import { inclusionFee } from './fees'
-import { refusedMessage } from './horizonError'
+import { assembleCall, signCall } from '@veil/testnet-fees'
+import { failedOnLedger, notSent, refused } from './txFailed'
 import {
   LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError, sequenceUsed, withTimeLimit,
 } from './txUnconfirmed'
@@ -107,7 +109,7 @@ export async function getWalletNonce(
 }
 
 /**
- * Extract a human-readable failure reason from a failed Soroban transaction by
+ * Extract the failure's own codes, for the console and lib/txFailed.ts, from a failed Soroban transaction by
  * walking `resultMetaXdr`'s diagnostic events for `[Symbol("error"),
  * ScError(...)]` topic pairs. Falls back to the raw status name.
  */
@@ -205,12 +207,12 @@ export interface InvokeAsWalletParams {
  */
 export async function sendAndWait(
   rpc: Pick<SorobanRpc.Server, 'sendTransaction' | 'getTransaction'>,
-  tx: Transaction,
+  tx: Transaction | FeeBumpTransaction,
   label: string,
   onSending?: (hash: string) => void,
 ): Promise<string> {
   const hash = tx.hash().toString('hex')
-  const maxTime = Number(tx.timeBounds?.maxTime)
+  const maxTime = Number(('innerTransaction' in tx ? tx.innerTransaction : tx).timeBounds?.maxTime)
   const unconfirmed = (message: string, tooLate = false) =>
     new UnconfirmedTransactionError(message, hash, maxTime > 0 ? maxTime : null, tooLate)
   onSending?.(hash)
@@ -223,7 +225,7 @@ export async function sendAndWait(
     throw unconfirmed(UNCONFIRMED_MESSAGE)
   }
   const mayBeIn = sendResult.status === 'ERROR' && sequenceUsed(sendResult)
-  if (sendResult.status === 'ERROR' && !mayBeIn) throw new Error(refusedMessage(sendResult))
+  if (sendResult.status === 'ERROR' && !mayBeIn) throw refused(sendResult, tx)
 
   const seen = await lookForTransaction(rpc, sendResult.hash, label, mayBeIn ? SEQUENCE_USED_POLLS : TX_WAIT_POLLS)
   if (seen === 'went through') return sendResult.hash
@@ -255,7 +257,7 @@ export async function lookForTransaction(
     looked = result !== null
     if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed: ${describeFailure(result, label)}`)
+        throw failedOnLedger(result, describeFailure(result, label))
       }
       return 'went through'
     }
@@ -306,7 +308,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
   const sim = await rpc.simulateTransaction(tx, { cpuInstructions } as any)
   if (SorobanRpc.Api.isSimulationError(sim)) {
     const named = walletContractErrorMessage(sim.error)
-    throw new Error(named ?? `Simulation failed: ${sim.error}`)
+    throw named ? new Error(named) : notSent(sim.error)
   }
 
   // 4. Sign each auth entry. Recording mode returns
@@ -406,15 +408,14 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
       console.warn(`[${label}] re-simulation failed:`, sim2.error)
       throw new Error(named)
     }
-    throw new Error(`Re-simulation (enforce mode) failed: ${sim2.error}`)
+    throw notSent(sim2.error, `Re-simulation (enforce mode) failed: ${sim2.error}`)
   }
 
   // 6. Assemble from sim2 — the accurate footprint and resource fee.
-  const assembled = SorobanRpc.assembleTransaction(signedTx, sim2).build()
-  assembled.sign(feePayerKeypair)
+  const signed = signCall(assembleCall(signedTx, sim2), feePayerKeypair)
 
   // 7. Submit and poll.
-  return sendAndWait(rpc, assembled, label, params.onSending)
+  return sendAndWait(rpc, signed, label, params.onSending)
 }
 
 /**
@@ -454,11 +455,10 @@ export async function invokeAsFeePayer(params: {
 
   const sim = await rpc.simulateTransaction(tx)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new Error(`Simulation failed: ${sim.error}`)
+    throw notSent(sim.error)
   }
 
-  const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
-  assembled.sign(feePayerKeypair)
+  const signed = signCall(assembleCall(tx, sim), feePayerKeypair)
 
-  return sendAndWait(rpc, assembled, label)
+  return sendAndWait(rpc, signed, label)
 }

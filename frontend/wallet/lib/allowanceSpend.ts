@@ -42,6 +42,7 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { inclusionFee } from './fees'
+import { assembleCall, signCall } from '@veil/testnet-fees'
 import { sendAndWait } from './walletInvoke'
 
 /** The wallet contract's own refusals on this path (contracts/invisible_wallet, WalletError). */
@@ -223,8 +224,8 @@ function errorCodeIn(val: xdr.ScVal): number | null {
 /** The sentence for a refused simulation. */
 export function refusalFor(code: number | null, raw: string): AllowanceSpendRefused {
   if (code !== null && ALLOWANCE_ERRORS[code]) return new AllowanceSpendRefused(ALLOWANCE_ERRORS[code], code)
-  const first = String(raw).split('\n')[0].slice(0, 160)
-  return new AllowanceSpendRefused(`The wallet refused this payment, so nothing was sent. (${first})`, code)
+  console.error('[allowance-spend] refused:', raw)
+  return new AllowanceSpendRefused('The wallet refused this payment, so nothing was sent.', code)
 }
 
 /**
@@ -270,8 +271,7 @@ export async function spendFromAllowance(
     throw refusalFor(contractErrorCode(sim.events), sim.error)
   }
 
-  const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
-  assembled.sign(spenderKeypair)
+  const signed = signCall(assembleCall(tx, sim), spenderKeypair)
 
-  return sendAndWait(rpc, assembled, 'allowance-spend', onSending)
+  return sendAndWait(rpc, signed, 'allowance-spend', onSending)
 }

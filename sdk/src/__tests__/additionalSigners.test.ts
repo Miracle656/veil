@@ -64,12 +64,16 @@ jest.mock('@stellar/stellar-sdk', () => {
     rpc: {
       ...actual.rpc,
       Server: jest.fn(() => mockServer),
-      // The enforce-mode simulation below is a stand-in, so it cannot carry a
-      // real footprint; assembling is not what these tests are about.
-      assembleTransaction: jest.fn((tx: unknown) => ({ build: () => tx })),
     },
   }
 })
+
+// The enforce-mode simulation below is a stand-in, so it cannot carry a real
+// footprint; assembling is not what these tests are about.
+jest.mock('../testnetFees', () => ({
+  ...jest.requireActual('../testnetFees'),
+  assembleCall: (tx: unknown) => tx,
+}))
 
 jest.mock('../webauthn', () => {
   const actual = jest.requireActual('../webauthn')

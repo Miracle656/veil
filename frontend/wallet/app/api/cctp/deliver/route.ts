@@ -89,7 +89,7 @@
  * answers 503 for that network.
  */
 
-import { Account, BASE_FEE, Contract, Keypair, Networks, StrKey, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { Account, BASE_FEE, Contract, Keypair, Networks, StrKey, TransactionBuilder, rpc, scValToNative, xdr, type FeeBumpTransaction, type Transaction } from '@stellar/stellar-sdk'
 
 import {
   BASE_MAINNET,
@@ -114,6 +114,8 @@ import {
   type SourceChain,
 } from '@/lib/cctp'
 import { mainnetUpstreams } from '@/lib/rpcFailover'
+import { assembleCall, mostItCosts, signCall } from '@veil/testnet-fees'
+import { MAX_TESTNET_FEE_STROOPS, refillWhenLow } from '@/lib/testnetPayer'
 import { createWindowLimiter } from '@/lib/v2/relayPolicy'
 
 import { createBucket, createQueue, createShared } from './brakes'
@@ -121,8 +123,12 @@ import { createBucket, createQueue, createShared } from './brakes'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-/** The most Veil pays for one delivery. A real one on mainnet was charged about 0.025 XLM. */
-const MAX_FEE_STROOPS: Record<CctpNetwork, number> = { testnet: 10_000_000, mainnet: 2_000_000 } // 1 XLM, 0.2 XLM
+/**
+ * The most Veil pays for one delivery. On mainnet 0.2 XLM: a real one was
+ * charged about 0.025. Testnet's money has no value, and storage there can
+ * cost thousands of times as much (lib/testnetPayer.ts).
+ */
+const MAX_FEE_STROOPS: Record<CctpNetwork, number> = { testnet: MAX_TESTNET_FEE_STROOPS, mainnet: 2_000_000 }
 /** The most Veil pays to set one wallet up. On 22 December 2026 a simulation came to 0.086 XLM, the bid below included. */
 const MAX_SETUP_STROOPS = 1_500_000 // 0.15 XLM
 /**
@@ -785,8 +791,8 @@ export async function POST(req: Request) {
       if (rpc.Api.isSimulationError(sim)) {
         return (await accountRefusal()) ?? json({ error: `The network refused the delivery: ${short(sim.error)}` }, 422)
       }
-      const prepared = rpc.assembleTransaction(tx, sim).build()
-      if (Number(prepared.fee) > MAX_FEE_STROOPS[network]) {
+      const prepared = assembleCall(tx, sim)
+      if (mostItCosts(prepared) > MAX_FEE_STROOPS[network]) {
         return json({ error: 'This delivery would cost more than Veil pays for one.' }, 422)
       }
       if (!limit.deliveriesByCaller.take(caller)) return json({ error: 'Too many deliveries from here. Try again within the hour.' }, 429)
@@ -795,8 +801,8 @@ export async function POST(req: Request) {
         return json({ error: 'Veil has delivered as many as it will this hour. Try again later.' }, 429)
       }
 
-      prepared.sign(key)
-      const sent = await server.sendTransaction(prepared)
+      if (network === 'testnet') await refillWhenLow(server, key.publicKey())
+      const sent = await server.sendTransaction(signCall(prepared, key))
       if (sent.status !== 'PENDING') {
         if (network === 'mainnet') {
           limit.deliveriesByCaller.give(caller)

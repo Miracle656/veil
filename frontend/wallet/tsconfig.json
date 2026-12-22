@@ -61,6 +61,9 @@
       "@veil/utils": [
         "../../sdk/dist/utils"
       ],
+      "@veil/testnet-fees": [
+        "../../sdk/src/testnetFees"
+      ],
       "@veil/recovery": [
         "../../sdk/dist/recovery/sep30"
       ],

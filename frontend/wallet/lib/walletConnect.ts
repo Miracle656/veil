@@ -20,6 +20,8 @@ import {
   FeeBumpTransaction,
 } from '@stellar/stellar-sdk'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { assembleCall, signCall } from '@veil/testnet-fees'
+import { notSent, refused } from './txFailed'
 import { walletContractErrorMessage } from './walletContractError'
 import { recordApprovalsInXdr } from './allowances'
 
@@ -387,7 +389,7 @@ async function signXdrPayload(
   // recording-mode simulation.
   const sim = await rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new Error(`Simulation failed: ${sim.error}`)
+    throw notSent(sim.error)
   }
 
   // Recording-mode simulation returns auth entries with
@@ -486,12 +488,11 @@ async function signXdrPayload(
       console.warn('[soroban] re-simulation failed:', sim2.error)
       throw new Error(named)
     }
-    throw new Error(`Re-simulation (enforce mode) failed: ${sim2.error}`)
+    throw notSent(sim2.error)
   }
 
-  const assembled = SorobanRpc.assembleTransaction(signedTx, sim2).build()
-  assembled.sign(feePayerKeypair)
-  return assembled.toXDR()
+  const signed = signCall(assembleCall(signedTx, sim2), feePayerKeypair)
+  return signed.toXDR()
 }
 
 async function handleSignAndSubmitXdrRequest(
@@ -503,11 +504,7 @@ async function handleSignAndSubmitXdrRequest(
   const network = getNetwork()
   const signedTx = TransactionBuilder.fromXDR(signedXDR, network.networkPassphrase)
   const sendResult = await rpc.sendTransaction(signedTx)
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
-    )
-  }
+  if (sendResult.status === 'ERROR') throw refused(sendResult, signedTx)
   return sendResult.hash
 }
 
@@ -559,11 +556,7 @@ export function getWalletConnectSep43Wallet(): Sep43Wallet {
       const rpc = getRpcServer()
       const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase)
       const res = await rpc.sendTransaction(tx)
-      if (res.status === 'ERROR') {
-        throw new Error(
-          `Transaction rejected: ${res.errorResult?.toXDR('base64') ?? 'unknown'}`
-        )
-      }
+      if (res.status === 'ERROR') throw refused(res)
       return res.hash
     },
   })

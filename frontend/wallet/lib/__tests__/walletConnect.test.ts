@@ -25,6 +25,7 @@ Object.defineProperty(globalThis, 'crypto', {
   writable: true,
 })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
+const { NOT_SENT_MESSAGE } = jest.requireActual('../txFailed') as typeof import('../txFailed')
 
 jest.mock('@reown/walletkit', () => ({ WalletKit: { init: jest.fn() } }), { virtual: true })
 jest.mock('@walletconnect/core', () => ({ Core: jest.fn() }), { virtual: true })
@@ -453,10 +454,10 @@ describe('requests that are refused before anything is signed', () => {
     expectNothingSigned()
   })
 
-  it('refuses when the simulation fails, naming the failure', async () => {
+  it('refuses when the simulation fails, in words', async () => {
     rpc.simulateTransaction.mockResolvedValueOnce({ id: '1', latestLedger: 1000, events: [], error: 'HostError: boom' })
     await wc.handleSignXdrRequest(request('stellar_signXDR', dappTxXdr()))
-    expect(lastResponse().error).toEqual({ code: 5000, message: 'Simulation failed: HostError: boom' })
+    expect(lastResponse().error).toEqual({ code: 5000, message: NOT_SENT_MESSAGE })
     expect(passkey).not.toHaveBeenCalled()
     expectNothingSigned()
   })
@@ -744,7 +745,7 @@ describe('stellar_signAndSubmitXDR', () => {
     await wc.handleSignXdrRequest(request('stellar_signAndSubmitXDR', dappTxXdr()))
     expect(lastResponse().error).toEqual({
       code: 5000,
-      message: 'Transaction rejected: AAAAAAAAAGT////7AAAAAA==',
+      message: 'Nothing was sent. The network rejected this transaction.',
     })
   })
 

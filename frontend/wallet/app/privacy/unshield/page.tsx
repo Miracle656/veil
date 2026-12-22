@@ -6,6 +6,7 @@ import { Horizon, StrKey } from '@stellar/stellar-sdk'
 import { Amount as AmountDisplay, Label, Nav, Pending, TokenIcon } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { getNetwork } from '@/lib/network'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
 import { withdrawableAssetCodes, xlmToStroops, stroopsToXlm } from './amounts'
@@ -19,7 +20,10 @@ import { explorerNetworkSegment } from '@/lib/about'
 
 type Step = 'amount' | 'review' | 'proving' | 'complete' | 'error'
 
-export default function UnshieldPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(UnshieldPage, <h1 className="sr-only">Withdraw from the private pool</h1>)
+
+function UnshieldPage() {
   const router = useRouter()
   useInactivityLock()
 

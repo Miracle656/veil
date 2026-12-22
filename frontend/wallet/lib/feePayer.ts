@@ -4,7 +4,7 @@ import { Keypair } from '@stellar/stellar-sdk'
 import { deriveFeePayerSeedFromPrf, evaluateFeePayerPrf, type PrfEvaluator } from '@veil/prf'
 
 import { deriveFeePayerKeypair } from './deriveFeePayer'
-import { getNetwork } from './network'
+import { getNetwork, namespaceKey } from './network'
 import { spendingKeyKindSlot, walletLocal, walletSession } from '@/lib/walletStorage'
 
 /**
@@ -120,6 +120,21 @@ export function getFeePayerMode(): FeePayerMode | null {
   // 'prf' is what older builds wrote, and it meant the HKDF variant.
   if (m === 'prf') return 'prf-hkdf'
   return m === 'prf-raw' || m === 'prf-hkdf' || m === 'legacy' || m === 'random' || m === 'phrase' ? m : null
+}
+
+/**
+ * Whether the pinned mode only describes the other network's wallet. A random
+ * key and a phrase's are always stored, so when this network has none and the
+ * other has, the pin says nothing about this one: its wallet gets a key of its
+ * own. On mainnet only for a wallet being made (`newHere`): one that is there
+ * may have had such a key, with money on it, and another in its place would
+ * hide that it is gone.
+ */
+function pinIsAboutOther(newHere: boolean): boolean {
+  const mode = getFeePayerMode()
+  const onTestnet = getNetwork().name === 'testnet'
+  return (onTestnet || newHere) && (mode === 'random' || mode === 'phrase')
+    && localStorage.getItem(namespaceKey(SECRET, onTestnet ? 'mainnet' : 'testnet')) !== null
 }
 
 /**
@@ -341,6 +356,8 @@ export async function ensureFeePayer(
      * "Set up fee-payer" to ask properly.
      */
     passive?: boolean
+    /** True when this network's wallet is being made now, so it cannot have had a key before. */
+    newHere?: boolean
   } = {},
 ): Promise<Keypair | null> {
   if (!hasWindow()) return cached
@@ -349,8 +366,9 @@ export async function ensureFeePayer(
   if (cached && storedKey() === cached.secret()) return cached
   cached = null
 
-  const pinned = getFeePayerMode()
   const existing = peekFeePayerSecret()
+  const aboutOther = !existing && pinIsAboutOther(options.newHere === true)
+  const pinned = aboutOther ? null : getFeePayerMode()
 
   // Fast path: the session already holds a secret under a pinned mode → reuse it
   // with no prompt. Still records a diagnostics entry (unless one from a fuller
@@ -486,7 +504,8 @@ export async function ensureFeePayer(
   if (now && now !== existing) return ensureFeePayer(evaluator, options)
 
   cached = chosen.kp
-  localStorage.setItem(MODE, chosen.mode)
+  // One pin serves both networks. When they differ it is mainnet's: testnet's key is found without it.
+  if (!aboutOther || getNetwork().name === 'mainnet') localStorage.setItem(MODE, chosen.mode)
   keepKey(walletSession, chosen.kp, chosen.mode)
   // Only the legacy and random variants cannot be re-derived purely from the passkey,
   // so they are persisted in localStorage; PRF seeds stay session-scoped (ADR 0003, C3).

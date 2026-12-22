@@ -6,6 +6,7 @@ import { Check, ShieldX, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { explorer, shortAddress } from '@/components/defi/screen'
+import { TestFeesNote } from '@/components/ui/TestFeesNote'
 
 /** A transaction to show: its hash, its fee and who paid it. */
 export type Proof = { hash: string; feeXlm: number | null; byVeil: boolean; x402?: boolean }
@@ -56,6 +57,7 @@ export function ActivityLog({ log }: { log: Entry[] }) {
   return (
     <section aria-label="What happened" data-area="log">
       <h2 className="veil-h2">What happened</h2>
+      {log.some(({ proof }) => proof && proof.feeXlm !== null) && <TestFeesNote className="veil-small mt-2" />}
       {/* Always here, so a screen reader hears each line as it is added. */}
       <div role="log" aria-label="What happened">
         {log.length === 0 ? (

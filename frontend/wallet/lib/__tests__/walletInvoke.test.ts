@@ -25,6 +25,7 @@ import {
 import type { WebAuthnSignature } from '@veil/sdk'
 
 import { refusedMessage } from '../horizonError'
+import { FAILED_MESSAGE, NOT_SENT_MESSAGE } from '../txFailed'
 import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE } from '../txUnconfirmed'
 
 import {
@@ -605,7 +606,8 @@ describe('walletInvoke', () => {
       const envelopeData = submittedTx.toEnvelope().v1().tx().ext().sorobanData()
 
       expect(envelopeData.resources().instructions()).toBe(888_888)
-      expect(envelopeData.resourceFee().toString()).toBe('99999')
+      // What it asked, and the room testnet gets (@veil/testnet-fees).
+      expect(envelopeData.resourceFee().toString()).toBe('100109999')
       expect(envelopeData.resources().footprint().readOnly()).toHaveLength(1)
       // Total fee includes inclusionFee (100 on testnet) + sim2 minResourceFee (99999)
       expect(Number(submittedTx.fee)).toBeGreaterThanOrEqual(99999 + 100)
@@ -696,7 +698,7 @@ describe('walletInvoke', () => {
       expect(rpc.sendTransaction).not.toHaveBeenCalled()
     })
 
-    it('keeps the raw simulation error text when walletContractErrorMessage cannot name it (first simulation)', async () => {
+    it('keeps the raw simulation error text off the screen when walletContractErrorMessage cannot name it (first simulation)', async () => {
       const rawError = 'HostError: Error(Budget, ExceededLimit) out of cpu'
       const rpc = createMockRpc()
       rpc.simulateTransaction
@@ -714,7 +716,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow(`Simulation failed: ${rawError}`)
+      ).rejects.toMatchObject({ message: NOT_SENT_MESSAGE, detail: `Simulation failed: ${rawError}` })
     })
 
     it('throws the named sentence on enforce-mode re-simulation error when walletContractErrorMessage recognises it', async () => {
@@ -745,7 +747,7 @@ describe('walletInvoke', () => {
       expect(rpc.sendTransaction).not.toHaveBeenCalled()
     })
 
-    it('keeps the raw error text on enforce-mode re-simulation when walletContractErrorMessage cannot name it', async () => {
+    it('keeps the raw error text off the screen on enforce-mode re-simulation when walletContractErrorMessage cannot name it', async () => {
       const authEntry = buildAddressAuthEntry({ nonce: '1' })
       const rawError = 'HostError: Error(Storage, MissingValue) unknown failure'
       const rpc = createMockRpc()
@@ -765,7 +767,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow(`Re-simulation (enforce mode) failed: ${rawError}`)
+      ).rejects.toMatchObject({ message: NOT_SENT_MESSAGE, detail: `Re-simulation (enforce mode) failed: ${rawError}` })
 
       expect(rpc.sendTransaction).not.toHaveBeenCalled()
     })
@@ -824,7 +826,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow('Transaction failed: FAILED | sceContract=7')
+      ).rejects.toMatchObject({ message: FAILED_MESSAGE, detail: 'Transaction failed: FAILED | sceContract=7' })
     })
 
     it('throws the timeout error when getTransaction never leaves NOT_FOUND (using fake timers)', async () => {
@@ -927,7 +929,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow('Simulation failed: insufficient balance')
+      ).rejects.toMatchObject({ message: NOT_SENT_MESSAGE, detail: 'Simulation failed: insufficient balance' })
 
       expect(rpc.sendTransaction).not.toHaveBeenCalled()
     })
@@ -974,7 +976,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow('Transaction failed: FAILED | sceContract=10')
+      ).rejects.toMatchObject({ message: FAILED_MESSAGE, detail: 'Transaction failed: FAILED | sceContract=10' })
     })
 
     it('throws the timeout error when getTransaction never leaves NOT_FOUND (using fake timers)', async () => {

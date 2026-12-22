@@ -33,18 +33,29 @@ export const UNCONFIRMED_MESSAGE =
   'The network did not confirm it, so it may still have gone through. Look at the transaction before you try again.'
 
 /**
+ * Why a node refused a sent transaction, by its name in the network's own
+ * terms, or null. For one inside a fee bump (testnet's dear calls) it is the
+ * inner one's reason, which the outer only says it has.
+ */
+export function refusalCode(sent: { errorResult?: unknown }): string | null {
+  type Result = { switch(): { name: string }; innerResultPair(): { result(): { result(): Result } } }
+  try {
+    const result = (sent.errorResult as { result(): Result }).result()
+    const { name } = result.switch()
+    return name === 'txFeeBumpInnerFailed' ? result.innerResultPair().result().result().switch().name : name
+  } catch {
+    return null
+  }
+}
+
+/**
  * True when a node refused a transaction because its sequence number is used.
  * That is no proof that it failed: the mainnet proxy asks a second provider
  * when the first does not answer (lib/rpcFailover.ts), and the transaction
  * itself may be what used the number. So its hash is looked up first.
  */
 export function sequenceUsed(sent: { errorResult?: unknown }): boolean {
-  try {
-    const result = sent.errorResult as { result(): { switch(): { name: string } } }
-    return result.result().switch().name === 'txBadSeq'
-  } catch {
-    return false
-  }
+  return refusalCode(sent) === 'txBadSeq'
 }
 
 /** How long to wait for a node to answer when a transaction is sent, and each time it is looked up. */

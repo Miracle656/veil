@@ -17,6 +17,7 @@ import {
   Account, Keypair, scValToNative,
 } from '@stellar/stellar-sdk'
 import { deriveP256KeyPair, phraseSpendingKey, plainPhrase } from '@/lib/recovery'
+import { takeUnlockReturn } from '@/lib/unlockReturn'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
@@ -222,7 +223,7 @@ export default function RecoverPage() {
 
       setKept(kept)
       setStep('done')
-      setTimeout(() => router.push('/dashboard'), kept ? 5000 : 800)
+      setTimeout(() => router.push(takeUnlockReturn() ?? '/dashboard'), kept ? 5000 : 800)
 
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -319,7 +320,7 @@ export default function RecoverPage() {
 
       setKept(kept)
       setStep('done')
-      setTimeout(() => router.push('/dashboard'), kept ? 5000 : 800)
+      setTimeout(() => router.push(takeUnlockReturn() ?? '/dashboard'), kept ? 5000 : 800)
     } catch (err: unknown) {
       setError({ at: 'wallet', text: plainReason(err) })
       setStep('error')

@@ -102,11 +102,13 @@ jest.mock('@stellar/stellar-sdk', () => {
 
 // ── Import the module under test *after* mocks are in place ──────────────────
 import { signAndSubmitSorobanXdr } from '../sorobanTx'
+import { FAILED_MESSAGE, NOT_SENT_MESSAGE } from '../txFailed'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 import { rpc as SorobanRpc } from '@stellar/stellar-sdk'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-const PASSPHRASE = 'Test SDF Network ; September 2015'
+// Mainnet, where the SDK assembles the transaction. Testnet's own way is in testnetFees.test.ts.
+const PASSPHRASE = 'Public Global Stellar Network ; September 2015'
 const TEST_XDR = 'AAAA_FAKE_XDR'
 const TEST_HASH = 'abc123def456'
 
@@ -143,9 +145,7 @@ describe('signAndSubmitSorobanXdr', () => {
   it('throws on simulation error without sending', async () => {
     mockSimulate.mockResolvedValue({ error: 'host invocation failed' })
 
-    await expect(signAndSubmitSorobanXdr(baseParams())).rejects.toThrow(
-      'Simulation failed: host invocation failed',
-    )
+    await expect(signAndSubmitSorobanXdr(baseParams())).rejects.toMatchObject({ message: NOT_SENT_MESSAGE, detail: 'Simulation failed: host invocation failed' })
     expect(mockSendTransaction).not.toHaveBeenCalled()
   })
 
@@ -249,9 +249,7 @@ describe('signAndSubmitSorobanXdr', () => {
       resultMetaXdr: 'some-meta',
     })
 
-    await expect(signAndSubmitSorobanXdr(baseParams())).rejects.toThrow(
-      'Transaction failed: FAILED | sceContract=42',
-    )
+    await expect(signAndSubmitSorobanXdr(baseParams())).rejects.toMatchObject({ message: FAILED_MESSAGE, detail: 'Transaction failed: FAILED | sceContract=42' })
     expect(mockDescribeFailure).toHaveBeenCalledWith(
       expect.objectContaining({
         status: SorobanRpc.Api.GetTransactionStatus.FAILED,

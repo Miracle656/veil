@@ -7,7 +7,7 @@
  * the page away and build it again, and the wallet's theme, sidebar and mode,
  * kept on <html>, would go with it.
  */
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 
 import { getNetworkName, type VeilNetworkName } from '@/lib/network'
 
@@ -23,4 +23,15 @@ export function OnNetwork({ testnet, mainnet }: { testnet: ReactNode; mainnet: R
   const network = useWalletNetwork()
   if (network === null) return null
   return <>{network === 'mainnet' ? mainnet : testnet}</>
+}
+
+/**
+ * A screen that reads the network all through its drawing. The server writes
+ * `until` in its place, its title and nothing else, and the screen starts once
+ * the browser has said which network it is on.
+ */
+export function onceOnNetwork(Screen: ComponentType, until: ReactNode): ComponentType {
+  return function OnceOnNetwork() {
+    return useWalletNetwork() === null ? <>{until}</> : <Screen />
+  }
 }

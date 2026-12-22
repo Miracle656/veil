@@ -1,7 +1,8 @@
 import { Keypair, TransactionBuilder, rpc as SorobanRpc, type Transaction } from '@stellar/stellar-sdk'
 import { buildSponsoredFeeBumpTransaction } from './feeBump'
-import { refusedMessage } from './horizonError'
+import { assembleCall, signCall } from '@veil/testnet-fees'
 import { rpcOptions } from './rpcOptions'
+import { failedOnLedger, notSent, refused } from './txFailed'
 import {
   LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed, withTimeLimit,
 } from './txUnconfirmed'
@@ -23,9 +24,9 @@ function messageOf(err: unknown): string {
  * Sign a Soroban transaction XDR with the fee-payer key and submit via RPC.
  * Returns the transaction hash when the network confirms success.
  *
- * Throws a plain Error when it is known not to have gone through: the
- * simulation failed, the network rejected it, or it failed on chain. Throws
- * an UnconfirmedTransactionError when it may have: the send or the wait for
+ * Throws a plain Error, or a TransactionFailedError with the network's own
+ * answer in it, when it is known not to have gone through: the simulation
+ * failed, the network rejected it, or it failed on chain. Throws an UnconfirmedTransactionError when it may have: the send or the wait for
  * it lost the network, or no answer came in time.
  *
  * `check` is given the transaction as it will be signed, after the simulation
@@ -51,19 +52,19 @@ export async function signAndSubmitSorobanXdr(params: {
   // Ensure Soroban footprint/resources are assembled before submit.
   const sim = await rpc.simulateTransaction(built)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new Error(`Simulation failed: ${sim.error}`)
+    throw notSent(sim.error)
   }
 
-  const assembled = SorobanRpc.assembleTransaction(built, sim).build()
+  const assembled = assembleCall(built, sim)
   params.check?.(assembled)
-  assembled.sign(signer)
+  if (params.sponsorSecret) assembled.sign(signer)
   const submission = params.sponsorSecret
     ? buildSponsoredFeeBumpTransaction({
         innerTransaction: assembled,
         networkPassphrase: params.networkPassphrase,
         sponsor: { secret: params.sponsorSecret },
       })
-    : assembled
+    : signCall(assembled, signer)
   const maxTime = Number(assembled.timeBounds?.maxTime)
   const validUntil = Number.isFinite(maxTime) && maxTime > 0 ? maxTime : null
 
@@ -82,7 +83,7 @@ export async function signAndSubmitSorobanXdr(params: {
     )
   }
   const mayBeIn = sendResult.status === 'ERROR' && sequenceUsed(sendResult)
-  if (sendResult.status === 'ERROR' && !mayBeIn) throw new Error(refusedMessage(sendResult))
+  if (sendResult.status === 'ERROR' && !mayBeIn) throw refused(sendResult, submission)
 
   const seconds = mayBeIn ? SEQUENCE_USED_POLLS : 30
   const until = Date.now() + seconds * 1_000
@@ -96,7 +97,7 @@ export async function signAndSubmitSorobanXdr(params: {
     }
     if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed: ${describeFailure(result, 'swap')}`)
+        throw failedOnLedger(result, describeFailure(result, 'swap'))
       }
       return sendResult.hash
     }

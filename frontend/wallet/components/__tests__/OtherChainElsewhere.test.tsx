@@ -56,7 +56,7 @@ it('shows no form on mainnet, links to the main address, and asks Veil nothing',
   expect(screen.getByRole('link', { name: 'Go to app.useveilapp.xyz' }).getAttribute('href')).toBe(
     'https://app.useveilapp.xyz/receive/other-chain',
   )
-  expect(container.querySelectorAll('input, form, button')).toHaveLength(0)
+  expect(container.querySelectorAll('input, form, button:not([data-tour-start])')).toHaveLength(0)
   // Nor how it would go, as if it could be sent from here.
   expect(screen.queryByRole('list', { name: 'The way in' })).toBeNull()
   expect(screen.queryByText(/^Real USDC|You need no XLM/)).toBeNull()

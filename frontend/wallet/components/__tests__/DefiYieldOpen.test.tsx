@@ -33,6 +33,7 @@ it('the overview says that Yield lends real USDC, and how much', async () => {
   expect(facts()).toEqual([
     'Cross-chain takes real USDC, to Veil wallets',
     'Cross-chain: real transfers delivered from Base',
+    'Liquidity pools take real tokens, only those Veil has checked',
     'Yield lends real USDC, 1 to 100 at a time',
     'Perps and Agent limits run on testnet',
   ])
