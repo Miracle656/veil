@@ -30,6 +30,7 @@
  *     200 { network, recipient: { address, ok, reason?, setup?, code? } }
  *     `setup`: there is no wallet there yet, and Veil can set it up. `code`:
  *     'android-wallet', 'no-passkey' or 'chain-closed', when the address itself is not why.
+ *     'android-wallet' is said only when the wallet answers to `walletKey`.
  *   POST { action: 'set-up-wallet', walletKey }
  *     200 { status: 'ready', address, created, hash?, feeXlm? }
  *     The mainnet factory deploys the passkey's own wallet, with Veil's
@@ -38,7 +39,8 @@
  *
  * Both are the web wallet's, so they are answered only to a page at its own
  * address (bringsToMainnet in lib/cctp.ts; 403, code 'wrong-site'), and only a
- * wallet made for the web passes. A transfer already burned is delivered
+ * wallet made for the web passes. For one made in the Android app the page asks
+ * the person first, and goes on only with their yes. A transfer already burned is delivered
  * whoever asks, also to a wallet made in the Android app, and the answer then
  * says `android: true`.
  *

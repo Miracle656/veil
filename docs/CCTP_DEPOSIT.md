@@ -44,6 +44,41 @@ Circle's Stellar guide sets both the mint recipient and the destination caller
 to the forwarder, and Veil delivers only messages that do. The page always
 builds the burn itself, so a person never types these fields.
 
+## The person's EVM wallet
+
+`lib/evmWallets.ts` finds the wallets in the browser and asks them things.
+
+- **Which one.** Each wallet is asked to say who it is (EIP-6963).
+  `window.ethereum` is whichever extension got there last, so it is used only
+  when none answers. With several, the person picks one, and the choice is kept
+  in the session. Every question goes to the connected wallet, never to
+  `window.ethereum` again. Another extension can give the same name, icon and id
+  as MetaMask. Veil cannot tell which is the real one, so it shows both, and
+  picks neither.
+- **What needs the person** (connecting, changing chain, the two
+  transactions) is asked once and has no time limit. After 1.5 seconds the page
+  names the wallet, says what to do there, and offers to stop. MetaMask's side
+  panel does not show a connection request over an open swap, by its own
+  design, so the words point at its toolbar icon.
+- **Stopping** never takes a request back, as no wallet offers that. A late
+  connection is ignored. An approval, a transfer or a chain change left in the
+  wallet holds everything else back until that same request is answered there:
+  no wallet is asked to connect, change chain or send, and the page says why.
+  Leaving the page, or the idle lock, with a request still open leaves it the
+  same way, and the page still says so on return. After an approval left like
+  that, no burn is asked for. A transfer that is confirmed late is listed as not
+  arrived. All this is kept in the tab's memory: reloading or closing the tab
+  forgets it.
+- **Just before the approval and just before the burn**, the wallet is asked for
+  its chain and account again. On another chain, or with another account than the
+  one shown, it stops there and that transaction is not asked for.
+- **What needs nobody** (the chain, the account, the balance, the allowance, a
+  receipt) has 12 seconds. The balance is read again on `accountsChanged` and
+  `chainChanged`.
+
+MetaMask answers a closed window as a refusal (4001), and no longer tells a page
+that it is locked, so the words for each cover both.
+
 ## Where it can come from
 
 The person picks the chain in a dialog (`SOURCE_CHAINS` in `lib/cctpChains.ts`).
@@ -187,12 +222,30 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   Anything else is refused, and nothing is sent. Accounts (G… and M…) are
   refused too, even one that trusts Circle's USDC: they need a trustline when
   the delivery lands, and Veil wallets do not.
-- **A wallet made in the Android app is told apart.** It keeps the Android app's
-  origin and is moved from there, so the page burns nothing for it, and says
-  why: "This wallet was made in the Android app and can only be moved from
-  there." (`code: 'android-wallet'`). What wallet setup reads back is held to
-  the same rule. A transfer already burned to such a wallet is still delivered:
-  the answer says `android: true`, and the page says to move it in the app.
+- **A wallet made in the Android app is asked about first.** It keeps the Android
+  app's origin, so its USDC is spent from the app and never from this website.
+  The route still answers no, with `code: 'android-wallet'`, and only once the
+  passkey sent is found among the wallet's signers. The page then goes on to the
+  check, and says so before anything else: the wallet was made in the Veil app
+  on Android, the USDC will arrive in it, and it is spent from the app. It asks
+  one question: whether Receive, in the app on their Android phone, shows this
+  Contract address. The address is under the question, shortened as the app
+  shortens it, because the app may hold another wallet by now. Nothing is chosen
+  to begin with, Confirm stays off until they say yes, and the answer is never
+  kept: every check asks again. With a yes, and before Confirm, the page says
+  what using the USDC there takes. With a no, it tells them not to send here,
+  that the iPhone app cannot spend it, and to make a wallet on this website, in
+  another browser or browser profile, as each holds one wallet.
+
+  The yes is for one address. `sendDeposit` takes it as `opensInApp`, and goes
+  on only when the route says `android-wallet` about that same address, for the
+  passkey this browser sent. Every other refusal stops it as before, and so does
+  a plain yes from the route, as that is not what the person agreed to.
+
+  Wallet setup is not part of this: a wallet it finds was made in the app is
+  refused, and nothing is sent. A transfer already burned to such a wallet is
+  delivered: the answer says `android: true`, and the page sends the person to
+  the app, not to Home ([in the app](#spending-it-in-the-android-app)).
 - **A new wallet is set up first, at Veil's cost.** A wallet's address comes
   from the mainnet factory and its passkey's public key, so a person has it
   before the wallet is on Stellar. No USDC is sent to it until then: the route
@@ -227,10 +280,11 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   When Veil could not sign for the wallet there, the page stops, and warns
   against sending money to that address at all. When only the chain is refused
   (`code: 'chain-closed'`), it says that, and nothing about the address.
-  Otherwise it names the chain,
-  the amount, the speed, Circle's fee, what arrives and the whole wallet
-  address, and waits for the person to confirm. The route is asked again just
-  before the EVM wallet is asked to approve or send anything.
+  Otherwise it names the chain, the EVM wallet and the account that pays, the
+  amount, the speed, Circle's fee, what arrives and the whole wallet address,
+  and waits for the person to confirm. The route is asked again just before
+  the EVM wallet is asked to approve or send anything, and once more after an
+  approval, which can wait for as long as the person likes.
 - **Closed while it cannot pay.** `GET /api/cctp/deliver?network=mainnet`
   answers 503, `code: 'closed'` ("Veil is not delivering cross-chain USDC to
   Stellar mainnet on this server."), without `CCTP_MAINNET_RELAYER_SECRET_KEY`,
@@ -303,6 +357,28 @@ the caller's.
   `code: 'android-wallet'`, or `code: 'recipient-refused'` when the wallet there
   is not one Veil can sign for; 502, `code: 'setup-failed'`; 503,
   `code: 'busy'`.
+
+### Spending it in the Android app
+
+Read in the app's code (`frontend/mobile`) on 22 December, not tried with real
+USDC. `sendAssetFromContract` in `lib/contractSpend.ts` sends any asset out of
+the wallet's own address (C…) with the passkey, and needs no trustline for it.
+Send uses it, and `spendAsset` in `lib/spendAsset.ts`, which cash-out and bills
+use, takes from that address first when it covers the amount. What it needs:
+
+- **A little XLM in the spending account (G…).** That account pays the network
+  fee, so it has to exist (1 XLM reserve) and have a little to spare. Without it
+  nothing can be sent. Cash-out and bills then say how much XLM is missing, and
+  where to send it.
+- **USDC switched on, for the app to list it.** The app's balances and Send list
+  only the assets the spending account has a trustline for, and add what the
+  wallet's own address holds of those. Without a USDC trustline, USDC in the
+  wallet is there but not listed. Receive, then Enable USDC, adds it. It needs
+  about 0.6 XLM, 0.5 of it a reserve that can be had back. The page says so
+  before Confirm, as about 2 XLM in the app, and again when the USDC has arrived.
+- **The app on mainnet, with this wallet open**, on an Android phone that has its
+  passkey. The wallet answers only to the Android app, so an iPhone cannot spend
+  from it.
 
 ### Circle's contracts and the chains
 
@@ -510,7 +586,8 @@ keeps the message, and it can be delivered later.
   other contract, is refused.
 - A wallet signs only where it was made for: one made in the Android app from
   that app, and one set up from the web from https://app.useveilapp.xyz. The
-  page takes deposits only for the second, and says so for the first.
+  page takes deposits for the first only once the person says the app on their
+  phone shows its address. It cannot check that for them.
 - A pasted transfer to another Veil wallet that is not on Stellar yet is
   refused, and the page says whose it is. It can be delivered from that wallet's
   own page, which has it set up first.
@@ -541,8 +618,8 @@ keeps the message, and it can be delivered later.
   answered the Fast fees in the table, and 0 for Standard.
 - **The wallets there are.** On 22 December the factory had made 20 wallets, all
   with Veil's own site. 7 keep the web origin, and 13 the Android app's. A
-  deposit from the page is for the first kind only; a transfer already burned is
-  delivered to both.
+  deposit from the page goes to the first kind, and to the second once the
+  person says the app on their phone shows its address.
 - **Setting a wallet up.** Simulated on mainnet on 22 December: it returned the
   address the passkey makes, for a resource fee of about 0.0757 XLM, or 0.0857
   with the bid.
@@ -555,10 +632,12 @@ keeps the message, and it can be delivered later.
 | `frontend/wallet/lib/cctpChains.ts` | The source chains on each network: addresses, gas, fees and times |
 | `frontend/wallet/lib/unfinishedTransfers.ts` | The transfers this browser has sent or been given that have not arrived, per wallet |
 | `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the check before the burn, having a wallet set up, the burn, where it lands, asking Veil to deliver |
+| `frontend/wallet/lib/evmWallets.ts` | Finding the browser's EVM wallets (EIP-6963), asking them and stopping, what was left in one, and the words for what they answer |
 | `frontend/wallet/app/api/cctp/deliver/route.ts` | The delivery route, for both networks |
 | `frontend/wallet/app/api/cctp/deliver/brakes.ts` | The pace: how fast one caller, and Veil, may ask, and whose turn it is |
 | `frontend/wallet/app/receive/other-chain/page.tsx` | The page |
 | `frontend/wallet/components/defi/ChainPicker.tsx` | Choosing the source chain |
+| `frontend/wallet/components/defi/EvmWallets.tsx` | Choosing between several EVM wallets, and what to do while one waits |
 | `frontend/wallet/components/defi/OpenChains.tsx` | Asking which chains are open, again when there is no answer, and listing them, with the others marked "Soon" |
 | `frontend/wallet/components/defi/BridgeRoute.tsx` | The bridge that shows where a transfer is |
 | `frontend/wallet/spikes/cctpDeliver.manual.ts` | The route against live testnets, delivering nothing new |

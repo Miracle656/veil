@@ -2,7 +2,22 @@
 
 /* The EVM wallet the money comes from, and what it holds. */
 .veil-crossing__held { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 0.9375rem; color: var(--muted); }
-.veil-crossing__held > span:first-child { margin-right: auto; }
+.veil-crossing__held > span:first-child { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
+.veil-crossing__other { min-height: 44px; margin-top: 6px; }
+
+/* The same on the check before it is sent. */
+.veil-form__aside.veil-crossing__payer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; margin-top: 4px; }
+
+/* The address to look for in the app, on a line of its own. */
+.veil-crossing__same { display: block; margin-top: 6px; font-size: 1.125rem; font-weight: 600; }
+
+/* An EVM wallet's own picture (components/defi/EvmWallets.tsx). */
+.veil-evmicon { flex-shrink: 0; border-radius: 22%; object-fit: contain; }
+.veil-evmicon:not(img) { display: grid; place-items: center; color: var(--muted); }
+
+/* What the EVM wallet is waiting for the person to do. */
+.veil-evmwait { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 14px; justify-self: stretch; font-size: 1rem; line-height: 1.5; }
+.veil-evmwait > button { grid-column: 2; justify-self: start; }
 
 /* The stops, one under another. The stretch a transfer has crossed is solid,
    the one it is on is moving. */

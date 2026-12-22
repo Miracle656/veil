@@ -486,7 +486,7 @@ const BUSY = { error: 'Veil is busy just now. Try again in a few seconds.', code
 const NOT_A_WALLET = 'This address is not a Veil wallet, and on mainnet Veil delivers only to Veil wallets.'
 const WRONG_SETTINGS = 'This wallet has settings Veil cannot sign for, so money sent to it could not be moved.'
 const WRONG_PASSKEY = 'This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.'
-const MADE_IN_THE_APP = 'This wallet was made in the Android app and can only be moved from there.'
+const MADE_IN_THE_APP = 'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.'
 const NOT_SET_UP = 'This wallet is not set up on Stellar mainnet yet.'
 const NOBODY_THERE = 'There is no Veil wallet at this address on Stellar mainnet yet.'
 
@@ -707,9 +707,10 @@ describe('who Veil delivers to on mainnet', () => {
     const mine = newPasskey()
     const { send } = stellar({ wallet: veilWallet({ signers: [mine], origin: VEIL_ANDROID_ORIGIN }) })
     const recipient = { address: VEIL_WALLET, ok: false, reason: MADE_IN_THE_APP, code: 'android-wallet' }
-    for (const walletKey of [mine, undefined]) {
-      expect(await check(VEIL_WALLET, { walletKey })).toEqual({ status: 200, body: { network: 'mainnet', recipient } })
-    }
+    expect(await check(VEIL_WALLET, { walletKey: mine })).toEqual({ status: 200, body: { network: 'mainnet', recipient } })
+    // The code the page may go on with is only for the passkey's own wallet.
+    const without = [await check(VEIL_WALLET, {}), await check(VEIL_WALLET, { walletKey: newPasskey() })]
+    expect(without.map(({ body }) => [body.recipient.ok, body.recipient.code])).toEqual([[false, 'no-passkey'], [false, undefined]])
     expect(send).not.toHaveBeenCalled()
     for (const walletKey of [mine, undefined]) {
       attested(mainnetMessage())
