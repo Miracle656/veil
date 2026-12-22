@@ -383,8 +383,11 @@ open chains only.
 The route reads and sends through the server's mainnet RPCs, in this order:
 `MAINNET_RPC_URL`, `SOROBAN_MAINNET_RPC_URL`, those in `MAINNET_RPC_URLS`, then
 the public ones in `lib/rpcFailover.ts`. `MAINNET_RPC_PUBLIC_FALLBACK=off`
-leaves the public ones out. After a failed request the route moves on to the
-next one.
+leaves the public ones out. Every mainnet request first reads the delivery
+account's balance, kept for a minute. An RPC that does not give it within 5
+seconds is passed over for the next, in the same request, so nobody is told to
+try again because one is down. When none gives it the answer is 502. After any
+other failed request the route moves on to the next one too.
 
 ### The owner's setup
 

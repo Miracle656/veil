@@ -147,6 +147,8 @@ const MAINNET_FLOOR_STROOPS = 10_000_000n + 20n * BigInt(MAX_FEE_STROOPS.mainnet
 const MAINNET_LOW_STROOPS = 80_000_000n // 8 XLM
 /** How long a reading of the mainnet fee payer's balance is kept. */
 const BALANCE_KEPT_MS = 60_000
+/** The balance is what finds an RPC that answers, so one that does not is soon passed over. */
+const BALANCE_TIMEOUT_MS = 5_000
 /** How long a mainnet transfer whose delivery failed waits before it is tried again. */
 const FAILED_WAIT_MS = HOUR_MS
 /** How often an expired mainnet transfer may be sent back to Circle to attest again. */
@@ -221,10 +223,10 @@ function openChains(network: CctpNetwork): readonly SourceChain[] {
  * time, so one that is never answered would hold up the rest. The SDK takes no
  * notice of a `timeout` option, so the limit goes on its HTTP client.
  */
-function serverAt(url: string): rpc.Server {
+function serverAt(url: string, limitMs = STELLAR_TIMEOUT_MS): rpc.Server {
   const server = new rpc.Server(url, { allowHttp: url.startsWith('http://') })
   const { httpClient } = server as unknown as { httpClient: { defaults: { timeout?: number } } }
-  httpClient.defaults.timeout = STELLAR_TIMEOUT_MS
+  httpClient.defaults.timeout = limitMs
   return server
 }
 
@@ -293,7 +295,7 @@ const balances = new Map<string, { until: number; stroops: Promise<bigint | null
 function payerBalance(account: string, url: string): Promise<bigint | null> {
   const kept = balances.get(account)
   if (kept && Date.now() < kept.until) return kept.stroops
-  const read = { until: Date.now() + BALANCE_KEPT_MS, stroops: readBalance(account, serverAt(url)) }
+  const read = { until: Date.now() + BALANCE_KEPT_MS, stroops: readBalance(account, serverAt(url, BALANCE_TIMEOUT_MS)) }
   balances.set(account, read)
   void read.stroops.catch(() => {
     if (balances.get(account) === read) balances.delete(account)
@@ -304,18 +306,29 @@ function payerBalance(account: string, url: string): Promise<bigint | null> {
 /**
  * Why mainnet delivers nothing now, or null when it may: no RPC to use or no
  * chain open (503), a fee payer that is missing or below the floor (503), or
- * one whose balance cannot be read (502). Without a key only the first two are
+ * one whose balance no RPC gives (502). Without a key only the first two are
  * looked at.
+ *
+ * Every mainnet request comes through here first. So an RPC that is down, or
+ * whose plan has run out, is passed over here, for the rest of the request too,
+ * and nobody is told to try again because of it.
  */
 async function mainnetClosed(key: Keypair | null): Promise<Response | null> {
-  const url = rpcUrl('mainnet')
-  if (!url || openChains('mainnet').length === 0) return notOffered('mainnet')
+  const upstreams = mainnetUpstreams().length
+  if (upstreams === 0 || openChains('mainnet').length === 0) return notOffered('mainnet')
   if (!key) return null
-  try {
-    const stroops = await payerBalance(key.publicKey(), url)
-    return stroops !== null && stroops >= MAINNET_FLOOR_STROOPS ? null : notOffered('mainnet')
-  } catch (error: unknown) {
-    return unreachable('mainnet', error)
+  for (let left = upstreams; ; left -= 1) {
+    const used = mainnetUpstream
+    try {
+      const stroops = await payerBalance(key.publicKey(), rpcUrl('mainnet')!)
+      return stroops !== null && stroops >= MAINNET_FLOOR_STROOPS ? null : notOffered('mainnet')
+    } catch (error: unknown) {
+      if (left <= 1) return unreachable('mainnet', error)
+      // Others may have asked it at the same time: they move on together, by one.
+      if (mainnetUpstream === used) mainnetUpstream += 1
+      // By its place in the list, never the URL: a configured one carries its key.
+      console.warn('[cctp deliver] mainnet RPC', used % upstreams, 'gave no balance, so the next is asked:', error instanceof Error ? error.message : error)
+    }
   }
 }
 
