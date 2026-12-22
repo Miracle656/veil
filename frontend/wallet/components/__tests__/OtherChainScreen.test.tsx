@@ -158,7 +158,7 @@ function evmWallet({ slowSwitch = false, balance = 5_000_000 } = {}) {
   const sentOn: number[] = []
   const request = async ({ method, params }: { method: string; params?: unknown }) => {
     methods.push(method)
-    if (method === 'eth_requestAccounts') return [EVM]
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [EVM]
     if (method === 'eth_chainId') return '0x' + chainId.toString(16)
     if (method === 'eth_call') return '0x' + balance.toString(16).padStart(64, '0')
     if (method === 'eth_sendTransaction') {
@@ -595,7 +595,7 @@ describe('on mainnet', () => {
     // Circle's 1.3 bps on 5 USDC, rounded up, and a unit more: 651 units at most.
     expect(shown.querySelector('.veil-form__said')?.textContent).toBe('5 USDC')
     expect(rows(shown)).toEqual({
-      From: 'Base',
+      From: 'BaseYour EVM wallet 0x2fd5…1f7b13',
       Speed: 'FastUsually under a minute',
       "Circle's fee": 'Up to 0.000651 USDC',
       'You receive': 'At least 4.999349 USDC',
@@ -688,7 +688,7 @@ describe('on mainnet', () => {
     await press(/^Send 5 USDC/)
 
     expect(rows(await checked())).toEqual({
-      From: 'Base',
+      From: 'BaseYour EVM wallet 0x2fd5…1f7b13',
       Speed: 'StandardAbout 20 minutes',
       "Circle's fee": 'None',
       'You receive': '5 USDC',

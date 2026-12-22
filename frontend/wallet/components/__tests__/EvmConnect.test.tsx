@@ -52,17 +52,21 @@ type Listener = (value: never) => void
 
 /**
  * An EVM wallet with 5 USDC, on Base Sepolia, that has let Circle take it all.
- * It answers at once, except `holds`, which wait in `held` for the test.
+ * It answers at once, except `holds`, which wait in `held` for the test. What
+ * is still held when a test ends is refused, as the page would go on waiting.
  */
-function evmWallet(name: string, { holds = [] as string[] } = {}) {
+function evmWallet(name: string, { holds = [] as string[], uuid = name } = {}) {
   const asked: string[] = []
   const held: Held[] = []
   const listeners: [string, Listener][] = []
-  const now = { chainId: BASE_SEPOLIA.chainId, account: EVM, balance: 5_000_000, holds }
+  const now = { chainId: BASE_SEPOLIA.chainId, account: EVM, balance: 5_000_000, allowance: null as number | null, holds }
   const answer = (method: string, params: unknown): unknown => {
-    if (method === 'eth_requestAccounts') return [now.account]
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [now.account]
     if (method === 'eth_chainId') return '0x' + now.chainId.toString(16)
-    if (method === 'eth_call') return '0x' + now.balance.toString(16).padStart(64, '0')
+    if (method === 'eth_call') {
+      const ofCircle = (params as { data: string }[])[0].data.startsWith('0xdd62ed3e')
+      return '0x' + ((ofCircle ? now.allowance : null) ?? now.balance).toString(16).padStart(64, '0')
+    }
     if (method === 'eth_getTransactionReceipt') return { status: '0x1' }
     if (method === 'eth_sendTransaction') return HASH
     if (method === 'wallet_switchEthereumChain') {
@@ -96,11 +100,12 @@ function evmWallet(name: string, { holds = [] as string[] } = {}) {
   const announce = () =>
     window.dispatchEvent(
       new CustomEvent('eip6963:announceProvider', {
-        detail: { info: { uuid: name, name, icon: ICON, rdns: `test.${name.toLowerCase()}` }, provider },
+        detail: { info: { uuid, name, icon: ICON, rdns: `test.${name.toLowerCase()}` }, provider },
       }),
     )
   window.addEventListener('eip6963:requestProvider', announce)
   uninstall.push(() => window.removeEventListener('eip6963:requestProvider', announce))
+  uninstall.push(() => held.forEach(({ no }) => no(4001)))
   return { name, provider, asked, held, listeners, now, emit, count: (method: string) => asked.filter((m) => m === method).length }
 }
 const uninstall: (() => void)[] = []
@@ -136,9 +141,9 @@ beforeEach(() => {
   walletLocal.setItem('invisible_wallet_public_key', POINT)
   Object.assign(globalThis, { fetch: jest.fn(server) })
 })
-afterEach(() => {
+afterEach(async () => {
+  await act(async () => uninstall.splice(0).forEach((remove) => remove()))
   jest.useRealTimers()
-  uninstall.splice(0).forEach((remove) => remove())
   delete (window as { ethereum?: unknown }).ethereum
 })
 
@@ -157,6 +162,10 @@ const pass = (ms: number) => act(async () => void (await jest.advanceTimersByTim
 const settle = () => pass(0)
 const stopButton = () => screen.queryByRole('button', { name: 'Stop waiting' })
 const picker = () => within(screen.getByRole('dialog', { name: 'Which wallet?' }))
+const pickLinea = () => {
+  fireEvent.click(ticket().getByRole('button', { name: /^From/ }))
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Where is your USDC?' })).getByRole('button', { name: /^Linea Sepolia/ }))
+}
 const notes = () => screen.queryAllByText(/has not arrived yet/).map((p) => p.textContent)
 const IF_NOTHING = "If you see nothing, click its icon in your browser's toolbar."
 const APPROVE = `Open MetaMask and approve the connection. Unlock it first if it is locked. ${IF_NOTHING}`
@@ -202,6 +211,29 @@ describe('which wallet is asked', () => {
     fireEvent.click(picker().getByRole('button', { name: 'MetaMask' }))
     await settle()
     expect(metamask.count('eth_requestAccounts')).toBe(1)
+  })
+})
+
+describe('two wallets that say they are the same one', () => {
+  // Breaks: an extension takes MetaMask's name and id first, and the real MetaMask is dropped without a word.
+  it('are both shown, and the person chooses, on every visit', async () => {
+    const copy = evmWallet('MetaMask', { uuid: 'the same' })
+    const metamask = evmWallet('MetaMask', { uuid: 'the same' })
+    const page = render(<OtherChainPage />)
+    await press('Connect your EVM wallet')
+    expect(picker().getAllByRole('listitem').map((item) => item.textContent)).toEqual(['MetaMask', 'MetaMask'])
+    fireEvent.click(picker().getAllByRole('button', { name: 'MetaMask' })[1])
+    await ticket().findByText('5 USDC')
+    expect(metamask.count('eth_requestAccounts')).toBe(1)
+    expect(copy.asked).toEqual([])
+
+    // The choice kept from before fits both, so neither is picked for them.
+    page.unmount()
+    render(<OtherChainPage />)
+    await press('Connect your EVM wallet')
+    expect(picker().getAllByRole('listitem')).toHaveLength(2)
+    expect(metamask.count('eth_requestAccounts')).toBe(1)
+    expect(copy.asked).toEqual([])
   })
 })
 
@@ -258,8 +290,7 @@ describe('while the wallet waits for the person', () => {
     await press('Connect MetaMask')
     await ticket().findByText('5 USDC')
     metamask.now.holds = ['wallet_switchEthereumChain']
-    fireEvent.click(ticket().getByRole('button', { name: /^From/ }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Where is your USDC?' })).getByRole('button', { name: /^Linea Sepolia/ }))
+    pickLinea()
     await pass(1_600)
     expect(ticket().getByText(`Open MetaMask and approve the switch to ${LINEA.name}. ${IF_NOTHING}`)).not.toBeNull()
     await press('Stop waiting')
@@ -270,6 +301,22 @@ describe('while the wallet waits for the person', () => {
 })
 
 describe('what needs nobody', () => {
+  // Breaks: a slow answer about the account before is shown as what this one holds.
+  it('shows only the last balance it read', async () => {
+    const metamask = evmWallet('MetaMask')
+    render(<OtherChainPage />)
+    await press('Connect MetaMask')
+    await ticket().findByText('5 USDC')
+    metamask.now.holds = ['eth_call']
+    await metamask.emit('accountsChanged', [SECOND_ACCOUNT])
+    await metamask.emit('accountsChanged', [EVM])
+    const units = (usdc: number) => '0x' + (usdc * 1e6).toString(16)
+    await act(async () => metamask.held[1].yes(units(3)))
+    await act(async () => metamask.held[0].yes(units(9)))
+    expect(ticket().getByText('3 USDC')).not.toBeNull()
+    expect(ticket().queryByText('9 USDC')).toBeNull()
+  })
+
   it('has a time limit: a balance that never comes is said not to be read, and the page goes on', async () => {
     evmWallet('MetaMask', { holds: ['eth_call'] })
     render(<OtherChainPage />)
@@ -361,12 +408,7 @@ describe.each(['testnet', 'mainnet'] as const)('stopping while the wallet has a 
 
 it('says of an approval left in the wallet that no USDC has gone, and asks nothing more when it is confirmed', async () => {
   const metamask = evmWallet('MetaMask', { holds: ['eth_sendTransaction'] })
-  // The same number answers for what it holds and what Circle may take, so Circle's is made too small.
-  const real = metamask.provider.request
-  metamask.provider.request = (args) => {
-    const data = (args.params as { data?: string }[] | undefined)?.[0]?.data
-    return data?.startsWith('0xdd62ed3e') ? Promise.resolve('0x0') : real(args)
-  }
+  metamask.now.allowance = 0
   render(<OtherChainPage />)
   await press('Connect MetaMask')
   await ticket().findByText('5 USDC')
@@ -384,4 +426,223 @@ it('says of an approval left in the wallet that no USDC has gone, and asks nothi
   expect(metamask.count('eth_sendTransaction')).toBe(1)
   expect(notes()).toEqual([])
   expect(button(/^Send 1 USDC/).disabled).toBe(false)
+})
+
+describe('what is left in the wallet', () => {
+  const SECOND_HASH = '0x' + 'dd'.repeat(32)
+  const REFUSED = 'You refused it in MetaMask, or closed its window. Try again when you are ready.'
+  /** Open the page, connect, press Send, and wait until the wallet has the transaction. */
+  const openAndSend = async (metamask: ReturnType<typeof evmWallet>) => {
+    const page = render(<OtherChainPage />)
+    await press('Connect MetaMask')
+    await ticket().findByText('5 USDC')
+    await press(/^Send 1 USDC/)
+    await waitFor(() => expect(metamask.held).toHaveLength(1))
+    return page
+  }
+  const stopWaiting = async () => {
+    await pass(1_600)
+    await press('Stop waiting')
+  }
+  const sendButton = () => button(/^Send 1 USDC/)
+  const holding = () => evmWallet('MetaMask', { holds: ['eth_sendTransaction'] })
+
+  // Breaks: the first transfer's second word lifts the hold on the second, and a third is sent beside it.
+  it.each([
+    ['is not seen mined in time', null],
+    ['fails on its chain', { status: '0x0' }],
+  ])('is held until it is answered itself, whatever else is heard of one before it that %s', async (_case, receipt) => {
+    const metamask = holding()
+    metamask.now.holds.push('eth_getTransactionReceipt')
+    await openAndSend(metamask)
+    await stopWaiting()
+    await act(async () => metamask.held[0].yes(HASH))
+    await waitFor(() => expect(metamask.held).toHaveLength(2))
+    expect(ticket().queryByText(IN_WALLET)).toBeNull()
+
+    await press(/^Send 1 USDC/)
+    await waitFor(() => expect(metamask.count('eth_sendTransaction')).toBe(2))
+    await stopWaiting()
+    expect(ticket().getByText(IN_WALLET)).not.toBeNull()
+
+    // The first is heard of again.
+    if (receipt) await act(async () => metamask.held[1].yes(receipt))
+    await pass(200_000)
+    expect(notes()).toHaveLength(receipt ? 0 : 1)
+    expect(ticket().getByText(IN_WALLET)).not.toBeNull()
+    expect(sendButton().disabled).toBe(true)
+
+    await act(async () => metamask.held.filter((h) => h.method === 'eth_sendTransaction')[1].yes(SECOND_HASH))
+    expect(ticket().queryByText(IN_WALLET)).toBeNull()
+    expect(sendButton().disabled).toBe(false)
+    expect(unfinishedTransfers(WALLET)[0]).toEqual({ domain: BASE_SEPOLIA.domain, hash: SECOND_HASH })
+  })
+
+  // Breaks: the person comes back from another screen, or from the lock, sends again, and confirms both.
+  it.each([
+    ['after it was stopped', true],
+    ['while the page was still waiting', false],
+  ])('is still held when the person leaves %s, and comes back through the lock', async (_case, stopped) => {
+    const metamask = holding()
+    const page = await openAndSend(metamask)
+    if (stopped) await stopWaiting()
+    page.unmount()
+    sessionStorage.clear()
+    walletSession.setItem('invisible_wallet_address', WALLET)
+    render(<OtherChainPage />)
+    await settle()
+    expect(ticket().getByText(IN_WALLET)).not.toBeNull()
+    expect(button('Connect MetaMask').disabled).toBe(true)
+
+    await act(async () => metamask.held[0].yes(HASH))
+    await settle()
+    expect(ticket().queryByText(IN_WALLET)).toBeNull()
+    expect(notes()).toEqual(['Your transfer from Base Sepolia has not arrived yet: 0xcccc…cccccc'])
+    await press('Connect MetaMask')
+    await waitFor(() => expect(sendButton().disabled).toBe(false))
+    expect(metamask.count('eth_sendTransaction')).toBe(1)
+  })
+
+  it('is no longer listed on the page the person came back to once it fails on its chain', async () => {
+    const metamask = holding()
+    metamask.now.holds.push('eth_getTransactionReceipt')
+    const page = await openAndSend(metamask)
+    page.unmount()
+    render(<OtherChainPage />)
+    await act(async () => metamask.held[0].yes(HASH))
+    await waitFor(() => expect(metamask.held).toHaveLength(2))
+    expect(notes()).toHaveLength(1)
+    await act(async () => metamask.held[1].yes({ status: '0x0' }))
+    await settle()
+    expect(notes()).toEqual([])
+  })
+
+  // Breaks: the burn is asked for by a page that is not there any more.
+  it('is an approval alone when the page goes: no transfer is asked for once it is confirmed', async () => {
+    const metamask = holding()
+    metamask.now.allowance = 0
+    const page = await openAndSend(metamask)
+    page.unmount()
+    await act(async () => metamask.held[0].yes(HASH))
+    await pass(60_000)
+    expect(metamask.count('eth_sendTransaction')).toBe(1)
+  })
+
+  it('asks for no transfer when the page goes while the approval is being mined', async () => {
+    const metamask = evmWallet('MetaMask', { holds: ['eth_getTransactionReceipt'] })
+    metamask.now.allowance = 0
+    const page = await openAndSend(metamask)
+    page.unmount()
+    await act(async () => metamask.held[0].yes({ status: '0x1' }))
+    await pass(60_000)
+    expect(metamask.count('eth_sendTransaction')).toBe(1)
+  })
+
+  it('lets the person send again when an approval is refused there', async () => {
+    const metamask = holding()
+    metamask.now.allowance = 0
+    await openAndSend(metamask)
+    await stopWaiting()
+    expect(sendButton().disabled).toBe(true)
+    await act(async () => metamask.held[0].no(4001))
+    await settle()
+    expect(sendButton().disabled).toBe(false)
+  })
+
+  it('keeps anything else from being asked for: no other wallet, and no change of chain', async () => {
+    const rabby = evmWallet('Rabby')
+    const metamask = holding()
+    render(<OtherChainPage />)
+    await press('Connect your EVM wallet')
+    fireEvent.click(picker().getByRole('button', { name: 'MetaMask' }))
+    await ticket().findByText('5 USDC')
+    expect(button('Use another wallet')).not.toBeNull()
+    await press(/^Send 1 USDC/)
+    await stopWaiting()
+    expect(screen.queryByRole('button', { name: 'Use another wallet' })).toBeNull()
+
+    // The chain can still be picked, as a transfer can be pasted. The wallet hears nothing of it.
+    const switches = metamask.count('wallet_switchEthereumChain')
+    pickLinea()
+    await ticket().findByText('On another chain')
+    expect(metamask.count('wallet_switchEthereumChain')).toBe(switches)
+    expect(sendButton().disabled).toBe(true)
+    expect(rabby.asked).toEqual([])
+  })
+
+  // Breaks: Send goes on for Base while the wallet still holds a change to Linea, and nothing says so.
+  it('can be a change of chain, which is held and said too', async () => {
+    const metamask = evmWallet('MetaMask')
+    render(<OtherChainPage />)
+    await press('Connect MetaMask')
+    await ticket().findByText('5 USDC')
+    metamask.now.holds = ['wallet_switchEthereumChain']
+    pickLinea()
+    await stopWaiting()
+    await ticket().findByText('5 USDC')
+    const words = 'Stopping here does not cancel the change of chain. It is still in MetaMask: refuse it there.'
+    expect(ticket().getByText(words)).not.toBeNull()
+    expect(sendButton().disabled).toBe(true)
+    await act(async () => metamask.held[0].no(4001))
+    expect(ticket().queryByText(words)).toBeNull()
+    expect(sendButton().disabled).toBe(false)
+  })
+
+  describe('on mainnet, where the transfer is checked first', () => {
+    const check = () => within(screen.getByRole('region', { name: 'Check it, then send' }))
+    const openCheck = async () => {
+      onMainnet()
+      const metamask = holding()
+      render(<OtherChainPage />)
+      await press('Connect MetaMask')
+      await ticket().findByText('5 USDC')
+      await press(/^Send 1 USDC/)
+      await screen.findByRole('region', { name: 'Check it, then send' })
+      return metamask
+    }
+
+    it('shows which wallet and which account pay', async () => {
+      await openCheck()
+      const from = check().getByText('From').parentElement!
+      expect(from.textContent).toBe('FromBaseMetaMask 0x2fd5…1f7b13')
+      expect(from.querySelector('img')?.getAttribute('src')).toBe(ICON)
+    })
+
+    // Breaks: the USDC leaves an account the person was never shown.
+    it('stops when another account answers, asks for nothing, and shows that one', async () => {
+      const metamask = await openCheck()
+      metamask.now.account = SECOND_ACCOUNT
+      await press('Confirm & send')
+      expect((await ticket().findByRole('alert')).textContent).toBe('Your EVM wallet changed account. Check it again.')
+      expect(metamask.count('eth_sendTransaction')).toBe(0)
+      expect(ticket().getByText('0x5cfe…86a7e1')).not.toBeNull()
+
+      await press(/^Send 1 USDC/)
+      await screen.findByRole('region', { name: 'Check it, then send' })
+      expect(check().getByText('From').parentElement!.textContent).toContain('0x5cfe…86a7e1')
+      await press('Confirm & send')
+      await waitFor(() => expect(metamask.count('eth_sendTransaction')).toBe(1))
+    })
+
+    it('names the wallet when it refuses', async () => {
+      const metamask = await openCheck()
+      await press('Confirm & send')
+      await waitFor(() => expect(metamask.held).toHaveLength(1))
+      await act(async () => metamask.held[0].no(4001))
+      expect((await ticket().findByRole('alert')).textContent).toBe(REFUSED)
+    })
+  })
+
+  // Breaks: a chain change left from before is approved during the approval, and the burn goes out on that chain.
+  it('burns nothing when the wallet moves to another chain while the approval waits', async () => {
+    const metamask = holding()
+    metamask.now.allowance = 0
+    await openAndSend(metamask)
+    metamask.now.chainId = LINEA.chainId
+    await act(async () => metamask.held[0].yes(HASH))
+    expect((await ticket().findByRole('alert')).textContent).toBe(
+      'Your EVM wallet is on another chain. Switch it to Base Sepolia and try again.',
+    )
+    expect(metamask.count('eth_sendTransaction')).toBe(1)
+  })
 })

@@ -56,13 +56,15 @@ const FORWARDER = contractBytes32(CCTP_STELLAR_TESTNET.forwarder)
 const MAINNET_FORWARDER = contractBytes32(CCTP_STELLAR_MAINNET.forwarder)
 const realDepositBurn = cctp.depositBurn
 
-/** An EVM wallet holding `allowance` for Circle's token messenger, whose transactions end with `status`. */
-function fakeWallet(allowance: bigint, status = '0x1') {
+/** An EVM wallet holding `allowance` for Circle's token messenger, whose transactions end with `status`, on `chain`. */
+function fakeWallet(allowance: bigint, status = '0x1', chain = BASE_SEPOLIA) {
   const sent: { to: string; data: string }[] = []
   let receipts = 0
   const provider: Eip1193 = {
     request: jest.fn(async ({ method, params }: { method: string; params?: unknown }) => {
       const [first] = (params as Record<string, string>[] | undefined) ?? []
+      if (method === 'eth_chainId') return '0x' + chain.chainId.toString(16)
+      if (method === 'eth_accounts') return [FROM]
       if (method === 'eth_call') return '0x' + allowance.toString(16).padStart(64, '0')
       if (method === 'eth_sendTransaction') {
         sent.push({ to: first.to, data: first.data })
@@ -110,6 +112,86 @@ describe('sendDeposit', () => {
     await expect(
       sendDeposit({ provider, chain: BASE_SEPOLIA, from: FROM, wallet: WALLET, recipient: WALLET, amount: 1n, feeBps: null, onStep: () => undefined, sleep: noSleep }),
     ).rejects.toThrow('The transaction failed on Base Sepolia.')
+  })
+
+  describe('just before each transaction is asked for', () => {
+    /** An EVM wallet with nothing allowed yet, that `mined` changes when its approval is mined. */
+    const movedWallet = (mined: (now: { chainId: number; accounts: string[] }) => void) => {
+      const now = { chainId: BASE_SEPOLIA.chainId, accounts: [FROM] }
+      const sent: string[] = []
+      const provider: Eip1193 = {
+        request: async ({ method, params }) => {
+          if (method === 'eth_chainId') return '0x' + now.chainId.toString(16)
+          if (method === 'eth_accounts') return now.accounts
+          if (method === 'eth_call') return '0x0'
+          if (method === 'eth_sendTransaction') {
+            sent.push((params as { to: string }[])[0].to)
+            return '0x' + 'ab'.repeat(32)
+          }
+          mined(now)
+          return { status: '0x1' }
+        },
+      }
+      return { provider, now, sent }
+    }
+    const send = (provider: Eip1193) =>
+      sendDeposit({
+        provider, chain: BASE_SEPOLIA, from: FROM, wallet: WALLET, recipient: WALLET, amount: 1_000_000n, feeBps: null,
+        onStep: () => undefined, sleep: noSleep,
+      })
+    const ELSEWHERE = 'Your EVM wallet is on another chain. Switch it to Base Sepolia and try again.'
+
+    // Breaks: a chain change left in the wallet is approved meanwhile, and the burn is asked for on that chain.
+    it('asks for no approval on another chain', async () => {
+      const { provider, now, sent } = movedWallet(() => undefined)
+      now.chainId = 59141
+      await expect(send(provider)).rejects.toThrow(ELSEWHERE)
+      expect(sent).toEqual([])
+    })
+
+    it('asks for no burn when the wallet moved to another chain during the approval', async () => {
+      const { provider, sent } = movedWallet((now) => void (now.chainId = 59141))
+      await expect(send(provider)).rejects.toThrow(ELSEWHERE)
+      expect(sent).toEqual([BASE_SEPOLIA.usdc])
+    })
+
+    // Breaks: a wallet that sends from whichever account is open burns the USDC of one Veil never showed.
+    it('asks for no burn when the wallet changed account during the approval', async () => {
+      const { provider, sent } = movedWallet((now) => void (now.accounts = ['0x5cfe73b6021e818b776b421b1c4db2474086a7e1', FROM]))
+      await expect(send(provider)).rejects.toThrow('Your EVM wallet changed account. Check it again.')
+      expect(sent).toEqual([BASE_SEPOLIA.usdc])
+    })
+
+    it('takes the same account written another way, or none from a locked wallet, for no change', async () => {
+      const cased = movedWallet((now) => void (now.accounts = [FROM.toUpperCase().replace('0X', '0x')]))
+      await send(cased.provider)
+      expect(cased.sent).toHaveLength(2)
+      const locked = movedWallet((now) => void (now.accounts = []))
+      await send(locked.provider)
+      expect(locked.sent).toHaveLength(2)
+    })
+  })
+
+  // Breaks: Circle may not take the USDC yet, so the burn fails and costs gas.
+  it('asks for no burn until the approval is mined', async () => {
+    const { provider, sent } = fakeWallet(0n)
+    const real = provider.request
+    let mine!: () => void
+    const mined = new Promise<void>((resolve) => (mine = resolve))
+    provider.request = async (args) => {
+      if (args.method !== 'eth_getTransactionReceipt') return real(args)
+      await mined
+      return { status: '0x1' }
+    }
+    const sending = sendDeposit({
+      provider, chain: BASE_SEPOLIA, from: FROM, wallet: WALLET, recipient: WALLET, amount: 1_000_000n, feeBps: null,
+      onStep: () => undefined, sleep: noSleep,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(sent.map((s) => s.to)).toEqual([BASE_SEPOLIA.usdc])
+    mine()
+    await sending
+    expect(sent.map((s) => s.to)).toEqual([BASE_SEPOLIA.usdc, BASE_SEPOLIA.tokenMessenger])
   })
 })
 
@@ -178,7 +260,7 @@ describe('a deposit to Stellar mainnet', () => {
     })
 
   it("burns on Base for Circle's mainnet forwarder, once Veil's server says it delivers there", async () => {
-    const { provider, sent } = fakeWallet(0n)
+    const { provider, sent } = fakeWallet(0n, '0x1', BASE_MAINNET)
     const fetchImpl = veil({ ok: true })
     await send(provider, fetchImpl)
     expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method, bodyOf(init)])).toEqual([
@@ -269,13 +351,13 @@ describe('a deposit to Stellar mainnet', () => {
       { ok: false, reason: 'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.', code: 'android-wallet' },
     ],
   ] as const)('asks nothing of the EVM wallet when Veil %s', async (_case, verdict) => {
-    const { provider } = fakeWallet(0n)
+    const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)
     await expect(send(provider, veil(verdict))).rejects.toThrow(verdict.reason)
     expect(provider.request).not.toHaveBeenCalled()
   })
 
   it('asks nothing of the EVM wallet when the server cannot say', async () => {
-    const { provider } = fakeWallet(0n)
+    const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)
     const error = 'Veil is not delivering cross-chain USDC to Stellar mainnet on this server.'
     const fetchImpl = jest.fn(async () => new Response(JSON.stringify({ error, network: 'mainnet' }), { status: 503 }))
     await expect(send(provider, fetchImpl)).rejects.toThrow(error)
@@ -283,14 +365,14 @@ describe('a deposit to Stellar mainnet', () => {
   })
 
   it('asks nothing of the EVM wallet when the server cannot be reached, and says so plainly', async () => {
-    const { provider } = fakeWallet(0n)
+    const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)
     await expect(send(provider, offline())).rejects.toThrow(NO_CONNECTION)
     expect(provider.request).not.toHaveBeenCalled()
   })
 
   // Breaks: the server cannot tell that the wallet is this passkey's, or the passkey is left in its logs.
   it("sends the wallet's passkey with the question about the recipient, in the body", async () => {
-    const { provider } = fakeWallet(0n)
+    const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)
     const fetchImpl = veil({ ok: true })
     await send(provider, fetchImpl, { walletKey: POINT })
     const [url, init] = fetchImpl.mock.calls[0]
@@ -302,7 +384,7 @@ describe('a deposit to Stellar mainnet', () => {
     ['below 1 USDC', 999_999n, 'Send at least 1 USDC.'],
     ['above 100 USDC', 100_000_001n, 'Send at most 100 USDC at a time.'],
   ])('burns nothing %s, and asks no one', async (_case, amount, reason) => {
-    const { provider } = fakeWallet(0n)
+    const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)
     const fetchImpl = veil({ ok: true })
     await expect(send(provider, fetchImpl, { amount })).rejects.toThrow(reason)
     expect(provider.request).not.toHaveBeenCalled()
@@ -313,7 +395,7 @@ describe('a deposit to Stellar mainnet', () => {
     jest
       .spyOn(cctp, 'depositBurn')
       .mockImplementation((...args) => ({ ...realDepositBurn(...args), mintRecipient: FORWARDER, destinationCaller: FORWARDER }))
-    const { provider } = fakeWallet(0n)
+    const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)
     await expect(send(provider, veil({ ok: true }))).rejects.toThrow(
       "This transfer does not go through Circle's forwarder on Stellar mainnet, so nothing was sent.",
     )
@@ -321,7 +403,7 @@ describe('a deposit to Stellar mainnet', () => {
   })
 
   it('refuses to burn on a testnet chain', async () => {
-    const { provider } = fakeWallet(0n)
+    const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)
     await expect(send(provider, veil({ ok: true }), { chain: BASE_SEPOLIA })).rejects.toThrow(
       'Veil does not take deposits to Stellar mainnet from Base Sepolia, so nothing was sent.',
     )
@@ -865,8 +947,10 @@ describe('a transfer that has not arrived yet', () => {
   const SECOND = { domain: BASE_SEPOLIA.domain, hash: burnHash('bb') }
 
   /** An EVM wallet whose burn is `hash`, and whose chain answers `receipt`. */
-  const burnWith = (hash: string, receipt: () => unknown = () => ({ status: '0x1' })): Eip1193 => ({
+  const burnWith = (hash: string, receipt: () => unknown = () => ({ status: '0x1' }), chain = BASE_SEPOLIA): Eip1193 => ({
     request: async ({ method }) => {
+      if (method === 'eth_chainId') return '0x' + chain.chainId.toString(16)
+      if (method === 'eth_accounts') return [FROM]
       if (method === 'eth_call') return '0x' + (10n ** 12n).toString(16).padStart(64, '0')
       if (method === 'eth_sendTransaction') return hash
       return receipt()
@@ -883,7 +967,7 @@ describe('a transfer that has not arrived yet', () => {
     waitForDelivery(WALLET, transfer, () => undefined, { fetchImpl: answer('already-delivered') })
 
   it('is kept once it leaves, whatever is sent after it, until it is delivered itself', async () => {
-    await send(burnWith(FIRST.hash), LINEA)
+    await send(burnWith(FIRST.hash, undefined, LINEA), LINEA)
     await send(burnWith(SECOND.hash))
     expect(unfinishedTransfers(WALLET)).toEqual([SECOND, FIRST])
     await deliver(SECOND)
@@ -900,7 +984,7 @@ describe('a transfer that has not arrived yet', () => {
   })
 
   it('is forgotten when it failed there, because nothing left, and the others are kept', async () => {
-    await send(burnWith(FIRST.hash), LINEA)
+    await send(burnWith(FIRST.hash, undefined, LINEA), LINEA)
     await expect(send(burnWith(SECOND.hash, () => ({ status: '0x0' })))).rejects.toThrow('failed on Base Sepolia')
     expect(unfinishedTransfers(WALLET)).toEqual([FIRST])
   })
@@ -914,6 +998,8 @@ describe('a transfer that has not arrived yet', () => {
       const asked: { to: string; answer: (hash: string) => void; refuse: () => void }[] = []
       const provider: Eip1193 = {
         request: async ({ method, params }) => {
+          if (method === 'eth_chainId') return '0x' + BASE_SEPOLIA.chainId.toString(16)
+          if (method === 'eth_accounts') return [FROM]
           if (method === 'eth_call') return '0x' + allowance.toString(16).padStart(64, '0')
           if (method !== 'eth_sendTransaction') return receipt()
           return new Promise((answer, reject) => {
@@ -948,6 +1034,14 @@ describe('a transfer that has not arrived yet', () => {
       expect(asked.map((a) => a.to)).toEqual([BASE_SEPOLIA.usdc])
       expect(onLeft.mock.calls).toEqual([['approving', burnHash('cc')]])
       expect(unfinishedTransfers(WALLET)).toEqual([])
+    })
+
+    it('says so when the approval is refused after that', async () => {
+      const { provider, asked } = waitingWallet(0n)
+      const onLeft = await sendAndStop(provider, 'approve')
+      asked[0].refuse()
+      await settle()
+      expect(onLeft.mock.calls).toEqual([['approving', null]])
     })
 
     // Breaks: a transfer confirmed after the person stopped waiting is sent, and nothing here says so.
@@ -1004,7 +1098,7 @@ describe('a transfer that has not arrived yet', () => {
   })
 
   it('belongs to the wallet that sent it, and goes with it', async () => {
-    await send(burnWith(FIRST.hash), LINEA)
+    await send(burnWith(FIRST.hash, undefined, LINEA), LINEA)
     expect(unfinishedTransfers(OTHER_WALLET)).toEqual([])
     stored.unrelated = 'kept'
     forgetAllUnfinished()
@@ -1012,7 +1106,7 @@ describe('a transfer that has not arrived yet', () => {
   })
 
   it('is ignored when what was stored is not one', async () => {
-    await send(burnWith(FIRST.hash), LINEA)
+    await send(burnWith(FIRST.hash, undefined, LINEA), LINEA)
     const [key] = Object.keys(stored)
     for (const bad of ['{', '{}', 'null', '[null]', '[{"domain":6}]', '[{"domain":6,"hash":"0x12"}]', '[{"domain":"6","hash":"' + FIRST.hash + '"}]']) {
       stored[key] = bad

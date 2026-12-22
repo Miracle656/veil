@@ -56,6 +56,16 @@ const chainHex = (chainId: number) => `0x${chainId.toString(16)}`
 /** Whether the EVM wallet is on `chain` now. */
 const isOnChain = async (provider: Eip1193, chain: SourceChain) => Number(await readEvm(provider, 'eth_chainId')) === chain.chainId
 
+/** Throws when it is not. */
+async function mustBeOn(provider: Eip1193, chain: SourceChain): Promise<void> {
+  if (!(await isOnChain(provider, chain))) throw new Error(`Your EVM wallet is on another chain. Switch it to ${chain.name} and try again.`)
+}
+
+/** Throws when `now`, the account the EVM wallet gives, is not `account`, the one the person was shown. */
+export function mustBeAccount(now: string, account: string): void {
+  if (now.toLowerCase() !== account.toLowerCase()) throw new Error('Your EVM wallet changed account. Check it again.')
+}
+
 /**
  * Switch the EVM wallet to `chain`, adding the chain first if the wallet does
  * not know it. A wallet may add a chain and stay where it was, so it is asked
@@ -89,7 +99,7 @@ export async function switchToChain(provider: Eip1193, chain: SourceChain, atten
     )
     if (!(await isThere())) await move()
   }
-  if (!(await isThere())) throw new Error(`Your EVM wallet is on another chain. Switch it to ${chain.name} and try again.`)
+  await mustBeOn(provider, chain)
 }
 
 /** The account the person lets Veil see, asking them unless they have said so before. */
@@ -303,6 +313,11 @@ export type DepositStep = 'approving' | 'burning'
  * nothing is sent. As an approval waits for them as long as they like, it is
  * asked once more after one.
  *
+ * Just before each of the two transactions is asked for, the EVM wallet has to
+ * be on `chain` and still give the account `from`. Otherwise it throws, and
+ * that transaction is not asked for: a chain change left in the wallet from
+ * before may be approved at any time.
+ *
  * `attention` can stop it while the EVM wallet waits for the person, which
  * throws Stopped. The wallet still has the request, and the person may answer
  * it there: `onLeft` hears it when they do, with the hash of what they sent or
@@ -352,6 +367,13 @@ export async function sendDeposit(opts: {
   }
   if (network === 'mainnet') await checkAgain()
 
+  const stillThere = async () => {
+    await mustBeOn(provider, chain)
+    const [now] = ((await readEvm(provider, 'eth_accounts')) ?? []) as string[]
+    // A locked wallet may give none. It asks the person to unlock it, and is told which account pays.
+    if (now) mustBeAccount(now, from)
+  }
+  await stillThere()
   const allowance = await readUint(provider, chain.usdc, encodeAllowance(from, chain.tokenMessenger))
   if (allowance < amount) {
     onStep('approving')
@@ -378,6 +400,7 @@ export async function sendDeposit(opts: {
       throw error
     }
   }
+  await stillThere()
   const hash = (await askPerson(
     provider,
     { kind: 'send', what: 'confirm the transfer' },

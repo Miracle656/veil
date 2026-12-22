@@ -40,13 +40,12 @@ function injected(): EvmWallet[] {
 }
 
 /** What a wallet announced, or null when it is not a wallet Veil can use. Its words are the extension's own: kept short, and never trusted. */
-function announced(detail: unknown): (EvmWallet & { uuid: string }) | null {
+function announced(detail: unknown): EvmWallet | null {
   const { info, provider } = (detail ?? {}) as { info?: Record<string, unknown>; provider?: unknown }
   if (!isProvider(provider) || typeof info?.uuid !== 'string') return null
   const text = (value: unknown) => (typeof value === 'string' && value.replace(/\s+/g, ' ').trim()) || null
   const icon = text(info.icon)
   return {
-    uuid: info.uuid,
     name: text(info.name)?.slice(0, 32) ?? null,
     icon: icon?.startsWith('data:image/') ? icon : null,
     rdns: text(info.rdns),
@@ -60,15 +59,15 @@ function announced(detail: unknown): (EvmWallet & { uuid: string }) | null {
  * found. Returns how to stop listening.
  */
 export function watchEvmWallets(onChange: (wallets: EvmWallet[]) => void): () => void {
-  const found = new Map<string, EvmWallet>()
+  const found = new Map<Eip1193, EvmWallet>()
   let asking = true
   const report = () => onChange(found.size > 0 ? [...found.values()] : injected())
   const heard = (event: Event) => {
     const said = announced((event as CustomEvent).detail)
-    // Asked again, a wallet says the same again. The first to use an id keeps it.
-    if (!said || found.has(said.uuid)) return
-    const { uuid, ...wallet } = said
-    found.set(uuid, wallet)
+    // Asked again, a wallet says the same again. Told apart by what is asked, not by
+    // the id it gives: another extension can give the same one, and the person has to see both.
+    if (!said || found.has(said.provider)) return
+    found.set(said.provider, said)
     if (!asking) report()
   }
   window.addEventListener('eip6963:announceProvider', heard)
@@ -102,11 +101,50 @@ export type Attention = {
   onAsk?: (ask: Ask | null) => void
 }
 
-/** The page stopped waiting. `ask` is what the wallet may still be asking, or null when it is asking nothing. */
+/** The page stopped waiting. `ask` is what the wallet may still be asking, and `answer` its answer to come, or null when it is asking nothing. */
 export class Stopped extends Error {
-  constructor(readonly ask: Ask | null) {
+  constructor(
+    readonly ask: Ask | null,
+    readonly answer: Promise<unknown> | null = null,
+  ) {
     super('Stopped.')
   }
+}
+
+/**
+ * What was left in a wallet, and is not answered there yet. It is kept here,
+ * not on the page, so that it outlives it: the person can go to another screen
+ * or through the lock, come back, and still be told. It goes with the tab.
+ */
+export type Left = { wallet: EvmWallet; ask: Ask }
+const left = new Set<Left>()
+const watching = new Set<() => void>()
+
+/** What a wallet still has, or null. Nothing else may be asked for until it is answered. */
+export const leftInWallet = (): Left | null => [...left][0] ?? null
+
+/** Hear when something left is held, answered, or heard of again. Returns how to stop listening. */
+export function watchLeft(onChange: () => void): () => void {
+  watching.add(onChange)
+  return () => void watching.delete(onChange)
+}
+export const tellLeft = () => watching.forEach((onChange) => onChange())
+
+/**
+ * Hold what `wallet` was still asking when the page stopped waiting, until that
+ * very question is answered. A connection is not held: it moves nothing, and
+ * can be asked for again.
+ */
+export function holdLeft(wallet: EvmWallet, { ask, answer }: Stopped): void {
+  if (!ask || !answer || ask.kind === 'connect') return
+  const held = { wallet, ask }
+  const answered = () => {
+    left.delete(held)
+    tellLeft()
+  }
+  left.add(held)
+  tellLeft()
+  answer.then(answered, answered)
 }
 
 /** The wallet refused, with its code (EIP-1193, EIP-1474), when it was asked `ask`. */
@@ -154,7 +192,7 @@ export function askPerson(
     }
     const stop = () => {
       if (!ends()) return
-      reject(new Stopped(ask))
+      reject(new Stopped(ask, answer))
       onLeft?.(answer)
     }
     signal?.addEventListener('abort', stop)

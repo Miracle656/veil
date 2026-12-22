@@ -26,8 +26,9 @@
  * A browser can have several EVM wallets (lib/evmWallets.ts). The person says
  * which, and every question goes to that one. While it waits for them, the page
  * says so and what to do, and they can stop. Stopping never takes back what the
- * wallet was asked: until a transfer left that way is answered there, no other
- * can be sent.
+ * wallet was asked. A transaction or a chain change left that way, by stopping
+ * or by leaving the page, holds everything else back until it is answered there,
+ * on every visit for as long as the tab lives.
  *
  * On screen it is the transfer, as one form, beside the stops the USDC makes on
  * its way in, which follow the transfer (components/defi/BridgeRoute.tsx). On
@@ -76,6 +77,7 @@ import {
   checkDeliveryRecipient,
   connectEvm,
   depositRecipient,
+  mustBeAccount,
   offeredChains,
   sendDeposit,
   setUpWallet,
@@ -84,15 +86,18 @@ import {
   usdcToShow,
   waitForDelivery,
   type Delivered,
-  type DepositStep,
   type Recipient,
 } from '@/lib/cctpDeposit'
 import {
   Stopped,
   evmErrorMessage,
   evmName,
+  holdLeft,
+  leftInWallet,
+  tellLeft,
   watchEvm,
   watchEvmWallets,
+  watchLeft,
   type Ask,
   type EvmWallet,
 } from '@/lib/evmWallets'
@@ -116,6 +121,8 @@ type Transfer = { chain: SourceChain; hash: string }
 type Ticket = {
   /** The EVM wallet it is sent from. */
   evm: EvmWallet
+  /** The account in it that pays, as the person was shown it. */
+  account: string
   chain: SourceChain
   amount: bigint
   recipient: Recipient
@@ -243,8 +250,8 @@ function BringIn() {
   // What the EVM wallet is waiting for the person to answer, and how to stop waiting for it.
   const [asking, setAsking] = useState<{ wallet: EvmWallet; ask: Ask } | null>(null)
   const stopAsking = useRef<AbortController | null>(null)
-  // A transaction left in the EVM wallet. Another is not asked for until this one is answered there.
-  const [inWallet, setInWallet] = useState<{ wallet: EvmWallet; step: DepositStep } | null>(null)
+  // What was left in the EVM wallet, also on an earlier visit. Nothing else is asked for until it is answered there.
+  const [inWallet, setInWallet] = useState(leftInWallet)
   const [amountText, setAmountText] = useState('1')
   const [fast, setFast] = useState(true)
   const [pasted, setPasted] = useState('')
@@ -293,6 +300,20 @@ function BringIn() {
     setChoice(walletSession.getItem(EVM_CHOICE))
     return watchEvmWallets(setEvmWallets)
   }, [router, network.name, network.horizonUrl])
+
+  useEffect(() => {
+    const look = () => {
+      setInWallet(leftInWallet())
+      const wallet = walletAddress()
+      // One confirmed late is listed, and one that then failed no longer is.
+      if (wallet) setUnfinished(stillCrossing(wallet, network.name))
+    }
+    look()
+    return watchLeft(look)
+  }, [network.name])
+
+  // What the EVM wallet is still asking when the page goes is left there, and nothing more is asked after it.
+  useEffect(() => () => stopAsking.current?.abort(), [])
 
   // On mainnet, the chains Veil's server lists, and until it has answered only the one shown.
   const chains = !onMainnet ? sourceChains('testnet') : info ? offeredChains(info) : [picked]
@@ -374,7 +395,10 @@ function BringIn() {
     } catch (e) {
       setPhase('idle')
       // Stopped by the person: nothing went wrong.
-      if (e instanceof Stopped) return
+      if (e instanceof Stopped) {
+        if (from) holdLeft(from, e)
+        return
+      }
       setError(evmErrorMessage(e, from?.name))
       if (e instanceof DeliveryRefused && e.retryAt) setRetryAt(e.retryAt)
       const instead = owner === 'send' && e instanceof DeliveryRefused ? spentInstead(e.code) : null
@@ -521,6 +545,8 @@ function BringIn() {
     clear()
     if (!evm) return
     const { wallet, account } = evm
+    // Something waits there, so it is not asked to move. It is when a transfer is sent.
+    if (inWallet) return void readBalance(wallet, next, account)
     void run('send', 'switch', async () => {
       setEvmUsdc(undefined)
       try {
@@ -528,7 +554,8 @@ function BringIn() {
       } catch (e) {
         if (e instanceof Stopped) {
           setPicked(chain)
-          await readBalance(wallet, chain, account)
+          // Not waited for, as the change left in the wallet has to be held at once.
+          void readBalance(wallet, chain, account)
         } else setEvmUsdc(null)
         throw e
       }
@@ -546,6 +573,12 @@ function BringIn() {
     const { provider } = evm
     const attention = attend(evm)
     const from = await connectEvm(provider, attention)
+    if (from.toLowerCase() !== ticket.account.toLowerCase()) {
+      // Show the one it gives now, to be checked.
+      setEvm({ wallet: evm, account: from })
+      void readBalance(evm, chain, from)
+    }
+    mustBeAccount(from, ticket.account)
     await switchToChain(provider, chain, attention)
     const held = await usdcOnSource(provider, chain, from)
     setEvm({ wallet: evm, account: from })
@@ -576,13 +609,7 @@ function BringIn() {
       onStep: setPhase,
       onSent: (hash) => setMoving({ chain, hash }),
       // Answered in the EVM wallet after the person stopped waiting here.
-      onLeft: () => {
-        setInWallet(null)
-        setUnfinished(stillCrossing(wallet, network.name))
-      },
-    }).catch((e: unknown) => {
-      if (e instanceof Stopped && e.ask) setInWallet({ wallet: evm, step: e.ask.kind === 'send' ? 'burning' : 'approving' })
-      throw e
+      onLeft: tellLeft,
     })
     void readBalance(evm, chain, from)
     await bringIn(wallet, { chain, hash: sent })
@@ -594,7 +621,16 @@ function BringIn() {
     void run('send', onMainnet ? 'check' : 'send', async (wallet) => {
       if (!recipient) return
       if (amount === null) throw new Error('Type an amount of USDC, such as 1 or 2.5.')
-      const ticket = { evm: from, chain, amount, recipient, feeBps: useFast ? feeBps : null, setUpFirst: false, inApp: false }
+      const ticket = {
+        evm: from,
+        account: evm.account,
+        chain,
+        amount,
+        recipient,
+        feeBps: useFast ? feeBps : null,
+        setUpFirst: false,
+        inApp: false,
+      }
       if (!onMainnet) return burn(wallet, ticket)
 
       // Real money: refuse what Veil would not deliver, then let the person check it, before the EVM wallet is asked.
@@ -853,7 +889,7 @@ function BringIn() {
         </button>
       </div>
     ) : !evm && !sending ? (
-      <button type="button" className="btn-gold" disabled={locked || !delivering || !hasEvm} onClick={onConnect}>
+      <button type="button" className="btn-gold" disabled={locked || inWallet !== null || !delivering || !hasEvm} onClick={onConnect}>
         {busy === 'connect' ? 'Connecting…' : `Connect ${evmName(evmChosen?.name)}`}
       </button>
     ) : (
@@ -1037,7 +1073,7 @@ function BringIn() {
       {/* One part of the form, so the empty live region under the button leaves no gap. */}
       <div>
         {action}
-        {evmChosen && evmWallets && evmWallets.length > 1 && !locked && (
+        {evmChosen && evmWallets && evmWallets.length > 1 && !locked && !inWallet && (
           <button type="button" className="veil-inline veil-crossing__other" aria-haspopup="dialog" onClick={() => setChoosing(true)}>
             Use another wallet
           </button>
@@ -1046,9 +1082,11 @@ function BringIn() {
           {inWallet && (
             <div className="veil-form__part mt-[22px]">
               <p>
-                {inWallet.step === 'burning'
-                  ? `Stopping here does not cancel the transfer. It is still in ${evmName(inWallet.wallet.name)}: refuse it there. If you confirmed it, keep this page open, and Veil will list it here as not arrived.`
-                  : `Stopping here does not cancel the approval. It is still in ${evmName(inWallet.wallet.name)}: refuse it there. If you confirmed it, no USDC has left. It only lets Circle take the USDC once you send it.`}
+                {inWallet.ask.kind === 'switch'
+                  ? `Stopping here does not cancel the change of chain. It is still in ${evmName(inWallet.wallet.name)}: refuse it there.`
+                  : inWallet.ask.kind === 'send'
+                    ? `Stopping here does not cancel the transfer. It is still in ${evmName(inWallet.wallet.name)}: refuse it there. If you confirmed it, keep this page open, and Veil will list it here as not arrived.`
+                    : `Stopping here does not cancel the approval. It is still in ${evmName(inWallet.wallet.name)}: refuse it there. If you confirmed it, no USDC has left. It only lets Circle take the USDC once you send it.`}
               </p>
               <p>You can send again once it is answered there. If nothing is waiting there, reload this page.</p>
             </div>
@@ -1143,7 +1181,13 @@ function BringIn() {
           <dl className="veil-rows">
             <div>
               <dt>From</dt>
-              <dd>{confirming.chain.name}</dd>
+              <dd>
+                {confirming.chain.name}
+                <span className="veil-form__aside veil-crossing__payer">
+                  <EvmIcon wallet={confirming.evm} size={20} />
+                  {confirming.evm.name ?? 'Your EVM wallet'} <span className="veil-mono">{short(confirming.account)}</span>
+                </span>
+              </dd>
             </div>
             <div>
               <dt>Speed</dt>

@@ -5,6 +5,9 @@
 .veil-crossing__held > span:first-child { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
 .veil-crossing__other { min-height: 44px; margin-top: 6px; }
 
+/* The same on the check before it is sent. */
+.veil-form__aside.veil-crossing__payer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; margin-top: 4px; }
+
 /* An EVM wallet's own picture (components/defi/EvmWallets.tsx). */
 .veil-evmicon { flex-shrink: 0; border-radius: 22%; object-fit: contain; }
 .veil-evmicon:not(img) { display: grid; place-items: center; color: var(--muted); }

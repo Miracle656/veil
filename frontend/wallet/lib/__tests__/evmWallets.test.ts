@@ -7,9 +7,12 @@ import {
   askPerson,
   askWords,
   evmErrorMessage,
+  holdLeft,
+  leftInWallet,
   readEvm,
   watchEvm,
   watchEvmWallets,
+  watchLeft,
   type Ask,
   type Eip1193,
   type EvmWallet,
@@ -81,6 +84,20 @@ describe('finding the wallets', () => {
     stop()
     announce(RABBY)
     expect(seen).toHaveLength(2)
+  })
+
+  // Breaks: an extension that says it is MetaMask first, with MetaMask's own id, hides the real one.
+  it('keeps two wallets that use the same id, and hears each once', () => {
+    const copy = { info: METAMASK.info, provider: provider() }
+    install(copy)
+    install(METAMASK)
+    const { seen } = find()
+    expect(seen[0].map((w) => w.provider)).toEqual([copy.provider, METAMASK.provider])
+    expect(seen[0][0].provider).toBe(copy.provider)
+    expect(seen[0][1].provider).toBe(METAMASK.provider)
+    announce(METAMASK)
+    announce(copy)
+    expect(seen).toHaveLength(1)
   })
 
   it('takes no icon but a picture written out in full, and nothing that is not a wallet', () => {
@@ -166,6 +183,35 @@ describe('asking the person', () => {
     const answer = askPerson(wallet, CONNECT, REQUEST)
     no({ code: 4001, message: 'User rejected the request.' })
     await expect(answer).rejects.toMatchObject({ code: 4001, ask: CONNECT, message: 'User rejected the request.' })
+  })
+})
+
+describe('what was left in a wallet', () => {
+  const wallet: EvmWallet = { name: 'MetaMask', icon: null, rdns: null, provider: provider() }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  // Breaks: the answer to one transaction lets another be sent beside the one still waiting.
+  it('is held until that very question is answered, and says so each time', async () => {
+    const seen: (string | undefined)[] = []
+    const stop = watchLeft(() => seen.push(leftInWallet()?.ask.kind))
+    let approve!: (value: unknown) => void
+    let refuse!: (error: unknown) => void
+    holdLeft(wallet, new Stopped({ kind: 'approve', what: '' }, new Promise((resolve) => (approve = resolve))))
+    holdLeft(wallet, new Stopped(SEND, new Promise((_, reject) => (refuse = reject))))
+    approve('0xhash')
+    await settle()
+    expect(leftInWallet()).toEqual({ wallet, ask: SEND })
+    refuse(new Error('User rejected the request.'))
+    await settle()
+    expect(leftInWallet()).toBeNull()
+    expect(seen).toEqual(['approve', 'approve', 'send', undefined])
+    stop()
+  })
+
+  it('is nothing for a connection, or when nothing was asked', () => {
+    holdLeft(wallet, new Stopped(CONNECT, new Promise(() => undefined)))
+    holdLeft(wallet, new Stopped(null))
+    expect(leftInWallet()).toBeNull()
   })
 })
 
