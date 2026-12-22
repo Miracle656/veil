@@ -259,13 +259,21 @@ describe('a deposit to Stellar mainnet', () => {
       onStep: () => undefined, sleep: noSleep, network: 'mainnet', fetchImpl, ...more,
     })
 
-  it("burns on Base for Circle's mainnet forwarder, once Veil's server says it delivers there", async () => {
+  // Breaks: the approval waited for an hour, Veil closed the chain meanwhile, and the USDC is burned all the same.
+  it('burns nothing when Veil no longer delivers from there once they have approved', async () => {
+    const { provider, sent } = fakeWallet(0n, '0x1', BASE_MAINNET)
+    const closed = 'Veil is not taking deposits from that chain right now.'
+    const fetchImpl = veil({ ok: false, reason: closed, code: 'chain-closed' }).mockImplementationOnce(veil({ ok: true }))
+    await expect(send(provider, fetchImpl)).rejects.toThrow(closed)
+    expect(sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc])
+  })
+
+  it("burns on Base for Circle's mainnet forwarder, once Veil's server says it delivers there, before and after the approval", async () => {
     const { provider, sent } = fakeWallet(0n, '0x1', BASE_MAINNET)
     const fetchImpl = veil({ ok: true })
     await send(provider, fetchImpl)
-    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method, bodyOf(init)])).toEqual([
-      [MAINNET_ROUTE, 'POST', { action: 'check-recipient', recipient: WALLET, sourceDomain: 6 }],
-    ])
+    const asking = [MAINNET_ROUTE, 'POST', { action: 'check-recipient', recipient: WALLET, sourceDomain: 6 }]
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method, bodyOf(init)])).toEqual([asking, asking])
     expect(sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc, BASE_MAINNET.tokenMessenger])
     const burn = decodeDepositForBurnWithHook(sent[1].data)
     expect(burn).toMatchObject({

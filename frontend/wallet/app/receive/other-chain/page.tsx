@@ -1306,7 +1306,7 @@ function BringIn() {
           {/* While nothing can be sent from here, nothing says how. */}
           {!closed && (
             <>
-              <p className="veil-lead">From {chain.name} to this wallet. You need no XLM.</p>
+              <p className="veil-lead">From {chain.name} to this wallet. You need no XLM to receive it.</p>
               <ul className="veil-facts">
                 <li>Circle moves it with CCTP</li>
                 <li>

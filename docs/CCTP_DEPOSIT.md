@@ -240,8 +240,7 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   The yes is for one address. `sendDeposit` takes it as `opensInApp`, and goes
   on only when the route says `android-wallet` about that same address, for the
   passkey this browser sent. Every other refusal stops it as before, and so does
-  a plain yes from the route, as that is not what the person agreed to. It asks
-  before the approval, and once more after one, just before the burn.
+  a plain yes from the route, as that is not what the person agreed to.
 
   Wallet setup is not part of this: a wallet it finds was made in the app is
   refused, and nothing is sent. A transfer already burned to such a wallet is
@@ -284,7 +283,8 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   Otherwise it names the chain, the EVM wallet and the account that pays, the
   amount, the speed, Circle's fee, what arrives and the whole wallet address,
   and waits for the person to confirm. The route is asked again just before
-  the EVM wallet is asked to approve or send anything.
+  the EVM wallet is asked to approve or send anything, and once more after an
+  approval, which can wait for as long as the person likes.
 - **Closed while it cannot pay.** `GET /api/cctp/deliver?network=mainnet`
   answers 503, `code: 'closed'` ("Veil is not delivering cross-chain USDC to
   Stellar mainnet on this server."), without `CCTP_MAINNET_RELAYER_SECRET_KEY`,
@@ -375,7 +375,7 @@ use, takes from that address first when it covers the amount. What it needs:
   wallet's own address holds of those. Without a USDC trustline, USDC in the
   wallet is there but not listed. Receive, then Enable USDC, adds it. It needs
   about 0.6 XLM, 0.5 of it a reserve that can be had back. The page says so
-  before Confirm, as about 1 XLM to spare, and again when the USDC has arrived.
+  before Confirm, as about 2 XLM in the app, and again when the USDC has arrived.
 - **The app on mainnet, with this wallet open**, on an Android phone that has its
   passkey. The wallet answers only to the Android app, so an iPhone cannot spend
   from it.

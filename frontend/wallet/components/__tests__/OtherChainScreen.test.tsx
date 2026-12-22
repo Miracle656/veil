@@ -965,7 +965,7 @@ describe('on mainnet', () => {
     const NOTICE =
       'This wallet was made in the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.'
     /** With the address as the app's Receive screen writes it, to be compared. */
-    const QUESTION = `Open Receive in the Veil app on your Android phone. Is this its Contract address? ${WALLET.slice(0, 6)}…${WALLET.slice(-6)}`
+    const QUESTION = `Open Receive in the Veil app on your Android phone, on Mainnet. Is this its Contract address? ${WALLET.slice(0, 6)}…${WALLET.slice(-6)}`
     const NOT_THEIRS = 'This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.'
     const radio = (name: RegExp) => screen.getByRole('radio', { name }) as HTMLInputElement
     const go = () => screen.queryByRole('button', { name: 'Confirm & send' }) as HTMLButtonElement | null
@@ -1008,7 +1008,7 @@ describe('on mainnet', () => {
       // What using it there takes, before it is sent and not after.
       expect(
         screen.getByText(
-          'Receiving it needs no XLM. Using it does: keep about 1 XLM to spare in the app. If USDC is not listed there, open Receive and tap Enable USDC.',
+          'Receiving it needs no XLM. Using it does: have about 2 XLM in the app. If USDC is not listed there, open Receive and tap Enable USDC.',
         ),
       ).not.toBeNull()
       expect(go()?.disabled).toBe(false)

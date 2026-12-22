@@ -303,15 +303,16 @@ export type DepositStep = 'approving' | 'burning'
  * against the network's own contracts and chains (burnRefusal in lib/cctp.ts),
  * and on mainnet Veil's server is asked whether it will deliver to
  * `recipient` from `chain`, with `walletKey`. A refusal throws, and nothing is
- * sent: a wallet that is not there yet is refused too, so set it up first.
+ * sent: a wallet that is not there yet is refused too, so set it up first. As
+ * an approval waits for the person as long as they like, the server is asked
+ * once more after one, just before the burn.
  *
  * One refusal the person can answer for. A wallet made in the Android app is
  * spent from there, so it goes on when `opensInApp` is this very `recipient`:
  * they were asked, and said they can open that wallet in the app. The server
  * still has to say it is such a wallet, and that it answers to `walletKey`. If
  * it says anything else by then, even yes, what they agreed to has changed, and
- * nothing is sent. As an approval waits for them as long as they like, it is
- * asked once more after one.
+ * nothing is sent.
  *
  * Just before each of the two transactions is asked for, the EVM wallet has to
  * be on `chain` and still give the account `from`. Otherwise it throws, and
@@ -388,7 +389,7 @@ export async function sendDeposit(opts: {
       (answer) => answer.then((late) => onLeft?.('approving', late as string), () => onLeft?.('approving', null)),
     )) as string
     await confirmed(provider, chain, approval, sleep)
-    if (network === 'mainnet' && opensInApp) await checkAgain()
+    if (network === 'mainnet') await checkAgain()
   }
   onStep('burning')
   /** Wait for the burn to be mined. One that failed moved nothing, so it is not kept. */

@@ -50,8 +50,8 @@ export const WALLET_SETUP_LIMITATION_MESSAGE =
 export const APP_WALLET_DEPOSIT = {
   notice:
     'This wallet was made in the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.',
-  question: 'Open Receive in the Veil app on your Android phone. Is this its Contract address?',
-  yes: 'Receiving it needs no XLM. Using it does: keep about 1 XLM to spare in the app. If USDC is not listed there, open Receive and tap Enable USDC.',
+  question: 'Open Receive in the Veil app on your Android phone, on Mainnet. Is this its Contract address?',
+  yes: 'Receiving it needs no XLM. Using it does: have about 2 XLM in the app. If USDC is not listed there, open Receive and tap Enable USDC.',
   no: 'Only the Android app that holds this wallet can spend the USDC. The iPhone app cannot. Make a wallet on this website instead, and bring your USDC to that one.',
   /** After the address of the web wallet, said by the page. */
   how: 'This browser already has a wallet, so use another browser, or another browser profile, that has your EVM wallet. Open {address} there, press Create wallet, and check that it is on Mainnet.',
