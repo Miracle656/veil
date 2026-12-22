@@ -1,12 +1,14 @@
 import { inclusionFee } from './fees'
 import {
   Account,
-  BASE_FEE,
   rpc as SorobanRpc,
   TransactionBuilder,
   xdr,
 } from '@stellar/stellar-sdk'
 import { getNetwork } from '@/lib/network'
+import { payableFrom, takeOutPlan } from './yield/free'
+import { BLEND_FIXED_V2, BLEND_FIXED_V21, BLEND_POOLS_MAINNET, DEPOSIT_POOLS_MAINNET } from './yield/mainnet'
+import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC } from './yield/testnet'
 import { verifiedCodeForContract, type BlendReserve } from './blendReserves'
 import {
   PoolV1,
@@ -19,51 +21,44 @@ import {
 import { rpcOptions } from '@/lib/rpcOptions'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
-const net = getNetwork()
-
-const blendNetwork: Network = {
-  rpc: net.rpcUrl,
-  passphrase: net.networkPassphrase,
-  opts: rpcOptions(net.rpcUrl),
+/** The network as it is when something is read or built, never as it was when this module loaded. */
+function blendNetwork(): Network {
+  const net = getNetwork()
+  return { rpc: net.rpcUrl, passphrase: net.networkPassphrase, opts: rpcOptions(net.rpcUrl) }
 }
+
+/** Fixed V2's own storage calls it "Fixed", so both are called what the yield screen calls them. */
+const KNOWN_NAMES: Record<string, string> = Object.fromEntries([BLEND_FIXED_V21, BLEND_FIXED_V2].map(({ id, name }) => [id, name]))
+
+/** The pools of the other network that this module knows: an id on one network means nothing on the other. */
+const poolsElsewhere = (mainnet: boolean): readonly string[] =>
+  mainnet ? BLEND_LENDING_POOLS_TESTNET.map((pool) => pool.id) : BLEND_POOLS_MAINNET
 
 /**
- * Blend pool ids per network, as `frontend/mobile/lib/blend.ts` already has them.
+ * The Blend pools Earn and Home read on this network.
  *
- * A pool is a contract, and a contract id on one network means nothing on the
- * other — so there is no single correct value for `NEXT_PUBLIC_BLEND_POOL_IDS`,
- * which is all this module read. With it unset the list was empty and Earn said
- * "Coming soon. No Blend pools available on this network" on mainnet, where the
- * pool has been live all along. The mobile app shipped the mainnet id as a
- * default for exactly this reason and the web copy never got it.
- *
- * Testnet is deliberately empty: Blend has no testnet deployment, so "no pools"
- * is the truth there rather than a configuration gap.
+ * On mainnet: Fixed v2.1, where new money goes, and Fixed V2, where Earn put
+ * it before, so what a person has there is always shown and can be taken out.
+ * NEXT_PUBLIC_BLEND_POOL_IDS_MAINNET can add a pool to read, and cannot take
+ * either of these away. On testnet: none unless configured. Blend's testnet
+ * lending pools are the yield screen's (lib/yield/testnet.ts).
  */
-const DEFAULT_POOL_IDS: Record<'mainnet' | 'testnet', string> = {
-  mainnet: 'CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD',
-  testnet: '',
-}
-
 export function configuredPoolIds(): string[] {
   const name = getNetwork().name
-  // Per-network first, then the shared variable, then the built-in default.
+  const mainnet = name === 'mainnet'
+  // Per-network first, then the shared variable.
   // Next.js inlines NEXT_PUBLIC_* at build time and only when referenced
   // literally, so these cannot be composed as `NEXT_PUBLIC_..._${suffix}`.
   const perNetwork =
-    name === 'mainnet'
+    mainnet
       ? process.env.NEXT_PUBLIC_BLEND_POOL_IDS_MAINNET
       : process.env.NEXT_PUBLIC_BLEND_POOL_IDS_TESTNET
 
-  const configured =
-    perNetwork?.trim() ||
-    process.env.NEXT_PUBLIC_BLEND_POOL_IDS?.trim() ||
-    DEFAULT_POOL_IDS[name === 'mainnet' ? 'mainnet' : 'testnet']
-
-  const ids = configured
+  const configured = (perNetwork?.trim() || process.env.NEXT_PUBLIC_BLEND_POOL_IDS?.trim() || '')
     .split(',')
     .map((v) => v.trim())
-    .filter(Boolean)
+    .filter((id) => id !== '' && !poolsElsewhere(mainnet).includes(id))
+  const ids = [...new Set([...(mainnet ? BLEND_POOLS_MAINNET : []), ...configured])]
 
   if (ids.length === 0) {
     console.warn(`[blend] no pools configured for ${name}`)
@@ -86,6 +81,8 @@ export interface BlendPool {
    * Read it through `poolStatusInfo` (lib/blendStatus.ts).
    */
   status: number | null
+  /** Money may only be taken out of it: on mainnet, every pool but Fixed v2.1. Not a deposit choice. */
+  takeOutOnly: boolean
 }
 
 export interface BlendPosition {
@@ -107,6 +104,12 @@ export interface BlendPosition {
    */
   deposited: string
   bTokenBalance: string
+  /**
+   * On mainnet, what of it the pool could pay out when it was read, in the
+   * asset's smallest units: `deposited`, or less when most of the pool is lent
+   * out (lib/yield/free.ts).
+   */
+  payable?: string
 }
 
 /** The status number from a loaded pool, or null when it is missing or not a whole number. */
@@ -117,6 +120,7 @@ export function readPoolStatus(pool: { metadata?: { status?: unknown } }): numbe
 
 /** Load configured Blend pools and their reserve APYs. */
 export async function loadBlendPools(): Promise<BlendPool[]> {
+  const net = getNetwork()
   const poolIds = configuredPoolIds()
   if (poolIds.length === 0) return []
 
@@ -134,10 +138,11 @@ export async function loadBlendPools(): Promise<BlendPool[]> {
 
         return {
           id: pool.id,
-          name: pool.metadata.name || pool.id.slice(0, 8),
+          name: KNOWN_NAMES[poolId] ?? (pool.metadata.name || pool.id.slice(0, 8)),
           reserves,
           assets: pool.metadata.reserveList,
           status: readPoolStatus(pool),
+          takeOutOnly: net.name === 'mainnet' && !DEPOSIT_POOLS_MAINNET.includes(poolId),
         }
       } catch (err) {
         console.warn(`[blend] failed loading pool ${poolId}:`, err)
@@ -168,6 +173,7 @@ export async function loadBlendPositions(
 ): Promise<BlendPosition[]> {
   const poolIds = [...new Set([...configuredPoolIds(), ...extraPools])]
   if (poolIds.length === 0) return []
+  const mainnet = getNetwork().name === 'mainnet'
 
   const positions = await Promise.all(
     poolIds.map(async (poolId): Promise<BlendPosition[]> => {
@@ -191,6 +197,9 @@ export async function loadBlendPositions(
               assetCode: pool.metadata.reserveList[reserve.config.index],
               deposited: deposited.toString(),
               bTokenBalance: bTokenBalance.toString(),
+              ...(mainnet && {
+                payable: takeOutPlan(deposited, payableFrom(reserve.totalSupply(), reserve.totalLiabilities())).amount.toString(),
+              }),
             }
           })
           .filter((item): item is BlendPosition => item !== null)
@@ -213,8 +222,14 @@ interface SupplyParams {
   sourceAddress: string
 }
 
-/** Build a Blend supply (deposit) transaction XDR. */
+/** Build a Blend supply (deposit) transaction XDR. On mainnet, into Fixed v2.1 only: throws for any other pool. */
 export async function buildBlendSupplyXdr(params: SupplyParams): Promise<string | null> {
+  if (getNetwork().name === 'mainnet') {
+    if (!DEPOSIT_POOLS_MAINNET.includes(params.poolId)) {
+      throw new Error(`Veil puts new money into ${BLEND_FIXED_V21.name} only on mainnet.`)
+    }
+    if (params.assetContract === BLEND_TEST_USDC.contract) throw new Error('That is not a mainnet asset.')
+  }
   return buildBlendSubmitXdr({
     poolId: params.poolId,
     sourceAddress: params.sourceAddress,
@@ -254,6 +269,18 @@ interface WithdrawAllParams {
   sourceAddress: string
 }
 
+/** Build a Blend transaction that withdraws `amount` of a supply position, in the asset's smallest units, and leaves the rest. */
+export async function buildBlendWithdrawXdr(params: Omit<WithdrawAllParams, 'value'> & { amount: bigint }): Promise<string | null> {
+  return buildBlendSubmitXdr({
+    poolId: params.poolId,
+    sourceAddress: params.sourceAddress,
+    fromAddress: params.supplierAddress,
+    toAddress: params.supplierAddress,
+    spenderAddress: params.supplierAddress,
+    requests: [{ request_type: RequestType.Withdraw, address: params.assetContract, amount: params.amount }],
+  })
+}
+
 /** Build a Blend transaction that withdraws a whole supply position, interest included. */
 export async function buildBlendWithdrawAllXdr(params: WithdrawAllParams): Promise<string | null> {
   return buildBlendSubmitXdr({
@@ -268,59 +295,72 @@ export async function buildBlendWithdrawAllXdr(params: WithdrawAllParams): Promi
 
 /** A pool, read as Blend v2 and else as v1. */
 export async function loadPool(poolId: string): Promise<PoolV1 | PoolV2> {
+  const network = blendNetwork()
   try {
-    return await PoolV2.load(blendNetwork, poolId)
+    return await PoolV2.load(network, poolId)
   } catch {
-    return PoolV1.load(blendNetwork, poolId)
+    return PoolV1.load(network, poolId)
   }
 }
 
-/** Build one pool `submit` holding `requests`, which the pool applies in order. */
-export async function buildBlendSubmitXdr(params: {
+interface SubmitParams {
   poolId: string
   sourceAddress: string
   fromAddress: string
   toAddress: string
   spenderAddress: string
   requests: BlendRequest[]
-}): Promise<string | null> {
+}
+
+/**
+ * Build one pool `submit` holding `requests`, which the pool applies in order,
+ * simulated and assembled. Throws with what stopped it: "Simulation failed: …"
+ * when the pool would refuse it now.
+ */
+export async function buildBlendSubmit(params: SubmitParams): Promise<string> {
+  const net = getNetwork()
+  const rpc = new SorobanRpc.Server(net.rpcUrl, rpcOptions(net.rpcUrl))
+  const sourceAccount = await rpc.getAccount(params.sourceAddress)
+
+  const submitArgs = {
+    from: params.fromAddress,
+    spender: params.spenderAddress,
+    to: params.toAddress,
+    requests: params.requests,
+  }
+
+  let submitOpXdr: string
   try {
-    const rpc = new SorobanRpc.Server(net.rpcUrl)
-    const sourceAccount = await rpc.getAccount(params.sourceAddress)
+    submitOpXdr = new PoolContractV2(params.poolId).submit(submitArgs)
+  } catch {
+    submitOpXdr = new PoolContractV1(params.poolId).submit(submitArgs)
+  }
 
-    const submitArgs = {
-      from: params.fromAddress,
-      spender: params.spenderAddress,
-      to: params.toAddress,
-      requests: params.requests,
+  const operation = xdr.Operation.fromXDR(submitOpXdr, 'base64')
+
+  const tx = new TransactionBuilder(
+    new Account(sourceAccount.accountId(), sourceAccount.sequenceNumber()),
+    {
+      fee: inclusionFee(),
+      networkPassphrase: net.networkPassphrase,
     }
+  )
+    .addOperation(operation)
+    .setTimeout(TX_VALID_SECONDS)
+    .build()
 
-    let submitOpXdr: string
-    try {
-      submitOpXdr = new PoolContractV2(params.poolId).submit(submitArgs)
-    } catch {
-      submitOpXdr = new PoolContractV1(params.poolId).submit(submitArgs)
-    }
+  const sim = await rpc.simulateTransaction(tx)
+  if (SorobanRpc.Api.isSimulationError(sim)) {
+    throw new Error(`Simulation failed: ${sim.error}`)
+  }
 
-    const operation = xdr.Operation.fromXDR(submitOpXdr, 'base64')
+  return SorobanRpc.assembleTransaction(tx, sim).build().toXDR()
+}
 
-    const tx = new TransactionBuilder(
-      new Account(sourceAccount.accountId(), sourceAccount.sequenceNumber()),
-      {
-        fee: inclusionFee(),
-        networkPassphrase: net.networkPassphrase,
-      }
-    )
-      .addOperation(operation)
-      .setTimeout(TX_VALID_SECONDS)
-      .build()
-
-    const sim = await rpc.simulateTransaction(tx)
-    if (SorobanRpc.Api.isSimulationError(sim)) {
-      throw new Error(`Simulation failed: ${sim.error}`)
-    }
-
-    return SorobanRpc.assembleTransaction(tx, sim).build().toXDR()
+/** The same, giving null when it could not be built. */
+export async function buildBlendSubmitXdr(params: SubmitParams): Promise<string | null> {
+  try {
+    return await buildBlendSubmit(params)
   } catch (err) {
     console.warn('[blend] build submit XDR failed:', err)
     return null

@@ -1,4 +1,4 @@
-/* Yield (app/yield/page.tsx): where test USDC earns, side by side. Yours in
+/* Yield (app/yield/page.tsx): where USDC earns. Yours in
    the places by a plant that grows with it, then the places down the page,
    each with its rate, and its figures and labels folded under "How Veil
    knows"; the ticket, the one block of colour, and the spending account beside
@@ -16,6 +16,28 @@
 .veil-yield-grid > [data-area='side'] { grid-area: side; }
 @container (min-width: 900px) {
   .veil-yield-grid { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr; gap: 36px 48px; grid-template-areas: 'places ticket' 'places side'; align-items: start; }
+}
+
+/* Mainnet: what is yours, the ticket, then the pool behind it and the spending
+   account. While it is closed the ticket says so first, and what is yours
+   shows only when there is some. Wide, the ticket stands beside all of it. */
+.veil-yield-grid > [data-area='yours'] { grid-area: yours; margin-bottom: 0; }
+.veil-yield-grid.is-lend { grid-template-areas: 'yours' 'ticket' 'places' 'side'; }
+.veil-yield-grid.is-lend[data-closed] { grid-template-areas: 'ticket' 'places' 'side'; }
+.veil-yield-grid.is-lend[data-closed][data-yours] { grid-template-areas: 'ticket' 'yours' 'places' 'side'; }
+@container (min-width: 900px) {
+  .veil-yield-grid.is-lend, .veil-yield-grid.is-lend[data-closed][data-yours] { grid-template-rows: auto auto 1fr; grid-template-areas: 'yours ticket' 'places ticket' 'side ticket'; }
+  .veil-yield-grid.is-lend[data-closed] { grid-template-rows: auto 1fr; grid-template-areas: 'places ticket' 'side ticket'; }
+}
+
+/* Mainnet, money left in the older pool: one line and one button between two
+   hairlines, beside each other where they fit. */
+.veil-yield-old { display: grid; justify-items: start; gap: 18px; padding: 22px 0; border-block: 1px solid var(--line); }
+.veil-yield-old > div { display: grid; gap: 8px; min-width: 0; }
+.veil-yield-old p { max-width: 56ch; overflow-wrap: anywhere; }
+.veil-yield-old > .veil-btn { max-width: 100%; }
+@container (min-width: 760px) {
+  .veil-yield-old { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 40px; }
 }
 
 /* ── Yours in the places, by the plant (components/yield/Plant.tsx) ──── */
@@ -115,6 +137,11 @@
 .veil-yield-ticket .veil-form__line + .veil-options { margin-top: 10px; }
 .veil-yield-ticket .veil-option strong { overflow-wrap: anywhere; }
 .veil-yield-ticket .veil-option:has(input:disabled) span { color: var(--faint); }
+
+/* Mainnet's ticket: what to know before the button, and what it says while closed. */
+.veil-yield-ticket__know { display: grid; gap: 8px; font-size: 0.9375rem; line-height: 1.5; text-wrap: pretty; }
+.veil-yield-ticket__closed { display: grid; gap: 12px; }
+.veil-yield-ticket__closed > p { font-size: 1rem; line-height: 1.55; text-wrap: pretty; }
 
 /* ── The spending account ─────────────────────────────────────────────── */
 .veil-yield-part { display: grid; align-content: start; gap: 10px; min-width: 0; }

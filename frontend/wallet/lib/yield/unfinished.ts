@@ -11,6 +11,7 @@
  */
 import { getNetworkName } from '../network'
 import type { SentTx, YieldPlace } from './move'
+import { listedPlace } from './places'
 
 export interface HalfMove {
   /** Where the money came out of, by name. */
@@ -55,6 +56,9 @@ export function halfMoveOf(account: string): HalfMove | null {
     if (!to || typeof to !== 'object') return null
     const { kind, id, asset } = to as Record<string, unknown>
     if (!isKind(kind) || typeof id !== 'string' || typeof asset !== 'string') return null
+    // Only a place this network lists for deposits can be offered again. The money is in the spending account either way.
+    const listed = listedPlace({ kind, id, asset }, getNetworkName())
+    if (!listed || listed.takeOutOnly) return null
     return {
       fromName,
       to: { kind, id, asset },

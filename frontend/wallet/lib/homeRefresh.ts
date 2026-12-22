@@ -22,7 +22,7 @@ import { calculateAccountReserve, type HorizonAccountLike } from './reserves'
 import { within } from './timeLimit'
 import { HISTORY_MAX_ROWS, HISTORY_PAGE_SIZE, mapOperations, mergeHistory, type HorizonOperation } from './walletHistory'
 import { wraithBase, wraithReady } from './wraithBase'
-import { BLEND_LENDING_POOLS_TESTNET } from './yield/testnet'
+import { placesOn } from './yield/places'
 
 const horizon = () => new Horizon.Server(getNetwork().horizonUrl)
 
@@ -119,20 +119,19 @@ async function refreshPools(wallet: string): Promise<void> {
 
 /**
  * Whose Blend positions Home adds up, and which pools it reads besides the
- * configured ones. On testnet the yield screen lends from the spending
- * account to Blend's two testnet lending pools, so Home reads those pools for
- * the spending account as well as the wallet. Mainnet is read as before: the
- * wallet, in the configured pools.
+ * configured ones. Earn and the yield screen lend from the spending account, so
+ * Home reads the yield screen's pools for it as well as for the wallet: on
+ * testnet Blend's two lending pools, on mainnet Fixed v2.1 and Fixed V2, so
+ * the lending total counts both.
  */
 export function lendingReads(
   wallet: string,
   spending: string | null,
   network: VeilNetworkName = getNetworkName(),
 ): { holders: string[]; extraPools: string[] } {
-  if (network !== 'testnet') return { holders: [wallet], extraPools: [] }
   return {
     holders: [...new Set(spending ? [wallet, spending] : [wallet])],
-    extraPools: BLEND_LENDING_POOLS_TESTNET.map((pool) => pool.id),
+    extraPools: placesOn(network).places.filter((place) => place.kind === 'pool').map((place) => place.id),
   }
 }
 

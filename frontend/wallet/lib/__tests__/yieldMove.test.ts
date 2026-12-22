@@ -582,8 +582,8 @@ describe('moving everything from one place to another', () => {
     await expect(moveAll(pool, { ...vault, asset: madeUpContract(8) })).rejects.toThrow(
       'A move is between two places for the same asset.',
     )
-    jest.mocked(getNetwork).mockReturnValueOnce({ name: 'mainnet' } as never)
-    await expect(moveAll(vault, pool)).rejects.toThrow('Yield runs on testnet only for now.')
+    jest.mocked(getNetwork).mockReturnValueOnce({ name: 'mainnet', displayName: 'Stellar Mainnet' } as never)
+    await expect(moveAll(vault, pool)).rejects.toThrow('That is not a place Veil uses on Stellar Mainnet.')
     expect(mockApprove).toHaveBeenCalledTimes(1)
     expect(mockSend).not.toHaveBeenCalled()
   })

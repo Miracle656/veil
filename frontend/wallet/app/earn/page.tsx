@@ -23,10 +23,11 @@ import {
   loadBlendPositions,
   buildBlendSupplyXdr,
   buildBlendWithdrawAllXdr,
+  buildBlendWithdrawXdr,
   type BlendPool,
   type BlendPosition,
 } from '@/lib/blend'
-import { depositedInto, interestEarned, recordDeposit, recordWithdrawnAll } from '@/lib/blendDeposits'
+import { depositedInto, interestEarned, recordDeposit, recordWithdrawn, recordWithdrawnAll } from '@/lib/blendDeposits'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { parseInvestPrefill } from './prefill'
 
@@ -53,6 +54,21 @@ function balanceContractId(line: HorizonBalance): string | null {
 /** A Stellar amount string without trailing zeros, for the amount field. */
 function trimAmount(raw: string): string {
   return raw.includes('.') ? raw.replace(/\.?0+$/, '') : raw
+}
+
+/**
+ * What Earn says of a pool it no longer puts money into: what it pays now on
+ * what the person has there, and which pool new deposits go to.
+ */
+function oldPoolNote(pool: BlendPool, positions: readonly BlendPosition[], depositPools: readonly BlendPool[]): string {
+  const rates = positions
+    .filter((pos) => pos.poolId === pool.id)
+    .map((pos) => reserveFor(pool.reserves, pos.asset))
+    .filter((reserve): reserve is BlendReserve => reserve !== null)
+    .map((reserve) => `${formatApy(reserve.supplyApy)} a year on ${reserveLabel(reserve)}`)
+  const pays = rates.length > 0 ? ` It pays ${rates.join(' and ')} now.` : ''
+  const now = depositPools[0] ? `New deposits go into ${depositPools[0].name}.` : 'Nothing new goes into it.'
+  return `${pool.name} is an older pool.${pays} ${now} You can take yours out here.`
 }
 
 type EarnStep = 'pools' | 'deposit-form' | 'depositing' | 'deposit-done' | 'withdraw-form' | 'withdrawing' | 'withdraw-done' | 'error'
@@ -90,7 +106,9 @@ export default function EarnPage() {
 
   // The best rate someone could actually take: a verified asset in a pool
   // that is accepting deposits.
-  const bestReserve = pools
+  // A pool that money is only taken out of is read for its deposits, and never offered for new ones.
+  const depositPools = pools.filter((pool) => !pool.takeOutOnly)
+  const bestReserve = depositPools
     .filter((pool) => poolStatusInfo(pool.status).canSupply)
     .flatMap((pool) => pool.reserves.filter((reserve) => reserve.code !== null))
     .reduce<BlendReserve | null>((best, r) => (!best || r.supplyApy > best.supplyApy ? r : best), null)
@@ -172,7 +190,7 @@ export default function EarnPage() {
     const prefill = parseInvestPrefill(`?${searchParams.toString()}`)
     if (!prefill || pools.length === 0) return
     const assetContract = new Asset(prefill.asset, prefill.issuer).contractId(network.networkPassphrase)
-    const pool = pools.find((candidate) => candidate.assets.includes(assetContract))
+    const pool = pools.find((candidate) => !candidate.takeOutOnly && candidate.assets.includes(assetContract))
     if (!pool) return
     setSelectedPool(pool)
     setSelectedAssetContract(assetContract)
@@ -257,13 +275,16 @@ export default function EarnPage() {
         walletSession.getItem('veil_signer_secret') || walletLocal.getItem('veil_signer_secret')
       if (!signerSecret) throw new Error('Signing key not found. Please unlock wallet again.')
 
-      const xdr = await buildBlendWithdrawAllXdr({
+      const from = {
         poolId: selectedPosition.poolId,
         assetContract: selectedPosition.asset,
-        value: BigInt(selectedPosition.deposited),
         supplierAddress: accountAddress,
         sourceAddress: accountAddress,
-      })
+      }
+      const xdr =
+        withdrawPart !== null
+          ? await buildBlendWithdrawXdr({ ...from, amount: withdrawPart })
+          : await buildBlendWithdrawAllXdr({ ...from, value: BigInt(selectedPosition.deposited) })
 
       if (!xdr) throw new Error('Failed to build withdraw transaction.')
 
@@ -273,7 +294,8 @@ export default function EarnPage() {
         rpcUrl: network.rpcUrl,
         networkPassphrase: network.networkPassphrase,
       })
-      recordWithdrawnAll(accountAddress, selectedPosition.poolId, selectedPosition.asset)
+      if (withdrawPart !== null) recordWithdrawn(accountAddress, selectedPosition.poolId, selectedPosition.asset, withdrawPart)
+      else recordWithdrawnAll(accountAddress, selectedPosition.poolId, selectedPosition.asset)
       setTxHash(hash)
       setStep('withdraw-done')
       loadData(accountAddress)
@@ -290,6 +312,12 @@ export default function EarnPage() {
       endTx()
     }
   }
+
+  // What of the position can come out now when the pool has less free than all of it; null when all of it can.
+  const withdrawPart =
+    selectedPosition?.payable !== undefined && BigInt(selectedPosition.payable) < BigInt(selectedPosition.deposited)
+      ? BigInt(selectedPosition.payable)
+      : null
 
   // What went into the position being withdrawn, and its interest: both null when this device does not know.
   const withdrawPut =
@@ -399,6 +427,12 @@ export default function EarnPage() {
                     </div>
                   )
                 })}
+                {/* A pool Earn used before: money there stays the person's to take out, and none is added. */}
+                {pools
+                  .filter((pool) => pool.takeOutOnly && positions.some((pos) => pos.poolId === pool.id))
+                  .map((pool) => (
+                    <p key={pool.id} className="vw-earn-note">{oldPoolNote(pool, positions, depositPools)}</p>
+                  ))}
               </section>
             )}
 
@@ -408,7 +442,7 @@ export default function EarnPage() {
                 <div className="vw-panel vw-earn-card">
                   <PendingRows count={2} className="vw-assetline" icon={38} />
                 </div>
-              ) : pools.length === 0 ? (
+              ) : depositPools.length === 0 ? (
                 <div className="vw-panel vw-earn-card">
                   <div className="vw-label">
                     {hasConfiguredPools ? 'Couldn’t load the pools' : 'No pools here yet'}
@@ -430,7 +464,7 @@ export default function EarnPage() {
                   )}
                 </div>
               ) : (
-                pools.map((pool) => (
+                depositPools.map((pool) => (
                   <section key={pool.id} className="vw-panel vw-earn-card" aria-label={`${pool.name} pool`}>
                     <div className="vw-earn-card__head">
                       <div className="vw-label">{pool.name} pool</div>
@@ -542,7 +576,12 @@ export default function EarnPage() {
                     </p>
                   )}
                   <p className="vw-earn-note">
-                    In the {selectedPool.name} pool on Blend. Withdrawals go back to your spending account.
+                    It goes into the {selectedPool.name} pool on Blend, another team’s contracts, and is lent out from there.
+                    Veil does not hold it or insure it, and it can be lost. The rate changes all the time.
+                  </p>
+                  <p className="vw-earn-note">
+                    Withdrawals go back to your spending account. When most of the pool is lent out, taking yours back may
+                    take time.
                   </p>
                 </div>
                 <PoolStatusNotice status={selectedPool.status} />
@@ -580,11 +619,13 @@ export default function EarnPage() {
                     <p className="vw-earn-note">This device has no record of what went in, so the interest is not shown.</p>
                   )}
                   <p className="vw-earn-note">
-                    Everything you deposited comes back with its interest, to your spending account.
+                    {withdrawPart === null
+                      ? 'Everything you deposited comes back with its interest, to your spending account.'
+                      : `The pool has lent out most of what is in it, so ${formatTokenAmount(Number(withdrawPart) / 1e7)} of this can come out now, to your spending account. The rest stays in, earning, until borrowers repay.`}
                   </p>
                 </div>
-                <button className="btn-gold" onClick={handleWithdraw}>
-                  Withdraw all
+                <button className="btn-gold" onClick={handleWithdraw} disabled={withdrawPart === 0n}>
+                  {withdrawPart === null ? 'Withdraw all' : `Withdraw ${formatTokenAmount(Number(withdrawPart) / 1e7)}`}
                 </button>
                 <button className="btn-ghost" onClick={() => setStep('pools')}>
                   Cancel

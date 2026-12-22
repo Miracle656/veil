@@ -52,6 +52,21 @@ export function recordDeposit(account: string, poolId: string, asset: string, am
   write(deposits)
 }
 
+/**
+ * Records that `amount` of a position came out and the rest stayed, so its
+ * interest is still its value less what went in and has not come out. Once
+ * more has come out than went in, what is left is all interest and the amount
+ * is not known any more.
+ */
+export function recordWithdrawn(account: string, poolId: string, asset: string, amount: bigint): void {
+  const deposits = read()
+  const key = positionKey(account, poolId, asset)
+  const known = depositedInto(account, poolId, asset)
+  if (known === null) return
+  deposits[key] = known > amount ? (known - amount).toString() : UNKNOWN
+  write(deposits)
+}
+
 /** Forgets a position the wallet withdrew in full. */
 export function recordWithdrawnAll(account: string, poolId: string, asset: string): void {
   const deposits = read()

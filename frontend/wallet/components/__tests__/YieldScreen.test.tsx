@@ -567,17 +567,4 @@ describe('the yield screen', () => {
     within(dialog).getByText(`Stellar mainnet: Router ${SPECTRA_GREYED.id}, and seven other contracts. No Stellar testnet contracts are listed.`)
     within(dialog).getByText(`error: Contract not found: ${SPECTRA_GREYED.id}`)
   })
-
-  it('says it runs on testnet for now when the wallet is on mainnet, and reads nothing', async () => {
-    chosenNetwork.name = 'mainnet'
-    render(<YieldPage />)
-    screen.getByRole('heading', { name: 'Yield', level: 1 })
-    screen.getByText(
-      'Yield runs on testnet only for now. Switch the wallet to testnet in Settings to compare where test USDC earns and move it between places.',
-    )
-    await act(async () => {})
-    expect(mockGroup).not.toHaveBeenCalled()
-    expect(mockLabels).not.toHaveBeenCalled()
-    expect(screen.queryByRole('list', { name: 'Places, by estimated rate' })).toBeNull()
-  })
 })

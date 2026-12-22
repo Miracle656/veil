@@ -1,5 +1,6 @@
-import { Keypair, TransactionBuilder, rpc as SorobanRpc } from '@stellar/stellar-sdk'
+import { Keypair, TransactionBuilder, rpc as SorobanRpc, type Transaction } from '@stellar/stellar-sdk'
 import { buildSponsoredFeeBumpTransaction } from './feeBump'
+import { rpcOptions } from './rpcOptions'
 import { UnconfirmedTransactionError } from './txUnconfirmed'
 import { describeFailure } from './walletInvoke'
 
@@ -23,6 +24,9 @@ function messageOf(err: unknown): string {
  * simulation failed, the network rejected it, or it failed on chain. Throws
  * an UnconfirmedTransactionError when it may have: the send or the wait for
  * it lost the network, or no answer came in time.
+ *
+ * `check` is given the transaction as it will be signed, after the simulation
+ * has filled in its fee and authorisations. It throws to stop it there.
  */
 export async function signAndSubmitSorobanXdr(params: {
   xdr: string
@@ -30,8 +34,9 @@ export async function signAndSubmitSorobanXdr(params: {
   rpcUrl: string
   networkPassphrase: string
   sponsorSecret?: string
+  check?: (tx: Transaction) => void
 }): Promise<string> {
-  const rpc = new SorobanRpc.Server(params.rpcUrl)
+  const rpc = new SorobanRpc.Server(params.rpcUrl, rpcOptions(params.rpcUrl))
   const signer = Keypair.fromSecret(params.signerSecret)
 
   const built = TransactionBuilder.fromXDR(params.xdr, params.networkPassphrase)
@@ -43,6 +48,7 @@ export async function signAndSubmitSorobanXdr(params: {
   }
 
   const assembled = SorobanRpc.assembleTransaction(built, sim).build()
+  params.check?.(assembled)
   assembled.sign(signer)
   const submission = params.sponsorSecret
     ? buildSponsoredFeeBumpTransaction({

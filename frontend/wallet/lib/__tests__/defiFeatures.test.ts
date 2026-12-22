@@ -20,6 +20,7 @@ import { MAINNET_MAX_DEPOSIT, MAINNET_MIN_DEPOSIT, STELLAR_UNITS_PER_CCTP_UNIT, 
 import { MAINNET_SOURCE_CHAINS } from '../cctpChains'
 import { CROSS_CHAIN_TRIED, DEFI_FEATURES, featureOfScreen, workingScreen } from '../defiFeatures'
 import { DEFAULT_MARKET } from '../perpsMarkets'
+import { depositLimits } from '../yield/open'
 
 describe('featureOfScreen', () => {
   it("names the feature a working screen belongs to, so the sidebar can light that feature's entry", () => {
@@ -55,20 +56,34 @@ describe('what Yield says', () => {
   it('works on testnet, and its tile opens the yield screen in every build', () => {
     expect(yieldFeature.status).toBe('testnet')
     expect(yieldFeature.works?.href).toBe('/yield')
-    expect(yieldFeature.works?.label).toBe('Compare rates')
+    expect(yieldFeature.works?.label).toBe('Open Yield')
     expect(workingScreen(yieldFeature, false)).toBe('/yield')
     // It no longer sends people to Earn in its place.
     expect(yieldFeature.meanwhile).toBeUndefined()
   })
 
   it('says what is true today: one group of test USDC across two Blend pools and a DeFindex vault', () => {
-    expect(yieldFeature.summary).toBe('Test USDC in two Blend pools and a DeFindex vault, side by side.')
+    // The home screen and the menu show it on both networks.
+    expect(yieldFeature.summary).toBe('Lend USDC and earn the interest borrowers pay.')
     expect(yieldFeature.works?.now).toMatch(/^On testnet, one group: Blend’s test USDC in two Blend lending pools and a DeFindex vault/)
     expect(yieldFeature.points.map((p) => p.title)).toEqual([
       'Three places, by rate',
       'Labels with their reads',
       'A move is two transactions',
     ])
+  })
+
+  it('says on mainnet that it is not open, what it lends through and that it can be lost, with no testnet words', () => {
+    const { plan, now, facts, elsewhere, points = [] } = yieldFeature.works!.mainnet!
+    expect(facts).toEqual(['Not open on mainnet yet', '1 to 100 USDC at a time while it is new', 'Blend’s contracts, not Veil’s'])
+    expect(elsewhere).toBe('Not open on mainnet yet')
+    expect(now).toMatch(/^Nothing can be put in until it has been tested with real money\./)
+    const said = [yieldFeature.summary, ...yieldFeature.headline, plan, now, ...facts, ...points.flatMap((p) => [p.title, p.text])].join(' ')
+    expect(said).toMatch(/It can be lost/)
+    expect(said).toMatch(/Veil does not hold your USDC or insure it/)
+    expect(said.replace('been tested with real money', '')).not.toMatch(/test|DeFindex|Spectra|vault|\b(should|best|recommend\w*)\b/i)
+    const limits = depositLimits('mainnet')!
+    expect(facts[1]).toContain(`${limits.least / 10_000_000n} to ${limits.most / 10_000_000n} USDC`)
   })
 
   it('says a move is two transactions after one passkey approval, and that rates are estimates', () => {

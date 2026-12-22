@@ -20,7 +20,7 @@ import {
   PerpsTryout,
 } from '@/components/defi/PerpsShowcase'
 import { Shout } from '@/components/defi/Shout'
-import { DEFI_FEATURES, defiFeature, workingScreen } from '@/lib/defiFeatures'
+import { DEFI_FEATURES, defiFeature, workingScreen, type DefiFeature } from '@/lib/defiFeatures'
 import { PERPS_MARKETS, oracleCountWords } from '@/lib/perpsMarkets'
 
 export const dynamicParams = false
@@ -62,9 +62,19 @@ export default async function DefiFeaturePage({ params }: { params: Promise<{ fe
     <>
       <li>Runs on Stellar’s testnet</li>
       <li>Test dollars only</li>
-      <li>{mainnet ? 'On mainnet, open only while Veil delivers there' : 'Mainnet is not built yet'}</li>
+      <li>{mainnet ? mainnet.elsewhere : 'Mainnet is not built yet'}</li>
     </>
   )
+
+  const pointsOf = (points: DefiFeature['points']) =>
+    points.map((point, i) => (
+      <article key={point.title} className="veil-point">
+        <h3 className="veil-h3">{point.title}</h3>
+        <p className="veil-text">{point.text}</p>
+        {perps && i === 1 ? <PerpsReadings /> : null}
+        {perps && i === 2 ? <PerpsFees /> : null}
+      </article>
+    ))
 
   const page = (
     <div className="veil-feature">
@@ -117,14 +127,7 @@ export default async function DefiFeaturePage({ params }: { params: Promise<{ fe
       ) : null}
 
       <section className="veil-points" aria-label={feature.status === 'building' ? 'What it will do' : 'How it works'}>
-        {feature.points.map((point, i) => (
-          <article key={point.title} className="veil-point">
-            <h3 className="veil-h3">{point.title}</h3>
-            <p className="veil-text">{point.text}</p>
-            {perps && i === 1 ? <PerpsReadings /> : null}
-            {perps && i === 2 ? <PerpsFees /> : null}
-          </article>
-        ))}
+        {mainnet?.points ? <OnNetwork testnet={pointsOf(feature.points)} mainnet={pointsOf(mainnet.points)} /> : pointsOf(feature.points)}
       </section>
 
       {feature.works ? (

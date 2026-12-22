@@ -48,6 +48,7 @@ import {
 } from '../homeRefresh'
 import { homeOf, updateHome } from '../homeSnapshot'
 import { getNativeAssetContractId, getUsdcIssuer } from '../network'
+import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from '../yield/mainnet'
 import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC } from '../yield/testnet'
 
 const xlm = { code: 'XLM', issuer: null }
@@ -303,8 +304,11 @@ describe('lending', () => {
     expect(lendingReads('wallet-same', 'wallet-same', 'testnet')).toEqual({ holders: ['wallet-same'], extraPools: testnetPools })
   })
 
-  it('on mainnet, reads the wallet alone, in the configured pools, as before', () => {
-    expect(lendingReads('wallet-main', 'spending-1', 'mainnet')).toEqual({ holders: ['wallet-main'], extraPools: [] })
+  it('on mainnet, reads the spending account as well as the wallet, in Fixed v2.1 and Fixed V2, and no testnet pool', () => {
+    const { holders, extraPools } = lendingReads('wallet-main', 'spending-1', 'mainnet')
+    expect(holders).toEqual(['wallet-main', 'spending-1'])
+    expect(extraPools).toEqual([BLEND_FIXED_V21.id, BLEND_FIXED_V2.id])
+    expect(extraPools.filter((id) => testnetPools.includes(id))).toEqual([])
   })
 
   it('reads the spending account’s positions when Home is read again', async () => {

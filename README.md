@@ -42,7 +42,7 @@ for the web ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 | [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
 | [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
 | [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
-| [Yield router](docs/YIELD_ROUTER.md) | Medium | Built on testnet: test USDC in two Blend pools and a DeFindex vault, side by side, each label with its read. A move is two transactions, approved with the passkey once | `/yield` |
+| [Yield router](docs/YIELD_ROUTER.md) | Medium | Built on testnet: test USDC in two Blend pools and a DeFindex vault, side by side, each label with its read. A move is two transactions, approved with the passkey once. Built for mainnet too, lending USDC through Blend's Fixed v2.1 pool, and closed there until it has been tested with real money | `/yield` |
 | [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, BTC and ETH, on testnet. Perps already run on Stellar mainnet | `/perps` |
 | [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
 | [The other eight](#not-started) | | Not started | |

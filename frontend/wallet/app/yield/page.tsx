@@ -1,7 +1,11 @@
 'use client'
 
 /**
- * Yield, on testnet: where USDC (Blend test) earns, side by side. Blend's two
+ * Yield. On mainnet, one place to lend Circle's USDC, Blend's Fixed v2.1 pool
+ * (components/yield/LendScreen.tsx), closed until lib/yield/open.ts opens it;
+ * what is in can always be taken out. The rest of this describes testnet.
+ *
+ * On testnet: where USDC (Blend test) earns, side by side. Blend's two
  * testnet lending pools and DeFindex's USDC vault, by estimated rate, each
  * with labels that open how Veil knows what they say, and Spectra greyed, as
  * it is on mainnet only. From the spending account: get test USDC with test
@@ -20,10 +24,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowUpRight, X } from 'lucide-react'
 
+import { useWalletNetwork } from '@/components/defi/OnNetwork'
 import { Row, explorer, shortAddress } from '@/components/defi/screen'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 import { HalfMoveNotice } from '@/components/yield/HalfMoveNotice'
 import { LabelSheet, type ShownLabel } from '@/components/yield/LabelSheet'
+import { LendScreen } from '@/components/yield/LendScreen'
 import { PlaceList } from '@/components/yield/PlaceList'
 import { Plant } from '@/components/yield/Plant'
 import { YieldTicket, type YieldAction } from '@/components/yield/YieldTicket'
@@ -33,13 +39,13 @@ import { formatApy } from '@/lib/blendReserves'
 import { isPending } from '@/hooks/useReads'
 import { useTestUsdcQuote, useYield } from '@/hooks/useYield'
 import { peekFeePayerAddress } from '@/lib/feePayer'
-import { getNetwork } from '@/lib/network'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { beginTx, endTx } from '@/lib/txState'
 import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletSession } from '@/lib/walletStorage'
 import { finishMove, moveAll, putIn, sentOutcome, takeOutAll, type PutInResult } from '@/lib/yield/move'
+import { rememberTry, yieldIsOpen } from '@/lib/yield/open'
 import { DEFAULT_XLM_IN, formatUnits, getBlendTestUsdc, parseUnits } from '@/lib/yield/testUsdc'
 import { forgetHalfMove, halfMoveOf, keepHalfMove, type HalfMove } from '@/lib/yield/unfinished'
 import {
@@ -86,8 +92,11 @@ export default function YieldPage() {
   const router = useRouter()
   useInactivityLock()
 
-  const network = getNetwork()
-  const isTestnet = network.name !== 'mainnet'
+  /** Null until the browser says which network it is on: the server cannot know. */
+  const network = useWalletNetwork()
+  const mainnet = network === 'mainnet'
+  /** Whether money can be put in and moved here. Taking it out never asks. */
+  const [open, setOpen] = useState(false)
 
   /** The account that lends, or why there is none. Null until the wallet has been asked, and nothing is read before. */
   const [account, setAccount] = useState<{ owner: string | null; error?: unknown } | null>(null)
@@ -109,14 +118,18 @@ export default function YieldPage() {
       router.replace('/lock')
       return
     }
-    if (!isTestnet) return
+    if (network === null) return
+    // "/yield?try=mainnet" opens it in this browser, and is remembered.
+    // Blocked storage keeps it closed, as lib/yield/move.ts would.
+    rememberTry(window.location.search)
+    setOpen(yieldIsOpen(network))
     // Reading needs only the spending account's address, as on the dashboard;
     // its key is needed only when something is sent.
     const spendingAddress = peekFeePayerAddress()
     setAccount(spendingAddress ? { owner: spendingAddress } : { owner: null, error: new Error(NO_ACCOUNT) })
     // A move that stopped halfway on an earlier visit is still to finish.
     if (spendingAddress) setHalf(halfMoveOf(spendingAddress))
-  }, [router, isTestnet])
+  }, [router, network])
 
   // In order here whatever order they arrive in: by rate, highest first, then any not read.
   const venues = useMemo(() => sortVenues(group?.value?.venues ?? []), [group])
@@ -219,19 +232,23 @@ export default function YieldPage() {
   const onOut = (venue: YieldVenue) =>
     run('out', async () => {
       const out = await takeOutAll(venue)
+      const stays = out.left
+        ? ` ${formatAmount(out.left)} ${ASSET} stays in ${venue.name}, earning, because the pool had no more free. Take it out as borrowers repay.`
+        : ''
       setNotice({
         text:
-          out.amount === null
-            ? `Withdrew all of it from ${venue.name} to your spending account. How much arrived could not be read.`
-            : `Withdrew ${formatUnits(out.amount)} ${ASSET} from ${venue.name} to your spending account.`,
+          (out.amount === null
+            ? `Withdrew ${out.left ? 'what was free' : 'all of it'} from ${venue.name} to your spending account. How much arrived could not be read.`
+            : `Withdrew ${formatUnits(out.amount)} ${ASSET} from ${venue.name} to your spending account.`) + stays,
         ok: true,
         links: [{ label: 'See the transaction', hash: out.hash }],
       })
     })
 
-  const onMove = (from: YieldVenue, to: YieldVenue) =>
+  /** Moves all of it, or on mainnet `amount` of it, since one deposit has a most. */
+  const onMove = (from: YieldVenue, to: YieldVenue, amount: bigint | null = null) =>
     run('move', async () => {
-      const moved = await moveAll(from, to)
+      const moved = await (amount === null ? moveAll(from, to) : moveAll(from, to, amount))
       if (moved.status === 'moved') {
         setNotice({
           text: `Moved ${formatUnits(moved.amount)} ${ASSET} from ${from.name} to ${to.name}, in two transactions.` + idleAfter(to, moved.invested),
@@ -357,26 +374,37 @@ export default function YieldPage() {
     })
   }
 
-  if (!isTestnet) {
-    return (
-      <PageHeader
-        title="Yield"
-        lead="Yield runs on testnet only for now. Switch the wallet to testnet in Settings to compare where test USDC earns and move it between places."
-      />
-    )
-  }
+  // Nor is it said to be closed before this browser was asked.
+  if (network === null || (mainnet && account === null)) return <PageHeader title="Yield" />
+
+  const accountLink = owner && (
+    <a
+      href={explorer('account', owner)}
+      target="_blank"
+      rel="noreferrer"
+      className="veil-mono veil-inline text-[0.875rem] text-muted"
+    >
+      {shortAddress(owner)}
+    </a>
+  )
 
   return (
     <>
       <div className="veil-yield">
         <PageHeader
           title="Yield"
-          lead="See what two Blend lending pools and a DeFindex vault pay on test dollars, and move yours between them."
+          lead={
+            mainnet
+              ? 'Lend USDC from your spending account, and earn the interest borrowers pay.'
+              : 'See what two Blend lending pools and a DeFindex vault pay on test dollars, and move yours between them.'
+          }
         />
-        <ul className="veil-facts">
-          <li>Testnet only</li>
-          <li>Test dollars, no value</li>
-        </ul>
+        {!mainnet && (
+          <ul className="veil-facts">
+            <li>On testnet</li>
+            <li>Test dollars, no value</li>
+          </ul>
+        )}
 
         {noAccount && (
           <p className="veil-error" role="alert">
@@ -395,8 +423,28 @@ export default function YieldPage() {
           />
         )}
 
-        {/* Placed by area (app/styles/yield.css): the places, then the ticket
-            and the spending account; beside each other where they fit. */}
+        {mainnet ? (
+          <LendScreen
+            open={open}
+            group={group}
+            labels={labels}
+            onLabel={setShown}
+            funds={funds}
+            fundsPending={fundsPending}
+            owner={owner}
+            account={accountLink}
+            action={action}
+            onAction={setAction}
+            busy={busy}
+            readAt={group?.value ? clock(group.value.readAt) : null}
+            onReadAgain={readAll}
+            onPut={onPut}
+            onOut={onOut}
+            onMove={onMove}
+          />
+        ) : (
+        /* Placed by area (app/styles/yield.css): the places, then the ticket
+           and the spending account; beside each other where they fit. */
         <div className="veil-yield-grid">
           <section aria-labelledby="yield-group" data-area="places" className="veil-yield-group">
             <div className="veil-yield-garden" role="group" aria-label="Yours in the places">
@@ -481,16 +529,7 @@ export default function YieldPage() {
           <section aria-label="Your spending account" data-area="side" className="veil-yield-part">
             <header>
               <h2 className="veil-h3">Spending account</h2>
-              {owner && (
-                <a
-                  href={explorer('account', owner)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="veil-mono veil-inline text-[0.875rem] text-muted"
-                >
-                  {shortAddress(owner)}
-                </a>
-              )}
+              {accountLink}
             </header>
             <dl className="veil-rows">
               <Row label={ASSET}>
@@ -505,6 +544,7 @@ export default function YieldPage() {
             </p>
           </section>
         </div>
+        )}
       </div>
 
       {shown && <LabelSheet shown={shown} onClose={() => setShown(null)} />}

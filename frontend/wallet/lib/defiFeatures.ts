@@ -12,6 +12,7 @@
 import { MAINNET_SOURCE_CHAINS } from './cctpChains'
 import { PERPS_MARKETS, leverageWords, listed, oracleCountWords, toleranceWords } from './perpsMarkets'
 import { isV2TestOffered } from './v2/config'
+import { MAINNET_OPEN_TO_ALL } from './yield/openToAll'
 
 export type DefiStatus = 'building' | 'testnet' | 'live'
 
@@ -36,8 +37,12 @@ export type DefiFeature = {
     href: string
     /** The screen runs on the v2 test wallet, so a build offers it only where it offers /v2-test. */
     v2Test?: boolean
-    /** The screen runs on mainnet too: what is true there, said on mainnet in place of `plan`, `now` and the testnet facts. */
-    mainnet?: { plan: string; now: string; facts: readonly string[] }
+    /**
+     * The screen is built for mainnet too: what is true there, said on mainnet
+     * in place of `plan`, `now`, the testnet facts and, where given, `points`.
+     * `elsewhere` is what its page on testnet says of mainnet.
+     */
+    mainnet?: { plan: string; now: string; facts: readonly string[]; elsewhere: string; points?: DefiFeature['points'] }
   }
   /** Something in the wallet today that does part of the job, if anything. */
   meanwhile?: { label: string; href: string }
@@ -53,6 +58,11 @@ const MARKETS = listed(PERPS_MARKETS.map(({ code }) => code))
 const TRIED_FROM = listed(MAINNET_SOURCE_CHAINS.filter(({ tried }) => tried).map(({ name }) => name))
 /** Whether real money has come in through Cross-chain on mainnet yet. */
 export const CROSS_CHAIN_TRIED = TRIED_FROM ? `Real transfers delivered from ${TRIED_FROM}` : 'Not yet tried with real money'
+
+/** What Yield says of mainnet while it is closed there, and once it is not. */
+export const YIELD_ON_MAINNET = MAINNET_OPEN_TO_ALL ? 'Open on mainnet' : 'Not open on mainnet yet'
+/** The DeFi screens open to everyone on mainnet. */
+export const OPEN_ON_MAINNET = MAINNET_OPEN_TO_ALL ? 'Cross-chain and Yield' : 'Cross-chain'
 
 export const DEFI_FEATURES: DefiFeature[] = [
   {
@@ -113,8 +123,8 @@ export const DEFI_FEATURES: DefiFeature[] = [
   {
     slug: 'yield',
     name: 'Yield',
-    summary: 'Test USDC in two Blend pools and a DeFindex vault, side by side.',
-    headline: ['Where dollars earn,', 'side by side *'],
+    summary: 'Lend USDC and earn the interest borrowers pay.',
+    headline: ['Lend your dollars,', 'earn interest *'],
     thing: 'plant',
     points: [
       {
@@ -145,9 +155,38 @@ export const DEFI_FEATURES: DefiFeature[] = [
       now:
         'On testnet, one group: Blend’s test USDC in two Blend lending pools and a DeFindex vault, with test USDC ' +
         'bought with test XLM. A move is two transactions, approved with your passkey once. The screen states facts, ' +
-        'never advice. Mainnet is not built.',
-      label: 'Compare rates',
+        `never advice. ${YIELD_ON_MAINNET}.`,
+      label: 'Open Yield',
       href: '/yield',
+      // Mainnet's limits are depositLimits in lib/yield/open.ts.
+      mainnet: {
+        plan:
+          'Lend USDC from your spending account through Blend’s Fixed v2.1 pool, and take it out when you like, as far as ' +
+          'the pool has it free. Your passkey approves each time.',
+        now: MAINNET_OPEN_TO_ALL
+          ? 'It lends real USDC through Blend’s Fixed v2.1 pool.'
+          : 'Nothing can be put in until it has been tested with real money. What you have lent through Earn can be taken out there now.',
+        facts: [YIELD_ON_MAINNET, '1 to 100 USDC at a time while it is new', 'Blend’s contracts, not Veil’s'],
+        elsewhere: YIELD_ON_MAINNET,
+        points: [
+          {
+            title: 'Borrowers pay you',
+            text:
+              'Your USDC goes into one Blend lending pool, and earns part of the interest its borrowers pay. The rate is an ' +
+              'estimate, and it changes all the time.',
+          },
+          {
+            title: 'It can be lost',
+            text: 'The pool is another team’s contracts. Veil does not hold your USDC or insure it.',
+          },
+          {
+            title: 'Taking it back',
+            text:
+              'It comes back to your spending account, interest included. When most of the pool is lent out, that may take ' +
+              'time.',
+          },
+        ],
+      },
     },
   },
   {
@@ -180,6 +219,7 @@ export const DEFI_FEATURES: DefiFeature[] = [
           'Bring real USDC in from another chain with Circle’s transfer protocol, without going through an exchange.',
         now: 'It is open only while Veil’s server delivers there, and only from the chains shown as open above.',
         facts: ['Real USDC, 1 to 100 at a time', 'Only to Veil wallets', CROSS_CHAIN_TRIED],
+        elsewhere: 'On mainnet, open only while Veil delivers there',
       },
     },
   },

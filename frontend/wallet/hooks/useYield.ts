@@ -1,9 +1,9 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 
 import { useReads, type Read } from './useReads'
 import { readVenueLabels, type PlaceLabel } from '@/lib/yield/labels'
 import { readSpendingFunds, type SpendingFunds } from '@/lib/yield/spending'
-import { BLEND_LENDING_POOLS_TESTNET, DEFINDEX_USDC_VAULT_TESTNET } from '@/lib/yield/testnet'
+import { placesOn } from '@/lib/yield/places'
 import { quoteTestUsdc } from '@/lib/yield/testUsdc'
 import { readYieldGroup, type YieldGroup } from '@/lib/yield/venues'
 
@@ -14,11 +14,16 @@ const QUOTE_WAIT_MS = 400
 /** How often Soroswap is asked again while the quote is on screen: its rate moves a lot on testnet. */
 const QUOTE_EVERY_MS = 20_000
 
-/** The places that carry labels, as lib/yield/labels.ts takes them: Blend's two testnet pools and DeFindex's vault. */
-export const LABELLED_PLACES: readonly { kind: 'pool' | 'vault'; id: string }[] = [
-  ...BLEND_LENDING_POOLS_TESTNET.map((pool) => ({ kind: 'pool' as const, id: pool.id })),
-  { kind: 'vault', id: DEFINDEX_USDC_VAULT_TESTNET.id },
-]
+/**
+ * The places whose labels are read, as lib/yield/labels.ts takes them: every
+ * place on the network, and one that is only to take money out of once it is
+ * on the screen, for someone who has money there.
+ */
+function labelledPlaces(shown: readonly string[]): { kind: 'pool' | 'vault'; id: string }[] {
+  return placesOn()
+    .places.filter(({ id, takeOutOnly }) => !takeOutOnly || shown.includes(id))
+    .map(({ kind, id }) => ({ kind, id }))
+}
 
 /** Runs `read` now and then every `ms`, until what it depends on changes. Nothing to run is null. */
 function useEvery(ms: number, read: (() => void) | null) {
@@ -48,9 +53,11 @@ export function useYield({ owner, enabled, busy }: { owner: string | null; enabl
     if (owner) void loadFunds('spending', readSpendingFunds(owner))
   }, [owner, loadGroup, loadFunds])
 
+  const takeOutOnly = (groups.group?.value?.venues ?? []).filter((venue) => venue.takeOutOnly).map((venue) => venue.id).join(' ')
+  const labelled = useMemo(() => labelledPlaces(takeOutOnly.split(' ')), [takeOutOnly])
   const readLabels = useCallback(() => {
-    for (const place of LABELLED_PLACES) void loadLabels(place.id, readVenueLabels(place))
-  }, [loadLabels])
+    for (const place of labelled) void loadLabels(place.id, readVenueLabels(place))
+  }, [labelled, loadLabels])
 
   /** Reads everything again, labels included. */
   const readAll = useCallback(() => {

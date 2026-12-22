@@ -1,6 +1,7 @@
 # Yield router: where test USDC earns, side by side
 
-Status: on testnet, in the web wallet at `/yield`. Nothing here is on mainnet.
+Status: on testnet, in the web wallet at `/yield`. The mainnet part is built and
+closed: see [Mainnet](#mainnet). Everything before that section describes testnet.
 Built: 18 December 2026, for Stellar Hacks: Full Orbit (idea 10, "Yield router").
 Why it is built this way: [ADR 0012](adr/0012-yield-router.md).
 
@@ -43,6 +44,8 @@ screen, and all of it is in this file.
   Getting test USDC with test XLM is a step of putting in. It opens from
   **Get more**, beside what you can put in, or from **Get USDC (Blend test)
   first** when you have none, and **Back to putting in** closes it.
+
+Mainnet's screen is simpler: see [What the screen shows](#what-the-screen-shows).
 
 ## What the screen reads
 
@@ -348,8 +351,7 @@ Steps 1 to 5 ran between 12:03:35 and 12:04:00 UTC (ledgers 6314352 to
 
 ## What it does not do
 
-- **Testnet only.** On mainnet the screen says it runs on testnet for now and how
-  to switch.
+- **Not open on mainnet yet.** See [Mainnet](#mainnet).
 - **One group.** USDC (Blend test) only. Spectra is shown greyed, because its
   router is not on testnet.
 - **No router contract.** A move is two transactions, so it is not atomic (ADR 0012).
@@ -370,4 +372,123 @@ Steps 1 to 5 ran between 12:03:35 and 12:04:00 UTC (ledgers 6314352 to
 - `frontend/wallet/lib/yield/`: `testnet.ts` (ids), `venues.ts` (places and rates), `labels.ts` (labels and their reads), `move.ts` (put in, withdraw, move), `testUsdc.ts` (the swap), `spending.ts` (the spending account), `unfinished.ts` (the half-done move).
 - `frontend/wallet/lib/defindex.ts`: DeFindex vault reads.
 - `frontend/wallet/lib/sorobanTx.ts` and `lib/txUnconfirmed.ts`: sending, and the error for a transaction the network did not confirm, with its hash. `move.ts` `sentOutcome` looks it up later.
-- Tests: `frontend/wallet/components/__tests__/YieldScreen.test.tsx`, and `lib/__tests__/yield*.test.ts`, `defindex.test.ts` and `sorobanTx.test.ts`.
+- `frontend/wallet/components/yield/LendScreen.tsx` and `LendTicket.tsx`: the mainnet screen, with `lib/yield/lend.ts` for what it offers.
+- Tests: `frontend/wallet/components/__tests__/YieldScreen.test.tsx`, `YieldScreenMainnet.test.tsx`, and `lib/__tests__/yield*.test.ts`, `defindex.test.ts` and `sorobanTx.test.ts`.
+
+## Mainnet
+
+Closed to everyone until it has been tested with real money: `MAINNET_OPEN_TO_ALL`
+in `lib/yield/openToAll.ts` is false. A browser opens it for itself by visiting
+`/yield?try=mainnet`, and stays open after that. Taking money out does not
+depend on this.
+
+| Place | Contract | Used for |
+|---|---|---|
+| Fixed v2.1 | `CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO` | Putting USDC in, and taking it out |
+| Fixed V2 | `CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD` | Taking USDC out, or moving it to Fixed v2.1. Shown only to those who have some there |
+
+The asset is Circle's USDC, `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`,
+the Stellar Asset Contract of `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN`.
+Nothing else is used on mainnet. Earn puts new mainnet deposits into Fixed v2.1
+too, and still shows and pays out what is in Fixed V2. Home counts both.
+
+### What the screen shows
+
+Mainnet has one place to put money, so the screen compares nothing
+(`components/yield/LendScreen.tsx`, `LendTicket.tsx`).
+
+- **While it is closed**: that it is not open on mainnet yet, and nothing to put
+  in or move. What a person already has in either pool, through Earn, is shown
+  and can be withdrawn there.
+- **Putting in**: the amount, the pool, what it pays now, and what the amount
+  would earn in a year at that rate. Above the button: the rate changes all the
+  time; the USDC is lent out through Blend, another team's contracts; Veil does
+  not hold it or insure it, and it can be lost; and how much of the pool is lent
+  out, since taking money back may take time when most of it is.
+- **Withdrawing**: what comes out now and, when the pool has less free than that,
+  what stays in. The button stays usable when the pool shows nothing free or
+  could not be read: Veil reads it again and says what stopped it, if anything
+  did.
+- **Money in Fixed V2**: one line with what it pays there and what that same
+  amount would earn more in a year in Fixed v2.1, and one button that moves it.
+  Over 100 USDC, it moves 100 at a time, or a little less when 100 would leave
+  under 1 behind (`oneMove` in `lib/yield/lend.ts`).
+
+The test-USDC swap, the DeFindex vault and Spectra do not appear on mainnet.
+Earn says the same of the risk before its deposit button, and names Fixed V2 as
+an older pool to those who have money in it.
+
+### What is checked
+
+`lib/yield/places.ts` lists the places of each network. Every action looks its
+place up there by kind, contract and asset, on the network the wallet is on, and
+again before it signs. A half-done move kept on the device is offered only when
+the place it was going to is on that list.
+
+| When | What | Code |
+|---|---|---|
+| Before the passkey, putting in or moving | It is open in this browser; 1 to 100 USDC a deposit; the pool is active (status 0 or 1); the account holds the USDC; its XLM above the reserve covers the simulated fee now and one to take the money out again | `lib/yield/move.ts`, `open.ts`, `ready.ts` |
+| Before the passkey, taking out | What the pool has free. When it is less than the position, what there is comes out and the rest stays | `lib/yield/free.ts` |
+| After the passkey, just before signing | The network has not changed; the pool's status, read again; and the assembled transaction itself: one `submit` on that pool, one request, for USDC and the amount shown, from and to the spending account, with one authorisation, the account's own, that covers the deposit and no other transfer | `lib/yield/check.ts` |
+
+Taking money out is stopped by none of the switch, the limits, the pool's status,
+or a check that got no answer. An account that cannot hold USDC is let hold it
+first, which locks 0.5 XLM.
+
+A move takes a part when asked, since a deposit has a most. What arrives is read
+from the balance, and never more than came out of the pool is put in.
+
+### What is free
+
+A Blend pool refuses a withdrawal that leaves its utilization, rounded up to 7
+decimals, at 100% (`require_utilization_below_100` in `pool/src/pool/reserve.rs`).
+So what can come out is
+
+```text
+free = supplied − ⌈borrowed × 10^7 ÷ (10^7 − 1)⌉
+```
+
+and never more than the pool's contract holds. On 22 December 2026 Fixed v2.1 had
+1,895,732.43 USDC not lent out, of which 1,895,731.25 was free. A simulated
+withdrawal of 0.50 less than that succeeded, and one of 1.00 more was refused
+with `Error(Contract, #1207)`, `InvalidUtilRate`.
+
+### The rate, worked out three ways
+
+Read on 22 December 2026 between 06:50 and 07:10 UTC:
+
+| | Fixed v2.1 | Fixed V2 |
+|---|---|---|
+| blend-sdk's `supplyApr`, which the screen's rate comes from | 4.98979% | 0.00052% |
+| The formula above, worked out separately from `get_reserve` | 4.99012% | 0.00052% |
+| How fast `b_rate` really grew over 915 seconds, as a yearly rate | 4.98942% | 0.00052% |
+| Shown, compounded weekly | 5.11% | 0.00% |
+
+### A deposit and a withdrawal, simulated
+
+On 22 December 2026, by `simulateTransaction` on `https://mainnet.sorobanrpc.com`.
+Nothing was signed or sent. The accounts are public ones that hold USDC.
+
+| What | Ledger | Resource fee | Fee with the 0.01 XLM bid | Returned |
+|---|---|---|---|---|
+| `submit`: supply 5 USDC to Fixed v2.1 | 66126190 | 525602 | 625602 stroops | Positions with `supply: {1: 49230086}`: 49,230,086 bTokens at a `b_rate` of 1.01564. One authorisation, the source account's, covering `submit` and one `transfer` of 50000000 to the pool |
+| `submit`: supply 5 USDC, then withdraw all of it | 66126191 | 473789 | 573789 stroops | Empty positions. The same authorisation |
+| `submit`: withdraw 5 USDC, from an account with a position | 66126191 | 556127 | 656127 stroops | Its bTokens from 125824183263224 to 125824134033137. One authorisation, covering `submit` and no transfer |
+
+### Mainnet's labels
+
+Each is read on mainnet when it is shown (`lib/yield/labels.ts`), and its command
+names a public mainnet RPC. Two differ from testnet's:
+
+- **Who lists it.** For Fixed v2.1:
+  <https://docs.blend.capital/mainnet-deployments> names the v2.1 factory
+  `CACUXRNBUFV7BFPKUDLVJFQI6H7EHHNSJPOFJSCWJCYUUYMORM6C63AL`, whose
+  `is_pool` answers true for the pool. The page lists no pools, and the label says
+  so. For Fixed V2: Blend's `mainnet.contracts.json` in blend-utils names it
+  `FixedV2`, and its factory's `is_pool` answers true.
+- **Its oracle.** Both pools use `CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS`,
+  whose `oracles` answers one source: Reflector's
+  `CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN`. The label sets its XLM
+  price beside RedStone's feed
+  `CBMGLKUQZVSAIL5CPDDAWSUY7MAKXISHMOZEVLMBUWBMFGHRJSR4WYRF`. Both ids are on
+  <https://developers.stellar.org/docs/data/oracles/oracle-providers>.

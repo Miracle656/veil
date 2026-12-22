@@ -26,7 +26,6 @@ import {
   TransactionBuilder,
   nativeToScVal,
   rpc as SorobanRpc,
-  scValToNative,
   xdr,
   type Account,
 } from '@stellar/stellar-sdk'
@@ -43,9 +42,10 @@ import { buildChangeTrustTx, hasTrustline, type HorizonBalanceLike } from '../tr
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 import { TX_VALID_SECONDS } from '../txValidity'
 import { BLEND_TEST_USDC, SOROSWAP_ROUTER_TESTNET, TESTNET_XLM_CONTRACT } from './testnet'
+import { formatUnits, minimumOut, returnedBy } from './units'
 
-/** How far below a fresh quote a swap or a vault withdrawal may pay out, in basis points: 1%. */
-export const SLIPPAGE_BPS = 100n
+// Shared with mainnet, and used beside the swap by the screen.
+export { SLIPPAGE_BPS, formatUnits, minimumOut, parseUnits, returnedBy, tokenBalance } from './units'
 
 /**
  * Seconds the router still accepts a swap after it is built: as long as the
@@ -73,31 +73,9 @@ const UNIT = 10n ** BigInt(BLEND_TEST_USDC.decimals)
 const i128 = (value: bigint): xdr.ScVal => nativeToScVal(value, { type: 'i128' })
 const pathScVal = (): xdr.ScVal => xdr.ScVal.scvVec(TEST_USDC_PATH.map((id) => new Address(id).toScVal()))
 
-/** The least to accept when `quoted` was just quoted: `quoted` less `bps` basis points, rounded down. */
-export function minimumOut(quoted: bigint, bps: bigint = SLIPPAGE_BPS): bigint {
-  if (quoted <= 0n) return 0n
-  return (quoted * (10_000n - bps)) / 10_000n
-}
-
 /** The router's deadline for a swap built at `nowMs`: Unix seconds, `seconds` later. */
 export function swapDeadline(nowMs: number, seconds: number = SWAP_DEADLINE_SECONDS): bigint {
   return BigInt(Math.floor(nowMs / 1000) + seconds)
-}
-
-/** "21.9686332" for 219686332n: 7 decimals, without trailing zeros. */
-export function formatUnits(units: bigint): string {
-  const negative = units < 0n
-  const abs = negative ? -units : units
-  const fraction = (abs % UNIT).toString().padStart(BLEND_TEST_USDC.decimals, '0').replace(/0+$/, '')
-  return `${negative ? '-' : ''}${abs / UNIT}${fraction ? `.${fraction}` : ''}`
-}
-
-/** An amount typed by a person ("100", "2.5") in smallest units; null when it is not an amount above zero. */
-export function parseUnits(input: string): bigint | null {
-  const match = /^(\d{1,12})(?:\.(\d{0,7}))?$/.exec(input.trim())
-  if (!match) return null
-  const units = BigInt(match[1]) * UNIT + BigInt((match[2] ?? '').padEnd(BLEND_TEST_USDC.decimals, '0'))
-  return units > 0n ? units : null
 }
 
 /** The last amount of a router answer (`[amount in, ..., amount out]`), or null when it is not one. */
@@ -160,23 +138,6 @@ export function canHoldTestUsdc(balances: HorizonBalanceLike[]): boolean {
 }
 
 /**
- * What `account` holds of a token, in its smallest units, read from the
- * token's contract. Null when it cannot be read, which includes a classic
- * asset the account has no trustline for.
- */
-export async function tokenBalance(token: string, account: string): Promise<bigint | null> {
-  const net = getNetwork()
-  const value = await simulateRead(
-    new SorobanRpc.Server(net.rpcUrl),
-    token,
-    'balance',
-    [new Address(account).toScVal()],
-    net.networkPassphrase,
-  )
-  return typeof value === 'bigint' ? value : null
-}
-
-/**
  * A sentence for a swap that did not go through. The router refuses with
  * Error(Contract, #507), InsufficientOutputAmount, when the swap would pay
  * less than its minimum: the rate moved after the quote. Anything else keeps
@@ -188,17 +149,6 @@ export function swapErrorMessage(err: unknown): string {
     return 'The rate moved before the swap went through, and it would have paid less than its minimum. Nothing was swapped. Try again.'
   }
   return message
-}
-
-/** What a confirmed transaction returned, as a plain value; null when it cannot be read. */
-export async function returnedBy(hash: string): Promise<unknown> {
-  try {
-    const result = await new SorobanRpc.Server(getNetwork().rpcUrl).getTransaction(hash)
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS || !result.returnValue) return null
-    return scValToNative(result.returnValue)
-  } catch {
-    return null
-  }
 }
 
 /** What getting test USDC did. Amounts are in Blend's test USDC's smallest units. */
