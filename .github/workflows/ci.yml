@@ -82,7 +82,41 @@ jobs:
           # so the parsing path is unreachable in the deployed contract. Patching
           # forward pulls time-macros, which raises the MSRV to Rust 1.88 and
           # breaks the pinned 1.85 reproducible build.
-          ignore: RUSTSEC-2026-0009
+          #
+          # RUSTSEC-2026-0387 (crypto-bigint <0.7.6, timing side channels):
+          # factory's p256 0.13 uses crypto-bigint 0.5.5 and calls only
+          # `VerifyingKey::from_sec1_bytes` on a public key at deploy time; no
+          # secret scalar operations are performed by the contract. Upgrading
+          # would cross the major version pinned by p256/soroban-sdk 22 and
+          # change the pinned reproducible wasm hashes of already-deployed,
+          # non-upgradeable contracts.
+          #
+          # RUSTSEC-2026-0620 (curve25519-dalek 1.1.0-5.0.0, AVX-512 backend):
+          # curve25519-dalek 4.1.3 is a host/test-only dependency of
+          # soroban-env-host 22 and is not in the wasm32 build tree (verified
+          # with `cargo tree -i curve25519-dalek --target wasm32-unknown-unknown`).
+          # The affected AVX-512 backend also requires nightly; contracts are
+          # built with stable 1.85. Upgrading to 5.1.0 conflicts with
+          # soroban-sdk 22's ed25519-dalek constraint and the pinned build.
+          #
+          # RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659
+          # (serde_json 1.0.108): serde_json is a host/proc-macro-only
+          # dependency of soroban-env-macros 22 and is NOT compiled into the
+          # wasm32 build. Patching it requires serde >=1.0.220, which changes
+          # the reproducible wasm hashes of the deployed, non-upgradeable v1
+          # contracts. The affected JSON paths only run at compile time on
+          # repository input, and the contracts never deserialize RawValue or
+          # bool-keyed maps.
+          #
+          # RUSTSEC-2026-0543 (chrono unmaintained): lockfile-only optional
+          # dependency of serde_with 3.12 that is not in the dependency graph;
+          # removing it requires serde_with >=3.25 (MSRV 1.88 / hash churn).
+          #
+          # RUSTSEC-2024-0388 and RUSTSEC-2024-0436 (derivative and paste
+          # unmaintained): host/test-only dependencies of the ark/soroban-env-host
+          # 22 test stack, not in the wasm32 build tree; no patched release
+          # exists and upgrading requires a Soroban SDK major bump.
+          ignore: RUSTSEC-2026-0009,RUSTSEC-2026-0387,RUSTSEC-2026-0620,RUSTSEC-2026-0649,RUSTSEC-2026-0650,RUSTSEC-2026-0659,RUSTSEC-2026-0543,RUSTSEC-2024-0388,RUSTSEC-2024-0436
 
   contracts:
     name: Rust contracts — build & test
