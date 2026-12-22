@@ -1,7 +1,8 @@
 'use client'
 
 /**
- * The yield screen's ticket (app/yield), its one block of colour: put test
+ * The yield screen's ticket on testnet (app/yield; mainnet's is LendTicket.tsx),
+ * its one block of colour: put test
  * USDC into a place, move all of it from one place to another, or withdraw all
  * of it. Getting test USDC with the spending account's test XLM is a step of
  * putting in, opened from it. Each asks for the passkey once. A move is two
@@ -55,7 +56,7 @@ function listOf(names: readonly string[]): string {
 }
 
 /** One choice of place, as radio buttons under a name. */
-function PlacePick({
+export function PlacePick({
   title,
   name,
   places,

@@ -1,6 +1,7 @@
 # ADR 0012: Yield router: two transactions, the official vault, facts not advice
 
-Status: accepted, on testnet. Nothing here is on mainnet.
+Status: accepted, on testnet. Built for mainnet and closed there: see the
+[addendum](#addendum-22-december-2026-mainnet).
 Date: 2026-12-18
 
 ## Decision
@@ -124,3 +125,30 @@ On 18 December 2026, on testnet, in the web wallet:
 The screen calls Blend's and DeFindex's contracts as they are deployed. Their
 labels link the published audit reports. Veil has not matched those reports to
 the code these testnet contracts run. Veil adds no contract.
+
+## Addendum, 22 December 2026: mainnet
+
+- Mainnet uses two places: Blend's Fixed v2.1 pool, for deposits, and Fixed V2,
+  only to take money out of or move it from. The DeFindex vault stays testnet
+  only: DeFindex publishes no USDC vault on mainnet, and
+  [the evaluation](../DEFINDEX_EVALUATION.md) stands. Spectra and the test-USDC
+  swap are not on mainnet.
+- There is still no router contract. Each transaction is checked once more, as it
+  will be signed, on the device (`lib/yield/check.ts`).
+- It opens to everyone only after a test with real money, and a deposit is 1 to
+  100 USDC until then and while it is new.
+- With one place to put money, the mainnet screen compares nothing. It says what
+  the pool pays now, and what can happen to the money, above the button. Money in
+  Fixed V2 gets one line and one button to move it.
+- Earn follows Yield on mainnet: the same switch, limits, pool and checks, through
+  the same code. While it is closed, Earn takes no new deposits and still pays out.
+- A move is kept on the device from before its first transaction is sent. While it
+  is unfinished no other starts, and nothing else goes into the same pool. This
+  holds on testnet too.
+- One lender holds most of Fixed v2.1. Its share is read with the pool, and said
+  before the button from half of the pool up.
+- A pool that could not be read is named, with a way to try again. The network fee
+  and the XLM needed are said before each button.
+
+What is checked, the simulations and the rate check are in
+[YIELD_ROUTER.md](../YIELD_ROUTER.md#mainnet).

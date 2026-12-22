@@ -41,15 +41,50 @@ function write(deposits: Deposits): void {
 /**
  * Records a deposit the wallet sent, in the asset's smallest units. `before` is
  * what the position was worth just before it: a position that already held
- * something this device did not record stays unknown.
+ * something this device did not record stays unknown, and an empty one starts
+ * again.
  */
 export function recordDeposit(account: string, poolId: string, asset: string, amount: bigint, before: bigint): void {
   const deposits = read()
   const key = positionKey(account, poolId, asset)
   const known = deposits[key]
-  if (known === undefined) deposits[key] = before > 0n ? UNKNOWN : amount.toString()
+  if (known === undefined || (known === UNKNOWN && before <= 0n)) deposits[key] = before > 0n ? UNKNOWN : amount.toString()
   else if (known !== UNKNOWN) deposits[key] = (BigInt(known) + amount).toString()
   write(deposits)
+}
+
+/**
+ * Records that `amount` of a position came out and the rest stayed, so its
+ * interest is still its value less what went in and has not come out. Once
+ * more has come out than went in, what is left is all interest and the amount
+ * is not known any more.
+ */
+export function recordWithdrawn(account: string, poolId: string, asset: string, amount: bigint): void {
+  const deposits = read()
+  const key = positionKey(account, poolId, asset)
+  const known = depositedInto(account, poolId, asset)
+  if (known === null) return
+  deposits[key] = known > amount ? (known - amount).toString() : UNKNOWN
+  write(deposits)
+}
+
+/**
+ * Marks what went into a position as not known, just before a transaction that
+ * changes it is sent. Until the network confirms that one, neither the amount
+ * before it nor the amount after it is sure, and a deposit that landed unseen
+ * would be shown as interest. Gives back a function that restores the record,
+ * for when the transaction is known to have gone through, or not to have.
+ */
+export function doubtRecord(account: string, poolId: string, asset: string): () => void {
+  const key = positionKey(account, poolId, asset)
+  const known = read()[key]
+  write({ ...read(), [key]: UNKNOWN })
+  return () => {
+    const deposits = read()
+    if (known === undefined) delete deposits[key]
+    else deposits[key] = known
+    write(deposits)
+  }
 }
 
 /** Forgets a position the wallet withdrew in full. */

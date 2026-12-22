@@ -141,10 +141,25 @@ it('leaves a screen that runs on testnet only as it was, on mainnet too', async 
   ])
 })
 
+it('says of Yield on mainnet that it is not open, and names the one pool it lends to', async () => {
+  chosenNetwork.name = 'mainnet'
+  const container = await showFeature('yield')
+  expect(factsOf(container)[0]).toBe('Not open on mainnet yet')
+  expect(within(screen.getByRole('list', { name: 'Where it goes' })).getAllByRole('listitem')).toHaveLength(1)
+  screen.getByRole('heading', { name: 'It can be lost' })
+  expect(container.textContent!.replace(/been tested with real money/g, '')).not.toMatch(/test|DeFindex|Spectra|vault/i)
+})
+
+it('compares three places for Yield on testnet, and says mainnet is not open', async () => {
+  const container = await showFeature('yield')
+  expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Not open on mainnet yet'])
+  expect(within(screen.getByRole('list', { name: 'The places it compares' })).getAllByRole('listitem')).toHaveLength(4)
+})
+
 describe('the DeFi overview', () => {
   it('says on testnet that it is a testnet, and what of it is built on mainnet', () => {
     const { container } = render(<DefiPage />)
-    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'On mainnet, only Cross-chain is built'])
+    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Open on mainnet: Cross-chain'])
     expect(chainsShown()).toEqual(TEST_CHAINS)
     expect(screen.getByRole('list', { name: 'Chains it can come from' }).className).not.toMatch(/is-short/)
     expect(requests).not.toHaveBeenCalled()
@@ -159,7 +174,7 @@ describe('the DeFi overview', () => {
     expect(factsOf(container)).toEqual([
       'Cross-chain takes real USDC, to Veil wallets',
       CROSS_CHAIN_TRIED,
-      'Everything else here runs on testnet',
+      'Everything but Cross-chain runs on testnet',
     ])
     expect(container.querySelector('.veil-hero')?.textContent).not.toMatch(NOT_OF_MAINNET)
     expect(screen.getByRole('region', { name: 'Cross-chain' }).textContent).not.toMatch(NOT_OF_MAINNET)

@@ -171,6 +171,19 @@ describe('signAndSubmitSorobanXdr', () => {
 
   // (c) with sponsorSecret, a fee-bump transaction is sent;
   //     without it, the plain transaction is sent
+  it('gives the hash just before it is sent, and sends nothing when that throws', async () => {
+    mockSimulate.mockResolvedValue({ transactionData: 'x', minResourceFee: '0', cost: {} })
+    const params = { xdr: 'AAAA', signerSecret: 'S1', rpcUrl: 'https://r', networkPassphrase: 'n' }
+    mockSendTransaction.mockClear()
+    const onSending = jest.fn(() => {
+      expect(mockSendTransaction).not.toHaveBeenCalled()
+      throw new Error('It could not be kept.')
+    })
+    await expect(signAndSubmitSorobanXdr({ ...params, onSending })).rejects.toThrow('It could not be kept.')
+    expect(onSending).toHaveBeenCalledWith({ hash: 'feedc0de', validUntil: 1_800_000_090 })
+    expect(mockSendTransaction).not.toHaveBeenCalled()
+  })
+
   it('sends a fee-bump transaction when sponsorSecret is provided', async () => {
     happyPath()
     const sponsorKp = Keypair.random()

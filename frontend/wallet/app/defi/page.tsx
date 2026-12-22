@@ -1,10 +1,10 @@
 /**
  * DeFi overview: what works on testnet, each in a block of its own colour with
  * a piece of the screen that does it, and then what is not built yet, in words
- * only. Cross-chain also runs on mainnet, so there the facts say what is true
- * of it.
+ * only. Cross-chain also runs on mainnet, and Yield is built for it, so there
+ * the words say what is true of them.
  */
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import Link from 'next/link'
 import { ArrowUpRight } from 'lucide-react'
 
@@ -12,7 +12,7 @@ import { FeaturePiece } from '@/components/defi/FeaturePiece'
 import { OnNetwork } from '@/components/defi/OnNetwork'
 import { PerpsLiveProvider, PerpsPanel } from '@/components/defi/PerpsShowcase'
 import { Shout } from '@/components/defi/Shout'
-import { CROSS_CHAIN_TRIED, DEFI_FEATURES, defiFeature, workingScreen, type DefiFeature } from '@/lib/defiFeatures'
+import { CROSS_CHAIN_TRIED, DEFI_FEATURES, OPEN_ON_MAINNET, defiFeature, workingScreen, type DefiFeature } from '@/lib/defiFeatures'
 import { PERPS_MARKETS, leverageWords } from '@/lib/perpsMarkets'
 
 const enter = (step: number) => ({ '--d': step }) as CSSProperties
@@ -23,7 +23,7 @@ const doorOf = (feature: DefiFeature) =>
   workingScreen(feature) && feature.works ? feature.works.label : 'See what it does'
 
 /** A feature at work: what it is, the way in, and a piece of its screen. */
-function FeatureBlock({ slug, ground, title, text }: { slug: string; ground: string; title: string; text: string }) {
+function FeatureBlock({ slug, ground, title, text }: { slug: string; ground: string; title: string; text: ReactNode }) {
   const feature = defiFeature(slug)!
   return (
     <section className={`veil-panel veil-panel--center ${ground}`} aria-label={feature.name}>
@@ -59,14 +59,14 @@ export default function DefiPage() {
               <>
                 <li>Runs on Stellar’s testnet</li>
                 <li>Test dollars only</li>
-                <li>On mainnet, only Cross-chain is built</li>
+                <li>Open on mainnet: {OPEN_ON_MAINNET}</li>
               </>
             }
             mainnet={
               <>
                 <li>Cross-chain takes real USDC, to Veil wallets</li>
                 <li>{CROSS_CHAIN_TRIED}</li>
-                <li>Everything else here runs on testnet</li>
+                <li>Everything but {OPEN_ON_MAINNET} runs on testnet</li>
               </>
             }
           />
@@ -100,8 +100,13 @@ export default function DefiPage() {
       <FeatureBlock
         slug="yield"
         ground="on-teal"
-        title="Where dollars earn, side by side"
-        text="Two Blend lending pools and a DeFindex vault, by estimated rate, each label with the read behind it. A move is two transactions, approved with your passkey once."
+        title="Lend your dollars, earn interest"
+        text={
+          <OnNetwork
+            testnet="Two Blend lending pools and a DeFindex vault, by estimated rate, each label with the read behind it. A move is two transactions, approved with your passkey once."
+            mainnet="Your USDC is lent out through one Blend pool, another team’s contracts, and it can be lost. The rate changes all the time."
+          />
+        }
       />
 
       <section className="veil-later" aria-labelledby="defi-later">

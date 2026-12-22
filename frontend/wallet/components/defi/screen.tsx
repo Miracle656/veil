@@ -1,8 +1,10 @@
 /**
  * Pieces the working DeFi screens share (app/perps, app/agent-limits): figures
- * beside their names, and links to what they name on the testnet explorer.
+ * beside their names, and links to what they name on the network's explorer.
  */
 import type { ReactNode } from 'react'
+
+import { getNetworkName } from '@/lib/network'
 
 export const tabularNums = 'tabular-nums'
 
@@ -12,7 +14,7 @@ export function shortAddress(address: string): string {
 }
 
 export const explorer = (kind: 'tx' | 'contract' | 'account', id: string) =>
-  `https://stellar.expert/explorer/testnet/${kind}/${id}`
+  `https://stellar.expert/explorer/${getNetworkName() === 'mainnet' ? 'public' : 'testnet'}/${kind}/${id}`
 
 /** A label and its value on one line, in a `veil-rows` list. */
 export function Row({ label, children, className = '' }: { label: ReactNode; children: ReactNode; className?: string }) {

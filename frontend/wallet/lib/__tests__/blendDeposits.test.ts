@@ -1,7 +1,7 @@
 /**
  * What went into a Blend position, kept on the device, and the interest it earned.
  */
-import { depositedInto, forgetBlendDeposits, interestEarned, recordDeposit, recordWithdrawnAll } from '../blendDeposits'
+import { depositedInto, forgetBlendDeposits, interestEarned, recordDeposit, recordWithdrawn, recordWithdrawnAll } from '../blendDeposits'
 
 let mockNetwork = 'testnet'
 jest.mock('../network', () => ({ getNetworkName: () => mockNetwork }))
@@ -54,6 +54,24 @@ describe('what went into a Blend position', () => {
     expect(depositedInto('GA', 'CPOOL', 'CUSDC')).toBeNull()
     mockNetwork = 'testnet'
     expect(depositedInto('GA', 'CPOOL', 'CUSDC')).toBe(100n)
+  })
+
+  it('is less what came out when only a part did, so the interest stays right', () => {
+    recordDeposit('GA', 'CPOOL', 'CUSDC', 100n, 0n)
+    recordWithdrawn('GA', 'CPOOL', 'CUSDC', 30n)
+    expect(depositedInto('GA', 'CPOOL', 'CUSDC')).toBe(70n)
+    // Worth 108 before, 78 after: 8 of interest both times.
+    expect(interestEarned(78n, depositedInto('GA', 'CPOOL', 'CUSDC'))).toBe(8n)
+  })
+
+  it('is not known once as much came out as went in, or when it was not known before', () => {
+    recordDeposit('GA', 'CPOOL', 'CUSDC', 100n, 0n)
+    recordWithdrawn('GA', 'CPOOL', 'CUSDC', 100n)
+    expect(depositedInto('GA', 'CPOOL', 'CUSDC')).toBeNull()
+    recordDeposit('GA', 'CPOOL', 'CUSDC', 50n, 8n)
+    expect(depositedInto('GA', 'CPOOL', 'CUSDC')).toBeNull()
+    recordWithdrawn('GA', 'COTHER', 'CUSDC', 1n)
+    expect(depositedInto('GA', 'COTHER', 'CUSDC')).toBeNull()
   })
 
   it('is forgotten with the wallet', () => {
