@@ -46,13 +46,15 @@ const asked = (body: unknown): RequestInit => ({
 })
 
 /** Wait `ms`, or until `signal` says not to. */
-const pause = (ms: number, signal?: AbortSignal) =>
+export const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    signal?.addEventListener('abort', () => {
+    const done = () => {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
       resolve()
-    })
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done)
   })
 
 const chainHex = (chainId: number) => `0x${chainId.toString(16)}`
@@ -60,9 +62,13 @@ const chainHex = (chainId: number) => `0x${chainId.toString(16)}`
 /** Whether the EVM wallet is on `chain` now. */
 const isOnChain = async (provider: Eip1193, chain: SourceChain) => Number(await readEvm(provider, 'eth_chainId')) === chain.chainId
 
+/** The error when it is not. */
+export const onAnotherChain = (chain: SourceChain) =>
+  new Error(`Your EVM wallet is on another chain. Switch it to ${chain.name} and try again.`)
+
 /** Throws when it is not. */
-export async function mustBeOn(provider: Eip1193, chain: SourceChain): Promise<void> {
-  if (!(await isOnChain(provider, chain))) throw new Error(`Your EVM wallet is on another chain. Switch it to ${chain.name} and try again.`)
+async function mustBeOn(provider: Eip1193, chain: SourceChain): Promise<void> {
+  if (!(await isOnChain(provider, chain))) throw onAnotherChain(chain)
 }
 
 /** Throws when `now`, the account the EVM wallet gives, is not `account`, the one the person was shown. */
@@ -113,6 +119,21 @@ export async function connectEvm(provider: Eip1193, attention?: Attention): Prom
   // Some wallets, while locked, answer that there is none. 4100 is EIP-1193's word for it.
   if (!accounts?.[0]) throw new EvmRefused('Your EVM wallet gave no account.', 4100, ask)
   return accounts[0]
+}
+
+/**
+ * Have the person pick which of their accounts Veil may see. Without this a
+ * wallet goes on giving the one it gave before, whichever is open in it.
+ */
+export async function pickAccount(provider: Eip1193, attention?: Attention): Promise<void> {
+  const ask: Ask = { kind: 'connect', what: 'pick the account that sent it' }
+  try {
+    await askPerson(provider, ask, { method: 'wallet_requestPermissions', params: [{ eth_accounts: {} }] }, attention)
+  } catch (error: unknown) {
+    // Answers that only the person, or a wallet that is open, can give (EIP-1193, EIP-1474).
+    if (!(error instanceof EvmRefused) || [4001, 4100, -32002].includes(error.code ?? 0)) throw error
+    throw new Error('Your EVM wallet does not let Veil ask for another account. Connect that account to Veil in the wallet itself, then look again.')
+  }
 }
 
 async function readUint(provider: Eip1193, to: string, data: string): Promise<bigint> {
@@ -488,7 +509,7 @@ type Refusal = { error?: string; code?: string; retryAt?: string; setup?: boolea
  *   'recipient-refused'      with `recipient`, who the transfer is for, and
  *                            `setup` when setUpWallet can put that wallet there
  *   'delivery-failed'        tried and failed on Stellar: ask again at `retryAt`
- *   'delivery-failed-twice'  Veil will not try it again
+ *   'delivery-failed-twice'  Veil will not try it again by itself
  *   'chain-closed'           Veil is not delivering from that chain now
  *   'android-wallet'         the wallet was made in the Android app, and the
  *                            person has not said they can open it there
@@ -499,7 +520,8 @@ type Refusal = { error?: string; code?: string; retryAt?: string; setup?: boolea
  *   'setup-closed'           Veil is not setting wallets up now, and still delivers
  *   'setup-failed'           the wallet was not set up: try again in a few minutes
  *   an AccountNeed           the spending account it is for cannot take USDC now.
- *                            It can be asked for again once that has changed
+ *                            It can be asked for again once that has changed, or
+ *                            at `retryAt` when a delivery has failed over it
  */
 export class DeliveryRefused extends Error {
   /** When Veil will try the transfer again. */
@@ -566,9 +588,11 @@ type Waiting = {
 }
 
 /** How long to wait after Veil's server could not answer: longer each time in a row, then 30 seconds. */
-const BACKOFF_MS = [5_000, 10_000, 20_000, 30_000]
+export const BACKOFF_MS = [5_000, 10_000, 20_000, 30_000]
+/** How long to wait for a transfer before it is left for later. */
+export const WAIT_MS = 30 * 60_000
 /** Answers that pass: too many questions, the network out of reach, Veil busy or closed for now, or no answer in time. */
-const PASSING = [429, 502, 503, 504]
+export const PASSING = [429, 502, 503, 504]
 
 /**
  * Ask every `intervalMs` until it is delivered, and then forget it for
@@ -584,7 +608,7 @@ export async function waitForDelivery(
   {
     signal,
     intervalMs = 5000,
-    timeoutMs = 30 * 60_000,
+    timeoutMs = WAIT_MS,
     network = 'testnet',
     walletKey,
     fetchImpl = fetch,

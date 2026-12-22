@@ -887,7 +887,8 @@ describe('who Veil delivers to on mainnet', () => {
       }
     })
 
-    // Breaks: Veil pays to deliver to accounts for anybody who asks.
+    // Breaks: Veil delivers to an account that comes with no Veil wallet. The wallet and the passkey named are public,
+    // so they do not prove that the account is that wallet's own: the route cannot tell, and does not say it can.
     it('is refused, unread, without a wallet to go with it, and to a wallet that is not the passkey’s', async () => {
       const { account, own, there } = person()
       const { reads, send } = stellar(there)
@@ -939,18 +940,55 @@ describe('who Veil delivers to on mainnet', () => {
       expect((await deliver(own)).body.error).toMatch(/^The network refused the delivery/)
     })
 
-    it('is told the same when the delivery then fails on Stellar, which still counts as a failure', async () => {
+    // Breaks: they turn USDC on as told, ask again, and only then hear that Veil waits an hour, or will not try at all.
+    it('is told the same when the delivery then fails on Stellar, with when Veil tries again, and that it will not after a second one', async () => {
       const { account, own, there } = person()
       const { send, state } = stellar({ ...there, outcome: 'FAILED' })
-      state.onPoll = () => {
+      const turnOff = () => {
         state.spending = { [account]: null }
       }
+      const turnOn = () => {
+        state.spending = { [account]: { room: 1_000 } }
+      }
+      state.onPoll = turnOff
       quiet()
       attested(mainnetMessage({ recipient: account }))
-      expect(await deliver(own)).toMatchObject({ status: 422, body: { code: 'usdc-off' } })
-      state.spending = { [account]: { room: 1_000 } }
-      expect(await deliver(own)).toMatchObject({ status: 409, body: { code: 'delivery-failed' } })
+      const once = {
+        status: 422,
+        body: {
+          error: `Veil tried to deliver this transfer and it failed on Stellar. ${OFF} ${KEPT}`,
+          code: 'usdc-off',
+          recipient: account,
+          retryAt: new Date(clock + HOUR_MS).toISOString(),
+        },
+      }
+      expect(await deliver(own)).toEqual(once)
+      // Asked again with it still off, and with it on.
+      expect(await deliver(own)).toEqual(once)
+      turnOn()
+      expect(await deliver(own)).toMatchObject({ status: 409, body: { code: 'delivery-failed', retryAt: once.body.retryAt } })
       expect(send).toHaveBeenCalledTimes(1)
+
+      // The hour is over: only the account stands in the way.
+      pass(HOUR_MS)
+      turnOff()
+      expect(await deliver(own)).toEqual({ status: 422, body: { error: `${OFF} ${KEPT}`, code: 'usdc-off', recipient: account } })
+      turnOn()
+      const twice = {
+        status: 422,
+        body: {
+          error:
+            'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again by itself. ' +
+            `${OFF} Circle keeps your transfer.`,
+          code: 'usdc-off',
+          recipient: account,
+        },
+      }
+      expect(await deliver(own)).toEqual(twice)
+      expect(await deliver(own)).toEqual(twice)
+      turnOn()
+      expect(await deliver(own)).toMatchObject({ status: 409, body: { code: 'delivery-failed-twice' } })
+      expect(send).toHaveBeenCalledTimes(2)
     })
 
     it('is said to have been paid already whoever asks, without being read', async () => {
@@ -1474,7 +1512,7 @@ describe('a mainnet delivery that fails on Stellar', () => {
     retryAt: new Date(at + HOUR_MS).toISOString(),
   })
   const failedTwice = {
-    error: 'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again.',
+    error: 'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again by itself.',
     code: 'delivery-failed-twice',
     hash: SENT,
   }

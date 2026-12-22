@@ -33,6 +33,9 @@
  *   trustline is not fully authorised, 'usdc-full' it has no room left. It is
  *   read again before each delivery, and once more when one fails, so nothing is
  *   sent to an account that cannot take it, and the transfer can be asked for again.
+ *   When a delivery failed before, the answer says so too, with `retryAt` after one.
+ *   The wallet and the passkey named are public, and the ledger does not say which
+ *   account goes with which wallet: naming them does not prove that it is theirs.
  *
  * Two more questions are asked there before a burn. `walletKey` is the wallet's
  * passkey public key as hex; it goes in the body, never in the address.
@@ -359,21 +362,28 @@ type Failed = { count: number; at: number; hash: string }
 /** Mainnet transfers whose delivery failed on Stellar, by nonce. Kept in memory: a restart forgets them. */
 const failures = new Map<string, Failed>()
 
+const FAILED_ONCE = 'Veil tried to deliver this transfer and it failed on Stellar.'
+const FAILED_TWICE =
+  'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again by itself.'
+const retryAt = ({ at }: Failed) => new Date(at + FAILED_WAIT_MS).toISOString()
+
 /** The refusal for a transfer that failed `count` times, the last at `at`, as the transaction `hash`. */
-function failedRefusal({ count, at, hash }: Failed): Response {
-  if (count >= 2) {
-    const error = 'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again.'
-    return json({ error, code: 'delivery-failed-twice', hash }, 409)
-  }
-  const error = 'Veil tried to deliver this transfer and it failed on Stellar.'
-  return json({ error, code: 'delivery-failed', hash, retryAt: new Date(at + FAILED_WAIT_MS).toISOString() }, 409)
+function failedRefusal(failed: Failed): Response {
+  const { count, hash } = failed
+  if (count >= 2) return json({ error: FAILED_TWICE, code: 'delivery-failed-twice', hash }, 409)
+  return json({ error: FAILED_ONCE, code: 'delivery-failed', hash, retryAt: retryAt(failed) }, 409)
+}
+
+/** The failures for which a mainnet transfer is not tried now, or null when it may be. */
+function heldBack(nonce: string): Failed | null {
+  const failed = failures.get(nonce)
+  return !failed || (failed.count < 2 && Date.now() >= failed.at + FAILED_WAIT_MS) ? null : failed
 }
 
 /** Why a mainnet transfer that failed before is not tried now, or null when it may be. */
 function failedBefore(nonce: string): Response | null {
-  const failed = failures.get(nonce)
-  if (!failed || (failed.count < 2 && Date.now() >= failed.at + FAILED_WAIT_MS)) return null
-  return failedRefusal(failed)
+  const failed = heldBack(nonce)
+  return failed && failedRefusal(failed)
 }
 
 /** Remember that delivering mainnet transfer `nonce` failed, as `hash`, and say so. */
@@ -497,10 +507,15 @@ const transaction = (network: CctpNetwork, source: Account, op: xdr.Operation) =
 const saysUsed = (sim: rpc.Api.SimulateTransactionResponse) =>
   rpc.Api.isSimulationSuccess(sim) && !!sim.result && scValToNative(sim.result.retval) === true
 
-const refusedRecipient = (recipient: string, { reason, setup, code }: Extract<RecipientCheck, { ok: false }>) => {
+/** `nonce` is that of the transfer, when it is one that Veil will not deliver there now. */
+const refusedRecipient = (recipient: string, { reason, setup, code }: Extract<RecipientCheck, { ok: false }>, nonce?: string) => {
+  const body = { error: reason, code: code ?? 'recipient-refused', recipient, setup }
+  if (!isAccountNeed(code)) return json(body, 422)
   // Only a transfer that has left already is refused here for what its account needs.
-  const kept = ' Nothing is lost: Circle keeps your transfer, and Veil can deliver it once the account can take it.'
-  return json({ error: isAccountNeed(code) ? reason + kept : reason, code: code ?? 'recipient-refused', recipient, setup }, 422)
+  const failed = nonce === undefined ? null : heldBack(nonce)
+  if (failed && failed.count >= 2) return json({ ...body, error: `${FAILED_TWICE} ${reason} Circle keeps your transfer.` }, 422)
+  const kept = `${reason} Nothing is lost: Circle keeps your transfer, and Veil can deliver it once the account can take it.`
+  return json(failed ? { ...body, error: `${FAILED_ONCE} ${kept}`, retryAt: retryAt(failed) } : { ...body, error: kept }, 422)
 }
 
 type Asked = {
@@ -719,7 +734,7 @@ export async function POST(req: Request) {
   const accountRefusal = async (): Promise<Response | null> => {
     if (network !== 'mainnet' || !toAccount) return null
     const now = await checkRecipient(recipient, network, server, walletKey, true, { wallet, units }).catch(() => null)
-    return now && !now.ok && isAccountNeed(now.code) ? refusedRecipient(recipient, now) : null
+    return now && !now.ok && isAccountNeed(now.code) ? refusedRecipient(recipient, now, nonce) : null
   }
   const alreadyDelivered = () => json({ status: 'already-delivered', recipient, amount, android })
   const isNonceUsed = () =>
@@ -733,7 +748,7 @@ export async function POST(req: Request) {
       const verdict = await (used ? reading.catch(() => null) : reading)
       if (verdict?.ok && !toAccount) android = verdict.android
       if (used) return alreadyDelivered()
-      if (verdict && !verdict.ok) return refusedRecipient(recipient, verdict)
+      if (verdict && !verdict.ok) return refusedRecipient(recipient, verdict, nonce)
       // Before the failures: a transfer that failed because it expired needs attesting again, not an hour's wait.
       if (key && expired(first.latestLedger)) return await attestAgain(nonce)
       const failed = failedBefore(nonce)
@@ -798,6 +813,7 @@ export async function POST(req: Request) {
           const after = await server.simulateTransaction(build(isNonceUsed())).catch(() => null)
           if (after && saysUsed(after)) return alreadyDelivered()
           if (after && expired(after.latestLedger)) return await attestAgain(nonce)
+          // It counts as a failure whatever the reason, which the account may be.
           const failure = deliveryFailed(nonce, sent.hash, done.status)
           return (await accountRefusal()) ?? failure
         }

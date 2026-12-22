@@ -16,7 +16,7 @@ import {
   type CctpNetwork,
   type SourceChain,
 } from '../cctp'
-import type { Eip1193 } from '../evmWallets'
+import { evmErrorMessage, type Eip1193 } from '../evmWallets'
 import { BURN_EVENT, LOOK_BACK_DAYS, MAX_QUESTIONS, MOST_FOUND, findTransfers, readBurn, type BurnLog } from '../findTransfers'
 
 const ACCOUNT = '0x1111111111111111111111111111111111111111'
@@ -194,7 +194,7 @@ describe('looking for transfers', () => {
       },
     ])
     expect(burns).toEqual([
-      { hash: hashOf((HEAD - DAY) * 10), amount: 1_000_000n, recipient: WALLET, leftAt: new Date(timeOf(HEAD - DAY)) },
+      { hash: hashOf((HEAD - DAY) * 10), amount: 1_000_000n, parts: 1, recipients: [WALLET], leftAt: new Date(timeOf(HEAD - DAY)) },
     ])
     expect(since).toEqual(new Date(timeOf(HEAD - SPAN)))
     expect(ended).toBe('all')
@@ -243,7 +243,7 @@ describe('looking for transfers', () => {
 
   it('throws when the wallet refuses even the smallest piece, rather than saying there is nothing', async () => {
     const { provider, ranges } = evm({ most: 100 })
-    await expect(look(provider)).rejects.toThrow('Your EVM wallet would not let Veil look through its transfers on Base.')
+    await expect(look(provider)).rejects.toThrow('Your EVM wallet would not let Veil look through its transfers on Base. Use the transaction below instead.')
     expect(ranges.length).toBeLessThan(MAX_QUESTIONS)
   })
 
@@ -298,9 +298,9 @@ describe('looking for transfers', () => {
 
   it('throws at once when the wallet is locked or lets go of Veil', async () => {
     const { provider, ranges, state } = evm()
-    const locked = Object.assign(new Error('Unauthorized'), { code: 4100 })
-    state.refuse = locked
-    await expect(look(provider)).rejects.toBe(locked)
+    state.refuse = Object.assign(new Error('Unauthorized'), { code: 4100 })
+    const error = await look(provider).then(() => null, (e: unknown) => e)
+    expect(evmErrorMessage(error)).toBe('Your EVM wallet is locked, or no longer connected to Veil. Open it, unlock it and try again.')
     expect(ranges).toHaveLength(1)
   })
 
@@ -316,7 +316,7 @@ describe('looking for transfers', () => {
       ],
     })
     const { burns } = await look(provider)
-    expect(burns.map(({ hash, amount, recipient }) => [hash, amount, recipient])).toEqual([
+    expect(burns.map(({ hash, amount, recipients }) => [hash, amount, ...recipients])).toEqual([
       [mine.transactionHash, 2_500_000n, SPENDING],
     ])
   })
@@ -332,10 +332,66 @@ describe('looking for transfers', () => {
     expect(since).toEqual(new Date(timeOf(HEAD - 49_999)))
   })
 
-  it('counts a transaction once, as Veil delivers by the transaction', async () => {
+  // Breaks: the person is told their account was looked through, and the one they miss is left out in silence.
+  it('says it gives only the newest when it leaves one out, however far back one answer goes', async () => {
+    const logs = [1, 2, 3, 4, 5, 6].map((i) => burnLog({ block: HEAD - i * 100 }))
+    const six = await look(evm({ logs }).provider)
+    expect(six.burns).toHaveLength(MOST_FOUND)
+    expect(six.ended).toBe('enough')
+    expect((await look(evm({ logs: logs.slice(0, 5) }).provider)).ended).toBe('all')
+  })
+
+  // Breaks: the line shows the amount of one of them, and never mentions the other.
+  it('counts a transaction once, with all it sends to this wallet, as Veil delivers by the transaction', async () => {
     const hash = hashOf(7)
-    const { provider } = evm({ logs: [burnLog({ index: 1, hash }), burnLog({ index: 5, hash, amount: 3_000_000n })] })
-    expect((await look(provider)).burns.map(({ hash }) => hash)).toEqual([hash])
+    const one = burnLog({ index: 1, hash })
+    const { provider } = evm({ logs: [one, burnLog({ index: 5, hash, amount: 3_000_000n }), one, burnLog()] })
+    const { burns } = await look(provider)
+    expect(burns.map(({ hash, amount, parts }) => [hash, amount, parts])).toEqual([
+      [hash, 4_000_000n, 2],
+      [burnLog().transactionHash, 1_000_000n, 1],
+    ])
+  })
+
+  describe('when a question about the account, the chain or a block fails', () => {
+    /** An EVM wallet whose `method` fails from the `nth` time on, `times` times, with `error`. */
+    const failing = (method: string, nth: number, times: number, error: unknown) => {
+      const wallet = evm({ most: 50_000, logs: [burnLog()] })
+      let seen = 0
+      const provider: Eip1193 = {
+        request: async (question) => {
+          if (question.method === method) {
+            seen += 1
+            if (seen >= nth && seen < nth + times) throw error
+          }
+          return wallet.provider.request(question)
+        },
+      }
+      return provider
+    }
+
+    // Breaks: one passing failure late in the look throws away every transfer already found.
+    it.each([
+      ['eth_accounts', 5],
+      ['eth_chainId', 5],
+      ['eth_getBlockByNumber', 1],
+    ])('asks %s once more, and keeps what it has found', async (method, nth) => {
+      const { burns, ended } = await look(failing(method, nth, 1, new Error('Internal error')))
+      expect(burns).toHaveLength(1)
+      expect(ended).toBe('all')
+    })
+
+    // Breaks: the person reads the provider's own words, which say nothing they can do.
+    it.each<[string, unknown]>([
+      ['eth_getBlockByNumber', { code: -32603, message: 'Internal JSON-RPC error.' }],
+      ['eth_getBlockByNumber', new TypeError('Failed to fetch')],
+      ['eth_chainId', new Error('Internal error')],
+      ['eth_accounts', new Error('Internal error')],
+      ['eth_getLogs', { code: 4900, message: 'Disconnected' }],
+    ])('says what to do when %s goes on failing', async (method, error) => {
+      const thrown = await look(failing(method, 1, 99, error)).then(() => null, (e: unknown) => e)
+      expect(evmErrorMessage(thrown)).toBe('Your EVM wallet could not read Base just now. Try again, or use the transaction below.')
+    })
   })
 
   it('uses the time in the log when there is one, and does without when the block cannot be read', async () => {

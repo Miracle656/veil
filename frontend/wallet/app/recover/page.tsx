@@ -16,7 +16,7 @@ import {
   rpc as SorobanRpc, Contract, TransactionBuilder, BASE_FEE,
   Account, Keypair, scValToNative,
 } from '@stellar/stellar-sdk'
-import { deriveP256KeyPair } from '@/lib/recovery'
+import { deriveP256KeyPair, phraseSpendingKey, plainPhrase } from '@/lib/recovery'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
@@ -237,8 +237,8 @@ export default function RecoverPage() {
       wrongAddress(walletAddress)
       return
     }
-    const mnemonic = mnemonicInput.trim()
-    if (mnemonic.split(/\s+/).length !== 12) {
+    const mnemonic = plainPhrase(mnemonicInput)
+    if (wordsIn(mnemonic) !== 12) {
       const count = wordsIn(mnemonic)
       putRight('phrase', `The phrase has 12 words. You typed ${count}.`)
       return
@@ -294,6 +294,9 @@ export default function RecoverPage() {
         throw new Error('Those 12 words do not open this wallet. Check each word, their order, and the address.')
       }
 
+      // Before anything is stored, as it may have to ask Stellar.
+      const spending = await phraseSpendingKey(mnemonicInput, network.horizonUrl)
+
       // Store in storage
       walletLocal.setItem('invisible_wallet_address',    walletAddress)
       walletLocal.setItem('invisible_wallet_key_id',     PHRASE_KEY_ID)
@@ -301,10 +304,7 @@ export default function RecoverPage() {
       walletSession.setItem('invisible_wallet_address', walletAddress)
       walletSession.setItem('invisible_wallet_recovery_private_key', bufferToHex(privateKey))
 
-      // Derive deterministic fee-payer from the mnemonic seed
-      const seed = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(mnemonic))
-      const derivedFeePayer = Keypair.fromRawEd25519Seed(Buffer.from(new Uint8Array(seed).slice(0, 32)))
-      adoptPhraseFeePayer(derivedFeePayer)
+      adoptPhraseFeePayer(spending.key, { asTyped: spending.asTyped })
 
       setStep('done')
       setTimeout(() => router.push('/dashboard'), 800)
