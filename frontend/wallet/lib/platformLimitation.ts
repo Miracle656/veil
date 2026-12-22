@@ -39,6 +39,23 @@ export const WALLET_SETUP_LIMITATION_MESSAGE =
   'This permanently links your wallet to this website. You will not be able to sign transactions for this wallet from the mobile app.'
 
 /**
+ * Bringing USDC in from another chain (app/receive/other-chain) to a wallet
+ * made in the Android app: what is said before anything else, the question it
+ * asks, what a yes needs, the way out for a no, and what is said on arrival.
+ */
+export const APP_WALLET_DEPOSIT = {
+  notice:
+    'This wallet was made in the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.',
+  question: 'Can you open this wallet in the app on your phone?',
+  yes: 'Receiving it needs no XLM. Sending it on from the app takes a little.',
+  no: 'Without the app, you could not spend the USDC. Make a wallet on this website instead, and bring your USDC to that one.',
+  /** After the address of the web wallet, said by the page. */
+  how: 'This browser already has a wallet, so use another browser, or another browser profile. Open {address} there and press Create wallet.',
+  arrived: 'Open the Veil app on your phone to use it.',
+  notListed: 'If the app does not list USDC yet, open Receive there and tap Enable USDC. It takes a little XLM.',
+} as const
+
+/**
  * Shown when sign-in or signing fails because the wallet was created/deployed on the other platform.
  */
 export const WRONG_PLATFORM_ERROR_MESSAGE =

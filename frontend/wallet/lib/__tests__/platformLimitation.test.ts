@@ -5,6 +5,7 @@ Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: tr
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import {
+  APP_WALLET_DEPOSIT,
   PLATFORM_NAME,
   OTHER_PLATFORM_NAME,
   WALLET_CREATION_LIMITATION_MESSAGE,
@@ -37,6 +38,7 @@ describe('platformLimitation (web)', () => {
         FIRST_SPEND_LIMITATION_MESSAGE,
         WALLET_SETUP_LIMITATION_MESSAGE,
         WRONG_PLATFORM_ERROR_MESSAGE,
+        ...Object.values(APP_WALLET_DEPOSIT),
       ].join(' ')
 
       // Must never use jargon in user-facing text

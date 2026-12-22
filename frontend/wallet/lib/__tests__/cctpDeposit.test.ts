@@ -196,13 +196,77 @@ describe('a deposit to Stellar mainnet', () => {
     expect(parseForwardRecipient(burn.hookData)).toBe(WALLET)
   })
 
+  describe('to a wallet made in the Android app', () => {
+    const IN_APP: cctp.RecipientCheck = { ok: false, reason: cctp.MADE_IN_ANDROID_APP, code: 'android-wallet' }
+    const NOT_THEIRS = 'This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.'
+    const CHANGED = 'What Veil found about this wallet has changed, so no USDC was sent. Press Send to check it again.'
+    const yes = { walletKey: POINT, opensInApp: WALLET }
+    /** Veil's server, giving each of `verdicts` in turn, and then the last again. */
+    const inTurn = (...verdicts: cctp.RecipientCheck[]) => {
+      const left = [...verdicts]
+      return jest.fn((url: string, init?: RequestInit) => veil(left.length > 1 ? left.shift()! : left[0])(url, init))
+    }
+
+    it('burns for it once the person has said they can open that wallet there, asking again after the approval', async () => {
+      const { provider, sent } = fakeWallet(0n)
+      const fetchImpl = veil(IN_APP)
+      await send(provider, fetchImpl, yes)
+      expect(sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc, BASE_MAINNET.tokenMessenger])
+      expect(parseForwardRecipient(decodeDepositForBurnWithHook(sent[1].data).hookData)).toBe(WALLET)
+      const question = { action: 'check-recipient', recipient: WALLET, walletKey: POINT, sourceDomain: 6 }
+      expect(fetchImpl.mock.calls.map(([, init]) => bodyOf(init))).toEqual([question, question])
+    })
+
+    // Breaks: a yes that was never given, or was given about another wallet, burns USDC.
+    it.each([
+      ['they were not asked', { walletKey: POINT }],
+      ['they gave no yes', { walletKey: POINT, opensInApp: null }],
+      ['their yes was for another address', { walletKey: POINT, opensInApp: 'CB2HMWD2GRCOFKZ6ETPACWPO4GE4C4BQUEDEYSLLFNUHZLZWT4EDSNBB' }],
+      ['this browser has no passkey to send', { opensInApp: WALLET }],
+    ])('asks nothing of the EVM wallet when %s', async (_case, more) => {
+      const { provider } = fakeWallet(0n)
+      const refused = send(provider, veil(IN_APP), more)
+      await expect(refused).rejects.toMatchObject({
+        code: 'android-wallet',
+        message: `${cctp.MADE_IN_ANDROID_APP} No USDC was sent. Press Send to check it again.`,
+      })
+      expect(provider.request).not.toHaveBeenCalled()
+    })
+
+    // Breaks: the yes to one question is taken for a yes to whatever the server says next.
+    const others: [string, cctp.RecipientCheck, string][] = [
+      ["does not answer to this browser's passkey", { ok: false, reason: NOT_THEIRS }, NOT_THEIRS],
+      ['has no passkey here', { ok: false, reason: 'This browser has no passkey for this wallet.', code: 'no-passkey' }, 'no passkey for this wallet'],
+      ['is not set up yet', { ok: false, reason: 'This wallet is not set up on Stellar mainnet yet.', setup: true }, 'not set up'],
+      ['comes from a closed chain', { ok: false, reason: 'Veil is not taking deposits from that chain right now.', code: 'chain-closed' }, 'not taking deposits'],
+      ['is one for this website after all', { ok: true }, CHANGED],
+    ]
+    it.each(others)('burns nothing with a yes when the wallet %s', async (_case, verdict, words) => {
+      const first = fakeWallet(0n)
+      await expect(send(first.provider, veil(verdict), yes)).rejects.toThrow(words)
+      expect(first.provider.request).not.toHaveBeenCalled()
+
+      // And when that is only so once they have approved: the approval went, the burn does not.
+      const later = fakeWallet(0n)
+      await expect(send(later.provider, inTurn(IN_APP, verdict), yes)).rejects.toThrow(words)
+      expect(later.sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc])
+    })
+
+    it('burns nothing when the server cannot be asked again after the approval', async () => {
+      const { provider, sent } = fakeWallet(0n)
+      const fetchImpl = offline().mockImplementationOnce(veil(IN_APP))
+      await expect(send(provider, fetchImpl, yes)).rejects.toThrow(NO_CONNECTION)
+      expect(sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc])
+    })
+  })
+
   // Breaks: the USDC is burned, and Veil's server then refuses to deliver it.
   it.each([
     ['will not deliver to the recipient', { ok: false, reason: 'This address is not a Veil wallet, and on mainnet Veil delivers only to Veil wallets.' }],
     ['has still to set the wallet up', { ok: false, reason: 'This wallet is not set up on Stellar mainnet yet.', setup: true }],
     [
       'says the wallet was made in the Android app',
-      { ok: false, reason: 'This wallet was made in the Android app and can only be moved from there.', code: 'android-wallet' },
+      { ok: false, reason: 'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.', code: 'android-wallet' },
     ],
   ] as const)('asks nothing of the EVM wallet when Veil %s', async (_case, verdict) => {
     const { provider } = fakeWallet(0n)

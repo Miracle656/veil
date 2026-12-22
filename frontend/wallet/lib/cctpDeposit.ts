@@ -162,7 +162,7 @@ export const offeredChains = (info: DeliveryInfo): readonly SourceChain[] =>
 
 /**
  * Whether Veil will deliver a deposit to `recipient` on `network`: on mainnet
- * only to Veil wallets made for the web (checkRecipient in lib/cctp.ts), asked
+ * a yes only for Veil wallets made for the web (checkRecipient in lib/cctp.ts), asked
  * of Veil's server with the wallet's passkey `walletKey`, and with the chain
  * it would come from. `setup` on a refusal means the wallet is not there yet
  * and setUpWallet can put it there, and `code` that the address is not why.
@@ -295,6 +295,14 @@ export type DepositStep = 'approving' | 'burning'
  * `recipient` from `chain`, with `walletKey`. A refusal throws, and nothing is
  * sent: a wallet that is not there yet is refused too, so set it up first.
  *
+ * One refusal the person can answer for. A wallet made in the Android app is
+ * spent from there, so it goes on when `opensInApp` is this very `recipient`:
+ * they were asked, and said they can open that wallet in the app. The server
+ * still has to say it is such a wallet, and that it answers to `walletKey`. If
+ * it says anything else by then, even yes, what they agreed to has changed, and
+ * nothing is sent. As an approval waits for them as long as they like, it is
+ * asked once more after one.
+ *
  * `attention` can stop it while the EVM wallet waits for the person, which
  * throws Stopped. The wallet still has the request, and the person may answer
  * it there: `onLeft` hears it when they do, with the hash of what they sent or
@@ -318,21 +326,31 @@ export async function sendDeposit(opts: {
   network?: CctpNetwork
   /** The wallet's passkey public key as hex, for the mainnet check of `recipient`. */
   walletKey?: string | null
+  /** The address of the wallet the person has just said they can open in the Android app, on mainnet. */
+  opensInApp?: string | null
   /** How Veil's server is asked about the recipient, on mainnet. */
   fetchImpl?: Fetch
 }): Promise<string> {
   const { provider, chain, from, wallet, recipient, amount, feeBps, onStep, sleep = pause, network = 'testnet' } = opts
-  const { attention, onSent, onLeft } = opts
+  const { attention, onSent, onLeft, walletKey, opensInApp } = opts
   const fast = feeBps === null ? null : { maxFee: fastMaxFee(amount, feeBps) }
   const data = encodeDepositForBurnWithHook(depositBurn(chain, recipient, amount, fast, network))
   const refusal = burnRefusal(data, { chain, recipient, amount, network })
   if (refusal) throw new Error(refusal)
-  if (network === 'mainnet') {
-    const answer = await checkDeliveryRecipient(recipient, network, opts.fetchImpl ?? fetch, opts.walletKey, chain.domain)
-    if (!answer.ok) {
-      throw new DeliveryRefused(answer.reason, 422, answer.code ?? (answer.setup ? undefined : 'recipient-refused'))
+  /** Throws unless a burn for `recipient` may be sent, by what Veil's server says now. */
+  const checkAgain = async () => {
+    const answer = await checkDeliveryRecipient(recipient, network, opts.fetchImpl ?? fetch, walletKey, chain.domain)
+    if (answer.ok) {
+      if (opensInApp) throw new Error('What Veil found about this wallet has changed, so no USDC was sent. Press Send to check it again.')
+      return
     }
+    if (answer.code === 'android-wallet') {
+      if (walletKey && opensInApp === recipient) return
+      throw new DeliveryRefused(`${answer.reason} No USDC was sent. Press Send to check it again.`, 422, answer.code)
+    }
+    throw new DeliveryRefused(answer.reason, 422, answer.code ?? (answer.setup ? undefined : 'recipient-refused'))
   }
+  if (network === 'mainnet') await checkAgain()
 
   const allowance = await readUint(provider, chain.usdc, encodeAllowance(from, chain.tokenMessenger))
   if (allowance < amount) {
@@ -348,6 +366,7 @@ export async function sendDeposit(opts: {
       (answer) => answer.then((late) => onLeft?.('approving', late as string), () => onLeft?.('approving', null)),
     )) as string
     await confirmed(provider, chain, approval, sleep)
+    if (network === 'mainnet' && opensInApp) await checkAgain()
   }
   onStep('burning')
   /** Wait for the burn to be mined. One that failed moved nothing, so it is not kept. */
@@ -382,7 +401,7 @@ export async function sendDeposit(opts: {
   return hash
 }
 
-/** `android`: it went to a wallet made in the Android app, which moves it from there. */
+/** `android`: it went to a wallet made in the Android app, which spends it from there. */
 export type Delivered =
   | { status: 'delivered'; hash: string; recipient: string; amount: string; feeXlm: number; android?: true }
   | { status: 'already-delivered'; recipient: string; amount: string; android?: true }
@@ -400,8 +419,8 @@ type Refusal = { error?: string; code?: string; retryAt?: string; setup?: boolea
  *   'delivery-failed'        tried and failed on Stellar: ask again at `retryAt`
  *   'delivery-failed-twice'  Veil will not try it again
  *   'chain-closed'           Veil is not delivering from that chain now
- *   'android-wallet'         the wallet was made in the Android app, so it is not
- *                            one to bring USDC to from here
+ *   'android-wallet'         the wallet was made in the Android app, and the
+ *                            person has not said they can open it there
  *   'no-passkey'             this browser has no passkey for the wallet
  *   'wrong-site'             this page is not at the web wallet's own address
  *   'busy'                   ask again in a few seconds

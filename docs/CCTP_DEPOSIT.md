@@ -207,12 +207,28 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   Anything else is refused, and nothing is sent. Accounts (G… and M…) are
   refused too, even one that trusts Circle's USDC: they need a trustline when
   the delivery lands, and Veil wallets do not.
-- **A wallet made in the Android app is told apart.** It keeps the Android app's
-  origin and is moved from there, so the page burns nothing for it, and says
-  why: "This wallet was made in the Android app and can only be moved from
-  there." (`code: 'android-wallet'`). What wallet setup reads back is held to
-  the same rule. A transfer already burned to such a wallet is still delivered:
-  the answer says `android: true`, and the page says to move it in the app.
+- **A wallet made in the Android app is asked about first.** It keeps the Android
+  app's origin, so its USDC is spent from the app and never from this website.
+  The route still answers no, with `code: 'android-wallet'`, and only once the
+  passkey sent is found among the wallet's signers. The page then goes on to the
+  check, and says so before anything else: the wallet was made in the Veil app
+  on Android, the USDC will arrive in it, and it is spent from the app. It asks
+  one question, whether the person can open this wallet in the app on their
+  phone. Nothing is chosen to begin with, Confirm stays off until they say yes,
+  and the answer is never kept: every check asks again. With a no, the page
+  tells them not to send here, and to make a wallet on this website, in another
+  browser or browser profile, as each holds one wallet.
+
+  The yes is for one address. `sendDeposit` takes it as `opensInApp`, and goes
+  on only when the route says `android-wallet` about that same address, for the
+  passkey this browser sent. Every other refusal stops it as before, and so does
+  a plain yes from the route, as that is not what the person agreed to. It asks
+  before the approval, and once more after one, just before the burn.
+
+  Wallet setup is not part of this: a wallet it finds was made in the app is
+  refused, and nothing is sent. A transfer already burned to such a wallet is
+  delivered: the answer says `android: true`, and the page sends the person to
+  the app, not to Home ([in the app](#spending-it-in-the-android-app)).
 - **A new wallet is set up first, at Veil's cost.** A wallet's address comes
   from the mainnet factory and its passkey's public key, so a person has it
   before the wallet is on Stellar. No USDC is sent to it until then: the route
@@ -323,6 +339,26 @@ the caller's.
   `code: 'android-wallet'`, or `code: 'recipient-refused'` when the wallet there
   is not one Veil can sign for; 502, `code: 'setup-failed'`; 503,
   `code: 'busy'`.
+
+### Spending it in the Android app
+
+Read in the app's code (`frontend/mobile`) on 22 December, not tried with real
+USDC. `sendAssetFromContract` in `lib/contractSpend.ts` sends any asset out of
+the wallet's own address (C…) with the passkey, and needs no trustline for it.
+Send uses it, and `spendAsset` in `lib/spendAsset.ts`, which cash-out and bills
+use, takes from that address first when it covers the amount. What it needs:
+
+- **A little XLM in the spending account (G…).** That account pays the network
+  fee, so it has to exist (1 XLM reserve) and have a little to spare. Without it
+  nothing can be sent. Cash-out and bills then say how much XLM is missing, and
+  where to send it.
+- **USDC switched on, for the app to list it.** The app's balances and Send list
+  only the assets the spending account has a trustline for, and add what the
+  wallet's own address holds of those. Without a USDC trustline, USDC in the
+  wallet is there but not listed. Receive, then Enable USDC, adds it. It needs
+  about 0.6 XLM, 0.5 of it a reserve that can be had back. The page says this
+  when the USDC has arrived.
+- **The app on mainnet, with this wallet open**, on a phone that has its passkey.
 
 ### Circle's contracts and the chains
 
@@ -527,7 +563,8 @@ keeps the message, and it can be delivered later.
   other contract, is refused.
 - A wallet signs only where it was made for: one made in the Android app from
   that app, and one set up from the web from https://app.useveilapp.xyz. The
-  page takes deposits only for the second, and says so for the first.
+  page takes deposits for the first only once the person says they can open it in
+  the app. It cannot check that for them.
 - A pasted transfer to another Veil wallet that is not on Stellar yet is
   refused, and the page says whose it is. It can be delivered from that wallet's
   own page, which has it set up first.
@@ -558,8 +595,8 @@ keeps the message, and it can be delivered later.
   answered the Fast fees in the table, and 0 for Standard.
 - **The wallets there are.** On 22 December the factory had made 20 wallets, all
   with Veil's own site. 7 keep the web origin, and 13 the Android app's. A
-  deposit from the page is for the first kind only; a transfer already burned is
-  delivered to both.
+  deposit from the page goes to the first kind, and to the second once the
+  person says they can open the wallet in the app.
 - **Setting a wallet up.** Simulated on mainnet on 22 December: it returned the
   address the passkey makes, for a resource fee of about 0.0757 XLM, or 0.0857
   with the bid.

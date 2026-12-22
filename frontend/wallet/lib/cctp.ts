@@ -284,11 +284,16 @@ export type LedgerReader = Pick<rpc.Server, 'getLedgerEntries'>
  *   `setup`    nothing is there yet, and the passkey sent makes this address, so
  *              Veil can set the wallet up
  *   `code`     a refusal that says nothing against the address: the wallet was
- *              made in the Android app, or the chain is not open now
+ *              made in the Android app and answers to the passkey sent, this
+ *              browser sent no passkey, or the chain is not open now
  */
 export type RecipientCheck =
   | { ok: true; android?: true }
   | { ok: false; reason: string; setup?: true; code?: 'android-wallet' | 'no-passkey' | 'chain-closed' }
+
+/** Said of a wallet made in the Android app, wherever this website will not go on with it. */
+export const MADE_IN_ANDROID_APP =
+  'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.'
 
 const refused = (reason: string): RecipientCheck => ({ ok: false, reason })
 
@@ -362,9 +367,12 @@ export function walletSetupCall(walletKey: string): xdr.Operation {
  *
  * The page asks this, through the route, before it burns. It is the web
  * wallet, so only a wallet made for the web origin passes then, and only when
- * this browser's passkey for it is sent along. The route asks
- * it again before it delivers, with `burned`: the USDC is on its way already,
- * so a wallet made in the Android app is paid too.
+ * this browser's passkey for it is sent along. One made in the Android app is
+ * refused with a code of its own, and only once that passkey is found among its
+ * signers: the page may go on with that one when the person says they can open
+ * it in the app (sendDeposit in lib/cctpDeposit.ts). The route asks it again
+ * before it delivers, with `burned`: the USDC is on its way already, so a
+ * wallet made in the Android app is paid too.
  *
  * Throws when the ledger cannot be read, or answers about something else.
  */
@@ -407,8 +415,8 @@ export async function checkRecipient(
       return refused('This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.')
     }
     if (burned) return android ? { ok: true, android } : { ok: true }
-    if (android) return { ok: false, reason: 'This wallet was made in the Android app and can only be moved from there.', code: 'android-wallet' }
     if (!walletKey) return { ok: false, reason: 'This browser has no passkey for this wallet. Recover the wallet here first, then try again.', code: 'no-passkey' }
+    if (android) return { ok: false, reason: MADE_IN_ANDROID_APP, code: 'android-wallet' }
     return { ok: true }
   }
 
