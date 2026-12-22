@@ -69,7 +69,7 @@
 .veil-chainlist.is-short { padding-bottom: 10px; }
 .veil-chainlist.is-short li:last-child { border-bottom: 0; }
 /* Beside a taller block, a short piece still stands on the foot of its own. */
-@media (min-width: 900px) { .veil-panels .veil-piece:is(.is-short, p) { margin-top: auto; } }
+@container (min-width: 840px) { .veil-panels .veil-piece:is(.is-short, p) { margin-top: auto; } }
 .veil-chainlist.is-whole { max-width: none; padding-bottom: 14px; }
 .veil-chainlist.is-whole li:last-child { border-bottom: 0; }
 @container (min-width: 760px) {
@@ -95,11 +95,14 @@
 /* ── In words ─────────────────────────────────────────────────────────── */
 .veil-points { display: grid; gap: 36px; margin-top: 36px; }
 /* Three across, their headings, words and figures each starting on one line. */
-@container (min-width: 760px) {
+@container (min-width: 960px) {
   .veil-points { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto auto; gap: 0 40px; }
   .veil-points .veil-point { grid-row: span 3; grid-template-rows: subgrid; row-gap: 10px; }
 }
 .veil-point .veil-rows { margin-top: 6px; }
+/* A figure that does not fit beside its name goes under it whole, not cut in two. */
+:is(.veil-point, .veil-try, .veil-perps) .veil-rows > div { flex-wrap: wrap; row-gap: 2px; }
+:is(.veil-point, .veil-try, .veil-perps) .veil-rows dd { margin-left: auto; }
 .veil-today { max-width: 78ch; margin-top: 28px; }
 
 .veil-later { display: grid; gap: 14px; margin-top: 44px; }

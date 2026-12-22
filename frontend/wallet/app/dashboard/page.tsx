@@ -556,21 +556,23 @@ function DashboardPageContent() {
         </div>
 
         {/* ── Where to go next ── */}
-        <div className="veil-panels vw-home-next">
-          <section className="veil-panel on-teal">
-            <h2 className="veil-h2">Earn on dollars you are not spending</h2>
-            <p className="veil-text">
-              Idle USDC can earn interest in the Blend pool. Nothing is deposited unless you approve it with your passkey.
-            </p>
-            <Link href="/earn" className="veil-link mt-auto">Open Earn <ArrowUpRight size={18} aria-hidden="true" /></Link>
-          </section>
-          <section className="veil-panel on-lilac">
-            <h2 className="veil-h2">Type what you want done</h2>
-            <p className="veil-text">
-              Try &ldquo;swap 10 XLM to USDC and send it to Ada&rdquo;. The agent prepares the transactions and you approve each one with your passkey.
-            </p>
-            <Link href="/agent" className="veil-link mt-auto">Open the agent <ArrowUpRight size={18} aria-hidden="true" /></Link>
-          </section>
+        <div className="veil-fit">
+          <div className="veil-panels vw-home-next">
+            <section className="veil-panel on-teal">
+              <h2 className="veil-h2">Earn on dollars you are not spending</h2>
+              <p className="veil-text">
+                Idle USDC can earn interest in the Blend pool. Nothing is deposited unless you approve it with your passkey.
+              </p>
+              <Link href="/earn" className="veil-link mt-auto">Open Earn <ArrowUpRight size={18} aria-hidden="true" /></Link>
+            </section>
+            <section className="veil-panel on-lilac">
+              <h2 className="veil-h2">Type what you want done</h2>
+              <p className="veil-text">
+                Try &ldquo;swap 10 XLM to USDC and send it to Ada&rdquo;. The agent prepares the transactions and you approve each one with your passkey.
+              </p>
+              <Link href="/agent" className="veil-link mt-auto">Open the agent <ArrowUpRight size={18} aria-hidden="true" /></Link>
+            </section>
+          </div>
         </div>
 
         {/* The routes the menu does not carry: the only way to reach Assets,
