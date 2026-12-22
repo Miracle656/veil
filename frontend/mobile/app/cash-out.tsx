@@ -56,6 +56,7 @@ import {
 } from '../lib/cashOutOrderState';
 import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
 import { consumeCashOutHandoff } from '../lib/cashOutHandoff';
+import { saveNairaOrder } from '../lib/nairaOrders';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
 import { useWallet } from '../components/WalletProvider';
@@ -205,6 +206,16 @@ export default function CashOutScreen() {
       // Save the paid state beside the order so leaving the screen, or closing
       // the app, cannot offer Pay for the same deposit a second time.
       await rememberActiveOrder(order.id, order.accessToken, hash);
+      void saveNairaOrder({
+        kind: 'cashout',
+        orderId: order.id,
+        amountNGN: order.amountNGN,
+        amountCrypto: order.amountStableCoin,
+        asset: (order.coin || 'usdc').toLowerCase(),
+        status,
+        txHash: hash,
+        readToken: order.accessToken,
+      });
     } catch (err) {
       if (isPasskeyCancellation(err)) {
         // Dismissing the passkey leaves the order where it was, unpaid and
@@ -298,6 +309,16 @@ export default function CashOutScreen() {
         if (!alive) return;
         setStatusReadSucceeded(true);
         setStatus(live.status);
+        void saveNairaOrder({
+          kind: 'cashout',
+          orderId: live.id,
+          amountNGN: live.amountNGN,
+          amountCrypto: live.amountStableCoin,
+          asset: 'usdc',
+          status: live.status,
+          // Omitted once the order has ended, so the stored token is dropped.
+          readToken: isTerminal(live.status) ? undefined : saved.token,
+        });
         if (isTerminal(live.status)) {
           setStep('done');
           void forgetActiveOrder();
@@ -464,6 +485,16 @@ export default function CashOutScreen() {
       setSendableInstead(null);
       setStatusReadSucceeded(true);
       setStatusRefreshFailed(false);
+      void saveNairaOrder({
+        kind: 'cashout',
+        orderId: created.id,
+        amountNGN: created.amountNGN,
+        amountCrypto: created.amountStableCoin,
+        asset: (created.coin || 'usdc').toLowerCase(),
+        status: created.status,
+        bankName: verified.bankName || bankName(verified.bankCode),
+        readToken: created.accessToken,
+      });
       void rememberActiveOrder(created.id, created.accessToken);
       // So the activity feed can call this "Cashed out" rather than a transfer
       // to an unknown address.
@@ -512,6 +543,14 @@ export default function CashOutScreen() {
         setOrder((prev) =>
           prev ? { ...prev, amountStableCoin: s.amountStableCoin, amountNGN: s.amountNGN } : prev,
         );
+        void saveNairaOrder({
+          kind: 'cashout',
+          orderId: activeOrderId,
+          amountNGN: s.amountNGN,
+          amountCrypto: s.amountStableCoin,
+          asset: 'usdc',
+          status: s.status,
+        });
         if (isTerminal(s.status)) {
           setStep('done');
           void forgetActiveOrder();

@@ -48,6 +48,7 @@ import { PENDING_RECOVERY_KEY, RECOVERY_SERVERS_KEY } from '../recovery';
 import { ORIGIN_PERMISSIONS_STORAGE_KEY } from '../permissions';
 import { OFFRAMP_ACTIVE_ORDER_KEY, OFFRAMP_DEPOSIT_ADDRESSES_KEY } from '../offramp';
 import { FEE_PAYER_SOURCE_KEY } from '../feePayerSource';
+import { NAIRA_ORDERS_KEY } from '../nairaOrders';
 
 /** The active wallet's own secure-store identifiers. */
 const SECURE_IDENTITY_KEYS = Object.values(SecureKey);
@@ -72,6 +73,7 @@ const WALLET_DERIVED_ASYNC_KEYS = [
   OFFRAMP_DEPOSIT_ADDRESSES_KEY,
   FEE_PAYER_SOURCE_KEY,
   RECOVERY_SERVERS_KEY,
+  NAIRA_ORDERS_KEY,
 ];
 
 /** AsyncStorage keys that derail a re-created wallet if left behind. */

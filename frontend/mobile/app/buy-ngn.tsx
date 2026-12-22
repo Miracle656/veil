@@ -50,6 +50,12 @@ import { useNetwork } from '../hooks/useNetwork';
 import type { ThemeColors } from '../lib/theme';
 import { fontFamily } from '../theme/typography';
 import { errorMessage } from '../lib/errorMessage';
+import {
+  getNairaOrder,
+  isNairaOrderTerminal,
+  saveNairaOrder,
+  updateNairaOrder,
+} from '../lib/nairaOrders';
 import { getFeePayerAddress } from '../lib/activity';
 import {
   createOnrampOrder,
@@ -280,6 +286,12 @@ export default function BuyWithNairaScreen() {
         // The window has closed, so the stored copy goes with it — a relaunch
         // must not restore an account that has stopped accepting payment.
         void forgetOnrampOrder();
+        void (async () => {
+          const stored = await getNairaOrder('buy', order.orderId);
+          if (stored && !isNairaOrderTerminal(stored.status)) {
+            await updateNairaOrder('buy', order.orderId, { status: 'expired' });
+          }
+        })();
         setStep((s) => (s === 'pay' || s === 'waiting' ? 'expired' : s));
       }
     };
@@ -295,6 +307,7 @@ export default function BuyWithNairaScreen() {
       try {
         const s = await getOnrampStatus(customerRef, order.orderId);
         setStatus(s.status);
+        void updateNairaOrder('buy', order.orderId, { status: s.status });
         if (/complete|success|settled/i.test(s.status)) {
           // Settled, so the account must not be restored and offered again.
           void forgetOnrampOrder();
@@ -347,6 +360,15 @@ export default function BuyWithNairaScreen() {
         coin,
       });
       void rememberOnrampOrder(created);
+      void saveNairaOrder({
+        kind: 'buy',
+        orderId: created.orderId,
+        amountNGN: created.amountNgn,
+        amountCrypto: created.amountStableCoin,
+        asset: coin,
+        status: created.status,
+        customerRef: created.customerRef,
+      });
       setOrder(created);
       setStatus(created.status);
       setStep('pay');
