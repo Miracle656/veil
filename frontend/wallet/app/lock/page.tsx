@@ -11,6 +11,7 @@ import { FEE_PAYER_PRF_SALT, type PrfEvaluator } from '@veil/prf'
 import { getNetwork, getNetworkName, walletConfig } from '@/lib/network'
 import { adoptPasskeyFromOtherNetwork, walletLocal, walletSession } from '@/lib/walletStorage'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { takeUnlockReturn } from '@/lib/unlockReturn'
 
 /**
  * The active network's wallet address for a stored passkey public key, or null.
@@ -173,10 +174,11 @@ export default function LockPage() {
       // sessionStorage only — nothing plaintext is restored to localStorage, so
       // the lock actually protects the key at rest (ADR 0003, C3). Legacy wallets
       // restore from localStorage without a prompt. Best-effort — a failure here
-      // must not block entry to the dashboard.
+      // must not block entry to the wallet.
       await ensureFeePayer(prfEvaluator).catch(() => null)
 
-      router.replace('/dashboard')
+      // Back to the page that was opened, or Home.
+      router.replace(takeUnlockReturn() ?? '/dashboard')
 
     } catch (err: unknown) {
       setError(passkeyErrorMessage(err))
