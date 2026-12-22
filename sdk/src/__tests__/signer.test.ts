@@ -62,7 +62,7 @@ describe('TransactionSigner callback path', () => {
 
     expect(seen).toEqual([[tx.toXDR(), PASSPHRASE]]);
     expect(signed.signatures).toHaveLength(1);
-    expect(kp.verify(signed.hash(), signed.signatures[0].signature())).toBe(true);
+    expect(kp.verify(signed.hash(), signed.signatures[0].signature)).toBe(true);
     expect(warn).not.toHaveBeenCalled(); // the callback path is not deprecated
     warn.mockRestore();
   });
@@ -133,7 +133,7 @@ describe('TransactionSigner callback path', () => {
     );
     expect(out.toXDR()).toBeTruthy();
     expect((out as any).feeSource).toBe(sponsor.publicKey());
-    expect(sponsor.verify(out.hash(), out.signatures[0].signature())).toBe(true);
+    expect(sponsor.verify(out.hash(), out.signatures[0].signature)).toBe(true);
   });
 });
 
@@ -153,6 +153,14 @@ describe('retired Keypair / secret inputs', () => {
     const kp = Keypair.random();
     const tx = buildTx(kp.publicKey());
 
+    expect(kp.verify(a.hash(), a.signatures[0].signature)).toBe(true);
+    expect(b.signatures).toHaveLength(1);
+    expect(c.signatures).toHaveLength(1);
+    const messages = warn.mock.calls.map((c) => String(c[0]));
+    expect(messages.filter((m) => m.includes('Keypair'))).toHaveLength(1); // once, not per call
+    expect(messages.filter((m) => m.includes('secret string'))).toHaveLength(1);
+    expect(messages[0]).toMatch(/deprecated/);
+    warn.mockRestore();
     await expect(signForSubmission(tx, kp as any, config())).rejects.toThrow(
       /Expected a TransactionSigner/,
     );

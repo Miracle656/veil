@@ -17,7 +17,7 @@ import { resolveFederation } from '@/lib/federation'
 
 import {
   Keypair, TransactionBuilder, BASE_FEE, Asset, Operation, Memo,
-  Contract, rpc as SorobanRpc, nativeToScVal, Horizon,
+  Contract, StrKey, rpc as SorobanRpc, nativeToScVal, Horizon,
 } from '@stellar/stellar-sdk'
 import { fetchPlatformFee, type PlatformFee } from '@/lib/platformFee'
 import { shortAddress } from '@/lib/about'
@@ -25,7 +25,7 @@ import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 const Server = Horizon.Server
 import { ContactPicker } from '@/components/ContactPicker'
-import { QrScanner } from '@/components/QrScanner'
+import { QrScanner, isValidStellarAddress } from '@/components/QrScanner'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { readPaymentRequest, resolveRequestedAsset, type IssuedAsset } from '@/lib/requestedAsset'
 // #704: SEP-7 URIs may declare the memo kind; it is parsed alongside the
@@ -70,6 +70,14 @@ import { formatTokenAmount, formatTxAmount } from '@/lib/formatTxAmount'
 const network = getNetwork()
 
 type Step = 'form' | 'confirm' | 'signing' | 'done' | 'unconfirmed' | 'error'
+
+/**
+ * A CAP-84 muxed contract address is valid, but only as the destination of a
+ * Stellar Asset Contract transfer. A Soroban transaction cannot carry a memo,
+ * so the memo field is what has to be refused — not the address.
+ */
+const MUXED_CONTRACT_MEMO_ERROR =
+  'A muxed contract address (W…) can only be paid by a Stellar Asset Contract transfer, which cannot carry a memo. The muxed ID in the address identifies the recipient.'
 
 interface WalletAsset {
   code: string
@@ -176,6 +184,10 @@ function SendPage() {
   const memoIsText = !memoType || String(memoType).toUpperCase().replace(/^MEMO_/, '') === 'TEXT'
   const memoLengthError = memoIsText ? validateMemoText(memo) : null
   /** What the memo field shows: the first reason the memo cannot be sent, if any. */
+  const memoFieldError = memo ? validateMemo(memo, memoType) : null
+  const muxedContractDestination = StrKey.isValidMuxedContract(recipient.trim())
+  const muxedContractMemoError =
+    muxedContractDestination && memo.trim() ? MUXED_CONTRACT_MEMO_ERROR : null
   const memoFieldError = memo ? memoProblem() : null
 
   /**
@@ -540,11 +552,13 @@ function SendPage() {
     const isFederated = recipient.trim().includes('*')
     const validAddress = isFederated
       ? Boolean(resolvedAddress)
-      : (recipient.startsWith('G') || recipient.startsWith('C')) && recipient.length === 56
+      : isValidStellarAddress(recipient)
     if (!validAddress) return false
     if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) return false
     if (!selectedAsset) return false
     if (lockedAssetMismatch()) return false
+    if (memo.trim() && validateMemo(memo, memoType) !== null) return false
+    if (muxedContractMemoError) return false
     if (memoProblem() !== null) return false
     return true
   }
@@ -586,6 +600,11 @@ function SendPage() {
         setStep('error')
         return
       }
+      if (muxedContractMemoError) {
+        setErrorMsg(muxedContractMemoError)
+        setStep('error')
+        return
+      }
 
       const signerSecret = walletSession.getItem('veil_signer_secret')
         || walletLocal.getItem('veil_signer_secret')
@@ -617,7 +636,7 @@ function SendPage() {
       const horizonServer = new Server(network.horizonUrl)
       const destination = resolvedAddress ?? recipient
 
-      if (destination.startsWith('G') && destination.length === 56) {
+      if (StrKey.isValidEd25519PublicKey(destination) || StrKey.isValidMed25519PublicKey(destination)) {
         const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
         const builder = new TransactionBuilder(account, {
           fee: inclusionFee(),
@@ -688,6 +707,43 @@ function SendPage() {
         const hash = await submitClassic(horizonServer, tx, sending)
         setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
+        // TODO(#1003): remove platform limitation call when multi-origin contract ships
+        markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
+      } else if (StrKey.isValidMuxedContract(destination)) {
+        // CAP-84: a W… destination is paid through the asset's SAC. The SDK
+        // builder preserves the muxed id and supplies the footprint and
+        // source-account authorization entry, so no simulation is needed.
+        const rpcServer     = new SorobanRpc.Server(network.rpcUrl)
+        const feePayerAcct  = await rpcServer.getAccount(feePayerKp.publicKey())
+        const sendAsset     = selectedAsset?.issuer
+          ? new Asset(selectedAsset.code, selectedAsset.issuer)
+          : Asset.native()
+        const amountStroops = BigInt(Math.round(parseFloat(amount) * 10_000_000))
+
+        const tx = new TransactionBuilder(feePayerAcct, {
+          fee: inclusionFee(),
+          networkPassphrase: network.networkPassphrase,
+        })
+          .addSacTransferOperation(destination, sendAsset, amountStroops)
+          .setTimeout(30)
+          .build()
+        tx.sign(feePayerKp)
+
+        const sendResult = await rpcServer.sendTransaction(tx)
+        if (sendResult.status === 'ERROR') {
+          throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
+        }
+        for (let i = 0; i < 30; i++) {
+          const result = await rpcServer.getTransaction(sendResult.hash)
+          if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+            if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+              throw new Error(`Transaction failed: ${result.status}`)
+            }
+            break
+          }
+          await new Promise(r => setTimeout(r, 1_000))
+        }
+        setTxHash(sendResult.hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
       } else {
@@ -842,6 +898,316 @@ function SendPage() {
                 {paysIn}
                 <ChevronDown size={16} aria-hidden="true" />
               </button>
+              {assetLocked && requestedAsset && (
+                <p className="vw-meta" style={{ marginTop: 8 }}>
+                  This cash-out is priced in {requestedAsset.code} and can only be paid in {requestedAsset.code}.
+                </p>
+              )}
+              {showAssets && !assetLocked && assets.length > 1 && (
+                <div className="vw-assetlist" role="listbox" aria-label="Select asset">
+                  {assets.map((a) => (
+                    <button
+                      key={assetKey(a)}
+                      type="button"
+                      role="option"
+                      aria-selected={selectedAsset ? assetKey(a) === assetKey(selectedAsset) : false}
+                      onClick={() => { setSelectedAsset(a); setShowAssets(false) }}
+                    >
+                      <span className="vw-assetcard__left">
+                        <span className="vw-avatar">{a.code.slice(0, 1)}</span>
+                        <span>
+                          <span style={{ display: 'block', fontSize: 15, fontWeight: 600 }}>{a.code}</span>
+                          <span className="vw-meta">
+                            {parseFloat(a.balance).toFixed(4)}{a.issuer ? ` · ${shortIssuer(a.issuer)}` : ''}
+                          </span>
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="send-amount" className="vw-fieldlabel">Amount</label>
+              <div className="vw-amountcard">
+                <input
+                  id="send-amount"
+                  className="vw-amountinput"
+                  type="number"
+                  placeholder="0"
+                  value={amount}
+                  onChange={e => setAmount(e.target.value)}
+                  min="0"
+                  step="0.0000001"
+                  aria-label={`Amount in ${selectedAsset?.code ?? 'asset'}`}
+                />
+                <div className="vw-amountsub">{fiatLabel}</div>
+                <div className="vw-amountfoot">
+                  <span className="vw-amountbal">
+                    {selectedAsset ? `Balance ${parseFloat(selectedAsset.balance).toFixed(2)} ${selectedAsset.code}` : ''}
+                    {selectedAsset && parseFloat(selectedAsset.balance) - maxSendable(selectedAsset) > 0.00001
+                      // Naming the locked part, because otherwise the two
+                      // numbers on this screen simply disagree.
+                      ? ` · ${(parseFloat(selectedAsset.balance) - maxSendable(selectedAsset)).toFixed(2)} reserved`
+                      : ''}
+                  </span>
+                  <span className="vw-chips">
+                    {[0.25, 0.5, 0.75].map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        className="vw-amountchip"
+                        onClick={() => {
+                          if (!selectedAsset) return
+                          // A share of what can be sent, not a share of what
+                          // is held: 75% of a balance that is 70% reserve is a
+                          // transaction the network refuses.
+                          const bal = maxSendable(selectedAsset)
+                          if (!Number.isFinite(bal)) return
+                          setAmount((Math.floor(bal * f * 1e7) / 1e7).toString())
+                        }}
+                      >
+                        {f * 100}%
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="vw-amountchip"
+                      onClick={() => {
+                        if (!selectedAsset) return
+                        const max = maxSendable(selectedAsset)
+                        setAmount((Math.floor(max * 1e7) / 1e7).toString())
+                      }}
+                    >
+                      Max
+                    </button>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="send-recipient" className="vw-fieldlabel">To</label>
+              <div className="vw-recipientcard">
+                <input
+                  id="send-recipient"
+                  className="input-field mono"
+                  type="text"
+                  placeholder="G…, M…, C… or W…"
+                  value={recipient}
+                  onChange={e => { setRecipient(e.target.value.trim()); setImgError(null); setRequestError(null) }}
+                  autoComplete="off"
+                  spellCheck={false}
+                  style={{ flex: 1 }}
+                />
+                {hasCamera && (
+                  <button
+                    type="button"
+                    className="vw-roundbtn"
+                    onClick={() => setShowScanner(true)}
+                    aria-label="Scan QR code with camera"
+                    title="Scan QR code with camera"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <rect x="2" y="2" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5"/>
+                      <rect x="12" y="2" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5"/>
+                      <rect x="2" y="12" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5"/>
+                      <rect x="4" y="4" width="2" height="2" fill="currentColor"/>
+                      <rect x="14" y="4" width="2" height="2" fill="currentColor"/>
+                      <rect x="4" y="14" width="2" height="2" fill="currentColor"/>
+                      <path d="M12 12h2v2h-2zM14 14h2v2h-2zM16 12h2v2h-2zM12 16h4v2h-4z" fill="currentColor"/>
+                    </svg>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="vw-roundbtn"
+                  onClick={() => setShowPicker(true)}
+                  aria-label="Choose from contacts"
+                  title="Choose from contacts"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"/>
+                    <circle cx="9" cy="7" r="4" stroke="currentColor" strokeWidth="1.75"/>
+                    <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"/>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className="vw-roundbtn"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Upload QR code image"
+                  title="Upload a QR code image from your device"
+                  disabled={imgDecoding}
+                >
+                  <span className="vw-send-swap" key={imgDecoding ? 'busy' : 'idle'}>
+                    {imgDecoding ? (
+                      <div className="spinner spinner-light" style={{ width: 16, height: 16 }} />
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M3 13v3a1 1 0 001 1h12a1 1 0 001-1v-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                        <path d="M10 3v9M7 6l3-3 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                      </svg>
+                    )}
+                  </span>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={e => {
+                    const file = e.target.files?.[0]
+                    if (file) handleImageFile(file)
+                  }}
+                />
+              </div>
+              {isResolvingName && (
+                <p className="vw-meta" style={{ marginTop: '6px' }}>Resolving federation address…</p>
+              )}
+              {resolvedAddress && (
+                <p className="vw-meta" style={{ marginTop: '6px', color: 'var(--teal)' }}>
+                  ✓ Resolves to: {resolvedAddress.slice(0, 8)}…{resolvedAddress.slice(-8)}
+                </p>
+              )}
+              {nameResolutionError && (
+                <p className="vw-meta" style={{ marginTop: '6px', color: 'var(--coral)' }}>
+                  ⚠ {nameResolutionError}
+                </p>
+              )}
+              {imgError && (
+                <p style={{ fontSize: '0.75rem', color: 'var(--teal)', marginTop: '0.375rem', lineHeight: 1.4 }}>
+                  {imgError}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="send-memo" className="vw-fieldlabel">Memo · optional</label>
+              <input
+                id="send-memo"
+                className="input-field"
+                type="text"
+                placeholder="Add a note for the recipient"
+                value={memo}
+                onChange={e => setMemo(e.target.value)}
+                // A reference another app put here is how it finds the payment.
+                // Editing it would send money the app could not match.
+                readOnly={connectMemoLocked}
+                aria-invalid={memoFieldError ? true : undefined}
+                aria-describedby={memoFieldError ? 'send-memo-error' : undefined}
+              />
+              {(memoFieldError || muxedContractMemoError) && (
+                <p
+                  id="send-memo-error"
+                  role="alert"
+                  style={{ fontSize: '0.75rem', color: '#e5484d', marginTop: '0.375rem', lineHeight: 1.4 }}
+                >
+                  {memoFieldError || muxedContractMemoError}
+                </p>
+              )}
+            </div>
+
+            <div className="vw-feerow">
+              <span className="vw-feerow__label">Network fee</span>
+              <span className="vw-feerow__value">{feeXlm} XLM · paid by fee-payer</span>
+            </div>
+
+            <div className="vw-sendcta">
+              <button
+                className="btn-gold"
+                onClick={() => setStep('confirm')}
+                disabled={!validateForm()}
+              >
+                Review &amp; sign with passkey
+              </button>
+            </div>
+            </div>
+
+            <div className="vw-swapside">
+              <div className="vw-panel" style={{ padding: '24px 26px' }}>
+                <div className="vw-label">Summary</div>
+                <div className="vw-sumrow">
+                  <span>They receive</span>
+                  <strong>{amount ? `${amount} ${selectedAsset?.code ?? ''}` : '—'}</strong>
+                </div>
+                <div className="vw-sumrow">
+                  <span>Debited</span>
+                  <strong className="font-mono">{amount ? `${amount} ${selectedAsset?.code ?? ''}` : '—'}</strong>
+                </div>
+                <div className="vw-sumrow vw-sumrow--last">
+                  <span>Remaining</span>
+                  <strong className="font-mono">
+                    {selectedAsset && amount && Number.isFinite(parseFloat(amount))
+                      ? `${Math.max(0, parseFloat(selectedAsset.balance) - parseFloat(amount)).toFixed(4)} ${selectedAsset.code}`
+                      : '—'}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="vw-panel" style={{ padding: '8px 26px 16px' }}>
+                <div className="vw-label" style={{ padding: '18px 0 4px' }}>Recent recipients</div>
+                {recentRecipients.length === 0 ? (
+                  <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '12px 0' }}>
+                    Nobody yet. People you send to will appear here.
+                  </p>
+                ) : recentRecipients.map((addr) => (
+                  <button
+                    key={addr}
+                    type="button"
+                    className="vw-listrow"
+                    style={{ padding: '13px 0' }}
+                    onClick={() => setRecipient(addr)}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '13px', minWidth: 0 }}>
+                      <span className="vw-avatar">{addr.slice(0, 1)}</span>
+                      <span className="vw-meta">{addr.slice(0, 6)}…{addr.slice(-6)}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {step === 'confirm' && (
+          <div className="vw-send-stage" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <div className="card">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <Row label="To"      value={recipient.includes('*') ? recipient : `${recipient.slice(0, 8)}...${recipient.slice(-8)}`} mono />
+                {resolvedAddress && (
+                  <Row label="Resolved Address" value={`${resolvedAddress.slice(0, 8)}...${resolvedAddress.slice(-8)}`} mono />
+                )}
+                <Row label="Amount"  value={`${amount} ${selectedAsset?.code ?? 'XLM'}`} mono />
+                {selectedAsset?.issuer && (
+                  <Row
+                    label="Issuer"
+                    value={issuerLabel(selectedAsset.code, selectedAsset.issuer)}
+                    mono
+                  />
+                )}
+                {memo && <Row label="Memo" value={memoType ? `${memo} (${memoType})` : memo} />}
+                <Row label="Network" value={network.displayName} />
+                <Row label="Auth"    value="Passkey (WebAuthn)" />
+              </div>
+            </div>
+            {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
+            {isFirstSpendNotice && (
+              <div
+                id="first-spend-limitation-notice"
+                role="note"
+                style={{
+                  fontSize: '0.8125rem',
+                  lineHeight: 1.5,
+                  color: 'var(--gold)',
+                  backgroundColor: 'rgba(212, 175, 55, 0.08)',
+                  border: '1px solid rgba(212, 175, 55, 0.25)',
+                  borderRadius: 10,
+                  padding: '0.75rem 1rem',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.5rem',
             ) : (
               <span className="inline-flex min-h-10 items-center gap-2">{paysIn}</span>
             )}

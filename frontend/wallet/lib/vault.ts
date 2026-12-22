@@ -169,6 +169,9 @@ async function waitForTransaction(
   throw new Error('Vault transaction timed out. Check its status on Stellar Explorer.')
 }
 
+/** SDK 17 returns a transaction hash as raw bytes; the UI links to the hex form. */
+function rpcHash(hash: string | Uint8Array): string {
+  return typeof hash === 'string' ? hash : Buffer.from(hash).toString('hex')
 /** What a person can do about the vault's own refusals (`VaultError` in contracts/vault/src/lib.rs). */
 const VAULT_WORDS: Record<string, string> = {
   '5': 'The vault does not have that withdrawal.',
@@ -204,8 +207,9 @@ async function submitOperation(
   const submitted = await server.sendTransaction(signed)
   if (submitted.status === 'ERROR') throw refused(submitted, signed)
 
-  await waitForTransaction(server, submitted.hash)
-  return submitted.hash
+  const hash = rpcHash(submitted.hash)
+  await waitForTransaction(server, hash)
+  return hash
 }
 
 async function simulateCall(
@@ -284,7 +288,7 @@ export async function deployAndInitializeVault(params: {
   const submitted = await server.sendTransaction(signed)
   if (submitted.status === 'ERROR') throw refused(submitted, signed)
 
-  const deployment = await waitForTransaction(server, submitted.hash)
+  const deployment = await waitForTransaction(server, rpcHash(submitted.hash))
   const contractId = extractContractId(deployment)
   const contract = new Contract(contractId)
   const tokenAddress = Asset.native().contractId(network.networkPassphrase)
