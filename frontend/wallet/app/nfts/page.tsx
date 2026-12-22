@@ -221,7 +221,7 @@ export default function NFTGalleryPage() {
         {/* Title & Banner */}
         <div style={{ marginBottom: '2rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem' }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.375rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.25rem 0.75rem', marginBottom: '0.375rem' }}>
               <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '2rem', color: 'var(--fg)' }}>
                 NFT Gallery
               </h1>

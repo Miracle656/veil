@@ -396,7 +396,7 @@ describe('a deposit to Stellar mainnet', () => {
     ['has still to set the wallet up', { ok: false, reason: 'This wallet is not set up on Stellar mainnet yet.', setup: true }],
     [
       'says the wallet was made in the Android app',
-      { ok: false, reason: 'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.', code: 'android-wallet' },
+      { ok: false, reason: 'This wallet was set up by the Veil app on Android, so its USDC is spent from the app, not from this website.', code: 'android-wallet' },
     ],
   ] as const)('asks nothing of the EVM wallet when Veil %s', async (_case, verdict) => {
     const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)

@@ -51,7 +51,7 @@ export const WALLET_SETUP_LIMITATION_MESSAGE =
  */
 export const APP_WALLET_DEPOSIT = {
   notice:
-    'This wallet was made in the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.',
+    'This wallet was set up by the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.',
   turnOn:
     'To use it on this website, turn USDC on in Assets first. 0.5 XLM is set aside for it. Your next deposit then lands in your spending account.',
   fundFirst:
@@ -71,7 +71,7 @@ export const APP_WALLET_DEPOSIT = {
  * Shown when sign-in or signing fails because the wallet was created/deployed on the other platform.
  */
 export const WRONG_PLATFORM_ERROR_MESSAGE =
-  'This wallet was created in the mobile app and cannot be signed here. To move these funds, open the Veil mobile app.'
+  'This wallet was set up by the Veil mobile app, so it cannot be signed here. To move these funds, open the app on your phone.'
 
 /**
  * Returns true if an origin string corresponds to a native mobile app.

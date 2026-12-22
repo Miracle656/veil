@@ -41,7 +41,16 @@ jest.mock('@/lib/feePayer', () => ({
   getFeePayerDiagnostics: () => ({}),
 }))
 jest.mock('@/lib/passkeySigner', () => ({ buildSignAuthEntry: () => jest.fn(), getFeePayerKeypair: () => ({}) }))
-jest.mock('@/lib/walletDeployment', () => ({ ensureWalletDeployed: async () => {} }))
+let mockNetwork: 'testnet' | 'mainnet' = 'testnet'
+jest.mock('@/lib/network', () => ({ ...jest.requireActual('@/lib/network'), getNetworkName: () => mockNetwork }))
+/** How the wallet is set up on mainnet, once it has been read there. */
+let mockSetup: () => Promise<string> = async () => 'this-website'
+jest.mock('@/lib/walletDeployment', () => ({
+  ensureWalletDeployed: async () => {},
+  getWalletSetup: () => mockSetup(),
+  ANOTHER_PASSKEY_MESSAGE: "This browser's passkey is not one of this wallet's passkeys.",
+  otherSettingsMessage: (address: string) => `Do not send money to ${address}.`,
+}))
 jest.mock('@/lib/sweepContractBalance', () => ({ sweepContractBalance: async () => 'hash' }))
 jest.mock('@/lib/moveToSpending', () => ({ moveAssetToSpending: async () => 'hash' }))
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({ deploy: jest.fn() }) }))
@@ -72,6 +81,7 @@ beforeEach(() => {
   localStorage.setItem('invisible_wallet_address', wallet)
   sessionStorage.setItem('invisible_wallet_address', wallet)
   mockSpending = 'GSPENDING'
+  mockNetwork = 'testnet'
   answer = { parts: {}, complete: true }
   router.replace.mockClear()
 })
@@ -128,6 +138,74 @@ describe('Home', () => {
     await press('Set up fee-payer')
     expect(document.body.textContent).toContain('Friendbot failed')
     expect(screen.getByRole('button', { name: 'Set up fee-payer' })).toBeTruthy()
+  })
+})
+
+describe("money in the wallet's own address, on mainnet", () => {
+  const HELD = { code: 'USDC', issuer: 'GISSUER', balance: '0.9998700' }
+  const holding = (contractXlm: number, contractAssets: unknown[]) => ({
+    parts: { ...priced, spending: 'GSPENDING', spendingXlm: 20, spendingAssets: [], contractXlm, contractAssets, balancesAt: Date.now() },
+    complete: true,
+  })
+  const PHONE =
+    "0.99987 USDC and 1.0097655 XLM are in this wallet's own address. The Veil app on Android set this wallet up on Stellar, " +
+    'so only the app can move money out of it. Open it on your phone and tap Send. Your balance here counts this too.'
+  const moves = () => screen.queryAllByRole('button', { name: /to spending wallet/ })
+  beforeEach(() => {
+    mockNetwork = 'mainnet'
+    mockSetup = async () => 'this-website'
+    answer = holding(1.0097655, [HELD])
+  })
+
+  it('is offered to be moved by a wallet made on this website', async () => {
+    await open(Home)
+    expect(moves()).toHaveLength(2)
+    expect(document.body.textContent).not.toContain('phone')
+  })
+
+  // Breaks: two buttons that can only fail, for everybody whose wallet was made in the app.
+  it('is said to be for the phone when the wallet was made in the Android app, with no button to move it', async () => {
+    mockSetup = async () => 'android-app'
+    await open(Home)
+    expect(moves()).toEqual([])
+    expect(screen.getByRole('heading', { name: 'Money to use from your phone' }).parentElement?.textContent).toContain(PHONE)
+    expect(total()).toBe('$3.10')
+  })
+
+  it('is said once, and again when the amounts have changed', async () => {
+    mockSetup = async () => 'android-app'
+    const first = await open(Home)
+    await press('Dismiss')
+    expect(document.body.textContent).not.toContain('from your phone')
+    first.unmount()
+    const second = await open(Home)
+    expect(document.body.textContent).not.toContain('from your phone')
+    second.unmount()
+    answer = holding(1.0097655, [{ ...HELD, balance: '1.9997400' }])
+    await open(Home)
+    expect(document.body.textContent).toContain('1.99974 USDC and 1.0097655 XLM are in')
+  })
+
+  it.each([
+    ['another-passkey', "0.99987 USDC is in this wallet's own address. This browser's passkey is not one of this wallet's passkeys."],
+    ['other-settings', "0.99987 USDC is in this wallet's own address. Do not send money to "],
+  ])('has no button either when the wallet is %s, and says why', async (setup, words) => {
+    mockSetup = async () => setup
+    answer = holding(0, [HELD])
+    await open(Home)
+    expect(moves()).toEqual([])
+    expect(document.body.textContent).toContain(words)
+    expect(document.body.textContent).not.toContain('phone')
+  })
+
+  it('offers nothing until the wallet has been read, and the move when it could not be', async () => {
+    let answerWith!: (setup: string) => void
+    mockSetup = () => new Promise((resolve) => { answerWith = resolve })
+    await open(Home)
+    expect(moves()).toEqual([])
+    expect(document.body.textContent).not.toContain('own address')
+    await act(async () => answerWith('unknown'))
+    expect(moves()).toHaveLength(2)
   })
 })
 

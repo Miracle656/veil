@@ -531,7 +531,7 @@ const BUSY = { error: 'Veil is busy just now. Try again in a few seconds.', code
 const NOT_A_WALLET = 'This address is not a Veil wallet, so on mainnet Veil does not deliver to it.'
 const WRONG_SETTINGS = 'This wallet has settings Veil cannot sign for, so money sent to it could not be moved.'
 const WRONG_PASSKEY = 'This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.'
-const MADE_IN_THE_APP = 'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.'
+const MADE_IN_THE_APP = 'This wallet was set up by the Veil app on Android, so its USDC is spent from the app, not from this website.'
 const NOT_SET_UP = 'This wallet is not set up on Stellar mainnet yet.'
 const NOBODY_THERE = 'There is no Veil wallet at this address on Stellar mainnet yet.'
 

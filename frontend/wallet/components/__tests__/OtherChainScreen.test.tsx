@@ -483,7 +483,7 @@ describe('on mainnet', () => {
   const SETTING_UP = { action: 'set-up-wallet', walletKey: POINT }
   const NOT_THERE: Check = { ok: false, reason: 'This wallet is not set up on Stellar mainnet yet.', setup: true }
   const ODD_SETTINGS = 'This wallet has settings Veil cannot sign for, so money sent to it could not be moved.'
-  const MADE_IN_THE_APP = 'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.'
+  const MADE_IN_THE_APP = 'This wallet was set up by the Veil app on Android, so its USDC is spent from the app, not from this website.'
   /** What setting the wallet up does, in the words the wallet uses for a first spend. */
   const LINKS_IT =
     'This permanently links your wallet to this website. You will not be able to sign transactions for this wallet from the mobile app.'
@@ -1360,7 +1360,7 @@ describe('on mainnet', () => {
   describe('a wallet made in the Android app', () => {
     const IN_APP: Check = { ok: false, reason: MADE_IN_THE_APP, code: 'android-wallet' }
     const NOTICE =
-      'This wallet was made in the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.'
+      'This wallet was set up by the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.'
     /** With the address as the app's Receive screen writes it, to be compared. */
     const QUESTION = `Open Receive in the Veil app on your Android phone, on Mainnet. Is this its Contract address? ${WALLET.slice(0, 6)}…${WALLET.slice(-6)}`
     const NOT_THEIRS = 'This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.'

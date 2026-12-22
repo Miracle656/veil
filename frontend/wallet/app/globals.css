@@ -339,7 +339,10 @@ body {
 @media (min-width: 900px) { .veil-panel { padding: 40px; border-radius: 32px; } }
 .veil-panel--center { align-items: center; text-align: center; }
 .veil-panels { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 900px) { .veil-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* By the width of the column, not the window's: the menu takes a quarter of it.
+   Its wrapper is `veil-page`, `veil-feature` or `veil-fit`. */
+.veil-fit { container-type: inline-size; }
+@container (min-width: 840px) { .veil-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* A piece of the product standing in a block, cut off by the block's bottom edge. */
 .veil-piece { align-self: stretch; margin: 20px 0 -28px; padding: 22px 20px 26px; border-radius: 22px 22px 0 0; text-align: left; }
 @media (min-width: 900px) { .veil-piece { margin: 24px 0 -40px; padding: 26px 28px 32px; } }
@@ -512,6 +515,8 @@ select.input-field {
 select.input-field option { background: var(--paper); color: var(--ink); }
 :is(input[type='checkbox'], input[type='radio']) { flex-shrink: 0; width: 20px; height: 20px; accent-color: var(--accent); }
 .input-field::placeholder { color: var(--faint); }
+/* A hint too long for its field ends in dots, not in half a letter. */
+input:placeholder-shown { text-overflow: ellipsis; }
 .input-field:focus { border-color: var(--focus); }
 .input-field:disabled { color: var(--faint); cursor: not-allowed; }
 .input-field.mono { font-family: var(--font-inconsolata), Inconsolata, monospace; }

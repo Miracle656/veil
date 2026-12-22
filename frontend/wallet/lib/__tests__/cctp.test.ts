@@ -631,7 +631,7 @@ describe('who Veil delivers to on mainnet', () => {
   })
 
   // These are what the wallets on mainnet hold: all twenty were read on 22 December 2026.
-  const madeInTheApp = 'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.'
+  const madeInTheApp = 'This wallet was set up by the Veil app on Android, so its USDC is spent from the app, not from this website.'
   // Breaks: the web page sends USDC to a wallet it cannot move it from, or a transfer already on its way is not delivered.
   it.each([
     ['the web wallet', VEIL_WEB_ORIGIN, 'https://app.useveilapp.xyz', { ok: true }, { ok: true }],
