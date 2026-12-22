@@ -3,7 +3,7 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Account, Keypair } from '@stellar/stellar-sdk'
 
 jest.mock('next/navigation', () => {
@@ -21,7 +21,12 @@ jest.mock('../../lib/ngn', () => ({
   payBill: () => mockPayBill(),
 }))
 const mockDraw = jest.fn()
-jest.mock('../../lib/allowanceSpend', () => ({ spendFromAllowance: () => mockDraw() }))
+jest.mock('../../lib/allowanceSpend', () => ({
+  spendFromAllowance: async (_input: unknown, _spender: unknown, _net: unknown, onSending?: (hash: string) => void) => {
+    onSending?.('ab'.repeat(32))
+    return mockDraw()
+  },
+}))
 jest.mock('../../lib/allowances', () => ({
   ...jest.requireActual('../../lib/allowances'),
   fetchAllowances: async () => [{ amount: 50_000_000n, expiry: null, status: 'active' }],
@@ -33,9 +38,10 @@ jest.mock('@stellar/stellar-sdk', () => {
 })
 
 import AssistantAllowancePage from '../../app/settings/agent/page'
-import { loadPlans, savePlans } from '../../lib/assistantTopUp'
+import { afterSuccess, loadPlans, savePlans } from '../../lib/assistantTopUp'
 import { getUsdcIssuer } from '../../lib/network'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
+import { TX_NOT_SEEN_MESSAGE } from '../../lib/walletInvoke'
 import { walletSession } from '../../lib/walletStorage'
 
 const WALLET = 'C' + 'A'.repeat(55)
@@ -111,4 +117,60 @@ it('is not paid again when the page is loaded while it is being paid', async () 
   await screen.findByText(/Veil was closed while this was being paid/)
   expect(mockPayBill).toHaveBeenCalledTimes(1)
   expect(horizon.submitTransaction).toHaveBeenCalledTimes(1)
+})
+
+// Breaks: a plan nothing was drawn for waits a whole period.
+it('is still due when the page is closed before anything was drawn', async () => {
+  mockPayBill.mockReturnValue(new Promise(() => {}))
+  await load()
+  await waitFor(() => expect(mockPayBill).toHaveBeenCalledTimes(1))
+  expect(plan().nextRunAt).toBeLessThan(Date.now())
+  mockPayBill.mockResolvedValue({ id: 'order-0002', wallet: SHOP })
+  await load()
+  await screen.findByText(/^Paid ₦100/)
+  expect(mockDraw).toHaveBeenCalledTimes(1)
+})
+
+it('tries again the next day when the draw can no longer go through', async () => {
+  mockDraw.mockRejectedValue(new UnconfirmedTransactionError(TX_NOT_SEEN_MESSAGE, 'ef'.repeat(32), null, true))
+  await load()
+  await screen.findByText(TX_NOT_SEEN_MESSAGE)
+  expect(screen.queryByText(/may have moved/)).toBeNull()
+  expect(plan().nextRunAt).toBeLessThan(Date.now() + 2 * DAY)
+})
+
+// Breaks: two windows that start at once both draw, or the one that stops brings the date forward.
+it.each([
+  ['is being drawn', () => mockPayBill.mockResolvedValue({ id: 'order-0002', wallet: SHOP })],
+  ['is being drawn, and this one fails first', () => mockPayBill.mockRejectedValue(new Error('No answer'))],
+])('leaves it to another window where it %s', async (_case, arrange) => {
+  let answer: () => void = () => {}
+  mockPayBill.mockImplementation(() => new Promise((resolve, reject) => {
+    answer = () => { arrange(); mockPayBill().then(resolve, reject) }
+  }))
+  await load()
+  await waitFor(() => expect(mockPayBill).toHaveBeenCalledTimes(1))
+  const paid = afterSuccess(plan(), Date.now(), 'order-0009')
+  savePlans(localStorage, WALLET, [paid])
+  await act(async () => { answer() })
+  await screen.findByRole('alert')
+  expect(mockDraw).not.toHaveBeenCalled()
+  expect(plan()).toEqual(paid)
+})
+
+// Breaks: the date from before another window paid it is written back, and it is paid twice.
+it.each(['Add this top-up', 'Remove'])('keeps what another window paid when "%s" is pressed here', async (pressed) => {
+  const [first] = loadPlans(localStorage, WALLET)
+  const waiting = { ...first, nextRunAt: Date.now() + 1_000 }
+  const other = { ...waiting, id: 'p2', phone: '08035124472' }
+  savePlans(localStorage, WALLET, [other, waiting])
+  await load()
+  const paid = afterSuccess(waiting, Date.now(), 'order-0009')
+  savePlans(localStorage, WALLET, [other, paid])
+  fireEvent.change(screen.getByLabelText('Phone number'), { target: { value: '08035124473' } })
+  await waitFor(() => expect((screen.getAllByRole('button', { name: pressed })[0] as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getAllByRole('button', { name: pressed })[0])
+  const now = loadPlans(localStorage, WALLET)
+  expect(now.find((p) => p.id === 'p1')).toEqual(paid)
+  expect(now).toHaveLength(pressed === 'Remove' ? 1 : 3)
 })

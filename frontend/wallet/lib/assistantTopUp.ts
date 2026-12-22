@@ -151,7 +151,7 @@ export function afterProblem(plan: TopUpPlan, now: number, problem: string): Top
 }
 
 /**
- * The plan from just before it is paid, and after, when it is not known what
+ * The plan from just before the draw is sent, and after, when it is not known what
  * came of it. It counts as run: the next one is a whole period away, so that
  * neither a reload in the middle nor the next day pays it twice.
  */
@@ -186,9 +186,14 @@ export interface TopUpResult {
  * Pay one top-up from the allowance. Throws with a sentence the person can
  * act on. Until the draw succeeds, nothing has left the wallet. Throws
  * UnconfirmedTransactionError when the draw, or the payment, may have gone
- * through: it must not be tried again by itself.
+ * through: it must not be tried again by itself. `onDrawing` is called just
+ * before the draw is sent, and throws to stop it.
  */
-export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | 'network' | 'amountNgn'>): Promise<TopUpResult> {
+export async function payTopUp(
+  wallet: string,
+  plan: Pick<TopUpPlan, 'phone' | 'network' | 'amountNgn'>,
+  onDrawing?: () => void,
+): Promise<TopUpResult> {
   const customerRef = getCustomerRef()
   if (!isNairaVerified() || !customerRef) {
     throw new Error('Airtime needs your identity check first. Open Airtime once to complete it.')
@@ -258,7 +263,7 @@ export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | '
   }
 
   // The step the wallet contract limits.
-  const drawHash = await drawFromAllowance(wallet, units)
+  const drawHash = await drawFromAllowance(wallet, units, onDrawing)
 
   // From here the USDC is in the spending account. If paying the order fails
   // it stays there, in the person's own account, and the message says so.

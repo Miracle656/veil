@@ -6,7 +6,7 @@ import { getUsdcIssuer } from '@/lib/network'
 import { inclusionFee } from '@/lib/fees'
 import { fetchPlatformFee } from '@/lib/platformFee'
 import { canAffordSdexSwapFee } from '@/lib/sdexSwapFeeAttach'
-import { loadPayingAccount } from '@/lib/horizonError'
+import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
 import { PageHeader, Card, SectionLabel, Pill, TokenIcon } from '@/components/ui/primitives'
 import { AssetMenu } from '@/components/AssetMenu'
 import { formatTokenAmount } from '@/lib/formatTxAmount'
@@ -51,7 +51,7 @@ import { beginTx, endTx } from '@/lib/txState'
 import { takeLinkOut } from '@/lib/linkInAddress'
 import { applyTxDeadline } from '@/lib/txValidity'
 import { requirePasskey } from '@/lib/passkeyAuth'
-import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
 import { submitClassic } from '@/lib/submitClassic'
 import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
@@ -113,6 +113,8 @@ export default function SwapPage() {
 
   // Soroswap
   const [quote, setQuote] = useState<SwapQuote | null>(null)
+  /** Raised to ask for a new quote of the same pair and amount. */
+  const [quoteNonce, setQuoteNonce] = useState(0)
   const [usingSoroswap, setUsingSoroswap] = useState(false)
   const [isFetchingQuote, setIsFetchingQuote] = useState(false)
 
@@ -299,12 +301,25 @@ export default function SwapPage() {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current)
     }
-  }, [sourceAmount, sourceAsset, destAsset, slippageBps])
+  }, [sourceAmount, sourceAsset, destAsset, slippageBps, quoteNonce])
+
+  /** Back to the form after a failed swap, with a price of now and not the old error. */
+  function tryAgain() {
+    setErrorMsg(null)
+    setDestAmount('')
+    setQuoteNonce((n) => n + 1)
+    setStep('form')
+  }
 
   // ── Swap Execution ──
   async function handleSwap() {
     beginTx()
     const link = takeLinkOut()
+    const sending = (hash: string) => {
+      link.spent()
+      setTxHash(hash)
+    }
+    setTxHash(null)
     setStep('swapping')
     setErrorMsg(null)
     try {
@@ -367,7 +382,7 @@ export default function SwapPage() {
           signerSecret,
           rpcUrl: network.rpcUrl,
           networkPassphrase: network.networkPassphrase,
-          onSending: link.spent,
+          onSending: ({ hash }) => sending(hash),
         })
         setTxHash(hash)
         setStep('done')
@@ -454,7 +469,7 @@ export default function SwapPage() {
       await applyTxDeadline(txBuilder, server)
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
-      setTxHash(await submitClassic(server, tx, link.spent))
+      setTxHash(await submitClassic(server, tx, sending))
       setStep('done')
     } catch (err: unknown) {
       // It may have gone through, so it is not offered again.
@@ -470,18 +485,7 @@ export default function SwapPage() {
         setStep('confirm')
         return
       }
-      const horizonError = (err as any)?.response?.data
-      const codes = horizonError?.extras?.result_codes
-      const msg = codes
-        ? `${codes.transaction ?? ''} — ${(codes.operations ?? []).join(', ')}`
-            .trim()
-            .replace(/^—\s*/, '')
-        : err instanceof PasskeyCeremonyError
-        ? err.message
-        : err instanceof Error
-        ? err.message
-        : String(err)
-      setErrorMsg(msg)
+      setErrorMsg(horizonErrorMessage(err) ?? (err instanceof Error ? err.message : String(err)))
       setStep('error')
     } finally {
       endTx()
@@ -843,10 +847,11 @@ export default function SwapPage() {
             <div className="flex justify-center mb-4">
               <div className="spinner spinner-light" />
             </div>
-            <p className="font-medium">Waiting for passkey…</p>
+            <p className="font-medium">{txHash ? 'Sending…' : 'Waiting for passkey…'}</p>
             <p className="text-[13px] text-muted mt-2">
-              Approve with your passkey to continue
+              {txHash ? 'Waiting for Stellar to confirm it' : 'Approve with your passkey to continue'}
             </p>
+            {txHash && <p className="mt-2"><TxLink hash={txHash} /></p>}
           </Card>
         )}
 
@@ -900,7 +905,7 @@ export default function SwapPage() {
                 {errorMsg}
               </p>
             </div>
-            <button className="btn-ghost" onClick={() => setStep('form')}>
+            <button className="btn-ghost" onClick={tryAgain}>
               Try again
             </button>
           </Card>

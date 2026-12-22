@@ -24,6 +24,7 @@ import {
 } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 
+import { refusedMessage } from '../horizonError'
 import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE } from '../txUnconfirmed'
 
 import {
@@ -796,7 +797,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow(`Transaction rejected: ${errResult.toXDR('base64')}`)
+      ).rejects.toThrow(refusedMessage({ errorResult: errResult }))
     })
 
     it('throws when polled transaction status is FAILED', async () => {
@@ -952,7 +953,7 @@ describe('walletInvoke', () => {
           rpcUrl: RPC_URL,
           networkPassphrase: TESTNET,
         }),
-      ).rejects.toThrow(`Transaction rejected: ${errResult.toXDR('base64')}`)
+      ).rejects.toThrow(refusedMessage({ errorResult: errResult }))
     })
 
     it('throws when polled transaction status is FAILED', async () => {
@@ -1074,6 +1075,26 @@ describe('a transaction the network does not confirm', () => {
     const caught = sent.catch((err: unknown) => err)
     await jest.runAllTimersAsync()
     expect(await caught).toMatchObject({ name: 'UnconfirmedTransactionError', message: UNCONFIRMED_MESSAGE, hash: hashOf(rpc as never) })
+  })
+
+  // Breaks: the screen waits for minutes, without a word, after the money has left.
+  it.each([
+    ['sending it', { sendTransaction: jest.fn(() => new Promise(() => {})) }, 31_000],
+    ['a look at it', { getTransaction: jest.fn(() => new Promise(() => {})) }, 120_000],
+  ])('is not waited for without end when %s is never answered', async (_case, over, ms) => {
+    jest.useFakeTimers()
+    const { sent } = send(over)
+    const caught = sent.catch((err: unknown) => err)
+    await jest.advanceTimersByTimeAsync(ms)
+    expect(await Promise.race([caught, 'still waiting'])).toMatchObject({ name: 'UnconfirmedTransactionError', message: UNCONFIRMED_MESSAGE, tooLate: false })
+  })
+
+  it('says that it is too late for it when the network does not have it after its last moment', async () => {
+    jest.useFakeTimers()
+    const { sent } = send({ getTransaction: jest.fn().mockResolvedValue({ status: 'NOT_FOUND' }) })
+    const caught = sent.catch((err: unknown) => err)
+    await jest.runAllTimersAsync()
+    expect(await caught).toMatchObject({ message: TX_NOT_SEEN_MESSAGE, tooLate: true })
   })
 })
 

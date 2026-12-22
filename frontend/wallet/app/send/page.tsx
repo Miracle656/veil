@@ -39,7 +39,7 @@ import { forgetMoved, homeOf } from '@/lib/homeSnapshot'
 import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
 import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
 import { spendableNativeXlm } from '@/lib/reserves'
-import { validateMemoText } from '@/lib/memo'
+import { CONTRACT_MEMO_MESSAGE, validateMemoText } from '@/lib/memo'
 
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
@@ -51,7 +51,7 @@ import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
-import { getConnectApp, referenceMemo, type PendingConnect } from '@/lib/connect'
+import { getConnectApp, paymentMemo, type PendingConnect } from '@/lib/connect'
 import { ALLOW_DEMO_APP, answer, clearPending, markSent, readPending, writePending } from '@/lib/connectWindow'
 import { readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, walletBalanceToOffer, type IssuedWalletAsset } from '@/lib/moveFromWallet'
@@ -170,7 +170,7 @@ export default function SendPage() {
   const memoIsText = !memoType || String(memoType).toUpperCase().replace(/^MEMO_/, '') === 'TEXT'
   const memoLengthError = memoIsText ? validateMemoText(memo) : null
   /** What the memo field shows: the first reason the memo cannot be sent, if any. */
-  const memoFieldError = memo ? validateMemo(memo, memoType) : null
+  const memoFieldError = memo ? memoProblem() : null
 
   /**
    * Prefill from the query string, so another screen can hand off a payment it
@@ -235,7 +235,7 @@ export default function SendPage() {
     if (pending?.request.type === 'pay' && !pending.sent) setConnectPay(pending)
   }, [])
   const connectMemoLocked =
-    connectPay?.request.type === 'pay' && referenceMemo(connectPay.request.reference) !== null
+    connectPay?.request.type === 'pay' && paymentMemo(connectPay.request) !== null
   const connectAppName = connectPay ? getConnectApp(connectPay.appId, ALLOW_DEMO_APP)?.name ?? null : null
   // Tell the app as soon as the payment is through, so closing this window
   // early does not leave it waiting.
@@ -245,7 +245,7 @@ export default function SendPage() {
     // what the app asked for, say so instead of passing it off as its payment.
     const asked = connectPay.request
     const sentTo = (resolvedAddress ?? recipient).trim()
-    const askedMemo = referenceMemo(asked.reference)
+    const askedMemo = paymentMemo(asked)
     const matches = sentTo === asked.to
       && Number(amount) === Number(asked.amount)
       && selectedAsset?.code === asked.asset
@@ -525,6 +525,11 @@ export default function SendPage() {
     }
   }
 
+  function memoProblem(): string | null {
+    if (!memo.trim()) return null
+    return (resolvedAddress ?? recipient).startsWith('C') ? CONTRACT_MEMO_MESSAGE : validateMemo(memo, memoType)
+  }
+
   function validateForm(): boolean {
     const isFederated = recipient.trim().includes('*')
     const validAddress = isFederated
@@ -534,7 +539,7 @@ export default function SendPage() {
     if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) return false
     if (!selectedAsset) return false
     if (lockedAssetMismatch()) return false
-    if (memo.trim() && validateMemo(memo, memoType) !== null) return false
+    if (memoProblem() !== null) return false
     return true
   }
 
@@ -558,7 +563,9 @@ export default function SendPage() {
     const sending = (hash: string) => {
       if (asked) markSent(asked, hash)
       link.spent()
+      setTxHash(hash)
     }
+    setTxHash(null)
     setStep('signing')
     setErrorMsg(null)
     try {
@@ -567,13 +574,11 @@ export default function SendPage() {
         setStep('error')
         return
       }
-      if (memo.trim()) {
-        const memoErr = validateMemo(memo, memoType)
-        if (memoErr) {
-          setErrorMsg(memoErr)
-          setStep('error')
-          return
-        }
+      const memoErr = memoProblem()
+      if (memoErr) {
+        setErrorMsg(memoErr)
+        setStep('error')
+        return
       }
 
       const signerSecret = walletSession.getItem('veil_signer_secret')
@@ -695,9 +700,7 @@ export default function SendPage() {
             nativeToScVal(destination,            { type: 'address' }),
             nativeToScVal(amountStroops,          { type: 'i128' }),
           ))
-          // The memo rides on this path too. It used to be dropped here, so a
-          // payment to a contract address lost the reference it was sent with.
-          .addMemo(memo.trim() ? buildStellarMemo(memo, memoType) ?? Memo.none() : Memo.none())
+          // No memo: Stellar takes none here, and the form says so (memoProblem).
           .setTimeout(TX_VALID_SECONDS)
           .build()
 
@@ -1077,7 +1080,12 @@ export default function SendPage() {
     </Stage>
   )
 
-  const wait = (
+  const wait = txHash ? (
+    <Stage is="wait" title="Sending" amount={formatTxAmount(amount)} unit={code}>
+      <p className="veil-text">Your payment is on its way. Waiting for Stellar to confirm it.</p>
+      <p><TxLink hash={txHash} /></p>
+    </Stage>
+  ) : (
     <Stage is="wait" title="Waiting for your passkey" amount={formatTxAmount(amount)} unit={code}>
       <p className="veil-text">Approve it, and Veil sends the payment.</p>
     </Stage>
@@ -1195,7 +1203,7 @@ export default function SendPage() {
   return (
     <>
       <Job
-        step={step}
+        step={step === 'signing' && txHash ? 'sending' : step}
         title={<Shout lines={['Send', 'money *']} thing="card" />}
         lead="To any Stellar address. It arrives in seconds, and it can’t be undone."
         side={beside}

@@ -1,7 +1,10 @@
 import { Keypair, TransactionBuilder, rpc as SorobanRpc, type Transaction } from '@stellar/stellar-sdk'
 import { buildSponsoredFeeBumpTransaction } from './feeBump'
+import { refusedMessage } from './horizonError'
 import { rpcOptions } from './rpcOptions'
-import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed } from './txUnconfirmed'
+import {
+  LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed, withTimeLimit,
+} from './txUnconfirmed'
 import { describeFailure } from './walletInvoke'
 
 export { UnconfirmedTransactionError } from './txUnconfirmed'
@@ -68,7 +71,7 @@ export async function signAndSubmitSorobanXdr(params: {
 
   let sendResult: SorobanRpc.Api.SendTransactionResponse
   try {
-    sendResult = await rpc.sendTransaction(submission)
+    sendResult = await withTimeLimit(rpc.sendTransaction(submission), SEND_LIMIT_MS)
   } catch (err) {
     // The network may have taken it before the connection failed. Its hash is
     // known before it is sent, so it can still be looked up.
@@ -79,16 +82,14 @@ export async function signAndSubmitSorobanXdr(params: {
     )
   }
   const mayBeIn = sendResult.status === 'ERROR' && sequenceUsed(sendResult)
-  if (sendResult.status === 'ERROR' && !mayBeIn) {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`
-    )
-  }
+  if (sendResult.status === 'ERROR' && !mayBeIn) throw new Error(refusedMessage(sendResult))
 
-  for (let i = 0; i < (mayBeIn ? SEQUENCE_USED_POLLS : 30); i++) {
+  const seconds = mayBeIn ? SEQUENCE_USED_POLLS : 30
+  const until = Date.now() + seconds * 1_000
+  for (let i = 0; i < seconds && Date.now() < until; i++) {
     let result: SorobanRpc.Api.GetTransactionResponse | null
     try {
-      result = await rpc.getTransaction(sendResult.hash)
+      result = await withTimeLimit(rpc.getTransaction(sendResult.hash), LOOK_LIMIT_MS)
     } catch {
       // A look that failed is not an answer: ask again.
       result = null

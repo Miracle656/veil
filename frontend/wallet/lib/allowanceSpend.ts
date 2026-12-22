@@ -240,6 +240,8 @@ export async function spendFromAllowance(
   input: Omit<AllowanceSpendInput, 'spender'>,
   spenderKeypair: Keypair,
   net: { rpcUrl: string; networkPassphrase: string },
+  /** Given the hash just before it is sent. Throw to stop it. */
+  onSending?: (hash: string) => void,
 ): Promise<string> {
   const spender = spenderKeypair.publicKey()
   const rpc = new SorobanRpc.Server(net.rpcUrl)
@@ -271,5 +273,5 @@ export async function spendFromAllowance(
   const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
   assembled.sign(spenderKeypair)
 
-  return sendAndWait(rpc, assembled, 'allowance-spend')
+  return sendAndWait(rpc, assembled, 'allowance-spend', onSending)
 }

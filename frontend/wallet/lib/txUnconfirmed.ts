@@ -16,12 +16,15 @@ export class UnconfirmedTransactionError extends Error {
   readonly hash: string
   /** The last moment it can go through, in Unix seconds (its time bounds' maxTime); null when it has none. */
   readonly validUntil: number | null
+  /** True when the network did not have it after its last moment, so it can no longer go through. */
+  readonly tooLate: boolean
 
-  constructor(message: string, hash: string, validUntil: number | null) {
+  constructor(message: string, hash: string, validUntil: number | null, tooLate = false) {
     super(message)
     this.name = 'UnconfirmedTransactionError'
     this.hash = hash
     this.validUntil = validUntil
+    this.tooLate = tooLate
   }
 }
 
@@ -42,6 +45,19 @@ export function sequenceUsed(sent: { errorResult?: unknown }): boolean {
   } catch {
     return false
   }
+}
+
+/** How long to wait for a node to answer when a transaction is sent, and each time it is looked up. */
+export const SEND_LIMIT_MS = 30_000
+export const LOOK_LIMIT_MS = 10_000
+
+/** The answer, or an error when there is none in time. What was asked is not taken back. */
+export function withTimeLimit<T>(answer: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('No answer in time.')), ms)
+  })
+  return Promise.race([answer, limit]).finally(() => clearTimeout(timer))
 }
 
 /** How many times to look one of those up, a second apart. If it used the number, it is in a ledger already. */

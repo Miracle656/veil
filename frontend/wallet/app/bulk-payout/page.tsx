@@ -22,24 +22,20 @@ import {
 } from '@/lib/bulkPayoutWeb'
 import { shortAddress } from '@/lib/about'
 import {
-  forgetPayout, keepPayout, notConfirmedMessage, payoutLines, readPayout, type PayoutRecord,
+  forgetPayout, keepPayout, payoutLines, readPayout, type PayoutRecord,
 } from '@/lib/bulkPayoutRecord'
 import { submitPayoutRows } from '@/lib/bulkPayoutSubmit'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 import { submitClassic } from '@/lib/submitClassic'
-import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
-import { sendAndWait } from '@/lib/walletInvoke'
+import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { lookForTransaction, sendAndWait } from '@/lib/walletInvoke'
+import { TxLink } from '@/components/ui/Job'
 
 const Server = Horizon.Server
 
 type Step = 'input' | 'review' | 'signing' | 'done'
 
 const walletAddress = () => walletSession.getItem('invisible_wallet_address') ?? ''
-
-/** A row that was sent and may have been paid is not called failed. */
-const sayNotConfirmed = (err: unknown): never => {
-  throw err instanceof UnconfirmedTransactionError ? new Error(notConfirmedMessage(err.hash)) : err
-}
 
 const PLACEHOLDER =
   'recipient,amount,asset,issuer,memo\nGCSWM5I2FRYFIDSVJDGLWDH4TMQZY6IVT4JDF2SCFW6PPJ56TSBH23NO,10,XLM,,\nGCSWM5I2FRYFIDSVJDGLWDH4TMQZY6IVT4JDF2SCFW6PPJ56TSBH23NO,25,USDC,GD2VUFNSFXBAVZEZIU6VRPFU2KMSU4VQKP65SCE4TR5C2MJPLJ6VEAIM,payroll'
@@ -59,14 +55,17 @@ export default function BulkPayoutPage() {
 
   useEffect(() => {
     left.current = false
-    const kept = readPayout(walletAddress())
+    const wallet = walletAddress()
+    // What is kept, and what is paid, belongs to a wallet.
+    if (!wallet) { router.replace('/lock'); return }
+    const kept = readPayout(wallet)
     if (kept) {
       setPayout(kept)
       setStep('done')
     }
     // Leaving the page stops it before the next row.
     return () => { left.current = true }
-  }, [])
+  }, [router])
 
   // A reload stops it too, so the browser asks first.
   useEffect(() => {
@@ -85,6 +84,17 @@ export default function BulkPayoutPage() {
     setStep(errors.length === 0 && parsedRows.length > 0 ? 'review' : 'input')
   }
 
+  /**
+   * A row that got no answer is looked up for a few seconds. It says what came
+   * of it, and the next row can only be sent once this one is in a ledger.
+   */
+  async function lookItUp(err: unknown): Promise<string> {
+    if (!(err instanceof UnconfirmedTransactionError)) throw err
+    const rpcServer = new SorobanRpc.Server(network.rpcUrl)
+    if (await lookForTransaction(rpcServer, err.hash, 'bulk-payout', SEQUENCE_USED_POLLS) === 'went through') return err.hash
+    throw err
+  }
+
   /** `sending` is given the hash just before the row is sent. */
   async function submitOneRow(row: WebPayoutRow, sending: (hash: string) => void): Promise<string> {
     const signerSecret = walletSession.getItem('veil_signer_secret')
@@ -93,7 +103,7 @@ export default function BulkPayoutPage() {
     const feePayerKp = Keypair.fromSecret(signerSecret)
     const asset = resolveAsset(row)
 
-    if (asset.isNative() && (row.recipient.startsWith('G'))) {
+    if (row.recipient.startsWith('G')) {
       const horizonServer = new Server(network.horizonUrl)
       const account = await horizonServer.loadAccount(feePayerKp.publicKey())
       const builder = new TransactionBuilder(account, {
@@ -107,11 +117,11 @@ export default function BulkPayoutPage() {
       if (row.memo) builder.addMemo(Memo.text(row.memo))
       const tx = builder.setTimeout(TX_VALID_SECONDS).build()
       tx.sign(feePayerKp)
-      return submitClassic(horizonServer, tx, sending).catch(sayNotConfirmed)
+      return submitClassic(horizonServer, tx, sending).catch(lookItUp)
     }
 
-    // Contract recipient, or a non-native asset: go through the SAC transfer,
-    // exactly as single-send does for the same case.
+    // A contract recipient is paid with the asset's own contract, exactly as
+    // single-send does. Such a payment cannot carry a memo (validateRow).
     const rpcServer = new SorobanRpc.Server(network.rpcUrl)
     const feePayerAcct = await rpcServer.getAccount(feePayerKp.publicKey())
     const sacId = asset.isNative() ? getNativeAssetContractId() : asset.contractId(network.networkPassphrase)
@@ -128,18 +138,13 @@ export default function BulkPayoutPage() {
         nativeToScVal(row.recipient, { type: 'address' }),
         nativeToScVal(amountStroops, { type: 'i128' }),
       ))
-    // A memo on the SAC path must be attached the same as on the classic path —
-    // otherwise it is silently dropped for every contract recipient or
-    // non-native asset row, which is exactly the kind of per-row loss the
-    // per-row reporting in this flow exists to prevent.
-    if (row.memo) sacBuilder.addMemo(Memo.text(row.memo))
     const tx = sacBuilder.setTimeout(TX_VALID_SECONDS).build()
 
     const sim = await rpcServer.simulateTransaction(tx)
     if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`)
     const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
     assembled.sign(feePayerKp)
-    return sendAndWait(rpcServer, assembled, 'bulk-payout', sending).catch(sayNotConfirmed)
+    return sendAndWait(rpcServer, assembled, 'bulk-payout', sending).catch(lookItUp)
   }
 
   async function handleSignAndSubmit() {
@@ -148,6 +153,8 @@ export default function BulkPayoutPage() {
     setPayout(null)
     setStep('signing')
     try {
+      const wallet = walletAddress()
+      if (!wallet) { router.replace('/lock'); return }
       const keyId = walletLocal.getItem('invisible_wallet_key_id')
       if (!keyId) throw new Error('No passkey found. Please register the wallet first.')
       if (keyId !== 'recovery') {
@@ -166,7 +173,13 @@ export default function BulkPayoutPage() {
         if (!assertion) throw new Error('Passkey verification was cancelled.')
       }
 
-      const wallet = walletAddress()
+      // Another window may have paid this list, or be paying it now.
+      const kept = readPayout(wallet)
+      if (kept) {
+        setPayout(kept)
+        setStep('done')
+        return
+      }
       let record: PayoutRecord = { rows, outcomes: [], sending: null }
       const change = (next: Partial<PayoutRecord>) => {
         record = { ...record, ...next }
@@ -176,8 +189,14 @@ export default function BulkPayoutPage() {
       change({})
       await submitPayoutRows(
         rows,
-        (row, number) => submitOneRow(row, (hash) => change({ sending: { row: number, hash } })),
+        (row, number) => submitOneRow(row, (hash) => {
+          if (left.current) throw new Error('This page was left before the row was sent, so it was not paid.')
+          change({ sending: { row: number, hash } })
+        }),
         (outcome) => {
+          // Left: the record is this row's only while it says that it is being sent.
+          const hash = record.sending?.hash
+          if (left.current && (!hash || readPayout(wallet)?.sending?.hash !== hash)) return
           // The payment is over, so a full store must not stop the rows after it: they are kept before they are sent.
           try { change({ outcomes: [...record.outcomes, outcome], sending: null }) } catch { /* still on the screen */ }
         },
@@ -195,6 +214,7 @@ export default function BulkPayoutPage() {
 
   const lines = payout ? payoutLines(payout) : []
   const unsent = lines.filter((line) => line.outcome === null).length
+  const unconfirmed = lines.filter((line) => line.outcome?.status === 'unconfirmed').length
   const totals = totalsByAsset(rows)
   const feeXlm = ((Number(inclusionFee()) * rows.length) / 10_000_000).toFixed(7)
 
@@ -293,7 +313,7 @@ export default function BulkPayoutPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <Card>
               <p style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.5rem' }}>
-                {lines.filter(({ outcome }) => outcome?.status === 'success').length} of {lines.length} sent
+                {lines.filter(({ outcome }) => outcome?.status === 'success').length} of {lines.length} sent{unconfirmed > 0 && `, ${unconfirmed} not confirmed`}
               </p>
               {unsent > 0 && (
                 <p role="status" style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
@@ -312,13 +332,19 @@ export default function BulkPayoutPage() {
                     style={{
                       fontSize: '0.8125rem',
                       fontFamily: 'Inconsolata, monospace',
-                      wordBreak: 'break-word',
-                      color: !o ? 'var(--muted)' : o.status === 'success' ? 'var(--up)' : 'rgba(220,38,38,0.9)',
+                      whiteSpace: 'nowrap',
+                      color: !o ? 'var(--muted)' : { success: 'var(--up)', unconfirmed: 'var(--accent)', failed: 'rgba(220,38,38,0.9)' }[o.status],
                     }}
                   >
-                    {!o ? 'Not sent' : o.status === 'success' ? `✓ ${o.txHash?.slice(0, 10)}…` : `✗ ${o.error}`}
+                    {!o ? 'Not sent' : o.status === 'success' ? `✓ ${o.txHash?.slice(0, 10)}…` : o.status === 'failed' ? '✗ Failed' : 'Not confirmed yet'}
                   </span>
                 </div>
+                {o && o.status !== 'success' && (
+                  <div style={{ padding: '0 1rem 0.75rem', fontSize: '0.8125rem', color: 'var(--muted)', overflowWrap: 'anywhere' }}>
+                    <p>{o.status === 'failed' ? o.error : 'It may have gone through. Look at it before you pay this row again.'}</p>
+                    {o.status === 'unconfirmed' && o.txHash && <p><TxLink hash={o.txHash} /></p>}
+                  </div>
+                )}
               </Card>
             ))}
             <button

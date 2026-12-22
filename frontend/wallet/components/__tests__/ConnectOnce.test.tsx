@@ -234,6 +234,18 @@ describe('a payment another app asked for', () => {
     expect(told()).toEqual([expect.objectContaining({ id: pay.id, result: { ok: false, error: 'cancelled' } })])
   })
 
+  // Breaks: Stellar refuses it, because a payment to a contract address carries no memo.
+  it('is paid to a contract address without a memo, and the app is told that there is none', async () => {
+    const toContract = { ...pay, to: call.contract }
+    ask(toContract)
+    await load(<SendPage />, sendPathFor(toContract, getUsdcIssuer()))
+    await press(/^Review/)
+    await press('Confirm & sign')
+    await screen.findByRole('heading', { name: 'Sent' })
+    expect(soroban.sendTransaction.mock.calls[0][0].memo.type).toBe('none')
+    expect(told()).toEqual([expect.objectContaining({ result: expect.objectContaining({ ok: true, type: 'pay', reference: pay.reference, memo: null }) })])
+  })
+
   // Breaks: Send is empty but still says who asked, and what is typed again is paid without the reference.
   it('leads back to the request when Send is loaded again during the passkey prompt', async () => {
     walletLocal.setItem('invisible_wallet_key_id', btoa('a passkey'))

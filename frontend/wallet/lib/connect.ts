@@ -324,6 +324,14 @@ export function referenceMemo(reference: string): string | null {
   return reference.length <= MEMO_TEXT_MAX ? reference : null
 }
 
+/**
+ * The text memo a payment carries, or null. Stellar takes no memo on a payment
+ * to a contract address (C…), so that one is paid without.
+ */
+export function paymentMemo(request: { to: string; reference: string }): string | null {
+  return request.to.startsWith('C') ? null : referenceMemo(request.reference)
+}
+
 /** The most one request may ask for. A pilot limit, not a law of nature. */
 export const MAX_PAY_AMOUNT = 1000
 
@@ -395,7 +403,7 @@ export type ConnectResult =
   // (G…), not the wallet address `connect` shares (C…), so an app that expects
   // the payment to come from the connected address will not find it.
   // `memo` is the text memo on the payment: the reference, or null when the
-  // reference was too long to carry (see referenceMemo).
+  // payment cannot carry it (see paymentMemo).
   | { ok: true; type: 'pay'; hash: string; reference: string; network: string; from: string; memo: string | null }
   // `signer` is the wallet address (C…) that approved the call, the one
   // `connect` shares. `from` is the spending account (G…) that carried the
@@ -488,7 +496,7 @@ export function sendPathFor(
   }
   // The app's reference, written on the payment so its server can tell whose
   // payment a hash is without trusting the browser that reported it.
-  const memo = referenceMemo(request.reference)
+  const memo = paymentMemo(request)
   if (memo) {
     q.set('memo', memo)
     q.set('memo_type', 'text')

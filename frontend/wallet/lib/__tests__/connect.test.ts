@@ -198,6 +198,13 @@ describe('the hand-off to the Send screen', () => {
     expect(q.get('memo_type')).toBeNull()
   })
 
+  // Breaks: Stellar refuses the payment, because a contract transaction carries no memo.
+  it('sends no memo to a contract address', () => {
+    const q = new URLSearchParams(sendPathFor(request({ to: C_ADDRESS, reference: 'order-7' }), ISSUER).split('?')[1])
+    expect(q.get('to')).toBe(C_ADDRESS)
+    expect(q.get('memo')).toBeNull()
+  })
+
   it('names USDC by Veil\'s own issuer and locks the asset', () => {
     const q = new URLSearchParams(sendPathFor(request(), ISSUER).split('?')[1])
     expect(q.get('to')).toBe(G_ADDRESS)

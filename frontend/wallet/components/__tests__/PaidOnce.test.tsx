@@ -54,6 +54,8 @@ import BillsPage from '../../app/bills/page'
 import BulkPayoutPage from '../../app/bulk-payout/page'
 import PayPerUsePage from '../../app/pay-per-use/page'
 import WithdrawPage from '../../app/withdraw/page'
+import { useRouter } from 'next/navigation'
+import { keepPayout, readPayout } from '../../lib/bulkPayoutRecord'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
@@ -81,6 +83,7 @@ beforeEach(() => {
   soroban.getAccount.mockImplementation(async () => new Account(spending.publicKey(), '1'))
   soroban.simulateTransaction.mockResolvedValue({})
   soroban.sendTransaction.mockResolvedValue({ status: 'PENDING', hash: 'ab'.repeat(32) })
+  soroban.getTransaction.mockReset().mockResolvedValue({ status: 'NOT_FOUND' })
   jest.useFakeTimers({ advanceTimers: true })
 })
 afterEach(() => {
@@ -148,19 +151,106 @@ describe('Withdraw', () => {
 })
 
 describe('Bulk payout', () => {
-  const payOut = async (row: string) => {
-    render(<BulkPayoutPage />)
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: `recipient,amount,asset,issuer,memo\n${row}` } })
+  const list = async (...rows: string[]) => {
+    const page = render(<BulkPayoutPage />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: `recipient,amount,asset,issuer,memo\n${rows.join('\n')}` } })
     await press('Validate rows')
-    await press(/^Sign & send 1/)
+    return page
   }
+  const payOut = async (...rows: string[]) => {
+    const page = await list(...rows)
+    await press(/^Sign & send/)
+    return page
+  }
+  const TO_CONTRACT = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5,1,XLM,,'
+  const lineOf = (row: number) => screen.getByText(new RegExp(`^Row ${row}:`)).parentElement?.parentElement as HTMLElement
 
   // Breaks: a row that may have been paid reads as failed, and is put in the next list.
   it('does not call a row failed when the network did not answer', async () => {
     await payOut(`${PAYEE},1,XLM,,`)
-    const said = await screen.findByText(/Not confirmed/)
-    expect(said.textContent).toContain(sentHash())
-    expect(said.textContent).toContain('before you pay this row again')
+    await waitFor(() => expect(horizon.submitTransaction).toHaveBeenCalledTimes(1))
+    await act(async () => { await jest.advanceTimersByTimeAsync(11_000) })
+    await screen.findByText('0 of 1 sent, 1 not confirmed')
+    expect(lineOf(1).textContent).toContain('Not confirmed yet')
+    expect(lineOf(1).textContent).toContain('before you pay this row again')
+    expect(lineOf(1).textContent).not.toMatch(/✗|Failed/)
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(sentHash())
+  })
+
+  // Breaks: the next row is built on a sequence number that this one is about to use, and is refused.
+  it('looks a row up that got no answer before it starts the next', async () => {
+    soroban.sendTransaction.mockRejectedValueOnce(new Error('Failed to fetch'))
+    horizon.submitTransaction.mockResolvedValue({ hash: 'cd'.repeat(32) })
+    await payOut(TO_CONTRACT, `${PAYEE},2,XLM,,`)
+    await waitFor(() => expect(soroban.getTransaction).toHaveBeenCalled())
+    expect(horizon.loadAccount).not.toHaveBeenCalled()
+    soroban.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+    await act(async () => { await jest.advanceTimersByTimeAsync(1_100) })
+    await screen.findByText('2 of 2 sent')
+    expect(soroban.getTransaction).toHaveBeenCalledWith(soroban.sendTransaction.mock.calls[0][0].hash().toString('hex'))
+  })
+
+  it('says in words why a row was refused', async () => {
+    horizon.submitTransaction.mockRejectedValue(Object.assign(new Error('Request failed with status code 400'), {
+      response: { status: 400, data: { extras: { result_codes: { transaction: 'tx_failed', operations: ['op_underfunded'] } } } },
+    }))
+    await payOut(`${PAYEE},1,XLM,,`)
+    await screen.findByText('0 of 1 sent')
+    expect(lineOf(1).textContent).toMatch(/✗ Failed.*enough of that asset/)
+    expect(screen.queryByRole('link', { name: /ledger/ })).toBeNull()
+  })
+
+  // Breaks: Stellar refuses every row with a memo in an asset other than XLM.
+  it('pays an account in any asset with its memo', async () => {
+    horizon.submitTransaction.mockResolvedValue({ hash: 'cd'.repeat(32) })
+    await payOut(`${PAYEE},1,USDC,${PAYEE},payroll`)
+    await screen.findByText('1 of 1 sent')
+    const sent = horizon.submitTransaction.mock.calls[0][0]
+    expect(sent.memo.value.toString()).toBe('payroll')
+    expect(sent.operations).toEqual([expect.objectContaining({ type: 'payment', destination: PAYEE, amount: '1.0000000' })])
+  })
+
+  // Breaks: a new tab finds no record under the empty name, and the same list is paid again.
+  it('asks for the wallet to be unlocked when this tab has none open', async () => {
+    walletSession.removeItem('invisible_wallet_address')
+    walletLocal.setItem('veil_signer_secret', spending.secret())
+    await payOut(`${PAYEE},1,XLM,,`)
+    expect(useRouter().replace).toHaveBeenCalledWith('/lock')
+    await act(async () => { await jest.advanceTimersByTimeAsync(1_000) })
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+    expect(Object.keys(localStorage).filter((name) => name.includes('bulk_payout'))).toEqual([])
+  })
+
+  // Breaks: a list that another window has paid is paid again, and what is known of it is written over.
+  it('shows the payout another window made of it, and sends nothing', async () => {
+    const wallet = walletSession.getItem('invisible_wallet_address')!
+    await list(`${PAYEE},1,XLM,,`)
+    const kept = {
+      rows: [{ recipient: PAYEE, amount: '1', assetCode: 'XLM', issuer: null, memo: '' }],
+      outcomes: [{ row: 1, status: 'success' as const, txHash: 'ef'.repeat(32) }],
+      sending: null,
+    }
+    keepPayout(wallet, kept)
+    await press(/^Sign & send/)
+    await screen.findByText('1 of 1 sent')
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+    expect(readPayout(wallet)).toEqual(kept)
+  })
+
+  // Breaks: the record says "Not sent" of a row that is sent a moment later.
+  it('does not send a row that was still being prepared when the page was left', async () => {
+    const ready = horizon.loadAccount.getMockImplementation()!
+    let answer: () => void = () => {}
+    horizon.loadAccount.mockImplementation(() => new Promise((resolve) => { answer = () => resolve(ready()) }))
+    const { unmount } = await payOut(`${PAYEE},1,XLM,,`)
+    await waitFor(() => expect(horizon.loadAccount).toHaveBeenCalled())
+    unmount()
+    render(<BulkPayoutPage />)
+    await screen.findByText(/^Row 1:/)
+    expect(lineOf(1).textContent).toContain('Not sent')
+    await act(async () => { answer(); await jest.advanceTimersByTimeAsync(1_000) })
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+    expect(readPayout(walletSession.getItem('invisible_wallet_address')!)?.outcomes).toEqual([])
   })
 
   // Breaks: the page comes back empty, and the rows that were paid are paid again.
@@ -180,9 +270,10 @@ describe('Bulk payout', () => {
     // Row 2 was being sent, and row 3 was not.
     const second = horizon.submitTransaction.mock.calls[1][0].hash().toString('hex')
     const again = render(<BulkPayoutPage />)
-    await screen.findByText('1 of 3 sent')
+    await screen.findByText('1 of 3 sent, 1 not confirmed')
     expect(screen.getByText(/^Row 1:/).parentElement?.textContent).toContain('✓ ab')
-    expect(screen.getByText(/^Row 2:/).parentElement?.textContent).toContain(`Not confirmed (tx ${second})`)
+    expect(screen.getByText(/^Row 2:/).parentElement?.textContent).toContain('Not confirmed yet')
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(second)
     expect(screen.getByText(/^Row 3:/).parentElement?.textContent).toContain('Not sent')
     again.unmount()
 
@@ -198,7 +289,7 @@ describe('Bulk payout', () => {
 
   it('asks again when a look at a sent row fails', async () => {
     soroban.getTransaction.mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue({ status: 'SUCCESS' })
-    await payOut(`CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5,1,XLM,,`)
+    await payOut(TO_CONTRACT)
     await act(async () => { await jest.advanceTimersByTimeAsync(1_100) })
     await screen.findByText('1 of 1 sent')
   })

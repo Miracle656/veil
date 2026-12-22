@@ -50,6 +50,9 @@ const every = (days: number) => (days === 1 ? 'Every day' : days === 7 ? 'Every 
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+const CHANGED_ELSEWHERE =
+  'This top-up was changed in another window while it was being prepared here, so nothing was paid from this one.'
+
 type Notice = { text: string; ok: boolean; hash?: string } | null
 
 export default function AssistantAllowancePage() {
@@ -121,13 +124,18 @@ export default function AssistantAllowancePage() {
   }
 
   const addPlan = () => {
+    if (!wallet) return
     const amountNgn = Number(ngn)
     const problem = planProblem(phone, network, amountNgn, everyDays)
     if (problem) { setNotice({ text: problem, ok: false }); return }
     const id = `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`
-    keepPlans([...plans, newPlan(phone, network, amountNgn, everyDays, Date.now(), id)])
+    keepPlans([...loadPlans(window.localStorage, wallet), newPlan(phone, network, amountNgn, everyDays, Date.now(), id)])
     setPhone('')
     setNotice({ text: 'Top-up saved. Press "Pay now" for the first one. After that it is paid when it falls due and you open this page.', ok: true })
+  }
+
+  const removePlan = (id: string) => {
+    if (wallet) keepPlans(loadPlans(window.localStorage, wallet).filter((p) => p.id !== id))
   }
 
   /** Changes one plan as it is stored, so that nothing older on this screen is written over it. */
@@ -138,10 +146,16 @@ export default function AssistantAllowancePage() {
   const run = useCallback(async (plan: TopUpPlan) => {
     if (!wallet) return
     setBusy(plan.id); setNotice(null)
+    // Every payment moves its date, so another date means that another window has paid it, or is paying it now.
+    const storedDate = () => loadPlans(window.localStorage, wallet).find((p) => p.id === plan.id)?.nextRunAt
+    let date: number | undefined = plan.nextRunAt
     try {
-      // Kept first, so that a reload in the middle does not pay it again. When it cannot be kept, nothing is paid.
-      changePlan(plan.id, (p) => afterUnknown(p, Date.now()))
-      const done = await payTopUp(wallet, plan)
+      const done = await payTopUp(wallet, plan, () => {
+        if (storedDate() !== date) throw new Error(CHANGED_ELSEWHERE)
+        // Kept before the draw is sent, so that a reload from here on does not pay it again. When it cannot be kept, nothing is paid.
+        changePlan(plan.id, (p) => afterUnknown(p, Date.now()))
+        date = storedDate()
+      })
       setNotice({
         text: `Paid ₦${plan.amountNgn.toLocaleString('en-US')} of ${plan.network} airtime to ${plan.phone} with ${done.spentUsdc} USDC from the allowance.`,
         ok: true,
@@ -150,8 +164,10 @@ export default function AssistantAllowancePage() {
       // It is paid, whatever this browser keeps of it: what was kept before stays.
       try { changePlan(plan.id, (p) => afterSuccess(p, Date.now(), done.orderId)) } catch { /* a full or blocked store */ }
     } catch (e) {
-      const unknown = e instanceof UnconfirmedTransactionError
+      const unknown = e instanceof UnconfirmedTransactionError && !e.tooLate
       setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
+      // What the other window kept of it stays.
+      if (storedDate() !== date) { setPlans(loadPlans(window.localStorage, wallet)); return }
       try {
         changePlan(plan.id, (p) => (unknown ? afterUnknown : afterProblem)(p, Date.now(), message(e)))
       } catch { /* a full or blocked store: what was kept before stays */ }
@@ -284,7 +300,7 @@ export default function AssistantAllowancePage() {
                 <button className="btn-gold" onClick={() => void run(plan)} disabled={busy !== null || !allowance?.usable}>
                   {busy === plan.id ? 'Paying…' : 'Pay now'}
                 </button>
-                <button className="btn-ghost" onClick={() => keepPlans(plans.filter((p) => p.id !== plan.id))} disabled={busy !== null}>
+                <button className="btn-ghost" onClick={() => removePlan(plan.id)} disabled={busy !== null}>
                   Remove
                 </button>
               </div>

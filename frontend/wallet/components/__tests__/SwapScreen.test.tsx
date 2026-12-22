@@ -75,9 +75,9 @@ async function isNotOfferedAgain(hash: string) {
 
 // Breaks: loading the page again fills in a swap that was made, or that may have been.
 it('is out of the address before it is sent, and stays out when it is not known what became of it', async () => {
-  mockSend.mockImplementation(async ({ onSending }: { onSending?: () => void }) => {
+  mockSend.mockImplementation(async ({ onSending }: { onSending?: (sent: { hash: string; validUntil: number | null }) => void }) => {
     expect(window.location.search).toBe('')
-    onSending?.()
+    onSending?.({ hash: 'ab'.repeat(32), validUntil: null })
     throw new UnconfirmedTransactionError('The network did not answer', 'ab'.repeat(32), null)
   })
   await confirm()
@@ -102,4 +102,18 @@ it.each([
   arrange()
   await confirm()
   await waitFor(() => expect(window.location.search).toBe(LINK))
+})
+
+// Breaks: the old error stays on the form and keeps "Review swap" off, with nothing to say why.
+it('can be reviewed again, at a new price, after it was refused', async () => {
+  mockQuote.mockResolvedValue({ ok: false, kind: 'unavailable', reason: 'No route.' })
+  horizon.submitTransaction.mockRejectedValue({ response: { status: 400, data: { extras: { result_codes: { transaction: 'tx_bad_auth' } } } } })
+  await confirm()
+  await screen.findByText('This transaction was not signed by a key the account accepts.')
+  const asked = horizon.strictSendPaths.mock.calls.length
+  fireEvent.click(button('Try again'))
+  expect(screen.queryByText(/not signed by a key/)).toBeNull()
+  await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 3_000 })
+  expect(amount()).toBe('10')
+  expect(horizon.strictSendPaths.mock.calls.length).toBe(asked + 1)
 })

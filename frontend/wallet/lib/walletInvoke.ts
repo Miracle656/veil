@@ -41,7 +41,10 @@ import {
 import type { WebAuthnSignature } from '@veil/sdk'
 
 import { inclusionFee } from './fees'
-import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError, sequenceUsed } from './txUnconfirmed'
+import { refusedMessage } from './horizonError'
+import {
+  LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError, sequenceUsed, withTimeLimit,
+} from './txUnconfirmed'
 import { walletContractErrorMessage } from './walletContractError'
 
 /**
@@ -208,28 +211,43 @@ export async function sendAndWait(
 ): Promise<string> {
   const hash = tx.hash().toString('hex')
   const maxTime = Number(tx.timeBounds?.maxTime)
-  const unconfirmed = (message: string) => new UnconfirmedTransactionError(message, hash, maxTime > 0 ? maxTime : null)
+  const unconfirmed = (message: string, tooLate = false) =>
+    new UnconfirmedTransactionError(message, hash, maxTime > 0 ? maxTime : null, tooLate)
   onSending?.(hash)
 
   let sendResult: SorobanRpc.Api.SendTransactionResponse
   try {
-    sendResult = await rpc.sendTransaction(tx)
+    sendResult = await withTimeLimit(rpc.sendTransaction(tx), SEND_LIMIT_MS)
   } catch {
-    // The network may have taken it before the connection failed.
+    // The network may have taken it before the connection failed, or without saying so.
     throw unconfirmed(UNCONFIRMED_MESSAGE)
   }
   const mayBeIn = sendResult.status === 'ERROR' && sequenceUsed(sendResult)
-  if (sendResult.status === 'ERROR' && !mayBeIn) {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
-    )
-  }
+  if (sendResult.status === 'ERROR' && !mayBeIn) throw new Error(refusedMessage(sendResult))
 
+  const seen = await lookForTransaction(rpc, sendResult.hash, label, mayBeIn ? SEQUENCE_USED_POLLS : TX_WAIT_POLLS)
+  if (seen === 'went through') return sendResult.hash
+  // Only the network can say that it is not there.
+  if (seen === 'not there' && !mayBeIn) throw unconfirmed(TX_NOT_SEEN_MESSAGE, true)
+  throw unconfirmed(UNCONFIRMED_MESSAGE)
+}
+
+/**
+ * Look a sent transaction up once a second, for about `seconds`. Throws when
+ * it is in a ledger and failed. `no answer` is when the last look had none.
+ */
+export async function lookForTransaction(
+  rpc: Pick<SorobanRpc.Server, 'getTransaction'>,
+  hash: string,
+  label: string,
+  seconds: number,
+): Promise<'went through' | 'not there' | 'no answer'> {
+  const until = Date.now() + seconds * 1_000
   let looked = false
-  for (let i = 0; i < (mayBeIn ? SEQUENCE_USED_POLLS : TX_WAIT_POLLS); i++) {
+  for (let i = 0; i < seconds && Date.now() < until; i++) {
     let result: SorobanRpc.Api.GetTransactionResponse | null
     try {
-      result = await rpc.getTransaction(sendResult.hash)
+      result = await withTimeLimit(rpc.getTransaction(hash), LOOK_LIMIT_MS)
     } catch {
       // A look that failed is not an answer: ask again.
       result = null
@@ -239,13 +257,11 @@ export async function sendAndWait(
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
         throw new Error(`Transaction failed: ${describeFailure(result, label)}`)
       }
-      return sendResult.hash
+      return 'went through'
     }
     await new Promise((r) => setTimeout(r, 1_000))
   }
-
-  // Only the network can say that it is not there.
-  throw unconfirmed(looked && !mayBeIn ? TX_NOT_SEEN_MESSAGE : UNCONFIRMED_MESSAGE)
+  return looked ? 'not there' : 'no answer'
 }
 
 /**

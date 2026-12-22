@@ -235,7 +235,7 @@ function Connect() {
           {app.name} asked for it. It may still go through, so look it up before you do it again. {app.name} may say
           that it was cancelled.
         </p>
-        <TxLink hash={pending.sent.hash} network={pending.sent.network} />
+        <p><TxLink hash={pending.sent.hash} network={pending.sent.network} /></p>
         <button className="btn-gold" onClick={leaveSent}>Back to {app.name}</button>
       </Shell>
     )

@@ -90,6 +90,9 @@ credit anything:
    or fewer** (a text memo holds no more). A longer reference is not cut to
    fit: no memo is written and `memo` in the result is `null`. Keep references
    short, and keep personal details out of them, because a memo is public.
+   - Stellar takes no memo on a payment to a `C…` contract, so that payment
+     never has one and `memo` is `null`. Its hash does not say which order it
+     is for. Use a `G…` address if your server has to know that from the chain.
 5. Accept each hash **once**. Store it with the reference and refuse a repeat.
 6. Check `network` is `mainnet`.
 

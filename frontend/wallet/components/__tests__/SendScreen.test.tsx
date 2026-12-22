@@ -253,7 +253,7 @@ describe('Send', () => {
 
 describe('a payment filled in from a link', () => {
   beforeEach(() => Object.values(soroban).forEach((ask) => ask.mockReset()))
-  const request = (to = SHOP) => `?to=${to}&amount=5&memo=order+7`
+  const request = (to = SHOP) => `?to=${to}&amount=5${to.startsWith('C') ? '' : '&memo=order+7'}`
   const confirm = async (query: string) => {
     await openSend(query)
     await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
@@ -286,6 +286,46 @@ describe('a payment filled in from a link', () => {
     await heading('The payment failed')
     fireEvent.click(button('Try again'))
     expect(amount()).toBe('5')
+  })
+
+  // Breaks: Stellar refuses the payment after it was signed, with a raw error.
+  it('takes no memo for a contract address, and says so before anything is signed', async () => {
+    await openSend(`${request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5')}&memo=hello`)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/contract address .* cannot carry a memo/)
+    expect(button(/^Review/).disabled).toBe(true)
+    type(/^Memo/, '')
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+  })
+
+  // Breaks: the screen asks for a passkey that was given, for minutes after the money has left.
+  it('says that it is being sent, with its link, and stops waiting when a contract address gets no answer', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    soroban.sendTransaction.mockReturnValue(new Promise(() => {}))
+    jest.useFakeTimers({ advanceTimers: true })
+    try {
+      await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+      await heading('Sending')
+      const hash = soroban.sendTransaction.mock.calls[0][0].hash().toString('hex')
+      expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(hash)
+      await act(async () => { await jest.advanceTimersByTimeAsync(31_000) })
+      await heading('Sent, not confirmed yet')
+      expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(hash)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('says in words why a payment to a contract address was refused', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    const errorResult = new xdr.TransactionResult({
+      feeCharged: xdr.Int64.fromString('0'), result: xdr.TransactionResultResult.txBadAuth(), ext: new xdr.TransactionResultExt(0),
+    })
+    soroban.sendTransaction.mockResolvedValue({ status: 'ERROR', hash: 'ab'.repeat(32), errorResult })
+    await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+    await heading('The payment failed')
+    expect(screen.getByText('Nothing was sent. This transaction was not signed by a key the account accepts.')).toBeTruthy()
   })
 
   // Breaks: one look that failed turns a payment that went through into one that failed.

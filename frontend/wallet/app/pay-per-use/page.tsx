@@ -119,7 +119,7 @@ export default function PayPerUsePage() {
       await work()
     } catch (e) {
       // The draw from the allowance may have gone through, so the same payment is not offered again.
-      const unknown = e instanceof UnconfirmedTransactionError
+      const unknown = e instanceof UnconfirmedTransactionError && !e.tooLate
       if (unknown) setPrice(null)
       setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
     } finally {

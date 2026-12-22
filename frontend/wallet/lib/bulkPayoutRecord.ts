@@ -38,17 +38,13 @@ export function forgetPayout(wallet: string): void {
   walletLocal.removeItem(slot(wallet))
 }
 
-/** Said of a row that was sent and may have been paid. */
-export const notConfirmedMessage = (hash: string) =>
-  `Not confirmed (tx ${hash}). It may have gone through: look it up before you pay this row again.`
-
 /** Every row with its outcome, the ones that were never sent included. */
 export function payoutLines(record: PayoutRecord): (WebPayoutRow & { row: number; outcome: RowOutcome | null })[] {
   return record.rows.map((of, i) => {
     const row = i + 1
     const known = record.outcomes.find((o) => o.row === row)
     const outcome: RowOutcome | null = known
-      ?? (record.sending?.row === row ? { row, status: 'failed', error: notConfirmedMessage(record.sending.hash) } : null)
+      ?? (record.sending?.row === row ? { row, status: 'unconfirmed', txHash: record.sending.hash } : null)
     return { ...of, row, outcome }
   })
 }

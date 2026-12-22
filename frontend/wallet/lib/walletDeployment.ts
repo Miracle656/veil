@@ -179,6 +179,15 @@ const SETUP_READ_GAP = 1_500
  */
 const ALREADY_THERE = /HostError: Error\(Contract, #3\)/
 
+/**
+ * It reached a ledger and failed there. A setup asks for just the resources it
+ * needed when it was simulated, and needs a little more when another wallet is
+ * set up in the same ledger. Simulated again, it asks for enough.
+ */
+const FAILED_ON_LEDGER = 'Transaction failed with status: FAILED'
+
+export const SETUP_FAILED_MESSAGE = 'Your wallet could not be set up just now. Try again.'
+
 /** Resolves once the wallet that was just set up can be read, with Veil's settings. */
 async function waitUntilUsable(address: string): Promise<void> {
   for (let read = 0; read < SETUP_READS; read++) {
@@ -223,8 +232,20 @@ export async function ensureWalletDeployed(
     throw err
   }
 
+  const setUp = async (again: boolean): Promise<void> => {
+    try {
+      await deploy(createKeypairSigner(feePayer))
+    } catch (err) {
+      if (!(err instanceof Error) || err.message !== FAILED_ON_LEDGER) throw err
+      const now = await getUsableDeployment(address)
+      if (now === 'deployed') return
+      if (!again || now === 'unknown') throw new Error(SETUP_FAILED_MESSAGE)
+      await setUp(false)
+    }
+  }
+
   try {
-    await deploy(createKeypairSigner(feePayer))
+    await setUp(true)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     // Refused because the wallet is there, even if a read does not show it yet.
