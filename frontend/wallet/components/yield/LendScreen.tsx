@@ -11,12 +11,14 @@ import type { ReactNode } from 'react'
 import { Row } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
 import { isPending, type Read } from '@/hooks/useReads'
+import { useFee } from '@/hooks/useYield'
 import { formatApy } from '@/lib/blendReserves'
 import type { PlaceLabel } from '@/lib/yield/labels'
-import { inAYear, oneMove } from '@/lib/yield/lend'
-import { depositLimits } from '@/lib/yield/open'
+import { cutByFree, feeWords, inAYear, largeLenderWords, oneMove, xlmNeeded } from '@/lib/yield/lend'
+import { depositLimits, type DepositLimits } from '@/lib/yield/open'
 import { placesOn } from '@/lib/yield/places'
 import type { SpendingFunds } from '@/lib/yield/spending'
+import type { HalfMove } from '@/lib/yield/unfinished'
 import { formatUnits } from '@/lib/yield/units'
 import { formatAmount, rateNote, type YieldGroup, type YieldVenue } from '@/lib/yield/venues'
 
@@ -43,22 +45,41 @@ function unreadPlaces(): YieldVenue[] {
   }))
 }
 
-/** Money left in the older pool: what it pays there, what it would earn in Fixed v2.1, and the move. */
-function OldPool({ from, to, open, stopped, moving, onMove }: {
+const named = (venues: readonly YieldVenue[]) => venues.map((venue) => venue.name).join(' and ')
+
+/** Why none of what is in the older pool can be moved now, and whether waiting changes that. */
+function cannotMove(held: bigint, open: boolean, unfinished: boolean, limits: DepositLimits): string {
+  if (unfinished) return 'Your last move is not finished. Settle it first, at the top of this page. You can withdraw this.'
+  if (!open) return 'You can withdraw it now, and move it once Yield opens on mainnet.'
+  if (held < limits.least) {
+    return `A move is at least ${formatUnits(limits.least)} USDC while Yield is new, so this cannot be moved. You can withdraw it.`
+  }
+  return 'It cannot be moved just now. You can withdraw it.'
+}
+
+/**
+ * Money left in the older pool: what it pays there, what it would earn in Fixed
+ * v2.1, and the move, with its way through the spending account and its fees.
+ */
+function OldPool({ from, to, open, unfinished, owner, funds, busy, onMove }: {
   from: YieldVenue
   to: YieldVenue | null
   open: boolean
-  /** Something is being sent, or there is nothing to send with. */
-  stopped: boolean
-  moving: boolean
+  /** The last move is not finished: no other starts before it. */
+  unfinished: boolean
+  owner: string | null
+  funds: SpendingFunds | null | undefined
+  busy: string | null
   onMove: (from: YieldVenue, to: YieldVenue, amount: bigint | null) => void
 }) {
   const limits = depositLimits()
   const held = heldIn(from)
+  const move = from.figures && limits ? oneMove(held, from.figures.free, limits) : null
+  const canMove = open && !unfinished && to !== null && takesDeposits(to) && move !== null
+  const fee = useFee('out', from, owner, move?.all ? null : (move?.amount ?? null), canMove && busy === null)
   if (!from.figures || !limits) return null
-  const move = oneMove(held, from.figures.free, limits)
   const gain = to?.figures ? inAYear(held, to.figures.rate) - inAYear(held, from.figures.rate) : 0n
-  const canMove = open && to !== null && takesDeposits(to) && move !== null
+  const needs = xlmNeeded('move', fee, funds)
   return (
     <section aria-label={`Your money in ${from.name}`} className="veil-yield-old">
       <div>
@@ -66,17 +87,32 @@ function OldPool({ from, to, open, stopped, moving, onMove }: {
           {formatAmount(held)} USDC is in {from.name}, an older pool that pays {formatApy(from.figures.rate)} a year now.
           {canMove && gain > 0n ? ` In ${to.name} it would earn about ${formatAmount(gain)} USDC more in a year, at today’s rate.` : ''}
         </p>
-        <p className="veil-small">
-          {canMove
-            ? `Two transactions, approved with your passkey once.${move.all ? '' : ` ${formatUnits(limits.most)} USDC at a time while Yield is new.`} It is still lent through Blend, and can still be lost.`
-            : open
-              ? 'It cannot be moved just now. You can withdraw it.'
-              : 'You can withdraw it now, and move it once Yield opens on mainnet.'}
-        </p>
+        {canMove ? (
+          <>
+            {!move.all && (
+              <p className="veil-small">
+                {cutByFree(held, from.figures.free, limits)
+                  ? `Only ${formatUnits(move.amount)} USDC is free to come out now. The rest is lent out.`
+                  : `${formatUnits(limits.most)} USDC at a time while Yield is new.`}
+              </p>
+            )}
+            <p className="veil-small">
+              Two transactions, approved with your passkey once: out of {from.name} into your spending account, then into{' '}
+              {to.name}. If the second fails, your USDC waits in your spending account. In {to.name} it is still lent through
+              Blend, and can still be lost.
+            </p>
+            <p className="veil-small">{largeLenderWords(to.figures, to.name)}</p>
+            <p className={needs.short ? 'veil-error' : 'veil-small'}>
+              Network fees: {feeWords(fee, 2n)} for the two. {needs.words}
+            </p>
+          </>
+        ) : (
+          <p className="veil-small">{cannotMove(held, open, unfinished, limits)}</p>
+        )}
       </div>
       {canMove && (
-        <button type="button" onClick={() => onMove(from, to, move.all ? null : move.amount)} disabled={stopped} className="veil-btn">
-          {moving ? 'Moving…' : `Move ${move.all ? 'it' : `${formatUnits(move.amount)} USDC`} to ${to.name}`}
+        <button type="button" onClick={() => onMove(from, to, move.all ? null : move.amount)} disabled={busy !== null || owner === null || needs.short} className="veil-btn">
+          {busy === 'move' ? 'Moving…' : `Move ${move.all ? 'it' : `${formatUnits(move.amount)} USDC`} to ${to.name}`}
         </button>
       )}
     </section>
@@ -91,6 +127,7 @@ export function LendScreen({
   funds,
   fundsPending,
   owner,
+  move,
   account,
   action,
   onAction,
@@ -110,6 +147,8 @@ export function LendScreen({
   fundsPending: boolean
   /** The spending account's address, or null when this device has none. */
   owner: string | null
+  /** A move that is not finished, if there is one. */
+  move: HalfMove | null
   /** The address as a link, for the spending account's heading. */
   account: ReactNode
   action: YieldAction
@@ -141,7 +180,7 @@ export function LendScreen({
       <Plant stage={plantStage(held)} className="veil-yield-garden__plant" />
       <div className="veil-yield-garden__words">
         <p className="veil-yield-garden__label">Yours, lent out</p>
-        <p className="veil-yield-garden__figure">{pending ? <Pending width="3em" /> : noneRead ? '—' : formatAmount(held)}</p>
+        <p className="veil-yield-garden__figure">{pending ? <Pending width="3em" /> : unread.length > 0 && held === 0n ? '—' : formatAmount(held)}</p>
         <p className="veil-small">
           {pending
             ? ' '
@@ -170,9 +209,9 @@ export function LendScreen({
           Read again
         </button>
       </header>
-      {group?.error !== undefined && (
+      {group?.error !== undefined && group.value && (
         <p className="veil-error" role="alert">
-          {group.value ? 'The pool did not answer just now. What is shown is from the last read.' : 'The pool could not be read just now.'}
+          The pool did not answer just now. What is shown is from the last read.
         </p>
       )}
       <PlaceList venues={venues} greyed={[]} pending={pending} expected={1} labels={labels} onLabel={onLabel} />
@@ -195,7 +234,8 @@ export function LendScreen({
       spending={funds}
       spendingPending={fundsPending}
       busy={busy}
-      ready={owner !== null}
+      owner={owner}
+      move={move}
       onPut={onPut}
       onOut={onOut}
     />
@@ -203,7 +243,17 @@ export function LendScreen({
 
   return (
     <>
-      {old && <OldPool from={old} to={into} open={open} stopped={busy !== null || owner === null} moving={busy === 'move'} onMove={onMove} />}
+      {owner !== null && unread.length > 0 && (
+        <div role="alert" className="veil-yield-unread">
+          <p>
+            {named(unread)} could not be read just now, so what you have there is not shown.
+          </p>
+          <button type="button" onClick={onReadAgain} disabled={busy !== null} className="veil-chip">
+            Try again
+          </button>
+        </div>
+      )}
+      {old && <OldPool from={old} to={into} open={open} unfinished={move !== null} owner={owner} funds={funds} busy={busy} onMove={onMove} />}
       {/* What is yours, the ticket, then the pool behind it. Closed, the ticket says so first. */}
       <div className="veil-yield-grid is-lend" data-closed={open ? undefined : ''} data-yours={showYours ? '' : undefined}>
         {open ? [yours, ticket, places] : [ticket, yours, places]}

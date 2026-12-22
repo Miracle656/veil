@@ -43,6 +43,13 @@ export const BLEND_FIXED_V2 = {
   backstop: 'CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7',
 } as const
 
+/**
+ * The contract that held about 93% of the USDC in Fixed v2.1 on 22 December
+ * 2026: 125,823,657,784,019 of its 135,090,107,317,249 bTokens, by the pool's
+ * `get_positions` and `get_reserve`. Its share is read again with the pool.
+ */
+export const LARGE_LENDER_V21 = 'CCSPXH3TNN72F5V6N44XT3BMGH6ZO7REUEJOFLFH6AGES2HGCGESW7YF'
+
 /** Blend's mainnet pools the wallet reads, for Earn, Yield and Home: the one for new money first. */
 export const BLEND_POOLS_MAINNET: readonly string[] = [BLEND_FIXED_V21.id, BLEND_FIXED_V2.id]
 

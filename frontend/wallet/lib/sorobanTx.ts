@@ -27,6 +27,9 @@ function messageOf(err: unknown): string {
  *
  * `check` is given the transaction as it will be signed, after the simulation
  * has filled in its fee and authorisations. It throws to stop it there.
+ *
+ * `onSending` is given its hash and its last moment once it is signed, just
+ * before it is sent, so a caller can keep them first. It throws to stop it too.
  */
 export async function signAndSubmitSorobanXdr(params: {
   xdr: string
@@ -35,6 +38,7 @@ export async function signAndSubmitSorobanXdr(params: {
   networkPassphrase: string
   sponsorSecret?: string
   check?: (tx: Transaction) => void
+  onSending?: (sent: { hash: string; validUntil: number | null }) => void
 }): Promise<string> {
   const rpc = new SorobanRpc.Server(params.rpcUrl, rpcOptions(params.rpcUrl))
   const signer = Keypair.fromSecret(params.signerSecret)
@@ -59,6 +63,8 @@ export async function signAndSubmitSorobanXdr(params: {
     : assembled
   const maxTime = Number(assembled.timeBounds?.maxTime)
   const validUntil = Number.isFinite(maxTime) && maxTime > 0 ? maxTime : null
+
+  if (params.onSending) params.onSending({ hash: submission.hash().toString('hex'), validUntil })
 
   let sendResult: SorobanRpc.Api.SendTransactionResponse
   try {

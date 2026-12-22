@@ -32,9 +32,9 @@ jest.mock('@/lib/network', () => ({
   getNetworkName: () => mockChosen.name,
 }))
 
-import { buildBlendSupplyXdr, configuredPoolIds, loadBlendPools, loadBlendPositions } from '../blend'
-import { BLEND_FIXED_V2, BLEND_FIXED_V21, MAINNET_USDC } from '../yield/mainnet'
-import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC } from '../yield/testnet'
+import { buildBlendSupplyXdr, configuredPoolIds, loadBlendPositions, readLending } from '../blend'
+import { BLEND_FIXED_V2, BLEND_FIXED_V21, LARGE_LENDER_V21, MAINNET_USDC } from '../yield/mainnet'
+import { BLEND_LENDING_POOLS_TESTNET } from '../yield/testnet'
 
 const YIELDBLOX_V2 = 'CCCCIQSDILITHMM7PBSLVDT5MISSY7R26MNZXCX4H7J5JQ5FPIYOGYFS'
 const USDC = 10_000_000n
@@ -48,12 +48,17 @@ const pool = (id: string, status: number, supplied: bigint, borrowed: bigint, mi
     totalSupplyFloat: () => Number(supplied) / 1e7,
     totalSupply: () => supplied,
     totalLiabilities: () => borrowed,
+    getUtilizationFloat: () => Number(borrowed) / Number(supplied),
   }
   return {
     id,
     metadata: { name: id.slice(0, 5), reserveList: [MAINNET_USDC.contract], status },
     reserves: new Map([[MAINNET_USDC.contract, reserve]]),
-    loadUser: async () => ({ getSupplyBTokens: () => mine, getSupply: () => mine }),
+    // The large lender holds 93% of any pool; everyone else has `mine`.
+    loadUser: async (who: string) => {
+      const has = who === LARGE_LENDER_V21 ? (supplied * 93n) / 100n : mine
+      return { getSupplyBTokens: () => has, getSupply: () => has, getCollateral: () => 0n }
+    },
   }
 }
 
@@ -98,25 +103,50 @@ describe('where new money goes on mainnet', () => {
   it('is Fixed v2.1 alone: Fixed V2 is read, and marked for taking out only', async () => {
     process.env.NEXT_PUBLIC_BLEND_POOL_IDS_MAINNET = YIELDBLOX_V2
     mockPools.set(YIELDBLOX_V2, pool(YIELDBLOX_V2, 3, 1n, 0n, 0n))
-    expect((await loadBlendPools()).map(({ id, takeOutOnly }) => [id, takeOutOnly])).toEqual([
+    expect((await readLending('GME')).pools.map(({ id, takeOutOnly }) => [id, takeOutOnly])).toEqual([
       [BLEND_FIXED_V21.id, false],
       [BLEND_FIXED_V2.id, true],
       [YIELDBLOX_V2, true],
     ])
   })
 
-  it.each([
-    ['Fixed V2', BLEND_FIXED_V2.id],
-    ['YieldBlox V2', YIELDBLOX_V2],
-    ['a testnet pool', BLEND_LENDING_POOLS_TESTNET[0].id],
-  ])('refuses to build a deposit into %s', async (_name, poolId) => {
-    const deposit = { poolId, assetContract: MAINNET_USDC.contract, amountInStroops: USDC, supplierAddress: 'G', sourceAddress: 'G' }
-    await expect(buildBlendSupplyXdr(deposit)).rejects.toThrow('Veil puts new money into Fixed v2.1 only on mainnet.')
+  it('goes in through the one checked path, so nothing here builds a deposit there', async () => {
+    const deposit = { poolId: BLEND_FIXED_V21.id, assetContract: MAINNET_USDC.contract, amountInStroops: USDC, supplierAddress: 'G', sourceAddress: 'G' }
+    await expect(buildBlendSupplyXdr(deposit)).rejects.toThrow('through one checked path only')
+  })
+})
+
+describe('what Earn is told', () => {
+  it('names a pool that did not answer, and keeps what the other has', async () => {
+    mockPools.delete(BLEND_FIXED_V2.id)
+    const read = await readLending('GME')
+    expect(read.unread).toEqual([{ id: BLEND_FIXED_V2.id, name: 'Fixed V2' }])
+    expect(read.positions.map(({ poolId }) => poolId)).toEqual([BLEND_FIXED_V21.id])
   })
 
-  it('refuses testnet’s USDC on mainnet', async () => {
-    const deposit = { poolId: BLEND_FIXED_V21.id, assetContract: BLEND_TEST_USDC.contract, amountInStroops: USDC, supplierAddress: 'G', sourceAddress: 'G' }
-    await expect(buildBlendSupplyXdr(deposit)).rejects.toThrow('That is not a mainnet asset.')
+  it('names a pool that answered without what the person has in it', async () => {
+    const answered = mockPools.get(BLEND_FIXED_V2.id) as object
+    mockPools.set(BLEND_FIXED_V2.id, { ...answered, loadUser: async () => { throw new Error('no answer') } })
+    const read = await readLending('GME')
+    expect(read.pools).toHaveLength(2)
+    expect(read.unread).toEqual([{ id: BLEND_FIXED_V2.id, name: 'Fixed V2' }])
+  })
+
+  it('has how much of Fixed v2.1 is lent out and free, and its largest lender’s share, or none when that is not read', async () => {
+    const [into, old] = (await readLending('GME')).pools
+    expect(into.usdc).toEqual({ lentOut: 0.995, free: expect.any(BigInt), topLender: 0.93 })
+    expect(old.usdc).toBeUndefined()
+    const answered = mockPools.get(BLEND_FIXED_V21.id) as { loadUser: (who: string) => Promise<unknown> }
+    mockPools.set(BLEND_FIXED_V21.id, {
+      ...answered,
+      loadUser: async (who: string) => {
+        if (who === LARGE_LENDER_V21) throw new Error('no answer')
+        return answered.loadUser(who)
+      },
+    })
+    const again = await readLending('GME')
+    expect(again.pools[0].usdc?.topLender).toBeNull()
+    expect(again.unread).toEqual([])
   })
 })
 
@@ -138,7 +168,7 @@ describe('what a person has there', () => {
 })
 
 it('calls both mainnet pools what the yield screen calls them, not what their storage says', async () => {
-  const names = (await loadBlendPools()).map(({ id, name }) => [id, name])
+  const names = (await readLending('GME')).pools.map(({ id, name }) => [id, name])
   expect(names).toEqual([
     [BLEND_FIXED_V21.id, 'Fixed v2.1'],
     [BLEND_FIXED_V2.id, 'Fixed V2'],

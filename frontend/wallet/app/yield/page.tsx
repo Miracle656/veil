@@ -20,7 +20,7 @@
  * never advises: a higher rate is named only when it is at least one point
  * more and the money can come out now (components/yield/ui.ts).
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowUpRight, X } from 'lucide-react'
 
@@ -44,10 +44,11 @@ import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { beginTx, endTx } from '@/lib/txState'
 import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletSession } from '@/lib/walletStorage'
-import { finishMove, moveAll, putIn, sentOutcome, takeOutAll, type PutInResult } from '@/lib/yield/move'
+import { lookUpMove, type LookedUp } from '@/lib/yield/lookUp'
+import { finishMove, moveAll, putIn, takeOutAll } from '@/lib/yield/move'
 import { rememberTry, yieldIsOpen } from '@/lib/yield/open'
 import { DEFAULT_XLM_IN, formatUnits, getBlendTestUsdc, parseUnits } from '@/lib/yield/testUsdc'
-import { forgetHalfMove, halfMoveOf, keepHalfMove, type HalfMove } from '@/lib/yield/unfinished'
+import { choosesAmount, forgetHalfMove, halfMoveOf, type HalfMove } from '@/lib/yield/unfinished'
 import {
   RATE_NOTE,
   SPECTRA_GREYED,
@@ -58,7 +59,15 @@ import {
   type YieldVenue,
 } from '@/lib/yield/venues'
 
-type Notice = { text: string; ok: boolean; links?: { label: string; hash: string }[] } | null
+interface Said {
+  text: string
+  ok: boolean
+  links?: { label: string; hash: string }[]
+}
+type Notice = Said | null
+
+/** How long to wait before the network is asked again about a move's transaction it has not confirmed. */
+const LOOK_AGAIN_MS = 15_000
 
 const NO_ACCOUNT = 'This device has no spending account yet. Return to the dashboard and tap "Set up fee-payer".'
 
@@ -88,6 +97,32 @@ function idleAfter(place: { kind: 'pool' | 'vault' }, invested: boolean | null):
     : ' It sits idle in the vault: the vault did not pass it on to its strategy, so it earns nothing while it stays there.'
 }
 
+/** What the network said of a move's transaction it had not confirmed, in words, and whether that settles it. */
+function lookedUpNotice({ which, outcome, was }: LookedUp): { notice: Said; settled: boolean } {
+  const { amount, fromName, toName } = was
+  const validUntil = which === 'first' ? (was.first?.validUntil ?? null) : (was.sent?.validUntil ?? null)
+  const links = [{ label: `See the ${which} transaction`, hash: which === 'second' && was.sent ? was.sent.hash : was.withdrawHash }]
+  if (outcome === 'not-yet' || outcome === 'unknown') {
+    const text =
+      outcome === 'not-yet'
+        ? `The network has not taken the ${which} transaction yet.` +
+          (validUntil === null ? ' Check again in a moment.' : `${stillUntil(validUntil)} Check again after that.`)
+        : `The network could not say just now whether the ${which} transaction went through. Check again in a moment.`
+    return { notice: { text, ok: false, links }, settled: false }
+  }
+  const through = outcome === 'went-through'
+  const text =
+    which === 'first'
+      ? through
+        ? `The first transaction went through: your money came out of ${fromName} and is in your spending account. ` +
+          `It has not gone into ${toName}. You can finish the move at the top of this screen.`
+        : `The first transaction, out of ${fromName}, did not go through, so the move did not happen. What you have in each place is shown below.`
+      : through
+        ? `The second transaction went through: ${amount === null ? 'it' : `${formatUnits(amount)} ${ASSET}`} went into ${toName}. The move is finished.`
+        : `The second transaction did not go through, so nothing went into ${toName}. You can finish the move now.`
+  return { notice: { text, ok: which === 'second' && through, links }, settled: true }
+}
+
 export default function YieldPage() {
   const router = useRouter()
   useInactivityLock()
@@ -107,7 +142,11 @@ export default function YieldPage() {
   const [xlmText, setXlmText] = useState(() => formatUnits(DEFAULT_XLM_IN))
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice>(null)
+  /** The move that is not finished, if there is one. */
   const [half, setHalf] = useState<HalfMove | null>(null)
+  const [checking, setChecking] = useState(false)
+  /** The network was asked about that move, and could not say. */
+  const [unanswered, setUnanswered] = useState(false)
   const [shown, setShown] = useState<ShownLabel | null>(null)
 
   const { group, spending, labels, readAll } = useYield({ owner, enabled: account !== null, busy: busy !== null })
@@ -127,7 +166,7 @@ export default function YieldPage() {
     // its key is needed only when something is sent.
     const spendingAddress = peekFeePayerAddress()
     setAccount(spendingAddress ? { owner: spendingAddress } : { owner: null, error: new Error(NO_ACCOUNT) })
-    // A move that stopped halfway on an earlier visit is still to finish.
+    // A move from an earlier visit is shown at once, then looked up.
     if (spendingAddress) setHalf(halfMoveOf(spendingAddress))
   }, [router, network])
 
@@ -149,6 +188,9 @@ export default function YieldPage() {
   const fundsPending = !noAccount && isPending(spending)
   const spendingUsdc = funds === null ? 0n : funds ? (funds.canHold ? funds.usdc : 0n) : undefined
 
+  /** Why no other move starts, and nothing goes into the same place, while one is unfinished. */
+  const unfinishedNotice: Said = { text: 'Your last move is not finished. Settle it first, at the top of this screen.', ok: false }
+
   const run = async (what: string, work: () => Promise<void>) => {
     setBusy(what)
     setNotice(null)
@@ -164,38 +206,64 @@ export default function YieldPage() {
       }
     } finally {
       endTx()
+      readMove()
       // Reads everything again too: hooks/useYield.ts waits while something is sent.
       setBusy(null)
     }
   }
 
-  /** Forgets the half-done move: finished, or the money is to stay in the spending account. */
-  const settle = () => {
+  /** The unfinished move as this device has it now: lib/yield/move.ts keeps it, step by step. */
+  const readMove = useCallback(() => setHalf(owner ? halfMoveOf(owner) : null), [owner])
+
+  /** Forgets it: the person leaves the money where it is. */
+  const leave = () => {
     if (owner) forgetHalfMove(owner)
     setHalf(null)
-  }
-
-  /** Keeps the half-done move as it stands now, on this device and on the screen. */
-  const keep = (move: HalfMove) => {
-    if (owner) keepHalfMove(owner, move)
-    setHalf(move)
+    setUnanswered(false)
   }
 
   /**
-   * Puts in what a half-done move left in the spending account. When the
-   * network does not confirm that deposit, the move keeps it, to be checked
-   * before anything more is offered to put in.
+   * Asks the network about a transaction of the move it did not confirm. `asked`
+   * is false when the page asks by itself as it opens: it then says only what
+   * is settled, since the notice at the top says the rest.
    */
-  const putFinishing = async (move: HalfMove, put: () => Promise<PutInResult>): Promise<PutInResult> => {
-    try {
-      return await put()
-    } catch (e) {
-      if (e instanceof UnconfirmedTransactionError) {
-        keep({ ...move, error: e.message, sent: { hash: e.hash, validUntil: e.validUntil } })
+  const lookUp = useCallback(
+    async (asked: boolean) => {
+      if (!owner) return
+      setChecking(true)
+      try {
+        const looked = await lookUpMove(owner)
+        setUnanswered(looked?.outcome === 'unknown')
+        if (looked) {
+          const said = lookedUpNotice(looked)
+          if (asked || said.settled) setNotice(said.notice)
+          if (said.settled) readAll()
+        } else if (asked) {
+          setNotice({ text: 'That move was finished, or left, in another window.', ok: true })
+          readAll()
+        }
+      } catch (e) {
+        if (asked) setNotice({ text: explain(e), ok: false })
+      } finally {
+        readMove()
+        setChecking(false)
       }
-      throw e
-    }
-  }
+    },
+    [owner, readAll, readMove],
+  )
+  // Once as the page opens, then again while one of its transactions is not confirmed.
+  const openedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!owner || openedFor.current === owner) return
+    openedFor.current = owner
+    void lookUp(false)
+  }, [owner, lookUp])
+  const waits = half !== null && (half.first !== null || half.sent !== null)
+  useEffect(() => {
+    if (!waits || unanswered || checking || busy !== null) return
+    const again = setTimeout(() => void lookUp(false), LOOK_AGAIN_MS)
+    return () => clearTimeout(again)
+  }, [waits, unanswered, checking, busy, lookUp])
 
   const onGet = (xlmIn: bigint, atLeast: bigint) =>
     run('get', async () => {
@@ -213,12 +281,12 @@ export default function YieldPage() {
       })
     })
 
-  const onPut = (venue: YieldVenue, amount: bigint) =>
-    run('put', async () => {
+  const onPut = (venue: YieldVenue, amount: bigint) => {
+    if (half?.to.id === venue.id && !choosesAmount(half)) return setNotice(unfinishedNotice)
+    return run('put', async () => {
       // A half-done move whose amount could not be read is finished by putting in what the person chose.
-      const finishing = half !== null && half.sent === null && half.amount === null && half.to.id === venue.id ? half : null
-      const put = finishing ? await putFinishing(finishing, () => putIn(venue, amount)) : await putIn(venue, amount)
-      if (finishing) settle()
+      const finishing = half !== null && half.to.id === venue.id && choosesAmount(half)
+      const put = await (finishing ? finishMove({ to: half.to, amount: null }, amount) : putIn(venue, amount))
       setNotice({
         text:
           `Put ${formatUnits(put.amount)} ${ASSET} into ${venue.name}.` +
@@ -228,6 +296,7 @@ export default function YieldPage() {
         links: [{ label: 'See the transaction', hash: put.hash }],
       })
     })
+  }
 
   const onOut = (venue: YieldVenue) =>
     run('out', async () => {
@@ -239,15 +308,23 @@ export default function YieldPage() {
         text:
           (out.amount === null
             ? `Withdrew ${out.left ? 'what was free' : 'all of it'} from ${venue.name} to your spending account. How much arrived could not be read.`
-            : `Withdrew ${formatUnits(out.amount)} ${ASSET} from ${venue.name} to your spending account.`) + stays,
+            : `Withdrew ${formatUnits(out.amount)} ${ASSET} from ${venue.name} to your spending account.`) +
+          stays +
+          (out.trustlineHash ? ' It took two transactions: the first lets your spending account hold USDC, which locks 0.5 XLM.' : ''),
         ok: true,
-        links: [{ label: 'See the transaction', hash: out.hash }],
+        links: out.trustlineHash
+          ? [
+              { label: 'See the first transaction', hash: out.trustlineHash },
+              { label: 'See the withdrawal', hash: out.hash },
+            ]
+          : [{ label: 'See the transaction', hash: out.hash }],
       })
     })
 
   /** Moves all of it, or on mainnet `amount` of it, since one deposit has a most. */
-  const onMove = (from: YieldVenue, to: YieldVenue, amount: bigint | null = null) =>
-    run('move', async () => {
+  const onMove = (from: YieldVenue, to: YieldVenue, amount: bigint | null = null) => {
+    if (half) return setNotice(unfinishedNotice)
+    return run('move', async () => {
       const moved = await (amount === null ? moveAll(from, to) : moveAll(from, to, amount))
       if (moved.status === 'moved') {
         setNotice({
@@ -271,25 +348,15 @@ export default function YieldPage() {
         setNotice({
           text:
             `The first transaction, out of ${from.name}, was sent, but the network did not confirm it. It may have gone through, ` +
-            `or it may still.${stillUntil(moved.sent.validUntil)} Nothing else was sent. Read the places again before you try again.`,
+            `or it may still.${stillUntil(moved.sent.validUntil)} Nothing else was sent. Check it at the top of this screen before you try again.`,
           ok: false,
           links: [{ label: 'See the first transaction', hash: moved.sent.hash }],
         })
         return
       }
-      const { kind, id, asset } = moved.unfinished.to
-      const kept: HalfMove = {
-        fromName: from.name,
-        to: { kind, id, asset },
-        toName: to.name,
-        amount: moved.unfinished.amount,
-        withdrawHash: moved.withdrawHash,
-        error: moved.error,
-        sent: moved.sent ?? null,
-      }
-      keep(kept)
-      const what = kept.amount === null ? 'What came out' : `${formatUnits(kept.amount)} ${ASSET}`
-      if (kept.sent) {
+      const { unfinished, sent } = moved
+      const what = unfinished.amount === null ? 'What came out' : `${formatUnits(unfinished.amount)} ${ASSET}`
+      if (sent) {
         setNotice({
           text:
             `The move stopped halfway. ${what} came out of ${from.name} into your spending account. The second transaction, ` +
@@ -298,7 +365,7 @@ export default function YieldPage() {
           ok: false,
           links: [
             { label: 'See the first transaction', hash: moved.withdrawHash },
-            { label: 'See the second transaction', hash: kept.sent.hash },
+            { label: 'See the second transaction', hash: sent.hash },
           ],
         })
         return
@@ -311,6 +378,7 @@ export default function YieldPage() {
         links: [{ label: 'See the first transaction', hash: moved.withdrawHash }],
       })
     })
+  }
 
   const onFinish = () => {
     if (!half) return
@@ -324,52 +392,11 @@ export default function YieldPage() {
     }
     const amount = move.amount
     void run('finish', async () => {
-      const put = await putFinishing(move, () => finishMove({ to: move.to, amount }))
-      settle()
+      const put = await finishMove({ to: move.to, amount })
       setNotice({
         text: `Put ${formatUnits(put.amount)} ${ASSET} into ${move.toName}. The move is finished.` + idleAfter(move.to, put.invested),
         ok: true,
         links: [{ label: 'See the transaction', hash: put.hash }],
-      })
-    })
-  }
-
-  /** Asks the network whether a half-done move's second transaction, sent without its confirmation, went through. */
-  const onCheck = () => {
-    const move = half
-    const sent = move?.sent
-    if (!move || !sent) return
-    const second = { label: 'See the second transaction', hash: sent.hash }
-    void run('check', async () => {
-      const outcome = await sentOutcome(sent)
-      if (outcome === 'went-through') {
-        settle()
-        setNotice({
-          text:
-            `The second transaction went through: ${move.amount === null ? 'it' : `${formatUnits(move.amount)} ${ASSET}`} ` +
-            `went into ${move.toName}. The move is finished.`,
-          ok: true,
-          links: [second],
-        })
-        return
-      }
-      if (outcome === 'did-not') {
-        keep({ ...move, error: 'The second transaction did not go through.', sent: null })
-        setNotice({
-          text: `The second transaction did not go through, so nothing went into ${move.toName}. You can finish the move now.`,
-          ok: false,
-          links: [second],
-        })
-        return
-      }
-      setNotice({
-        text:
-          outcome === 'not-yet'
-            ? 'The network has not taken the second transaction yet.' +
-              (sent.validUntil === null ? ' Check again in a moment.' : `${stillUntil(sent.validUntil)} Check again after that.`)
-            : 'The network could not say just now whether the second transaction went through. Check again in a moment.',
-        ok: false,
-        links: [second],
       })
     })
   }
@@ -415,11 +442,13 @@ export default function YieldPage() {
         {half && (
           <HalfMoveNotice
             move={half}
-            spendingUsdc={spendingUsdc}
-            busy={busy}
+            owner={owner}
+            funds={funds}
+            busy={checking ? 'check' : busy}
+            unanswered={unanswered}
             onFinish={onFinish}
-            onCheck={onCheck}
-            onLeave={settle}
+            onCheck={() => void lookUp(true)}
+            onLeave={leave}
           />
         )}
 
@@ -432,6 +461,7 @@ export default function YieldPage() {
             funds={funds}
             fundsPending={fundsPending}
             owner={owner}
+            move={half}
             account={accountLink}
             action={action}
             onAction={setAction}

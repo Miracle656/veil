@@ -54,6 +54,13 @@ export async function tokenBalance(token: string, account: string): Promise<bigi
   return typeof value === 'bigint' ? value : null
 }
 
+/** The first amount of an answer that lists one amount per asset, or null when it is not one. */
+export function firstAmount(value: unknown): bigint | null {
+  if (!Array.isArray(value)) return null
+  const first: unknown = value[0]
+  return typeof first === 'bigint' ? first : null
+}
+
 /** What a confirmed transaction returned, as a plain value; null when it cannot be read. */
 export async function returnedBy(hash: string): Promise<unknown> {
   try {

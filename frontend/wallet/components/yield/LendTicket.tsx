@@ -6,7 +6,8 @@
  * What a person needs to know of the pool stands above the button.
  *
  * While Yield is closed on mainnet nothing can be put in, and the ticket says
- * so. Taking money out is offered whatever is closed, short, or could not be
+ * so. While a move into the pool is unfinished, nothing else goes in: that is
+ * settled first, at the top of the page. Taking money out is offered whatever is closed, short, or could not be
  * read: lib/yield/move.ts reads the pool again and says what stops it, if
  * anything does.
  */
@@ -15,11 +16,13 @@ import Link from 'next/link'
 
 import { Row } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
+import { useFee } from '@/hooks/useYield'
 import { formatApy } from '@/lib/blendReserves'
-import { depositProblem, inAYear } from '@/lib/yield/lend'
+import { depositProblem, feeWords, gettingItBack, inAYear, withdrawalWords, xlmNeeded } from '@/lib/yield/lend'
 import type { DepositLimits } from '@/lib/yield/open'
 import { depositRefusal } from '@/lib/yield/places'
 import type { SpendingFunds } from '@/lib/yield/spending'
+import { choosesAmount, type HalfMove } from '@/lib/yield/unfinished'
 import { formatUnits, parseUnits } from '@/lib/yield/units'
 import { formatAmount, takeOutNow, type YieldVenue } from '@/lib/yield/venues'
 
@@ -34,9 +37,6 @@ const ACTIONS = [
 /** Amounts to choose with one tap. */
 const QUICK = [10n, 25n, 50n].map((whole) => whole * 10_000_000n)
 
-/** "86%": how much of a pool is lent out, in whole points. */
-const lentShare = (venue: YieldVenue | null) => (venue?.figures ? `${Math.round(venue.figures.lentOut * 100)}%` : null)
-
 export function LendTicket({
   open,
   limits,
@@ -47,7 +47,8 @@ export function LendTicket({
   spending,
   spendingPending,
   busy,
-  ready,
+  owner,
+  move,
   onPut,
   onOut,
 }: {
@@ -64,13 +65,16 @@ export function LendTicket({
   spending: SpendingFunds | null | undefined
   spendingPending: boolean
   busy: string | null
-  /** There is a spending account to act from. */
-  ready: boolean
+  /** The spending account to act from, or null when this device has none. */
+  owner: string | null
+  /** A move that is not finished, if there is one. */
+  move: HalfMove | null
   onPut: (venue: YieldVenue, amount: bigint) => void
   onOut: (venue: YieldVenue) => void
 }) {
   const [typed, setTyped] = useState('')
   const [fromId, setFromId] = useState<string | null>(null)
+  const ready = owner !== null
   const stopped = busy !== null || !ready
   const none = pending ? <Pending /> : '—'
 
@@ -83,13 +87,20 @@ export function LendTicket({
   let problem = depositProblem(typed, usdc, limits)
   if (!pending && into && !into.figures) problem = `${into.name} could not be read just now, so nothing can be put in. Read it again in a moment.`
   else if (into && !pending && !takesDeposits(into)) problem = depositRefusal(into.status)
-  const lent = lentShare(into)
+  // One whose amount could not be read is finished right here, by choosing it.
+  if (move && into && move.to.id === into.id && !choosesAmount(move)) {
+    problem = 'Your last move is not finished. Settle it first, at the top of this page.'
+  }
+  const putFee = useFee('put', into, owner, amount, open && busy === null && amount !== null && problem === null)
+  const needs = xlmNeeded('put', putFee, spending)
 
   // ── Withdraw: what is held, and any place that did not answer, since what is there is then not known ──
   const takeable = ready && !pending ? venues.filter((venue) => venue.figures === null || heldIn(venue) > 0n) : []
   const from = takeable.find((venue) => venue.id === fromId) ?? takeable.find((venue) => heldIn(venue) > 0n) ?? takeable[0] ?? null
   const plan = from?.figures ? takeOutNow(from) : null
   const held = from ? heldIn(from) : 0n
+  const outFee = useFee('out', from, owner, null, busy === null && held > 0n && (!open || action === 'out'))
+  const [outHow, outShort] = withdrawalWords(spending, outFee)
 
   const withdraw = from && (
     <>
@@ -110,6 +121,7 @@ export function LendTicket({
             <Row label={`Yours in ${from.name}`}>{formatAmount(held)} USDC</Row>
             <Row label="Comes out now">{plan.all ? 'All of it' : `${formatUnits(plan.amount)} USDC`}</Row>
             {!plan.all && <Row label="Stays in, earning">{formatAmount(held - plan.amount)} USDC</Row>}
+            <Row label="Network fee">{feeWords(outFee, spending && !spending.canHold ? 2n : 1n)}</Row>
           </dl>
           {!plan.all && (
             <p className="veil-yield-ticket__know">
@@ -122,14 +134,15 @@ export function LendTicket({
       ) : (
         <p className="veil-yield-ticket__know">
           What you have in {from.name} could not be read just now. You can still take it out: Veil reads it again first,
-          and sends nothing if there is none.
+          and sends nothing if there is none. The network fee is {feeWords(undefined)}.
         </p>
       )}
       <div className="veil-form__go">
+        <p className="veil-hint">{outHow} It comes back to your spending account.</p>
+        {outShort && <p className="veil-small">{outShort}</p>}
         <button type="button" onClick={() => onOut(from)} disabled={stopped} className="btn-gold">
           {busy === 'out' ? 'Withdrawing…' : !plan || plan.all ? 'Withdraw all of it' : plan.amount > 0n ? 'Withdraw what is free' : 'Try to withdraw'}
         </button>
-        <p className="veil-hint">One transaction, approved with your passkey. It comes back to your spending account.</p>
       </div>
     </>
   )
@@ -141,7 +154,7 @@ export function LendTicket({
           <h2 className="veil-h2">Not open on mainnet yet</h2>
           <p>
             Nothing can be put in here until it has been tested with real money.{' '}
-            {from ? 'You can still take out what you have in.' : 'If you lend USDC through Earn, it shows here, and you can take it out here too.'}
+            {from ? 'You can still take out what you have in.' : 'If you lent USDC through Earn before, it shows here, and you can take it out here too.'}
           </p>
         </div>
         {withdraw}
@@ -198,9 +211,10 @@ export function LendTicket({
           <dl className="veil-rows">
             <Row label="Goes into">{into ? `Blend’s ${into.name}` : none}</Row>
             <Row label="Pays now">{rate !== undefined ? `${formatApy(rate)} a year, estimated` : none}</Row>
-            <Row label="In a year at that rate">
+            <Row label="Earns in a year at that rate">
               {rate !== undefined && amount !== null ? `${formatAmount(inAYear(amount, rate))} USDC` : '—'}
             </Row>
+            <Row label="Network fee">{feeWords(putFee)}</Row>
           </dl>
           <div className="veil-yield-ticket__know">
             <p>The rate changes all the time.</p>
@@ -208,10 +222,9 @@ export function LendTicket({
               Your USDC is lent out through Blend, another team’s contracts. Veil does not hold it or insure it, and it can
               be lost.
             </p>
-            <p>
-              {lent ? `${lent} of the pool is lent out now. When most of it is` : 'When most of the pool is lent out'}, taking yours
-              back may take time.
-            </p>
+            {gettingItBack(into?.figures).map((sentence) => (
+              <p key={sentence}>{sentence}</p>
+            ))}
           </div>
           <div className="veil-form__go">
             {problem && (
@@ -228,10 +241,11 @@ export function LendTicket({
                 .
               </p>
             )}
+            <p className={needs.short ? 'veil-error' : 'veil-hint'}>{needs.words}</p>
             <button
               type="button"
               onClick={() => into && amount !== null && onPut(into, amount)}
-              disabled={stopped || !into || !takesDeposits(into) || amount === null || problem !== null}
+              disabled={stopped || !into || !takesDeposits(into) || amount === null || problem !== null || needs.short}
               className="btn-gold"
             >
               {busy === 'put' ? 'Putting it in…' : amount !== null && problem === null ? `Put in ${formatUnits(amount)} USDC` : 'Put in USDC'}

@@ -140,7 +140,15 @@ the code these testnet contracts run. Veil adds no contract.
 - With one place to put money, the mainnet screen compares nothing. It says what
   the pool pays now, and what can happen to the money, above the button. Money in
   Fixed V2 gets one line and one button to move it.
-- Earn's new mainnet deposits go to Fixed v2.1 as well.
+- Earn follows Yield on mainnet: the same switch, limits, pool and checks, through
+  the same code. While it is closed, Earn takes no new deposits and still pays out.
+- A move is kept on the device from before its first transaction is sent. While it
+  is unfinished no other starts, and nothing else goes into the same pool. This
+  holds on testnet too.
+- One lender holds most of Fixed v2.1. Its share is read with the pool, and said
+  before the button from half of the pool up.
+- A pool that could not be read is named, with a way to try again. The network fee
+  and the XLM needed are said before each button.
 
 What is checked, the simulations and the rate check are in
 [YIELD_ROUTER.md](../YIELD_ROUTER.md#mainnet).

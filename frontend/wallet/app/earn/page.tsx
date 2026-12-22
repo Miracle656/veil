@@ -1,12 +1,24 @@
 'use client'
 
+/**
+ * Earn: lend what the spending account holds through Blend, and take it back.
+ *
+ * On mainnet it follows Yield (app/yield): the same switch, 1 to 100 USDC, the
+ * same pool, and the same code that checks, signs and sends
+ * (lib/yield/move.ts). While Yield is closed there, Earn takes no new
+ * deposits. What a person has in any pool is always shown and can always be
+ * taken out, and a pool that did not answer is named, never left out.
+ */
 import { PageHeader, PendingRows, TokenIcon } from '@/components/ui/primitives'
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { ArrowUpRight } from 'lucide-react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Asset, Keypair } from '@stellar/stellar-sdk'
 import { VeilMark } from '@/components/ui/VeilMark'
+import { explorer } from '@/components/defi/screen'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { useFee } from '@/hooks/useYield'
 import { PoolStatusNotice } from '@/components/PoolStatusNotice'
 import { formatApy, reserveFor, reserveLabel, yearlyEarnings, type BlendReserve } from '@/lib/blendReserves'
 import { formatTokenAmount } from '@/lib/formatTxAmount'
@@ -15,23 +27,42 @@ import { poolStatusInfo } from '@/lib/blendStatus'
 import { getNetwork } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
 import { requirePasskey } from '@/lib/passkeyAuth'
-import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import {
   configuredPoolIds,
-  loadBlendPools,
-  loadBlendPositions,
+  readLending,
   buildBlendSupplyXdr,
   buildBlendWithdrawAllXdr,
   buildBlendWithdrawXdr,
   type BlendPool,
   type BlendPosition,
+  type Lending,
 } from '@/lib/blend'
-import { depositedInto, interestEarned, recordDeposit, recordWithdrawn, recordWithdrawnAll } from '@/lib/blendDeposits'
+import { depositedInto, doubtRecord, interestEarned, recordDeposit, recordWithdrawn, recordWithdrawnAll } from '@/lib/blendDeposits'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { depositProblem, feeWords, gettingItBack, withdrawalWords, xlmNeeded } from '@/lib/yield/lend'
+import { MAINNET_USDC } from '@/lib/yield/mainnet'
+import { putIn, takeOutAll } from '@/lib/yield/move'
+import { depositLimits, yieldIsOpen } from '@/lib/yield/open'
+import { depositRefusal, listedPlace } from '@/lib/yield/places'
+import { spendingFundsOf, type SpendingFunds } from '@/lib/yield/spending'
+import { halfMoveOf } from '@/lib/yield/unfinished'
+import { formatUnits, parseUnits } from '@/lib/yield/units'
 import { parseInvestPrefill } from './prefill'
 
 const network = getNetwork()
+const mainnet = network.name === 'mainnet'
+
+/** What Earn says of new deposits while Yield is closed on mainnet. */
+const CLOSED = 'New deposits open once Veil has tested the new pool with real money.'
+
+/** Blend's own pages on lending there, each read on 22 December 2026. */
+const BLEND_DOCS = {
+  lending: 'https://docs.blend.capital/users/lending-borrowing/lending',
+  risks: 'https://docs.blend.capital/users/general-faq#are-there-risks-when-using-blend',
+}
 
 /** Pool totals read best short: 382.1M, 68.5K. */
 const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
@@ -60,14 +91,14 @@ function trimAmount(raw: string): string {
  * What Earn says of a pool it no longer puts money into: what it pays now on
  * what the person has there, and which pool new deposits go to.
  */
-function oldPoolNote(pool: BlendPool, positions: readonly BlendPosition[], depositPools: readonly BlendPool[]): string {
+function oldPoolNote(pool: BlendPool, positions: readonly BlendPosition[], depositPools: readonly BlendPool[], open: boolean): string {
   const rates = positions
     .filter((pos) => pos.poolId === pool.id)
     .map((pos) => reserveFor(pool.reserves, pos.asset))
     .filter((reserve): reserve is BlendReserve => reserve !== null)
     .map((reserve) => `${formatApy(reserve.supplyApy)} a year on ${reserveLabel(reserve)}`)
   const pays = rates.length > 0 ? ` It pays ${rates.join(' and ')} now.` : ''
-  const now = depositPools[0] ? `New deposits go into ${depositPools[0].name}.` : 'Nothing new goes into it.'
+  const now = !open ? CLOSED : depositPools[0] ? `New deposits go into ${depositPools[0].name}.` : 'Nothing new goes into it.'
   return `${pool.name} is an older pool.${pays} ${now} You can take yours out here.`
 }
 
@@ -81,8 +112,9 @@ export default function EarnPage() {
   const [step, setStep] = useState<EarnStep>('pools')
   const [accountAddress, setAccountAddress] = useState<string | null>(null)
 
-  const [pools, setPools] = useState<BlendPool[]>([])
-  const [positions, setPositions] = useState<BlendPosition[]>([])
+  const [{ pools, positions, unread }, setLending] = useState<Lending>({ pools: [], positions: [], unread: [] })
+  /** Whether new deposits are taken: always on testnet, and on mainnet when Yield is open in this browser. */
+  const [open, setOpen] = useState(!mainnet)
   const [loadingPools, setLoadingPools] = useState(true)
 
   const [selectedPool, setSelectedPool] = useState<BlendPool | null>(null)
@@ -99,6 +131,12 @@ export default function EarnPage() {
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<string | null>(null)
+  /** What a finished withdrawal left to say: what stays in the pool. */
+  const [doneNote, setDoneNote] = useState<string | null>(null)
+  /** Sent, and not confirmed: it may have gone through. */
+  const [unconfirmed, setUnconfirmed] = useState(false)
+  /** On mainnet, what the spending account holds, USDC and XLM: null when it is not on the network, undefined when unknown. */
+  const [funds, setFunds] = useState<SpendingFunds | null | undefined>(undefined)
 
   // No pools configured for this network is a different message from pools
   // that would not load.
@@ -107,9 +145,15 @@ export default function EarnPage() {
   // The best rate someone could actually take: a verified asset in a pool
   // that is accepting deposits.
   // A pool that money is only taken out of is read for its deposits, and never offered for new ones.
-  const depositPools = pools.filter((pool) => !pool.takeOutOnly)
+  const depositPools = pools
+    .filter((pool) => !pool.takeOutOnly)
+    // On mainnet it is USDC alone, as on Yield.
+    .map((pool) => (mainnet ? { ...pool, reserves: pool.reserves.filter((reserve) => reserve.asset === MAINNET_USDC.contract) } : pool))
+  /** Why the pool takes no deposit from here now, or null. */
+  const refusedBy = (pool: BlendPool): string | null =>
+    mainnet ? depositRefusal(pool.status, 'mainnet') : poolStatusInfo(pool.status).canSupply ? null : 'This pool is not taking deposits.'
   const bestReserve = depositPools
-    .filter((pool) => poolStatusInfo(pool.status).canSupply)
+    .filter((pool) => refusedBy(pool) === null)
     .flatMap((pool) => pool.reserves.filter((reserve) => reserve.code !== null))
     .reduce<BlendReserve | null>((best, r) => (!best || r.supplyApy > best.supplyApy ? r : best), null)
 
@@ -120,19 +164,25 @@ export default function EarnPage() {
     pools.find((pool) => pool.id === poolId)?.name ?? `${poolId.slice(0, 6)}…`
 
   useEffect(() => {
-    if (step !== 'deposit-form' || !accountAddress || !selectedAssetContract) return
+    if (!accountAddress) return
+    if (!(step === 'deposit-form' && selectedAssetContract) && !(mainnet && step === 'withdraw-form')) return
     let cancelled = false
     setDepositBalance({ status: 'loading' })
+    setFunds(undefined)
     ;(async () => {
       try {
         const res = await fetch(`${network.horizonUrl}/accounts/${accountAddress}`)
         if (res.status === 404) {
           // The spending account is not on the network yet: it holds nothing.
-          if (!cancelled) setDepositBalance({ status: 'ready', raw: '0' })
+          if (!cancelled) {
+            setDepositBalance({ status: 'ready', raw: '0' })
+            setFunds(null)
+          }
           return
         }
         if (!res.ok) throw new Error(`Horizon answered ${res.status}`)
         const data = await res.json()
+        if (!cancelled && mainnet) setFunds(spendingFundsOf(data))
         // Matched by token contract, which comes from code and issuer
         // together, so a look-alike asset with the same code never counts.
         const line = ((data.balances ?? []) as HorizonBalance[]).find(
@@ -156,6 +206,7 @@ export default function EarnPage() {
   useEffect(() => {
     const addr = walletSession.getItem('invisible_wallet_address')
     if (!addr) { router.replace('/lock'); return }
+    setOpen(yieldIsOpen(network.name))
 
     const signerSecret =
       walletSession.getItem('veil_signer_secret') || walletLocal.getItem('veil_signer_secret')
@@ -177,26 +228,60 @@ export default function EarnPage() {
 
   async function loadData(addr: string) {
     setLoadingPools(true)
-    const [p, pos] = await Promise.all([
-      loadBlendPools(),
-      loadBlendPositions(addr),
-    ])
-    setPools(p)
-    setPositions(pos)
+    setLending(await readLending(addr))
     setLoadingPools(false)
   }
 
+  /** The link that filled the form in. It does so once: the pools are read again after every transaction. */
+  const filledFrom = useRef<string | null>(null)
   useEffect(() => {
-    const prefill = parseInvestPrefill(`?${searchParams.toString()}`)
-    if (!prefill || pools.length === 0) return
+    const link = searchParams.toString()
+    const prefill = parseInvestPrefill(`?${link}`)
+    if (!prefill || filledFrom.current === link || pools.length === 0 || !yieldIsOpen(network.name)) return
+    if (mainnet && prefill.issuer !== MAINNET_USDC.issuer) return
     const assetContract = new Asset(prefill.asset, prefill.issuer).contractId(network.networkPassphrase)
     const pool = pools.find((candidate) => !candidate.takeOutOnly && candidate.assets.includes(assetContract))
     if (!pool) return
+    filledFrom.current = link
     setSelectedPool(pool)
     setSelectedAssetContract(assetContract)
     setDepositAmount(prefill.amount)
     setStep('deposit-form')
   }, [pools, searchParams])
+
+  /** Shows why a transaction did not finish. One the network did not confirm may have gone through: it is linked, never called failed. */
+  function showError(err: unknown) {
+    const waiting = err instanceof UnconfirmedTransactionError
+    setUnconfirmed(waiting)
+    setTxHash(waiting ? err.hash : null)
+    setErrorMsg(
+      waiting
+        ? 'The network did not confirm it, so it may still have gone through. Look at the transaction before you try again.'
+        : err instanceof Error ? err.message : String(err),
+    )
+    setStep('error')
+    if (waiting && accountAddress) void loadData(accountAddress)
+  }
+
+  /** Signs and sends on testnet, or out of a mainnet pool Yield does not list. The record is not known until the network answers. */
+  async function sendRecorded(xdr: string, signerSecret: string, poolId: string, asset: string, record: () => void): Promise<string> {
+    let putBack: (() => void) | undefined
+    try {
+      const hash = await signAndSubmitSorobanXdr({
+        xdr,
+        signerSecret,
+        rpcUrl: network.rpcUrl,
+        networkPassphrase: network.networkPassphrase,
+        onSending: () => { putBack = doubtRecord(accountAddress!, poolId, asset) },
+      })
+      putBack?.()
+      record()
+      return hash
+    } catch (err) {
+      if (!(err instanceof UnconfirmedTransactionError)) putBack?.()
+      throw err
+    }
+  }
 
   // ── Deposit ──
   async function handleDeposit() {
@@ -204,7 +289,19 @@ export default function EarnPage() {
     beginTx()
     setStep('depositing')
     setErrorMsg(null)
+    setDoneNote(null)
     try {
+      if (mainnet) {
+        // Yield's own path: the switch, the limits, the pool, the XLM and the transaction are checked there.
+        const amount = parseUnits(depositAmount)
+        if (amount === null) throw new Error('Enter an amount, with up to 7 decimals.')
+        const put = await putIn({ kind: 'pool', id: selectedPool.id, asset: MAINNET_USDC.contract }, amount)
+        setTxHash(put.hash)
+        setStep('deposit-done')
+        void loadData(accountAddress)
+        return
+      }
+
       await requirePasskey()
 
       const signerSecret =
@@ -231,14 +328,12 @@ export default function EarnPage() {
 
       if (!xdr) throw new Error('Failed to build deposit transaction.')
 
-      const hash = await signAndSubmitSorobanXdr({
-        xdr,
-        signerSecret,
-        rpcUrl: network.rpcUrl,
-        networkPassphrase: network.networkPassphrase,
-      })
       const before = positions.find((p) => p.poolId === selectedPool.id && p.asset === assetContract)
-      recordDeposit(accountAddress, selectedPool.id, assetContract, amountInStroops, BigInt(before?.deposited ?? '0'))
+      // Not read is not nothing: what went in before is then not known.
+      const heldBefore = unread.some((pool) => pool.id === selectedPool.id) ? 1n : BigInt(before?.deposited ?? '0')
+      const hash = await sendRecorded(xdr, signerSecret, selectedPool.id, assetContract, () =>
+        recordDeposit(accountAddress, selectedPool.id, assetContract, amountInStroops, heldBefore),
+      )
       setTxHash(hash)
       setStep('deposit-done')
       // Refresh positions
@@ -250,13 +345,9 @@ export default function EarnPage() {
         setStep('deposit-form')
         return
       }
-      const msg = err instanceof PasskeyCeremonyError ? err.message : err instanceof Error ? err.message : String(err)
-      if (msg.toLowerCase().includes('utilization') || msg.toLowerCase().includes('cap')) {
-        setErrorMsg('Pool is at capacity — deposits temporarily unavailable.')
-      } else {
-        setErrorMsg(msg)
-      }
-      setStep('error')
+      const msg = err instanceof Error ? err.message.toLowerCase() : ''
+      const full = !mainnet && !(err instanceof UnconfirmedTransactionError) && (msg.includes('utilization') || msg.includes('cap'))
+      showError(full ? new Error('Pool is at capacity — deposits temporarily unavailable.') : err)
     } finally {
       endTx()
     }
@@ -268,7 +359,23 @@ export default function EarnPage() {
     beginTx()
     setStep('withdrawing')
     setErrorMsg(null)
+    setDoneNote(null)
     try {
+      const place = { kind: 'pool' as const, id: selectedPosition.poolId, asset: selectedPosition.asset }
+      if (mainnet && listedPlace(place, 'mainnet')) {
+        const out = await takeOutAll(place)
+        setTxHash(out.hash)
+        setDoneNote(
+          [
+            out.left ? `${formatUnits(out.left)} USDC stays in ${poolName(place.id)}, earning, because the pool had no more free. Take it out as borrowers repay.` : '',
+            out.trustlineHash ? 'It took two transactions: the first lets your spending account hold USDC, which locks 0.5 XLM.' : '',
+          ].filter(Boolean).join(' ') || null,
+        )
+        setStep('withdraw-done')
+        void loadData(accountAddress)
+        return
+      }
+
       await requirePasskey()
 
       const signerSecret =
@@ -288,14 +395,10 @@ export default function EarnPage() {
 
       if (!xdr) throw new Error('Failed to build withdraw transaction.')
 
-      const hash = await signAndSubmitSorobanXdr({
-        xdr,
-        signerSecret,
-        rpcUrl: network.rpcUrl,
-        networkPassphrase: network.networkPassphrase,
+      const hash = await sendRecorded(xdr, signerSecret, selectedPosition.poolId, selectedPosition.asset, () => {
+        if (withdrawPart !== null) recordWithdrawn(accountAddress, selectedPosition.poolId, selectedPosition.asset, withdrawPart)
+        else recordWithdrawnAll(accountAddress, selectedPosition.poolId, selectedPosition.asset)
       })
-      if (withdrawPart !== null) recordWithdrawn(accountAddress, selectedPosition.poolId, selectedPosition.asset, withdrawPart)
-      else recordWithdrawnAll(accountAddress, selectedPosition.poolId, selectedPosition.asset)
       setTxHash(hash)
       setStep('withdraw-done')
       loadData(accountAddress)
@@ -305,9 +408,7 @@ export default function EarnPage() {
         setStep('withdraw-form')
         return
       }
-      const msg = err instanceof PasskeyCeremonyError ? err.message : err instanceof Error ? err.message : String(err)
-      setErrorMsg(msg)
-      setStep('error')
+      showError(err)
     } finally {
       endTx()
     }
@@ -323,6 +424,30 @@ export default function EarnPage() {
   const withdrawPut =
     selectedPosition && accountAddress ? depositedInto(accountAddress, selectedPosition.poolId, selectedPosition.asset) : null
   const withdrawInterest = selectedPosition ? interestEarned(BigInt(selectedPosition.deposited), withdrawPut) : null
+
+  // ── On mainnet, what is said, and what stops a deposit, before the button ──
+  const typed = parseUnits(depositAmount)
+  const limits = depositLimits(network.name)
+  const unfinished = mainnet && accountAddress && selectedPool ? halfMoveOf(accountAddress, 'mainnet') : null
+  const depositStop =
+    !mainnet || !limits || !selectedPool
+      ? null
+      : unfinished?.to.id === selectedPool.id
+        ? 'Your last move on Yield is not finished. Settle it there first.'
+        : (refusedBy(selectedPool) ?? depositProblem(depositAmount, funds === null ? 0n : funds?.usdc, limits))
+  const usdcIn = (id: string) => ({ kind: 'pool' as const, id, asset: MAINNET_USDC.contract })
+  const depositFee = useFee(
+    'put', mainnet && selectedPool ? usdcIn(selectedPool.id) : null, accountAddress, typed,
+    step === 'deposit-form' && open && typed !== null && depositStop === null,
+  )
+  const xlm = xlmNeeded('put', depositFee, funds)
+  const withdrawListed = mainnet && selectedPosition !== null && listedPlace(usdcIn(selectedPosition.poolId), 'mainnet') !== null && selectedPosition.asset === MAINNET_USDC.contract
+  const withdrawFee = useFee(
+    'out', withdrawListed && selectedPosition ? usdcIn(selectedPosition.poolId) : null, accountAddress, null, step === 'withdraw-form',
+  )
+  const cannotDeposit = mainnet
+    ? !open || typed === null || depositStop !== null || xlm.short
+    : !depositAmount || parseFloat(depositAmount) <= 0 || overBalance || !selectedPool || refusedBy(selectedPool) !== null
 
   return (
     <div className="wallet-shell">
@@ -356,12 +481,13 @@ export default function EarnPage() {
           paid by borrowers.
         </p>
 
+        <div className="vw-earn">
         <div className="vw-split">
           {/* First in page order, so on a phone the disclosures and the best
               rate come before the pools, as in the mobile app. On a wide screen
               it is the right-hand column. */}
           <aside className="vw-split__side">
-            {step === 'pools' && bestReserve && (
+            {step === 'pools' && open && bestReserve && (
               <div className="vw-panel vw-earn-best">
                 <div className="vw-sub">Best rate today</div>
                 <div className="vw-earn-best__rate">{formatApy(bestReserve.supplyApy)}</div>
@@ -375,19 +501,31 @@ export default function EarnPage() {
               <p>
                 Veil is a self-custody wallet, not a broker. Veil never takes custody, never performs KYC, and never gives advice.
               </p>
-              <a
-                href="https://docs.useveilapp.xyz/invest"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="vw-earn-disclosure__link"
-              >
-                How it works and risks
+              <a href={BLEND_DOCS.lending} target="_blank" rel="noopener noreferrer" className="vw-earn-disclosure__link">
+                How lending on Blend works
+                <ArrowUpRight size={14} strokeWidth={2} aria-hidden="true" />
+              </a>
+              <a href={BLEND_DOCS.risks} target="_blank" rel="noopener noreferrer" className="vw-earn-disclosure__link">
+                Its risks, in Blend’s words
                 <ArrowUpRight size={14} strokeWidth={2} aria-hidden="true" />
               </a>
             </div>
           </aside>
 
           <div className="vw-split__main">
+            {/* ── A pool that did not answer: what is there is not known, never nothing ── */}
+            {step === 'pools' && !loadingPools && unread.length > 0 && (
+              <section className="vw-panel vw-earn-card" role="alert">
+                <div className="vw-label">{unread.map((pool) => pool.name).join(' and ')} could not be read</div>
+                <p className="vw-earn-empty">
+                  What you have there is not known just now, so it is not shown. That does not mean it is gone.
+                </p>
+                <button type="button" className="vw-pill vw-earn-again" onClick={() => accountAddress && loadData(accountAddress)}>
+                  Try again
+                </button>
+              </section>
+            )}
+
             {/* ── Your deposits ── */}
             {step === 'pools' && positions.length > 0 && (
               <section className="vw-panel vw-earn-card" aria-label="Your deposits">
@@ -431,7 +569,7 @@ export default function EarnPage() {
                 {pools
                   .filter((pool) => pool.takeOutOnly && positions.some((pos) => pos.poolId === pool.id))
                   .map((pool) => (
-                    <p key={pool.id} className="vw-earn-note">{oldPoolNote(pool, positions, depositPools)}</p>
+                    <p key={pool.id} className="vw-earn-note">{oldPoolNote(pool, positions, depositPools, open)}</p>
                   ))}
               </section>
             )}
@@ -442,7 +580,7 @@ export default function EarnPage() {
                 <div className="vw-panel vw-earn-card">
                   <PendingRows count={2} className="vw-assetline" icon={38} />
                 </div>
-              ) : depositPools.length === 0 ? (
+              ) : depositPools.length === 0 && unread.length > 0 ? null : depositPools.length === 0 ? (
                 <div className="vw-panel vw-earn-card">
                   <div className="vw-label">
                     {hasConfiguredPools ? 'Couldn’t load the pools' : 'No pools here yet'}
@@ -470,7 +608,8 @@ export default function EarnPage() {
                       <div className="vw-label">{pool.name} pool</div>
                       <span className="vw-sub">Blend</span>
                     </div>
-                    <PoolStatusNotice status={pool.status} />
+                    {mainnet ? <Refusal text={refusedBy(pool)} /> : <PoolStatusNotice status={pool.status} />}
+                    {!open && <p className="vw-earn-empty">{CLOSED}</p>}
                     {pool.reserves.length === 0 && (
                       <p className="vw-earn-empty">This pool is not lending any asset right now.</p>
                     )}
@@ -496,15 +635,17 @@ export default function EarnPage() {
                           <span className="vw-earn-row__rate">{formatApy(reserve.supplyApy)}</span>
                           <span className="vw-earn-row__sub">a year</span>
                         </span>
-                        <button
-                          type="button"
-                          className="vw-pill"
-                          disabled={!poolStatusInfo(pool.status).canSupply}
-                          aria-label={`Deposit ${reserve.code ?? 'this asset'} in the ${pool.name} pool`}
-                          onClick={() => { setSelectedPool(pool); setSelectedAssetContract(reserve.asset); setStep('deposit-form') }}
-                        >
-                          Deposit
-                        </button>
+                        {open && (
+                          <button
+                            type="button"
+                            className="vw-pill"
+                            disabled={refusedBy(pool) !== null}
+                            aria-label={`Deposit ${reserve.code ?? 'this asset'} in the ${pool.name} pool`}
+                            onClick={() => { setSelectedPool(pool); setSelectedAssetContract(reserve.asset); setStep('deposit-form') }}
+                          >
+                            Deposit
+                          </button>
+                        )}
                       </div>
                     ))}
                   </section>
@@ -544,13 +685,13 @@ export default function EarnPage() {
                     Number(depositBalance.raw) > 0 ? (
                       <p className={`vw-earn-balance${overBalance ? ' vw-earn-balance--over' : ''}`}>
                         <span>
-                          {overBalance ? 'More than your spending account holds · ' : ''}
+                          {overBalance && !mainnet ? 'More than your spending account holds · ' : ''}
                           {formatTokenAmount(depositBalance.raw)} {selectedReserve?.code ?? ''} available
                         </span>
                         <button
                           type="button"
                           className="vw-swapleg__max"
-                          onClick={() => setDepositAmount(trimAmount(depositBalance.raw))}
+                          onClick={() => setDepositAmount(limits && Number(depositBalance.raw) > Number(limits.most) / 1e7 ? formatUnits(limits.most) : trimAmount(depositBalance.raw))}
                         >
                           Max
                         </button>
@@ -579,16 +720,30 @@ export default function EarnPage() {
                     It goes into the {selectedPool.name} pool on Blend, another team’s contracts, and is lent out from there.
                     Veil does not hold it or insure it, and it can be lost. The rate changes all the time.
                   </p>
-                  <p className="vw-earn-note">
-                    Withdrawals go back to your spending account. When most of the pool is lent out, taking yours back may
-                    take time.
-                  </p>
+                  <p className="vw-earn-note">Withdrawals go back to your spending account.</p>
+                  {gettingItBack(selectedPool.usdc).map((sentence) => (
+                    <p key={sentence} className="vw-earn-note">{sentence}</p>
+                  ))}
+                  {mainnet && limits && (
+                    <p className="vw-earn-note">
+                      {formatUnits(limits.least)} to {formatUnits(limits.most)} USDC at a time while it is new. One transaction,
+                      approved with your passkey. Network fee: {feeWords(depositFee)}. {xlm.words}
+                    </p>
+                  )}
                 </div>
-                <PoolStatusNotice status={selectedPool.status} />
+                {mainnet ? (
+                  <Refusal text={depositStop}>
+                    {unfinished && (
+                      <Link href="/yield" className="vw-earn-disclosure__link">Open Yield</Link>
+                    )}
+                  </Refusal>
+                ) : (
+                  <PoolStatusNotice status={selectedPool.status} />
+                )}
                 <button
                   className="btn-gold"
                   onClick={handleDeposit}
-                  disabled={!depositAmount || parseFloat(depositAmount) <= 0 || overBalance || !poolStatusInfo(selectedPool.status).canSupply}
+                  disabled={cannotDeposit}
                 >
                   Deposit
                 </button>
@@ -623,9 +778,14 @@ export default function EarnPage() {
                       ? 'Everything you deposited comes back with its interest, to your spending account.'
                       : `The pool has lent out most of what is in it, so ${formatTokenAmount(Number(withdrawPart) / 1e7)} of this can come out now, to your spending account. The rest stays in, earning, until borrowers repay.`}
                   </p>
+                  {mainnet && (
+                    <p className="vw-earn-note">
+                      {withdrawalWords(funds, withdrawFee).join(' ')} Network fee: {feeWords(withdrawFee, funds && !funds.canHold ? 2n : 1n)}.
+                    </p>
+                  )}
                 </div>
-                <button className="btn-gold" onClick={handleWithdraw} disabled={withdrawPart === 0n}>
-                  {withdrawPart === null ? 'Withdraw all' : `Withdraw ${formatTokenAmount(Number(withdrawPart) / 1e7)}`}
+                <button className="btn-gold" onClick={handleWithdraw} disabled={withdrawPart === 0n && !withdrawListed}>
+                  {withdrawPart === null ? 'Withdraw all' : withdrawPart === 0n ? 'Try to withdraw' : `Withdraw ${formatTokenAmount(Number(withdrawPart) / 1e7)}`}
                 </button>
                 <button className="btn-ghost" onClick={() => setStep('pools')}>
                   Cancel
@@ -652,6 +812,7 @@ export default function EarnPage() {
                 <p className="font-lora font-semibold text-[1.25rem]">
                   {step === 'deposit-done' ? 'Deposit complete' : 'Withdrawal complete'}
                 </p>
+                {doneNote && <p className="vw-earn-note">{doneNote}</p>}
                 {txHash && (
                   <p className="font-mono text-[12px] text-faint break-all">{txHash.slice(0, 20)}…</p>
                 )}
@@ -664,16 +825,33 @@ export default function EarnPage() {
             {/* ── Error ── */}
             {step === 'error' && (
               <div className="vw-panel vw-earn-card vw-earn-state">
-                <p style={{ fontWeight: 600 }}>Transaction failed</p>
+                <p style={{ fontWeight: 600 }}>{unconfirmed ? 'Not confirmed yet' : mainnet ? 'It did not go through' : 'Transaction failed'}</p>
                 <p className="vw-earn-note" style={{ marginTop: 0 }}>{errorMsg}</p>
-                <button className="btn-ghost" onClick={() => setStep('pools')}>
-                  Try again
+                {unconfirmed && txHash && (
+                  <a href={explorer('tx', txHash)} target="_blank" rel="noopener noreferrer" className="vw-earn-disclosure__link" style={{ alignSelf: 'center' }}>
+                    See the transaction
+                    <ArrowUpRight size={14} strokeWidth={2} aria-hidden="true" />
+                  </a>
+                )}
+                <button className="btn-ghost" onClick={() => { setStep('pools'); setTxHash(null) }}>
+                  {unconfirmed ? 'Back to Earn' : 'Try again'}
                 </button>
               </div>
             )}
           </div>
         </div>
+        </div>
       </main>
+    </div>
+  )
+}
+
+/** Why no deposit can be made now, on mainnet, in the words Yield uses. */
+function Refusal({ text, children }: { text: string | null; children?: ReactNode }) {
+  if (!text) return null
+  return (
+    <div role="alert" className="vw-earn-refusal">
+      {text} {children}
     </div>
   )
 }

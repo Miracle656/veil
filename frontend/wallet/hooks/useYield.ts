@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 
 import { useReads, type Read } from './useReads'
 import { readVenueLabels, type PlaceLabel } from '@/lib/yield/labels'
+import { readFee, type YieldPlace } from '@/lib/yield/move'
 import { readSpendingFunds, type SpendingFunds } from '@/lib/yield/spending'
 import { placesOn } from '@/lib/yield/places'
 import { quoteTestUsdc } from '@/lib/yield/testUsdc'
@@ -13,6 +14,8 @@ const REFRESH_MS = 60_000
 const QUOTE_WAIT_MS = 400
 /** How often Soroswap is asked again while the quote is on screen: its rate moves a lot on testnet. */
 const QUOTE_EVERY_MS = 20_000
+/** How long an amount must stay the same before the network is asked what its transaction would cost. */
+const FEE_WAIT_MS = 600
 
 /**
  * The places whose labels are read, as lib/yield/labels.ts takes them: every
@@ -103,4 +106,29 @@ export function useTestUsdcQuote(xlmIn: bigint | null, enabled: boolean): Read<b
   }, [asked, loadQuote])
 
   return asked === null ? undefined : quotes[asked]
+}
+
+/**
+ * What the network would ask at most for a transaction the screen offers, in
+ * stroops, simulated for that account and amount (null is all of it). While
+ * another amount is asked about it stays what it was, since the fee hardly
+ * depends on the amount. Undefined until one was simulated: the words then say
+ * what it usually is (lib/yield/lend.ts).
+ */
+export function useFee(action: 'put' | 'out', place: YieldPlace | null, account: string | null, amount: bigint | null, enabled = true): bigint | undefined {
+  const [fees, loadFee] = useReads<bigint>()
+  const { kind, id, asset } = place ?? {}
+  const name = kind && id && account ? `${action} ${id} ${account}` : null
+  const asked = amount === null ? null : amount.toString()
+
+  useEffect(() => {
+    if (!enabled || name === null || !kind || !id || !asset || !account) return
+    const wait = setTimeout(() => {
+      const read = async () => readFee(action, { kind, id, asset }, account, asked === null ? null : BigInt(asked))
+      void loadFee(name, read())
+    }, FEE_WAIT_MS)
+    return () => clearTimeout(wait)
+  }, [enabled, name, action, kind, id, asset, account, asked, loadFee])
+
+  return name === null ? undefined : fees[name]?.value
 }

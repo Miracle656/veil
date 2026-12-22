@@ -6,9 +6,11 @@ import {
   xdr,
 } from '@stellar/stellar-sdk'
 import { getNetwork } from '@/lib/network'
-import { payableFrom, takeOutPlan } from './yield/free'
-import { BLEND_FIXED_V2, BLEND_FIXED_V21, BLEND_POOLS_MAINNET, DEPOSIT_POOLS_MAINNET } from './yield/mainnet'
-import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC } from './yield/testnet'
+import { freeInPool, payableFrom, takeOutPlan } from './yield/free'
+import type { PoolFacts } from './yield/lend'
+import { largeLenderShare } from './yield/lender'
+import { BLEND_FIXED_V2, BLEND_FIXED_V21, BLEND_POOLS_MAINNET, DEPOSIT_POOLS_MAINNET, MAINNET_USDC } from './yield/mainnet'
+import { BLEND_LENDING_POOLS_TESTNET } from './yield/testnet'
 import { verifiedCodeForContract, type BlendReserve } from './blendReserves'
 import {
   PoolV1,
@@ -17,6 +19,7 @@ import {
   PoolContractV2,
   RequestType,
   type Network,
+  type PoolUser,
 } from '@blend-capital/blend-sdk'
 import { rpcOptions } from '@/lib/rpcOptions'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
@@ -83,6 +86,8 @@ export interface BlendPool {
   status: number | null
   /** Money may only be taken out of it: on mainnet, every pool but Fixed v2.1. Not a deposit choice. */
   takeOutOnly: boolean
+  /** On mainnet, what is lent out and free of the pool's USDC, and its largest lender's share, for the words before a deposit. */
+  usdc?: PoolFacts
 }
 
 export interface BlendPosition {
@@ -118,40 +123,97 @@ export function readPoolStatus(pool: { metadata?: { status?: unknown } }): numbe
   return typeof status === 'number' && Number.isInteger(status) ? status : null
 }
 
-/** Load configured Blend pools and their reserve APYs. */
-export async function loadBlendPools(): Promise<BlendPool[]> {
+type LoadedPool = PoolV1 | PoolV2
+
+/** What Earn shows of a loaded pool: its reserves, each with its rate. */
+async function shownPool(poolId: string, pool: LoadedPool): Promise<BlendPool> {
   const net = getNetwork()
-  const poolIds = configuredPoolIds()
-  if (poolIds.length === 0) return []
+  const mainnet = net.name === 'mainnet'
+  const takeOutOnly = mainnet && !DEPOSIT_POOLS_MAINNET.includes(poolId)
+  const usdc = mainnet && !takeOutOnly ? pool.reserves.get(MAINNET_USDC.contract) : undefined
+  const facts = usdc && (await Promise.all([freeInPool(poolId, MAINNET_USDC.contract, usdc), largeLenderShare(pool, poolId, usdc)]))
+  return {
+    id: poolId,
+    name: KNOWN_NAMES[poolId] ?? (pool.metadata.name || poolId.slice(0, 8)),
+    reserves: [...pool.reserves.values()].map((reserve) => ({
+      asset: reserve.assetId,
+      code: verifiedCodeForContract(reserve.assetId, mainnet ? 'mainnet' : 'testnet', net.networkPassphrase),
+      supplyApy: reserve.estSupplyApy,
+      totalSupplied: reserve.totalSupplyFloat(),
+    })),
+    assets: pool.metadata.reserveList,
+    status: readPoolStatus(pool),
+    takeOutOnly,
+    ...(usdc && facts && { usdc: { lentOut: usdc.getUtilizationFloat(), free: facts[0], topLender: facts[1] } }),
+  }
+}
 
-  const pools = await Promise.all(
-    poolIds.map(async (poolId): Promise<BlendPool | null> => {
-      try {
-        const pool = await loadPool(poolId)
-        const networkName = net.name === 'mainnet' ? 'mainnet' : 'testnet'
-        const reserves: BlendReserve[] = [...pool.reserves.values()].map((reserve) => ({
-          asset: reserve.assetId,
-          code: verifiedCodeForContract(reserve.assetId, networkName, net.networkPassphrase),
-          supplyApy: reserve.estSupplyApy,
-          totalSupplied: reserve.totalSupplyFloat(),
-        }))
+/** What `user` has supplied to a pool, one position for each asset. */
+function positionsIn(poolId: string, pool: LoadedPool, user: PoolUser): BlendPosition[] {
+  const mainnet = getNetwork().name === 'mainnet'
+  return [...pool.reserves.values()]
+    .map((reserve): BlendPosition | null => {
+      const bTokenBalance = user.getSupplyBTokens(reserve)
+      if (bTokenBalance <= 0n) return null
 
-        return {
-          id: pool.id,
-          name: KNOWN_NAMES[poolId] ?? (pool.metadata.name || pool.id.slice(0, 8)),
-          reserves,
-          assets: pool.metadata.reserveList,
-          status: readPoolStatus(pool),
-          takeOutOnly: net.name === 'mainnet' && !DEPOSIT_POOLS_MAINNET.includes(poolId),
-        }
-      } catch (err) {
-        console.warn(`[blend] failed loading pool ${poolId}:`, err)
-        return null
+      const deposited = user.getSupply(reserve)
+
+      return {
+        poolId,
+        asset: reserve.assetId,
+        // Reserve list order from the pool metadata, not a price signal:
+        // the portfolio matches the contract ID against the verified
+        // registry before it ever names the token.
+        assetCode: pool.metadata.reserveList[reserve.config.index],
+        deposited: deposited.toString(),
+        bTokenBalance: bTokenBalance.toString(),
+        ...(mainnet && {
+          payable: takeOutPlan(deposited, payableFrom(reserve.totalSupply(), reserve.totalLiabilities())).amount.toString(),
+        }),
       }
     })
-  )
+    .filter((item): item is BlendPosition => item !== null)
+}
 
-  return pools.filter((pool): pool is BlendPool => pool !== null)
+/** What Earn shows (app/earn): the pools, and what an account has lent through them. */
+export interface Lending {
+  /** The pools that answered. */
+  pools: BlendPool[]
+  positions: BlendPosition[]
+  /** The pools whose positions could not be read, by name: what the account has there is not known, never nothing. */
+  unread: { id: string; name: string }[]
+}
+
+/** Reads the configured pools and `address`'s money in them, each pool on its own, so one that does not answer hides only itself. */
+export async function readLending(address: string): Promise<Lending> {
+  const lending: Lending = { pools: [], positions: [], unread: [] }
+  const read = await Promise.all(
+    configuredPoolIds().map(async (poolId) => {
+      try {
+        const pool = await loadPool(poolId)
+        const [shown, positions] = await Promise.all([
+          shownPool(poolId, pool),
+          pool.loadUser(address).then(
+            (user) => positionsIn(poolId, pool, user),
+            (err: unknown) => {
+              console.warn(`[blend] failed loading positions for pool ${poolId}:`, err)
+              return null
+            },
+          ),
+        ])
+        return { poolId, shown, positions }
+      } catch (err) {
+        console.warn(`[blend] failed loading pool ${poolId}:`, err)
+        return { poolId, shown: null, positions: null }
+      }
+    }),
+  )
+  for (const { poolId, shown, positions } of read) {
+    if (shown) lending.pools.push(shown)
+    if (positions) lending.positions.push(...positions)
+    else lending.unread.push({ id: poolId, name: shown?.name ?? KNOWN_NAMES[poolId] ?? poolId.slice(0, 8) })
+  }
+  return lending
 }
 
 /**
@@ -173,36 +235,12 @@ export async function loadBlendPositions(
 ): Promise<BlendPosition[]> {
   const poolIds = [...new Set([...configuredPoolIds(), ...extraPools])]
   if (poolIds.length === 0) return []
-  const mainnet = getNetwork().name === 'mainnet'
 
   const positions = await Promise.all(
     poolIds.map(async (poolId): Promise<BlendPosition[]> => {
       try {
         const pool = await loadPool(poolId)
-        const user = await pool.loadUser(userAddress)
-
-        return [...pool.reserves.values()]
-          .map((reserve): BlendPosition | null => {
-            const bTokenBalance = user.getSupplyBTokens(reserve)
-            if (bTokenBalance <= 0n) return null
-
-            const deposited = user.getSupply(reserve)
-
-            return {
-              poolId,
-              asset: reserve.assetId,
-              // Reserve list order from the pool metadata, not a price signal:
-              // the portfolio matches the contract ID against the verified
-              // registry before it ever names the token.
-              assetCode: pool.metadata.reserveList[reserve.config.index],
-              deposited: deposited.toString(),
-              bTokenBalance: bTokenBalance.toString(),
-              ...(mainnet && {
-                payable: takeOutPlan(deposited, payableFrom(reserve.totalSupply(), reserve.totalLiabilities())).amount.toString(),
-              }),
-            }
-          })
-          .filter((item): item is BlendPosition => item !== null)
+        return positionsIn(poolId, pool, await pool.loadUser(userAddress))
       } catch (err) {
         if (strict) throw err
         console.warn(`[blend] failed loading positions for pool ${poolId}:`, err)
@@ -222,14 +260,13 @@ interface SupplyParams {
   sourceAddress: string
 }
 
-/** Build a Blend supply (deposit) transaction XDR. On mainnet, into Fixed v2.1 only: throws for any other pool. */
+/**
+ * Build a Blend supply (deposit) transaction XDR, on testnet. On mainnet every
+ * deposit goes through putIn (lib/yield/move.ts), which checks that it is open,
+ * the amount, the pool and the transaction itself, so this throws there.
+ */
 export async function buildBlendSupplyXdr(params: SupplyParams): Promise<string | null> {
-  if (getNetwork().name === 'mainnet') {
-    if (!DEPOSIT_POOLS_MAINNET.includes(params.poolId)) {
-      throw new Error(`Veil puts new money into ${BLEND_FIXED_V21.name} only on mainnet.`)
-    }
-    if (params.assetContract === BLEND_TEST_USDC.contract) throw new Error('That is not a mainnet asset.')
-  }
+  if (getNetwork().name === 'mainnet') throw new Error('On mainnet, Veil puts money in through one checked path only. Nothing was built.')
   return buildBlendSubmitXdr({
     poolId: params.poolId,
     sourceAddress: params.sourceAddress,

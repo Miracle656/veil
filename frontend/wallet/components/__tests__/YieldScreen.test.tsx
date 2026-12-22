@@ -54,6 +54,7 @@ jest.mock('../../lib/feePayer', () => ({ peekFeePayerAddress: () => mockSpending
 
 import YieldPage from '../../app/yield/page'
 import { SPECTRA_CONTRACTS_PAGE } from '../yield/PlaceList'
+import { forgetHalfMove, keepHalfMove } from '../../lib/yield/unfinished'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import type { PlaceLabel } from '../../lib/yield/labels'
 import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC, DEFINDEX_USDC_VAULT_TESTNET } from '../../lib/yield/testnet'
@@ -126,6 +127,14 @@ beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
 })
+
+/** A move that stops as `result` says, and is kept on this device as lib/yield/move.ts keeps it. */
+const stopsAs = (result: { withdrawHash: string; error: string; unfinished: { to: Parameters<typeof keepHalfMove>[1]['to']; amount: bigint }; sent: { hash: string; validUntil: number | null } | null }) =>
+  mockMove.moveAll.mockImplementation(async () => {
+    const { withdrawHash, error, unfinished, sent } = result
+    keepHalfMove('GOWNER', { fromName: 'TestnetV2', to: unfinished.to, toName: 'Testnet v2.1', amount: unfinished.amount, withdrawHash, first: null, error, sent })
+    return { status: 'deposit-failed', ...result }
+  })
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -290,14 +299,16 @@ describe('the yield screen', () => {
   it('says where the money is when a move stops halfway, keeps saying it, and finishes it', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
     const to = { kind: 'pool' as const, id: testnetV21.id, asset: ASSET }
-    mockMove.moveAll.mockResolvedValue({
-      status: 'deposit-failed',
+    stopsAs({
       withdrawHash: 'a'.repeat(64),
       error: 'The pool did not answer.',
       unfinished: { to, amount: 20n * USDC },
       sent: null,
     })
-    mockMove.finishMove.mockResolvedValue({ hash: 'b'.repeat(64), amount: 20n * USDC, invested: null })
+    mockMove.finishMove.mockImplementation(async () => {
+      forgetHalfMove('GOWNER')
+      return { hash: 'b'.repeat(64), amount: 20n * USDC, invested: null }
+    })
 
     const first = render(<YieldPage />)
     await screen.findByRole('heading', { name: 'TestnetV2', level: 3 })
@@ -463,10 +474,10 @@ describe('the yield screen', () => {
 
   it('says a move whose first transaction was not confirmed may have gone through, and never that nothing moved', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
-    mockMove.moveAll.mockResolvedValue({
-      status: 'withdraw-unconfirmed',
-      error: 'Transaction timed out - check status manually',
-      sent: { hash: 'c'.repeat(64), validUntil: null },
+    mockMove.moveAll.mockImplementation(async () => {
+      const to = { kind: 'pool' as const, id: testnetV21.id, asset: ASSET }
+      keepHalfMove('GOWNER', { fromName: 'TestnetV2', to, toName: 'Testnet v2.1', amount: 20n * USDC, withdrawHash: 'c'.repeat(64), first: { validUntil: null }, error: '', sent: null })
+      return { status: 'withdraw-unconfirmed', error: 'Transaction timed out - check status manually', sent: { hash: 'c'.repeat(64), validUntil: null } }
     })
     await opened()
     fireEvent.click(screen.getByRole('radio', { name: 'Move' }))
@@ -475,25 +486,26 @@ describe('the yield screen', () => {
     })
     const said = (await screen.findByText(
       'The first transaction, out of TestnetV2, was sent, but the network did not confirm it. It may have gone through, ' +
-        'or it may still. Nothing else was sent. Read the places again before you try again.',
+        'or it may still. Nothing else was sent. Check it at the top of this screen before you try again.',
     )).closest('[role="alert"]') as HTMLElement
     expect(said.textContent).not.toMatch(/Nothing moved/)
     expect(within(said).getByRole('link', { name: /See the first transaction/ }).getAttribute('href')).toBe(txLink('c'.repeat(64)))
-    // Nothing is kept to finish: the money may never have left.
-    expect(screen.queryByRole('region', { name: 'A move stopped halfway' })).toBeNull()
+    // It is kept to look up, with nothing to finish: the money may never have left.
+    const waiting = screen.getByRole('region', { name: 'A move is not confirmed yet' })
+    expect(within(waiting).getAllByRole('button').map((b) => b.textContent)).toEqual(['Check the first transaction'])
   })
 
   it('checks a second transaction the network did not confirm before it offers to put the money in', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
     const to = { kind: 'pool' as const, id: testnetV21.id, asset: ASSET }
-    mockMove.moveAll.mockResolvedValue({
-      status: 'deposit-failed',
+    stopsAs({
       withdrawHash: 'a'.repeat(64),
       error: 'Transaction timed out - check status manually',
       unfinished: { to, amount: 20n * USDC },
       sent: { hash: 'b'.repeat(64), validUntil: null },
     })
-    mockMove.sentOutcome.mockResolvedValueOnce('unknown').mockResolvedValueOnce('did-not')
+    // Asked once as the screen opens again, then each time the person asks.
+    mockMove.sentOutcome.mockResolvedValueOnce('unknown').mockResolvedValueOnce('unknown').mockResolvedValueOnce('did-not')
 
     const first = render(<YieldPage />)
     await screen.findByRole('heading', { name: 'TestnetV2', level: 3 })
@@ -534,8 +546,7 @@ describe('the yield screen', () => {
   it('finishes the move when the second transaction turns out to have gone through', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
     const to = { kind: 'pool' as const, id: testnetV21.id, asset: ASSET }
-    mockMove.moveAll.mockResolvedValue({
-      status: 'deposit-failed',
+    stopsAs({
       withdrawHash: 'a'.repeat(64),
       error: 'Transaction timed out - check status manually',
       unfinished: { to, amount: 20n * USDC },

@@ -103,8 +103,11 @@ If the second transaction does not go through, the money is in the spending
 account, which is yours. The screen says so and shows where the money is, why it
 stopped, and the first transaction. It offers **Put it into …**, which is one
 more passkey approval and one transaction, or **Leave it in the spending
-account**. The half-done move is kept on the device, under
-`veil_yield_move:<network>:<spending account>`, until one of the two is chosen.
+account**. The move is kept on the device, under
+`veil_yield_move:<network>:<spending account>`, from just before its first
+transaction is sent until it is done or one of the two is chosen. Until then no
+other move starts, and nothing else goes into the place it was going:
+[A move is kept from before it starts](#a-move-is-kept-from-before-it-starts).
 
 ### A transaction the network did not confirm
 
@@ -116,7 +119,8 @@ through. It says it may have, and links it.
 
 - **The first transaction of a move.** Veil reads the first place again. If your
   money is still there, or the place does not answer, nothing else is sent, and
-  the screen says the first may have gone through, or may still. If your money
+  the screen says the first may have gone through, or may still, and offers
+  **Check the first transaction**. If your money
   has left it, the first went through: the move stops halfway, and nothing is
   put in until you ask.
 - **The second transaction of a move.** The move stops halfway and keeps the
@@ -369,7 +373,7 @@ Steps 1 to 5 ran between 12:03:35 and 12:04:00 UTC (ledgers 6314352 to
 - `frontend/wallet/app/yield/page.tsx`: the screen.
 - `frontend/wallet/components/yield/`: the places, the labels' "How we know", the ticket, and the half-done move.
 - `frontend/wallet/hooks/useYield.ts`: what the screen reads, and when.
-- `frontend/wallet/lib/yield/`: `testnet.ts` (ids), `venues.ts` (places and rates), `labels.ts` (labels and their reads), `move.ts` (put in, withdraw, move), `testUsdc.ts` (the swap), `spending.ts` (the spending account), `unfinished.ts` (the half-done move).
+- `frontend/wallet/lib/yield/`: `testnet.ts` (ids), `venues.ts` (places and rates), `labels.ts` (labels and their reads), `move.ts` (put in, withdraw, move), `testUsdc.ts` (the swap), `spending.ts` (the spending account), `unfinished.ts` (the unfinished move), `lookUp.ts` (where it stands), `lend.ts` (what mainnet offers and says before a button), `lender.ts` (one lender's share).
 - `frontend/wallet/lib/defindex.ts`: DeFindex vault reads.
 - `frontend/wallet/lib/sorobanTx.ts` and `lib/txUnconfirmed.ts`: sending, and the error for a transaction the network did not confirm, with its hash. `move.ts` `sentOutcome` looks it up later.
 - `frontend/wallet/components/yield/LendScreen.tsx` and `LendTicket.tsx`: the mainnet screen, with `lib/yield/lend.ts` for what it offers.
@@ -389,8 +393,13 @@ depend on this.
 
 The asset is Circle's USDC, `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`,
 the Stellar Asset Contract of `USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN`.
-Nothing else is used on mainnet. Earn puts new mainnet deposits into Fixed v2.1
-too, and still shows and pays out what is in Fixed V2. Home counts both.
+Nothing else is used on mainnet. Home counts what is in both.
+
+**Earn follows Yield on mainnet.** The same switch opens it, for the same 1 to 100
+USDC into the same pool, and it sends through the same code (`putIn` and
+`takeOutAll` in `lib/yield/move.ts`), so the same things are checked. While it is
+closed, Earn shows what people have, pays it out, and says that new deposits open
+once Veil has tested the new pool with real money. On testnet Earn is as it was.
 
 ### What the screen shows
 
@@ -403,8 +412,9 @@ Mainnet has one place to put money, so the screen compares nothing
 - **Putting in**: the amount, the pool, what it pays now, and what the amount
   would earn in a year at that rate. Above the button: the rate changes all the
   time; the USDC is lent out through Blend, another team's contracts; Veil does
-  not hold it or insure it, and it can be lost; and how much of the pool is lent
-  out, since taking money back may take time when most of it is.
+  not hold it or insure it, and it can be lost; how much of the pool is lent out
+  and how much is free now; how much one lender holds, below; and the network fee
+  and the XLM it needs.
 - **Withdrawing**: what comes out now and, when the pool has less free than that,
   what stays in. The button stays usable when the pool shows nothing free or
   could not be read: Veil reads it again and says what stopped it, if anything
@@ -412,11 +422,64 @@ Mainnet has one place to put money, so the screen compares nothing
 - **Money in Fixed V2**: one line with what it pays there and what that same
   amount would earn more in a year in Fixed v2.1, and one button that moves it.
   Over 100 USDC, it moves 100 at a time, or a little less when 100 would leave
-  under 1 behind (`oneMove` in `lib/yield/lend.ts`).
+  under 1 behind (`oneMove` in `lib/yield/lend.ts`). It says the way through the
+  spending account, what happens if the second transaction fails, the fees, and
+  why a move is less than all of it or cannot be made: too little to move, what
+  the pool has free, or the 100 USDC at a time.
+- **A pool that could not be read** is named, here and on Earn, with a button to
+  try again. What a person has there is said to be not known, never nothing.
 
 The test-USDC swap, the DeFindex vault and Spectra do not appear on mainnet.
-Earn says the same of the risk before its deposit button, and names Fixed V2 as
-an older pool to those who have money in it.
+Earn says the same before its deposit button, names Fixed V2 as an older pool to
+those who have money in it, and links Blend's own pages on
+[lending](https://docs.blend.capital/users/lending-borrowing/lending) and on
+[its risks](https://docs.blend.capital/users/general-faq#are-there-risks-when-using-blend).
+
+### One large lender
+
+On 22 December 2026 one contract,
+`CCSPXH3TNN72F5V6N44XT3BMGH6ZO7REUEJOFLFH6AGES2HGCGESW7YF`, held
+125,823,657,784,019 of Fixed v2.1's 135,090,107,317,249 USDC bTokens: 93%, by the
+pool's `get_positions` and `get_reserve` at ledger 66126945. If it takes its money
+out, others may have to wait for borrowers to pay back. Its share is read each time
+the pool is (`lib/yield/lender.ts`). From half of the pool up, the screens say it
+with the figure, before the button. When it could not be read, they leave the
+figure out and speak of large lenders in general.
+
+### What it costs
+
+The network fee is said before each button: "up to", from a simulation of that
+transaction for that account, or "about 0.07 XLM" until there is one. Beside it is
+the XLM the account needs free: two fees to put in, so the money can come out
+again, and three to move. Without that, putting in and moving wait. Taking money
+out is offered all the same. XLM free is the balance less what the network locks,
+and entries somebody else sponsors are not counted as locked.
+
+### A move is kept from before it starts
+
+A move is two transactions. `lib/yield/unfinished.ts` keeps it on this device just
+before the first is sent, with its hash and the last moment it can go through, and
+brings it up to date as each step ends. If it cannot be kept, it is not started.
+
+| Kept step | What is known | What the screen offers |
+|---|---|---|
+| The first was sent | The money is in the pool or in the spending account | To look the first up |
+| The first went through | The money is in the spending account | To put it in, or leave it there |
+| The second was sent | It may have gone in | To look the second up |
+
+- Opening the page looks up where a move stands (`lib/yield/lookUp.ts`), and asks
+  again every 15 seconds while the network has not said.
+- While one is unfinished, no other move starts, and nothing else goes into the
+  same pool, from Yield or from Earn. Taking money out goes on.
+- Only the move that is kept, waiting for just that deposit, can be finished, so
+  two windows cannot put the same money in twice.
+- A move that is not confirmed can be left only after the network was asked and
+  could not say.
+
+What went into a position is marked as not known from just before a transaction
+that changes it is sent until the network confirms it (`doubtRecord` in
+`lib/blendDeposits.ts`). A deposit that landed unseen is therefore never shown as
+interest.
 
 ### What is checked
 
@@ -427,13 +490,14 @@ the place it was going to is on that list.
 
 | When | What | Code |
 |---|---|---|
-| Before the passkey, putting in or moving | It is open in this browser; 1 to 100 USDC a deposit; the pool is active (status 0 or 1); the account holds the USDC; its XLM above the reserve covers the simulated fee now and one to take the money out again | `lib/yield/move.ts`, `open.ts`, `ready.ts` |
+| Before the passkey, putting in or moving | It is open in this browser; no unfinished move stands in the way; 1 to 100 USDC a deposit; the pool is active (status 0 or 1); the account holds the USDC; its XLM above the reserve covers the simulated fee now and one to take the money out again | `lib/yield/move.ts`, `open.ts`, `ready.ts` |
 | Before the passkey, taking out | What the pool has free. When it is less than the position, what there is comes out and the rest stays | `lib/yield/free.ts` |
 | After the passkey, just before signing | The network has not changed; the pool's status, read again; and the assembled transaction itself: one `submit` on that pool, one request, for USDC and the amount shown, from and to the spending account, with one authorisation, the account's own, that covers the deposit and no other transfer | `lib/yield/check.ts` |
 
 Taking money out is stopped by none of the switch, the limits, the pool's status,
 or a check that got no answer. An account that cannot hold USDC is let hold it
-first, which locks 0.5 XLM.
+first, which locks 0.5 XLM. The screens say so before the button, and link both
+transactions after.
 
 A move takes a part when asked, since a deposit has a most. What arrives is read
 from the balance, and never more than came out of the pool is put in.

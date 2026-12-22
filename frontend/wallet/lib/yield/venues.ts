@@ -35,6 +35,7 @@ import {
 } from '../defindex'
 import { getNetwork, getNetworkName } from '../network'
 import { freeInPool, takeOutPlan, type TakeOutPlan } from './free'
+import { largeLenderShare } from './lender'
 import { placesOn } from './places'
 import {
   BLEND_TEST_USDC,
@@ -67,6 +68,8 @@ export interface VenueFigures {
    * vault, what their shares are worth. Null when no holder was given.
    */
   held: bigint | null
+  /** On mainnet, the share of Fixed v2.1 its largest lender holds, when it could be read (lib/yield/lender.ts). */
+  topLender?: number | null
 }
 
 /** One strategy of the vault: its part, where it lends, what that earns, and what its pool could pay out now. */
@@ -201,6 +204,10 @@ export async function readPoolVenue(
   const size = reserve.totalSupply()
   const borrowed = reserve.totalLiabilities()
   const status = pool.metadata.status
+  const mainnet = getNetworkName() === 'mainnet'
+  const [free, topLender] = mainnet
+    ? await Promise.all([freeInPool(listed.id, asset.contract, reserve), largeLenderShare(pool, listed.id, reserve)])
+    : [size > borrowed ? size - borrowed : 0n, null]
   return {
     kind: 'pool',
     id: listed.id,
@@ -209,12 +216,10 @@ export async function readPoolVenue(
     figures: {
       rate: reserve.estSupplyApy,
       size,
-      free:
-        getNetworkName() === 'mainnet'
-          ? await freeInPool(listed.id, asset.contract, reserve)
-          : size > borrowed ? size - borrowed : 0n,
+      free,
       lentOut: reserve.getUtilizationFloat(),
       held,
+      ...(mainnet && { topLender }),
     },
     unread: null,
     status: typeof status === 'number' && Number.isInteger(status) ? status : null,

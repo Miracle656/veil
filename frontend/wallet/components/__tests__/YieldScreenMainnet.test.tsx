@@ -29,11 +29,14 @@ jest.mock('../../lib/yield/venues', () => ({
 jest.mock('../../lib/yield/labels', () => ({ readVenueLabels: async () => [] }))
 const mockFunds = jest.fn()
 jest.mock('../../lib/yield/spending', () => ({ readSpendingFunds: () => mockFunds() }))
-const mockMove = { putIn: jest.fn(), takeOutAll: jest.fn(), moveAll: jest.fn() }
+const mockMove = { putIn: jest.fn(), takeOutAll: jest.fn(), moveAll: jest.fn(), finishMove: jest.fn(), sentOutcome: jest.fn(), readFee: jest.fn() }
 jest.mock('../../lib/yield/move', () => ({
   putIn: (...args: unknown[]) => mockMove.putIn(...args),
   takeOutAll: (...args: unknown[]) => mockMove.takeOutAll(...args),
   moveAll: (...args: unknown[]) => mockMove.moveAll(...args),
+  finishMove: (...args: unknown[]) => mockMove.finishMove(...args),
+  sentOutcome: (...args: unknown[]) => mockMove.sentOutcome(...args),
+  readFee: (...args: unknown[]) => mockMove.readFee(...args),
 }))
 const mockSpending = jest.fn((): string | null => 'GOWNER')
 jest.mock('../../lib/feePayer', () => ({ peekFeePayerAddress: () => mockSpending() }))
@@ -41,6 +44,7 @@ jest.mock('../../lib/feePayer', () => ({ peekFeePayerAddress: () => mockSpending
 import YieldPage from '../../app/yield/page'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21, MAINNET_USDC } from '../../lib/yield/mainnet'
 import { walletSession } from '../../lib/walletStorage'
+import { forgetHalfMove, halfMoveOf, keepHalfMove, type HalfMove } from '../../lib/yield/unfinished'
 import type { YieldGroup, YieldVenue } from '../../lib/yield/venues'
 
 const USDC = 10_000_000n
@@ -49,7 +53,7 @@ const pool = (listed: { id: string; name: string }, rate: number, held = 0n, ove
   id: listed.id,
   asset: MAINNET_USDC.contract,
   name: listed.name,
-  figures: { rate, size: 13_720_000n * USDC, free: 1_895_731n * USDC, lentOut: 0.8618, held },
+  figures: { rate, size: 13_720_000n * USDC, free: 1_895_731n * USDC, lentOut: 0.8618, held, topLender: 0.9314 },
   unread: null,
   status: 0,
   vault: null,
@@ -76,6 +80,7 @@ beforeEach(() => {
   walletSession.setItem('invisible_wallet_address', 'CWALLET')
   mockSpending.mockReturnValue('GOWNER')
   mockGroup.mockResolvedValue(group(fixed()))
+  mockMove.readFee.mockResolvedValue(625_602n)
   mockFunds.mockResolvedValue({ canHold: true, usdc: 250n * USDC, xlm: 5n * USDC })
 })
 
@@ -123,7 +128,7 @@ describe('putting in', () => {
     await opened()
     const ticket = screen.getByRole('region', { name: 'Put in or withdraw' })
     const words = ticket.textContent!
-    for (const said of ['5.11% a year, estimated', 'The rate changes all the time.', 'another team’s contracts', 'Veil does not hold it or insure it, and it can be lost.', '86% of the pool is lent out now.', 'may take time']) {
+    for (const said of ['5.11% a year, estimated', 'The rate changes all the time.', 'another team’s contracts', 'Veil does not hold it or insure it, and it can be lost.', '86% of the pool is lent out, and 1.9 million USDC is free to take out now.', 'you may have to wait to take yours back', 'One lender holds 93% of this pool. If it takes its money out, others may have to wait for borrowers to pay back.', 'You need about 0.14 XLM free: the fee now, and one to take it out again.']) {
       expect(words).toContain(said)
       expect(words.indexOf(said)).toBeLessThan(words.indexOf('Put in USDC'))
     }
@@ -133,7 +138,8 @@ describe('putting in', () => {
     mockMove.putIn.mockResolvedValue({ hash: 'a'.repeat(64), amount: 20n * USDC, invested: null })
     await opened()
     type('20')
-    expect(screen.getByText('1.02 USDC')).toBeTruthy()
+    screen.getByText('Earns in a year at that rate')
+    screen.getByText('1.02 USDC')
     await press('Put in 20 USDC')
     expect(mockMove.putIn).toHaveBeenCalledWith(expect.objectContaining({ kind: 'pool', id: BLEND_FIXED_V21.id, asset: MAINNET_USDC.contract }), 20n * USDC)
     const link = within(await screen.findByRole('status')).getByRole('link', { name: /See the transaction/ })
@@ -239,7 +245,210 @@ describe('money left in Fixed V2', () => {
     await opened()
     const old = screen.getByRole('region', { name: 'Your money in Fixed V2' })
     expect(within(old).queryByRole('button')).toBeNull()
-    expect(old.textContent).toContain('You can withdraw it.')
+    expect(old.textContent).toContain('It cannot be moved just now. You can withdraw it.')
+  })
+})
+
+describe('what it costs, said before the button', () => {
+  const wait = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)) })
+  const ticket = () => screen.getByRole('region', { name: /Put in or withdraw|Yield on mainnet/ }).textContent!
+
+  it('is the simulated fee for a deposit, and twice it to have free', async () => {
+    await opened()
+    expect(ticket()).toContain('Network feeabout 0.07 XLM')
+    type('20')
+    await wait()
+    expect(mockMove.readFee).toHaveBeenCalledWith('put', expect.objectContaining({ id: BLEND_FIXED_V21.id }), 'GOWNER', 20n * USDC)
+    expect(ticket()).toContain('Network feeup to 0.0626 XLM')
+    expect(ticket()).toContain('You need 0.1252 XLM free: the fee now, and one to take it out again.')
+  })
+
+  it('stops a deposit and a move without the XLM for it, and says what is there', async () => {
+    mockFunds.mockResolvedValue({ canHold: true, usdc: 50n * USDC, xlm: 0n })
+    mockGroup.mockResolvedValue(group(fixed(), frozen(40n * USDC)))
+    await opened()
+    type('20')
+    expect(ticket()).toContain('You need about 0.14 XLM free: the fee now, and one to take it out again. Your spending account has 0.')
+    expect(button('Put in 20 USDC').disabled).toBe(true)
+    expect(button('Move it to Fixed v2.1').disabled).toBe(true)
+  })
+
+  it('never stops a withdrawal, and says what it may lack', async () => {
+    mockFunds.mockResolvedValue({ canHold: true, usdc: 0n, xlm: 0n })
+    mockGroup.mockResolvedValue(group(fixed(25n * USDC)))
+    await opened('')
+    await wait()
+    expect(ticket()).toContain('Network feeup to 0.0626 XLM')
+    expect(ticket()).toContain('You need about 0.0626 XLM free for this, and your spending account has 0.')
+    expect(button('Withdraw all of it').disabled).toBe(false)
+  })
+
+  it('says the transaction that lets the account hold USDC, and what it locks, before and after', async () => {
+    mockFunds.mockResolvedValue({ canHold: false, usdc: 0n, xlm: 3n * USDC })
+    mockGroup.mockResolvedValue(group(fixed(25n * USDC)))
+    mockMove.takeOutAll.mockResolvedValue({ hash: 'a'.repeat(64), amount: 25n * USDC, trustlineHash: 'b'.repeat(64) })
+    await opened('')
+    const words = ticket()
+    const said = 'Two transactions, approved with your passkey once: the first lets your spending account hold USDC, which locks 0.5 XLM'
+    expect(words).toContain(said)
+    expect(words.indexOf(said)).toBeLessThan(words.indexOf('Withdraw all of it'))
+    await press('Withdraw all of it')
+    const after = await screen.findByRole('status')
+    expect(after.textContent).toContain('It took two transactions: the first lets your spending account hold USDC, which locks 0.5 XLM.')
+    expect(within(after).getAllByRole('link').map((a) => a.getAttribute('href')!.slice(-64))).toEqual(['b'.repeat(64), 'a'.repeat(64)])
+  })
+})
+
+describe('what the older pool’s line says of a move', () => {
+  const old = () => screen.getByRole('region', { name: 'Your money in Fixed V2' })
+
+  it('is the way through the spending account, what happens if the second fails, and the fees', async () => {
+    mockGroup.mockResolvedValue(group(fixed(), frozen(40n * USDC)))
+    await opened()
+    for (const said of [
+      'out of Fixed V2 into your spending account, then into Fixed v2.1. If the second fails, your USDC waits in your spending account.',
+      'One lender holds 93% of Fixed v2.1.',
+      'Network fees: about 0.14 XLM for the two. You need about 0.21 XLM free',
+    ]) expect(old().textContent).toContain(said)
+    expect(old().textContent).not.toContain('at a time while Yield is new')
+  })
+
+  it('says it is too little to move, not that it cannot be moved just now', async () => {
+    mockGroup.mockResolvedValue(group(fixed(), frozen(USDC / 2n)))
+    await opened()
+    expect(old().textContent).toContain('A move is at least 1 USDC while Yield is new, so this cannot be moved. You can withdraw it.')
+    expect(old().textContent).not.toContain('just now')
+  })
+
+  it('says what is free when that cuts the move, and the limit only when the limit does', async () => {
+    mockGroup.mockResolvedValue(group(fixed(), free(frozen(50n * USDC), 10n * USDC)))
+    const first = await opened()
+    expect(old().textContent).toContain('Only 9.99 USDC is free to come out now. The rest is lent out.')
+    expect(old().textContent).not.toContain('100 USDC at a time')
+    first.unmount()
+    mockGroup.mockResolvedValue(group(fixed(), frozen(250n * USDC)))
+    await opened()
+    expect(old().textContent).toContain('100 USDC at a time while Yield is new.')
+  })
+})
+
+describe('the largest lender', () => {
+  const shown = async (topLender: number | null) => {
+    const venue = fixed()
+    mockGroup.mockResolvedValue(group({ ...venue, figures: { ...venue.figures!, topLender } }))
+    const view = await opened()
+    const words = screen.getByRole('region', { name: 'Put in or withdraw' }).textContent!
+    view.unmount()
+    return words
+  }
+  it('is named with its share from half of the pool up, and in general words when that is not read', async () => {
+    expect(await shown(0.5)).toContain('One lender holds 50% of this pool.')
+    for (const share of [0.49, null]) {
+      const words = await shown(share)
+      expect(words).not.toContain('One lender')
+      expect(words).toContain('If nearly all of this pool is lent out, or large lenders leave, you may have to wait to take yours back.')
+    }
+  })
+})
+
+describe('a pool that could not be read', () => {
+  it('is named, open or closed, with a way to read it again', async () => {
+    for (const search of ['', '?try=mainnet']) {
+      localStorage.clear()
+      mockGroup.mockResolvedValue(group(fixed(), frozen(0n, unread)))
+      const view = await opened(search)
+      const said = screen.getByText('Fixed V2 could not be read just now, so what you have there is not shown.')
+      // Nor is the total a zero.
+      if (search) within(screen.getByRole('group', { name: 'Yours, lent out' })).getByText('—')
+      mockGroup.mockResolvedValue(group(fixed(), frozen(40n * USDC)))
+      await act(async () => { fireEvent.click(within(said.parentElement!).getByRole('button', { name: 'Try again' })) })
+      expect(screen.queryByText(/could not be read just now, so/)).toBeNull()
+      screen.getByRole('region', { name: 'Your money in Fixed V2' })
+      view.unmount()
+    }
+  })
+})
+
+describe('a move that is not finished', () => {
+  const v21 = { kind: 'pool' as const, id: BLEND_FIXED_V21.id, asset: MAINNET_USDC.contract }
+  const move = (over: Partial<HalfMove> = {}): HalfMove => ({
+    fromName: 'Fixed V2', to: v21, toName: 'Fixed v2.1', amount: 40n * USDC, withdrawHash: 'a'.repeat(64), first: null, error: 'It failed.', sent: null, ...over,
+  })
+  const notice = () => screen.queryByRole('region', { name: /^A move (stopped halfway|is not confirmed yet)$/ })
+  beforeEach(() => {
+    mockGroup.mockResolvedValue(group(fixed(), frozen(250n * USDC)))
+    mockMove.sentOutcome.mockResolvedValue('not-yet')
+  })
+
+  it.each([
+    ['the first is not confirmed', move({ first: { validUntil: null }, error: '' })],
+    ['the second is not made', move()],
+    ['the second is not confirmed', move({ sent: { hash: 'c'.repeat(64), validUntil: null } })],
+  ])('when %s, stops another move and more into the same pool, and not a withdrawal', async (_which, kept) => {
+    keepHalfMove('GOWNER', kept)
+    await opened()
+    expect(notice()).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /^Move/ })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Your money in Fixed V2' }).textContent).toContain('Your last move is not finished.')
+    type('40')
+    screen.getByText('Your last move is not finished. Settle it first, at the top of this page.')
+    expect(button('Put in USDC').disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
+    expect(button('Withdraw all of it').disabled).toBe(false)
+    expect(halfMoveOf('GOWNER')).toEqual(kept)
+  })
+
+  it('is looked up as the page opens: the first went through, so the rest is offered', async () => {
+    keepHalfMove('GOWNER', move({ first: { validUntil: 1_800_000_000 }, error: '' }))
+    mockMove.sentOutcome.mockResolvedValue('went-through')
+    await opened()
+    expect(mockMove.sentOutcome).toHaveBeenCalledWith({ hash: 'a'.repeat(64), validUntil: 1_800_000_000 })
+    expect(notice()!.textContent).toContain('40 USDC came out of Fixed V2 and is in your spending account. It did not go into Fixed v2.1.')
+    mockMove.finishMove.mockImplementation(async () => {
+      forgetHalfMove('GOWNER')
+      return { hash: 'e'.repeat(64), amount: 40n * USDC, invested: null }
+    })
+    await press('Put it into Fixed v2.1')
+    expect(mockMove.finishMove).toHaveBeenCalledWith({ to: v21, amount: 40n * USDC })
+    expect(notice()).toBeNull()
+  })
+
+  it('is looked up as the page opens: the first did not go through, so nothing moved', async () => {
+    keepHalfMove('GOWNER', move({ first: { validUntil: null }, error: '' }))
+    mockMove.sentOutcome.mockResolvedValue('did-not')
+    await opened()
+    expect(notice()).toBeNull()
+    screen.getByText('The first transaction, out of Fixed V2, did not go through, so the move did not happen. What you have in each place is shown below.')
+    screen.getByRole('button', { name: /^Move 100 USDC/ })
+  })
+
+  it('is looked up as the page opens: the second went through, so it is done', async () => {
+    keepHalfMove('GOWNER', move({ sent: { hash: 'c'.repeat(64), validUntil: null } }))
+    mockMove.sentOutcome.mockResolvedValue('went-through')
+    await opened()
+    expect(notice()).toBeNull()
+    screen.getByText('The second transaction went through: 40 USDC went into Fixed v2.1. The move is finished.')
+  })
+
+  it('can be left while it is not confirmed only once the network was asked and could not say', async () => {
+    keepHalfMove('GOWNER', move({ sent: { hash: 'c'.repeat(64), validUntil: null } }))
+    await opened()
+    expect(screen.queryByRole('button', { name: /stop asking/ })).toBeNull()
+    mockMove.sentOutcome.mockResolvedValue('unknown')
+    await press('Check the second transaction')
+    await press(/stop asking/)
+    expect(notice()).toBeNull()
+    expect(halfMoveOf('GOWNER')).toBeNull()
+  })
+
+  it('whose amount could not be read is finished by the amount typed in the ticket', async () => {
+    keepHalfMove('GOWNER', move({ amount: null }))
+    mockMove.finishMove.mockResolvedValue({ hash: 'e'.repeat(64), amount: 40n * USDC, invested: null })
+    await opened()
+    type('40')
+    await press('Put in 40 USDC')
+    expect(mockMove.finishMove).toHaveBeenCalledWith({ to: v21, amount: null }, 40n * USDC)
+    expect(mockMove.putIn).not.toHaveBeenCalled()
   })
 })
 

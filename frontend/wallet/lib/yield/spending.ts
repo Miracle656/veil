@@ -8,7 +8,6 @@ import { Horizon } from '@stellar/stellar-sdk'
 
 import { isHorizonNotFound } from '../horizonError'
 import { getNetwork } from '../network'
-import { spendableNativeXlm } from '../reserves'
 import type { HorizonBalanceLike } from '../trustlines'
 import { placesOn, type YieldAsset } from './places'
 
@@ -31,16 +30,37 @@ export function balanceUnits(balance: string | undefined): bigint {
   return BigInt(match[1]) * 10n ** BigInt(DECIMALS) + BigInt((match[2] ?? '').padEnd(DECIMALS, '0'))
 }
 
+/** What Horizon says of an account, as much of it as matters here. */
+export interface HorizonAccount {
+  balances?: HorizonBalanceLike[]
+  subentry_count?: number
+  /** Reserves this account pays for others, and others pay for it. */
+  num_sponsoring?: number
+  num_sponsored?: number
+}
+
+/** What the network locks for each entry it keeps, in stroops: 0.5 XLM. */
+const BASE_RESERVE = 5_000_000n
+
+/**
+ * The XLM an account can spend, in stroops: its balance less what the network
+ * locks, which is two reserves, one for each entry and each it sponsors, less
+ * those others sponsor for it.
+ */
+function freeXlm({ balances = [], subentry_count = 0, num_sponsoring = 0, num_sponsored = 0 }: HorizonAccount): bigint {
+  const native = balances.find((b) => b.asset_type === 'native')
+  const entries = BigInt(2 + subentry_count + num_sponsoring - num_sponsored)
+  const free = balanceUnits(native?.balance) - entries * BASE_RESERVE - balanceUnits(native?.selling_liabilities)
+  return free > 0n ? free : 0n
+}
+
 /** What Horizon's answer for an account says it holds. The asset is matched by its issuer, never by its code alone. */
-export function spendingFundsOf(
-  account: { balances?: HorizonBalanceLike[]; subentry_count?: number },
-  asset: YieldAsset = placesOn().asset,
-): SpendingFunds {
+export function spendingFundsOf(account: HorizonAccount, asset: YieldAsset = placesOn().asset): SpendingFunds {
   const line = (account.balances ?? []).find((b) => b.asset_code === asset.code && b.asset_issuer === asset.issuer)
   return {
     canHold: line !== undefined,
     usdc: line ? balanceUnits(line.balance) : 0n,
-    xlm: balanceUnits(spendableNativeXlm(account)),
+    xlm: freeXlm(account),
   }
 }
 
@@ -52,10 +72,7 @@ export function spendingFundsOf(
 export async function readSpendingFunds(address: string): Promise<SpendingFunds | null> {
   try {
     const account = await new Horizon.Server(getNetwork().horizonUrl).loadAccount(address)
-    return spendingFundsOf({
-      balances: account.balances as unknown as HorizonBalanceLike[],
-      subentry_count: account.subentry_count,
-    })
+    return spendingFundsOf(account as unknown as HorizonAccount)
   } catch (err) {
     if (isHorizonNotFound(err)) return null
     throw err

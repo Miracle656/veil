@@ -26,6 +26,9 @@ const TRUSTLINE_LOCKS = BigInt(Math.round(TRUSTLINE_RESERVE_COST_XLM * 10_000_00
  */
 const FEE_TO_COUNT_ON = 1_000_000n
 
+/** What an account that cannot hold USDC yet needs free to take some out, in stroops: 0.7 XLM. */
+export const XLM_TO_HOLD_USDC = TRUSTLINE_LOCKS + 2n * FEE_TO_COUNT_ON
+
 /** The most a built transaction can cost, in stroops: its simulated fee and its inclusion bid. */
 export const feeOf = (built: string, net: VeilNetwork): bigint =>
   BigInt(TransactionBuilder.fromXDR(built, net.networkPassphrase).fee)
@@ -41,21 +44,24 @@ export function requireXlm(funds: SpendingFunds, needed: bigint, why: string): v
 export function requireXlmForTrustline(funds: SpendingFunds): void {
   requireXlm(
     funds,
-    TRUSTLINE_LOCKS + 2n * FEE_TO_COUNT_ON,
+    XLM_TO_HOLD_USDC,
     `: ${formatUnits(TRUSTLINE_LOCKS)} locked so it can hold USDC, and the rest for network fees.`,
   )
 }
 
-/** Lets the spending account hold USDC, unless it already can. Its key signs; the caller has asked for the passkey. */
-export async function letHoldUsdc(payer: Keypair, net: VeilNetwork): Promise<void> {
+/**
+ * Lets the spending account hold USDC, and gives the transaction's hash, or
+ * null when it already could. Its key signs; the caller has asked for the passkey.
+ */
+export async function letHoldUsdc(payer: Keypair, net: VeilNetwork): Promise<string | null> {
   const { asset } = placesOn(net.name)
   const horizon = new Horizon.Server(net.horizonUrl)
   const account = await loadPayingAccount(() => horizon.loadAccount(payer.publicKey()))
-  if (hasTrustline(account.balances as unknown as HorizonBalanceLike[], asset.code, asset.issuer)) return
+  if (hasTrustline(account.balances as unknown as HorizonBalanceLike[], asset.code, asset.issuer)) return null
   const trust = buildChangeTrustTx({ account, networkPassphrase: net.networkPassphrase, code: asset.code, issuer: asset.issuer })
   trust.sign(payer)
   try {
-    await horizon.submitTransaction(trust)
+    return (await horizon.submitTransaction(trust)).hash
   } catch (err) {
     throw new Error(
       horizonErrorMessage(err) ?? 'Could not let your spending account hold USDC just now, so nothing was taken out. Try again in a moment.',

@@ -40,6 +40,10 @@
   .veil-yield-old { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 40px; }
 }
 
+/* Mainnet, a pool that did not answer: named, with a way to ask it again. */
+.veil-yield-unread { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 16px 0; border-block: 1px solid var(--line); }
+.veil-yield-unread > p { flex: 1 1 260px; max-width: 60ch; }
+
 /* ── Yours in the places, by the plant (components/yield/Plant.tsx) ──── */
 .veil-yield-garden { display: flex; align-items: flex-end; gap: 18px; margin-bottom: 8px; }
 .veil-yield-garden__plant { flex-shrink: 0; height: clamp(140px, 26cqi, 196px); width: auto; }

@@ -2,7 +2,7 @@
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { TextDecoder, TextEncoder })
 
-import { depositProblem, inAYear, oneMove } from '../yield/lend'
+import { cutByFree, depositProblem, feeWords, gettingItBack, inAYear, oneMove, withdrawalWords, xlmNeeded } from '../yield/lend'
 
 const USDC = 10_000_000n
 const limits = { least: USDC, most: 100n * USDC }
@@ -73,5 +73,39 @@ describe('what stops a deposit', () => {
 
   it('is something that is not an amount', () => {
     for (const typed of ['abc', '-5', '1.12345678', '0']) expect(problem(typed)).toBe('Enter an amount, with up to 7 decimals.')
+  })
+})
+
+describe('what is said before a button', () => {
+  it('has the free money in words, and one lender’s share from half up', () => {
+    const pool = { lentOut: 0.8618, free: 1_895_635n * USDC, topLender: 0.9314 }
+    expect(gettingItBack(pool)).toEqual([
+      '86% of the pool is lent out, and 1.9 million USDC is free to take out now. If nearly all of it is lent out, you may have to wait to take yours back.',
+      'One lender holds 93% of this pool. If it takes its money out, others may have to wait for borrowers to pay back.',
+    ])
+    const general = 'If nearly all of this pool is lent out, or large lenders leave, you may have to wait to take yours back.'
+    expect(gettingItBack({ ...pool, topLender: null })[1]).toBe(general)
+    expect(gettingItBack(undefined)).toEqual([general])
+  })
+
+  it('never says a fee is less than it is, and says it is about that when it was not simulated', () => {
+    expect(feeWords(625_602n)).toBe('up to 0.0626 XLM')
+    expect(feeWords(625_001n)).toBe('up to 0.0626 XLM')
+    expect(feeWords(undefined, 2n)).toBe('about 0.14 XLM')
+  })
+
+  it('says the XLM is short only when it is known to be', () => {
+    const funds = (xlm: bigint) => ({ canHold: true, usdc: 0n, xlm })
+    expect(xlmNeeded('put', 625_602n, funds(1_251_204n)).short).toBe(false)
+    expect(xlmNeeded('put', 625_602n, funds(1_251_203n)).short).toBe(true)
+    expect(xlmNeeded('move', 625_602n, funds(1_251_204n)).short).toBe(true)
+    expect(xlmNeeded('put', undefined, undefined).short).toBe(false)
+    expect(xlmNeeded('put', undefined, null).short).toBe(true)
+    expect(withdrawalWords(undefined, undefined)).toHaveLength(1)
+  })
+
+  it('knows a move cut by what is free from one cut by the limit', () => {
+    expect(cutByFree(50n * USDC, 10n * USDC, limits)).toBe(true)
+    expect(cutByFree(250n * USDC, 1_000n * USDC, limits)).toBe(false)
   })
 })

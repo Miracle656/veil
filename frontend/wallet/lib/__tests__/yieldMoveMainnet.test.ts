@@ -89,13 +89,14 @@ jest.mock('../passkeyAuth', () => ({ requirePasskey: () => mockApprove() }))
 const mockPayer = jest.fn()
 jest.mock('../passkeySigner', () => ({ getFeePayerKeypair: () => mockPayer() }))
 
-import { depositedInto, recordDeposit } from '../blendDeposits'
+import { depositedInto, interestEarned, recordDeposit } from '../blendDeposits'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21, MAINNET_USDC, MAINNET_XLM_CONTRACT } from '../yield/mainnet'
-import { finishMove, moveAll, putIn, takeOutAll, type YieldPlace } from '../yield/move'
+import { lookUpMove } from '../yield/lookUp'
+import { finishMove, moveAll, putIn, readFee, takeOutAll, type YieldPlace } from '../yield/move'
 import { rememberTry } from '../yield/open'
 import { spendingFundsOf } from '../yield/spending'
 import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC, DEFINDEX_USDC_VAULT_TESTNET } from '../yield/testnet'
-import { halfMoveOf, keepHalfMove } from '../yield/unfinished'
+import { forgetHalfMove, halfMoveOf, keepHalfMove } from '../yield/unfinished'
 
 const MAINNET = 'Public Global Stellar Network ; September 2015'
 const USDC = 10_000_000n
@@ -125,6 +126,8 @@ interface Chain {
   horizonUp: boolean
   /** A deposit's transaction fails on chain, or is sent and never confirmed. */
   deposits: 'work' | 'fail' | 'unconfirmed'
+  /** Of its reserves, how many somebody else pays. */
+  sponsored: number
   /** Someone else's payment that arrives with a withdrawal. */
   incoming: bigint
   /** Changes the authorisation the simulation answers with. */
@@ -261,6 +264,8 @@ function answerNetwork(): void {
     const account = new Account(id, '10')
     return Object.assign(account, {
       subentry_count: chain.canHold ? 1 : 0,
+      num_sponsoring: 0,
+      num_sponsored: chain.sponsored,
       balances: [
         ...(chain.canHold ? [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: MAINNET_USDC.issuer, balance: text(chain.usdc) }] : []),
         { asset_type: 'native', balance: text(chain.xlm) },
@@ -305,6 +310,7 @@ beforeEach(() => {
     xlm: 3n * XLM,
     horizonUp: true,
     deposits: 'work',
+    sponsored: 0,
     incoming: 0n,
     tamper: null,
   }
@@ -516,6 +522,21 @@ describe('taking money out', () => {
     expect(chain.usdc).toBe(5n * USDC)
   })
 
+  it('counts an entry somebody else sponsors as not locked, as the network does', async () => {
+    const holding = (xlm: string, more: object) =>
+      spendingFundsOf({ balances: [{ asset_type: 'native', balance: xlm }], subentry_count: 1, ...more }).xlm
+    expect(holding('1.2000000', {})).toBe(0n)
+    expect(holding('1.2000000', { num_sponsored: 1 })).toBe(2_000_000n)
+    expect(holding('3.0000000', { num_sponsoring: 2 })).toBe(5_000_000n)
+
+    // 1.2 XLM with a sponsored trustline: 0.2 is free, and the withdrawal goes through.
+    chain.pools[v21.id].mine = 40n * USDC
+    chain.xlm = 12_000_000n
+    chain.sponsored = 1
+    await takeOutAll(v21)
+    expect(chain.usdc).toBe(40n * USDC)
+  })
+
   it('says how much XLM it needs when the account is known to have less', async () => {
     chain.pools[v2.id].mine = 5n * USDC
     chain.xlm = 15_000_000n + FEE - 1n
@@ -526,11 +547,27 @@ describe('taking money out', () => {
   it('first lets an account without a USDC trustline hold it, under the same approval', async () => {
     chain.pools[v2.id].mine = 5n * USDC
     chain.canHold = false
-    await takeOutAll(v2)
+    const out = await takeOutAll(v2)
+    expect(out).toMatchObject({ trustlineHash: sent[0].hash().toString('hex'), hash: sent[1].hash().toString('hex') })
     expect(mockApprove).toHaveBeenCalledTimes(1)
     expect(calls()).toEqual(['changeTrust', [v2.id, 'out', 10n * USDC]])
     expect(sent[0].operations[0]).toMatchObject({ line: { code: 'USDC', issuer: MAINNET_USDC.issuer } })
     expect(chain.usdc).toBe(5n * USDC)
+  })
+
+  it('does not say that nothing was sent when the trustline was, and the withdrawal then was not', async () => {
+    chain.pools[v2.id].mine = 5n * USDC
+    chain.canHold = false
+    jest.spyOn(Horizon.Server.prototype, 'submitTransaction').mockImplementation(async (given) => {
+      sent.push(given as Transaction)
+      chain.canHold = true
+      chain.pools[v2.id].borrowed = chain.pools[v2.id].supplied
+      return { hash: 'a'.repeat(64) } as never
+    })
+    const failed = await takeOutAll(v2).then(() => '', (e: Error) => e.message)
+    expect(failed).toMatch(/^Your spending account can hold USDC now, which locks 0\.5 XLM\. The withdrawal itself did not go through/)
+    expect(failed).not.toContain('Nothing was sent')
+    expect(calls()).toEqual(['changeTrust'])
   })
 
   it('says what a trustline locks when there is not enough XLM for it', async () => {
@@ -551,6 +588,17 @@ describe('taking money out', () => {
     await expect(takeOutAll(v2)).rejects.toThrow('The wallet’s network changed, so nothing more was sent.')
     expect(sent).toEqual([])
   })
+})
+
+const half = (to: YieldPlace, amount: bigint | null = 40n * USDC) => ({
+  fromName: 'Fixed V2',
+  to,
+  toName: 'Fixed v2.1',
+  amount,
+  withdrawHash: 'a'.repeat(64),
+  first: null,
+  error: 'It did not go through.',
+  sent: null,
 })
 
 describe('moving from Fixed V2 to Fixed v2.1', () => {
@@ -695,26 +743,19 @@ describe('moving from Fixed V2 to Fixed v2.1', () => {
 
   it('finishes a move that came out a stroop under the least, and never one over the most', async () => {
     chain.usdc = 500n * USDC
+    keepHalfMove(owner, half(v21, 1n * USDC - 1n))
     await finishMove({ to: v21, amount: 1n * USDC - 1n })
     expect(sent).toHaveLength(1)
+    keepHalfMove(owner, half(v21, 100n * USDC + 1n))
     await expect(finishMove({ to: v21, amount: 100n * USDC + 1n })).rejects.toThrow('a deposit is 1 to 100 USDC')
     // An amount the person typed is held to both.
+    keepHalfMove(owner, half(v21, null))
     await expect(finishMove({ to: v21, amount: null }, 1n * USDC - 1n)).rejects.toThrow('a deposit is 1 to 100 USDC')
     expect(sent).toHaveLength(1)
   })
 })
 
 describe('a half-done move kept in storage', () => {
-  const half = (to: YieldPlace) => ({
-    fromName: 'Fixed V2',
-    to,
-    toName: 'Fixed v2.1',
-    amount: 40n * USDC,
-    withdrawHash: 'a'.repeat(64),
-    error: 'It did not go through.',
-    sent: null,
-  })
-
   it('is offered again on mainnet when it was going to Fixed v2.1', () => {
     keepHalfMove(owner, half(v21))
     expect(halfMoveOf(owner)).toEqual(half(v21))
@@ -742,4 +783,172 @@ describe('a half-done move kept in storage', () => {
     mockChosen.name = 'mainnet'
     expect(halfMoveOf(owner)?.to).toEqual(v21)
   })
+})
+
+describe('a move is kept from before its first transaction until both are through', () => {
+  const hashOf = (n: number) => sent[n].hash().toString('hex')
+
+  it('is there, with the hash, when each transaction is sent, and gone when the move is done', async () => {
+    chain.pools[v2.id].mine = 40n * USDC
+    const kept: unknown[] = []
+    beforeSend = () => void kept.push(halfMoveOf(owner))
+    await moveAll(v2, v21)
+    expect(kept).toEqual([
+      { ...half(v21), withdrawHash: hashOf(0), first: { validUntil: expect.any(Number) }, error: '' },
+      { ...half(v21), withdrawHash: hashOf(0), first: null, error: '', sent: { hash: hashOf(1), validUntil: expect.any(Number) } },
+    ])
+    expect(halfMoveOf(owner)).toBeNull()
+  })
+
+  it('is not started when this browser keeps nothing', async () => {
+    chain.pools[v2.id].mine = 40n * USDC
+    const { setItem } = localStorage
+    Object.getPrototypeOf(stored).setItem = () => {
+      throw new Error('blocked')
+    }
+    const stopped = await moveAll(v2, v21).finally(() => { Object.getPrototypeOf(stored).setItem = setItem })
+    expect(stopped).toMatchObject({ status: 'withdraw-failed', error: expect.stringContaining('was not started') })
+    expect(sent).toEqual([])
+  })
+
+  it('is forgotten when the first did not go through', async () => {
+    chain.pools[v2.id].mine = 40n * USDC
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    jest.spyOn(SorobanRpc.Server.prototype, 'getTransaction').mockImplementation(async () => ({ status: 'FAILED', resultMetaXdr: refusedOnChain(1207) }) as never)
+    expect(await moveAll(v2, v21)).toMatchObject({ status: 'withdraw-failed' })
+    expect(halfMoveOf(owner)).toBeNull()
+  })
+
+  it('stops any other move, and any deposit into the same pool, and never a withdrawal', async () => {
+    chain.usdc = 200n * USDC
+    chain.pools[v2.id].mine = 250n * USDC
+    for (const waiting of [half(v21), { ...half(v21), first: { validUntil: null } }, { ...half(v21), sent: { hash: 'b'.repeat(64), validUntil: null } }]) {
+      keepHalfMove(owner, waiting)
+      await expect(moveAll(v2, v21, 100n * USDC)).rejects.toThrow('Your last move is not finished.')
+      await expect(putIn(v21, 5n * USDC)).rejects.toThrow('A move into Fixed v2.1 is not finished.')
+      expect(halfMoveOf(owner)).toEqual(waiting)
+    }
+    nothingHappened()
+    await takeOutAll(v2)
+    expect(calls()).toEqual([[v2.id, 'out', 500n * USDC]])
+  })
+
+  it('stops them too when another window begins a move while the passkey is asked for', async () => {
+    chain.usdc = 200n * USDC
+    chain.pools[v2.id].mine = 40n * USDC
+    mockApprove.mockImplementation(async () => void keepHalfMove(owner, half(v21)))
+    await expect(putIn(v21, 5n * USDC)).rejects.toThrow('A move into Fixed v2.1 is not finished.')
+    forgetHalfMove(owner)
+    expect(await moveAll(v2, v21)).toMatchObject({ status: 'withdraw-failed', error: expect.stringContaining('Your last move is not finished.') })
+    expect(sent).toEqual([])
+    expect(halfMoveOf(owner)).toEqual(half(v21))
+  })
+
+  it('is finished once: not again from another window, nor while its deposit is unconfirmed', async () => {
+    chain.usdc = 200n * USDC
+    keepHalfMove(owner, half(v21))
+    await finishMove(half(v21))
+    await expect(finishMove(half(v21))).rejects.toThrow('That move is no longer waiting to be finished.')
+    keepHalfMove(owner, { ...half(v21), sent: { hash: 'b'.repeat(64), validUntil: null } })
+    await expect(finishMove(half(v21))).rejects.toThrow('That move is no longer waiting to be finished.')
+    expect(sent).toHaveLength(1)
+  })
+
+  it('keeps the hash of a deposit that finishes it and is not confirmed', async () => {
+    chain.usdc = 200n * USDC
+    chain.deposits = 'unconfirmed'
+    keepHalfMove(owner, half(v21))
+    await expect(finishMove(half(v21))).rejects.toThrow('did not answer')
+    expect(halfMoveOf(owner)?.sent).toEqual({ hash: hashOf(0), validUntil: expect.any(Number) })
+  })
+
+  describe('looked up later', () => {
+    const answer = (value: object) => jest.spyOn(SorobanRpc.Server.prototype, 'getTransaction').mockImplementation(async () => value as never)
+    const first = { ...half(v21), first: { validUntil: 1_800_000_000 }, error: '' }
+    const second = { ...half(v21), error: '', sent: { hash: 'b'.repeat(64), validUntil: 1_800_000_000 } }
+    const gone = { status: 'NOT_FOUND', latestLedgerCloseTime: 1_800_000_100, oldestLedgerCloseTime: 1_799_000_000 }
+
+    it('says the money is in the spending account when the first went through', async () => {
+      keepHalfMove(owner, first)
+      answer({ status: 'SUCCESS' })
+      expect(await lookUpMove(owner)).toMatchObject({ which: 'first', outcome: 'went-through' })
+      expect(halfMoveOf(owner)).toEqual({ ...half(v21), error: 'The second transaction was not sent.' })
+      chain.usdc = 40n * USDC
+      await finishMove(halfMoveOf(owner)!)
+      expect(chain.pools[v21.id].mine).toBe(40n * USDC)
+    })
+
+    it('never offers more than one deposit may be', async () => {
+      keepHalfMove(owner, { ...first, amount: 100n * USDC + 7n })
+      answer({ status: 'SUCCESS' })
+      await lookUpMove(owner)
+      expect(halfMoveOf(owner)?.amount).toBe(100n * USDC)
+    })
+
+    it.each([['first', first], ['second', second]])('settles or keeps the %s, as the network says', async (which, move) => {
+      keepHalfMove(owner, move)
+      answer({ ...gone, latestLedgerCloseTime: 1_799_999_999 })
+      expect(await lookUpMove(owner)).toMatchObject({ which, outcome: 'not-yet' })
+      expect(halfMoveOf(owner)).toEqual(move)
+      answer(gone)
+      expect(await lookUpMove(owner)).toMatchObject({ which, outcome: 'did-not' })
+      // Nothing left the pool, or it is in the spending account to put in.
+      if (which === 'first') expect(halfMoveOf(owner)).toBeNull()
+      else expect(halfMoveOf(owner)).toEqual({ ...second, error: 'The second transaction did not go through.', sent: null })
+    })
+
+    it('is done when the second went through', async () => {
+      keepHalfMove(owner, second)
+      answer({ status: 'SUCCESS' })
+      expect(await lookUpMove(owner)).toMatchObject({ which: 'second', outcome: 'went-through' })
+      expect(halfMoveOf(owner)).toBeNull()
+      expect(await lookUpMove(owner)).toBeNull()
+    })
+  })
+})
+
+describe('what went in, when a transaction is not confirmed', () => {
+  it('is not known, so a deposit that landed unseen is never shown as interest', async () => {
+    chain.usdc = 100n * USDC
+    await putIn(v21, 10n * USDC)
+    beforeSend = () => {
+      chain.usdc -= 50n * USDC
+      chain.pools[v21.id].mine += 50n * USDC
+      throw new Error('socket closed')
+    }
+    await expect(putIn(v21, 50n * USDC)).rejects.toThrow('did not answer')
+    expect(interestEarned(chain.pools[v21.id].mine, depositedInto(owner, v21.id, v21.asset))).toBeNull()
+    // Emptied, it starts again.
+    beforeSend = () => {}
+    await takeOutAll(v21)
+    await putIn(v21, 5n * USDC)
+    expect(depositedInto(owner, v21.id, v21.asset)).toBe(5n * USDC)
+  })
+
+  it('stays as it was when the transaction is known not to have gone through', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    chain.usdc = 100n * USDC
+    await putIn(v21, 10n * USDC)
+    chain.deposits = 'fail'
+    await expect(putIn(v21, 50n * USDC)).rejects.toThrow('no USDC moved')
+    expect(depositedInto(owner, v21.id, v21.asset)).toBe(10n * USDC)
+  })
+
+  it('is not known from before it is sent, so closing the page then leaves no wrong figure', async () => {
+    chain.usdc = 100n * USDC
+    await putIn(v21, 10n * USDC)
+    let during: bigint | null = 1n
+    beforeSend = () => void (during = depositedInto(owner, v21.id, v21.asset))
+    await putIn(v21, 20n * USDC)
+    expect(during).toBeNull()
+    expect(depositedInto(owner, v21.id, v21.asset)).toBe(30n * USDC)
+  })
+})
+
+it('works out what a deposit and a withdrawal would cost, and signs nothing', async () => {
+  chain.usdc = 20n * USDC
+  chain.pools[v2.id].mine = 5n * USDC
+  expect(await readFee('put', v21, owner, 5n * USDC)).toBe(FEE)
+  expect(await readFee('out', v2, owner, null)).toBe(FEE)
+  nothingHappened()
 })

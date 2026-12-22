@@ -182,8 +182,8 @@ export const DEFI_FEATURES: DefiFeature[] = [
           {
             title: 'Taking it back',
             text:
-              'It comes back to your spending account, interest included. When most of the pool is lent out, that may take ' +
-              'time.',
+              'It comes back to your spending account, interest included. When nearly all of the pool is lent out, or large ' +
+              'lenders leave, you may have to wait.',
           },
         ],
       },
