@@ -16,16 +16,24 @@
  *
  * On mainnet the USDC is real: the amount is held to Veil's limits, Veil's
  * server is asked whether it delivers to this wallet, and the person checks
- * the transfer before their EVM wallet is asked to send it. There it always
- * goes to the wallet's own address (C…), and only once that wallet is on
- * Stellar with the web wallet's own settings: one that is not there yet is set
- * up first, at Veil's cost and once the person agrees, as that links it to this
- * website. One made in the Android app is spent from there: the check says so
- * first, and nothing is sent until the person says, each time, that they can
- * open it in the app. One that Veil cannot sign for is never sent to. Those
- * questions, and the delivery of a transfer sent from here,
- * carry the wallet's passkey public key. One found or pasted does not: a pasted
- * one may be for another Veil wallet. All of it only at the web wallet's own address.
+ * the transfer before their EVM wallet is asked to send it.
+ *
+ * It lands in the spending account (G…), which Send, Swap and Pay use, when the
+ * server says the account can take it and this browser has a key for it that can
+ * be had again (keepableSpendingAccount in lib/feePayer.ts). That is worked out
+ * afresh on every Send. Otherwise it goes to the wallet's own address (C…), and
+ * the page says what would have the next one land in the spending account. A
+ * wallet made in the Android app spends what is in its own address from there
+ * only: the check says so first, and nothing is sent to that address until the
+ * person says, each time, that they can open it in the app.
+ *
+ * Either way the wallet has to be on Stellar with Veil's own settings. One that
+ * is not there yet is set up first, at Veil's cost and once the person agrees,
+ * as that links it to this website. One that Veil cannot sign for is never sent
+ * to. Those questions, and the delivery of a transfer sent from here, carry the
+ * wallet's passkey public key. A pasted one does not, as it may be for another
+ * Veil wallet, unless the server says it is for this one's spending account. All
+ * of it only at the web wallet's own address.
  *
  * A browser can have several EVM wallets (lib/evmWallets.ts). The person says
  * which, and every question goes to that one. While it waits for them, the page
@@ -71,8 +79,10 @@ import {
   bringsToMainnet,
   fastMaxFee,
   formatStellarUsdc,
+  isAccountNeed,
   parseUsdc,
   sourceChains,
+  type AccountNeed,
   type CctpNetwork,
   type SourceChain,
 } from '@/lib/cctp'
@@ -105,6 +115,7 @@ import {
   type Ask,
   type EvmWallet,
 } from '@/lib/evmWallets'
+import { keepableSpendingAccount } from '@/lib/feePayer'
 import { findTransfers, type FoundBurn } from '@/lib/findTransfers'
 import { getNetwork } from '@/lib/network'
 import { APP_WALLET_DEPOSIT, WALLET_SETUP_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
@@ -148,12 +159,16 @@ type Ticket = {
   account: string
   chain: SourceChain
   amount: bigint
+  /** The Veil wallet that was open. */
+  wallet: string
   recipient: Recipient
   feeBps: number | null
   /** The wallet is not on Stellar yet: Veil sets it up before anything is sent. */
   setUpFirst: boolean
-  /** The wallet was made in the Android app: nothing is sent until the person says they can open it there. */
+  /** It goes to a wallet made in the Android app: nothing is sent until the person says they can open it there. */
   inApp: boolean
+  /** It goes to the spending account of a wallet made in the Android app. */
+  phoneToo: boolean
 }
 
 const ORDER: Record<Phase, number> = { idle: -1, asking: -1, 'setting-up': 0, approving: 1, burning: 2, attesting: 3, delivered: 4 }
@@ -192,6 +207,36 @@ const doNotSendTo = (address: string, why: string) =>
 const andSo = (error: unknown, then: string) => new Error(`${evmErrorMessage(error)} ${then}`)
 /** On mainnet a dropped connection is waited out like a busy server, rather than ending the wait. */
 const patientFetch = (url: string, init?: RequestInit) => fetch(url, init).catch(() => new Response(null, { status: 503 }))
+
+/** Said on the check of a transfer to the spending account. Which one the phone app uses cannot be read from here. */
+const USED_HERE = 'You can use it here as soon as it arrives: Send, Swap and Pay spend from this account.'
+const ON_PHONE = 'If Receive in the Veil app on your phone shows this same address, you can use it there too.'
+/** What the spending account needs that turning USDC on in Assets would see to. */
+const canTurnOn = (needs?: AccountNeed) => needs === 'usdc-off' || needs === 'no-account'
+
+/** Why a transfer does not land in the spending account, and what would have the next one land there. */
+function InsteadOfSpending({ needs }: { needs: AccountNeed }) {
+  if (needs === 'usdc-full') return <>Your spending account takes USDC, but the limit set on it leaves no room for {usdc(MAINNET_MAX_DEPOSIT)} more.</>
+  if (needs === 'usdc-blocked') {
+    return <>Your spending account may not receive USDC now: Circle, which issues it, has not authorised it.</>
+  }
+  const assets = (
+    <Link href="/assets" className="veil-inline">
+      Assets
+    </Link>
+  )
+  return needs === 'no-account' ? (
+    <>
+      Your spending account is not on Stellar yet. Send it about 2 XLM and turn USDC on in {assets}, and your next deposit
+      lands there, ready to use here.
+    </>
+  ) : (
+    <>
+      Turn USDC on in {assets} (0.5 XLM is set aside for it), and your next deposit lands in your spending account, ready to
+      use here.
+    </>
+  )
+}
 
 /** A transfer's own transaction, in its chain's explorer. */
 function SourceLink({ chain, hash }: Transfer) {
@@ -322,9 +367,9 @@ function BringIn() {
     const wallet = walletAddress()
     if (!wallet) { router.replace('/lock'); return }
     setUnfinished(stillCrossing(wallet, network.name))
-    // On mainnet always the wallet's own address: Veil delivers only to Veil wallets there.
+    // On mainnet this is only what the form says: Veil's server is asked again on Send.
     void depositRecipient({
-      spending: spendingAccount(),
+      spending: network.name === 'mainnet' ? keepableSpendingAccount() : spendingAccount(),
       wallet,
       horizonUrl: network.horizonUrl,
       usdcIssuer: network.name === 'mainnet' ? USDC_MAINNET_ISSUER : USDC_TESTNET_ISSUER,
@@ -435,6 +480,10 @@ function BringIn() {
       }
       setError(evmErrorMessage(e, from?.name))
       if (e instanceof DeliveryRefused && e.retryAt) setRetryAt(e.retryAt)
+      // The spending account cannot take it as it is now, so another would land in the wallet address.
+      if (e instanceof DeliveryRefused && isAccountNeed(e.code) && keepableSpendingAccount()) {
+        setRecipient({ address: wallet, kind: 'wallet', needs: e.code })
+      }
       const instead = owner === 'send' && e instanceof DeliveryRefused ? spentInstead(e.code) : null
       if (instead) setSpentIn(instead)
     } finally {
@@ -458,6 +507,28 @@ function BringIn() {
     // The chain, or this browser: nothing is wrong with the address.
     if (verdict.code) throw new Error(verdict.reason)
     throw doNotSendTo(address, verdict.reason)
+  }
+
+  /**
+   * Where a transfer from the chain `from` lands on mainnet, as Veil's server
+   * sees it now, and how the wallet stands: the spending account when it can
+   * take it, or else the wallet's own address, by `standing`.
+   */
+  const landing = async (wallet: string, from: SourceChain): Promise<Pick<Ticket, 'recipient' | 'setUpFirst' | 'inApp' | 'phoneToo'>> => {
+    const spending = keepableSpendingAccount()
+    let needs: AccountNeed | undefined
+    if (spending) {
+      const verdict = await checkDeliveryRecipient(spending, network.name, undefined, passkeyHex(), from.domain, wallet)
+      if (verdict.ok || verdict.setup) {
+        const phoneToo = verdict.ok && verdict.android === true
+        setSpentIn(phoneToo ? 'app' : null)
+        return { recipient: { address: spending, kind: 'spending' }, setUpFirst: !verdict.ok, inApp: false, phoneToo }
+      }
+      // Any other reason is the wallet's or the chain's, and is given again below.
+      if (isAccountNeed(verdict.code)) needs = verdict.code
+    }
+    const now = await standing(wallet, from)
+    return { recipient: { address: wallet, kind: 'wallet', needs }, setUpFirst: now === 'not-there', inApp: now === 'in-app', phoneToo: false }
   }
 
   /** Have Veil set this wallet up on Stellar, and see it there before anything goes to it. */
@@ -493,24 +564,34 @@ function BringIn() {
    * Ask Veil to deliver a transfer. Null if it is still crossing when the wait
    * is stopped or has been long enough, or when the wallet it is for has to be
    * set up first and the person would rather not. `walletKey` is left out for
-   * one found or pasted: a pasted one may be for another Veil wallet.
+   * one pasted, as that may be for another Veil wallet, and for one found to this
+   * wallet's own address. Once the server has said that a transfer is for this
+   * wallet's spending account, it is asked again with it. One that the account
+   * cannot take now is kept, to be asked for again.
    */
   const deliver = async (wallet: string, transfer: Transfer, walletKey: string | null) => {
     setMoving(transfer)
-    const wait = () => {
+    const wait = (key: string | null) => {
       setPhase('attesting')
       stop.current = new AbortController()
       setStopping(false)
       return waitForDelivery(wallet, { domain: transfer.chain.domain, hash: transfer.hash }, setWaiting, {
         signal: stop.current.signal,
         network: network.name,
-        walletKey,
+        walletKey: key,
         fetchImpl: onMainnet ? patientFetch : undefined,
       })
     }
-    const done = await wait().catch(async (e: unknown) => {
-      if (!(e instanceof DeliveryRefused) || e.code !== 'recipient-refused' || !e.recipient) throw e
-      if (e.recipient !== wallet) throw andSo(e, `The transfer is for ${shortStellar(e.recipient)}.`)
+    const refused = async (e: unknown, key: string | null): Promise<Delivered | null> => {
+      if (!(e instanceof DeliveryRefused) || !e.recipient) throw e
+      const toSpending = e.recipient === spendingAccount()
+      if (toSpending && isAccountNeed(e.code)) keepUnfinished(wallet, { domain: transfer.chain.domain, hash: transfer.hash })
+      if (e.code !== 'recipient-refused') throw e
+      if (e.recipient !== wallet && !toSpending) throw andSo(e, `The transfer is for ${shortStellar(e.recipient)}.`)
+      if (toSpending && !key) {
+        const own = passkeyHex()
+        if (own) return wait(own).catch((again: unknown) => refused(again, own))
+      }
       // For this wallet, which may only have to be set up.
       setWaiting(null)
       if ((await standing(wallet)) === 'not-there') {
@@ -519,8 +600,9 @@ function BringIn() {
           throw andSo(why, 'Your transfer has not been delivered yet.')
         })
       }
-      return wait()
-    })
+      return wait(key)
+    }
+    const done = await wait(walletKey).catch((e: unknown) => refused(e, walletKey))
     setResult(done)
     setPhase(done ? 'delivered' : 'idle')
     return done
@@ -606,6 +688,14 @@ function BringIn() {
   const burn = async (wallet: string, ticket: Ticket, opensInApp: string | null = null) => {
     const { evm, chain, amount, recipient } = ticket
     const { provider } = evm
+    const stillMine = () => {
+      // Veil's server refuses another wallet's own address by the passkey. Whose a spending account is, it cannot tell.
+      if (!onMainnet || recipient.kind !== 'spending') return
+      if (walletAddress() !== ticket.wallet || keepableSpendingAccount() !== recipient.address) {
+        throw new Error('The wallet open here has changed since the check, so no USDC was sent. Press Send to check it again.')
+      }
+    }
+    stillMine()
     const attention = attend(evm)
     const from = await connectEvm(provider, attention)
     if (from.toLowerCase() !== ticket.account.toLowerCase()) {
@@ -621,7 +711,7 @@ function BringIn() {
     setEvmUsdc(held)
     if (held < amount) throw new Error(`Your EVM wallet holds ${usdc(held)} USDC on ${chain.name}, less than ${usdc(amount)}.`)
     if (ticket.setUpFirst) {
-      await setUp(recipient.address).catch((why: unknown) => {
+      await setUp(wallet).catch((why: unknown) => {
         throw andSo(why, `Nothing was sent from ${chain.name}.`)
       })
       setPhase('idle')
@@ -640,6 +730,7 @@ function BringIn() {
       network: network.name,
       walletKey: passkeyHex(),
       opensInApp,
+      stillMine,
       attention,
       onStep: setPhase,
       onSent: (hash) => setMoving({ chain, hash }),
@@ -656,23 +747,26 @@ function BringIn() {
     void run('send', onMainnet ? 'check' : 'send', async (wallet) => {
       if (!recipient) return
       if (amount === null) throw new Error('Type an amount of USDC, such as 1 or 2.5.')
-      const ticket = {
+      const ticket: Ticket = {
         evm: from,
         account: evm.account,
         chain,
         amount,
+        wallet,
         recipient,
         feeBps: useFast ? feeBps : null,
         setUpFirst: false,
         inApp: false,
+        phoneToo: false,
       }
       if (!onMainnet) return burn(wallet, ticket)
 
       // Real money: refuse what Veil would not deliver, then let the person check it, before the EVM wallet is asked.
       const refusal = amountRefusal(amount, network.name)
       if (refusal) throw new Error(refusal)
-      const now = await standing(recipient.address, chain)
-      check({ ...ticket, setUpFirst: now === 'not-there', inApp: now === 'in-app' })
+      const lands = await landing(wallet, chain)
+      setRecipient(lands.recipient)
+      check({ ...ticket, ...lands })
     }, from)
   }
 
@@ -747,30 +841,36 @@ function BringIn() {
           retryAt: e instanceof DeliveryRefused ? e.retryAt : undefined,
         })
 
-      const coming: Transfer[] = []
-      const isComing = (hash: string, heard: boolean) => {
-        // Listed like one sent from here, so that it can be finished on another visit.
-        keepUnfinished(wallet, { domain: chain.domain, hash })
-        coming.unshift({ chain, hash })
-        mark(hash, { is: 'coming', heard })
-      }
-      for (const { hash } of burns) {
+      const coming: { transfer: Transfer; walletKey: string | null }[] = []
+      for (const { hash, recipient: to } of burns) {
+        // One to the spending account is delivered only for the wallet it goes with.
+        const walletKey = to === wallet ? null : passkeyHex()
+        const isComing = (heard: boolean) => {
+          // Listed like one sent from here, so that it can be finished on another visit.
+          keepUnfinished(wallet, { domain: chain.domain, hash })
+          coming.unshift({ transfer: { chain, hash }, walletKey })
+          mark(hash, { is: 'coming', heard })
+        }
         let heard = false
         try {
-          const once = { timeoutMs: 0, network: network.name, fetchImpl: onMainnet ? patientFetch : undefined }
+          const once = { timeoutMs: 0, network: network.name, walletKey, fetchImpl: onMainnet ? patientFetch : undefined }
           const done = await waitForDelivery(wallet, { domain: chain.domain, hash }, () => { heard = true }, once)
           if (done) arrived(hash, done)
-          else isComing(hash, heard)
+          else isComing(heard)
         } catch (e) {
           // This wallet may only have to be set up, which `deliver` asks about.
-          if (e instanceof DeliveryRefused && e.code === 'recipient-refused' && e.recipient === wallet) isComing(hash, false)
-          else refused(hash, e)
+          if (e instanceof DeliveryRefused && e.code === 'recipient-refused' && e.recipient === to) isComing(false)
+          else {
+            // Kept, to be brought in once the spending account can take it.
+            if (e instanceof DeliveryRefused && isAccountNeed(e.code)) keepUnfinished(wallet, { domain: chain.domain, hash })
+            refused(hash, e)
+          }
         }
       }
-      for (const transfer of coming) {
+      for (const { transfer, walletKey } of coming) {
         setWaiting(null)
         try {
-          const done = await deliver(wallet, transfer, null)
+          const done = await deliver(wallet, transfer, walletKey)
           // Stopped, or not now: the rest wait too.
           if (!done) break
           arrived(transfer.hash, done)
@@ -818,6 +918,9 @@ function BringIn() {
 
   // Said by the server, or found before the transfer was sent if it could not read the wallet again.
   const arrivedInApp = result !== null && result.recipient === walletAddress() && (result.android === true || spentIn === 'app')
+
+  /** The spending account's address, if it is where the transfer arrived on mainnet. */
+  const arrivedToSpend = onMainnet && result && result.recipient === spendingAccount() ? result.recipient : null
 
   /** Progress, error and result of the flow, shown where it started. */
   const status = (
@@ -907,6 +1010,12 @@ function BringIn() {
                 Pay can use it.
               </p>
             ))}
+          {arrivedToSpend && (
+            <p className="veil-small">
+              Send, Swap and Pay can use it now.
+              {spentIn === 'app' && ` So can the Veil app on your phone, if Receive there shows ${shortStellar(arrivedToSpend)}.`}
+            </p>
+          )}
           <p className="veil-progress__links">
             {/* Home offers to move what it shows, which it cannot do for a wallet made in the app. */}
             {ours(result.recipient) && !arrivedInApp && (
@@ -1132,6 +1241,12 @@ function BringIn() {
               {spentIn === 'app'
                 ? ' You spend it from the Veil app on your Android phone.'
                 : spentIn === null && ' Home then offers to move it to your spending account.'}
+              {recipient.needs && (
+                <>
+                  {' '}
+                  <InsteadOfSpending needs={recipient.needs} />
+                </>
+              )}
             </>
           )}
         </p>
@@ -1244,12 +1359,22 @@ function BringIn() {
   const confirmFee =
     confirming && confirming.feeBps !== null ? fastMaxFee(confirming.amount, confirming.feeBps) : null
 
+  // Whether that has a way to use it on this website after all.
+  const offerAssets = canTurnOn(confirming?.recipient.needs)
   /** Before the transfer itself, when the wallet it is for was made in the Android app. */
   const inAppQuestion = confirming?.inApp && (
     <>
       <p role="note" className="veil-note">
         {APP_WALLET_DEPOSIT.notice}
       </p>
+      {offerAssets && (
+        <div className="veil-form__part">
+          <p>{confirming.recipient.needs === 'no-account' ? APP_WALLET_DEPOSIT.fundFirst : APP_WALLET_DEPOSIT.turnOn}</p>
+          <Link href="/assets" className="veil-btn veil-btn--sm justify-self-start">
+            Open Assets
+          </Link>
+        </div>
+      )}
       <fieldset className="min-w-0">
         <legend className="veil-label">
           {APP_WALLET_DEPOSIT.question}{' '}
@@ -1278,8 +1403,14 @@ function BringIn() {
         {opensApp === true && <p className="veil-small">{APP_WALLET_DEPOSIT.yes}</p>}
         {opensApp === false && (
           <div className="vw-notice vw-notice--warn grid gap-3">
-            <p>{APP_WALLET_DEPOSIT.no}</p>
-            <p>{APP_WALLET_DEPOSIT.how.replace('{address}', MAIN_ADDRESS)}</p>
+            {offerAssets ? (
+              <p>{APP_WALLET_DEPOSIT.noButAssets}</p>
+            ) : (
+              <>
+                <p>{APP_WALLET_DEPOSIT.no}</p>
+                <p>{APP_WALLET_DEPOSIT.how.replace('{address}', MAIN_ADDRESS)}</p>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -1351,6 +1482,18 @@ function BringIn() {
               </div>
             )}
           </dl>
+          {confirming.recipient.kind === 'spending' && (
+            <p className="veil-small">
+              {USED_HERE}
+              {confirming.phoneToo && ` ${ON_PHONE}`}
+            </p>
+          )}
+          {/* Offered above, before the question, for a wallet made in the Android app. */}
+          {confirming.recipient.needs && !(confirming.inApp && offerAssets) && (
+            <p className="veil-small">
+              <InsteadOfSpending needs={confirming.recipient.needs} />
+            </p>
+          )}
           {confirming.setUpFirst && (
             <p role="note" className="veil-note">
               {WALLET_SETUP_LIMITATION_MESSAGE}
@@ -1621,7 +1764,7 @@ function BringIn() {
             </form>
             <p className="veil-small">
               {onMainnet
-                ? `It has to be from ${chain.name}, of ${usdc(MAINNET_MIN_DEPOSIT)} USDC or more, and to this wallet or another Veil wallet already set up on Stellar.`
+                ? `It has to be from ${chain.name}, of ${usdc(MAINNET_MIN_DEPOSIT)} USDC or more, and to this wallet, its spending account or another Veil wallet already set up on Stellar.`
                 : `It has to be from ${chain.name}. Veil delivers it to the Stellar address it names.`}
             </p>
             {flow === 'paste' && status}

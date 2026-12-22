@@ -169,9 +169,45 @@ The page chooses before the burn, and shows the choice:
 Paying a G account without the trustline would fail, and the transfer would
 wait undelivered, so the page never aims at one.
 
-On mainnet a deposit always goes to the wallet address (C…), even when the
-spending account trusts Circle's USDC: Veil delivers only to Veil wallets there
-([Mainnet](#mainnet)).
+### On mainnet
+
+The same choice, with more to hold before the spending account is the place. It
+is worked out afresh each time Send is pressed, and the route reads the account
+again just before the burn is asked for, and once more after an approval.
+
+1. **The account can be paid.** It is on Stellar, and has a trustline for
+   Circle's mainnet USDC (`GA5ZSEJY…KZVN`) that is fully authorised, with room
+   for 100 USDC under its limit, the most one transfer may bring, after what is
+   already promised to open offers.
+2. **This browser can sign for it now, and its key can be had again**
+   (`keepableSpendingAccount` in `lib/feePayer.ts`):
+
+   | How the key is made | Does the USDC land there? |
+   |---|---|
+   | `prf-raw`: by the passkey, as the phone app makes it | Yes, while the key is in this session |
+   | `prf-hkdf`: by the passkey, as this website used to | Yes, the same |
+   | `phrase`: by the 12-word recovery phrase | Yes |
+   | `random`: at random, kept only in this browser | No |
+   | `legacy`: not bound to the passkey, so it is for fees | No |
+
+   The mode is stored once for both networks, so where the key is kept has to
+   agree with it: a key the passkey makes is never in `localStorage`.
+3. **The wallet it goes with is one Veil can sign for**, by the checks
+   [below](#what-is-built). It may be one the Android app made. One that is not on
+   Stellar yet is set up first, as for a deposit to the wallet itself.
+
+Then the check names the account in full, as "Your spending account", and
+nothing needs moving afterwards. For a wallet made in the Android app the page
+does not ask about the phone. It says that the app can use the USDC too if
+Receive there shows the same address: the app can have another spending account,
+and the page cannot tell.
+
+Otherwise the deposit goes to the wallet address (C…), as before. When only the
+account stands in the way, the page says what would change that. With USDC off:
+turning it on in Assets, for which 0.5 XLM is set aside, makes the next deposit
+land there. For a wallet made in the Android app, that offer comes before the
+question about the phone. When it is the key that does not qualify, nothing is
+offered, as turning USDC on would change nothing.
 
 ## What Veil checks before it pays
 
@@ -255,7 +291,8 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   fee. The page burns nothing outside these limits. The route delivers nothing
   under 1 USDC (422, `code: 'below-minimum'`). It does deliver more than 100
   USDC sent some other way: refusing would only strand the person's own money.
-- **Only to Veil wallets that are there, and that Veil can sign for.** A v1
+- **Only to a Veil wallet that is there and that Veil can sign for, or to the
+  spending account that goes with one.** A v1
   wallet keeps the site and the origin its passkey is used with. So before any
   money goes to a wallet, the route reads it from the ledger and checks that:
   - it is a wallet address (C…) whose contract runs the v1 Veil wallet's wasm,
@@ -267,23 +304,47 @@ the first real transfers right after ([below](#the-first-real-transfers)).
     no passkey for the wallet is told to recover the wallet first
     (`code: 'no-passkey'`).
 
-  Anything else is refused, and nothing is sent. Accounts (G… and M…) are
-  refused too, even one that trusts Circle's USDC: they need a trustline when
-  the delivery lands, and Veil wallets do not.
-- **A wallet made in the Android app is asked about first.** It keeps the Android
-  app's origin, so its USDC is spent from the app and never from this website.
+  Anything else is refused, and nothing is sent.
+- **A spending account (G…) only with its wallet.** The request has to name a
+  wallet as above (`wallet`) with a passkey it answers to (`walletKey`), before a
+  burn and for a delivery alike. The wallet may be one made in the Android app.
+  The route then reads the account and its trustline for Circle's USDC, and
+  refuses with a code of its own, and words for what to do:
+
+  | Code | The account |
+  |---|---|
+  | `no-account` | is not on Stellar: never funded, or merged into another |
+  | `usdc-off` | has no trustline for Circle's USDC, also when it has one for another issuer's |
+  | `usdc-blocked` | has one that is not fully authorised |
+  | `usdc-full` | has too little room: 100 USDC before a burn, the transfer itself after it |
+
+  The ledger does not record which account goes with which wallet. The page
+  names its wallet only for its own spending account, and looks once more, on
+  Confirm and after an approval, that the wallet open is still the one that was
+  checked. Muxed addresses (M…) are always refused.
+- **A transfer to a spending account that cannot take it is kept.** The account
+  is read again before each delivery, and once more if the delivery cannot be
+  simulated or fails. When it cannot be paid, the answer is 422 with the code
+  above, nothing is sent, and the page says what to turn on and lists the
+  transfer, so it can be brought in once that is done. Circle keeps the message.
+- **A wallet made in the Android app is asked about first,** when the USDC is
+  going to the wallet's own address. It keeps the Android app's origin, so USDC
+  there is spent from the app and never from this website.
   The route still answers no, with `code: 'android-wallet'`, and only once the
   passkey sent is found among the wallet's signers. The page then goes on to the
   check, and says so before anything else: the wallet was made in the Veil app
   on Android, the USDC will arrive in it, and it is spent from the app. It asks
   one question: whether Receive, in the app on their Android phone, shows this
   Contract address. The address is under the question, shortened as the app
-  shortens it, because the app may hold another wallet by now. Nothing is chosen
+  shortens it, because the app may hold another wallet by now. When turning USDC
+  on would let the spending account take the deposit instead, that is offered
+  above the question. Nothing is chosen
   to begin with, Confirm stays off until they say yes, and the answer is never
   kept: every check asks again. With a yes, and before Confirm, the page says
   what using the USDC there takes. With a no, it tells them not to send here,
   that the iPhone app cannot spend it, and to make a wallet on this website, in
-  another browser or browser profile, as each holds one wallet.
+  another browser or browser profile, as each holds one wallet. Where turning
+  USDC on is offered, a no points to that instead.
 
   The yes is for one address. `sendDeposit` takes it as `opensInApp`, and goes
   on only when the route says `android-wallet` about that same address, for the
@@ -318,7 +379,7 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   one of Veil's as Veil knows it: its domain, chain id, USDC and
   `TokenMessengerV2`. The burn must go to domain 27, name Circle's mainnet
   forwarder as both the mint recipient and the destination caller, burn that
-  chain's USDC, name the wallet's address in its hook, and be for the amount
+  chain's USDC, name the address that was checked in its hook, and be for the amount
   chosen, from 1 to 100 USDC. Then it asks the route whether Veil delivers to
   that address from that chain. A refusal, or no answer, stops it with nothing
   sent, so no USDC is burned that Veil would refuse to deliver. On testnet the
@@ -329,7 +390,7 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   against sending money to that address at all. When only the chain is refused
   (`code: 'chain-closed'`), it says that, and nothing about the address.
   Otherwise it names the chain, the EVM wallet and the account that pays, the
-  amount, the speed, Circle's fee, what arrives and the whole wallet address,
+  amount, the speed, Circle's fee, what arrives and the whole address it goes to,
   and waits for the person to confirm. The route is asked again just before
   the EVM wallet is asked to approve or send anything, and once more after an
   approval, which can wait for as long as the person likes.
@@ -408,6 +469,10 @@ the caller's.
 
 ### Spending it in the Android app
 
+This is for USDC in the wallet's own address (C…). What lands in the spending
+account is spent by whoever has that account's key, here or in the app
+([Where it lands](#on-mainnet)).
+
 Read in the app's code (`frontend/mobile`) on 22 December, not tried with real
 USDC. `sendAssetFromContract` in `lib/contractSpend.ts` sends any asset out of
 the wallet's own address (C…) with the passkey, and needs no trustline for it.
@@ -462,7 +527,7 @@ them live. Gas is paid in ETH, except POL on Polygon and AVAX on Avalanche.
 ### What the route checks on mainnet
 
 `POST /api/cctp/deliver?network=mainnet` with
-`{ sourceDomain, transactionHash, walletKey? }` runs the checks
+`{ sourceDomain, transactionHash, walletKey?, wallet? }` runs the checks
 [above](#what-veil-checks-before-it-pays) against mainnet's contracts, with
 these changes:
 
@@ -474,6 +539,7 @@ these changes:
 | The burn is of 1 USDC or more | 422, `code: 'below-minimum'`, before Veil reads the transfer's state on Stellar |
 | Its nonce is unused, read first from a placeholder account, which needs no key | 200 `already-delivered` |
 | The recipient is a Veil wallet that is there and that Veil can sign for (above), or one made in the Android app | 422, `code: 'recipient-refused'`, with `recipient`, and `setup: true` when `walletKey` makes the address: nothing sent, nothing paid |
+| Or it is a spending account that can be paid now, and the body names its wallet (`wallet`, `walletKey`) | 422 with `recipient`: `code: 'no-account'`, `'usdc-off'`, `'usdc-blocked'` or `'usdc-full'` when the account cannot take it, and otherwise the wallet's own refusal. Nothing sent, nothing paid |
 | The message has not expired, nor is about to | 202 `waiting`, while Circle attests it again (with the key) |
 | Its delivery has not failed in the last hour, nor twice | 409, `code: 'delivery-failed'` with `retryAt`, or `code: 'delivery-failed-twice'` |
 | The server has the mainnet key | 503, `code: 'closed'` |
@@ -487,15 +553,19 @@ delivery, because another delivery may have come first. The hourly limits are
 testnet's numbers, counted apart from testnet's. A question about a recipient
 and a wallet to set up each count as a lookup.
 
-`walletKey` always goes in the body, never in the address. The page sends it for
-its own transfers. It leaves it out for one found or pasted, as a pasted one may
-be for another Veil wallet: with it, Veil refuses a wallet that does not answer to that
-passkey. When a transfer is refused and names this wallet, the page asks about
+`walletKey` always goes in the body, never in the address. The page sends it,
+with `wallet`, for its own transfers and for one found to its spending account.
+It leaves both out for one pasted, or found to the wallet's own address, as a
+pasted one may be for another Veil wallet: with them, Veil refuses a wallet that
+does not answer to that passkey. When Veil answers that a pasted one is for this
+wallet's own spending account, the page asks again with both. One to somebody
+else's is not asked for again: the page says whose it is, and it is brought in
+from that wallet's own page. When a transfer is refused and names this wallet, the page asks about
 its own address with the passkey. If the wallet only has to be set up, it asks
 the person, has that done, and asks for the delivery again.
 
-Before a burn, `{ action: 'check-recipient', recipient, walletKey?, sourceDomain? }`
-answers 200 `{ network, recipient: { address, ok, reason?, setup?, code? } }`,
+Before a burn, `{ action: 'check-recipient', recipient, walletKey?, wallet?, sourceDomain? }`
+answers 200 `{ network, recipient: { address, ok, reason?, setup?, code?, android? } }`,
 400 if the recipient is not a Stellar address, 403 (`code: 'wrong-site'`) to a
 page at another address, and 502 when mainnet cannot be read. With
 `sourceDomain`, a chain that is not open is a no, with `code: 'chain-closed'`.
@@ -551,8 +621,9 @@ key controls the account's XLM, and no one's USDC.
 From the owner's own EVM wallet on Base (MetaMask, with about 5 USDC and a
 little ETH for gas) into the owner's own Veil wallet on mainnet, 1 USDC each:
 
-1. Fast. The page sends it to the wallet address (C…): check that the confirm
-   step names it in full.
+1. Fast, with USDC off in Assets. The page sends it to the wallet address (C…):
+   check that the confirm step names it in full. Then turn USDC on, and send the
+   next to the spending account (G…): the confirm step should name that one.
 2. Standard, which takes about 20 minutes.
 3. Press "Find my transfer" under "Sent it, but it isn't here?". Both burns
    should be listed as here already, with the same amounts. Paste one of their
@@ -609,7 +680,8 @@ keeps the message, and it can be delivered later.
   and a restart forgets them, so a transfer that failed twice may be tried again
   by another instance. At 0.2 XLM each, 300 deliveries an hour could cost up to
   60 XLM an hour per instance, and 60 wallets a day up to 9 XLM a day. Each
-  delivery needs a real burn of at least 1 USDC to a Veil wallet.
+  delivery needs a real burn of at least 1 USDC to a Veil wallet, or to a
+  spending account that one names.
 - Watch the delivery account's XLM. Below 8 XLM the server logs a warning and
   sets no more wallets up; below 5 XLM mainnet closes, and the page says so. The
   5 XLM is the whole balance: the account's 1 XLM reserve, and 20 deliveries at
@@ -638,6 +710,10 @@ keeps the message, and it can be delivered later.
   that app, and one set up from the web from https://app.useveilapp.xyz. The
   page takes deposits for the first only once the person says the app on their
   phone shows its address. It cannot check that for them.
+- An account whose key this session does not have, such as after a passkey prompt
+  that was dismissed, is not used: the deposit goes to the wallet address.
+- The page cannot tell which spending account the phone app uses, so it says "if
+  Receive there shows this same address" and never that it will.
 - A pasted transfer to another Veil wallet that is not on Stellar yet is
   refused, and the page says whose it is. It can be delivered from that wallet's
   own page, which has it set up first.
@@ -668,8 +744,9 @@ keeps the message, and it can be delivered later.
   answered the Fast fees in the table, and 0 for Standard.
 - **The wallets there are.** On 22 December the factory had made 20 wallets, all
   with Veil's own site. 7 keep the web origin, and 13 the Android app's. A
-  deposit from the page goes to the first kind, and to the second once the
-  person says the app on their phone shows its address.
+  deposit to the wallet's own address goes to the first kind, and to the second
+  once the person says the app on their phone shows its address. One to the
+  spending account goes to either.
 - **Setting a wallet up.** Simulated on mainnet on 22 December: it returned the
   address the passkey makes, for a resource fee of about 0.0757 XLM, or 0.0857
   with the bid.
@@ -680,6 +757,7 @@ keeps the message, and it can be delivered later.
 |---|---|
 | `frontend/wallet/lib/cctp.ts` | Shared by both sides: Circle's addresses on each network, the hook data, reading a message, the deposit check, mainnet's limits, who it delivers to and how it sets a wallet up, the burn's calldata and reading it back, Circle's fee quote |
 | `frontend/wallet/lib/cctpChains.ts` | The source chains on each network: addresses, gas, fees and times |
+| `frontend/wallet/lib/feePayer.ts` | The spending account's key, how it was made, and whether a deposit may go to it (`keepableSpendingAccount`) |
 | `frontend/wallet/lib/unfinishedTransfers.ts` | The transfers this browser has sent or been given that have not arrived, per wallet |
 | `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the check before the burn, having a wallet set up, the burn, where it lands, asking Veil to deliver |
 | `frontend/wallet/lib/evmWallets.ts` | Finding the browser's EVM wallets (EIP-6963), asking them and stopping, what was left in one, and the words for what they answer |

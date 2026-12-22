@@ -79,11 +79,11 @@ const reply = (body: object, status = 200) => ({ ok: status < 400, status, json:
 /** What the server answers about each transfer, by its hash. Waiting, unless a test says otherwise. */
 let answers: Record<string, ReturnType<typeof reply>>
 /** Every delivery asked for, as it was asked. */
-let asked: { sourceDomain: number; transactionHash: string; walletKey?: string }[]
+let asked: { sourceDomain: number; transactionHash: string; walletKey?: string; wallet?: string }[]
 /** How Veil's server answers a delivery before looking at `answers`, when a test gives it a way. */
 let delivering: (() => ReturnType<typeof reply>) | null
 /** Every other question to Veil's server on mainnet, as it was asked: about an address, or to set the wallet up. */
-type Action = { action: string; recipient?: string; walletKey?: string; sourceDomain?: number }
+type Action = { action: string; recipient?: string; wallet?: string; walletKey?: string; sourceDomain?: number }
 let actions: Action[]
 /** How Veil's server answers a question about an address: yes, no and why, an error, or not at all. */
 type Check = RecipientCheck | { status: number; error: string } | 'offline'
@@ -249,6 +249,25 @@ const trustingSpendingAccount = (issuer: string) => {
   walletLocal.setItem('veil_signer_public_key', address)
   accounts[address] = { balances: [{ asset_code: 'USDC', asset_issuer: issuer, balance: '0.0000000' }] }
   return address
+}
+
+/** What Horizon says of an account that can hold as much USDC of `issuer` as it likes. */
+const usdcLine = (issuer = USDC_MAINNET_ISSUER, more: object = {}) => ({
+  asset_code: 'USDC', asset_issuer: issuer, balance: '0.0000000', limit: '922337203685.4775807', is_authorized: true, ...more,
+})
+/**
+ * This wallet's spending account (G…), on Stellar and holding `balances`, with
+ * its key in this browser. The key is one the passkey makes, unless `mode` says
+ * it is another kind (lib/feePayer.ts).
+ */
+const spendingAccountWith = (balances: object[] | null, mode = 'prf-raw') => {
+  const key = Keypair.random()
+  walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+  localStorage.setItem('veil_feepayer_mode', mode)
+  walletSession.setItem('veil_signer_secret', key.secret())
+  if (mode === 'random' || mode === 'legacy') walletLocal.setItem('veil_signer_secret', key.secret())
+  if (balances) accounts[key.publicKey()] = { balances: [{ asset_type: 'native', balance: '5.0000000' }, ...balances] }
+  return key.publicKey()
 }
 
 /** The received amount is a status too, so look through them all. */
@@ -645,7 +664,7 @@ describe('on mainnet', () => {
       forwarder,
     ])
     expect(parseForwardRecipient(burn.hookData)).toBe(WALLET)
-    expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: SENT_NOW, walletKey: POINT }])
+    expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: SENT_NOW, wallet: WALLET, walletKey: POINT }])
     // The passkey goes in the body, never in an address.
     expect(posted()).toEqual(Array(4).fill('/api/cctp/deliver?network=mainnet'))
 
@@ -682,22 +701,248 @@ describe('on mainnet', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it("aims at the wallet address, never the spending account, even when that trusts Circle's USDC", async () => {
-    const spending = trustingSpendingAccount(USDC_MAINNET_ISSUER)
-    evmWallet()
-    render(<OtherChainPage />)
-    await connect()
-    expect(ticket().getByText(/^In your wallet address/).textContent).toContain(shortStellar(WALLET))
+  describe('the spending account', () => {
+    const OFF_WORDS = 'This spending account does not take USDC. Turn USDC on in Assets: 0.5 XLM is set aside for it.'
+    const OFF: Check = { ok: false, reason: OFF_WORDS, code: 'usdc-off' }
+    const IN_APP: Check = { ok: false, reason: MADE_IN_THE_APP, code: 'android-wallet' }
+    const USED_HERE = 'You can use it here as soon as it arrives: Send, Swap and Pay spend from this account.'
+    const ON_PHONE = 'If Receive in the Veil app on your phone shows this same address, you can use it there too.'
+    const asking = (account: string) => ({ ...ASKING, recipient: account, wallet: WALLET })
+    /** Veil's server, which says `ofAccount` of the spending account and `ofWallet` of the wallet itself. */
+    const serverSays = (ofAccount: Check, ofWallet: Check = { ok: true }) => {
+      mainnet.check = ({ recipient }) => (recipient === WALLET ? ofWallet : ofAccount)
+    }
+    const toTheCheck = async () => {
+      const wallet = evmWallet()
+      render(<OtherChainPage />)
+      await connect()
+      await press(/^Send 1 USDC/)
+      return { shown: await checked(), wallet }
+    }
+    const burnedFor = () => parseForwardRecipient(decodeDepositForBurnWithHook(sent[0].data).hookData)
 
-    await press(/^Send 1 USDC/)
-    const shown = await checked()
-    expect(rows(shown).To).toBe(`Your wallet address${WALLET}`)
-    expect(shown.textContent).not.toContain(spending)
-    await confirm()
-    await ticket().findByText('Circle has not seen it yet.')
-    expect(parseForwardRecipient(decodeDepositForBurnWithHook(sent[0].data).hookData)).toBe(WALLET)
-    // Horizon is not even asked whether the spending account trusts USDC.
-    expect(requests.mock.calls.filter(([url]) => String(url).includes('/accounts/'))).toEqual([])
+    // Breaks: the deposit waits in the wallet contract, though the account Send, Swap and Pay use could have taken it.
+    it('is where the USDC lands when it takes USDC, named in full on the check, with nothing to move afterwards', async () => {
+      const account = spendingAccountWith([usdcLine()])
+      serverSays({ ok: true })
+      answers[SENT_NOW] = reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: account, amount: '0.999869', feeXlm: 0.0253765 })
+      const { shown } = await toTheCheck()
+      expect(rows(shown).To).toBe(`Your spending account${account}`)
+      expect(within(shown).getByText(USED_HERE)).not.toBeNull()
+      expect(shown.textContent).not.toContain(ON_PHONE)
+      expect(within(shown).queryByRole('radio')).toBeNull()
+      expect(actions).toEqual([asking(account)])
+
+      await confirm()
+      await said('Delivered 0.999869 USDC to your spending account.')
+      expect(actions).toEqual([asking(account), asking(account)])
+      expect(burnedFor()).toBe(account)
+      expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: SENT_NOW, wallet: WALLET, walletKey: POINT }])
+      expect(ticket().getByText('Send, Swap and Pay can use it now.')).not.toBeNull()
+      expect(document.body.textContent).not.toMatch(/Home (shows|then)/)
+      expect(ticket().getByText(/^In your spending account/).textContent).toContain(shortStellar(account))
+    })
+
+    // Breaks: somebody whose wallet the Android app set up cannot use their own deposit on the website they made it on.
+    it('is where it lands for a wallet made in the Android app too, without the question about the phone', async () => {
+      const account = spendingAccountWith([usdcLine()])
+      serverSays({ ok: true, android: true }, IN_APP)
+      answers[SENT_NOW] = reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: account, amount: '0.999869', feeXlm: 0.0253765 })
+      const { shown } = await toTheCheck()
+      expect(rows(shown).To).toBe(`Your spending account${account}`)
+      expect(within(shown).queryByRole('radio')).toBeNull()
+      expect(within(shown).queryByRole('note')).toBeNull()
+      // The app may use another spending account, so it is said with an if.
+      expect(shown.textContent).toContain(`${USED_HERE} ${ON_PHONE}`)
+      await confirm()
+      await said('Delivered 0.999869 USDC to your spending account.')
+      expect(burnedFor()).toBe(account)
+      expect(ticket().getByText(/^Send, Swap and Pay can use it now\./).textContent).toBe(
+        `Send, Swap and Pay can use it now. So can the Veil app on your phone, if Receive there shows ${shortStellar(account)}.`,
+      )
+      expect(document.body.textContent).not.toMatch(/Home (shows|then)|Open the Veil app/)
+    })
+
+    // Breaks: real money goes to an account whose only key is in this browser.
+    it.each(['random', 'legacy'])('is never used when its key is of the kind "%s": the wallet address is, as before', async (mode) => {
+      const account = spendingAccountWith([usdcLine()], mode)
+      serverSays({ ok: true }, IN_APP)
+      const { shown } = await toTheCheck()
+      expect(rows(shown).To).toBe(`Your wallet address${WALLET}`)
+      expect(actions).toEqual([ASKING])
+      expect(within(shown).getAllByRole('radio')).toHaveLength(2)
+      expect(shown.textContent).not.toContain(account)
+      // Turning USDC on would not change where the next one lands, so that is not said.
+      expect(within(shown).queryByRole('link', { name: 'Open Assets' })).toBeNull()
+    })
+
+    it('says, where the wallet address is, that turning USDC on makes the next deposit land there', async () => {
+      const account = spendingAccountWith([])
+      serverSays(OFF)
+      const { shown } = await toTheCheck()
+      const line = 'Turn USDC on in Assets (0.5 XLM is set aside for it), and your next deposit lands in your spending account, ready to use here.'
+      expect(rows(shown).To).toBe(`Your wallet address${WALLET}`)
+      expect(shown.textContent).toContain(line)
+      expect(within(shown).getByRole('link', { name: 'Assets' }).getAttribute('href')).toBe('/assets')
+      expect(actions).toEqual([asking(account), ASKING])
+      fireEvent.click(button('Back'))
+      const lands = ticket().getByText(/^In your wallet address/)
+      expect(lands.textContent).toContain(line)
+      // One lands there today, and Home moves it.
+      expect(lands.textContent).toContain('Home then offers to move it to your spending account.')
+    })
+
+    it('is offered to a wallet made in the Android app before the question about the phone, and again after a no', async () => {
+      spendingAccountWith([])
+      serverSays(OFF, IN_APP)
+      const { shown } = await toTheCheck()
+      const offer = within(shown).getByText('To use it on this website, turn USDC on in Assets first. 0.5 XLM is set aside for it. Your next deposit then lands in your spending account.')
+      const link = within(shown).getByRole('link', { name: 'Open Assets' })
+      expect(link.getAttribute('href')).toBe('/assets')
+      const question = within(shown).getByRole('group')
+      for (const before of [offer, link]) expect(before.compareDocumentPosition(question)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      expect((button('Confirm & send') as HTMLButtonElement).disabled).toBe(true)
+
+      fireEvent.click(screen.getByRole('radio', { name: /^No/ }))
+      const no = screen.getByRole('region', { name: 'Do not send it here' })
+      expect(no.textContent).toContain('Only the Android app that holds this wallet can spend USDC sent to that address. Turn USDC on in Assets instead, then press Send again.')
+      expect(no.textContent).not.toContain('press Create wallet')
+    })
+
+    it.each([
+      ['is not on Stellar', null, 'no-account', 'Your spending account is not on Stellar yet. Send it about 2 XLM and turn USDC on in Assets, and your next deposit lands there, ready to use here.'],
+      ['is full', [usdcLine(USDC_MAINNET_ISSUER, { limit: '50' })], 'usdc-full', 'Your spending account takes USDC, but the limit set on it leaves no room for 100 more.'],
+      ['is not authorised', [usdcLine(USDC_MAINNET_ISSUER, { is_authorized: false })], 'usdc-blocked', 'Your spending account may not receive USDC now: Circle, which issues it, has not authorised it.'],
+    ] as [string, object[] | null, 'no-account' | 'usdc-full' | 'usdc-blocked', string][])('says why it is not the place when it %s', async (_case, balances, code, words) => {
+      spendingAccountWith(balances)
+      serverSays({ ok: false, reason: 'No.', code })
+      const { shown } = await toTheCheck()
+      expect(rows(shown).To).toBe(`Your wallet address${WALLET}`)
+      expect(shown.textContent).toContain(words)
+    })
+
+    // Breaks: they turn USDC on in another tab, as the page told them to, and the deposit still goes to the wallet address.
+    it('is asked about again on every Send, whatever the form said', async () => {
+      const account = spendingAccountWith([])
+      serverSays(OFF)
+      const { shown } = await toTheCheck()
+      expect(rows(shown).To).toBe(`Your wallet address${WALLET}`)
+      fireEvent.click(button('Back'))
+      serverSays({ ok: true })
+      await press(/^Send 1 USDC/)
+      expect(rows(await checked()).To).toBe(`Your spending account${account}`)
+    })
+
+    it('is sent nothing when it can no longer take it on Confirm, and the next Send goes to the wallet address', async () => {
+      spendingAccountWith([usdcLine()])
+      serverSays({ ok: true })
+      await toTheCheck()
+      serverSays(OFF)
+      await confirm()
+      expect((await ticket().findByRole('alert')).textContent).toBe(`${OFF_WORDS} No USDC was sent. Press Send to check it again.`)
+      expect(sent).toEqual([])
+      expect(ticket().getByText(/^In your wallet address/)).not.toBeNull()
+      await press(/^Send 1 USDC/)
+      expect(rows(await checked()).To).toBe(`Your wallet address${WALLET}`)
+    })
+
+    // Breaks: the server answers for the wallet that is open now, and the USDC goes to the account of the one before.
+    it.each([
+      ['another wallet has been opened here', () => walletSession.setItem('invisible_wallet_address', 'CB2HMWD2GRCOFKZ6ETPACWPO4GE4C4BQUEDEYSLLFNUHZLZWT4EDSNBB')],
+      ['its key has changed', () => walletSession.setItem('veil_signer_secret', Keypair.random().secret())],
+      ['this browser no longer has its key', () => walletSession.removeItem('veil_signer_secret')],
+    ])('is sent nothing when %s since the check', async (_case, change) => {
+      spendingAccountWith([usdcLine()])
+      serverSays({ ok: true })
+      const { wallet } = await toTheCheck()
+      const before = wallet.methods.length
+      change()
+      await confirm()
+      expect((await ticket().findByRole('alert')).textContent).toBe(
+        'The wallet open here has changed since the check, so no USDC was sent. Press Send to check it again.',
+      )
+      expect(actions).toHaveLength(1)
+      expect(wallet.methods.length).toBe(before)
+      expect(sent).toEqual([])
+    })
+
+    it('has its wallet set up first when that is not on Stellar yet', async () => {
+      const account = spendingAccountWith([usdcLine()])
+      let there = false
+      mainnet.check = () => (there ? { ok: true } : NOT_THERE)
+      mainnet.setUp = () => {
+        there = true
+        return reply(SET_UP)
+      }
+      const { shown } = await toTheCheck()
+      expect(rows(shown)['Before that']).toMatch(/^Veil sets your wallet up/)
+      expect(rows(shown).To).toBe(`Your spending account${account}`)
+      await confirm()
+      await ticket().findByText('Circle has not seen it yet.')
+      expect(actions).toContainEqual(SETTING_UP)
+      expect(burnedFor()).toBe(account)
+    })
+
+    it('keeps a transfer it could not take, says what to turn on, and brings it in after that', async () => {
+      const account = spendingAccountWith([usdcLine()])
+      serverSays({ ok: true })
+      const kept = `${OFF_WORDS} Nothing is lost: Circle keeps your transfer, and Veil can deliver it once the account can take it.`
+      answers[SENT_NOW] = reply({ error: kept, code: 'usdc-off', recipient: account }, 422)
+      await toTheCheck()
+      await confirm()
+      expect((await screen.findByRole('alert')).textContent).toBe(kept)
+      expect(earlier().getByRole('alert').textContent).toBe(kept)
+      expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xcccc…cccccc'])
+      answers[SENT_NOW] = reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: account, amount: '0.999869', feeXlm: 0.02 })
+      await press('Deliver it now')
+      await said('Delivered 0.999869 USDC to your spending account.')
+      expect(unfinishedTransfers(WALLET)).toEqual([])
+    })
+
+    /** Veil's server, which delivers to a spending account only when its wallet is named. */
+    const ALONE = 'On mainnet Veil delivers to a spending account (G…) only when the Veil wallet it goes with asks for it.'
+    const namedOnly = (account: string, then: () => ReturnType<typeof reply>) => {
+      delivering = () => (asked[asked.length - 1].walletKey ? then() : reply({ error: ALONE, code: 'recipient-refused', recipient: account }, 422))
+    }
+    const PASTED = { sourceDomain: BASE_MAINNET.domain, transactionHash: hashOf('dd') }
+
+    it('is brought a pasted transfer of its own, named only once the server has said it is for it', async () => {
+      const account = spendingAccountWith([usdcLine()])
+      namedOnly(account, () => reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: account, amount: '5', feeXlm: 0.02 }))
+      render(<OtherChainPage />)
+      await pasteIn(hashOf('dd'))
+      await said('Delivered 5 USDC to your spending account.')
+      expect(asked).toEqual([PASTED, { ...PASTED, wallet: WALLET, walletKey: POINT }])
+    })
+
+    it('has a pasted transfer of its own kept while it cannot take it', async () => {
+      const account = spendingAccountWith([])
+      namedOnly(account, () => reply({ error: OFF_WORDS, code: 'usdc-off', recipient: account }, 422))
+      render(<OtherChainPage />)
+      await pasteIn(hashOf('dd'))
+      expect((await paste().findByRole('alert')).textContent).toBe(OFF_WORDS)
+      expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xdddd…dddddd'])
+    })
+
+    it('is not promised the next deposit when that cannot land there, as its key is only in this browser', async () => {
+      const account = spendingAccountWith([], 'random')
+      namedOnly(account, () => reply({ error: OFF_WORDS, code: 'usdc-off', recipient: account }, 422))
+      render(<OtherChainPage />)
+      await pasteIn(hashOf('dd'))
+      await paste().findByRole('alert')
+      expect(ticket().getByText(/^In your wallet address/).textContent).not.toContain('your next deposit')
+    })
+
+    // Breaks: this wallet's passkey is sent along to have somebody else's transfer delivered at Veil's cost.
+    it('is told apart from somebody else’s, whose pasted transfer is not brought in from here', async () => {
+      spendingAccountWith([usdcLine()])
+      namedOnly(SOMEONE_ELSE, () => reply({ error: 'Not expected here.' }, 500))
+      render(<OtherChainPage />)
+      await pasteIn(hashOf('dd'))
+      expect((await paste().findByRole('alert')).textContent).toBe(`${ALONE} The transfer is for ${shortStellar(SOMEONE_ELSE)}.`)
+      expect(asked).toEqual([PASTED])
+      expect(notes()).toEqual([])
+    })
   })
 
   it('confirms a Standard transfer: no fee to Circle, about 20 minutes, and the whole amount arrives', async () => {
@@ -1031,7 +1276,7 @@ describe('on mainnet', () => {
       const burn = decodeDepositForBurnWithHook(sent[0].data)
       expect([burn.amount, parseForwardRecipient(burn.hookData)]).toEqual([1_000_000n, WALLET])
       expect(actions).toEqual([ASKING, ASKING])
-      expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: SENT_NOW, walletKey: POINT }])
+      expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: SENT_NOW, wallet: WALLET, walletKey: POINT }])
 
       expect(ticket().getByText('Open the Veil app on your Android phone to use it.')).not.toBeNull()
       expect(ticket().getByText(/tap Enable USDC/)).not.toBeNull()
@@ -1323,7 +1568,7 @@ describe('on mainnet', () => {
   it("delivers a pasted transfer, without this wallet's passkey, and links the delivery on mainnet's explorer", async () => {
     render(<OtherChainPage />)
     expect(paste().getByText(/^It has to be/).textContent).toBe(
-      'It has to be from Base, of 1 USDC or more, and to this wallet or another Veil wallet already set up on Stellar.',
+      'It has to be from Base, of 1 USDC or more, and to this wallet, its spending account or another Veil wallet already set up on Stellar.',
     )
     const delivery = 'f'.repeat(64)
     answers[hashOf('dd')] = reply({ status: 'delivered', hash: delivery, recipient: WALLET, amount: '5', feeXlm: 0.0253765 })
@@ -1504,6 +1749,29 @@ describe('a transfer sent from somewhere else', () => {
     )
     expect(unfinishedTransfers(WALLET)).toEqual([])
     await waitFor(() => expect((button('Find my transfer') as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('is brought in to the spending account too, naming the wallet it goes with, and kept when that cannot take it', async () => {
+    chosenNetwork.name = 'mainnet'
+    openWallet(POINT)
+    const account = spendingAccountWith([usdcLine()])
+    evmWith([burn(hashOf('a1'), 3, 100, account), burn(hashOf('a2'), 25, 50_000, account), burn(hashOf('a3'), 2, 60_000)])
+    answers[hashOf('a1')] = reply({ status: 'delivered', hash: DELIVERY, recipient: account, amount: '2.99', feeXlm: 0.0253765 })
+    answers[hashOf('a2')] = reply({ error: 'It has no room.', code: 'usdc-full', recipient: account }, 422)
+    answers[hashOf('a3')] = reply({ status: 'already-delivered', recipient: WALLET, amount: '2' })
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await elsewhere().findByText('Here already')
+    expect(rows()[0]).toMatch(/Brought in now2\.99 USDC arrived in your spending account\. See the delivery$/)
+    expect(rows()[1]).toMatch(/Not brought inIt has no room\.$/)
+    const own = { wallet: WALLET, walletKey: POINT }
+    expect(asked).toEqual([
+      { sourceDomain: 6, transactionHash: hashOf('a1'), ...own },
+      { sourceDomain: 6, transactionHash: hashOf('a2'), ...own },
+      { sourceDomain: 6, transactionHash: hashOf('a3') },
+    ])
+    expect(unfinishedTransfers(WALLET)).toEqual([{ domain: 6, hash: hashOf('a2') }])
+    await waitFor(() => expect(notes()).toHaveLength(1))
   })
 
   it('says when there is none, how far back it looked and in which account', async () => {

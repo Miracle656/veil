@@ -147,6 +147,38 @@ export function peekFeePayerAddress(): string | null {
 }
 
 /**
+ * The spending account that USDC from another chain may be sent to
+ * (docs/CCTP_DEPOSIT.md): one this browser can sign for now, with a key that
+ * can be had again. Null when there is none. By mode:
+ *
+ *  - **prf-raw**, **prf-hkdf**  yes, once the key is here: the passkey makes it again.
+ *  - **phrase**                 yes: the recovery phrase makes it again.
+ *  - **random**                 no: its only copy is in this browser.
+ *  - **legacy**                 no: its key is not bound to the passkey, so it is for fees.
+ *
+ * The mode is kept once for both networks, so it can be about the wallet on the
+ * other one. Where the key is kept settles it: a PRF key is only ever in
+ * sessionStorage, and a phrase's wallet has PHRASE_KEY_ID for a passkey.
+ */
+export function keepableSpendingAccount(): string | null {
+  if (!hasWindow()) return null
+  const mode = getFeePayerMode()
+  const keyId = walletLocal.getItem(KEY_ID)
+  const session = walletSession.getItem(SECRET)
+  const kept = walletLocal.getItem(SECRET)
+  const secret = session || kept
+  if (!keyId || !secret) return null
+  const byPasskey = (mode === 'prf-raw' || mode === 'prf-hkdf') && keyId !== PHRASE_KEY_ID && !kept
+  const byPhrase = mode === 'phrase' && keyId === PHRASE_KEY_ID && kept === secret
+  if (!byPasskey && !byPhrase) return null
+  try {
+    return Keypair.fromSecret(secret).publicKey()
+  } catch {
+    return null
+  }
+}
+
+/**
  * The diagnostic record from the last time {@link ensureFeePayer} ran in this
  * session — which candidates were derived, which existed on-chain, and whether
  * a PRF ceremony was attempted/failed. Falls back to the persisted copy in

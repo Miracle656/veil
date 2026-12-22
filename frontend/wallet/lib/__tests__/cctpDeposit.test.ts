@@ -350,9 +350,49 @@ describe('a deposit to Stellar mainnet', () => {
     })
   })
 
+  describe('to the spending account', () => {
+    const SPENDING = Keypair.random().publicKey()
+    const to = { recipient: SPENDING, walletKey: POINT }
+    const OFF: cctp.RecipientCheck = { ok: false, reason: 'This spending account does not take USDC.', code: 'usdc-off' }
+
+    it('names the wallet it goes with each time Veil is asked, and burns for the account', async () => {
+      const { provider, sent } = fakeWallet(0n, '0x1', BASE_MAINNET)
+      const fetchImpl = veil({ ok: true, android: true })
+      await send(provider, fetchImpl, to)
+      const question = { action: 'check-recipient', recipient: SPENDING, wallet: WALLET, walletKey: POINT, sourceDomain: 6 }
+      expect(fetchImpl.mock.calls.map(([, init]) => bodyOf(init))).toEqual([question, question])
+      expect(parseForwardRecipient(decodeDepositForBurnWithHook(sent[1].data).hookData)).toBe(SPENDING)
+    })
+
+    // Breaks: USDC was turned off, or the account filled, since the check, and the USDC is burned all the same.
+    it('burns nothing when the account cannot take it any more, before the approval or after it', async () => {
+      const refusal = { code: 'usdc-off', message: `${OFF.reason} No USDC was sent. Press Send to check it again.` }
+      const first = fakeWallet(0n, '0x1', BASE_MAINNET)
+      await expect(send(first.provider, veil(OFF), to)).rejects.toMatchObject(refusal)
+      expect(first.provider.request).not.toHaveBeenCalled()
+      const later = fakeWallet(0n, '0x1', BASE_MAINNET)
+      await expect(send(later.provider, veil(OFF).mockImplementationOnce(veil({ ok: true })), to)).rejects.toMatchObject(refusal)
+      expect(later.sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc])
+    })
+
+    // Breaks: another wallet was opened here since the check, and the USDC goes to the account of the one before.
+    it('burns nothing once the account is no longer this wallet’s, and asks no one', async () => {
+      const { provider, sent } = fakeWallet(0n, '0x1', BASE_MAINNET)
+      let times = 0
+      const stillMine = () => {
+        times += 1
+        if (times > 1) throw new Error('Another wallet is open.')
+      }
+      const fetchImpl = veil({ ok: true })
+      await expect(send(provider, fetchImpl, { ...to, stillMine })).rejects.toThrow('Another wallet is open.')
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      expect(sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc])
+    })
+  })
+
   // Breaks: the USDC is burned, and Veil's server then refuses to deliver it.
   it.each([
-    ['will not deliver to the recipient', { ok: false, reason: 'This address is not a Veil wallet, and on mainnet Veil delivers only to Veil wallets.' }],
+    ['will not deliver to the recipient', { ok: false, reason: 'This address is not a Veil wallet, so on mainnet Veil does not deliver to it.' }],
     ['has still to set the wallet up', { ok: false, reason: 'This wallet is not set up on Stellar mainnet yet.', setup: true }],
     [
       'says the wallet was made in the Android app',
@@ -439,7 +479,8 @@ describe('whether Veil delivers to an address', () => {
     const later = answer(200, { network: 'mainnet', recipient: { address: WALLET, ok: false, reason: 'Not set up yet.', setup: true } })
     await expect(checkDeliveryRecipient(WALLET, 'mainnet', later)).resolves.toEqual({ ok: false, reason: 'Not set up yet.', setup: true })
     // Why, when the address itself is not the reason. A word the page does not know is left out.
-    for (const [code, kept] of [['android-wallet', 'android-wallet'], ['chain-closed', 'chain-closed'], ['other', undefined]]) {
+    const known = ['android-wallet', 'chain-closed', 'no-passkey', 'no-account', 'usdc-off', 'usdc-blocked', 'usdc-full']
+    for (const [code, kept] of [...known.map((name) => [name, name]), ['other', undefined]]) {
       const because = answer(200, { network: 'mainnet', recipient: { address: WALLET, ok: false, reason: 'No.', code } })
       await expect(checkDeliveryRecipient(WALLET, 'mainnet', because)).resolves.toEqual({ ok: false, reason: 'No.', code: kept })
     }
@@ -617,7 +658,7 @@ describe('asking Veil to deliver', () => {
   })
 
   it('says why mainnet refused, so the page can tell a lasting refusal from a passing one', async () => {
-    const reason = 'This address is not a Veil wallet, and on mainnet Veil delivers only to Veil wallets.'
+    const reason = 'This address is not a Veil wallet, so on mainnet Veil does not deliver to it.'
     const lasting = answer(422, { error: reason, code: 'recipient-refused' })
     const refused = await askDelivery(6, '0xab', 'mainnet', lasting).catch((e: unknown) => e)
     expect(refused).toBeInstanceOf(DeliveryRefused)
@@ -713,7 +754,8 @@ describe('asking Veil to deliver', () => {
     await waitForDelivery(WALLET, ASKED, () => undefined, { fetchImpl: delivered, network: 'mainnet', walletKey: POINT })
     const [url, init] = delivered.mock.calls[0]
     expect(url).toBe(MAINNET_ROUTE)
-    expect(bodyOf(init)).toMatchObject({ walletKey: POINT })
+    // With the wallet it is the passkey of, as a transfer to its spending account is delivered only for it.
+    expect(bodyOf(init)).toEqual({ sourceDomain: ASKED.domain, transactionHash: ASKED.hash, wallet: WALLET, walletKey: POINT })
   })
 })
 
@@ -868,14 +910,40 @@ describe('where a deposit lands', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  // Breaks: on mainnet Veil delivers only to Veil wallets, so a person whose spending account trusts USDC could not deposit at all.
-  it('is the wallet contract on mainnet, even when the spending account trusts this USDC, without asking Horizon', async () => {
-    const fetchImpl = horizon(200, [{ asset_code: 'USDC', asset_issuer: ISSUER }])
-    const chosen = depositRecipient({
-      spending: SPENDING, wallet: WALLET, horizonUrl: 'https://horizon.stellar.org', usdcIssuer: ISSUER, fetchImpl, network: 'mainnet',
+  describe('on mainnet', () => {
+    const usdc = (more: object = {}) => ({
+      asset_code: 'USDC', asset_issuer: ISSUER, balance: '0.0000000', limit: '922337203685.4775807',
+      buying_liabilities: '0.0000000', is_authorized: true, ...more,
     })
-    await expect(chosen).resolves.toEqual({ address: WALLET, kind: 'wallet' })
-    expect(fetchImpl).not.toHaveBeenCalled()
+    const onMainnet = (fetchImpl: ReturnType<typeof horizon>, spending: string | null = SPENDING) =>
+      depositRecipient({ spending, wallet: WALLET, horizonUrl: 'https://horizon.stellar.org', usdcIssuer: ISSUER, fetchImpl, network: 'mainnet' })
+
+    // Breaks: USDC waits in the wallet contract while the account Send, Swap and Pay use could have taken it.
+    it('is the spending account when it may hold 100 more of this USDC', async () => {
+      const spending = { address: SPENDING, kind: 'spending' }
+      await expect(onMainnet(horizon(200, [{ asset_type: 'native' }, usdc()]))).resolves.toEqual(spending)
+      await expect(onMainnet(horizon(200, [usdc({ balance: '400', limit: '1000', buying_liabilities: '500' })]))).resolves.toEqual(spending)
+    })
+
+    // Breaks: Circle's forwarder cannot pay the account, and the transfer waits undelivered.
+    it.each([
+      ['is not on Stellar', 404, [], 'no-account'],
+      ['has no USDC', 200, [{ asset_type: 'native' }], 'usdc-off'],
+      ["takes another issuer's USDC only", 200, [usdc({ asset_issuer: 'GBBD47IF' })], 'usdc-off'],
+      ['is not fully authorised', 200, [usdc({ is_authorized: false, is_authorized_to_maintain_liabilities: true })], 'usdc-blocked'],
+      ['has less room than that', 200, [usdc({ balance: '400', limit: '1000', buying_liabilities: '500.0000001' })], 'usdc-full'],
+    ])('is the wallet address, and says why, when the spending account %s', async (_case, status, balances, needs) => {
+      await expect(onMainnet(horizon(status as number, balances as unknown[]))).resolves.toEqual({ address: WALLET, kind: 'wallet', needs })
+    })
+
+    it('is the wallet address, with nothing to say of it, without a spending account or an answer', async () => {
+      const wallet = { address: WALLET, kind: 'wallet' }
+      const asked = horizon(200, [usdc()])
+      await expect(onMainnet(asked, null)).resolves.toEqual(wallet)
+      expect(asked).not.toHaveBeenCalled()
+      await expect(onMainnet(horizon(503))).resolves.toEqual(wallet)
+      await expect(onMainnet(horizon(200, [usdc({ balance: undefined })]))).resolves.toEqual(wallet)
+    })
   })
 })
 

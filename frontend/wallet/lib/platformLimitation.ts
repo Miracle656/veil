@@ -42,6 +42,8 @@ export const WALLET_SETUP_LIMITATION_MESSAGE =
  * Bringing USDC in from another chain (app/receive/other-chain) to a wallet
  * made in the Android app: what is said before anything else, the question it
  * asks, what a yes needs, the way out for a no, and what is said on arrival.
+ * It goes to that wallet only when its spending account cannot take it: what
+ * would let the account take the next one is offered before the question.
  *
  * The question is about the address, which the page shows under it as the app
  * shows it, because the app may hold another wallet by now. "Contract address",
@@ -50,6 +52,12 @@ export const WALLET_SETUP_LIMITATION_MESSAGE =
 export const APP_WALLET_DEPOSIT = {
   notice:
     'This wallet was made in the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.',
+  turnOn:
+    'To use it on this website, turn USDC on in Assets first. 0.5 XLM is set aside for it. Your next deposit then lands in your spending account.',
+  fundFirst:
+    'To use it on this website, send your spending account about 2 XLM and turn USDC on in Assets first. Your next deposit then lands in that account.',
+  noButAssets:
+    'Only the Android app that holds this wallet can spend USDC sent to that address. Turn USDC on in Assets instead, then press Send again.',
   question: 'Open Receive in the Veil app on your Android phone, on Mainnet. Is this its Contract address?',
   yes: 'Receiving it needs no XLM. Using it does: have about 2 XLM in the app. If USDC is not listed there, open Receive and tap Enable USDC.',
   no: 'Only the Android app that holds this wallet can spend the USDC. The iPhone app cannot. Make a wallet on this website instead, and bring your USDC to that one.',

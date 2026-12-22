@@ -26,6 +26,7 @@ import {
   ensureFeePayer,
   peekFeePayerSecret,
   getFeePayerMode,
+  keepableSpendingAccount,
   clearFeePayer,
   resetFeePayer,
   retryPrfFeePayer,
@@ -586,5 +587,72 @@ describe('a wallet recovered from its paper phrase', () => {
     const after = await ensureFeePayer(neverAsked, { passive: true })
     expect(after!.publicKey()).toBe(phraseKey(3).publicKey())
     expect(after!.publicKey()).not.toBe(before!.publicKey())
+  })
+})
+
+describe('the spending account money may be brought in to', () => {
+  const PUBKEY = 'veil_signer_public_key'
+  const MODE = 'veil_feepayer_mode'
+
+  // prf-raw is what the phone app makes too; prf-hkdf is this website's older one. The passkey makes both again.
+  it.each(['prf-raw', 'prf-hkdf'])('is the one the passkey makes, in mode %s, once its key is here', async (mode) => {
+    localStorage.setItem(KEY_ID, CRED)
+    localStorage.setItem(MODE, mode)
+    expect(keepableSpendingAccount()).toBeNull()
+    const key = await ensureFeePayer(withPrf)
+    expect(keepableSpendingAccount()).toBe(key!.publicKey())
+    // Locked, or a new tab: nothing here can sign for it until the passkey has been used.
+    clearFeePayer()
+    expect(keepableSpendingAccount()).toBeNull()
+  })
+
+  it('is the one the recovery phrase makes', () => {
+    const key = Keypair.random()
+    localStorage.setItem(KEY_ID, PHRASE_KEY_ID)
+    adoptPhraseFeePayer(key)
+    expect(keepableSpendingAccount()).toBe(key.publicKey())
+  })
+
+  // Breaks: money goes to an account whose only key is in this browser's storage.
+  it('is not one whose key is only in this browser, nor one made from the id of the passkey', async () => {
+    localStorage.setItem(KEY_ID, CRED)
+    global.fetch = jest.fn(async () => ({ ok: false, status: 404 })) as unknown as typeof fetch
+    expect(await ensureFeePayer(noPrf)).not.toBeNull()
+    expect(getFeePayerMode()).toBe('random')
+    expect(keepableSpendingAccount()).toBeNull()
+
+    resetFeePayer()
+    localStorage.setItem(MODE, 'legacy')
+    expect(await ensureFeePayer(noPrf)).not.toBeNull()
+    expect(keepableSpendingAccount()).toBeNull()
+  })
+
+  // Breaks: the mode is kept once for both networks, so it may be about the wallet on the other one.
+  it('goes by where the key is kept as well as by its mode', () => {
+    const [mine, another] = [Keypair.random(), Keypair.random()]
+    const kept = (keyId: string | null, mode: string | null, session: string | null, local: string | null) => {
+      resetFeePayer()
+      localStorage.clear()
+      if (keyId) localStorage.setItem(KEY_ID, keyId)
+      if (mode) localStorage.setItem(MODE, mode)
+      if (session) sessionStorage.setItem(SECRET, session)
+      if (local) localStorage.setItem(SECRET, local)
+      return keepableSpendingAccount()
+    }
+    // A key made from the passkey is never kept in localStorage, so this one is another.
+    expect(kept(CRED, 'prf-raw', mine.secret(), mine.secret())).toBeNull()
+    expect(kept(PHRASE_KEY_ID, 'prf-raw', mine.secret(), null)).toBeNull()
+    expect(kept(CRED, 'phrase', mine.secret(), mine.secret())).toBeNull()
+    expect(kept(PHRASE_KEY_ID, 'phrase', mine.secret(), another.secret())).toBeNull()
+    expect(kept(CRED, null, mine.secret(), null)).toBeNull()
+    expect(kept(null, 'prf-raw', mine.secret(), null)).toBeNull()
+    expect(kept(CRED, 'prf-raw', 'not a key', null)).toBeNull()
+    // The address alone signs nothing.
+    localStorage.clear()
+    sessionStorage.clear()
+    localStorage.setItem(KEY_ID, CRED)
+    localStorage.setItem(MODE, 'prf-raw')
+    localStorage.setItem(PUBKEY, mine.publicKey())
+    expect(keepableSpendingAccount()).toBeNull()
   })
 })
