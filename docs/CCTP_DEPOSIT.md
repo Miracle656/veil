@@ -37,8 +37,9 @@ From the burn until Veil has delivered it, the browser remembers the source
 chain and the burn's transaction hash, in a list kept per wallet and network
 (`lib/unfinishedTransfers.ts`). The page waits 30 minutes, then offers each
 one to deliver later, and again whenever it is next opened there. Forgetting
-one only clears it from the list: the hash can still be pasted under "Already
-sent it?". Removing the wallet from the browser clears them all.
+one only clears it from the list: "Find my transfer" can still find it
+([below](#one-sent-from-somewhere-else)). Removing the wallet from the browser
+clears them all.
 
 Circle's Stellar guide sets both the mint recipient and the destination caller
 to the forwarder, and Veil delivers only messages that do. The page always
@@ -78,6 +79,53 @@ builds the burn itself, so a person never types these fields.
 
 MetaMask answers a closed window as a refusal (4001), and no longer tells a page
 that it is locked, so the words for each cover both.
+
+## One sent from somewhere else
+
+A transfer started on the page finishes by itself, or is listed with the form.
+One sent to this wallet from another phone, browser or app is not known to the
+page. Under "Sent it, but it isn't here?" the person presses **Find my
+transfer**, and nothing has to be looked up or pasted:
+
+1. The EVM wallet is asked to connect and to be on the chain, as for sending.
+   Nothing else is ever asked of it here: no signature, no transaction.
+2. `lib/findTransfers.ts` reads, through that wallet's own provider, the burns
+   the connected account made. Each is a `DepositForBurn` event of Circle's
+   `TokenMessengerV2`, with the USDC contract and the account that sent it as
+   indexed topics, so `eth_getLogs` answers for that account alone. It keeps the
+   burns to Stellar whose mint recipient and destination caller are both the
+   forwarder and whose hook names this wallet's address or its spending account:
+   the five newest at most.
+3. Each one is asked about through the route, once, as a pasted one is. One that
+   Circle has attested is delivered then. When all have been asked about, those
+   still on their way are waited for one after another, the oldest first, so one
+   that is slow holds up no other. They are also added to the list of transfers
+   that have not arrived, so stopping, or leaving the page, loses none.
+
+Every transfer is one line: the amount, when it left, and whether it was brought
+in now, was here already, is on its way, or why it was not brought in.
+
+It looks back seven days, turned into blocks by the chain's own pace. How many
+blocks one question may cover is up to the wallet's provider and differs a lot,
+so it asks for all of it first, and after each refusal for less: 50,000 blocks,
+10,000, 2,000, then 500, newest first. It asks at most 40 times, the refused
+ones included, so it may not get all the way back. Read against a public Base
+RPC that allows 50,000 blocks, with Base at five blocks a second, it found a real
+transfer to a Veil wallet and got four and a half days back. The page always says
+which account and chain it looked in and how far back it got. When nothing could be
+read at all it says that, and never that there is no transfer. The wallet has to
+be on the chain, and still give the same account, after every answer.
+
+The event is in Circle's published source (`circlefin/evm-cctp-contracts`,
+`src/v2/TokenMessengerV2.sol`). Its topic is the hash of that signature, and it
+is the one in a real burn on Base mainnet, whose log is a test in
+`lib/__tests__/findTransfers.test.ts`.
+
+Under "I have the transaction instead" the transaction hash can be pasted, with
+three steps for finding it. Those are in the words of MetaMask's help pages of
+22 December 2026, which call it the Transaction ID. This also delivers a
+transfer to another address. The page asks which chain it left from only while
+more than one is open.
 
 ## Where it can come from
 
@@ -309,7 +357,7 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   again. A send the network did not take cost nothing and does not count: the
   answer is 503, `code: 'busy'`, or `code: 'closed'` when the delivery account
   cannot pay. Nor does a result that never came (502). The page keeps a transfer
-  sent from it, to deliver later. A pasted one is not kept, and must be pasted
+  sent from it, to deliver later, and one it found on its way. A pasted one is not kept, and must be pasted
   again.
 - **An expired message is attested again.** A Fast message expires about 24
   hours after the burn (at its `expirationBlock`, a Stellar ledger). The route
@@ -440,8 +488,8 @@ testnet's numbers, counted apart from testnet's. A question about a recipient
 and a wallet to set up each count as a lookup.
 
 `walletKey` always goes in the body, never in the address. The page sends it for
-its own transfers. It leaves it out for a pasted one, which may be for another
-Veil wallet: with it, Veil refuses a wallet that does not answer to that
+its own transfers. It leaves it out for one found or pasted, as a pasted one may
+be for another Veil wallet: with it, Veil refuses a wallet that does not answer to that
 passkey. When a transfer is refused and names this wallet, the page asks about
 its own address with the passkey. If the wallet only has to be set up, it asks
 the person, has that done, and asks for the delivery again.
@@ -506,8 +554,10 @@ little ETH for gas) into the owner's own Veil wallet on mainnet, 1 USDC each:
 1. Fast. The page sends it to the wallet address (C…): check that the confirm
    step names it in full.
 2. Standard, which takes about 20 minutes.
-3. Paste one of these burns' hashes under "Already sent it?". The page should
-   say it was delivered already, with the same amount.
+3. Press "Find my transfer" under "Sent it, but it isn't here?". Both burns
+   should be listed as here already, with the same amounts. Paste one of their
+   hashes under "I have the transaction instead" too: the page should say it was
+   delivered already.
 4. Fast, to a new wallet: create a mainnet wallet with a new passkey, in another
    browser profile, and send 1 USDC to it before using it for anything. The
    confirm step should say that Veil sets the wallet up first, and that this
@@ -581,7 +631,7 @@ keeps the message, and it can be delivered later.
   route asks Circle again at most every 10 minutes, while the page keeps
   asking it to deliver. Should that not work, the owner asks by hand, with
   Circle's `POST /v2/reattest/{nonce}` on `https://iris-api.circle.com`, and
-  then delivers it from "Already sent it?".
+  then delivers it with "Find my transfer", or by its hash.
 - The recipient check knows only the v1 wallet's wasm, so a v2 wallet, or any
   other contract, is refused.
 - A wallet signs only where it was made for: one made in the Android app from

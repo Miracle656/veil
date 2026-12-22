@@ -6,9 +6,13 @@
  *
  * The person's own EVM wallet, such as MetaMask, burns USDC on the chain they
  * pick through Circle's CCTP, aimed at this wallet. Circle attests the burn,
- * and Veil delivers it on Stellar and pays the fee, so no XLM is needed. A
- * burn made elsewhere, or one still waiting when the page was closed, can be
- * pasted in and delivered.
+ * and Veil delivers it on Stellar and pays the fee, so no XLM is needed. One
+ * still waiting when the page was closed is listed, to be delivered later.
+ *
+ * A burn made elsewhere, on another phone or in another app, is found by
+ * looking through the EVM account that sent it (lib/findTransfers.ts), and
+ * those that have not arrived are brought in there and then. Its transaction
+ * can be pasted in instead.
  *
  * On mainnet the USDC is real: the amount is held to Veil's limits, Veil's
  * server is asked whether it delivers to this wallet, and the person checks
@@ -20,8 +24,8 @@
  * first, and nothing is sent until the person says, each time, that they can
  * open it in the app. One that Veil cannot sign for is never sent to. Those
  * questions, and the delivery of a transfer sent from here,
- * carry the wallet's passkey public key. A pasted one does not: it may be for
- * another Veil wallet. All of it only at the web wallet's own address.
+ * carry the wallet's passkey public key. One found or pasted does not: a pasted
+ * one may be for another Veil wallet. All of it only at the web wallet's own address.
  *
  * A browser can have several EVM wallets (lib/evmWallets.ts). The person says
  * which, and every question goes to that one. While it waits for them, the page
@@ -101,22 +105,41 @@ import {
   type Ask,
   type EvmWallet,
 } from '@/lib/evmWallets'
+import { findTransfers, type FoundBurn } from '@/lib/findTransfers'
 import { getNetwork } from '@/lib/network'
 import { APP_WALLET_DEPOSIT, WALLET_SETUP_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
 import { timeLabel } from '@/lib/timeLabel'
-import { forgetUnfinished, isEvmHash, unfinishedTransfers } from '@/lib/unfinishedTransfers'
+import { forgetUnfinished, isEvmHash, keepUnfinished, unfinishedTransfers } from '@/lib/unfinishedTransfers'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 /** `asking`: whether Veil may set the wallet up, for a transfer that has already left. */
 type Phase = 'idle' | 'asking' | 'setting-up' | 'approving' | 'burning' | 'attesting' | 'delivered'
 /**
  * How a transfer is being brought in: sent from here, picked up where an
- * earlier visit left it, or pasted. Its progress, errors and result show in
- * the card it started in, next to the button pressed.
+ * earlier visit left it, found in the EVM account that sent it, or pasted. Its
+ * progress, errors and result show in the card it started in, next to the
+ * button pressed.
  */
-type Flow = 'send' | 'finish' | 'paste'
+type Flow = 'send' | 'finish' | 'find' | 'paste'
 /** A transfer that left `chain` in the transaction `hash`. */
 type Transfer = { chain: SourceChain; hash: string }
+/** What became of a transfer that was found. `heard`: Veil has said it is on its way, rather than nothing yet. */
+type Became =
+  | { is: 'asking' }
+  | { is: 'coming'; heard: boolean }
+  | { is: 'here' | 'brought'; delivered: Delivered }
+  | { is: 'refused'; why: string; retryAt?: Date }
+/** What a look through an EVM account's transfers has given so far. */
+type Look = {
+  account: string
+  chain: SourceChain
+  /** Still looking, so `burns` are to come. */
+  looking: boolean
+  /** How far back it has looked. */
+  since: Date | null
+  ended: 'all' | 'enough' | 'short' | 'stopped' | null
+  burns: (FoundBurn & { became: Became })[]
+}
 /** A transfer to send, as the ticket stood when Send was pressed. */
 type Ticket = {
   /** The EVM wallet it is sent from. */
@@ -150,6 +173,11 @@ const short = (text: string) => `${text.slice(0, 6)}…${text.slice(-6)}`
 const shortStellar = (address: string) => `${address.slice(0, 4)}…\u2060${address.slice(-4)}`
 /** CCTP's 6-decimal USDC units as text. */
 const usdc = (units: bigint) => formatStellarUsdc(units * STELLAR_UNITS_PER_CCTP_UNIT)
+/** A moment, saying so when it is today: "today, 14:02", or "16 Dec, 14:02". */
+const dayAndTime = (at: Date) => {
+  const label = timeLabel(at.getTime())
+  return at.toDateString() === new Date().toDateString() ? `today, ${label}` : label
+}
 const FAST_TAKES = 'Usually under a minute'
 /** The one address mainnet deposits work at, as it is read. */
 const MAIN_ADDRESS = VEIL_WEB_ORIGIN.replace('https://', '')
@@ -241,7 +269,8 @@ function BringIn() {
   const { info, unreachable } = useDeliveryInfo(hasEvm === null || elsewhere ? null : network.name)
   // Of several, the one the person chose on this visit.
   const [choice, setChoice] = useState<string | null>(null)
-  const [choosing, setChoosing] = useState(false)
+  // What the picker of EVM wallets was opened for, while it is open.
+  const [choosing, setChoosing] = useState<'connect' | 'find' | null>(null)
   // The EVM wallet that is connected, and the account it shows Veil.
   const [evm, setEvm] = useState<{ wallet: EvmWallet; account: string } | null>(null)
   // undefined while it is being read, null if it could not be, 'elsewhere' while the wallet is on another chain.
@@ -255,7 +284,10 @@ function BringIn() {
   const [inWallet, setInWallet] = useState(leftInWallet)
   const [amountText, setAmountText] = useState('1')
   const [fast, setFast] = useState(true)
+  const [found, setFound] = useState<Look | null>(null)
   const [pasted, setPasted] = useState('')
+  // Whether the way to paste a transaction is unfolded. null until the person says: then only where there is no other way.
+  const [unfolded, setUnfolded] = useState<boolean | null>(null)
   const [phase, setPhase] = useState<Phase>('idle')
   // Whether Veil had to set the wallet up on this run.
   const [settingUp, setSettingUp] = useState(false)
@@ -373,6 +405,7 @@ function BringIn() {
     setResult(null)
     setWaiting(null)
     setMoving(null)
+    setFound(null)
     check(null)
     setSettingUp(false)
     setRetryAt(null)
@@ -457,10 +490,10 @@ function BringIn() {
   }
 
   /**
-   * Ask Veil to deliver a transfer. False if it is still crossing when the wait
+   * Ask Veil to deliver a transfer. Null if it is still crossing when the wait
    * is stopped or has been long enough, or when the wallet it is for has to be
-   * set up first and the person would rather not. `walletKey` is left out for a
-   * pasted one, which may be for another Veil wallet.
+   * set up first and the person would rather not. `walletKey` is left out for
+   * one found or pasted: a pasted one may be for another Veil wallet.
    */
   const deliver = async (wallet: string, transfer: Transfer, walletKey: string | null) => {
     setMoving(transfer)
@@ -490,7 +523,7 @@ function BringIn() {
     })
     setResult(done)
     setPhase(done ? 'delivered' : 'idle')
-    return done !== null
+    return done
   }
 
   /**
@@ -500,7 +533,7 @@ function BringIn() {
   const bringIn = async (wallet: string, transfer: Transfer) => {
     let arrived = false
     try {
-      arrived = await deliver(wallet, transfer, passkeyHex())
+      arrived = (await deliver(wallet, transfer, passkeyHex())) !== null
       if (!arrived) clear()
     } finally {
       if (onMainnet && !arrived) {
@@ -527,14 +560,15 @@ function BringIn() {
 
   const onConnect = () => {
     if (evmChosen) void connect(evmChosen)
-    else setChoosing(true)
+    else setChoosing('connect')
   }
 
   const onChooseEvm = (wallet: EvmWallet) => {
-    setChoosing(false)
+    setChoosing(null)
     if (wallet.rdns) walletSession.setItem(EVM_CHOICE, wallet.rdns)
     setChoice(wallet.rdns)
-    if (wallet.provider !== evm?.wallet.provider) void connect(wallet)
+    if (choosing === 'find') void find(wallet)
+    else if (wallet.provider !== evm?.wallet.provider) void connect(wallet)
   }
 
   /** Come from another chain. A connected EVM wallet is asked to move there too, and what it holds there is read. */
@@ -669,6 +703,89 @@ function BringIn() {
     })
   }
 
+  /**
+   * Look through the transfers of the account `evmWallet` gives, and bring in
+   * those to this wallet that have not arrived. It is asked to connect and to be
+   * on the chain, as for sending, and then only read. Each transfer found is
+   * asked about once, so that one Circle has not confirmed holds up no other,
+   * and only then are those still on their way waited for, the oldest first.
+   */
+  const find = (evmWallet: EvmWallet) =>
+    run('find', 'find', async (wallet) => {
+      const attention = attend(evmWallet)
+      const account = await connectEvm(evmWallet.provider, attention)
+      await switchToChain(evmWallet.provider, chain, attention)
+      setEvm({ wallet: evmWallet, account })
+      void readBalance(evmWallet, chain, account)
+
+      stop.current = new AbortController()
+      setStopping(false)
+      setFound({ account, chain, looking: true, since: null, ended: null, burns: [] })
+      const { burns, since, ended } = await findTransfers({
+        provider: evmWallet.provider,
+        chain,
+        account,
+        recipients: [wallet, spendingAccount()].filter((address): address is string => address !== null),
+        network: network.name,
+        signal: stop.current.signal,
+        onBack: (back) => setFound((look) => look && { ...look, since: back }),
+      }).catch((e: unknown) => {
+        setFound(null)
+        throw e
+      })
+      setFound({ account, chain, looking: false, since, ended, burns: burns.map((burn) => ({ ...burn, became: { is: 'asking' } })) })
+
+      const mark = (hash: string, became: Became) =>
+        setFound((look) => look && { ...look, burns: look.burns.map((burn) => (burn.hash === hash ? { ...burn, became } : burn)) })
+      const arrived = (hash: string, delivered: Delivered) =>
+        mark(hash, { is: delivered.status === 'delivered' ? 'brought' : 'here', delivered })
+      const refused = (hash: string, e: unknown) =>
+        mark(hash, {
+          is: 'refused',
+          // Anything else is a connection that dropped, in the browser's own words.
+          why: e instanceof TypeError ? 'Veil could not reach its server. Look again in a moment.' : evmErrorMessage(e),
+          retryAt: e instanceof DeliveryRefused ? e.retryAt : undefined,
+        })
+
+      const coming: Transfer[] = []
+      const isComing = (hash: string, heard: boolean) => {
+        // Listed like one sent from here, so that it can be finished on another visit.
+        keepUnfinished(wallet, { domain: chain.domain, hash })
+        coming.unshift({ chain, hash })
+        mark(hash, { is: 'coming', heard })
+      }
+      for (const { hash } of burns) {
+        let heard = false
+        try {
+          const once = { timeoutMs: 0, network: network.name, fetchImpl: onMainnet ? patientFetch : undefined }
+          const done = await waitForDelivery(wallet, { domain: chain.domain, hash }, () => { heard = true }, once)
+          if (done) arrived(hash, done)
+          else isComing(hash, heard)
+        } catch (e) {
+          // This wallet may only have to be set up, which `deliver` asks about.
+          if (e instanceof DeliveryRefused && e.code === 'recipient-refused' && e.recipient === wallet) isComing(hash, false)
+          else refused(hash, e)
+        }
+      }
+      for (const transfer of coming) {
+        setWaiting(null)
+        try {
+          const done = await deliver(wallet, transfer, null)
+          // Stopped, or not now: the rest wait too.
+          if (!done) break
+          arrived(transfer.hash, done)
+        } catch (e) {
+          setPhase('idle')
+          refused(transfer.hash, e)
+        }
+      }
+    }, evmWallet)
+
+  const onFind = () => {
+    if (evmChosen) void find(evmChosen)
+    else setChoosing('find')
+  }
+
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href)
@@ -727,7 +844,7 @@ function BringIn() {
       {asking && (
         <EvmWait key={asking.ask.what} wallet={asking.wallet} ask={asking.ask} onStop={() => stopAsking.current?.abort()} />
       )}
-      {!result && !error && waiting && (
+      {!result && !error && waiting && (flow !== 'find' || inFlight) && (
         <p className="veil-small">
           {waiting}
           {!inFlight && ' Check the chain, or try again later.'}
@@ -770,7 +887,8 @@ function BringIn() {
         </p>
       )}
 
-      {result && (
+      {/* What was found says on its own line what became of it. */}
+      {result && flow !== 'find' && (
         <div className="veil-progress__result on-teal">
           <p role="status">
             {result.status === 'delivered'
@@ -810,7 +928,7 @@ function BringIn() {
         </div>
       )}
 
-      {moving && !stillListed && (
+      {moving && !stillListed && flow !== 'find' && (
         <p className="veil-small">
           {moving.chain.name} transaction <SourceLink {...moving} />
         </p>
@@ -882,8 +1000,8 @@ function BringIn() {
     ) : hasEvm === false ? (
       <div className="veil-form__part">
         <p>
-          Sending starts in an EVM wallet, and this browser has none. Open Veil in a browser with MetaMask, or paste a
-          transfer you have already made.
+          Sending starts in an EVM wallet, and this browser has none. Open Veil in a browser with MetaMask, or bring in
+          a transfer you have already made, below.
         </p>
         <button type="button" className="btn-gold" onClick={copyLink}>
           {copied ? <Check size={18} aria-hidden="true" /> : <Link2 size={18} aria-hidden="true" />}
@@ -1076,7 +1194,7 @@ function BringIn() {
       <div>
         {action}
         {evmChosen && evmWallets && evmWallets.length > 1 && !locked && !inWallet && (
-          <button type="button" className="veil-inline veil-crossing__other" aria-haspopup="dialog" onClick={() => setChoosing(true)}>
+          <button type="button" className="veil-inline veil-crossing__other" aria-haspopup="dialog" onClick={() => setChoosing('connect')}>
             Use another wallet
           </button>
         )}
@@ -1298,6 +1416,221 @@ function BringIn() {
     </section>
   )
 
+  /** What became of one that was found, in a few words and, when there is more to say, a line under them. */
+  const becameOf = ({ became }: Look['burns'][number]) => {
+    if (became.is === 'asking') return { words: 'Checking…' }
+    if (became.is === 'coming') {
+      if (locked) return { words: became.heard ? 'On its way' : 'Waiting for Veil' }
+      return { words: 'Not here yet', more: 'This page keeps it, so you can deliver it later.' }
+    }
+    if (became.is === 'refused') {
+      const again = became.retryAt && ` Veil can try it again from ${timeLabel(became.retryAt.getTime())}.`
+      return { words: 'Not brought in', more: `${became.why}${again ?? ''}` }
+    }
+    const { delivered } = became
+    const where = delivered.recipient === walletAddress() ? 'your wallet address' : 'your spending account'
+    return delivered.status === 'delivered'
+      ? { words: 'Brought in now', more: `${delivered.amount} USDC arrived in ${where}.`, stellar: delivered.hash }
+      : { words: 'Here already', more: `${delivered.amount} USDC arrived in ${where}.` }
+  }
+
+  /** Where Veil looked: always said, as finding nothing means only that. */
+  const looked = found && (
+    <>
+      <span className="veil-mono">{short(found.account)}</span> on {found.chain.name}
+      {found.since && `, back to ${dayAndTime(found.since)}`}
+    </>
+  )
+  const foundInApp = found?.burns.some(
+    ({ became }) => (became.is === 'here' || became.is === 'brought') && became.delivered.recipient === walletAddress() && (became.delivered.android || spentIn === 'app'),
+  )
+  const foundHere = found?.burns.some(({ became }) => became.is === 'here' || became.is === 'brought')
+  /** What the look through the EVM account has given: one plain line for each transfer. */
+  const foundList = found && (
+    <div className="veil-found" aria-live="polite">
+      {found.looking ? (
+        <>
+          <p className="veil-found__looking">
+            <span className="spinner" aria-hidden="true" />
+            <span>Looking through {looked}…</span>
+          </p>
+          <button type="button" className="veil-btn veil-btn--sm veil-btn--line" disabled={stopping} onClick={onStop}>
+            {stopping ? 'Stopping…' : 'Stop looking'}
+          </button>
+        </>
+      ) : (
+        <>
+          {found.burns.length === 0 ? (
+            <h3 className="veil-h3">{found.since ? 'No transfer to this wallet found' : 'Stopped before it had looked'}</h3>
+          ) : (
+            <ul>
+              {found.burns.map((burn) => {
+                const { words, more, stellar } = becameOf(burn)
+                return (
+                  <li key={burn.hash} data-is={burn.became.is}>
+                    <strong>{usdc(burn.amount)} USDC</strong>
+                    <span className="veil-found__left">
+                      <a href={`${found.chain.explorer}/tx/${burn.hash}`} target="_blank" rel="noreferrer" className="veil-inline">
+                        Left {found.chain.name}
+                      </a>
+                      {burn.leftAt && ` ${dayAndTime(burn.leftAt)}`}
+                    </span>
+                    <span className="veil-found__became">
+                      {(burn.became.is === 'here' || burn.became.is === 'brought') && <Check size={18} strokeWidth={2.5} aria-hidden="true" />}
+                      {words}
+                    </span>
+                    {more && (
+                      <span className="veil-found__more">
+                        {more}
+                        {stellar && (
+                          <>
+                            {' '}
+                            <a
+                              href={`https://stellar.expert/explorer/${onMainnet ? 'public' : 'testnet'}/tx/${stellar}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="veil-inline whitespace-nowrap"
+                            >
+                              See the delivery
+                            </a>
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {/* Said once it is done: until then, what is under way stands right under the list. */}
+          {!locked && found.since && (
+            <p className="veil-small">
+              Veil looked through {looked}.
+              {found.ended === 'enough' && ` These are the ${found.burns.length} newest.`}
+              {found.ended === 'short' && ' Your EVM wallet would not let it look further back.'}
+              {found.burns.length === 0 && ' If another account sent it, change to that one in your EVM wallet and look again. If you have the transaction, use it below.'}
+            </p>
+          )}
+          {locked ? null : foundInApp ? (
+            <p className="veil-small">
+              {APP_WALLET_DEPOSIT.arrived} {APP_WALLET_DEPOSIT.notListed}
+            </p>
+          ) : (
+            foundHere && (
+              <Link href="/dashboard" className="veil-link">
+                See it on Home
+              </Link>
+            )
+          )}
+        </>
+      )}
+    </div>
+  )
+
+  const pasting = busy === 'paste' || (unfolded ?? hasEvm === false)
+  /** For a transfer that did not start on this page. Those that did finish by themselves, or are listed with the form. */
+  const sentElsewhere = (
+    <section aria-labelledby="bridge-find" className="veil-sentit">
+      <div>
+        <h2 id="bridge-find" className="veil-h2">
+          Sent it, but it isn’t here?
+        </h2>
+        <p className="veil-text">
+          Transfers started here finish by themselves. This is for USDC sent to this wallet from another phone, browser or
+          app, with Circle’s CCTP.
+        </p>
+      </div>
+      <div className="veil-sentit__do">
+        {chains.length > 1 && (
+          <p className="veil-sentit__from">
+            <span aria-hidden="true">It left from</span>
+            <button type="button" className="veil-chip" aria-haspopup="dialog" aria-disabled={locked || undefined} onClick={choose}>
+              <span className="sr-only">It left from</span>
+              {chainName}
+            </button>
+          </p>
+        )}
+        {hasEvm === false ? (
+          <p className="veil-text">
+            Veil finds it by itself where the EVM wallet that sent it is. This browser has none, so open this page there,
+            or use the transaction.
+          </p>
+        ) : (
+          <div className="veil-sentit__go">
+            <button type="button" className="veil-btn" disabled={locked || inWallet !== null || !delivering || !hasEvm} onClick={onFind}>
+              {busy === 'find' ? (found && !found.looking ? 'Bringing it in…' : 'Looking…') : 'Find my transfer'}
+            </button>
+            {flow !== 'find' && (
+              <p className="veil-small">
+                {inWallet ? (
+                  `First answer what is waiting in ${evmName(inWallet.wallet.name)}.`
+                ) : evm ? (
+                  <>
+                    Veil looks through <span className="veil-mono">{short(evm.account)}</span> on {chain.name}, and brings in
+                    what has not arrived.
+                  </>
+                ) : (
+                  `Connect the EVM wallet that sent it. Veil looks through its transfers on ${chain.name}, and brings in what has not arrived.`
+                )}
+              </p>
+            )}
+          </div>
+        )}
+        {foundList}
+        {flow === 'find' && status}
+
+        <div className="veil-sentit__paste">
+          <button
+            type="button"
+            className="veil-sentit__fold"
+            aria-expanded={pasting}
+            aria-controls="bridge-paste"
+            onClick={() => setUnfolded(!pasting)}
+          >
+            I have the transaction instead
+            <ChevronDown size={18} aria-hidden="true" />
+          </button>
+          <div id="bridge-paste" hidden={!pasting}>
+            <ol>
+              <li>Open Activity in MetaMask, or the list of transactions in the wallet that sent it.</li>
+              <li>Open the transfer.</li>
+              <li>
+                Copy its Transaction ID. It starts with 0x, and is also called the transaction hash. If you do not see it,
+                press View on block explorer and copy it there.
+              </li>
+            </ol>
+            <form onSubmit={onPaste}>
+              <input
+                aria-label={`${chain.name} transaction hash`}
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="0x…"
+                value={pasted}
+                disabled={locked}
+                onChange={(e) => {
+                  setPasted(e.target.value)
+                  setUnfolded(true)
+                }}
+                className="input-field mono"
+              />
+              <button type="submit" className="veil-btn" disabled={locked || !pasted.trim() || !delivering}>
+                {busy === 'paste' && phase !== 'asking' ? 'Bringing it in…' : 'Bring it in'}
+              </button>
+            </form>
+            <p className="veil-small">
+              {onMainnet
+                ? `It has to be from ${chain.name}, of ${usdc(MAINNET_MIN_DEPOSIT)} USDC or more, and to this wallet or another Veil wallet already set up on Stellar.`
+                : `It has to be from ${chain.name}. Veil delivers it to the Stellar address it names.`}
+            </p>
+            {flow === 'paste' && status}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+
   return (
     <div className="veil-feature">
       <div className="veil-job">
@@ -1340,57 +1673,7 @@ function BringIn() {
         )}
       </div>
 
-      {!closed && (
-        <section aria-labelledby="bridge-paste" className="veil-sentit">
-          <div>
-            <h2 id="bridge-paste" className="veil-h2">
-              Already sent it?
-            </h2>
-            <p className="veil-text">
-              {onMainnet ? (
-                <>
-                  Paste the {chain.name} transaction of a transfer of {usdc(MAINNET_MIN_DEPOSIT)} USDC or more, made here
-                  or anywhere else. Veil delivers it if it is to this wallet, or to another Veil wallet already set up on
-                  Stellar.
-                </>
-              ) : (
-                <>
-                  Paste the {chain.name} transaction of a transfer to Stellar, made here or anywhere else, and Veil
-                  delivers it to the address it names.
-                </>
-              )}
-            </p>
-          </div>
-          <form onSubmit={onPaste}>
-            <button
-              type="button"
-              className="veil-btn veil-btn--line"
-              aria-haspopup="dialog"
-              aria-disabled={locked || undefined}
-              onClick={choose}
-            >
-              <span className="sr-only">Sent from</span>
-              {chainName}
-            </button>
-            <input
-              aria-label={`${chain.name} transaction hash`}
-              autoCapitalize="none"
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="0x…"
-              value={pasted}
-              disabled={locked}
-              onChange={(e) => setPasted(e.target.value)}
-              className="input-field mono"
-            />
-            <button type="submit" className="veil-btn" disabled={locked || !pasted.trim() || !delivering}>
-              {busy === 'paste' && phase !== 'asking' ? 'Delivering…' : 'Deliver it'}
-            </button>
-          </form>
-          {flow === 'paste' && status}
-        </section>
-      )}
+      {!closed && sentElsewhere}
 
       {!closed && (
         <ChainPicker
@@ -1405,11 +1688,11 @@ function BringIn() {
       )}
       {!closed && (
         <EvmPicker
-          open={choosing}
+          open={choosing !== null}
           wallets={evmWallets ?? []}
           current={evmChosen}
           onPick={onChooseEvm}
-          onClose={() => setChoosing(false)}
+          onClose={() => setChoosing(null)}
         />
       )}
     </div>

@@ -144,8 +144,9 @@ page sends you to "Unlock your wallet". To send, you need an EVM wallet on Base
 Sepolia holding test USDC ([faucet.circle.com](https://faucet.circle.com)) and
 a little Base Sepolia ETH for gas. Without them, paste
 `0x7349296eb332d0f83d78ddf58978609ec8659690c9e495d13263290be402fe27` into
-"Already sent it?". That is an earlier 15 USDC transfer, so the page answers
-that it was already delivered: 15.000001 USDC to `GAQMLQ…2JDYLG`.
+"Sent it, but it isn't here?", under "I have the transaction instead". That is
+an earlier 15 USDC transfer, so the page answers that it was already delivered:
+15.000001 USDC to `GAQMLQ…2JDYLG`.
 
 **Proof.** Two live deposits on 17 December. Each sent 1 USDC from Base Sepolia
 and delivered 0.99987 USDC on Stellar; Circle kept 0.00013 as its fee.

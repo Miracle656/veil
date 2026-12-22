@@ -57,7 +57,7 @@ const chainHex = (chainId: number) => `0x${chainId.toString(16)}`
 const isOnChain = async (provider: Eip1193, chain: SourceChain) => Number(await readEvm(provider, 'eth_chainId')) === chain.chainId
 
 /** Throws when it is not. */
-async function mustBeOn(provider: Eip1193, chain: SourceChain): Promise<void> {
+export async function mustBeOn(provider: Eip1193, chain: SourceChain): Promise<void> {
   if (!(await isOnChain(provider, chain))) throw new Error(`Your EVM wallet is on another chain. Switch it to ${chain.name} and try again.`)
 }
 

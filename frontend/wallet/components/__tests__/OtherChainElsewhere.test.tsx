@@ -68,6 +68,6 @@ it('is the same page as ever on testnet', async () => {
   render(<OtherChainPage />)
   await settle()
   expect(screen.getByRole('region', { name: 'Your transfer' })).not.toBeNull()
-  expect(screen.getByRole('region', { name: 'Already sent it?' })).not.toBeNull()
+  expect(screen.getByRole('region', { name: 'Sent it, but it isn’t here?' })).not.toBeNull()
   expect(screen.queryByText(/app\.useveilapp\.xyz/)).toBeNull()
 })
