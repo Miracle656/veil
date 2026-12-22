@@ -5,7 +5,7 @@ import { useRouter, type Href } from 'expo-router';
 import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
 import { fontFamily } from '../theme/typography';
-import { AssetsIcon, CloseIcon, GridIcon, SwapVerticalIcon, type IconProps } from './icons';
+import { AssetsIcon, CloseIcon, GridIcon, HistoryIcon, SwapVerticalIcon, type IconProps } from './icons';
 
 /**
  * The actions behind the tab bar's `+`.
@@ -51,6 +51,13 @@ export const MORE_ACTIONS: MoreAction[] = [
     hint: 'Browse the Stellar apps Veil can open',
     Icon: GridIcon,
     route: '/dapps',
+  },
+  {
+    key: 'history',
+    label: 'History',
+    hint: 'All your sends, receives and swaps in one place',
+    Icon: HistoryIcon,
+    route: '/transactions',
   },
 ];
 

@@ -249,7 +249,18 @@ export default function TokenDetailScreen() {
 
             {/* Activity */}
             <View style={styles.activityHead}>
-              <Text style={styles.section}>Activity</Text>
+              <View style={styles.activityHeadLeft}>
+                <Text style={styles.section}>Activity</Text>
+                <Pressable
+                  onPress={() => router.push('/transactions')}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="See all transactions"
+                  style={({ pressed }) => [styles.seeAll, pressed && styles.pressed]}
+                >
+                  <Text style={styles.seeAllText}>See all →</Text>
+                </Pressable>
+              </View>
               {/* The same three filters /transactions has. A token page is
                   where someone goes to answer "what happened with this
                   asset", and that question is usually one direction. */}
@@ -466,6 +477,9 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'space-between',
     },
+    activityHeadLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    seeAll: { marginTop: 30, marginBottom: 10 },
+    seeAllText: { color: colors.accent, fontFamily: fontFamily.bodyMedium, fontSize: 12 },
     filterRow: { flexDirection: 'row', gap: 6, marginTop: 30, marginBottom: 10 },
     filterPill: {
       paddingHorizontal: 12,
