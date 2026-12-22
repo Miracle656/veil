@@ -8,6 +8,7 @@ import { Front } from '@/components/ui/Front'
 import { Stage, WholeAddress, useStepFocus } from '@/components/ui/Job'
 import { OnboardingTutorial } from '@/components/OnboardingTutorial'
 import { useInvisibleWallet } from '@veil/sdk'
+import { useContractAddress } from '@/hooks/useContractAddress'
 import { ensureFeePayer } from '@/lib/feePayer'
 import { buildFriendbotUrl, getNetwork, walletConfig } from '@/lib/network'
 import { trackWalletCreated } from '@/lib/supabase'
@@ -26,6 +27,8 @@ export default function OnboardingPage() {
   const [inAppBrowser, setInAppBrowser] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [address, setAddress] = useState<string | null>(null)
+  const [spending, setSpending] = useState<string | null>(null)
+  const contract = useContractAddress(address)
   const [showTutorial, setShowTutorial] = useState(false)
   const words = useStepFocus<HTMLDivElement>(step)
 
@@ -101,7 +104,8 @@ export default function OnboardingPage() {
 
       // No deploy here. The wallet address is a pure function of the factory,
       // the network and the passkey's public key — `register` already computed
-      // and stored it — so it exists and can receive before the contract does.
+      // and stored it — so it is known before the contract is there. On mainnet
+      // this screen shows it once the contract is, and the spending address until then.
       // Deploying at creation put a brand new mainnet user in front of "fund
       // this signer account" before they had a wallet at all. The contract is
       // deployed on first use instead (lib/walletDeployment.ts), as on mobile.
@@ -110,6 +114,7 @@ export default function OnboardingPage() {
 
       walletSession.setItem('invisible_wallet_address', walletAddress)
       setAddress(walletAddress)
+      setSpending(signerKeypair.publicKey())
       setStep('done')
       success = true
 
@@ -124,8 +129,10 @@ export default function OnboardingPage() {
       setStep('landing')
     }
 
-    // Navigate outside try/catch so a routing error can't reset the page to 'landing'
-    if (success) {
+    // Navigate outside try/catch so a routing error can't reset the page to 'landing'.
+    // On mainnet the screen stays until "Open wallet" is pressed: it says which
+    // address to receive with, and that takes longer than a moment to read.
+    if (success && getNetwork().name !== 'mainnet') {
       await new Promise(r => setTimeout(r, 1200))
       router.push('/dashboard')
     }
@@ -204,10 +211,18 @@ export default function OnboardingPage() {
               </button>
             }
           >
-            <div>
-              <p className="veil-label">Your wallet address</p>
-              <WholeAddress value={address} />
-            </div>
+            {contract.show ? (
+              <div>
+                <p className="veil-label">Your wallet address</p>
+                <WholeAddress value={address} />
+              </div>
+            ) : (
+              <div>
+                <p className="veil-label">Your spending address</p>
+                {spending && <WholeAddress value={spending} />}
+                <p className="veil-hint">{contract.line}</p>
+              </div>
+            )}
           </Stage>
         )}
       </div>

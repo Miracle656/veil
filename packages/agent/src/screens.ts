@@ -16,7 +16,7 @@ export const SCREENS = {
   dashboard: { title: 'Home', does: 'Balances, what the wallet is worth, and recent activity.' },
   activity: { title: 'Activity', does: 'The full history of payments in and out.' },
   send: { title: 'Send', does: 'Send XLM or another asset to an address, a contact or a Veil name.' },
-  receive: { title: 'Receive', does: 'Show the wallet address and a QR code to be paid.' },
+  receive: { title: 'Receive', does: 'Show the spending address (G...) and a QR code to be paid.' },
   swap: { title: 'Swap', does: 'Exchange one asset for another at a live quote.' },
   earn: { title: 'Earn', does: 'Lend XLM or USDC on Blend for interest, and withdraw it.' },
   invest: { title: 'Invest', does: 'Browse assets such as tokenised treasuries and buy them.' },

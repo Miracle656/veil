@@ -18,7 +18,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useInvisibleWallet } from '@veil/sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { walletConfig } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
@@ -107,6 +109,7 @@ function NamePill({ name, layer }: { name: string; layer: 0 | 1 | 2 }) {
 
 export default function NamesPage() {
   useInactivityLock()
+  const { deploy } = useInvisibleWallet(walletConfig)
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [checkedWallet, setCheckedWallet] = useState(false)
@@ -234,15 +237,17 @@ export default function NamesPage() {
         return
       }
 
-      // Move the shortfall into the contract first. Two transactions, one
-      // button: nobody should have to learn that their wallet keeps money in
-      // two places before they can buy a name.
+      // Move the shortfall into the contract first, which also sets the
+      // contract up if it is not there yet. One button: nobody should have to
+      // learn that their wallet keeps money in two places before they can buy
+      // a name.
       if (needsTopUp && funding && funding.topUpStroops > 0n) {
         setTopUpStage(true)
         await topUpWalletUsdc({
           walletAddress,
           feePayerKeypair: getFeePayerKeypair(),
           amountStroops: funding.topUpStroops,
+          deploy,
         })
         setTopUpStage(false)
       }

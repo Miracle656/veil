@@ -22,7 +22,12 @@ jest.mock('../../lib/network', () => {
   const chosen: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
   return { ...real, chosen, getNetwork: () => real.NETWORKS[chosen.name], getNetworkName: () => chosen.name }
 })
-jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn() }))
+// Receive reads whether the wallet is set up, once it is in the browser.
+jest.mock('../../lib/walletDeployment', () => ({
+  ANOTHER_PASSKEY_MESSAGE: '',
+  getDeploymentState: jest.fn(),
+  getWalletSetup: async () => 'not-set-up',
+}))
 // Next's own picks its effects by whether there is a window, which jsdom has on the server's side of this test too.
 jest.mock('next/image', () => ({
   __esModule: true,
