@@ -47,8 +47,71 @@ jobs:
           echo "$HOME/.stellar/bin" >> "$GITHUB_PATH"
 
       # ── Install Node dependencies (stellar-sdk for smoke script) ──────────
+      # Pinned to an exact version (#1129). The 2026-10-19 failure, and the
+      # five nights after it, were `TypeError: Server is not a constructor`:
+      # this step was a bare `npm install @stellar/stellar-sdk`, so the check
+      # silently picked up a breaking major on the day it published. Pinning
+      # means an SDK upgrade is a reviewed change to this line, never a red
+      # nightly. Bump it deliberately and run the workflow via workflow_dispatch.
       - name: Install stellar-sdk
-        run: npm install @stellar/stellar-sdk
+        env:
+          STELLAR_SDK_VERSION: '17.5.0'
+        run: |
+          set -euo pipefail
+          npm install "@stellar/stellar-sdk@${STELLAR_SDK_VERSION}"
+          # The package's `exports` map hides package.json, so walk up from
+          # the resolved entry point to read the version that will actually run.
+          installed=$(node -e "
+            const fs = require('fs'), path = require('path');
+            let dir = path.dirname(require.resolve('@stellar/stellar-sdk'));
+            for (;;) {
+              const f = path.join(dir, 'package.json');
+              if (fs.existsSync(f)) {
+                const pkg = JSON.parse(fs.readFileSync(f, 'utf8'));
+                if (pkg.name === '@stellar/stellar-sdk') { console.log(pkg.version); break; }
+              }
+              const up = path.dirname(dir);
+              if (up === dir) { console.log('unknown'); break; }
+              dir = up;
+            }
+          ")
+          echo "stellar-sdk ${installed}"
+          if [ "$installed" != "$STELLAR_SDK_VERSION" ]; then
+            echo "::error::expected @stellar/stellar-sdk ${STELLAR_SDK_VERSION}, got ${installed}"
+            exit 1
+          fi
+          echo "- \`@stellar/stellar-sdk\`: ${installed}" >> "$GITHUB_STEP_SUMMARY"
+
+      # ── Probe the testnet services the smoke test depends on ─────────────
+      # Answers the triage checklist on the auto-filed failure issue up front:
+      # when the run goes red, the job summary already says whether Friendbot,
+      # Horizon or Soroban RPC was down, so a service outage is not mistaken
+      # for a wallet bug (and vice versa). Informational only: it never fails
+      # the job, the real steps below do.
+      - name: Probe testnet services
+        if: always()
+        run: |
+          probe() {
+            name="$1"; shift
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$@") || true
+            code=${code:-000}
+            # Any answer below 500 means the service is up: Friendbot's root
+            # answers 400 without ?addr=, which is normal. No answer (000) or
+            # a 5xx is an outage.
+            if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then
+              status="up (HTTP $code)"
+            else
+              status="DOWN (HTTP $code)"
+              echo "::warning::$name looks down: HTTP $code"
+            fi
+            echo "$name: $status"
+            echo "- $name: $status" >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo "### Testnet services" >> "$GITHUB_STEP_SUMMARY"
+          probe "Friendbot" https://friendbot.stellar.org/
+          probe "Horizon testnet" https://horizon-testnet.stellar.org/
+          probe "Soroban RPC testnet" -X POST -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' https://soroban-testnet.stellar.org
 
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
