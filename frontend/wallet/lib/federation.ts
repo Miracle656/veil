@@ -1,3 +1,5 @@
+import { fetchStellarToml, StellarTomlError } from './stellarToml'
+
 export interface FederationResult {
   account_id: string
   memo_type?: string
@@ -82,18 +84,13 @@ export async function resolveFederation(
 
   let tomlText: string
   try {
-    const tomlUrl = `https://${domain}/.well-known/stellar.toml`
-    const res = await fetchFn(tomlUrl)
-    if (!res.ok) {
-      if (res.status === 404) {
-        throw new Error('address not found')
-      }
-      throw new Error('federation server unreachable')
-    }
-    tomlText = await res.text()
+    // The domain half of a federation address is arbitrary, so its toml is
+    // read through the wallet's own /api/toml rather than from the browser,
+    // which connect-src would block (#971).
+    tomlText = await fetchStellarToml(domain, fetchFn)
   } catch (err) {
-    if (err instanceof Error && err.message === 'address not found') {
-      throw err
+    if (err instanceof StellarTomlError && err.status === 404) {
+      throw new Error('address not found')
     }
     throw new Error('federation server unreachable')
   }

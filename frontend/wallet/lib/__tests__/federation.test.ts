@@ -26,7 +26,7 @@ describe('federation resolver cache TTL (Issue #1071)', () => {
     let holder = INITIAL_HOLDER
     const mockFetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('.well-known/stellar.toml')) {
+      if (url.startsWith('/api/toml?domain=useveilapp.xyz')) {
         return {
           ok: true,
           text: async () => 'FEDERATION_SERVER="https://app.useveilapp.xyz/api/federation"',
@@ -63,7 +63,7 @@ describe('federation resolver cache TTL (Issue #1071)', () => {
     let holder = INITIAL_HOLDER
     const mockFetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('.well-known/stellar.toml')) {
+      if (url.startsWith('/api/toml?domain=useveilapp.xyz')) {
         return {
           ok: true,
           text: async () => 'FEDERATION_SERVER="https://app.useveilapp.xyz/api/federation"',
@@ -91,7 +91,7 @@ describe('federation resolver cache TTL (Issue #1071)', () => {
     let returnError = false
     const mockFetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('.well-known/stellar.toml')) {
+      if (url.startsWith('/api/toml?domain=useveilapp.xyz')) {
         return {
           ok: true,
           text: async () => 'FEDERATION_SERVER="https://app.useveilapp.xyz/api/federation"',
@@ -130,7 +130,7 @@ describe('federation resolver cache TTL (Issue #1071)', () => {
     let holder = INITIAL_HOLDER
     const mockFetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('.well-known/stellar.toml')) {
+      if (url.startsWith('/api/toml?domain=useveilapp.xyz')) {
         return {
           ok: true,
           text: async () => 'FEDERATION_SERVER="https://app.useveilapp.xyz/api/federation"',
