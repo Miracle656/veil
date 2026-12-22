@@ -11,9 +11,11 @@ import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { CURRENCIES, hydrateCurrency, useCurrency, type CurrencyCode } from '@/lib/currency'
 import { fetchPrice } from '@/lib/fetchPrice'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
-import { getNetworkName } from '@/lib/network'
 import { getAssetIssuer } from '@/lib/assets'
+import { offeredChains } from '@/lib/cctpDeposit'
 import { useContractAddress } from '@/hooks/useContractAddress'
+import { useWalletNetwork } from '@/components/defi/OnNetwork'
+import { useDeliveryInfo } from '@/components/defi/OpenChains'
 
 /** Issued assets a payment request can ask for, when live on the active network. */
 const REQUESTABLE_CODES = ['USDC', 'USDT0'] as const
@@ -32,6 +34,12 @@ function shorten(address: string, head = 12, tail = 12): string {
   return address.length > head + tail + 1
     ? `${address.slice(0, head)}…${address.slice(-tail)}`
     : address
+}
+
+/** Names as a choice: "Base", "Base or Ethereum", "Base or 2 other chains". */
+function inShort([first = '', ...others]: string[]): string {
+  if (others.length === 0) return first
+  return `${first} or ${others.length === 1 ? others[0] : `${others.length} other chains`}`
 }
 
 async function copyText(value: string): Promise<boolean> {
@@ -322,10 +330,15 @@ export default function ReceivePage() {
 
   // Only assets that exist on this network can be requested, and each one's
   // issuer comes from the verified registry — never typed, never inferred.
-  const networkName = getNetworkName()
-  const requestable = REQUESTABLE_CODES.filter((c) => getAssetIssuer(c, networkName))
+  // Until the browser has said which network it is, only USDC, which is on both.
+  const networkName = useWalletNetwork()
+  const requestable = networkName ? REQUESTABLE_CODES.filter((c) => getAssetIssuer(c, networkName)) : ['USDC']
   const selectedIssuer =
-    selectedAssetCode === 'XLM' ? undefined : getAssetIssuer(selectedAssetCode, networkName) ?? undefined
+    selectedAssetCode === 'XLM' || !networkName ? undefined : getAssetIssuer(selectedAssetCode, networkName) ?? undefined
+  // Bringing USDC in from another chain (docs/CCTP_DEPOSIT.md): always offered
+  // on testnet, and on mainnet once Veil's server says it delivers there.
+  const { info, unreachable } = useDeliveryInfo(networkName === 'mainnet' ? 'mainnet' : null)
+  const comesFrom = networkName === 'testnet' ? 'Base Sepolia' : info ? inShort(offeredChains(info).map((c) => c.name)) : ''
 
   useEffect(() => {
     const stored = walletSession.getItem('invisible_wallet_address')
@@ -387,12 +400,12 @@ export default function ReceivePage() {
               className="input-field"
               style={{ flex: 1, minWidth: 140, fontFamily: 'Inconsolata, monospace', color: 'var(--fg)', background: 'var(--card)' }}
             >
-              <option value="XLM">XLM (Native)</option>
+              <option value="XLM">XLM</option>
               {requestable.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
             <input
               type="number"
-              placeholder="Amount (optional)"
+              placeholder="Amount"
               value={requestedAmount}
               onChange={e => setRequestedAmount(e.target.value)}
               className="input-field mono"
@@ -433,19 +446,25 @@ export default function ReceivePage() {
                 ? <ContractRow address={contractAddress} />
                 : <ContractRowLater line={contract.line} />)}
 
-              {/* Testnet only, like the page it opens (docs/CCTP_DEPOSIT.md). */}
-              {networkName === 'testnet' && (
+              {comesFrom && (
                 <Link
                   href="/receive/other-chain"
                   className="vw-recv-auto"
                   style={{ background: 'var(--card)', borderColor: 'var(--line)', textDecoration: 'none' }}
                 >
                   <p className="vw-label" style={{ color: 'var(--accent)' }}>From another chain</p>
-                  <p className="vw-recv-auto__head">Bring USDC from Base Sepolia.</p>
+                  <p className="vw-recv-auto__head">
+                    Bring USDC from {comesFrom}.
+                  </p>
                   <p className="vw-recv-auto__body">
                     Circle moves it across and Veil pays the Stellar fee, so you need no XLM.
                   </p>
                 </Link>
+              )}
+              {unreachable && (
+                <p className="vw-recv-auto__body" role="status">
+                  Veil could not reach its server to ask whether USDC can come in from another chain. It will ask again.
+                </p>
               )}
 
               {/* A pointer, not a promise. This used to say incoming funds start

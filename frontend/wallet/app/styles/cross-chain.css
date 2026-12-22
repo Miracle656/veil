@@ -45,6 +45,30 @@
 .veil-progress__result { display: grid; gap: 12px; justify-self: stretch; padding: 20px 22px; border-radius: 22px; font-size: 1rem; line-height: 1.55; }
 .veil-progress__links { display: flex; flex-wrap: wrap; gap: 10px 22px; }
 
+/* The page until the browser has it (components/defi/BridgeWait.tsx): each part as tall as the one that takes its place. */
+.veil-bridgewait .is-long { width: 21em; }
+.veil-bridgewait .veil-facts .is-fact { width: 13.5em; height: 1.5em; }
+.veil-bridgewait .is-button { width: 100%; height: 52px; border-radius: 26px; }
+.veil-bridgewait .is-option { width: 100%; height: 93px; border-radius: 18px; }
+.veil-bridgewait .veil-form > div:first-child { min-height: 111px; }
+.veil-bridgewait .veil-form > div:nth-child(2) { min-height: 164px; }
+.veil-bridgewait .veil-form .veil-form__line { min-height: 24px; }
+.veil-bridgewait .veil-form > :first-child .veil-form__line { min-height: 40px; }
+.veil-bridgewait .veil-form .veil-rows > div { min-height: 39px; align-items: center; }
+.veil-bridgewait .veil-options { height: 93px; }
+.veil-bridgewait .veil-sentit { min-height: 314px; align-content: start; }
+@container (max-width: 340px) { .veil-bridgewait .veil-sentit { min-height: 402px; } }
+@container (min-width: 380px) { .veil-bridgewait .veil-form > div:nth-child(2) { min-height: 141px; } }
+@container (min-width: 520px) {
+  .veil-bridgewait .veil-form > div:nth-child(2) { min-height: 118px; }
+  .veil-bridgewait .is-option, .veil-bridgewait .veil-options { height: 74px; }
+  .veil-bridgewait .veil-sentit { min-height: 226px; }
+}
+@container (min-width: 860px) {
+  .veil-bridgewait .veil-form > div:nth-child(2) { min-height: 141px; }
+  .veil-bridgewait .veil-sentit { min-height: 181px; align-content: center; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .veil-way li[data-state='now']::after { animation: none; }
   .veil-way__stop, .veil-way button svg { transition: none; }

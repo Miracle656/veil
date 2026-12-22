@@ -1,7 +1,8 @@
 'use client'
 
 /**
- * Receive USDC from another chain, on testnet (docs/CCTP_DEPOSIT.md).
+ * Receive USDC from another chain (docs/CCTP_DEPOSIT.md): from nine test
+ * chains on testnet, and on mainnet from those Veil's server has open.
  *
  * The person's own EVM wallet, such as MetaMask, burns USDC on the chain they
  * pick through Circle's CCTP, aimed at this wallet. Circle attests the burn,
@@ -9,8 +10,22 @@
  * burn made elsewhere, or one still waiting when the page was closed, can be
  * pasted in and delivered.
  *
+ * On mainnet the USDC is real: the amount is held to Veil's limits, Veil's
+ * server is asked whether it delivers to this wallet, and the person checks
+ * the transfer before their EVM wallet is asked to send it. There it always
+ * goes to the wallet's own address (C…), and only once that wallet is on
+ * Stellar with the web wallet's own settings: one that is not there yet is set
+ * up first, at Veil's cost and once the person agrees, as that links it to this
+ * website. One made in the Android app, or that Veil cannot sign for, is never
+ * sent to. Those questions, and the delivery of a transfer sent from here,
+ * carry the wallet's passkey public key. A pasted one does not: it may be for
+ * another Veil wallet. All of it only at the web wallet's own address.
+ *
  * On screen it is the transfer, as one form, beside the stops the USDC makes on
- * its way in, which follow the transfer (components/defi/BridgeRoute.tsx).
+ * its way in, which follow the transfer (components/defi/BridgeRoute.tsx). On
+ * mainnet a transfer that has not arrived has a place of its own above the
+ * form, and what becomes of it is said there. The server cannot know the
+ * network, so it writes only a placeholder (components/defi/BridgeWait.tsx).
  */
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -19,42 +34,58 @@ import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
 import { ArrowUpRight, Check, ChevronDown, Link2 } from 'lucide-react'
 
-import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { BridgeRoute, type BridgeStage } from '@/components/defi/BridgeRoute'
+import { BridgeWait } from '@/components/defi/BridgeWait'
 import { ChainMark } from '@/components/defi/ChainMark'
 import { ChainPicker } from '@/components/defi/ChainPicker'
+import { useWalletNetwork } from '@/components/defi/OnNetwork'
+import { useDeliveryInfo } from '@/components/defi/OpenChains'
 import { Shout } from '@/components/defi/Shout'
+import { WholeAddress, useStepFocus } from '@/components/ui/Job'
 import { Pending, TokenIcon } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
-import { USDC_TESTNET_ISSUER } from '@/lib/assets'
+import { USDC_MAINNET_ISSUER, USDC_TESTNET_ISSUER } from '@/lib/assets'
 import {
+  BASE_MAINNET,
   BASE_SEPOLIA,
-  SOURCE_CHAINS,
+  MAINNET_MAX_DEPOSIT,
+  MAINNET_MIN_DEPOSIT,
   STELLAR_UNITS_PER_CCTP_UNIT,
+  VEIL_WEB_ORIGIN,
+  amountRefusal,
+  bringsToMainnet,
   fastMaxFee,
   formatStellarUsdc,
   parseUsdc,
+  sourceChains,
+  type CctpNetwork,
   type SourceChain,
 } from '@/lib/cctp'
 import {
+  DeliveryRefused,
+  checkDeliveryRecipient,
   connectEvm,
   depositRecipient,
   evmErrorMessage,
-  fetchDeliveryInfo,
   injectedEvm,
+  offeredChains,
   sendDeposit,
+  setUpWallet,
   switchToChain,
   usdcOnSource,
   waitForDelivery,
   type Delivered,
-  type DeliveryInfo,
+  type Eip1193,
   type Recipient,
 } from '@/lib/cctpDeposit'
 import { getNetwork } from '@/lib/network'
+import { WALLET_SETUP_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
+import { timeLabel } from '@/lib/timeLabel'
 import { forgetUnfinished, isEvmHash, unfinishedTransfers } from '@/lib/unfinishedTransfers'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
-type Phase = 'idle' | 'approving' | 'burning' | 'attesting' | 'delivered'
+/** `asking`: whether Veil may set the wallet up, for a transfer that has already left. */
+type Phase = 'idle' | 'asking' | 'setting-up' | 'approving' | 'burning' | 'attesting' | 'delivered'
 /**
  * How a transfer is being brought in: sent from here, picked up where an
  * earlier visit left it, or pasted. Its progress, errors and result show in
@@ -63,21 +94,44 @@ type Phase = 'idle' | 'approving' | 'burning' | 'attesting' | 'delivered'
 type Flow = 'send' | 'finish' | 'paste'
 /** A transfer that left `chain` in the transaction `hash`. */
 type Transfer = { chain: SourceChain; hash: string }
+/** A transfer to send, as the ticket stood when Send was pressed. */
+type Ticket = {
+  chain: SourceChain
+  amount: bigint
+  recipient: Recipient
+  feeBps: number | null
+  /** The wallet is not on Stellar yet: Veil sets it up before anything is sent. */
+  setUpFirst: boolean
+}
 
-const ORDER: Record<Phase, number> = { idle: -1, approving: 0, burning: 1, attesting: 2, delivered: 3 }
+const ORDER: Record<Phase, number> = { idle: -1, asking: -1, 'setting-up': 0, approving: 1, burning: 2, attesting: 3, delivered: 4 }
 /** Where the way in shows the transfer at each phase. */
 const STAGE: Record<Phase, BridgeStage> = {
   idle: 'rest',
+  asking: 'crossing',
+  'setting-up': 'rest',
   approving: 'leaving',
   burning: 'leaving',
   attesting: 'crossing',
   delivered: 'arrived',
 }
 const short = (text: string) => `${text.slice(0, 6)}…${text.slice(-6)}`
-/** A Stellar address as the sidebar writes it, so the two can be matched. */
-const shortStellar = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`
+/** A Stellar address as the sidebar writes it, so the two can be matched. The word joiner keeps it on one line. */
+const shortStellar = (address: string) => `${address.slice(0, 4)}…\u2060${address.slice(-4)}`
 /** CCTP's 6-decimal USDC units as text. */
 const usdc = (units: bigint) => formatStellarUsdc(units * STELLAR_UNITS_PER_CCTP_UNIT)
+const FAST_TAKES = 'Usually under a minute'
+/** The one address mainnet deposits work at, as it is read. */
+const MAIN_ADDRESS = VEIL_WEB_ORIGIN.replace('https://', '')
+/** Whether this refusal means that the wallet's money cannot be moved from this website. */
+const cannotMove = (code?: string) => code === 'android-wallet' || code === 'recipient-refused'
+/** The error for an address whose money could not be moved again. */
+const doNotSendTo = (address: string, why: string) =>
+  new Error(`${why} Do not send money to ${shortStellar(address)}, from here or from anywhere else.`)
+/** The same error, saying what became of the transfer it stopped. */
+const andSo = (error: unknown, then: string) => new Error(`${evmErrorMessage(error)} ${then}`)
+/** On mainnet a dropped connection is waited out like a busy server, rather than ending the wait. */
+const patientFetch = (url: string, init?: RequestInit) => fetch(url, init).catch(() => new Response(null, { status: 503 }))
 
 /** A transfer's own transaction, in its chain's explorer. */
 function SourceLink({ chain, hash }: Transfer) {
@@ -102,27 +156,54 @@ function spendingAccount(): string | null {
 }
 const walletAddress = () => walletSession.getItem('invisible_wallet_address')
 
-/** This wallet's transfers that have not arrived yet. */
-function stillCrossing(wallet: string): Transfer[] {
+/**
+ * The wallet's passkey public key as hex. On mainnet Veil's server needs it to
+ * tell that the wallet answers to this passkey, and to set it up if it is not
+ * there yet. Older versions stored it as base64, which the lock screen reads too.
+ */
+function passkeyHex(): string | null {
+  const stored = walletLocal.getItem('invisible_wallet_public_key')?.trim()
+  if (!stored) return null
+  if (/^[0-9a-fA-F]{130}$/.test(stored)) return stored
+  try {
+    const bytes = atob(stored.replace(/-/g, '+').replace(/_/g, '/'))
+    if (bytes.length === 65) return Array.from(bytes, (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+  } catch {
+    // Neither: none is sent, as for a wallet without one.
+  }
+  return null
+}
+
+/** This wallet's transfers that have not arrived yet, also from a chain Veil has closed since. */
+function stillCrossing(wallet: string, network: CctpNetwork): Transfer[] {
+  const chains = sourceChains(network)
   return unfinishedTransfers(wallet).flatMap(({ domain, hash }) => {
-    const chain = SOURCE_CHAINS.find((c) => c.domain === domain)
+    const chain = chains.find((c) => c.domain === domain)
     return chain ? [{ chain, hash }] : []
   })
 }
 
 export default function OtherChainPage() {
+  return useWalletNetwork() === null ? <BridgeWait /> : <BringIn />
+}
+
+/** The page itself, once the browser has it: it may read the network and the address it is at as it renders. */
+function BringIn() {
   const router = useRouter()
   useInactivityLock()
 
   const network = getNetwork()
-  const isTestnet = network.name === 'testnet'
+  const onMainnet = network.name === 'mainnet'
 
-  const [chain, setChain] = useState<SourceChain>(BASE_SEPOLIA)
+  const [picked, setPicked] = useState<SourceChain>(onMainnet ? BASE_MAINNET : BASE_SEPOLIA)
   const [picking, setPicking] = useState(false)
   const [recipient, setRecipient] = useState<Recipient | null>(null)
-  const [info, setInfo] = useState<DeliveryInfo | null | undefined>(undefined)
   // null until the browser has been asked.
   const [hasEvm, setHasEvm] = useState<boolean | null>(null)
+  // On mainnet, whether this page is anywhere but at the web wallet's own address.
+  const elsewhere = onMainnet && !bringsToMainnet(window.location.origin)
+  // Asked once there is a wallet here to bring the USDC to.
+  const { info, unreachable } = useDeliveryInfo(hasEvm === null || elsewhere ? null : network.name)
   const [evmAccount, setEvmAccount] = useState<string | null>(null)
   // undefined while it is being read, null if it could not be.
   const [evmUsdc, setEvmUsdc] = useState<bigint | null | undefined>(undefined)
@@ -130,6 +211,13 @@ export default function OtherChainPage() {
   const [fast, setFast] = useState(true)
   const [pasted, setPasted] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
+  // Whether Veil had to set the wallet up on this run.
+  const [settingUp, setSettingUp] = useState(false)
+  // What to do with the person's answer, while they are asked whether Veil may.
+  const answer = useRef<((yes: boolean) => void) | null>(null)
+  // What is sent to this wallet cannot be moved from this website: it was made
+  // in the Android app, or has settings Veil cannot sign for.
+  const [stuckHere, setStuckHere] = useState(false)
   // The transfer the progress is about. Its chain need not be the ticket's.
   const [moving, setMoving] = useState<Transfer | null>(null)
   const [waiting, setWaiting] = useState<string | null>(null)
@@ -140,32 +228,50 @@ export default function OtherChainPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [flow, setFlow] = useState<Flow | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // When Veil will try a delivery that failed again.
+  const [retryAt, setRetryAt] = useState<Date | null>(null)
   const [copied, setCopied] = useState(false)
+  // On mainnet, the transfer the person is checking before their EVM wallet is asked anything.
+  const [confirming, setConfirming] = useState<Ticket | null>(null)
+  const part = useStepFocus<HTMLElement>(confirming ? 'confirm' : 'form')
+  // Counts the times a transfer went on to the place above the form, to take the keyboard there with it.
+  const [putAbove, setPutAbove] = useState(0)
+  const earlierPart = useStepFocus<HTMLElement>(String(putAbove))
 
   useEffect(() => {
     const wallet = walletAddress()
     if (!wallet) { router.replace('/lock'); return }
-    if (!isTestnet) return
     setHasEvm(injectedEvm() !== null)
-    setUnfinished(stillCrossing(wallet))
-    void fetchDeliveryInfo().then(setInfo)
+    setUnfinished(stillCrossing(wallet, network.name))
+    // On mainnet always the wallet's own address: Veil delivers only to Veil wallets there.
     void depositRecipient({
       spending: spendingAccount(),
       wallet,
       horizonUrl: network.horizonUrl,
-      usdcIssuer: USDC_TESTNET_ISSUER,
+      usdcIssuer: network.name === 'mainnet' ? USDC_MAINNET_ISSUER : USDC_TESTNET_ISSUER,
+      network: network.name,
     }).then(setRecipient)
-  }, [router, isTestnet, network.horizonUrl])
+  }, [router, network.name, network.horizonUrl])
 
+  // On mainnet, the chains Veil's server lists, and until it has answered only the one shown.
+  const chains = !onMainnet ? sourceChains('testnet') : info ? offeredChains(info) : [picked]
+  const chain = chains.find((c) => c.domain === picked.domain) ?? chains[0] ?? picked
   const feeBps = info?.sources.find((s) => s.domain === chain.domain)?.fastFeeBps ?? null
   const useFast = chain.fast && fast && feeBps !== null
   const amount = parseUsdc(amountText)
+  // Mainnet's launch limits. Testnet has none.
+  const limit = amount === null ? null : amountRefusal(amount, network.name)
   const delivering = info !== null && info !== undefined
+  const isOpen = (from: SourceChain) => chains.some((c) => c.domain === from.domain)
+  // Mainnet shows no form while Veil's server does not deliver there, nor at any other address.
+  const closed = onMainnet && (elsewhere || info === null || chains.length === 0)
   // Circle's fee is quoted by the server; until it answers, Fast waits for it.
   const quoting = chain.fast && fast && info === undefined
   const circleFee = amount !== null && useFast ? fastMaxFee(amount, feeBps) : 0n
   const arrives = amount === null ? null : amount - circleFee
   const arrivesText = arrives !== null && arrives > 0n ? usdc(arrives) : '0'
+  /** What Max fills in: all of it, but on mainnet no more than one transfer may carry. */
+  const most = (held: bigint) => (onMainnet && held > MAINNET_MAX_DEPOSIT ? MAINNET_MAX_DEPOSIT : held)
 
   const clear = () => {
     setPhase('idle')
@@ -173,6 +279,9 @@ export default function OtherChainPage() {
     setResult(null)
     setWaiting(null)
     setMoving(null)
+    setConfirming(null)
+    setSettingUp(false)
+    setRetryAt(null)
   }
 
   const run = async (owner: Flow, what: string, work: (wallet: string) => Promise<void>) => {
@@ -186,29 +295,108 @@ export default function OtherChainPage() {
     } catch (e) {
       setPhase('idle')
       setError(evmErrorMessage(e))
+      if (e instanceof DeliveryRefused && e.retryAt) setRetryAt(e.retryAt)
+      if (owner === 'send' && e instanceof DeliveryRefused && cannotMove(e.code)) setStuckHere(true)
     } finally {
       setBusy(null)
-      setUnfinished(stillCrossing(wallet))
+      setUnfinished(stillCrossing(wallet, network.name))
     }
   }
 
-  /** Ask Veil to deliver a transfer. False if it is still crossing when the wait is stopped or has been long enough. */
-  const deliver = async (wallet: string, transfer: Transfer) => {
+  /**
+   * Whether this wallet is on Stellar mainnet and this website can sign for it,
+   * asked of Veil's server. False when it only has to be set up first. Throws
+   * when nothing may be sent to it, or not from the chain `from`.
+   */
+  const isSetUp = async (address: string, from?: SourceChain): Promise<boolean> => {
+    const verdict = await checkDeliveryRecipient(address, network.name, undefined, passkeyHex(), from?.domain)
+    setStuckHere(!verdict.ok && !verdict.setup && cannotMove(verdict.code ?? 'recipient-refused'))
+    if (verdict.ok) return true
+    if (verdict.setup) return false
+    // The chain, where the wallet was made, or this browser: nothing is wrong with the address.
+    if (verdict.code) throw new Error(verdict.reason)
+    throw doNotSendTo(address, verdict.reason)
+  }
+
+  /** Have Veil set this wallet up on Stellar, and see it there before anything goes to it. */
+  const setUp = async (address: string) => {
+    setSettingUp(true)
+    setPhase('setting-up')
+    try {
+      await setUpWallet(address, passkeyHex() ?? '')
+    } catch (e) {
+      if (e instanceof DeliveryRefused && cannotMove(e.code)) setStuckHere(true)
+      // It is there, with settings Veil cannot sign for.
+      if (e instanceof DeliveryRefused && e.code === 'recipient-refused') throw doNotSendTo(address, e.message)
+      throw e
+    }
+    if (await isSetUp(address)) return
+    throw new Error('Veil set your wallet up, but cannot see it on Stellar yet. Try again in a few seconds.')
+  }
+
+  /** Ask the person whether Veil may set this wallet up, for a transfer that has left already. */
+  const maySetUp = async () => {
+    setPhase('asking')
+    const yes = await new Promise<boolean>((resolve) => {
+      answer.current = resolve
+    })
+    answer.current = null
+    return yes
+  }
+
+  /**
+   * Ask Veil to deliver a transfer. False if it is still crossing when the wait
+   * is stopped or has been long enough, or when the wallet it is for has to be
+   * set up first and the person would rather not. `walletKey` is left out for a
+   * pasted one, which may be for another Veil wallet.
+   */
+  const deliver = async (wallet: string, transfer: Transfer, walletKey: string | null) => {
     setMoving(transfer)
-    setPhase('attesting')
-    stop.current = new AbortController()
-    setStopping(false)
-    const done = await waitForDelivery(wallet, { domain: transfer.chain.domain, hash: transfer.hash }, setWaiting, {
-      signal: stop.current.signal,
+    const wait = () => {
+      setPhase('attesting')
+      stop.current = new AbortController()
+      setStopping(false)
+      return waitForDelivery(wallet, { domain: transfer.chain.domain, hash: transfer.hash }, setWaiting, {
+        signal: stop.current.signal,
+        network: network.name,
+        walletKey,
+        fetchImpl: onMainnet ? patientFetch : undefined,
+      })
+    }
+    const done = await wait().catch(async (e: unknown) => {
+      if (!(e instanceof DeliveryRefused) || e.code !== 'recipient-refused' || !e.recipient) throw e
+      if (e.recipient !== wallet) throw andSo(e, `The transfer is for ${shortStellar(e.recipient)}.`)
+      // For this wallet, which may only have to be set up.
+      setWaiting(null)
+      if (!(await isSetUp(wallet))) {
+        if (!(await maySetUp())) return null
+        await setUp(wallet).catch((why: unknown) => {
+          throw andSo(why, 'Your transfer has not been delivered yet.')
+        })
+      }
+      return wait()
     })
     setResult(done)
     setPhase(done ? 'delivered' : 'idle')
     return done !== null
   }
 
-  /** Deliver one that is remembered: if it is still crossing, its note under the ticket says so. */
+  /**
+   * Deliver one sent from here. If it does not arrive, its note says so: under
+   * the ticket, or on mainnet above the form, where it can be asked for again.
+   */
   const bringIn = async (wallet: string, transfer: Transfer) => {
-    if (!(await deliver(wallet, transfer))) clear()
+    let arrived = false
+    try {
+      arrived = await deliver(wallet, transfer, passkeyHex())
+      if (!arrived) clear()
+    } finally {
+      if (onMainnet && !arrived) {
+        setFlow('finish')
+        setUnfinished(stillCrossing(wallet, network.name))
+        setPutAbove((times) => times + 1)
+      }
+    }
   }
 
   const onStop = () => {
@@ -231,7 +419,7 @@ export default function OtherChainPage() {
   const onPickChain = (next: SourceChain) => {
     setPicking(false)
     if (next.domain === chain.domain) return
-    setChain(next)
+    setPicked(next)
     // What the ticket said was about a transfer from the chain before.
     clear()
     if (!evmAccount) return
@@ -249,34 +437,65 @@ export default function OtherChainPage() {
     })
   }
 
+  /** Approve and burn on the source chain, once the wallet it is for is there, then wait for Veil to deliver it. */
+  const burn = async (wallet: string, provider: Eip1193, ticket: Ticket) => {
+    const { chain, amount, recipient } = ticket
+    const from = await connectEvm(provider)
+    await switchToChain(provider, chain)
+    const held = await usdcOnSource(provider, chain, from)
+    setEvmAccount(from)
+    setEvmUsdc(held)
+    if (held < amount) throw new Error(`Your EVM wallet holds ${usdc(held)} USDC on ${chain.name}, less than ${usdc(amount)}.`)
+    if (ticket.setUpFirst) {
+      await setUp(recipient.address).catch((why: unknown) => {
+        throw andSo(why, `Nothing was sent from ${chain.name}.`)
+      })
+      setPhase('idle')
+      // That took a while, and the EVM wallet may have been moved meanwhile.
+      await switchToChain(provider, chain)
+    }
+
+    const sent = await sendDeposit({
+      provider,
+      chain,
+      from,
+      wallet,
+      recipient: recipient.address,
+      amount,
+      feeBps: ticket.feeBps,
+      network: network.name,
+      walletKey: passkeyHex(),
+      onStep: (step, hash) => {
+        setPhase(step)
+        if (hash) setMoving({ chain, hash })
+      },
+    })
+    void usdcOnSource(provider, chain, from).then(setEvmUsdc, () => setEvmUsdc(null))
+    await bringIn(wallet, { chain, hash: sent })
+  }
+
   const onSend = () =>
-    run('send', 'send', async (wallet) => {
+    run('send', onMainnet ? 'check' : 'send', async (wallet) => {
       const provider = injectedEvm()
       if (!provider || !recipient) return
       if (amount === null) throw new Error('Type an amount of USDC, such as 1 or 2.5.')
-      const from = await connectEvm(provider)
-      await switchToChain(provider, chain)
-      const held = await usdcOnSource(provider, chain, from)
-      setEvmAccount(from)
-      setEvmUsdc(held)
-      if (held < amount) throw new Error(`Your EVM wallet holds ${usdc(held)} USDC on ${chain.name}, less than ${usdc(amount)}.`)
+      const ticket = { chain, amount, recipient, feeBps: useFast ? feeBps : null, setUpFirst: false }
+      if (!onMainnet) return burn(wallet, provider, ticket)
 
-      const sent = await sendDeposit({
-        provider,
-        chain,
-        from,
-        wallet,
-        recipient: recipient.address,
-        amount,
-        feeBps: useFast ? feeBps : null,
-        onStep: (step, hash) => {
-          setPhase(step)
-          if (hash) setMoving({ chain, hash })
-        },
-      })
-      void usdcOnSource(provider, chain, from).then(setEvmUsdc, () => setEvmUsdc(null))
-      await bringIn(wallet, { chain, hash: sent })
+      // Real money: refuse what Veil would not deliver, then let the person check it, before the EVM wallet is asked.
+      const refusal = amountRefusal(amount, network.name)
+      if (refusal) throw new Error(refusal)
+      setConfirming({ ...ticket, setUpFirst: !(await isSetUp(recipient.address, chain)) })
     })
+
+  const onConfirm = () => {
+    const ticket = confirming
+    if (!ticket) return
+    void run('send', 'send', async (wallet) => {
+      const provider = injectedEvm()
+      if (provider) await burn(wallet, provider, ticket)
+    })
+  }
 
   const onFinish = (left: Transfer) => void run('finish', 'finish', (wallet) => bringIn(wallet, left))
 
@@ -284,7 +503,7 @@ export default function OtherChainPage() {
     const wallet = walletAddress()
     if (!wallet) return
     forgetUnfinished(wallet, hash)
-    setUnfinished(stillCrossing(wallet))
+    setUnfinished(stillCrossing(wallet, network.name))
     if (moving?.hash === hash) clear()
   }
 
@@ -293,7 +512,7 @@ export default function OtherChainPage() {
     return run('paste', 'paste', async (wallet) => {
       const hash = pasted.trim()
       if (!isEvmHash(hash)) throw new Error(`Paste a ${chain.name} transaction hash: 0x and 64 letters and digits.`)
-      await deliver(wallet, { chain, hash })
+      await deliver(wallet, { chain, hash }, null)
     })
   }
 
@@ -312,14 +531,20 @@ export default function OtherChainPage() {
     address === spendingAccount() ? 'your spending account' : address === walletAddress() ? 'your wallet address' : null
   const who = (address: string) => ours(address) ?? short(address)
 
-  const inFlight = phase === 'approving' || phase === 'burning' || phase === 'attesting'
+  const inFlight = phase === 'setting-up' || phase === 'approving' || phase === 'burning' || phase === 'attesting'
   const steps = [
+    'Veil sets your wallet up on Stellar',
     'Allow Circle to take the USDC, in your EVM wallet',
     `Send it from ${(moving?.chain ?? chain).name}`,
     'Circle confirms it, and Veil delivers it on Stellar',
   ]
   // A transfer not sent from here just now left its chain already: only the last step is still to come.
-  const firstStep = flow === 'send' ? 0 : 2
+  const firstStep = flow === 'send' ? 1 : 3
+
+  const locked = busy !== null
+  // On mainnet, one left from before is finished in a place of its own above the form.
+  const finishing = onMainnet && flow === 'finish' ? moving : null
+  const stillListed = finishing !== null && unfinished.some((left) => left.hash === finishing.hash)
 
   /** Progress, error and result of the flow, shown where it started. */
   const status = (
@@ -327,7 +552,7 @@ export default function OtherChainPage() {
       {inFlight && (
         <ol>
           {steps.map((step, i) => {
-            if (i < firstStep) return null
+            if (i === 0 ? !settingUp : i < firstStep) return null
             const state = ORDER[phase] > i ? 'done' : ORDER[phase] === i ? 'now' : 'later'
             return (
               <li key={step} data-state={state}>
@@ -349,6 +574,25 @@ export default function OtherChainPage() {
           {!inFlight && ' Check the chain, or try again later.'}
         </p>
       )}
+      {phase === 'asking' && (
+        <div className="veil-form__part">
+          <p>
+            Your wallet is not on Stellar yet. Veil sets it up before it delivers this, and pays for it. It can take
+            half a minute.
+          </p>
+          <p role="note" className="veil-note">
+            {WALLET_SETUP_LIMITATION_MESSAGE}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="veil-btn veil-btn--sm" onClick={() => answer.current?.(true)}>
+              Set it up &amp; deliver
+            </button>
+            <button type="button" className="veil-btn veil-btn--sm veil-btn--line" onClick={() => answer.current?.(false)}>
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
       {phase === 'attesting' && (
         <button type="button" className="veil-btn veil-btn--sm veil-btn--line" disabled={stopping} onClick={onStop}>
           {stopping ? 'Stopping…' : 'Stop waiting'}
@@ -358,6 +602,12 @@ export default function OtherChainPage() {
       {error && (
         <p className="veil-error" role="alert">
           {error}
+          {retryAt && (
+            <>
+              {' '}Veil can try it again from <time dateTime={retryAt.toISOString()}>{timeLabel(retryAt.getTime())}</time>.
+              {flow === 'paste' && ' Paste it again then.'}
+            </>
+          )}
         </p>
       )}
 
@@ -370,8 +620,9 @@ export default function OtherChainPage() {
           </p>
           {result.recipient === walletAddress() && (
             <p className="veil-small">
-              Home shows it in your wallet address and offers to move it to your spending account, where Send, Swap and
-              Pay can use it.
+              {result.android
+                ? 'This wallet was made in the Android app, so open the app to move it.'
+                : 'Home shows it in your wallet address and offers to move it to your spending account, where Send, Swap and Pay can use it.'}
             </p>
           )}
           <p className="veil-progress__links">
@@ -382,7 +633,7 @@ export default function OtherChainPage() {
             )}
             {result.status === 'delivered' && (
               <a
-                href={`https://stellar.expert/explorer/testnet/tx/${result.hash}`}
+                href={`https://stellar.expert/explorer/${onMainnet ? 'public' : 'testnet'}/tx/${result.hash}`}
                 target="_blank"
                 rel="noreferrer"
                 className="veil-link"
@@ -394,7 +645,7 @@ export default function OtherChainPage() {
         </div>
       )}
 
-      {moving && (
+      {moving && !stillListed && (
         <p className="veil-small">
           {moving.chain.name} transaction <SourceLink {...moving} />
         </p>
@@ -402,12 +653,42 @@ export default function OtherChainPage() {
     </div>
   )
 
-  const locked = busy !== null
+  /** A transfer that has not arrived, and what can be done about it. */
+  const waitingFor = (left: Transfer) => (
+    <>
+      <p>
+        Your transfer from {left.chain.name} has not arrived yet: <SourceLink {...left} />
+      </p>
+      {delivering && !isOpen(left.chain) && (
+        <p>Veil is not delivering from {left.chain.name} right now. You can deliver it from here once it does.</p>
+      )}
+      {!(locked && finishing?.hash === left.hash) && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="veil-btn veil-btn--sm"
+            disabled={locked || !delivering || !isOpen(left.chain)}
+            onClick={() => onFinish(left)}
+          >
+            Deliver it now
+          </button>
+          <button
+            type="button"
+            className="veil-btn veil-btn--sm veil-btn--line"
+            disabled={locked}
+            onClick={() => onForget(left)}
+          >
+            Forget it
+          </button>
+        </div>
+      )}
+    </>
+  )
 
   // Circle's times are for its part (developers.circle.com, finality and block
   // confirmations); Veil's delivery on Stellar takes a few seconds more.
   const speeds = [
-    { isFast: true, name: 'Fast', takes: 'Usually under a minute' },
+    { isFast: true, name: 'Fast', takes: FAST_TAKES },
     { isFast: false, name: 'Standard', takes: chain.standard },
   ]
   // The buttons that open the picker stay focusable while locked: a disabled one would drop the focus it holds.
@@ -426,6 +707,10 @@ export default function OtherChainPage() {
     info === null ? (
       <p className="veil-form__part" role="status">
         This server does not deliver deposits from other chains, so nothing sent here would arrive.
+      </p>
+    ) : unreachable ? (
+      <p className="veil-form__part" role="status">
+        Veil could not reach its server, so nothing can be sent or delivered yet. It will ask again.
       </p>
     ) : hasEvm === false ? (
       <div className="veil-form__part">
@@ -446,23 +731,27 @@ export default function OtherChainPage() {
       <button
         type="button"
         className="btn-gold"
-        disabled={locked || arrives === null || arrives <= 0n || !recipient || !delivering}
+        disabled={locked || arrives === null || arrives <= 0n || !recipient || !delivering || limit !== null}
         onClick={onSend}
       >
         {busy === 'send'
-          ? 'Sending…'
-          : busy === 'switch'
-            ? `Switching to ${chain.name}…`
-            : `Send ${amount === null ? '' : `${usdc(amount)} `}USDC to Veil`}
+          ? phase === 'setting-up'
+            ? 'Setting up…'
+            : 'Sending…'
+          : busy === 'check'
+            ? 'Checking…'
+            : busy === 'switch'
+              ? `Switching to ${chain.name}…`
+              : `Send ${amount === null ? '' : `${usdc(amount)} `}USDC to Veil`}
       </button>
     )
 
   const form = (
     <section
+      ref={part}
       aria-labelledby="bridge-ticket"
-      data-area="form"
       className="veil-form on-sand"
-      data-long={Math.max(amountText.length, arrivesText.length) > 10 || undefined}
+      data-long={Math.max(amountText.length, arrivesText.length) > 9 || undefined}
     >
       <h2 id="bridge-ticket" className="sr-only">
         Your transfer
@@ -506,12 +795,18 @@ export default function OtherChainPage() {
               {evmUsdc === undefined ? <Pending /> : evmUsdc === null ? 'Balance not read' : `${usdc(evmUsdc)} USDC`}
             </span>
             {evmUsdc ? (
-              <button type="button" className="veil-inline" disabled={locked} onClick={() => setAmountText(usdc(evmUsdc))}>
+              <button
+                type="button"
+                className="veil-inline"
+                disabled={locked}
+                onClick={() => setAmountText(usdc(most(evmUsdc)))}
+              >
                 Max
               </button>
             ) : null}
           </div>
         ) : null}
+        {limit && <p className="veil-error mt-3">{limit}</p>}
       </div>
 
       <div>
@@ -537,8 +832,8 @@ export default function OtherChainPage() {
             </>
           ) : (
             <>
-              In your wallet address <b className="veil-mono">{shortStellar(recipient.address)}</b>. Home then offers to
-              move it to your spending account.
+              In your wallet address <b className="veil-mono">{shortStellar(recipient.address)}</b>.
+              {!stuckHere && ' Home then offers to move it to your spending account.'}
             </>
           )}
         </p>
@@ -590,7 +885,7 @@ export default function OtherChainPage() {
         </div>
         <div>
           <dt>Gas on {chain.name}</dt>
-          <dd>Test {chain.gas.symbol}, from your EVM wallet</dd>
+          <dd>{onMainnet ? chain.gas.symbol : `Test ${chain.gas.symbol}`}, from your EVM wallet</dd>
         </div>
       </dl>
 
@@ -601,30 +896,147 @@ export default function OtherChainPage() {
       <div>
         {action}
         <div aria-live="polite">
-          {!locked &&
+          {!onMainnet &&
+            !locked &&
             unfinished.map((left) => (
               <div key={left.hash} className="veil-form__part mt-[22px]">
-                <p>
-                  Your transfer from {left.chain.name} has not arrived yet: <SourceLink {...left} />
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="veil-btn veil-btn--sm"
-                    disabled={!delivering}
-                    onClick={() => onFinish(left)}
-                  >
-                    Deliver it now
-                  </button>
-                  <button type="button" className="veil-btn veil-btn--sm veil-btn--line" onClick={() => onForget(left)}>
-                    Forget it
-                  </button>
-                </div>
+                {waitingFor(left)}
               </div>
             ))}
         </div>
       </div>
-      {(flow === 'send' || flow === 'finish') && status}
+      {(flow === 'send' || (flow === 'finish' && !onMainnet)) && status}
+    </section>
+  )
+
+  /** On mainnet, above the form: the transfers that have not arrived, and what came of the one just finished. */
+  const earlier = (unfinished.length > 0 || finishing) && (
+    <section ref={earlierPart} aria-labelledby="bridge-earlier" className="veil-form on-sand mb-5">
+      <h2 id="bridge-earlier" className="veil-h3">
+        {unfinished.length > 1 ? 'Your earlier transfers' : 'Your earlier transfer'}
+      </h2>
+      {finishing && !stillListed && status}
+      {unfinished.map((left) => (
+        <div key={left.hash} className="veil-form__part">
+          {waitingFor(left)}
+          {finishing?.hash === left.hash && status}
+        </div>
+      ))}
+    </section>
+  )
+
+  // At most Circle's quoted fee is taken, so at least the rest arrives.
+  const confirmFee =
+    confirming && confirming.feeBps !== null ? fastMaxFee(confirming.amount, confirming.feeBps) : null
+
+  /** On mainnet, in the form's place: the whole transfer, to check before the EVM wallet is asked. */
+  const confirmation = confirming && (
+    <section ref={part} aria-labelledby="bridge-check" className="veil-form on-sand">
+      <h2 id="bridge-check" className="veil-h2">
+        Check it, then send
+      </h2>
+      <p className="veil-form__said">
+        {usdc(confirming.amount)} <span>USDC</span>
+      </p>
+      <dl className="veil-rows">
+        <div>
+          <dt>From</dt>
+          <dd>{confirming.chain.name}</dd>
+        </div>
+        <div>
+          <dt>Speed</dt>
+          <dd>
+            {confirmFee === null ? 'Standard' : 'Fast'}
+            <span className="veil-form__aside">{confirmFee === null ? confirming.chain.standard : FAST_TAKES}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Circle&apos;s fee</dt>
+          <dd>{confirmFee === null ? 'None' : `Up to ${usdc(confirmFee)} USDC`}</dd>
+        </div>
+        <div>
+          <dt>You receive</dt>
+          <dd>
+            {confirmFee === null
+              ? `${usdc(confirming.amount)} USDC`
+              : `At least ${usdc(confirming.amount - confirmFee)} USDC`}
+          </dd>
+        </div>
+        <div>
+          <dt>To</dt>
+          <dd>
+            <p className="mb-1">
+              {confirming.recipient.kind === 'spending' ? 'Your spending account' : 'Your wallet address'}
+            </p>
+            <WholeAddress value={confirming.recipient.address} />
+          </dd>
+        </div>
+        {confirming.setUpFirst && (
+          <div>
+            <dt>Before that</dt>
+            <dd>
+              Veil sets your wallet up
+              <span className="veil-form__aside">Veil pays for it</span>
+              <span className="veil-form__aside">It can take half a minute</span>
+            </dd>
+          </div>
+        )}
+      </dl>
+      {confirming.setUpFirst && (
+        <p role="note" className="veil-note">
+          {WALLET_SETUP_LIMITATION_MESSAGE}
+        </p>
+      )}
+      <div className="veil-form__go">
+        <button type="button" className="btn-gold" onClick={onConfirm}>
+          Confirm &amp; send
+        </button>
+        <button type="button" className="btn-ghost" onClick={() => setConfirming(null)}>
+          Back
+        </button>
+        <p className="veil-hint">
+          {confirming.setUpFirst ? 'Your EVM wallet asks you after that' : 'Your EVM wallet asks you next'}. Once it is
+          sent, it cannot be undone.
+        </p>
+      </div>
+    </section>
+  )
+
+  /** On mainnet, in the form's place while Veil's server does not deliver there. */
+  const closedNotice = (
+    <section aria-labelledby="bridge-closed" data-area="form" className="veil-form on-sand">
+      <h2 id="bridge-closed" className="veil-h2">
+        Closed on mainnet
+      </h2>
+      <p className="veil-text" role="status">
+        Veil is not bringing in USDC from other chains on mainnet right now, so nothing can be sent from here.
+      </p>
+      {unfinished.map((left) => (
+        <p key={left.hash} className="veil-small">
+          Your transfer from {left.chain.name} has not arrived yet: <SourceLink {...left} />
+        </p>
+      ))}
+    </section>
+  )
+
+  /** On mainnet, in the form's place when this page is not at the web wallet's own address. */
+  const elsewhereNotice = (
+    <section aria-labelledby="bridge-elsewhere" data-area="form" className="veil-form on-sand">
+      <h2 id="bridge-elsewhere" className="veil-h2">
+        Open Veil at {MAIN_ADDRESS}
+      </h2>
+      <p className="veil-text">
+        On mainnet, Veil brings in USDC from other chains only there, so nothing can be sent from here.
+      </p>
+      <a href={`${VEIL_WEB_ORIGIN}/receive/other-chain`} className="veil-link justify-self-start">
+        Go to {MAIN_ADDRESS}
+      </a>
+      {unfinished.map((left) => (
+        <p key={left.hash} className="veil-small">
+          Your transfer from {left.chain.name} has not arrived yet: <SourceLink {...left} />. Paste it there to have it
+          delivered.
+        </p>
+      ))}
     </section>
   )
 
@@ -633,45 +1045,62 @@ export default function OtherChainPage() {
       <div className="veil-job">
         <header data-area="words">
           <Shout lines={['Bring in', 'USDC *']} thing="USDC" />
-          <p className="veil-lead">From {chain.name} to this wallet. You need no XLM.</p>
-          <ul className="veil-facts">
-            <li>Circle moves it with CCTP</li>
-            <li>Test USDC, which has no value</li>
-          </ul>
+          {/* While nothing can be sent from here, nothing says how. */}
+          {!closed && (
+            <>
+              <p className="veil-lead">From {chain.name} to this wallet. You need no XLM.</p>
+              <ul className="veil-facts">
+                <li>Circle moves it with CCTP</li>
+                <li>
+                  {onMainnet
+                    ? `Real USDC, ${usdc(MAINNET_MIN_DEPOSIT)} to ${usdc(MAINNET_MAX_DEPOSIT)} at a time`
+                    : 'Test USDC, which has no value'}
+                </li>
+              </ul>
+            </>
+          )}
         </header>
 
-        {isTestnet ? (
-          form
+        {elsewhere ? (
+          elsewhereNotice
+        ) : closed ? (
+          closedNotice
         ) : (
-          <section aria-labelledby="bridge-mainnet" data-area="form" className="veil-form on-sand">
-            <h2 id="bridge-mainnet" className="veil-h2">
-              On testnet only for now
-            </h2>
-            <p className="veil-text">
-              Deposits from other chains do not work on mainnet yet. Switch the wallet to testnet to try one with test
-              money.
-            </p>
-            <NetworkSwitcher />
-          </section>
+          <div data-area="form">
+            {onMainnet && <div aria-live="polite">{!confirming && earlier}</div>}
+            {confirmation ?? form}
+          </div>
         )}
 
-        <BridgeRoute
-          stage={STAGE[phase]}
-          from={phase !== 'idle' && moving ? moving.chain : chain}
-          onPick={isTestnet ? choose : undefined}
-          locked={locked}
-        />
+        {!closed && (
+          <BridgeRoute
+            stage={phase === 'setting-up' && moving ? 'crossing' : STAGE[phase]}
+            from={phase !== 'idle' && moving ? moving.chain : chain}
+            onPick={choose}
+            locked={locked}
+          />
+        )}
       </div>
 
-      {isTestnet && (
+      {!closed && (
         <section aria-labelledby="bridge-paste" className="veil-sentit">
           <div>
             <h2 id="bridge-paste" className="veil-h2">
               Already sent it?
             </h2>
             <p className="veil-text">
-              Paste the {chain.name} transaction of a transfer to Stellar, made here or anywhere else, and Veil delivers it
-              to the address it names.
+              {onMainnet ? (
+                <>
+                  Paste the {chain.name} transaction of a transfer of {usdc(MAINNET_MIN_DEPOSIT)} USDC or more, made here
+                  or anywhere else. Veil delivers it if it is to this wallet, or to another Veil wallet already set up on
+                  Stellar.
+                </>
+              ) : (
+                <>
+                  Paste the {chain.name} transaction of a transfer to Stellar, made here or anywhere else, and Veil
+                  delivers it to the address it names.
+                </>
+              )}
             </p>
           </div>
           <form onSubmit={onPaste}>
@@ -698,15 +1127,23 @@ export default function OtherChainPage() {
               className="input-field mono"
             />
             <button type="submit" className="veil-btn" disabled={locked || !pasted.trim() || !delivering}>
-              {busy === 'paste' ? 'Delivering…' : 'Deliver it'}
+              {busy === 'paste' && phase !== 'asking' ? 'Delivering…' : 'Deliver it'}
             </button>
           </form>
           {flow === 'paste' && status}
         </section>
       )}
 
-      {isTestnet && (
-        <ChainPicker open={picking} current={chain} info={info} onPick={onPickChain} onClose={() => setPicking(false)} />
+      {!closed && (
+        <ChainPicker
+          open={picking}
+          chains={chains}
+          current={chain}
+          info={info}
+          network={network.name}
+          onPick={onPickChain}
+          onClose={() => setPicking(false)}
+        />
       )}
     </div>
   )

@@ -3,6 +3,7 @@
  * colour with the thing at work, three points, and what is true of it today.
  * Until a feature works on testnet from this wallet, its page says plainly that
  * it is not built, and points to whatever in the wallet does part of the job.
+ * One that also runs on mainnet says what is true on the network the wallet is on.
  */
 import type { CSSProperties } from 'react'
 import Link from 'next/link'
@@ -10,6 +11,7 @@ import { notFound } from 'next/navigation'
 import { ArrowUpRight } from 'lucide-react'
 
 import { FeaturePiece } from '@/components/defi/FeaturePiece'
+import { OnNetwork } from '@/components/defi/OnNetwork'
 import {
   PerpsFees,
   PerpsLiveProvider,
@@ -33,10 +35,11 @@ const enter = (step: number) => ({ '--d': step }) as CSSProperties
 /** The colour each one is told in: sand moves money, lilac is the agent. Perps is gold (PerpsPanel). */
 const GROUND: Record<string, string> = { 'cross-chain': 'on-sand', 'agent-limits': 'on-lilac', yield: 'on-teal' }
 
-const BLOCK: Record<string, { title: string; text: string }> = {
+const BLOCK: Record<string, { title: string; mainnet?: string; text: string }> = {
   'cross-chain': {
     title: 'Nine test chains to come from',
-    text: 'Pick the one your USDC is on. Circle destroys it there and issues the same amount on Stellar.',
+    mainnet: 'The chains open now',
+    text: 'Pick the one your USDC is on. Circle destroys it there and issues it on Stellar, less its fee if you choose Fast.',
   },
   'agent-limits': {
     title: 'The wallet decides, not the agent',
@@ -54,12 +57,22 @@ export default async function DefiFeaturePage({ params }: { params: Promise<{ fe
   const screen = workingScreen(feature)
   const perps = feature.slug === 'perps'
   const block = BLOCK[feature.slug]
+  const mainnet = feature.works?.mainnet
+  const testnetFacts = (
+    <>
+      <li>Runs on Stellar’s testnet</li>
+      <li>Test dollars only</li>
+      <li>{mainnet ? 'On mainnet, open only while Veil delivers there' : 'Mainnet is not built yet'}</li>
+    </>
+  )
 
   const page = (
     <div className="veil-feature">
       <header className="veil-hero">
         <Shout lines={feature.headline} thing={feature.thing} />
-        <p className="veil-lead veil-enter" style={enter(1)}>{feature.plan}</p>
+        <p className="veil-lead veil-enter" style={enter(1)}>
+          {mainnet ? <OnNetwork testnet={feature.plan} mainnet={mainnet.plan} /> : feature.plan}
+        </p>
         <div className="veil-hero__go veil-enter" style={enter(2)}>
           {screen && feature.works ? <Link href={screen} className="veil-btn">{feature.works.label}</Link> : null}
           {feature.meanwhile ? (
@@ -73,12 +86,10 @@ export default async function DefiFeaturePage({ params }: { params: Promise<{ fe
               <li>Not built yet</li>
               <li>Nothing here to try yet</li>
             </>
+          ) : mainnet ? (
+            <OnNetwork testnet={testnetFacts} mainnet={mainnet.facts.map((fact) => <li key={fact}>{fact}</li>)} />
           ) : (
-            <>
-              <li>Runs on Stellar’s testnet</li>
-              <li>Test dollars only</li>
-              <li>Mainnet is not built yet</li>
-            </>
+            testnetFacts
           )}
         </ul>
       </header>
@@ -97,7 +108,9 @@ export default async function DefiFeaturePage({ params }: { params: Promise<{ fe
           className={`veil-panel veil-panel--center ${GROUND[feature.slug] ?? 'on-sand'}`}
           aria-labelledby="feature-block"
         >
-          <h2 id="feature-block" className="veil-h2">{block.title}</h2>
+          <h2 id="feature-block" className="veil-h2">
+            {block.mainnet ? <OnNetwork testnet={block.title} mainnet={block.mainnet} /> : block.title}
+          </h2>
           <p className="veil-text">{block.text}</p>
           <FeaturePiece slug={feature.slug} whole />
         </section>
@@ -116,7 +129,7 @@ export default async function DefiFeaturePage({ params }: { params: Promise<{ fe
 
       {feature.works ? (
         <p className="veil-text veil-today">
-          {feature.works.now}
+          {mainnet ? <OnNetwork testnet={feature.works.now} mainnet={mainnet.now} /> : feature.works.now}
           {screen ? null : (
             <>
               {' '}This build does not include the testnet screen. It is in development builds, and in previews that turn
