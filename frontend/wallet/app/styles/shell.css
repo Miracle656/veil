@@ -105,6 +105,10 @@ html[data-sidebar='collapsed'] .veil-sidebar .veil-nav-label {
 .veil-topbar__menu { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; color: var(--fg); }
 @media (min-width: 1024px) { .veil-topbar { display: none; } }
 
+/* The room the bar takes at the foot of a page: the page's own padding and
+   anything that floats above the bar are measured from it. None on a wide screen. */
+:root { --tabbar-space: calc(60px + 0.75rem + env(safe-area-inset-bottom)); }
+@media (min-width: 1024px) { :root { --tabbar-space: 0px; } }
 .veil-tabbar { position: fixed; inset: auto 0 0; z-index: 30; display: flex; border-top: 1px solid var(--line); background: var(--page); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 .veil-tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 6px; font-size: 0.75rem; line-height: 1; color: var(--muted); }
 .veil-tabbar a[aria-current='page'] { color: var(--accent); font-weight: 600; }
