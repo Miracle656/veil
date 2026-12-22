@@ -18,6 +18,7 @@ import { fetchPrice } from '@/lib/fetchPrice'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
 import { getAssetIssuer } from '@/lib/assets'
 import { offeredChains } from '@/lib/cctpDeposit'
+import { yieldIsOpen } from '@/lib/yield/open'
 import { WholeAddress } from '@/components/ui/Job'
 import { PageHeader, Pending, RowLink } from '@/components/ui/primitives'
 import { useContractAddress } from '@/hooks/useContractAddress'
@@ -387,7 +388,11 @@ export default function ReceivePage() {
             <RowLink
               href="/earn"
               name="Earn"
-              text="Put idle USDC to work. Supply it to a Blend lending pool, with nothing locked up, and withdraw whenever you like."
+              text={
+                yieldIsOpen()
+                  ? 'Lend idle USDC through a Blend pool and earn interest. Take it back when you like, as far as the pool has it free.'
+                  : 'New deposits are closed for now. If you have lent USDC, you can take it out there.'
+              }
             />
           )}
         </div>

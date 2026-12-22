@@ -2,8 +2,8 @@
 
 /**
  * Yield. On mainnet, one place to lend Circle's USDC, Blend's Fixed v2.1 pool
- * (components/yield/LendScreen.tsx), closed until lib/yield/open.ts opens it;
- * what is in can always be taken out. The rest of this describes testnet.
+ * (components/yield/LendScreen.tsx), closed to the public while lib/yield/open.ts
+ * says so; what is in can always be taken out. The rest of this describes testnet.
  *
  * On testnet: where USDC (Blend test) earns, side by side. Blend's two
  * testnet lending pools and DeFindex's USDC vault, by estimated rate, each
@@ -158,8 +158,9 @@ export default function YieldPage() {
       return
     }
     if (network === null) return
-    // "/yield?try=mainnet" opens it in this browser, and is remembered.
-    // Blocked storage keeps it closed, as lib/yield/move.ts would.
+    // "/yield?try=mainnet" opens it in this browser while it is closed to
+    // others, and is remembered. Blocked storage keeps it closed then, as
+    // lib/yield/move.ts would.
     rememberTry(window.location.search)
     setOpen(yieldIsOpen(network))
     // Reading needs only the spending account's address, as on the dashboard;

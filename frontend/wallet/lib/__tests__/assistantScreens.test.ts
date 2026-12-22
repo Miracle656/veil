@@ -22,6 +22,12 @@ describe('assistant screens', () => {
     }
   })
 
+  // Breaks: the phone app, whose Earn has another pool and no such limits, or a wallet where Yield is closed to the public, reads something untrue.
+  it('says of Earn only what is true in both apps, whether or not deposits are open', () => {
+    expect(SCREENS.earn.does).not.toMatch(/mainnet|USDC|\d/)
+    expect(SCREENS.earn.does).toContain('can be lost')
+  })
+
   it('makes a button from a known screen, with this app\'s own route', () => {
     expect(screenButton({ screen: 'airtime', title: 'Airtime' })).toEqual({ href: '/bills', title: 'Airtime' })
     expect(screenButton({ screen: 'assistant_allowance', title: SCREENS.assistant_allowance.title })).toEqual({

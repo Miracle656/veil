@@ -1,3 +1,4 @@
+import { PHRASE_KEY_ID } from '@/lib/feePayer'
 import { walletLocal } from '@/lib/walletStorage'
 import {
   PASSKEY_CANCELLED_MESSAGE,
@@ -23,6 +24,14 @@ export async function requirePasskey(): Promise<void> {
     throw new PasskeyCeremonyError(
       'refused',
       'No passkey found. Register the wallet first, then try again.',
+    )
+  }
+
+  // Its key id is a word, not a passkey's: a prompt for it could only fail, and read as a cancellation.
+  if (keyId === PHRASE_KEY_ID) {
+    throw new PasskeyCeremonyError(
+      'refused',
+      'This wallet was recovered from its 12 words and has no passkey here, so it cannot do this yet. Nothing was sent.',
     )
   }
 

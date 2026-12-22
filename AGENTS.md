@@ -2,7 +2,8 @@
 
 Veil is a passkey smart wallet on Stellar. The v1 wallet is live on mainnet.
 The v2 wallet (an OpenZeppelin smart account that needs a passkey and an
-ML-DSA-65 key) and all of the Stellar Hacks: Full Orbit work run on testnet.
+ML-DSA-65 key) and all of the Stellar Hacks: Full Orbit work run on testnet,
+with the exceptions under "Rules".
 README.md is the source of truth for what was built, its proof on chain, and
 what existed before 14 December 2026: read its "Built for Full Orbit" section
 before you assess or change any of that work.
@@ -16,6 +17,8 @@ before you assess or change any of that work.
   mainnet delivery key and that account holds at least 5 XLM. It takes USDC
   from the chains `CCTP_MAINNET_CHAINS` names, Base alone when it is not set
   (`docs/CCTP_DEPOSIT.md`).
+  `app/yield` is built for both networks and closed to the public on mainnet
+  for now (`docs/YIELD_ROUTER.md`). `app/earn` follows it there.
 - `frontend/wallet/lib/v2/`: the v2 wallet's client: testnet contract ids
   (`config.ts`), the fee payer and its policy, agent limits.
 - `contracts-v2/`: the v2 wallet's contracts, one crate each.
@@ -28,7 +31,9 @@ before you assess or change any of that work.
 - `sdk/`: invisible-wallet-sdk. `scripts/v2-testnet-e2e.ts` runs the v2
   contracts end to end on testnet with a software key.
 - `docs/`: one document per feature, each recording its testnet run with full
-  transaction hashes. Design records are in `docs/adr/`.
+  transaction hashes. The owner keeps the hashes of what was tried with real
+  money: never write them here, nor the owner's addresses. Design records are in
+  `docs/adr/`.
 - `frontend/mobile/`: the Expo app. Its newest work lands on the
   `integration/release-next` branch, not `main`.
 
@@ -70,7 +75,7 @@ CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
 ## Rules
 
 - v2 and all hackathon work stay on testnet. `lib/v2/config.ts` has no mainnet
-  entry, by design. There are two exceptions. The first is the price guard,
+  entry, by design. There are three exceptions. The first is the price guard,
   which the owner deployed on mainnet on 19 December 2026 with their own key
   (recorded under `mainnet` in `contracts-defi/deployments.json`). The perps
   markets stay on testnet and read the testnet guards. The second is deposits
@@ -79,6 +84,16 @@ CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
   setting a new wallet up before any money goes to it. Testnet stays
   the default: `app/api/cctp/deliver` and the calls in `lib/cctpDeposit.ts`
   use mainnet only when asked (`?network=mainnet`, `network: 'mainnet'`).
+  They were tried with real money on 22 December 2026: 1 USDC from Base reached a
+  Veil wallet in 12 seconds, and a second one a spending account in 14. Still to
+  try: the Standard speed, a deposit to a brand-new wallet, and every other chain.
+  The third is Yield, and Earn with it (`docs/YIELD_ROUTER.md`): on mainnet it
+  lends 1 to 100 USDC a deposit from the spending account into Blend's Fixed
+  v2.1 pool. It is closed to the public for now, and was tried with real money
+  on 22 December 2026, 1 USDC in and out again. `MAINNET_OPEN_TO_ALL` in
+  `lib/yield/openToAll.ts` is the one line that opens and closes putting in and
+  moving. The owner decides it. Taking money out is always open: never make it
+  depend on that line, or on the limits.
   `scripts/setup-testnet.mjs` stays testnet only.
 - Secrets stay on the server. Read `V2_RELAYER_SECRET_KEY`,
   `CCTP_RELAYER_SECRET_KEY`, `CCTP_MAINNET_RELAYER_SECRET_KEY` and

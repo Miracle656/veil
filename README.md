@@ -24,8 +24,8 @@ is not part of the entry.
 ## Built for Full Orbit
 
 Everything in this section was built from 14 December 2026 on, runs on Stellar
-testnet, and is merged into `main`. Each idea gives what to try, the proof on
-chain, the code and the pull requests.
+testnet unless it says mainnet, and is merged into `main`. Each idea gives what
+to try, the proof on chain, the code and the pull requests.
 
 The work sits behind a **Basic | DeFi switch**, a small pill at the top of the
 wallet's home screen. Basic is the everyday wallet; DeFi adds the tools below.
@@ -37,12 +37,12 @@ for the web ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 | Idea, as named on the Ideas tab | Level | Where it stands | Try it |
 |---|---|---|---|
 | [Price guard](#price-guard) | Mild | Done, and live on Stellar mainnet | One read from the terminal |
-| [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet. Mainnet is built, starting with Base, not yet tried with real money, and closed until the server has its mainnet delivery key | `/receive/other-chain` |
+| [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet. On mainnet too, from Base alone, tried with real money on 22 December 2026, and open while the server has its mainnet delivery key and enough XLM to deliver | `/receive/other-chain` |
 | [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | `/v2-test` |
 | [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
 | [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
 | [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
-| [Yield router](docs/YIELD_ROUTER.md) | Medium | Built on testnet: test USDC in two Blend pools and a DeFindex vault, side by side, each label with its read. A move is two transactions, approved with the passkey once. Built for mainnet too, lending USDC through Blend's Fixed v2.1 pool, and closed there, on Yield and on Earn, until it has been tested with real money | `/yield` |
+| [Yield router](docs/YIELD_ROUTER.md) | Medium | Built on testnet: test USDC in two Blend pools and a DeFindex vault, side by side, each label with its read. A move is two transactions, approved with the passkey once. Built for mainnet too, lending 1 to 100 USDC a deposit through Blend's Fixed v2.1 pool, on Yield and on Earn, and closed to the public there for now. Taking money out is always open. Tried with real money on 22 December 2026 with 1 USDC, in and out again; not tried: a part taken out, a move, a deposit from Earn, or a larger amount | `/yield` |
 | [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, BTC and ETH, on testnet. Perps already run on Stellar mainnet | `/perps` |
 | [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
 | [The other eight](#not-started) | | Not started | |
@@ -171,10 +171,11 @@ The burns on Base Sepolia and every step are in [CCTP_DEPOSIT.md](docs/CCTP_DEPO
 [#1609](https://github.com/Miracle656/veil/pull/1609) (the Cross-chain tile),
 merged 17 December.
 
-**On mainnet.** Built, and not yet tried with real money. The page stays closed
-on mainnet until the server has its own mainnet delivery key and the delivery
-account holds at least 5 XLM. Setting the key opens it, and the owner makes the
-first real transfers right after. It starts with Base alone. Eight more chains
+**On mainnet.** Tried with real money on 22 December 2026, through the live page:
+1 USDC from Base reached a Veil wallet in 12 seconds, and a second one a spending
+account in 14 seconds. The owner keeps the transaction hashes. The page is open
+on mainnet while the server has its own mainnet delivery key and the delivery
+account holds at least 5 XLM. It starts with Base alone. Eight more chains
 are built in. The owner opens them one at a time with a setting
 (`CCTP_MAINNET_CHAINS`), makes one real transfer of 1 USDC from each straight
 after, and takes it out again if that fails. It works only at
@@ -188,8 +189,8 @@ the wallet's own address (C…). A new wallet is set up there
 first, and Veil pays for it, at most 0.15 XLM. The setup and the test plan are in
 [CCTP_DEPOSIT.md](docs/CCTP_DEPOSIT.md#mainnet).
 
-**Not done.** Android, a real transfer on mainnet, and real transfers from the
-test chains other than Base Sepolia.
+**Not done.** Android, a real Standard transfer and a deposit to a brand-new
+wallet on mainnet, and real transfers from any chain but Base and Base Sepolia.
 
 ### No seed phrase, no fees
 
@@ -653,7 +654,10 @@ the Android branch (#1600 and #1601).
 ### Live on Stellar mainnet
 
 Veil's v1 contracts are deployed and transacting on mainnet, and the price
-guard built for Full Orbit runs there too.
+guard and the [deposits from Base](docs/CCTP_DEPOSIT.md#mainnet) built for Full
+Orbit run there too. [Yield](docs/YIELD_ROUTER.md#mainnet) is built for mainnet
+and closed to the public there for now. Neither Yield nor the deposits add a
+contract of Veil's.
 
 | | |
 | --- | --- |

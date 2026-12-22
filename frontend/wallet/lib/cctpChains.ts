@@ -159,7 +159,7 @@ export const SOURCE_CHAINS: readonly SourceChain[] = [
   },
 ]
 
-/** Base mainnet. Not `tried`: Veil has not delivered a real transfer from it yet. */
+/** Base mainnet. Veil delivered the first real transfer from it on 22 December 2026 (docs/CCTP_DEPOSIT.md). */
 export const BASE_MAINNET: SourceChain = {
   name: 'Base',
   domain: 6,
@@ -171,6 +171,7 @@ export const BASE_MAINNET: SourceChain = {
   explorer: 'https://basescan.org',
   fast: true,
   standard: AFTER_ETHEREUM,
+  tried: true,
 }
 
 /**

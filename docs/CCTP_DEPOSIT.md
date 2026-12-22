@@ -7,8 +7,8 @@ attested message to Circle's `CctpForwarder` on Stellar, which mints the USDC
 and pays it to the wallet. Veil pays that last transaction's fee.
 
 On testnet it takes USDC from nine EVM test chains (below). On mainnet it takes
-it from the chains the server has open, Base alone unless the owner opens more,
-and it is not yet tried with real money ([Mainnet](#mainnet)).
+it from the chains the server has open, Base alone unless the owner opens more.
+It was tried there with real money on 22 December 2026 ([Mainnet](#mainnet)).
 The page is `/receive/other-chain`, linked from Receive on testnet, and on
 mainnet once Veil delivers there.
 
@@ -324,10 +324,14 @@ sequence number. `CCTP_RELAYER_RPC_URL` is optional. Unset, the route answers
 
 ## Mainnet
 
-Built, and not yet tried with real money. The page stays closed on mainnet until
-the server has its mainnet delivery key and the delivery account holds at least
-5 XLM. Setting the key opens it, for every mainnet wallet, so the owner makes
-the first real transfers right after ([below](#the-first-real-transfers)).
+Tried with real money on 22 December 2026, through the live page. 1 USDC from
+Base reached a Veil wallet in 12 seconds, and a second one a spending account in
+14 seconds ([below](#the-first-real-transfers)). Still to try: the Standard
+speed, a deposit to a brand-new wallet, and every other chain.
+
+The page is open on mainnet, for every mainnet wallet, while the server has its
+mainnet delivery key and the delivery account holds at least 5 XLM. It is closed
+otherwise.
 
 ### What is built
 
@@ -587,7 +591,7 @@ Veil's v1 contracts use (`contracts/deployments.json`).
 
 | Chain | Domain | Chain id | USDC | Circle's Fast fee | Standard takes | A real transfer |
 |---|---|---|---|---|---|---|
-| Base | 6 | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | 1.3 bps | about 20 minutes | Not yet |
+| Base | 6 | 8453 | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | 1.3 bps | about 20 minutes | Fast, 22 December |
 | Ethereum | 0 | 1 | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | 1 | about 20 minutes | Not yet |
 | Arbitrum | 3 | 42161 | `0xaf88d065e77c8cC2239327C5EDb3A432268e5831` | 1.4 | about 20 minutes | Not yet |
 | OP Mainnet | 2 | 10 | `0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85` | 1.3 | about 20 minutes | Not yet |
@@ -719,9 +723,18 @@ stellar.expert/explorer/public: the delivery account paid the fee, and the
 recipient received (amount − Circle's fee) × 10 units. For 1 USDC that is
 10,000,000 units on Standard, and about 9,998,700 on Fast at 1.3 bps.
 
-Record each step here, with full hashes. Then set `tried: true` on
-`BASE_MAINNET` in `lib/cctpChains.ts`: the picker and the DeFi screens then stop
-saying that it was not tried. Only then call mainnet deposits live.
+**Done, on 22 December 2026, both Fast and from Base:**
+
+- 1 USDC to a Veil wallet's own address (C…), which arrived in 12 seconds;
+- 1 USDC to a spending account (G…), which arrived in 14 seconds.
+
+The owner keeps the transaction hashes, so they are not here. `BASE_MAINNET` in
+`lib/cctpChains.ts` is marked `tried: true` since. The picker no longer says that
+Veil has not delivered a transfer from Base, and the DeFi screens say that real
+transfers have been delivered from it.
+
+**Still to try:** the Standard speed (2), and a deposit to a brand-new wallet
+(4). Record what each did here. The owner keeps their hashes too.
 
 ### Opening another chain
 
@@ -737,9 +750,9 @@ transfer from it is the owner's, straight after, before anybody is told of it.
    that it lists the new chain.
 3. Send one real transfer of 1 USDC from it to the owner's own wallet, and check
    both transactions as above.
-4. If it arrived, record it here with full hashes, and set `tried: true` on the
-   chain in `lib/cctpChains.ts`. Until then the picker says that Veil has not
-   delivered a transfer from it yet.
+4. If it arrived, record it here, without its hashes, which the owner keeps, and
+   set `tried: true` on the chain in `lib/cctpChains.ts`. Until then the picker
+   says that Veil has not delivered a transfer from it yet.
 5. If it did not, take the domain out again and redeploy.
 
 Taking a chain out also holds the deliveries already on their way from it: the
@@ -923,8 +936,11 @@ then held 2.99961 USDC.
 
 ## Not built
 
-- **A real transfer on mainnet**, from any chain. The other eight chains stay
-  closed until the owner opens them ([Opening another chain](#opening-another-chain)).
+- **More real transfers on mainnet.** Two Fast ones from Base have arrived. The
+  Standard speed, and a deposit to a brand-new wallet, have not been tried with
+  real money ([The first real transfers](#the-first-real-transfers)). The other
+  eight chains stay closed until the owner opens them
+  ([Opening another chain](#opening-another-chain)).
 - **Limits that outlast one server.** On both networks the limits live in each
   server instance's memory, and so does mainnet's memory of failed deliveries.
   A shared count, a daily XLM budget, and an alert beyond the server's log when

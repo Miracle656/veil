@@ -24,6 +24,7 @@ import { formatApy, reserveFor, reserveLabel, yearlyEarnings, type BlendReserve 
 import { formatTokenAmount } from '@/lib/formatTxAmount'
 import { spendableNativeXlm } from '@/lib/reserves'
 import { poolStatusInfo } from '@/lib/blendStatus'
+import { NO_PASSKEY_HERE, hasNoPasskeyHere, keyOnlyHereText, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
 import { takeLinkOut } from '@/lib/linkInAddress'
@@ -56,8 +57,8 @@ import { parseInvestPrefill } from './prefill'
 const network = getNetwork()
 const mainnet = network.name === 'mainnet'
 
-/** What Earn says of new deposits while Yield is closed on mainnet. */
-const CLOSED = 'New deposits open once Veil has tested the new pool with real money.'
+/** What Earn says of new deposits while Yield is closed on mainnet (lib/yield/openToAll.ts). */
+const CLOSED = 'New deposits are closed for now.'
 
 /** Blend's own pages on lending there, each read on 22 December 2026. */
 const BLEND_DOCS = {
@@ -103,7 +104,7 @@ function oldPoolNote(pool: BlendPool, positions: readonly BlendPosition[], depos
   return `${pool.name} is an older pool.${pays} ${now} You can take yours out here.`
 }
 
-type EarnStep = 'pools' | 'deposit-form' | 'depositing' | 'deposit-done' | 'withdraw-form' | 'withdrawing' | 'withdraw-done' | 'error'
+type EarnStep = 'pools' | 'deposit-form' | 'depositing' | 'deposit-done' | 'withdraw-form' | 'withdrawing' | 'withdraw-done' | 'error' | 'no-key'
 
 export default function EarnPage() {
   const router = useRouter()
@@ -112,6 +113,8 @@ export default function EarnPage() {
 
   const [step, setStep] = useState<EarnStep>('pools')
   const [accountAddress, setAccountAddress] = useState<string | null>(null)
+  // Both the deposit and the withdrawal ask for the passkey.
+  const noPasskey = accountAddress !== null && hasNoPasskeyHere()
 
   const [{ pools, positions, unread }, setLending] = useState<Lending>({ pools: [], positions: [], unread: [] })
   /** Whether new deposits are taken: always on testnet, and on mainnet when Yield is open in this browser. */
@@ -214,8 +217,7 @@ export default function EarnPage() {
     const signerPublic = walletLocal.getItem('veil_signer_public_key')
 
     if (!signerSecret && !signerPublic) {
-      setErrorMsg('Signing key not found. Return to dashboard and set up a fee-payer first.')
-      setStep('error')
+      setStep('no-key')
       return
     }
 
@@ -738,6 +740,7 @@ export default function EarnPage() {
                     </p>
                   )}
                 </div>
+                {mainnet && spendingKeyOnlyHere() && <Refusal text={keyOnlyHereText()} />}
                 {mainnet ? (
                   <Refusal text={depositStop}>
                     {unfinished && (
@@ -747,10 +750,11 @@ export default function EarnPage() {
                 ) : (
                   <PoolStatusNotice status={selectedPool.status} />
                 )}
+                {noPasskey && <Refusal text={NO_PASSKEY_HERE} />}
                 <button
                   className="btn-gold"
                   onClick={handleDeposit}
-                  disabled={cannotDeposit}
+                  disabled={cannotDeposit || noPasskey}
                 >
                   Deposit
                 </button>
@@ -791,7 +795,8 @@ export default function EarnPage() {
                     </p>
                   )}
                 </div>
-                <button className="btn-gold" onClick={handleWithdraw} disabled={withdrawPart === 0n && !withdrawListed}>
+                {noPasskey && <Refusal text={NO_PASSKEY_HERE} />}
+                <button className="btn-gold" onClick={handleWithdraw} disabled={noPasskey || (withdrawPart === 0n && !withdrawListed)}>
                   {withdrawPart === null ? 'Withdraw all' : withdrawPart === 0n ? 'Try to withdraw' : `Withdraw ${formatTokenAmount(Number(withdrawPart) / 1e7)}`}
                 </button>
                 <button className="btn-ghost" onClick={() => setStep('pools')}>
@@ -829,6 +834,17 @@ export default function EarnPage() {
               </div>
             )}
 
+            {/* ── No spending key on this device: nothing was read or sent, and Home sets one up ── */}
+            {step === 'no-key' && (
+              <div className="vw-panel vw-earn-card vw-earn-state">
+                <p style={{ fontWeight: 600 }}>This device does not have your spending key</p>
+                <p className="vw-earn-note" style={{ marginTop: 0 }}>Earn works from your spending account. Set up its key on Home first.</p>
+                <button className="btn-gold" onClick={() => router.push('/dashboard')}>
+                  Go to Home
+                </button>
+              </div>
+            )}
+
             {/* ── Error ── */}
             {step === 'error' && (
               <div className="vw-panel vw-earn-card vw-earn-state">
@@ -853,7 +869,7 @@ export default function EarnPage() {
   )
 }
 
-/** Why no deposit can be made now, on mainnet, in the words Yield uses. */
+/** What to read before a deposit on mainnet, or why none can be made now, in the words Yield uses. */
 function Refusal({ text, children }: { text: string | null; children?: ReactNode }) {
   if (!text) return null
   return (

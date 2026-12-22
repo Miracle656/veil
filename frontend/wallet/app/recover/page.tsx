@@ -10,7 +10,7 @@ import { Front } from '@/components/ui/Front'
 import { Job, Stage, WholeAddress } from '@/components/ui/Job'
 import { isIOSInAppBrowser } from '@/lib/iosBrowser'
 import { derToRawSignature, bufferToHex, hexToUint8Array } from '@veil/utils'
-import { PHRASE_KEY_ID, adoptPhraseFeePayer, ensureFeePayer, resetFeePayer } from '@/lib/feePayer'
+import { PHRASE_KEY_ID, adoptPhraseFeePayer, ensureFeePayer, makeWayFor } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import {
   rpc as SorobanRpc, Contract, TransactionBuilder, BASE_FEE,
@@ -45,6 +45,7 @@ export default function RecoverPage() {
   const router = useRouter()
   const [step, setStep]               = useState<Step>('idle')
   const [error, setError]             = useState<Problem | null>(null)
+  const [kept, setKept]               = useState(false)
   const [walletInput, setWalletInput] = useState('')
   const [tab, setTab]                 = useState<'passkey' | 'paper'>('passkey')
   const [mnemonicInput, setMnemonicInput] = useState('')
@@ -203,6 +204,9 @@ export default function RecoverPage() {
       // signing path maps OriginMismatch through walletContractErrorMessage.
 
       // ── 4. Restore localStorage + session ────────────────────────────────
+      // First, as it asks which wallet is here now: any stale state from another
+      // one goes, and this one keeps a spending key that is only in this browser.
+      const kept = makeWayFor(walletAddress)
       walletLocal.setItem('invisible_wallet_address',    walletAddress)
       walletLocal.setItem('invisible_wallet_key_id',     assertion.id)
       walletLocal.setItem('invisible_wallet_public_key', matchedHex)
@@ -211,13 +215,12 @@ export default function RecoverPage() {
       // Re-establish the fee-payer for the recovered wallet. Using the same
       // credential reconstructs the same key: a PRF-capable credential yields the
       // PRF-derived fee-payer, a legacy one the credential-ID derivation —
-      // matching whichever mode the wallet was created with (ADR 0003). Clear any
-      // stale state from a prior wallet on this device first.
-      resetFeePayer()
+      // matching whichever mode the wallet was created with (ADR 0003).
       await ensureFeePayer()
 
+      setKept(kept)
       setStep('done')
-      setTimeout(() => router.push('/dashboard'), 800)
+      setTimeout(() => router.push('/dashboard'), kept ? 5000 : 800)
 
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -297,6 +300,10 @@ export default function RecoverPage() {
       // Before anything is stored, as it may have to ask Stellar.
       const spending = await phraseSpendingKey(mnemonicInput, network.horizonUrl)
 
+      // When this wallet is already here, with a spending key that is only in
+      // this browser, that key stays.
+      const kept = makeWayFor(walletAddress)
+
       // Store in storage
       walletLocal.setItem('invisible_wallet_address',    walletAddress)
       walletLocal.setItem('invisible_wallet_key_id',     PHRASE_KEY_ID)
@@ -304,10 +311,11 @@ export default function RecoverPage() {
       walletSession.setItem('invisible_wallet_address', walletAddress)
       walletSession.setItem('invisible_wallet_recovery_private_key', bufferToHex(privateKey))
 
-      adoptPhraseFeePayer(spending.key, { asTyped: spending.asTyped })
+      if (!kept) adoptPhraseFeePayer(spending.key, { asTyped: spending.asTyped })
 
+      setKept(kept)
       setStep('done')
-      setTimeout(() => router.push('/dashboard'), 800)
+      setTimeout(() => router.push('/dashboard'), kept ? 5000 : 800)
     } catch (err: unknown) {
       setError({ at: 'wallet', text: plainReason(err) })
       setStep('error')
@@ -484,6 +492,11 @@ export default function RecoverPage() {
   const done = (
     <Stage is="done" title="Wallet recovered">
       {which}
+      {kept && (
+        <p className="veil-text">
+          This browser kept the spending account it already had. Your other devices may open a different one.
+        </p>
+      )}
       <p className="veil-text">Opening it now.</p>
     </Stage>
   )

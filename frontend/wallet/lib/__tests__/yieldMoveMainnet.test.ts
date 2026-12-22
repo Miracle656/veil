@@ -6,7 +6,8 @@
  *
  * Nothing here is stood in for but the network, the passkey prompt and Blend's
  * SDK: the transactions are built, simulated, checked, signed and sent by the
- * wallet's own code, and a small model of the two pools below takes them. A
+ * wallet's own code, and a small model of the two pools below takes them. The
+ * browser is one that never saw the ?try=mainnet link, unless a test says so. A
  * deposit's simulated answer and its fee are what mainnet gave on 22 December
  * 2026 (docs/YIELD_ROUTER.md).
  */
@@ -88,6 +89,14 @@ const mockApprove = jest.fn()
 jest.mock('../passkeyAuth', () => ({ requirePasskey: () => mockApprove() }))
 const mockPayer = jest.fn()
 jest.mock('../passkeySigner', () => ({ getFeePayerKeypair: () => mockPayer() }))
+
+/** Stands in for the line in lib/yield/openToAll.ts. Open to everyone, unless a test closes it. */
+const mockLine = { open: true }
+jest.mock('../yield/openToAll', () => ({
+  get MAINNET_OPEN_TO_ALL() {
+    return mockLine.open
+  },
+}))
 
 import { depositedInto, interestEarned, recordDeposit } from '../blendDeposits'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21, MAINNET_USDC, MAINNET_XLM_CONTRACT } from '../yield/mainnet'
@@ -320,7 +329,7 @@ beforeEach(() => {
   mockApprove.mockReset().mockResolvedValue(undefined)
   jest.spyOn(console, 'warn').mockImplementation(() => {})
   answerNetwork()
-  rememberTry('?try=mainnet')
+  mockLine.open = true
 })
 afterEach(() => jest.restoreAllMocks())
 
@@ -403,11 +412,14 @@ describe('putting money in', () => {
     expect(sent).toHaveLength(2)
   })
 
-  it('is closed in a browser that did not ask to try it', async () => {
-    delete stored.veil_yield_try
+  it('is closed to the public while the line is false, but not in a browser that asked to try it', async () => {
+    mockLine.open = false
     chain.usdc = 20n * USDC
-    await expect(putIn(v21, 5n * USDC)).rejects.toThrow('Yield is not open on mainnet yet.')
+    await expect(putIn(v21, 5n * USDC)).rejects.toThrow('Putting money in is closed on mainnet for now. You can still take money out.')
     nothingHappened()
+    rememberTry('?try=mainnet')
+    await putIn(v21, 5n * USDC)
+    expect(calls()).toEqual([[v21.id, 'in', 5n * USDC]])
   })
 
   it('needs XLM for its own fee and for the one that takes the money out again', async () => {
@@ -481,7 +493,7 @@ describe('taking money out', () => {
     ['Fixed v2.1', v21],
     ['Fixed V2', v2],
   ])('empties %s, whatever the switch and the limits say', async (_name, place) => {
-    delete stored.veil_yield_try
+    mockLine.open = false
     chain.pools[place.id].mine = 5_000n * USDC
     recordDeposit(owner, place.id, place.asset, 4_900n * USDC, 0n)
     expect(await takeOutAll(place)).toEqual({ hash: sent[0].hash().toString('hex'), amount: 5_000n * USDC })
@@ -667,10 +679,10 @@ describe('moving from Fixed V2 to Fixed v2.1', () => {
     nothingHappened()
   })
 
-  it('is closed with the switch', async () => {
-    delete stored.veil_yield_try
+  it('is closed to the public while the line is false', async () => {
+    mockLine.open = false
     chain.pools[v2.id].mine = 40n * USDC
-    await expect(moveAll(v2, v21)).rejects.toThrow('Yield is not open on mainnet yet.')
+    await expect(moveAll(v2, v21)).rejects.toThrow('Putting money in is closed on mainnet for now.')
     nothingHappened()
   })
 

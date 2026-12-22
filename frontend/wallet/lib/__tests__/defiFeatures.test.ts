@@ -18,7 +18,7 @@ Object.assign(globalThis, { TextDecoder, TextEncoder })
 
 import { MAINNET_MAX_DEPOSIT, MAINNET_MIN_DEPOSIT, STELLAR_UNITS_PER_CCTP_UNIT, formatStellarUsdc } from '../cctp'
 import { MAINNET_SOURCE_CHAINS } from '../cctpChains'
-import { CROSS_CHAIN_TRIED, DEFI_FEATURES, featureOfScreen, workingScreen } from '../defiFeatures'
+import { CROSS_CHAIN_TRIED, DEFI_FEATURES, featureOfScreen, statusOn, workingScreen } from '../defiFeatures'
 import { DEFAULT_MARKET } from '../perpsMarkets'
 import { depositLimits } from '../yield/open'
 
@@ -40,6 +40,17 @@ describe('featureOfScreen', () => {
     for (const feature of working) expect(featureOfScreen(feature.works!.href)?.slug).toBe(feature.slug)
   })
 })
+
+/** The features as they read with the line in lib/yield/openToAll.ts at `open`, whatever it is today. */
+function withLine(open: boolean): typeof import('../defiFeatures') {
+  let features!: typeof import('../defiFeatures')
+  jest.isolateModules(() => {
+    jest.doMock('../yield/openToAll', () => ({ MAINNET_OPEN_TO_ALL: open }))
+    features = jest.requireActual('../defiFeatures')
+  })
+  jest.dontMock('../yield/openToAll')
+  return features
+}
 
 describe('what Yield says', () => {
   const yieldFeature = DEFI_FEATURES.find((f) => f.slug === 'yield')!
@@ -73,17 +84,51 @@ describe('what Yield says', () => {
     ])
   })
 
-  it('says on mainnet that it is not open, what it lends through and that it can be lost, with no testnet words', () => {
-    const { plan, now, facts, elsewhere, points = [] } = yieldFeature.works!.mainnet!
-    expect(facts).toEqual(['Not open on mainnet yet', '1 to 100 USDC at a time while it is new', 'Blend’s contracts, not Veil’s'])
-    expect(elsewhere).toBe('Not open on mainnet yet')
-    expect(now).toMatch(/^Nothing can be put in until it has been tested with real money\./)
-    const said = [yieldFeature.summary, ...yieldFeature.headline, plan, now, ...facts, ...points.flatMap((p) => [p.title, p.text])].join(' ')
-    expect(said).toMatch(/It can be lost/)
-    expect(said).toMatch(/Veil does not hold your USDC or insure it/)
-    expect(said.replace('been tested with real money', '')).not.toMatch(/test|DeFindex|Spectra|vault|\b(should|best|recommend\w*)\b/i)
-    const limits = depositLimits('mainnet')!
-    expect(facts[1]).toContain(`${limits.least / 10_000_000n} to ${limits.most / 10_000_000n} USDC`)
+  it('says on mainnet what it lends through and that it can be lost, with no testnet words, open or closed', () => {
+    for (const open of [true, false]) {
+      const feature = withLine(open).defiFeature('yield')!
+      const { plan, now, facts, points = [] } = feature.works!.mainnet!
+      expect(facts.slice(1)).toEqual(['1 to 100 USDC at a time while it is new', 'Blend’s contracts, not Veil’s'])
+      const said = [feature.summary, ...feature.headline, plan, now, ...facts, ...points.flatMap((p) => [p.title, p.text])].join(' ')
+      expect(said).toMatch(/It can be lost/)
+      expect(said).toMatch(/Veil does not hold your USDC or insure it/)
+      expect(said).not.toMatch(/test|DeFindex|Spectra|vault|\b(should|best|recommend\w*)\b/i)
+      const limits = depositLimits('mainnet')!
+      expect(facts[1]).toContain(`${limits.least / 10_000_000n} to ${limits.most / 10_000_000n} USDC`)
+    }
+  })
+
+  it('open to everyone, says so, and what was tried', () => {
+    const features = withLine(true)
+    const feature = features.defiFeature('yield')!
+    const { now, facts, elsewhere } = feature.works!.mainnet!
+    expect([facts[0], elsewhere]).toEqual(['Open on mainnet', 'Open on mainnet'])
+    expect(feature.works?.now).toMatch(/Open on mainnet\.$/)
+    expect(features.OPEN_ON_MAINNET).toBe('Cross-chain and Yield')
+    expect(now).toBe(
+      'It lends real USDC through Blend’s Fixed v2.1 pool. Veil tried it with real money on 22 December 2026: 1 USDC in, and ' +
+        'out again. No larger amount has been tried.',
+    )
+    expect(features.statusOn(feature, 'mainnet')).toBe('live')
+    expect(features.statusOn(feature, 'testnet')).toBe('testnet')
+  })
+
+  it('closed to the public, says so, what was tried, and that money can always come out', () => {
+    const features = withLine(false)
+    const feature = features.defiFeature('yield')!
+    const { now, facts, elsewhere } = feature.works!.mainnet!
+    expect([facts[0], elsewhere]).toEqual(['Closed on mainnet for now', 'Closed on mainnet for now'])
+    expect(feature.works?.now).toMatch(/Closed on mainnet for now\.$/)
+    expect(features.OPEN_ON_MAINNET).toBe('Cross-chain')
+    expect(now).toBe(
+      'It is closed to the public for now, so nothing can be put in. Veil tried it with real money on 22 December 2026: 1 USDC ' +
+        'in, and out again. You can still take out what you have lent, with your passkey.',
+    )
+    expect(features.statusOn(feature, 'mainnet')).toBe('testnet')
+  })
+
+  it('marks no other screen live on mainnet', () => {
+    for (const other of DEFI_FEATURES) if (other !== yieldFeature) expect(statusOn(other, 'mainnet')).toBe(other.status)
   })
 
   it('says a move is two transactions after one passkey approval, and that rates are estimates', () => {

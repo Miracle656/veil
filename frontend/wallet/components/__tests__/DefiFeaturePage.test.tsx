@@ -6,6 +6,8 @@ Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 
 jest.mock('next/navigation', () => ({ notFound: jest.fn() }))
+// Yield closed to the public on mainnet. DefiYieldClosed and DefiYieldOpen hold what its own page says.
+jest.mock('../../lib/yield/openToAll', () => ({ MAINNET_OPEN_TO_ALL: false }))
 // The wallet's network, which a test can turn to mainnet.
 jest.mock('../../lib/network', () => {
   const real = jest.requireActual('../../lib/network')
@@ -24,7 +26,7 @@ jest.mock('../defi/PerpsShowcase', () => ({
 import DefiPage from '../../app/defi/page'
 import DefiFeaturePage from '../../app/defi/[feature]/page'
 import { MAINNET_SOURCE_CHAINS, SOURCE_CHAINS } from '../../lib/cctpChains'
-import { CROSS_CHAIN_TRIED, defiFeature } from '../../lib/defiFeatures'
+import { defiFeature } from '../../lib/defiFeatures'
 
 const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
 
@@ -90,7 +92,7 @@ describe('Cross-chain’s own page', () => {
     expect(screen.getByRole('heading', { name: 'Which chains are open' })).not.toBeNull()
     expect(container.textContent).toContain('issues it on Stellar, less its fee if you choose Fast.')
     expect(container.textContent).not.toMatch(/same amount/)
-    expect(factsOf(container)).toEqual(['Real USDC, 1 to 100 at a time', 'Only for Veil wallets', 'Not yet tried with real money'])
+    expect(factsOf(container)).toEqual(['Real USDC, 1 to 100 at a time', 'Only for Veil wallets', 'Real transfers delivered from Base'])
     expect(container.querySelector('.veil-lead')?.textContent).toBe(crossChain.works?.mainnet?.plan)
     expect(container.querySelector('.veil-today')?.textContent).toBe(crossChain.works?.mainnet?.now)
     expect(container.textContent).not.toMatch(NOT_OF_MAINNET)
@@ -141,23 +143,14 @@ it('leaves a screen that runs on testnet only as it was, on mainnet too', async 
   ])
 })
 
-it('says of Yield on mainnet that it is not open, and names the one pool it lends to', async () => {
-  chosenNetwork.name = 'mainnet'
+it('compares three places for Yield on testnet, and says mainnet is closed for now', async () => {
   const container = await showFeature('yield')
-  expect(factsOf(container)[0]).toBe('Not open on mainnet yet')
-  expect(within(screen.getByRole('list', { name: 'Where it goes' })).getAllByRole('listitem')).toHaveLength(1)
-  screen.getByRole('heading', { name: 'It can be lost' })
-  expect(container.textContent!.replace(/been tested with real money/g, '')).not.toMatch(/test|DeFindex|Spectra|vault/i)
-})
-
-it('compares three places for Yield on testnet, and says mainnet is not open', async () => {
-  const container = await showFeature('yield')
-  expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Not open on mainnet yet'])
+  expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Closed on mainnet for now'])
   expect(within(screen.getByRole('list', { name: 'The places it compares' })).getAllByRole('listitem')).toHaveLength(4)
 })
 
 describe('the DeFi overview', () => {
-  it('says on testnet that it is a testnet, and what of it is built on mainnet', () => {
+  it('says on testnet that it is a testnet, and what of it is open on mainnet', () => {
     const { container } = render(<DefiPage />)
     expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Open on mainnet: Cross-chain'])
     expect(chainsShown()).toEqual(TEST_CHAINS)
@@ -173,8 +166,9 @@ describe('the DeFi overview', () => {
     expect(screen.getByRole('list', { name: 'Which chains are open' }).className).not.toMatch(/is-short/)
     expect(factsOf(container)).toEqual([
       'Cross-chain takes real USDC, to Veil wallets',
-      CROSS_CHAIN_TRIED,
-      'Everything but Cross-chain runs on testnet',
+      'Cross-chain: real transfers delivered from Base',
+      'Yield is closed for now. You can still take out what you have in, with your passkey',
+      'Perps and Agent limits run on testnet',
     ])
     expect(container.querySelector('.veil-hero')?.textContent).not.toMatch(NOT_OF_MAINNET)
     expect(screen.getByRole('region', { name: 'Cross-chain' }).textContent).not.toMatch(NOT_OF_MAINNET)

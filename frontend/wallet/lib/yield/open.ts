@@ -1,8 +1,10 @@
 /**
  * Whether money can be put in, or moved, through the yield screen (`/yield`).
  *
- * Testnet is open. Mainnet is closed until MAINNET_OPEN_TO_ALL (lib/yield/openToAll.ts) is true, except
- * in a browser that visited /yield?try=mainnet, which keeps it open there.
+ * Testnet is open. Mainnet is closed while MAINNET_OPEN_TO_ALL
+ * (lib/yield/openToAll.ts) is false, except in a browser that visited
+ * /yield?try=mainnet, which keeps it open there. While that line is true mainnet
+ * is open to everyone, and that visit changes nothing.
  * Taking money out never asks this file: neither the switch nor the limits
  * apply to it.
  */

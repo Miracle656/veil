@@ -13,6 +13,7 @@ import { Pending } from '@/components/ui/primitives'
 import { isPending, type Read } from '@/hooks/useReads'
 import { useFee } from '@/hooks/useYield'
 import { formatApy } from '@/lib/blendReserves'
+import { NO_PASSKEY_HERE, hasNoPasskeyHere } from '@/lib/feePayer'
 import type { PlaceLabel } from '@/lib/yield/labels'
 import { cutByFree, feeWords, inAYear, largeLenderWords, oneMove, xlmNeeded } from '@/lib/yield/lend'
 import { depositLimits, type DepositLimits } from '@/lib/yield/open'
@@ -75,7 +76,8 @@ function OldPool({ from, to, open, unfinished, owner, funds, busy, onMove }: {
   const limits = depositLimits()
   const held = heldIn(from)
   const move = from.figures && limits ? oneMove(held, from.figures.free, limits) : null
-  const canMove = open && !unfinished && to !== null && takesDeposits(to) && move !== null
+  const noPasskey = owner !== null && hasNoPasskeyHere()
+  const canMove = open && !noPasskey && !unfinished && to !== null && takesDeposits(to) && move !== null
   const fee = useFee('out', from, owner, move?.all ? null : (move?.amount ?? null), canMove && busy === null)
   if (!from.figures || !limits) return null
   const gain = to?.figures ? inAYear(held, to.figures.rate) - inAYear(held, from.figures.rate) : 0n
@@ -107,7 +109,7 @@ function OldPool({ from, to, open, unfinished, owner, funds, busy, onMove }: {
             </p>
           </>
         ) : (
-          <p className="veil-small">{cannotMove(held, open, unfinished, limits)}</p>
+          <p className="veil-small">{noPasskey ? NO_PASSKEY_HERE : cannotMove(held, open, unfinished, limits)}</p>
         )}
       </div>
       {canMove && (

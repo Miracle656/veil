@@ -63,7 +63,7 @@
       "items": [
         {
           "title": "Gana con los dólares que no estás gastando",
-          "body": "Presta tu USDC a través de Blend, un fondo de préstamos en Stellar, y retíralo cuando quieras. La tasa cambia y no está garantizada."
+          "body": "Presta tu USDC a través de Blend, un fondo de préstamos en Stellar, y retíralo cuando quieras, siempre que el fondo lo tenga disponible. La tasa cambia y puedes perder tu USDC. Por ahora no se aceptan nuevos depósitos en la billetera web."
         },
         {
           "title": "Cambia un activo por otro",

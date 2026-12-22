@@ -10,8 +10,8 @@ import { OnNetwork } from '@/components/defi/OnNetwork'
 import { ChainList, OpenChains } from '@/components/defi/OpenChains'
 import { SOURCE_CHAINS } from '@/lib/cctpChains'
 import { SHOP_PRICE_XLM } from '@/lib/x402Shop'
-import { YIELD_ON_MAINNET } from '@/lib/defiFeatures'
 import { BLEND_FIXED_V21 } from '@/lib/yield/mainnet'
+import { MAINNET_OPEN_TO_ALL } from '@/lib/yield/openToAll'
 import { BLEND_LENDING_POOLS_TESTNET, DEFINDEX_USDC_VAULT_TESTNET } from '@/lib/yield/testnet'
 
 const ASKED = [
@@ -43,8 +43,8 @@ const PLACES = [
   { name: 'Spectra', kind: 'Not on testnet', on: 'Mainnet only' },
 ]
 
-/** The one place it puts money on mainnet, lib/yield/mainnet.ts. */
-const MAINNET_PLACES = [{ name: BLEND_FIXED_V21.name, kind: 'Blend lending pool', on: YIELD_ON_MAINNET }]
+/** The one place it puts money on mainnet, lib/yield/mainnet.ts. Shown on mainnet only, so it need not name it. */
+const MAINNET_PLACES = [{ name: BLEND_FIXED_V21.name, kind: 'Blend lending pool', on: MAINNET_OPEN_TO_ALL ? 'Open' : 'Closed for now' }]
 
 function Places({ places, label }: { places: readonly { name: string; kind: string; on: string }[]; label: string }) {
   return (

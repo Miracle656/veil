@@ -10,6 +10,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ConnectDAppModal } from '@/components/ConnectDAppModal'
 import { DefiTiles } from '@/components/DefiTiles'
+import { OnNetwork } from '@/components/defi/OnNetwork'
 import { WalletConnectApprovalModal } from '@/components/WalletConnectApprovalModal'
 import { DepositModal } from '@/components/DepositModal'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
@@ -21,7 +22,7 @@ import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { useWalletSetup } from '@/hooks/useWalletSetup'
-import { PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, peekFeePayerAddress } from '@/lib/feePayer'
+import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, keyOnlyHereText, peekFeePayerAddress, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
 import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
 import { forgetMoved, updateHome } from '@/lib/homeSnapshot'
@@ -39,8 +40,12 @@ import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWalle
 import { listed } from '@/lib/perpsMarkets'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
 import { timeLabel } from '@/lib/timeLabel'
+import { yieldIsOpen } from '@/lib/yield/open'
 
 const network = getNetwork()
+
+/** Kept for the session once the notice about this account's key was put away. */
+const keyNoticeSeen = (account: string | null | undefined) => `veil_key_notice_seen_${account}`
 
 /** Numbers older than this say "Updating…" while new ones are read. */
 const OLD_MS = 60_000
@@ -103,6 +108,13 @@ function DashboardPageContent() {
   // #711: true when this wallet's privacy keys cannot be re-derived from a
   // passkey elsewhere — the private-balance card warns before anything shields.
   const privacyRecoveryUnsupported = usePrivacyRecoveryNotice()
+  // Asked of the key itself, so it is said in every session and not only in the
+  // one that made the key. Put away, it stays away until the next session.
+  const keyOnlyHere = !!spending && spendingKeyOnlyHere() ? keyOnlyHereText() : null
+  const dismissKeyNotice = () => {
+    setPrfDowngradeDismissed(true)
+    walletSession.setItem(keyNoticeSeen(spending), '1')
+  }
 
   // Shoulder-surfing guard. Persisted, but read after mount so the server and
   // client render the same first paint.
@@ -195,8 +207,12 @@ function DashboardPageContent() {
     // fee-payer for this session meanwhile (idempotent, no passkey prompt).
     // PRF wallets keep the seed in sessionStorage only — never copied to
     // localStorage — so the lock protects it at rest (ADR 0003, C3).
+    // Before the notice about its key can show, so one put away does not flash.
+    const noticeSeen = () => setPrfDowngradeDismissed(walletSession.getItem(keyNoticeSeen(peekFeePayerAddress())) !== null)
+    noticeSeen()
     setSpending(peekFeePayerAddress() ?? undefined)
     void ensureFeePayer(undefined, { passive: true }).catch(() => null).then(() => {
+      noticeSeen()
       setSpending(peekFeePayerAddress())
       // After the fee-payer is established, check whether a silent PRF→legacy
       // downgrade occurred (issue #629). Show a banner if so.
@@ -368,18 +384,27 @@ function DashboardPageContent() {
           </Prompt>
         )}
 
-        {/* PRF downgrade (issue #629) */}
-        {showPrfDowngrade && !prfDowngradeDismissed && (
+        {/* A key only this browser has, or a PRF downgrade (issue #629) */}
+        {(showPrfDowngrade || keyOnlyHere) && !prfDowngradeDismissed && (
           <Prompt
-            title="Gas account: this browser can’t derive the preferred one"
-            onDismiss={() => setPrfDowngradeDismissed(true)}
+            title={keyOnlyHere === KEY_ONLY_HERE ? 'Your spending key is only in this browser' : keyOnlyHere ? 'Your spending key may be only in this tab' : 'Gas account: this browser can’t derive the preferred one'}
+            onDismiss={dismissKeyNotice}
             action={
               <button className="veil-btn veil-btn--sm veil-btn--line" onClick={() => router.push('/settings/fee-payer')}>
-                View diagnostics
+                {keyOnlyHere ? 'See your spending account' : 'View diagnostics'}
               </button>
             }
           >
-            Your wallet address is unaffected: it comes from the passkey itself, not from this. What changed is the account that pays network fees. This browser gave no WebAuthn PRF result, so an older derivation was used. Every device still derives that one too and prefers whichever account holds a balance, so once this one is funded it stays yours.{suggestSafari ? ' On iPhone and iPad only Safari offers PRF: open this page in Safari before funding anything if you would rather have the preferred derivation.' : ' Safari on iOS 18.4 or later supports PRF, if you would rather have the preferred derivation.'}
+            {keyOnlyHere ? (
+              <>
+                {keyOnlyHere}
+                {keyOnlyHere === KEY_ONLY_HERE && suggestSafari && ' On iPhone and iPad, Safari can make a key from your passkey instead, for another spending account. Open this page there before you put money in.'}
+              </>
+            ) : (
+              <>
+                Your wallet address is unaffected: it comes from the passkey itself, not from this. What changed is the account that pays network fees. This browser gave no WebAuthn PRF result, so an older derivation was used. Every device still derives that one too and prefers whichever account holds a balance, so once this one is funded it stays yours.{suggestSafari ? ' On iPhone and iPad only Safari offers PRF: open this page in Safari before funding anything if you would rather have the preferred derivation.' : ' Safari on iOS 18.4 or later supports PRF, if you would rather have the preferred derivation.'}
+              </>
+            )}
           </Prompt>
         )}
 
@@ -591,7 +616,14 @@ function DashboardPageContent() {
             <section className="veil-panel on-teal">
               <h2 className="veil-h2">Earn on dollars you are not spending</h2>
               <p className="veil-text">
-                Idle USDC can earn interest in the Blend pool. Nothing is deposited unless you approve it with your passkey.
+                <OnNetwork
+                  testnet="Idle USDC can earn interest in a Blend pool. Nothing is deposited unless you approve it with your passkey."
+                  mainnet={
+                    yieldIsOpen()
+                      ? 'Lend 1 to 100 USDC at a time through a Blend pool and earn interest. The pool is another team’s contracts, and your USDC can be lost. Nothing is deposited unless you approve it with your passkey.'
+                      : 'New deposits are closed for now. If you have lent USDC, it is in Earn, and you can take it out.'
+                  }
+                />
               </p>
               <Link href="/earn" className="veil-link mt-auto">Open Earn <ArrowUpRight size={18} aria-hidden="true" /></Link>
             </section>

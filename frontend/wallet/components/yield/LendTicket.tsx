@@ -5,11 +5,12 @@
  * one block of colour: put USDC into Blend's Fixed v2.1 pool, or take it out.
  * What a person needs to know of the pool stands above the button.
  *
- * While Yield is closed on mainnet nothing can be put in, and the ticket says
- * so. While a move into the pool is unfinished, nothing else goes in: that is
- * settled first, at the top of the page. Taking money out is offered whatever is closed, short, or could not be
- * read: lib/yield/move.ts reads the pool again and says what stops it, if
- * anything does.
+ * While Yield is closed on mainnet (lib/yield/openToAll.ts) nothing can be put
+ * in, and the ticket says so. While a move into the pool is unfinished, nothing
+ * else goes in: that is settled first, at the top of the page. Taking money out
+ * is offered whatever is closed, short, or could not be read: lib/yield/move.ts
+ * reads the pool again and says what stops it, if anything does. Only a wallet
+ * with no passkey here cannot be offered it, and it reads that first.
  */
 import { useState } from 'react'
 import Link from 'next/link'
@@ -18,6 +19,7 @@ import { Row } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
 import { useFee } from '@/hooks/useYield'
 import { formatApy } from '@/lib/blendReserves'
+import { NO_PASSKEY_HERE, hasNoPasskeyHere, keyOnlyHereText, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { depositProblem, feeWords, gettingItBack, inAYear, withdrawalWords, xlmNeeded } from '@/lib/yield/lend'
 import type { DepositLimits } from '@/lib/yield/open'
 import { depositRefusal } from '@/lib/yield/places'
@@ -75,7 +77,8 @@ export function LendTicket({
   const [typed, setTyped] = useState('')
   const [fromId, setFromId] = useState<string | null>(null)
   const ready = owner !== null
-  const stopped = busy !== null || !ready
+  const noPasskey = ready && hasNoPasskeyHere()
+  const stopped = busy !== null || !ready || noPasskey
   const none = pending ? <Pending /> : '—'
 
   // ── Put in ──
@@ -91,6 +94,7 @@ export function LendTicket({
   if (move && into && move.to.id === into.id && !choosesAmount(move)) {
     problem = 'Your last move is not finished. Settle it first, at the top of this page.'
   }
+  if (noPasskey) problem = NO_PASSKEY_HERE
   const putFee = useFee('put', into, owner, amount, open && busy === null && amount !== null && problem === null)
   const needs = xlmNeeded('put', putFee, spending)
 
@@ -133,13 +137,20 @@ export function LendTicket({
         </>
       ) : (
         <p className="veil-yield-ticket__know">
-          What you have in {from.name} could not be read just now. You can still take it out: Veil reads it again first,
-          and sends nothing if there is none. The network fee is {feeWords(undefined)}.
+          What you have in {from.name} could not be read just now.
+          {!noPasskey &&
+            ` You can still take it out: Veil reads it again first, and sends nothing if there is none. The network fee is ${feeWords(undefined)}.`}
         </p>
       )}
       <div className="veil-form__go">
-        <p className="veil-hint">{outHow} It comes back to your spending account.</p>
-        {outShort && <p className="veil-small">{outShort}</p>}
+        {noPasskey ? (
+          <p className="veil-error">{NO_PASSKEY_HERE}</p>
+        ) : (
+          <>
+            <p className="veil-hint">{outHow} It comes back to your spending account.</p>
+            {outShort && <p className="veil-small">{outShort}</p>}
+          </>
+        )}
         <button type="button" onClick={() => onOut(from)} disabled={stopped} className="btn-gold">
           {busy === 'out' ? 'Withdrawing…' : !plan || plan.all ? 'Withdraw all of it' : plan.amount > 0n ? 'Withdraw what is free' : 'Try to withdraw'}
         </button>
@@ -151,10 +162,14 @@ export function LendTicket({
     return (
       <section aria-label="Yield on mainnet" data-area="ticket" className="veil-form on-sand veil-yield-ticket">
         <div className="veil-yield-ticket__closed">
-          <h2 className="veil-h2">Not open on mainnet yet</h2>
+          <h2 className="veil-h2">Closed on mainnet for now</h2>
           <p>
-            Nothing can be put in here until it has been tested with real money.{' '}
-            {from ? 'You can still take out what you have in.' : 'If you lent USDC through Earn before, it shows here, and you can take it out here too.'}
+            Nothing can be put in or moved here just now.{' '}
+            {noPasskey
+              ? !from && NO_PASSKEY_HERE
+              : from
+                ? 'You can still take out what you have in.'
+                : 'If you have USDC in, it shows here, and you can still take it out.'}
           </p>
         </div>
         {withdraw}
@@ -227,6 +242,7 @@ export function LendTicket({
             ))}
           </div>
           <div className="veil-form__go">
+            {ready && spendingKeyOnlyHere() && <p className="veil-error">{keyOnlyHereText()}</p>}
             {problem && (
               <p className="veil-error" role="alert">
                 {problem}

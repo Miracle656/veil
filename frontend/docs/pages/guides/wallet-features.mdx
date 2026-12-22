@@ -91,25 +91,20 @@ without changing what's shown.
 
 ## Earn (Blend Pools)
 
-`app/earn` lets a user supply assets into [Blend](https://blend.capital)
-lending pools and see accrued interest, via `lib/blend.ts`.
+`app/earn` shows what the spending account has lent to
+[Blend](https://blend.capital) pools and the interest it earned, via
+`lib/blend.ts`.
 
-- **Pools are configured, not discovered.** `NEXT_PUBLIC_BLEND_POOL_IDS` is a
-  comma-separated list of pool contract IDs; an empty/unset value means
-  `loadBlendPools()` and `loadBlendPositions()` both return `[]` (a console
-  warning fires, but the UI degrades to "no pools" rather than erroring).
-- **Pool version is tried, not assumed.** `loadPool()` attempts `PoolV2.load`
-  first and falls back to `PoolV1.load` on failure, so the wallet doesn't need
-  a hardcoded map of which pool is which version.
-- **Supply and withdraw both build unsigned XDR**, not signed transactions —
-  `buildBlendSupplyXdr()` / `buildBlendWithdrawXdr()` return a transaction for
-  the caller to sign with the user's passkey through the normal wallet signing
-  flow, consistent with every other wallet action never holding a raw secret
-  itself.
-- Both use `inclusionFee()` (see the [Fees guide](/guides/fees)) for the
-  transaction's fee bid, so Earn transactions get the same Mainnet-aware
-  overbid as every other wallet operation — a hardcoded low fee here would
-  fail the same way on Mainnet as anywhere else.
+- **On mainnet it is USDC only, and new deposits are closed for now.** Closing
+  deposits never closes withdrawals. Each withdrawal is approved with the
+  passkey. See [the Yield router](https://github.com/Miracle656/veil/blob/main/docs/YIELD_ROUTER.md).
+- **Two mainnet pools are always read**, whatever is configured.
+  `NEXT_PUBLIC_BLEND_POOL_IDS` can only add pools. On testnet Earn shows only
+  the pools that are configured.
+- **`buildBlendSupplyXdr()` is for testnet and throws on mainnet**, where a
+  deposit goes through `lib/yield/move.ts`. `buildBlendWithdrawXdr()` and
+  `buildBlendWithdrawAllXdr()` work on both.
+- **Fees** use `inclusionFee()` (see the [Fees guide](/guides/fees)).
 
 <Callout type="info">
 For regulatory disclosures on yield, tokenized assets, and what Veil is not (no custody, no KYC, no advice), see the [Invest Rail & Disclosures](/invest).

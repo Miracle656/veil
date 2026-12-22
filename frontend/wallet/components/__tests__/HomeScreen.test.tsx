@@ -33,11 +33,16 @@ jest.mock('@/lib/homeRefresh', () => ({
 }))
 
 let mockSpending: string | null = 'GSPENDING'
+/** What Home finds out about the key: made without PRF, and whether its only copy is here. */
+let mockKey = { downgraded: false, onlyHere: false }
 jest.mock('@/lib/feePayer', () => ({
   ensureFeePayer: async (_key: undefined, how?: { passive: boolean }) =>
     how?.passive && !mockSpending ? null : { publicKey: () => 'GSPENDING' },
   peekFeePayerAddress: () => mockSpending,
-  isFeePayerPrfDowngrade: () => false,
+  isFeePayerPrfDowngrade: () => mockKey.downgraded,
+  spendingKeyOnlyHere: () => mockKey.onlyHere,
+  KEY_ONLY_HERE: jest.requireActual('@/lib/feePayer').KEY_ONLY_HERE,
+  keyOnlyHereText: () => jest.requireActual('@/lib/feePayer').KEY_ONLY_HERE,
   getFeePayerDiagnostics: () => ({}),
 }))
 jest.mock('@/lib/passkeySigner', () => ({ buildSignAuthEntry: () => jest.fn(), getFeePayerKeypair: () => ({}) }))
@@ -63,9 +68,18 @@ jest.mock('@/components/DepositModal', () => ({ DepositModal: () => null }))
 jest.mock('@/components/PrivateBalanceCard', () => ({ PrivateBalanceCard: () => null }))
 jest.mock('@/components/StealthSweepCard', () => ({ StealthSweepCard: () => null }))
 
+/** Stands in for the line in lib/yield/openToAll.ts. Closed to the public, unless a test opens it. */
+const mockLine = { open: false }
+jest.mock('@/lib/yield/openToAll', () => ({
+  get MAINNET_OPEN_TO_ALL() {
+    return mockLine.open
+  },
+}))
+
 import ActivityPage from '../../app/activity/page'
 import Home from '../../app/dashboard/page'
 import { forgetHome, homeOf } from '../../lib/homeSnapshot'
+import { depositLimits } from '../../lib/yield/open'
 
 const router = jest.requireMock('next/navigation').useRouter()
 const USDC = { code: 'USDC', issuer: 'GISSUER', balance: '20.0000000' }
@@ -81,7 +95,9 @@ beforeEach(() => {
   localStorage.setItem('invisible_wallet_address', wallet)
   sessionStorage.setItem('invisible_wallet_address', wallet)
   mockSpending = 'GSPENDING'
+  mockKey = { downgraded: false, onlyHere: false }
   mockNetwork = 'testnet'
+  mockLine.open = false
   answer = { parts: {}, complete: true }
   router.replace.mockClear()
 })
@@ -96,6 +112,57 @@ const press = async (name: string | RegExp) => {
   fireEvent.click(screen.getByRole('button', { name }))
   await act(async () => {})
 }
+
+describe('Home’s panel about idle USDC', () => {
+  const panel = () => screen.getByRole('heading', { name: 'Earn on dollars you are not spending' }).parentElement!.textContent!
+
+  it('says on mainnet how much, through what, and that it can be lost, while it is open', async () => {
+    mockNetwork = 'mainnet'
+    mockLine.open = true
+    await open(Home)
+    const { least, most } = depositLimits('mainnet')!
+    expect(panel()).toContain(`Lend ${least / 10_000_000n} to ${most / 10_000_000n} USDC at a time through a Blend pool and earn interest.`)
+    expect(panel()).toContain('another team’s contracts, and your USDC can be lost.')
+  })
+
+  it('says new deposits are closed, and that money can still come out, while it is closed to the public', async () => {
+    mockNetwork = 'mainnet'
+    mockLine.open = false
+    await open(Home)
+    expect(panel()).toContain('New deposits are closed for now. If you have lent USDC, it is in Earn, and you can take it out.')
+  })
+})
+
+describe('Home’s notice about a spending key made without PRF', () => {
+  // Breaks: a person whose key is lost with this browser's data reads that it stays theirs.
+  it('says that a random key is only in this browser, and not that other devices have it', async () => {
+    mockKey = { downgraded: true, onlyHere: true }
+    await open(Home)
+    const text = document.body.textContent
+    expect(text).toContain('The key to your spending account is kept only in this browser. If its data is cleared,')
+    expect(text).not.toContain('Every device')
+    expect(text).not.toContain('it stays yours')
+  })
+
+  // Breaks: only the session that made the key says so, and every later one is silent.
+  it('says it in later sessions too, until it is put away for that session', async () => {
+    mockKey = { downgraded: false, onlyHere: true }
+    const first = await open(Home)
+    expect(document.body.textContent).toContain('kept only in this browser')
+    await press('Dismiss')
+    expect(document.body.textContent).not.toContain('kept only in this browser')
+    first.unmount()
+    await open(Home)
+    expect(document.body.textContent).not.toContain('kept only in this browser')
+  })
+
+  it('still says of the older kind that every device can make it', async () => {
+    mockKey = { downgraded: true, onlyHere: false }
+    await open(Home)
+    expect(document.body.textContent).toContain('Every device still derives that one too')
+    expect(document.body.textContent).not.toContain('kept only in this browser')
+  })
+})
 
 describe('Home', () => {
   it('shows a dash, not $0.00, while one of the two accounts has not been read', async () => {

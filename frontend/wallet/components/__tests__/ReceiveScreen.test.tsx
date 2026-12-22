@@ -31,6 +31,14 @@ import { getAssetIssuer } from '../../lib/assets'
 import { fetchPrice } from '../../lib/fetchPrice'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
+/** Stands in for the line in lib/yield/openToAll.ts. Closed to the public, unless a test opens it. */
+const mockLine = { open: false }
+jest.mock('../../lib/yield/openToAll', () => ({
+  get MAINNET_OPEN_TO_ALL() {
+    return mockLine.open
+  },
+}))
+
 const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
 
 const WALLET = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'
@@ -54,9 +62,22 @@ const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve
 
 beforeEach(() => {
   chosenNetwork.name = 'testnet'
+  mockLine.open = false
   localStorage.clear()
   sessionStorage.clear()
   walletSession.setItem('invisible_wallet_address', WALLET)
+})
+
+it.each([
+  [true, 'Lend idle USDC through a Blend pool'],
+  [false, 'New deposits are closed for now. If you have lent USDC, you can take it out there.'],
+])('says of Earn on mainnet what is true of deposits there: open %s', async (open, words) => {
+  chosenNetwork.name = 'mainnet'
+  mockLine.open = open
+  veil(CLOSED)
+  render(<ReceivePage />)
+  await settle()
+  expect(screen.getByRole('link', { name: /^Earn/ }).textContent).toContain(words)
 })
 
 it('offers Base Sepolia on testnet, without asking Veil', async () => {
