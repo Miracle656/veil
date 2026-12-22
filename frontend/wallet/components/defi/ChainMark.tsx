@@ -72,3 +72,12 @@ export function ChainMark({ domain, size = 24 }: { domain: number; size?: number
     </svg>
   )
 }
+
+/** What stands where the fee would, for a chain that is not open yet. */
+export function Soon() {
+  return (
+    <span>
+      Soon<span className="sr-only">, not available yet</span>
+    </span>
+  )
+}

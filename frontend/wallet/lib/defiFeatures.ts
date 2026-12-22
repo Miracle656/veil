@@ -178,7 +178,7 @@ export const DEFI_FEATURES: DefiFeature[] = [
       mainnet: {
         plan:
           'Bring real USDC in from another chain with Circle’s transfer protocol, without going through an exchange.',
-        now: 'It is open only while Veil’s server delivers there, from the chains listed above.',
+        now: 'It is open only while Veil’s server delivers there, and only from the chains shown as open above.',
         facts: ['Real USDC, 1 to 100 at a time', 'Only to Veil wallets', CROSS_CHAIN_TRIED],
       },
     },

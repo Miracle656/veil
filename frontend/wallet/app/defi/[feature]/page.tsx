@@ -38,7 +38,7 @@ const GROUND: Record<string, string> = { 'cross-chain': 'on-sand', 'agent-limits
 const BLOCK: Record<string, { title: string; mainnet?: string; text: string }> = {
   'cross-chain': {
     title: 'Nine test chains to come from',
-    mainnet: 'The chains open now',
+    mainnet: 'Which chains are open',
     text: 'Pick the one your USDC is on. Circle destroys it there and issues it on Stellar, less its fee if you choose Fast.',
   },
   'agent-limits': {

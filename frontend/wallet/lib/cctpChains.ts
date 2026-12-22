@@ -176,9 +176,10 @@ export const BASE_MAINNET: SourceChain = {
 /**
  * The mainnet chains Veil can take a deposit from. Which of them are open is
  * the server's setting (CCTP_MAINNET_CHAINS, Base alone unless it says more),
- * so a screen offers only those GET /api/cctp/deliver lists. Addresses and
- * times are Circle's, and each route was read on both chains on 22 December
- * 2026, as the test chains' were (docs/CCTP_DEPOSIT.md).
+ * so a screen offers only those GET /api/cctp/deliver lists, and shows the
+ * others as not open yet (notOpenYet, below). Addresses and times are Circle's,
+ * and each route was read on both chains on 22 December 2026, as the test
+ * chains' were (docs/CCTP_DEPOSIT.md).
  */
 export const MAINNET_SOURCE_CHAINS: readonly SourceChain[] = [
   BASE_MAINNET,
@@ -286,3 +287,11 @@ export const MAINNET_SOURCE_CHAINS: readonly SourceChain[] = [
 export function sourceChains(network: CctpNetwork = 'testnet'): readonly SourceChain[] {
   return network === 'mainnet' ? MAINNET_SOURCE_CHAINS : SOURCE_CHAINS
 }
+
+/**
+ * The mainnet chains that are not among `open`, in Veil's order: shown as
+ * coming, and never offered. None while nothing is open, because mainnet is
+ * then closed and says so.
+ */
+export const notOpenYet = (open: readonly SourceChain[]): readonly SourceChain[] =>
+  open.length === 0 ? [] : MAINNET_SOURCE_CHAINS.filter((chain) => !open.some(({ domain }) => domain === chain.domain))

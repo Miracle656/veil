@@ -2,14 +2,15 @@
 
 /**
  * The chains USDC can come from, as Veil's server lists them for mainnet
- * (docs/CCTP_DEPOSIT.md), and the asking itself, which every screen that
- * speaks of these deposits shares.
+ * (docs/CCTP_DEPOSIT.md), with those it does not have open yet greyed below
+ * them, and the asking itself, which every screen that speaks of these
+ * deposits shares.
  */
 import { useEffect, useState } from 'react'
 
-import { ChainMark } from '@/components/defi/ChainMark'
+import { ChainMark, Soon } from '@/components/defi/ChainMark'
 import { Pending } from '@/components/ui/primitives'
-import type { CctpNetwork, SourceChain } from '@/lib/cctpChains'
+import { notOpenYet, type CctpNetwork, type SourceChain } from '@/lib/cctpChains'
 import { fetchDeliveryInfo, offeredChains, type DeliveryInfo } from '@/lib/cctpDeposit'
 
 /** How long to wait before asking again after no answer: longer each time in a row, then every 30 seconds. */
@@ -58,11 +59,22 @@ export function useDeliveryInfo(network: CctpNetwork | null) {
 /** Fewer chains than this are shown as they are: the shapes below are made for a list of nine. */
 const FEW = 5
 
-/** `whole` shows every chain; otherwise the list runs off the foot of its block. */
-export function ChainList({ chains, whole }: { chains: readonly SourceChain[]; whole: boolean }) {
-  const shape = chains.length < FEW ? ' is-short' : whole ? ' is-whole' : ''
+/**
+ * `soon` are the chains that are not open yet, greyed below the others.
+ * `whole` shows every chain; otherwise the list runs off the foot of its block.
+ */
+export function ChainList({
+  chains,
+  soon = [],
+  whole,
+}: {
+  chains: readonly SourceChain[]
+  soon?: readonly SourceChain[]
+  whole: boolean
+}) {
+  const shape = chains.length + soon.length < FEW ? ' is-short' : whole ? ' is-whole' : ''
   return (
-    <ul className={`veil-piece on-ink veil-chainlist${shape}`} aria-label="Chains it can come from">
+    <ul className={`veil-piece on-ink veil-chainlist${shape}`} aria-label={soon.length > 0 ? 'Which chains are open' : 'Chains it can come from'}>
       {chains.map((chain) => (
         <li key={chain.domain}>
           <ChainMark domain={chain.domain} size={28} />
@@ -70,14 +82,24 @@ export function ChainList({ chains, whole }: { chains: readonly SourceChain[]; w
           <span>{chain.fast ? 'Fast' : 'No fee'}</span>
         </li>
       ))}
+      {soon.map((chain) => (
+        <li key={chain.domain} className="is-soon">
+          <ChainMark domain={chain.domain} size={28} />
+          <span>{chain.name}</span>
+          <Soon />
+        </li>
+      ))}
     </ul>
   )
 }
 
-/** The chains open on mainnet now, or why there are none to show. */
+/** The chains open on mainnet now and those that are not yet, or why there are none to show. */
 export function OpenChains({ whole }: { whole: boolean }) {
   const { info, unreachable } = useDeliveryInfo('mainnet')
-  if (info) return <ChainList chains={offeredChains(info)} whole={whole} />
+  if (info) {
+    const open = offeredChains(info)
+    return <ChainList chains={open} soon={notOpenYet(open)} whole={whole} />
+  }
   return (
     <p className="veil-piece on-ink veil-small" role="status">
       {info === null ? (
