@@ -293,7 +293,7 @@ export type RecipientCheck =
 
 /** Said of a wallet made in the Android app, wherever this website will not go on with it. */
 export const MADE_IN_ANDROID_APP =
-  'This wallet was made in the Veil app on Android, so its USDC is spent from the app, not from this website.'
+  'This wallet was set up by the Veil app on Android, so its USDC is spent from the app, not from this website.'
 
 const refused = (reason: string): RecipientCheck => ({ ok: false, reason })
 

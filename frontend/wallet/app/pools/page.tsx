@@ -970,9 +970,9 @@ export default function PoolsPage() {
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start' }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '0 1rem', alignItems: 'flex-start' }}>
       <span style={{ fontSize: '0.8125rem', color: 'var(--muted)', flexShrink: 0 }}>{label}</span>
-      <span style={{ fontSize: '0.875rem', textAlign: 'right', wordBreak: 'break-word' }}>{value}</span>
+      <span style={{ fontSize: '0.875rem', marginLeft: 'auto', minWidth: 0, textAlign: 'right', wordBreak: 'break-word' }}>{value}</span>
     </div>
   )
 }
