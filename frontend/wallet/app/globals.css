@@ -349,6 +349,27 @@ body {
 @media (max-width: 640px) { .card, .card-md { padding: 20px; } }
 .vw-panel { display: flex; flex-direction: column; border-radius: 22px; background: var(--card); }
 
+/* The offer to install Veil (app/InstallBanner.tsx). It floats over the page, so
+   its ground is solid: --card is made to be seen through. On a phone it stands
+   above the bottom bar (--tabbar-space in styles/shell.css). */
+.veil-install {
+  position: fixed;
+  z-index: 25; /* under the bar, so its shadow is too, and under the open menu */
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom), var(--tabbar-space));
+  width: min(320px, calc(100vw - 32px));
+  display: grid;
+  gap: 12px;
+  padding: 18px 18px 20px;
+  border-radius: 22px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+.veil-install__head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.veil-install h2 { font-size: 1.125rem; font-weight: 600; }
+.veil-install p { font-size: 0.9375rem; line-height: 1.5; text-wrap: balance; color: var(--muted); }
+.veil-install p svg { display: inline; vertical-align: -0.15em; }
+.veil-install p strong { font-weight: 600; color: var(--fg); }
+
 /* Rows with a hairline between them. */
 .veil-list > * { border-bottom: 1px solid var(--line); }
 .veil-list > *:last-child { border-bottom: 0; }
@@ -448,6 +469,16 @@ dialog.veil-sheet[open] { animation: veil-enter 320ms var(--ease) backwards; }
 .veil-sheet__list button > span > span.text-up { color: var(--up); }
 .veil-sheet__list button > span > span.text-down { color: var(--down); }
 .veil-sheet__list button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+/* A row that cannot be chosen yet: words, not a button, ending where the others' words do before their tick. */
+.veil-sheet__list .is-soon { display: flex; align-items: center; gap: 14px; padding: 14px 34px 14px 0; }
+.veil-sheet__list .is-soon strong { flex: 1; min-width: 0; }
+.veil-sheet__list .is-soon > .is-end > span { font-size: 0.9375rem; }
+@media (max-width: 480px) { .veil-sheet__list .is-soon { gap: 10px; padding-right: 30px; } }
+/* A chain that is not open yet, there and in the DeFi screens' lists. Positioned, to hold the words only a screen reader hears. */
+.is-soon { position: relative; color: var(--muted); cursor: default; }
+/* Its mark in greys, drawn together so that a dark one and a pale one both stay readable on the ground they are on. */
+.is-soon > svg { filter: grayscale(1) contrast(0.5) brightness(0.9); opacity: 0.7; }
+.on-ink .is-soon > svg { filter: grayscale(1) contrast(0.5) brightness(1.4); opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) { dialog.veil-sheet[open] { animation: none; } }
 
 /* ── Fields ───────────────────────────────────────────────────────────── */

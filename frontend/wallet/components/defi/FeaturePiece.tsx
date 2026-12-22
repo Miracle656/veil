@@ -2,9 +2,9 @@
  * A piece of a DeFi screen on its block of colour (app/defi): the chains USDC
  * can come from, what a wallet does with an agent's payments, and the places
  * Yield compares. The chains and the places are the real lists, on mainnet the
- * chains Veil's server has open; the places carry no rate, which only the
- * screen reads live. The payments are a drawn example, so they carry the test
- * shops' names and price and no balance.
+ * chains Veil's server has open and then the others, greyed; the places carry
+ * no rate, which only the screen reads live. The payments are a drawn example,
+ * so they carry the test shops' names and price and no balance.
  */
 import { OnNetwork } from '@/components/defi/OnNetwork'
 import { ChainList, OpenChains } from '@/components/defi/OpenChains'

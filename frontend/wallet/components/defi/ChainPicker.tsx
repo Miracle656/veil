@@ -2,15 +2,16 @@
 
 /**
  * Where the USDC is coming from: the chains it is given, in a dialog. Choosing
- * one closes it.
+ * one closes it. On mainnet the chains that are not open yet stand below them,
+ * greyed, as plain words: there is nothing there to press or to focus.
  */
 
 import { ArrowUpRight, Check } from 'lucide-react'
 
-import { ChainMark } from '@/components/defi/ChainMark'
+import { ChainMark, Soon } from '@/components/defi/ChainMark'
 import { Sheet } from '@/components/ui/Sheet'
 import { Pending } from '@/components/ui/primitives'
-import type { CctpNetwork, SourceChain } from '@/lib/cctpChains'
+import { notOpenYet, type CctpNetwork, type SourceChain } from '@/lib/cctpChains'
 import type { DeliveryInfo } from '@/lib/cctpDeposit'
 import { listed } from '@/lib/perpsMarkets'
 
@@ -40,6 +41,8 @@ export function ChainPicker({
   const tried = chains.filter((c) => c.tried).map((c) => c.name)
   const untried = chains.filter((c) => !c.tried).map((c) => c.name)
   const mainnet = network === 'mainnet'
+  // Until Veil's server has answered, nobody knows which chains are not open.
+  const soon = mainnet && info ? notOpenYet(chains) : []
 
   const costs = (chain: SourceChain) => {
     if (!chain.fast) return 'No fee'
@@ -78,6 +81,15 @@ export function ChainPicker({
             </li>
           )
         })}
+        {soon.map((chain) => (
+          <li key={chain.domain} className="is-soon">
+            <ChainMark domain={chain.domain} size={30} />
+            <strong>{chain.name}</strong>
+            <span className="is-end">
+              <Soon />
+            </span>
+          </li>
+        ))}
       </ul>
 
       {mainnet ? (
