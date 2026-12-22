@@ -51,7 +51,18 @@ async function recoverWith(phrase: string): Promise<string> {
   return walletLocal.getItem('veil_signer_secret')!
 }
 
-afterEach(() => jest.restoreAllMocks())
+afterEach(() => {
+  jest.restoreAllMocks()
+  Reflect.deleteProperty(navigator, 'credentials')
+  resetFeePayer()
+  localStorage.clear()
+  sessionStorage.clear()
+})
+
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const answers = (phrase: string) =>
+  jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue(signersOf(phrase) as never)
 
 it('gives each phrase its own spending key, which Home then keeps', async () => {
   const keys: string[] = []
@@ -67,4 +78,122 @@ it('gives each phrase its own spending key, which Home then keeps', async () => 
     keys.push(fromPhrase)
   }
   expect(keys[0]).not.toBe(keys[1])
+})
+
+describe('the screen', () => {
+  it('opens on Passkey, and Paper Backup asks for the 12 words too', () => {
+    render(<RecoverPage />)
+    expect(screen.getByRole('heading', { level: 1, name: 'Recover your wallet' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Passkey' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByLabelText('Your 12 words')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Verify with passkey' }) as HTMLButtonElement).disabled).toBe(true)
+
+    type('Wallet address', WALLET)
+    press('Paper Backup')
+    expect(screen.getByRole('button', { name: 'Paper Backup' }).getAttribute('aria-pressed')).toBe('true')
+    expect((screen.getByLabelText('Wallet address') as HTMLInputElement).value).toBe(WALLET)
+    expect((screen.getByRole('button', { name: 'Recover with phrase' }) as HTMLButtonElement).disabled).toBe(true)
+    type('Your 12 words', PHRASES[0])
+    expect((screen.getByRole('button', { name: 'Recover with phrase' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('stops at an address that cannot be a wallet, asks Stellar nothing, and goes back to the field', () => {
+    const asked = answers(PHRASES[0])
+    render(<RecoverPage />)
+    const field = screen.getByLabelText('Wallet address')
+
+    type('Wallet address', WALLET.slice(0, 30))
+    press('Verify with passkey')
+    expect(screen.getByRole('alert').textContent).toMatch(/^That is not a wallet address/)
+    expect(field.getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id)
+    expect(document.activeElement).toBe(field)
+
+    type('Wallet address', StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 7)))
+    expect(screen.queryByRole('alert')).toBeNull()
+    press('Verify with passkey')
+    expect(screen.getByRole('alert').textContent).toMatch(/spending address/)
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('counts the words, and goes back to them', () => {
+    const asked = answers(PHRASES[0])
+    render(<RecoverPage />)
+    press('Paper Backup')
+    type('Wallet address', WALLET)
+    type('Your 12 words', 'legal winner thank')
+    press('Recover with phrase')
+    expect(screen.getByRole('alert').textContent).toBe('The phrase has 12 words. You typed 3.')
+    expect(document.activeElement).toBe(screen.getByLabelText('Your 12 words'))
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('finds the wallet first, then waits for the passkey, and keeps the form when that is cancelled', async () => {
+    let answer!: (value: unknown) => void
+    jest
+      .spyOn(SorobanRpc.Server.prototype, 'simulateTransaction')
+      .mockReturnValue(new Promise((resolve) => { answer = resolve }) as never)
+    let cancel!: (reason: Error) => void
+    const get = jest.fn(() => new Promise((_, reject) => { cancel = reject }))
+    Object.defineProperty(navigator, 'credentials', { value: { get }, configurable: true })
+
+    render(<RecoverPage />)
+    type('Wallet address', WALLET)
+    press('Verify with passkey')
+    const finding = await screen.findByRole('heading', { name: 'Finding your wallet' })
+    expect(document.activeElement).toBe(finding)
+    expect(get).not.toHaveBeenCalled()
+
+    answer(signersOf(PHRASES[0]))
+    const waiting = await screen.findByRole('heading', { name: 'Waiting for your passkey' })
+    expect(document.activeElement).toBe(waiting)
+    expect(get).toHaveBeenCalledTimes(1)
+
+    cancel(new Error('The operation either timed out or was not allowed.'))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^The passkey was cancelled/)
+    expect((screen.getByLabelText('Wallet address') as HTMLInputElement).value).toBe(WALLET)
+    expect(walletLocal.getItem('invisible_wallet_address')).toBeNull()
+  })
+
+  it.each([
+    ['words of another wallet', () => answers(PHRASES[1]), /^Those 12 words do not open this wallet/],
+    [
+      'no wallet there',
+      () => jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue({ error: 'MissingValue' } as never),
+      /^Veil could not find this wallet on Stellar Testnet/,
+    ],
+    [
+      'no connection',
+      () => jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockRejectedValue(new Error('Network Error')),
+      /^Veil could not reach Stellar/,
+    ],
+  ])('says so in plain words, and stores nothing: %s', async (_, stub, says) => {
+    stub()
+    render(<RecoverPage />)
+    press('Paper Backup')
+    type('Wallet address', WALLET)
+    type('Your 12 words', PHRASES[0])
+    press('Recover with phrase')
+    expect((await screen.findByRole('alert')).textContent).toMatch(says)
+    expect(walletLocal.getItem('invisible_wallet_address')).toBeNull()
+  })
+
+  it('says when this browser already has a wallet, and only then', () => {
+    const says = /This browser already has a wallet/
+    const { unmount } = render(<RecoverPage />)
+    expect(screen.queryByText(says)).toBeNull()
+    unmount()
+    walletLocal.setItem('invisible_wallet_address', WALLET)
+    render(<RecoverPage />)
+    expect(screen.getByText(says)).toBeTruthy()
+  })
+
+  it('points to Safari from inside another app, for the passkey only', () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram',
+    )
+    render(<RecoverPage />)
+    expect(screen.getByRole('status').textContent).toMatch(/Open in Safari/)
+    press('Paper Backup')
+    expect(screen.queryByRole('status')).toBeNull()
+  })
 })
