@@ -11,8 +11,9 @@
  *
  * A burn made elsewhere, on another phone or in another app, is found by
  * looking through the EVM account that sent it (lib/findTransfers.ts), and
- * those that have not arrived are brought in there and then. Its transaction
- * can be pasted in instead.
+ * those that have not arrived are brought in there and then
+ * (lib/bringInFound.ts). Its transaction can be pasted in instead. Leaving the
+ * page stops the look and every wait.
  *
  * On mainnet the USDC is real: the amount is held to Veil's limits, Veil's
  * server is asked whether it delivers to this wallet, and the person checks
@@ -59,6 +60,7 @@ import { WholeAddress, useStepFocus } from '@/components/ui/Job'
 import { Pending, TokenIcon } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { USDC_MAINNET_ISSUER, USDC_TESTNET_ISSUER } from '@/lib/assets'
+import { bringInFound, type Became } from '@/lib/bringInFound'
 import {
   BASE_MAINNET,
   BASE_SEPOLIA,
@@ -83,6 +85,7 @@ import {
   depositRecipient,
   mustBeAccount,
   offeredChains,
+  pickAccount,
   sendDeposit,
   setUpWallet,
   switchToChain,
@@ -103,13 +106,14 @@ import {
   watchEvmWallets,
   watchLeft,
   type Ask,
+  type Eip1193,
   type EvmWallet,
 } from '@/lib/evmWallets'
 import { findTransfers, type FoundBurn } from '@/lib/findTransfers'
 import { getNetwork } from '@/lib/network'
 import { APP_WALLET_DEPOSIT, WALLET_SETUP_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
 import { timeLabel } from '@/lib/timeLabel'
-import { forgetUnfinished, isEvmHash, keepUnfinished, unfinishedTransfers } from '@/lib/unfinishedTransfers'
+import { forgetUnfinished, isEvmHash, unfinishedTransfers } from '@/lib/unfinishedTransfers'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 /** `asking`: whether Veil may set the wallet up, for a transfer that has already left. */
@@ -123,12 +127,6 @@ type Phase = 'idle' | 'asking' | 'setting-up' | 'approving' | 'burning' | 'attes
 type Flow = 'send' | 'finish' | 'find' | 'paste'
 /** A transfer that left `chain` in the transaction `hash`. */
 type Transfer = { chain: SourceChain; hash: string }
-/** What became of a transfer that was found. `heard`: Veil has said it is on its way, rather than nothing yet. */
-type Became =
-  | { is: 'asking' }
-  | { is: 'coming'; heard: boolean }
-  | { is: 'here' | 'brought'; delivered: Delivered }
-  | { is: 'refused'; why: string; retryAt?: Date }
 /** What a look through an EVM account's transfers has given so far. */
 type Look = {
   account: string
@@ -192,6 +190,14 @@ const doNotSendTo = (address: string, why: string) =>
 const andSo = (error: unknown, then: string) => new Error(`${evmErrorMessage(error)} ${then}`)
 /** On mainnet a dropped connection is waited out like a busy server, rather than ending the wait. */
 const patientFetch = (url: string, init?: RequestInit) => fetch(url, init).catch(() => new Response(null, { status: 503 }))
+
+/** `provider`, which is asked nothing more once `gone`. */
+const until = (gone: AbortSignal, provider: Eip1193): Eip1193 => ({
+  request: async (question) => {
+    if (gone.aborted) throw new Stopped(null)
+    return provider.request(question)
+  },
+})
 
 /** A transfer's own transaction, in its chain's explorer. */
 function SourceLink({ chain, hash }: Transfer) {
@@ -270,7 +276,7 @@ function BringIn() {
   // Of several, the one the person chose on this visit.
   const [choice, setChoice] = useState<string | null>(null)
   // What the picker of EVM wallets was opened for, while it is open.
-  const [choosing, setChoosing] = useState<'connect' | 'find' | null>(null)
+  const [choosing, setChoosing] = useState<'connect' | 'find' | 'account' | null>(null)
   // The EVM wallet that is connected, and the account it shows Veil.
   const [evm, setEvm] = useState<{ wallet: EvmWallet; account: string } | null>(null)
   // undefined while it is being read, null if it could not be, 'elsewhere' while the wallet is on another chain.
@@ -286,7 +292,7 @@ function BringIn() {
   const [fast, setFast] = useState(true)
   const [found, setFound] = useState<Look | null>(null)
   const [pasted, setPasted] = useState('')
-  // Whether the way to paste a transaction is unfolded. null until the person says: then only where there is no other way.
+  // Whether the way to paste a transaction is unfolded. null until the person says: then only where it is the way left.
   const [unfolded, setUnfolded] = useState<boolean | null>(null)
   const [phase, setPhase] = useState<Phase>('idle')
   // Whether Veil had to set the wallet up on this run.
@@ -301,6 +307,8 @@ function BringIn() {
   const [waiting, setWaiting] = useState<string | null>(null)
   const [stopping, setStopping] = useState(false)
   const stop = useRef<AbortController | null>(null)
+  // Whether the page is still here: nothing is asked of Veil, or looked for, once it is not.
+  const gone = useRef(new AbortController())
   const [result, setResult] = useState<Delivered | null>(null)
   const [unfinished, setUnfinished] = useState<Transfer[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -345,8 +353,18 @@ function BringIn() {
     return watchLeft(look)
   }, [network.name])
 
-  // What the EVM wallet is still asking when the page goes is left there, and nothing more is asked after it.
-  useEffect(() => () => stopAsking.current?.abort(), [])
+  // What the EVM wallet is still asking when the page goes is left there, and nothing more is asked after it, of
+  // the wallet or of Veil. A transfer on its way is in the list, for another visit.
+  useEffect(() => {
+    const here = new AbortController()
+    gone.current = here
+    return () => {
+      here.abort()
+      stopAsking.current?.abort()
+      stop.current?.abort()
+      answer.current?.(false)
+    }
+  }, [])
 
   // On mainnet, the chains Veil's server lists, and until it has answered only the one shown.
   const chains = !onMainnet ? sourceChains('testnet') : info ? offeredChains(info) : [picked]
@@ -481,6 +499,7 @@ function BringIn() {
 
   /** Ask the person whether Veil may set this wallet up, for a transfer that has left already. */
   const maySetUp = async () => {
+    if (gone.current.signal.aborted) return false
     setPhase('asking')
     const yes = await new Promise<boolean>((resolve) => {
       answer.current = resolve
@@ -493,11 +512,12 @@ function BringIn() {
    * Ask Veil to deliver a transfer. Null if it is still crossing when the wait
    * is stopped or has been long enough, or when the wallet it is for has to be
    * set up first and the person would rather not. `walletKey` is left out for
-   * one found or pasted: a pasted one may be for another Veil wallet.
+   * one pasted, which may be for another Veil wallet.
    */
   const deliver = async (wallet: string, transfer: Transfer, walletKey: string | null) => {
     setMoving(transfer)
-    const wait = () => {
+    const wait = async () => {
+      if (gone.current.signal.aborted) return null
       setPhase('attesting')
       stop.current = new AbortController()
       setStopping(false)
@@ -567,7 +587,7 @@ function BringIn() {
     setChoosing(null)
     if (wallet.rdns) walletSession.setItem(EVM_CHOICE, wallet.rdns)
     setChoice(wallet.rdns)
-    if (choosing === 'find') void find(wallet)
+    if (choosing === 'find' || choosing === 'account') void find(wallet, choosing === 'account' && wallet.provider === evm?.wallet.provider)
     else if (wallet.provider !== evm?.wallet.provider) void connect(wallet)
   }
 
@@ -706,84 +726,83 @@ function BringIn() {
   /**
    * Look through the transfers of the account `evmWallet` gives, and bring in
    * those to this wallet that have not arrived. It is asked to connect and to be
-   * on the chain, as for sending, and then only read. Each transfer found is
-   * asked about once, so that one Circle has not confirmed holds up no other,
-   * and only then are those still on their way waited for, the oldest first.
+   * on the chain, as for sending, and then only read. With `other` the person
+   * first picks which of its accounts that is.
    */
-  const find = (evmWallet: EvmWallet) =>
+  const find = (evmWallet: EvmWallet, other = false) =>
     run('find', 'find', async (wallet) => {
+      const { signal: left } = gone.current
       const attention = attend(evmWallet)
+      if (other) await pickAccount(evmWallet.provider, attention)
       const account = await connectEvm(evmWallet.provider, attention)
       await switchToChain(evmWallet.provider, chain, attention)
       setEvm({ wallet: evmWallet, account })
       void readBalance(evmWallet, chain, account)
 
-      stop.current = new AbortController()
+      const looking = new AbortController()
+      stop.current = looking
       setStopping(false)
       setFound({ account, chain, looking: true, since: null, ended: null, burns: [] })
       const { burns, since, ended } = await findTransfers({
-        provider: evmWallet.provider,
+        provider: until(left, evmWallet.provider),
         chain,
         account,
         recipients: [wallet, spendingAccount()].filter((address): address is string => address !== null),
         network: network.name,
-        signal: stop.current.signal,
+        signal: looking.signal,
         onBack: (back) => setFound((look) => look && { ...look, since: back }),
       }).catch((e: unknown) => {
         setFound(null)
         throw e
       })
+      if (left.aborted) throw new Stopped(null)
       setFound({ account, chain, looking: false, since, ended, burns: burns.map((burn) => ({ ...burn, became: { is: 'asking' } })) })
+      // With none found, the way with the transaction is the one left: it opens again if it was folded.
+      if (burns.length === 0) return setUnfolded(null)
 
-      const mark = (hash: string, became: Became) =>
-        setFound((look) => look && { ...look, burns: look.burns.map((burn) => (burn.hash === hash ? { ...burn, became } : burn)) })
-      const arrived = (hash: string, delivered: Delivered) =>
-        mark(hash, { is: delivered.status === 'delivered' ? 'brought' : 'here', delivered })
-      const refused = (hash: string, e: unknown) =>
-        mark(hash, {
-          is: 'refused',
-          // Anything else is a connection that dropped, in the browser's own words.
-          why: e instanceof TypeError ? 'Veil could not reach its server. Look again in a moment.' : evmErrorMessage(e),
-          retryAt: e instanceof DeliveryRefused ? e.retryAt : undefined,
-        })
-
-      const coming: Transfer[] = []
-      const isComing = (hash: string, heard: boolean) => {
-        // Listed like one sent from here, so that it can be finished on another visit.
-        keepUnfinished(wallet, { domain: chain.domain, hash })
-        coming.unshift({ chain, hash })
-        mark(hash, { is: 'coming', heard })
-      }
-      for (const { hash } of burns) {
-        let heard = false
-        try {
-          const once = { timeoutMs: 0, network: network.name, fetchImpl: onMainnet ? patientFetch : undefined }
-          const done = await waitForDelivery(wallet, { domain: chain.domain, hash }, () => { heard = true }, once)
-          if (done) arrived(hash, done)
-          else isComing(hash, heard)
-        } catch (e) {
-          // This wallet may only have to be set up, which `deliver` asks about.
-          if (e instanceof DeliveryRefused && e.code === 'recipient-refused' && e.recipient === wallet) isComing(hash, false)
-          else refused(hash, e)
-        }
-      }
-      for (const transfer of coming) {
-        setWaiting(null)
-        try {
-          const done = await deliver(wallet, transfer, null)
-          // Stopped, or not now: the rest wait too.
-          if (!done) break
-          arrived(transfer.hash, done)
-        } catch (e) {
-          setPhase('idle')
-          refused(transfer.hash, e)
-        }
-      }
+      setMoving({ chain, hash: burns[0].hash })
+      let waited = false
+      let arrived = false
+      await bringInFound({
+        wallet,
+        domain: chain.domain,
+        hashes: burns.map(({ hash }) => hash),
+        network: network.name,
+        gone: left,
+        mayWait: !looking.signal.aborted,
+        startWaiting: () => {
+          waited = true
+          stop.current = new AbortController()
+          setStopping(false)
+          setPhase('attesting')
+          return stop.current.signal
+        },
+        setUp: async () => {
+          setWaiting(null)
+          if ((await standing(wallet)) !== 'not-there') return true
+          if (!(await maySetUp())) return false
+          await setUp(wallet).catch((why: unknown) => {
+            throw andSo(why, 'Your transfer has not been delivered yet.')
+          })
+          return true
+        },
+        onBecame: (hash, became) => {
+          if (waited && (became.is === 'brought' || became.is === 'here')) arrived = true
+          setFound((look) => look && { ...look, burns: look.burns.map((burn) => (burn.hash === hash ? { ...burn, became } : burn)) })
+        },
+        onWaiting: setWaiting,
+      })
+      setPhase(arrived ? 'delivered' : 'idle')
     }, evmWallet)
 
   const onFind = () => {
     if (evmChosen) void find(evmChosen)
     else setChoosing('find')
+  }
+
+  const onOtherAccount = () => {
+    if (evmWallets && evmWallets.length > 1) setChoosing('account')
+    else if (evmChosen) void find(evmChosen, true)
   }
 
   const copyLink = async () => {
@@ -1420,9 +1439,10 @@ function BringIn() {
   const becameOf = ({ became }: Look['burns'][number]) => {
     if (became.is === 'asking') return { words: 'Checking…' }
     if (became.is === 'coming') {
-      if (locked) return { words: became.heard ? 'On its way' : 'Waiting for Veil' }
+      if (locked) return { words: became.setUp ? 'Waiting for Veil' : 'On its way' }
       return { words: 'Not here yet', more: 'This page keeps it, so you can deliver it later.' }
     }
+    if (became.is === 'unchecked') return { words: 'Not checked', more: became.why }
     if (became.is === 'refused') {
       const again = became.retryAt && ` Veil can try it again from ${timeLabel(became.retryAt.getTime())}.`
       return { words: 'Not brought in', more: `${became.why}${again ?? ''}` }
@@ -1445,6 +1465,7 @@ function BringIn() {
     ({ became }) => (became.is === 'here' || became.is === 'brought') && became.delivered.recipient === walletAddress() && (became.delivered.android || spentIn === 'app'),
   )
   const foundHere = found?.burns.some(({ became }) => became.is === 'here' || became.is === 'brought')
+  const foundNone = found !== null && !found.looking && found.since !== null && found.burns.length === 0
   /** What the look through the EVM account has given: one plain line for each transfer. */
   const foundList = found && (
     <div className="veil-found" aria-live="polite">
@@ -1497,6 +1518,9 @@ function BringIn() {
                         )}
                       </span>
                     )}
+                    {burn.parts > 1 && (
+                      <span className="veil-found__more">This transaction holds {burn.parts} transfers. Veil brings in one of them.</span>
+                    )}
                   </li>
                 )
               })}
@@ -1506,10 +1530,20 @@ function BringIn() {
           {!locked && found.since && (
             <p className="veil-small">
               Veil looked through {looked}.
-              {found.ended === 'enough' && ` These are the ${found.burns.length} newest.`}
-              {found.ended === 'short' && ' Your EVM wallet would not let it look further back.'}
-              {found.burns.length === 0 && ' If another account sent it, change to that one in your EVM wallet and look again. If you have the transaction, use it below.'}
+              {found.ended === 'enough' && ` These are the ${found.burns.length} newest. An older one can be brought in with its transaction, below.`}
+              {found.ended === 'short' && ' Veil could not look further back. If you sent it before then, use the transaction below.'}
             </p>
+          )}
+          {!locked && foundNone && (
+            <>
+              <p className="veil-small">
+                One sent through a bridge app may not show here. Bring it in with its transaction, below. If another of
+                your accounts sent it, look through that one.
+              </p>
+              <button type="button" className="veil-btn veil-btn--sm veil-btn--line" disabled={inWallet !== null} onClick={onOtherAccount}>
+                Use another account
+              </button>
+            </>
           )}
           {locked ? null : foundInApp ? (
             <p className="veil-small">
@@ -1527,7 +1561,7 @@ function BringIn() {
     </div>
   )
 
-  const pasting = busy === 'paste' || (unfolded ?? hasEvm === false)
+  const pasting = busy === 'paste' || (unfolded ?? (hasEvm === false || foundNone))
   /** For a transfer that did not start on this page. Those that did finish by themselves, or are listed with the form. */
   const sentElsewhere = (
     <section aria-labelledby="bridge-find" className="veil-sentit">

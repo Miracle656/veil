@@ -1514,9 +1514,76 @@ describe('a transfer sent from somewhere else', () => {
     await press('Find my transfer')
     await elsewhere().findByRole('heading', { name: 'No transfer to this wallet found' })
     await lookedBack(`0x2fd5…1f7b13 on Base Sepolia, back to ${timeLabel(NOW - 7 * 24 * 3600_000)}.`)
-    expect(elsewhere().getByText(/If another account sent it/)).not.toBeNull()
     expect(asked).toEqual([])
+    // Breaks: one sent through a bridge app is not there to be found, and the person is told only to try another account.
+    expect(elsewhere().getByText(/^One sent through a bridge app may not show here/).textContent).toBe(
+      'One sent through a bridge app may not show here. Bring it in with its transaction, below. If another of your accounts sent it, look through that one.',
+    )
+    expect(paste().getByRole('button', { name: 'I have the transaction instead' }).getAttribute('aria-expanded')).toBe('true')
+    expect(elsewhere().getByRole('textbox')).not.toBeNull()
   })
+
+  // Breaks: the person changes account in the EVM wallet, which goes on giving Veil the one before, and finds nothing again.
+  it('looks through another account, which the person picks in the EVM wallet', async () => {
+    const OTHER = '0x' + '3c'.repeat(20)
+    const wallet = evmWith([])
+    const { ethereum } = window as unknown as { ethereum: { request: (q: { method: string; params?: unknown }) => Promise<unknown> } }
+    const real = ethereum.request
+    const permissions: unknown[] = []
+    let account = EVM
+    ethereum.request = async (question) => {
+      if (question.method === 'wallet_requestPermissions') {
+        permissions.push(question.params)
+        account = OTHER
+        return []
+      }
+      if (question.method === 'eth_requestAccounts' || question.method === 'eth_accounts') return [account]
+      return real(question)
+    }
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await press('Use another account')
+    await lookedBack('0x3c3c…3c3c3c on Base Sepolia')
+    expect(permissions).toEqual([[{ eth_accounts: {} }]])
+    expect(sent).toEqual([])
+    expect(wallet.methods).not.toContain('eth_sendTransaction')
+  })
+
+  it('says how to use another account when the EVM wallet cannot ask', async () => {
+    evmWith([])
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await press('Use another account')
+    expect((await elsewhere().findByRole('alert')).textContent).toBe(
+      'Your EVM wallet does not let Veil ask for another account. Connect that account to Veil in the wallet itself, then look again.',
+    )
+  })
+
+  it('does not blame the EVM wallet when it could not look all the way back', async () => {
+    const wallet = evmWith([])
+    const { ethereum } = window as unknown as { ethereum: { request: (q: { method: string; params?: unknown }) => Promise<unknown> } }
+    const real = ethereum.request
+    let answered = 0
+    // Answers for 50,000 blocks, once, and then no more.
+    ethereum.request = async (question) => {
+      if (question.method === 'eth_getLogs') {
+        const [{ fromBlock, toBlock }] = question.params as [{ fromBlock: string; toBlock: string }]
+        if (Number(toBlock) - Number(fromBlock) >= 50_000 || answered === 1) throw Object.assign(new Error('limit'), { code: -32005 })
+        answered += 1
+      }
+      return real(question)
+    }
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await waitFor(
+      () =>
+        expect(elsewhere().getByText(/^Veil looked through/).textContent).toMatch(
+          /\. Veil could not look further back\. If you sent it before then, use the transaction below\.$/,
+        ),
+      { timeout: 6_000 },
+    )
+    expect(wallet.methods).toContain('eth_getLogs')
+  }, 10_000)
 
   it('waits for one that Circle has not confirmed only once the others are in, and keeps it when that is stopped', async () => {
     evmWith([burn(hashOf('b1'), 5, 10), burn(hashOf('b2'), 2, 900)])
@@ -1577,7 +1644,7 @@ describe('a transfer sent from somewhere else', () => {
     await press('Find my transfer')
     // It rests between two refusals.
     expect((await elsewhere().findByRole('alert', undefined, { timeout: 4_000 })).textContent).toBe(
-      'Your EVM wallet would not let Veil look through its transfers on Base Sepolia.',
+      'Your EVM wallet would not let Veil look through its transfers on Base Sepolia. Use the transaction below instead.',
     )
     expect(screen.queryByText('No transfer to this wallet found')).toBeNull()
   })
@@ -1592,6 +1659,114 @@ describe('a transfer sent from somewhere else', () => {
     expect(button('Stopping…')).not.toBeNull()
     answer()
     await elsewhere().findByText('Here already')
+  })
+
+  // Breaks: the person stops the look, and the page goes on to wait for half an hour.
+  it('does not wait for what is on its way after the look was stopped', async () => {
+    let answer = () => {}
+    evmWith([burn(hashOf('e1'), 5, 10)], { hold: new Promise<void>((resolve) => (answer = resolve)) })
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await press('Stop looking')
+    answer()
+    await waitFor(() => expect(rows()[0]).toMatch(/Not here yetThis page keeps it, so you can deliver it later\.$/))
+    expect(screen.queryByRole('button', { name: 'Stop waiting' })).toBeNull()
+    expect(asked).toHaveLength(1)
+  })
+
+  // Breaks: a slow transfer holds up one that Circle confirmed a moment after it was first asked about.
+  it('brings in one that is ready while an older one is still on its way', async () => {
+    chosenNetwork.name = 'mainnet'
+    openWallet(POINT)
+    evmWith([burn(hashOf('b1'), 5, 10), burn(hashOf('b2'), 2, 900)])
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await elsewhere().findByRole('button', { name: 'Stop waiting' })
+    answers[hashOf('b1')] = reply({ status: 'delivered', hash: DELIVERY, recipient: WALLET, amount: '5', feeXlm: 0.01 })
+    await waitFor(() => expect(rows()[0]).toMatch(/Brought in now/), { timeout: 12_000 })
+    expect(rows()[1]).toMatch(/On its way$/)
+    await press('Stop waiting')
+    await waitFor(() => expect(rows()[1]).toMatch(/Not here yet/))
+    expect(unfinishedTransfers(WALLET)).toEqual([{ domain: BASE_MAINNET.domain, hash: hashOf('b2') }])
+  }, 20_000)
+
+  // Breaks: USDC that arrived days ago is said not to have, because Veil had no answer about it.
+  it('says it was not checked when Veil gives no answer, and keeps nothing', async () => {
+    chosenNetwork.name = 'mainnet'
+    openWallet(POINT)
+    evmWith([burn(hashOf('b1'), 5, 900)])
+    delivering = () => reply({ error: "Circle's attestation service could not be reached. Try again." }, 502)
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await waitFor(() => expect(rows()[0]).toMatch(/Not checkedVeil could not get an answer\. Look again in a moment\.$/), { timeout: 6_000 })
+    expect(notes()).toEqual([])
+    expect(unfinishedTransfers(WALLET)).toEqual([])
+    expect(screen.queryByRole('button', { name: 'Stop waiting' })).toBeNull()
+  }, 10_000)
+
+  describe('when the person leaves the page', () => {
+    const nap = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))))
+
+    // Breaks: Veil's server is asked for half an hour more by a page nobody can stop, and then turns the person away.
+    it('stops waiting', async () => {
+      evmWith([burn(hashOf('b1'), 5, 10)])
+      const { unmount } = render(<OtherChainPage />)
+      await press('Find my transfer')
+      await elsewhere().findByRole('button', { name: 'Stop waiting' })
+      unmount()
+      const before = asked.length
+      await nap(5_000)
+      expect(asked).toHaveLength(before)
+      expect(unfinishedTransfers(WALLET)).toHaveLength(1)
+    }, 15_000)
+
+    it('stops looking, and asks Veil and the EVM wallet nothing more', async () => {
+      let answer = () => {}
+      const wallet = evmWith([burn(hashOf('c1'), 5, 10)], { hold: new Promise<void>((resolve) => (answer = resolve)) })
+      const { unmount } = render(<OtherChainPage />)
+      await press('Find my transfer')
+      await elsewhere().findByRole('button', { name: 'Stop looking' })
+      unmount()
+      const before = wallet.methods.length
+      answer()
+      await nap(600)
+      expect(asked).toEqual([])
+      expect(wallet.methods).toHaveLength(before)
+    })
+
+    it('stops waiting for one that was being delivered from the list', async () => {
+      keepUnfinished(WALLET, FROM_BASE)
+      const { unmount } = render(<OtherChainPage />)
+      await press('Deliver it now')
+      await screen.findByRole('button', { name: 'Stop waiting' })
+      unmount()
+      const before = asked.length
+      await nap(5_600)
+      expect(asked).toHaveLength(before)
+    }, 15_000)
+  })
+
+  // Breaks: the sixth is left out, and the person is told only that the whole week was looked through.
+  it('says it shows the newest when there are more, and how to bring an older one in', async () => {
+    const hashes = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map(hashOf)
+    evmWith(hashes.map((hash, i) => burn(hash, i + 1, 100 * (i + 1))))
+    for (const hash of hashes) answers[hash] = reply({ status: 'already-delivered', recipient: WALLET, amount: '1' })
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await lookedBack('These are the 5 newest. An older one can be brought in with its transaction, below.')
+    expect(rows()).toHaveLength(5)
+  })
+
+  // Breaks: the line says 20 USDC and 5 arrived, and nothing of the other transfer.
+  it('says so when one transaction holds two transfers, and only one was brought in', async () => {
+    evmWith([{ ...burn(hashOf('b1'), 5, 10), logIndex: '0x1' }, { ...burn(hashOf('b1'), 20, 10), logIndex: '0x9' }])
+    answers[hashOf('b1')] = reply({ status: 'delivered', hash: DELIVERY, recipient: WALLET, amount: '5', feeXlm: 0.01 })
+    render(<OtherChainPage />)
+    await press('Find my transfer')
+    await elsewhere().findByText('Brought in now')
+    expect(rows()[0]).toMatch(/^25 USDC/)
+    expect(rows()[0]).toContain('5 USDC arrived in your wallet address.')
+    expect(rows()[0]).toMatch(/This transaction holds 2 transfers\. Veil brings in one of them\.$/)
   })
 
   it('folds the way to paste one away, and opens it where there is no EVM wallet to look in', async () => {

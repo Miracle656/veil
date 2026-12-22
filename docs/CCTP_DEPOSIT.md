@@ -88,22 +88,45 @@ page. Under "Sent it, but it isn't here?" the person presses **Find my
 transfer**, and nothing has to be looked up or pasted:
 
 1. The EVM wallet is asked to connect and to be on the chain, as for sending.
-   Nothing else is ever asked of it here: no signature, no transaction.
+   Nothing else is ever asked of it here: no signature, no transaction. When
+   nothing is found, the person can press **Use another account**, and the EVM
+   wallet asks them which account Veil may see (`wallet_requestPermissions`): it
+   may otherwise go on giving the one before. That has not been tried in a real
+   MetaMask yet.
 2. `lib/findTransfers.ts` reads, through that wallet's own provider, the burns
    the connected account made. Each is a `DepositForBurn` event of Circle's
    `TokenMessengerV2`, with the USDC contract and the account that sent it as
    indexed topics, so `eth_getLogs` answers for that account alone. It keeps the
    burns to Stellar whose mint recipient and destination caller are both the
    forwarder and whose hook names this wallet's address or its spending account:
-   the five newest at most.
-3. Each one is asked about through the route, once, as a pasted one is. One that
-   Circle has attested is delivered then. When all have been asked about, those
-   still on their way are waited for one after another, the oldest first, so one
-   that is slow holds up no other. They are also added to the list of transfers
-   that have not arrived, so stopping, or leaving the page, loses none.
+   the five newest at most, and the page says so when it leaves one out.
+3. `lib/bringInFound.ts` asks about each one through the route, once, as a pasted
+   one is. One that Circle has attested is delivered then. When all have been
+   asked about, those still on their way are waited for together, for 30 minutes.
+   One question every four seconds goes round them, so one that is slow holds up
+   no other, and five make no more questions than one: 900 an hour, under the
+   route's 1,200. When Veil gives no answer the next question waits longer, up to
+   30 seconds.
+4. One that Veil says is on its way, or whose wallet has to be set up first, is
+   added to the list of transfers that have not arrived, so stopping, or leaving
+   the page, loses none. Nothing else is. When there is no answer about one, it is
+   asked about once more after two seconds, and then the page says "Not checked",
+   as it may have arrived long ago.
+
+**Stop looking** ends the look. What was found by then is asked about once, and
+nothing is waited for. Leaving the page stops the look and every wait on it.
 
 Every transfer is one line: the amount, when it left, and whether it was brought
-in now, was here already, is on its way, or why it was not brought in.
+in now, was here already, is on its way, was not checked, or why it was not
+brought in. A transaction is one line, as Veil delivers one transfer of a
+transaction. If it holds more, the line gives their sum and says so.
+
+**What it cannot find.** The event names the account that called Circle's
+contract. A bridge app may send through a contract of its own, and then that is
+the one named, not the person's account. Veil can still deliver such a transfer
+by its transaction, if it goes through the forwarder. So when nothing is found
+the page says that one sent through a bridge app may not show, and unfolds the
+way with the transaction.
 
 It looks back seven days, turned into blocks by the chain's own pace. How many
 blocks one question may cover is up to the wallet's provider and differs a lot,
@@ -114,7 +137,9 @@ RPC that allows 50,000 blocks, with Base at five blocks a second, it found a rea
 transfer to a Veil wallet and got four and a half days back. The page always says
 which account and chain it looked in and how far back it got. When nothing could be
 read at all it says that, and never that there is no transfer. The wallet has to
-be on the chain, and still give the same account, after every answer.
+be on the chain, and still give the same account, after every answer. A question
+about the chain, the account or the newest block that fails is asked once more, so
+that one passing failure does not lose what was found.
 
 The event is in Circle's published source (`circlefin/evm-cctp-contracts`,
 `src/v2/TokenMessengerV2.sol`). Its topic is the hash of that signature, and it
@@ -357,8 +382,8 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   again. A send the network did not take cost nothing and does not count: the
   answer is 503, `code: 'busy'`, or `code: 'closed'` when the delivery account
   cannot pay. Nor does a result that never came (502). The page keeps a transfer
-  sent from it, to deliver later, and one it found on its way. A pasted one is not kept, and must be pasted
-  again.
+  sent from it, to deliver later, and one it found that Veil said was on its way.
+  A pasted one is not kept, and must be pasted again.
 - **An expired message is attested again.** A Fast message expires about 24
   hours after the burn (at its `expirationBlock`, a Stellar ledger). The route
   treats it as expired two ledgers early, as a transaction lands a ledger or two
@@ -372,7 +397,8 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   wait: it says so, and asks again after 5, 10, 20, then every 30 seconds, until
   its 30 minutes are up. That includes a chain closed while its transfer is on
   the way: the page shows the route's own words for it. Any other refusal ends
-  the wait. On testnet only `busy` is waited through.
+  the wait. On testnet only `busy` is waited through, except for transfers that were
+  found, which are waited for alike on both networks.
 
 ### Setting a wallet up
 
@@ -682,6 +708,8 @@ keeps the message, and it can be delivered later.
 | `frontend/wallet/lib/cctpChains.ts` | The source chains on each network: addresses, gas, fees and times |
 | `frontend/wallet/lib/unfinishedTransfers.ts` | The transfers this browser has sent or been given that have not arrived, per wallet |
 | `frontend/wallet/lib/cctpDeposit.ts` | The browser side: the EVM wallet (EIP-1193), the check before the burn, having a wallet set up, the burn, where it lands, asking Veil to deliver |
+| `frontend/wallet/lib/findTransfers.ts` | Finding the burns an EVM account made to this wallet |
+| `frontend/wallet/lib/bringInFound.ts` | Asking Veil about those found, and waiting for them together |
 | `frontend/wallet/lib/evmWallets.ts` | Finding the browser's EVM wallets (EIP-6963), asking them and stopping, what was left in one, and the words for what they answer |
 | `frontend/wallet/app/api/cctp/deliver/route.ts` | The delivery route, for both networks |
 | `frontend/wallet/app/api/cctp/deliver/brakes.ts` | The pace: how fast one caller, and Veil, may ask, and whose turn it is |

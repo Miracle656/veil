@@ -12,6 +12,10 @@
  * wallet, and differs a lot, so the whole time is asked for first and then
  * smaller pieces, newest first. The number of questions is fixed, so on a slow
  * provider it may not get all the way back. It says how far it got.
+ *
+ * The event names the account that called Circle's contract. A bridge app may
+ * send through a contract of its own, and then that is the one named: such a
+ * transfer is not found this way, only by its transaction.
  */
 
 import {
@@ -23,8 +27,8 @@ import {
   type CctpNetwork,
   type SourceChain,
 } from './cctp'
-import { mustBeOn } from './cctpDeposit'
-import { EvmSilent, readEvm, type Eip1193 } from './evmWallets'
+import { onAnotherChain } from './cctpDeposit'
+import { EvmRefused, EvmSilent, Stopped, readEvm, type Eip1193 } from './evmWallets'
 import { isEvmHash } from './unfinishedTransfers'
 
 /**
@@ -72,8 +76,10 @@ export type BurnLog = {
 export type FoundBurn = {
   /** The transaction on the source chain. */
   hash: string
-  /** In 6-decimal units, before Circle's fee. */
+  /** All it sends to this wallet, in 6-decimal units, before Circle's fee. */
   amount: bigint
+  /** In how many transfers. Nearly always one: Veil delivers one of a transaction. */
+  parts: number
   /** The Stellar address it is for. */
   recipient: string
   /** When it left, or null if that could not be read. */
@@ -87,8 +93,9 @@ export type Search = {
   since: Date | null
   /**
    * `all`      it looked back the whole time
-   * `enough`   it found MOST_FOUND, so it looked no further
-   * `short`    the wallet's provider would not go further back
+   * `enough`   it found MOST_FOUND, and left out any that are older
+   * `short`    it could not look all the way back: the wallet's provider would
+   *            not, or MAX_QUESTIONS were asked
    * `stopped`  the person stopped it
    */
   ended: 'all' | 'enough' | 'short' | 'stopped'
@@ -129,17 +136,26 @@ export function readBurn(log: BurnLog, chain: SourceChain, network: CctpNetwork)
 
 type Block = { number: number; at: number }
 
-async function readBlock(provider: Eip1193, tag: string): Promise<Block> {
-  const block = (await readEvm(provider, 'eth_getBlockByNumber', [tag, false])) as { number?: string; timestamp?: string } | null
+type Read = (method: string, params?: unknown) => Promise<unknown>
+
+async function readBlock(read: Read, tag: string): Promise<Block> {
+  const block = (await read('eth_getBlockByNumber', [tag, false])) as { number?: string; timestamp?: string } | null
   const [number, seconds] = [Number(block?.number), Number(block?.timestamp)]
-  if (!block?.number || !block.timestamp || !Number.isSafeInteger(number) || !Number.isFinite(seconds)) {
-    throw new Error('Your EVM wallet could not read the chain. Try again in a few seconds.')
-  }
+  if (!block?.number || !block.timestamp || !Number.isSafeInteger(number) || !Number.isFinite(seconds)) throw new Error('Not a block.')
   return { number, at: seconds * 1000 }
 }
 
 /** EIP-1193's words for a wallet that is locked, or that no longer talks to Veil or to the chain. */
-const LET_GO = [4100, 4900, 4901]
+const LOCKED = 4100
+const LET_GO = [LOCKED, 4900, 4901]
+const codeOf = (error: unknown) => (error as { code?: number } | null)?.code ?? 0
+
+/** The error for a wallet that failed to answer, whose own words are its provider's and say nothing the person can do. */
+function unread(error: unknown, chain: SourceChain): Error {
+  if (error instanceof Stopped || error instanceof EvmSilent) return error
+  if (codeOf(error) === LOCKED) return new EvmRefused('', LOCKED, { kind: 'connect', what: 'approve the connection' })
+  return new Error(`Your EVM wallet could not read ${chain.name} just now. Try again, or use the transaction below.`)
+}
 
 /**
  * The transfers `account` has sent from `chain` to any of `recipients` on
@@ -149,7 +165,8 @@ const LET_GO = [4100, 4900, 4901]
  * The wallet has to be on `chain` and still give `account` after every answer.
  * Otherwise what it said may be about another chain or be shown for the wrong
  * account, and this throws. It throws too when nothing at all could be read:
- * that is not the same as finding nothing.
+ * that is not the same as finding nothing. A question about the account, the
+ * chain or its newest block that fails is asked once more before it throws.
  */
 export async function findTransfers(opts: {
   provider: Eip1193
@@ -165,24 +182,39 @@ export async function findTransfers(opts: {
   const { provider, chain, account, recipients, network, signal, onBack } = opts
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
 
+  const read: Read = (method, params) => readEvm(provider, method, params)
+  const orAgain = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work()
+    } catch (error: unknown) {
+      if (error instanceof Stopped || LET_GO.includes(codeOf(error))) throw unread(error, chain)
+      await sleep(REST_MS)
+      return work().catch((again: unknown) => {
+        throw unread(again, chain)
+      })
+    }
+  }
+
   const stillThere = async () => {
-    await mustBeOn(provider, chain)
-    const [now] = ((await readEvm(provider, 'eth_accounts')) ?? []) as string[]
+    if (Number(await orAgain(() => read('eth_chainId'))) !== chain.chainId) throw onAnotherChain(chain)
+    const [now] = ((await orAgain(() => read('eth_accounts'))) ?? []) as string[]
     // A locked wallet may give none.
     if (now && !same(now, account)) throw new Error('Your EVM wallet changed account while Veil was looking. Look again.')
   }
 
   await stillThere()
-  const head = await readBlock(provider, 'latest')
+  const head = await orAgain(() => readBlock(read, 'latest'))
   // Chains make a block every quarter of a second, or every twelve: the time is turned into blocks by its own pace.
-  const before = head.number > 0 ? await readBlock(provider, hex(Math.max(0, head.number - PACE_BLOCKS))) : head
+  const before = head.number > 0 ? await orAgain(() => readBlock(read, hex(Math.max(0, head.number - PACE_BLOCKS)))) : head
   const pace = (head.at - before.at) / (head.number - before.number)
   const perBlock = pace > 0 ? pace : 2_000
   const oldest = Math.max(0, head.number - Math.ceil((LOOK_BACK_DAYS * 24 * 3600_000) / perBlock))
   /** When `block` was, near enough to say while it is still looking. */
   const about = (block: number) => new Date(head.at - (head.number - block) * perBlock)
 
-  const found = new Map<string, { log: BurnLog; amount: bigint; recipient: string }>()
+  /** By transaction. `parts` are the burns in it, by where they stand in their block. */
+  const found = new Map<string, { log: BurnLog; recipient: string; parts: Map<string, bigint> }>()
+  let leftOut = false
   /** The newest block that has not been looked at. */
   let next = head.number
   let size = 0
@@ -196,7 +228,7 @@ export async function findTransfers(opts: {
     let logs: unknown
     let refused = false
     try {
-      logs = await readEvm(provider, 'eth_getLogs', [
+      logs = await read('eth_getLogs', [
         {
           address: chain.tokenMessenger,
           fromBlock: hex(from),
@@ -206,7 +238,7 @@ export async function findTransfers(opts: {
       ])
       refused = !Array.isArray(logs)
     } catch (error: unknown) {
-      if (LET_GO.includes((error as { code?: number } | null)?.code ?? 0)) throw error
+      if (error instanceof Stopped || LET_GO.includes(codeOf(error))) throw unread(error, chain)
       if (error instanceof EvmSilent) silent += 1
       refused = true
     }
@@ -230,27 +262,33 @@ export async function findTransfers(opts: {
       return burn && same(burn.depositor, account) && recipients.includes(burn.recipient) ? [{ log, ...burn }] : []
     })
     mine.sort((a, b) => Number(b.log.blockNumber) - Number(a.log.blockNumber) || Number(b.log.logIndex) - Number(a.log.logIndex))
-    for (const burn of mine) {
-      if (found.size < MOST_FOUND && !found.has(burn.log.transactionHash)) found.set(burn.log.transactionHash, burn)
+    for (const { log, recipient, amount } of mine) {
+      const seen = found.get(log.transactionHash)
+      if (seen) seen.parts.set(log.logIndex, amount)
+      else if (found.size < MOST_FOUND) found.set(log.transactionHash, { log, recipient, parts: new Map([[log.logIndex, amount]]) })
+      else leftOut = true
     }
     next = from - 1
     onBack?.(about(from))
   }
 
   const looked = next < head.number
-  if (!looked && !signal?.aborted) throw new Error(`Your EVM wallet would not let Veil look through its transfers on ${chain.name}.`)
+  if (!looked && !signal?.aborted) {
+    throw new Error(`Your EVM wallet would not let Veil look through its transfers on ${chain.name}. Use the transaction below instead.`)
+  }
 
   const timeOf = async (block: number, said?: string) => {
     if (said && Number(said) > 0) return new Date(Number(said) * 1000)
-    return new Date((await readBlock(provider, hex(block))).at)
+    return new Date((await readBlock(read, hex(block))).at)
   }
   const burns: FoundBurn[] = []
-  for (const [hash, { log, amount, recipient }] of found) {
+  for (const [hash, { log, recipient, parts }] of found) {
     const leftAt = await timeOf(Number(log.blockNumber), log.blockTimestamp).catch(() => null)
-    burns.push({ hash, amount, recipient, leftAt })
+    const amount = [...parts.values()].reduce((sum, part) => sum + part, 0n)
+    burns.push({ hash, amount, parts: parts.size, recipient, leftAt })
   }
   const since = looked ? await timeOf(next + 1).catch(() => about(next + 1)) : null
   await stillThere()
-  const ended = next < oldest ? 'all' : found.size >= MOST_FOUND ? 'enough' : signal?.aborted ? 'stopped' : 'short'
+  const ended = leftOut ? 'enough' : next < oldest ? 'all' : found.size >= MOST_FOUND ? 'enough' : signal?.aborted ? 'stopped' : 'short'
   return { burns, since, ended }
 }
