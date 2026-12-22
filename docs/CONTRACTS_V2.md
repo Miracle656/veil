@@ -331,21 +331,20 @@ later protocol stage.
 
 ### Which parameter set, and why
 
-**ML-DSA-65** (FIPS 204 security category 3). The deciding constraint is the host
-function: CAP-87 exposes `ml_dsa_65_verify`, so ML-DSA-65 is the parameter set that can
-be verified in Stellar Core. Choosing -44 or -87 would mean verifying in contract code
-— slower, larger, and ours to audit — or waiting for another host function.
+**ML-DSA-65** (FIPS 204 security category 3). CAP-87 added host functions for all three
+parameter sets (`ml_dsa_44_verify`, `ml_dsa_65_verify`, `ml_dsa_87_verify`), so any of
+them can be verified in Stellar Core. The choice is security against size.
 
 | Parameter set | Category | Public key | Signature | Host verification |
 |---|---|---|---|---|
-| ML-DSA-44 | 2 | 1,312 B | 2,420 B | No |
+| ML-DSA-44 | 2 | 1,312 B | 2,420 B | Yes (CAP-87) |
 | **ML-DSA-65** | **3** | **1,952 B** | **3,309 B** | **Yes (CAP-87)** |
-| ML-DSA-87 | 5 | 2,592 B | 4,627 B | No |
+| ML-DSA-87 | 5 | 2,592 B | 4,627 B | Yes (CAP-87) |
 
 Category 3 is also the middle of the range: a step above the minimum category NIST
 standardised, without paying -87's larger keys and signatures on every spend. Since the
 public key and signature travel with each authorisation, their size is a per-spend fee
-cost, which is the other reason not to reach for -87 by default.
+cost, which is the reason not to reach for -87 by default.
 
 ### What verification costs, measured
 
@@ -361,10 +360,9 @@ measured separately:
 | Payment from a private account, testnet | 6.2 M | 0.062 XLM |
 
 So the quantum-safe signer does not make a spend unaffordable: a two-key payment costs
-about six hundredths of an XLM in fees on testnet, most of it the 7 KB transaction
-carrying the ML-DSA key and signature rather than the verification itself. An isolated
-per-verification figure should be measured before mainnet if the fee budget ever needs
-it; until then, quote the whole-payment numbers above and say that is what they are.
+about six hundredths of an XLM in fees on testnet. An isolated per-verification figure
+should be measured before mainnet if the fee budget ever needs it; until then, quote the
+whole-payment numbers above and say that is what they are.
 
 ### Does the address survive adding a signer?
 
@@ -379,8 +377,10 @@ address. `batch_add_signer` (`contracts-v2/account/src/contract.rs`) adds signer
 existing context rule in place; it requires the wallet's own authorisation
 (`e.current_contract_address().require_auth()`), so under the owner's rule both current
 keys must approve the change, and no operator key can add a signer to someone else's
-wallet. The contract is not redeployed and the address does not change. A v2 wallet
-created today can therefore gain a further signer — a second device, a replacement
-ML-DSA key, or a future algorithm behind a new verifier — at the address already
-holding its funds. That is the property SDF is promising enterprises, and v2 has it;
-v1 never will.
+wallet. The contract is not redeployed and the address does not change. A signer added
+to the owner's rule becomes one more key that must sign everything, because that rule has
+no policy. So a second device is added as a second context rule with its own two keys
+(`add_context_rule`), and a key is replaced by adding the new one and then removing the
+old one (`remove_signer`). A future algorithm needs only a new verifier contract. Each of
+these needs the wallet's own authorisation, and none of them changes the address. That is
+the property SDF is promising enterprises, and v2 has it; v1 never will.
