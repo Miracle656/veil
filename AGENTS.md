@@ -12,6 +12,10 @@ before you assess or change any of that work.
 - `frontend/wallet/`: the web wallet (Next.js). The testnet pages are
   `app/agent-limits`, `app/v2-test`, `app/pay-per-use` and
   `app/receive/other-chain`, with their routes under `app/api/`.
+  `app/receive/other-chain` runs on mainnet too, while the server has its
+  mainnet delivery key and that account holds at least 5 XLM. It takes USDC
+  from the chains `CCTP_MAINNET_CHAINS` names, Base alone when it is not set
+  (`docs/CCTP_DEPOSIT.md`).
 - `frontend/wallet/lib/v2/`: the v2 wallet's client: testnet contract ids
   (`config.ts`), the fee payer and its policy, agent limits.
 - `contracts-v2/`: the v2 wallet's contracts, one crate each.
@@ -66,14 +70,33 @@ CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
 ## Rules
 
 - v2 and all hackathon work stay on testnet. `lib/v2/config.ts` has no mainnet
-  entry, by design. The one exception is the price guard, which the owner
-  deployed on mainnet on 19 December 2026 with their own key (recorded under
-  `mainnet` in `contracts-defi/deployments.json`). The perps markets stay on
-  testnet and read the testnet guards.
+  entry, by design. There are two exceptions. The first is the price guard,
+  which the owner deployed on mainnet on 19 December 2026 with their own key
+  (recorded under `mainnet` in `contracts-defi/deployments.json`). The perps
+  markets stay on testnet and read the testnet guards. The second is deposits
+  from other chains (`docs/CCTP_DEPOSIT.md`): on mainnet a separate server-only
+  key, `CCTP_MAINNET_RELAYER_SECRET_KEY`, pays for the deliveries, and for
+  setting a new wallet up before any money goes to it. Testnet stays
+  the default: `app/api/cctp/deliver` and the calls in `lib/cctpDeposit.ts`
+  use mainnet only when asked (`?network=mainnet`, `network: 'mainnet'`).
+  `scripts/setup-testnet.mjs` stays testnet only.
 - Secrets stay on the server. Read `V2_RELAYER_SECRET_KEY`,
-  `CCTP_RELAYER_SECRET_KEY` and `ANTHROPIC_API_KEY` through `process.env` in
-  server code only, never under a `NEXT_PUBLIC_` name. They live in
-  `frontend/wallet/.env.local`, which git ignores.
+  `CCTP_RELAYER_SECRET_KEY`, `CCTP_MAINNET_RELAYER_SECRET_KEY` and
+  `ANTHROPIC_API_KEY` through `process.env` in server code only, never under a
+  `NEXT_PUBLIC_` name, and never log or return them. They live in
+  `frontend/wallet/.env.local`, which git ignores, except the mainnet key,
+  which the owner keeps in Vercel's Production settings.
+- On mainnet no USDC goes to a wallet that `checkRecipient` (`lib/cctp.ts`) has
+  not found on the ledger with Veil's own settings. Keep that check before the
+  burn, in the page and in `sendDeposit`, and before the delivery. Before the
+  burn only a wallet made for the web passes; one made in the Android app is
+  still paid what was already burned to it. A passkey's public key goes to the
+  route in the body, never in the address.
+- Mainnet deposits work only at https://app.useveilapp.xyz (`bringsToMainnet` in
+  `lib/cctp.ts`), in the page and in the route. A localhost page is let through
+  outside production, to look at it and not to send from it.
+- Setting a wallet up links it to this website. The page says so, and the person
+  agrees, before it asks for that.
 - Tests build the Stellar ids they need at run time. The secret scanner flags
   ids written as literals in constants named like `TOKEN`, `SECRET` or `KEY`.
 - A new testnet feature gets a document in `docs/` that records its run, with

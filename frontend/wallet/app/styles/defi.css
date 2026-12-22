@@ -11,6 +11,8 @@
 .veil-hero__go { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 4px; }
 @container (max-width: 480px) { .veil-hero__go { width: 100%; } .veil-hero__go > * { flex: 1 1 auto; } }
 .veil-hero .veil-facts { justify-content: center; margin-top: 4px; }
+/* One under another, their dots in a line. */
+@container (max-width: 640px) { .veil-hero .veil-facts { display: grid; width: fit-content; text-align: left; } }
 @container (min-width: 760px) { .veil-hero { gap: 28px; padding: 52px 0 64px; } }
 
 /* ── Perps: the price now, over its last day ──────────────────────────── */
@@ -63,7 +65,11 @@
 .veil-chainlist li > :last-child { flex-shrink: 0; margin-left: auto; font-size: 0.9375rem; font-weight: 400; color: var(--muted); }
 @container (max-width: 480px) { .veil-chainlist li { gap: 10px; font-size: 1rem; } .veil-chainlist li > :last-child { font-size: 0.875rem; } }
 /* Beside a block with a longer heading, a piece grows to reach the foot of its own. */
-.veil-chainlist:not(.is-whole) { flex: 1 0 292px; height: 292px; overflow: hidden; }
+.veil-chainlist:not(.is-whole, .is-short) { flex: 1 0 292px; height: 292px; overflow: hidden; }
+.veil-chainlist.is-short { padding-bottom: 10px; }
+.veil-chainlist.is-short li:last-child { border-bottom: 0; }
+/* Beside a taller block, a short piece still stands on the foot of its own. */
+@media (min-width: 900px) { .veil-panels .veil-piece:is(.is-short, p) { margin-top: auto; } }
 .veil-chainlist.is-whole { max-width: none; padding-bottom: 14px; }
 .veil-chainlist.is-whole li:last-child { border-bottom: 0; }
 @container (min-width: 760px) {

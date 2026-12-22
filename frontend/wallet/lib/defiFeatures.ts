@@ -5,9 +5,11 @@
  * tests all read one list. `status` must say what is true today: a feature is
  * `building` until it works on testnet from this wallet, and the screens say
  * so in words rather than pretending. Once it works, `works` says what works
- * today and names the screen that does it, and its tile opens that screen.
+ * today and names the screen that does it, and its tile opens that screen. A
+ * screen that also runs on mainnet says what is true there in `works.mainnet`.
  */
 
+import { MAINNET_SOURCE_CHAINS } from './cctpChains'
 import { PERPS_MARKETS, leverageWords, listed, oracleCountWords, toleranceWords } from './perpsMarkets'
 import { isV2TestOffered } from './v2/config'
 
@@ -34,6 +36,8 @@ export type DefiFeature = {
     href: string
     /** The screen runs on the v2 test wallet, so a build offers it only where it offers /v2-test. */
     v2Test?: boolean
+    /** The screen runs on mainnet too: what is true there, said on mainnet in place of `plan`, `now` and the testnet facts. */
+    mainnet?: { plan: string; now: string; facts: readonly string[] }
   }
   /** Something in the wallet today that does part of the job, if anything. */
   meanwhile?: { label: string; href: string }
@@ -44,6 +48,11 @@ export type DefiFeature = {
  * of every market is made from the list, so it stays true as markets are added.
  */
 const MARKETS = listed(PERPS_MARKETS.map(({ code }) => code))
+
+/** The mainnet chains a real transfer has come from (`tried` in lib/cctpChains.ts), in a sentence. Empty until one has. */
+const TRIED_FROM = listed(MAINNET_SOURCE_CHAINS.filter(({ tried }) => tried).map(({ name }) => name))
+/** Whether real money has come in through Cross-chain on mainnet yet. */
+export const CROSS_CHAIN_TRIED = TRIED_FROM ? `Real transfers delivered from ${TRIED_FROM}` : 'Not yet tried with real money'
 
 export const DEFI_FEATURES: DefiFeature[] = [
   {
@@ -149,7 +158,10 @@ export const DEFI_FEATURES: DefiFeature[] = [
     thing: 'USDC',
     points: [
       { title: 'You send it', text: 'Pick the chain your USDC is on and approve the transfer in your EVM wallet.' },
-      { title: 'Circle moves it', text: 'Circle takes it off that chain and issues the same amount on Stellar.' },
+      {
+        title: 'Circle moves it',
+        text: 'Circle takes it off that chain and issues it on Stellar. Fast costs a small fee, Standard is free.',
+      },
       { title: 'Veil delivers it', text: 'It lands in this wallet, and Veil pays the Stellar fee.' },
     ],
     plan:
@@ -159,9 +171,16 @@ export const DEFI_FEATURES: DefiFeature[] = [
     works: {
       now:
         'On testnet, Base Sepolia is tested from end to end. Eight more test chains are offered and still to be ' +
-        'tested. Mainnet is not built yet.',
+        'tested. On mainnet, it is open only while Veil’s server delivers there.',
       label: 'Bring in USDC',
       href: '/receive/other-chain',
+      // Mainnet's limits are MAINNET_MIN_DEPOSIT and MAINNET_MAX_DEPOSIT in lib/cctp.ts.
+      mainnet: {
+        plan:
+          'Bring real USDC in from another chain with Circle’s transfer protocol, without going through an exchange.',
+        now: 'It is open only while Veil’s server delivers there, from the chains listed above.',
+        facts: ['Real USDC, 1 to 100 at a time', 'Only to Veil wallets', CROSS_CHAIN_TRIED],
+      },
     },
   },
   {

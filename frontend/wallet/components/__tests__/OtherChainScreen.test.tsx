@@ -6,36 +6,123 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Keypair } from '@stellar/stellar-sdk'
 
 // One router for every render, as Next's own is: the page's effect depends on it.
 jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn() }
   return { useRouter: () => router }
 })
+// The wallet's network, which a test can turn to mainnet, with the storage slots that go with it.
+jest.mock('../../lib/network', () => {
+  const real = jest.requireActual('../../lib/network')
+  const chosen: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
+  const namespaceKey = (key: string, network = chosen.name) => real.namespaceKey(key, network)
+  return {
+    ...real,
+    chosen,
+    getNetwork: () => real.NETWORKS[chosen.name],
+    getNetworkName: () => chosen.name,
+    namespaceKey,
+    namespacedStorageAdapter: {
+      getItem: (key: string) => localStorage.getItem(namespaceKey(key)),
+      setItem: (key: string, value: string) => localStorage.setItem(namespaceKey(key), value),
+      removeItem: (key: string) => localStorage.removeItem(namespaceKey(key)),
+    },
+  }
+})
+
+// Only the words of lib/platformLimitation are used here, not what it reads of the wallet.
+jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn() }))
 
 import OtherChainPage from '../../app/receive/other-chain/page'
-import { BASE_SEPOLIA, SOURCE_CHAINS } from '../../lib/cctpChains'
+import { USDC_MAINNET_ISSUER, USDC_TESTNET_ISSUER } from '../../lib/assets'
+import {
+  CCTP_STELLAR_MAINNET,
+  contractBytes32,
+  decodeDepositForBurnWithHook,
+  parseForwardRecipient,
+  type RecipientCheck,
+} from '../../lib/cctp'
+import { BASE_MAINNET, BASE_SEPOLIA, MAINNET_SOURCE_CHAINS, SOURCE_CHAINS } from '../../lib/cctpChains'
+import { timeLabel } from '../../lib/timeLabel'
 import { keepUnfinished, unfinishedTransfers } from '../../lib/unfinishedTransfers'
-import { clearActiveNetworkWallet, walletSession } from '../../lib/walletStorage'
+import { clearActiveNetworkWallet, walletLocal, walletSession } from '../../lib/walletStorage'
+
+const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
 
 const WALLET = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'
 const SOMEONE_ELSE = 'GCMEXYK6J6PKCMTOPZ4E3T3W45CRVMZ3BTZXIJYH5D4HM5ADIONBPQNB'
+/** The wallet's passkey as the wallet keeps it: 65 bytes as hex. Veil's server is a stand-in, so any will do. */
+const POINT = '04' + '1f'.repeat(64)
+/** And the one kept for testnet, which mainnet must never use. */
+const TESTNET_POINT = '04' + '2e'.repeat(64)
 const EVM = '0x2fd58815305aae7a561bcf01f9262972531f7b13'
 const LINEA = SOURCE_CHAINS.find((c) => c.name === 'Linea Sepolia')!
 const hashOf = (pair: string) => '0x' + pair.repeat(32)
 const FROM_LINEA = { domain: LINEA.domain, hash: hashOf('aa') }
 const FROM_BASE = { domain: BASE_SEPOLIA.domain, hash: hashOf('bb') }
 const SENT_NOW = hashOf('cc')
+/** A Stellar address as the page shortens it: a word joiner keeps it on one line. */
+const shortStellar = (address: string) => `${address.slice(0, 4)}…\u2060${address.slice(-4)}`
+
+/** jsdom may have none: a test that needs one brings its own. */
+const realResponse = (globalThis as { Response?: unknown }).Response
+const reply = (body: object, status = 200) => ({ ok: status < 400, status, json: async () => body })
 
 /** What the server answers about each transfer, by its hash. Waiting, unless a test says otherwise. */
-let answers: Record<string, object>
-let asked: { sourceDomain: number; transactionHash: string }[]
+let answers: Record<string, ReturnType<typeof reply>>
+/** Every delivery asked for, as it was asked. */
+let asked: { sourceDomain: number; transactionHash: string; walletKey?: string }[]
+/** How Veil's server answers a delivery before looking at `answers`, when a test gives it a way. */
+let delivering: (() => ReturnType<typeof reply>) | null
+/** Every other question to Veil's server on mainnet, as it was asked: about an address, or to set the wallet up. */
+type Action = { action: string; recipient?: string; walletKey?: string; sourceDomain?: number }
+let actions: Action[]
+/** How Veil's server answers a question about an address: yes, no and why, an error, or not at all. */
+type Check = RecipientCheck | { status: number; error: string } | 'offline'
+type Answer = ReturnType<typeof reply> | 'offline'
+/**
+ * Veil's server on mainnet: whether it delivers there and from where,
+ * answering only once `ready`, what it says of an address, and what comes of
+ * setting the wallet up. Open for Base, and yes to any address, unless a test
+ * says otherwise.
+ */
+let mainnet: {
+  info: () => Answer
+  ready: Promise<void>
+  check: (question: Action) => Check | Promise<Check>
+  setUp: () => Answer | Promise<Answer>
+}
+/** What Horizon says of each account, by its address. One it does not know is a 404. */
+let accounts: Record<string, object>
+/** Every request the page made, to Veil's server or to Horizon. */
+let requests: jest.Mock
+/** What the EVM wallet was asked to send, in order. */
+let sent: { to: string; data: string }[]
 
-const reply = (body: object, status = 200) => ({ ok: status < 400, status, json: async () => body })
+const MAINNET_INFO = { relayer: 'G', network: 'mainnet', sources: [{ name: 'Base', domain: 6, fastFeeBps: 1.3 }] }
+const CLOSED = reply(
+  { error: 'Veil is not delivering cross-chain USDC to Stellar mainnet on this server.', network: 'mainnet', code: 'closed' },
+  503,
+)
+const orDrop = (answer: Answer) => {
+  if (answer === 'offline') throw new TypeError('Failed to fetch')
+  return answer
+}
+
 const server = async (url: string, init?: RequestInit) => {
-  if (!String(url).startsWith('/api/cctp/deliver')) return reply({}, 404) // Horizon: no spending account yet
+  if (!String(url).startsWith('/api/cctp/deliver')) {
+    const account = accounts[String(url).split('/accounts/')[1] ?? '']
+    return account ? reply(account) : reply({}, 404)
+  }
+  const onMainnet = new URLSearchParams(String(url).split('?')[1] ?? '').get('network') === 'mainnet'
   if (init?.method !== 'POST') {
+    if (onMainnet) {
+      await mainnet.ready
+      return orDrop(mainnet.info())
+    }
     return reply({
       relayer: 'G',
       network: 'testnet',
@@ -43,20 +130,42 @@ const server = async (url: string, init?: RequestInit) => {
     })
   }
   const body = JSON.parse(String(init.body))
+  if (body.action) {
+    actions.push(body)
+    if (body.action === 'set-up-wallet') return orDrop(await mainnet.setUp())
+    const check = await mainnet.check(body)
+    if (check === 'offline') return orDrop(check)
+    if ('status' in check) return reply({ error: check.error }, check.status)
+    return reply({ network: 'mainnet', recipient: { address: body.recipient, ...check } })
+  }
   asked.push(body)
-  const known = answers[body.transactionHash]
-  return known ? reply(known) : reply({ status: 'waiting', detail: 'Circle has not seen it yet.' }, 202)
+  if (delivering) return delivering()
+  return answers[body.transactionHash] ?? reply({ status: 'waiting', detail: 'Circle has not seen it yet.' }, 202)
 }
+/** Where the page sent each question to Veil's server. */
+const posted = () => requests.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url)
 
-/** An EVM wallet with 5 USDC on every chain. `held` keeps its answer to a chain switch back until it is called. */
-function evmWallet({ slowSwitch = false } = {}) {
+/**
+ * An EVM wallet holding `balance` units of USDC, 5 USDC unless said, on every
+ * chain. `held` keeps its answer to a chain switch back until it is called.
+ * `methods` is everything it was asked, in order, `sentOn` the chain each
+ * transaction was asked for on, and `moveTo` moves it as the person may.
+ */
+function evmWallet({ slowSwitch = false, balance = 5_000_000 } = {}) {
   let chainId = BASE_SEPOLIA.chainId
   let held: (() => void) | undefined
+  const methods: string[] = []
+  const sentOn: number[] = []
   const request = async ({ method, params }: { method: string; params?: unknown }) => {
+    methods.push(method)
     if (method === 'eth_requestAccounts') return [EVM]
     if (method === 'eth_chainId') return '0x' + chainId.toString(16)
-    if (method === 'eth_call') return '0x' + (5_000_000).toString(16).padStart(64, '0')
-    if (method === 'eth_sendTransaction') return SENT_NOW
+    if (method === 'eth_call') return '0x' + balance.toString(16).padStart(64, '0')
+    if (method === 'eth_sendTransaction') {
+      sent.push((params as { to: string; data: string }[])[0])
+      sentOn.push(chainId)
+      return SENT_NOW
+    }
     if (method === 'eth_getTransactionReceipt') return { status: '0x1' }
     if (method === 'wallet_switchEthereumChain') {
       const next = Number((params as { chainId: string }[])[0].chainId)
@@ -67,7 +176,10 @@ function evmWallet({ slowSwitch = false } = {}) {
     throw new Error(`unexpected ${method}`)
   }
   Object.assign(window, { ethereum: { request } })
-  return { release: () => held?.() }
+  const moveTo = (chain: { chainId: number }) => {
+    chainId = chain.chainId
+  }
+  return { methods, sentOn, moveTo, release: () => held?.() }
 }
 
 beforeAll(() => {
@@ -80,23 +192,50 @@ beforeAll(() => {
     this.dispatchEvent(new Event('close'))
   }
 })
+/** Open the wallet on the chosen network. Every wallet keeps its passkey's public key, and only mainnet sends it. */
+const openWallet = (passkey: string) => {
+  walletSession.setItem('invisible_wallet_address', WALLET)
+  walletLocal.setItem('invisible_wallet_public_key', passkey)
+}
 beforeEach(() => {
+  chosenNetwork.name = 'testnet'
   localStorage.clear()
   sessionStorage.clear()
-  walletSession.setItem('invisible_wallet_address', WALLET)
+  openWallet(TESTNET_POINT)
   answers = {}
   asked = []
-  Object.assign(globalThis, { fetch: jest.fn(server) })
+  delivering = null
+  actions = []
+  mainnet = {
+    info: () => reply(MAINNET_INFO),
+    ready: Promise.resolve(),
+    check: () => ({ ok: true }),
+    setUp: () => reply({ error: 'Not expected here.' }, 500),
+  }
+  accounts = {}
+  sent = []
+  requests = jest.fn(server)
+  Object.assign(globalThis, { fetch: requests })
 })
 afterEach(() => {
   delete (window as { ethereum?: unknown }).ethereum
+  Object.assign(globalThis, { Response: realResponse })
 })
 
 const ticket = () => within(screen.getByRole('region', { name: 'Your transfer' }))
 const paste = () => within(screen.getByRole('region', { name: 'Already sent it?' }))
+/** On mainnet, the place above the form for a transfer that has not arrived. */
+const earlier = () => within(screen.getByRole('region', { name: /^Your earlier transfers?$/ }))
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const chainOnTicket = () => ticket().getByRole('button', { name: /^From/ }).textContent
 const notes = () => screen.queryAllByText(/has not arrived yet/).map((p) => p.textContent)
+/** A spending account (G…) that already trusts the USDC of `issuer`. */
+const trustingSpendingAccount = (issuer: string) => {
+  const address = Keypair.random().publicKey()
+  walletLocal.setItem('veil_signer_public_key', address)
+  accounts[address] = { balances: [{ asset_code: 'USDC', asset_issuer: issuer, balance: '0.0000000' }] }
+  return address
+}
 
 /** The received amount is a status too, so look through them all. */
 const said = (text: string) =>
@@ -134,7 +273,7 @@ it('offers every transfer that has not arrived, and finishing one leaves the tic
   await waitFor(() => expect(notes()).toHaveLength(2))
   expect(screen.queryByRole('alert')).toBeNull()
 
-  answers[FROM_LINEA.hash] = { status: 'delivered', hash: 'f'.repeat(64), recipient: WALLET, amount: '250', feeXlm: 0.05 }
+  answers[FROM_LINEA.hash] = reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: WALLET, amount: '250', feeXlm: 0.05 })
   fireEvent.click(screen.getAllByRole('button', { name: 'Deliver it now' })[1])
   await said('Delivered 250 USDC to your wallet address.')
   expect(notes()).toEqual(['Your transfer from Base Sepolia has not arrived yet: 0xbbbb…bbbbbb'])
@@ -153,7 +292,7 @@ it('lets a wait on the wrong chain be stopped, and the chain be corrected', asyn
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Linea Sepolia/ }))
   expect((paste().getByRole('textbox', { name: 'Linea Sepolia transaction hash' }) as HTMLInputElement).value).toBe(hashOf('dd'))
 
-  answers[hashOf('dd')] = { status: 'already-delivered', recipient: SOMEONE_ELSE, amount: '15' }
+  answers[hashOf('dd')] = reply({ status: 'already-delivered', recipient: SOMEONE_ELSE, amount: '15' })
   await press('Deliver it')
   await said('This transfer was already delivered: 15 USDC to GCMEXY…NBPQNB.')
   // It went to somebody else, so this wallet's Home has nothing to show.
@@ -214,4 +353,864 @@ it('keeps the focus on the button that opened the picker while the EVM wallet sw
   expect(screen.queryByRole('dialog')).toBeNull()
   wallet.release()
   await waitFor(() => expect(from.getAttribute('aria-disabled')).toBeNull())
+})
+
+it('sends at once on testnet, without asking Veil about the address or sending it the passkey', async () => {
+  evmWallet()
+  render(<OtherChainPage />)
+  expect(paste().getByText(/^Paste the/).textContent).toBe(
+    'Paste the Base Sepolia transaction of a transfer to Stellar, made here or anywhere else, and Veil delivers it to the address it names.',
+  )
+  await connect()
+  await press(/^Send 1 USDC/)
+  await press('Stop waiting')
+  await waitFor(() => expect(notes()).toHaveLength(1))
+  expect(sent).toHaveLength(1)
+  expect(screen.queryByRole('region', { name: 'Check it, then send' })).toBeNull()
+  expect(actions).toEqual([])
+  expect(posted()).toEqual(['/api/cctp/deliver'])
+  expect(asked).toEqual([{ sourceDomain: BASE_SEPOLIA.domain, transactionHash: SENT_NOW }])
+})
+
+it('aims at the spending account on testnet when it trusts test USDC', async () => {
+  const spending = trustingSpendingAccount(USDC_TESTNET_ISSUER)
+  render(<OtherChainPage />)
+  expect((await ticket().findByText(/^In your spending account/)).textContent).toContain(shortStellar(spending))
+})
+
+it('takes any amount of test USDC on testnet, all of it with Max', async () => {
+  evmWallet({ balance: 250_000_000 })
+  render(<OtherChainPage />)
+  expect(screen.getByText('Test USDC, which has no value')).not.toBeNull()
+  expect(ticket().getByText('Test ETH, from your EVM wallet')).not.toBeNull()
+  await press('Connect your EVM wallet')
+  await ticket().findByText('250 USDC')
+  fireEvent.click(ticket().getByRole('button', { name: 'Max' }))
+  expect((ticket().getByRole('textbox', { name: /^You send/ }) as HTMLInputElement).value).toBe('250')
+  await waitFor(() => expect((button(/^Send 250 USDC/) as HTMLButtonElement).disabled).toBe(false))
+})
+
+it("links a testnet delivery on testnet's explorer", async () => {
+  const delivery = 'f'.repeat(64)
+  answers[hashOf('dd')] = reply({ status: 'delivered', hash: delivery, recipient: WALLET, amount: '5', feeXlm: 0.0092853 })
+  render(<OtherChainPage />)
+  fireEvent.change(paste().getByRole('textbox'), { target: { value: hashOf('dd') } })
+  await press('Deliver it')
+  await said('Delivered 5 USDC to your wallet address.')
+  expect(screen.getByRole('link', { name: /^The delivery on Stellar Expert/ }).getAttribute('href')).toBe(
+    `https://stellar.expert/explorer/testnet/tx/${delivery}`,
+  )
+})
+
+describe('on mainnet', () => {
+  beforeEach(() => {
+    chosenNetwork.name = 'mainnet'
+    openWallet(POINT)
+  })
+
+  const amountField = () => ticket().getByRole('textbox', { name: /^You send/ }) as HTMLInputElement
+  const toCheck = () => screen.queryByRole('region', { name: 'Check it, then send' })
+  /** The question about the wallet's address, as the page asks it: with the wallet's passkey and the chain. */
+  const ASKING = { action: 'check-recipient', recipient: WALLET, walletKey: POINT, sourceDomain: BASE_MAINNET.domain }
+  /** The same, whatever the chain. */
+  const ASKING_ANY = { action: 'check-recipient', recipient: WALLET, walletKey: POINT }
+  const SETTING_UP = { action: 'set-up-wallet', walletKey: POINT }
+  const NOT_THERE: Check = { ok: false, reason: 'This wallet is not set up on Stellar mainnet yet.', setup: true }
+  const ODD_SETTINGS = 'This wallet has settings Veil cannot sign for, so money sent to it could not be moved.'
+  const MADE_IN_THE_APP = 'This wallet was made in the Android app and can only be moved from there.'
+  /** What setting the wallet up does, in the words the wallet uses for a first spend. */
+  const LINKS_IT =
+    'This permanently links your wallet to this website. You will not be able to sign transactions for this wallet from the mobile app.'
+  const WARNING = `Do not send money to ${shortStellar(WALLET)}, from here or from anywhere else.`
+  const SET_UP = { status: 'ready', address: WALLET, created: true, hash: '9'.repeat(64), feeXlm: 0.0756815 }
+  /** A wallet that is not on Stellar until Veil has set it up. */
+  const notThereYet = () => {
+    let there = false
+    mainnet.check = () => (there ? { ok: true } : NOT_THERE)
+    mainnet.setUp = () => {
+      there = true
+      return reply(SET_UP)
+    }
+  }
+  /** The check's rows, by what each is. */
+  const rows = (shown: HTMLElement) =>
+    Object.fromEntries(
+      Array.from(shown.querySelectorAll('dl > div'), (row) => [
+        row.querySelector('dt')?.textContent,
+        row.querySelector('dd')?.textContent,
+      ]),
+    )
+  const checked = () => screen.findByRole('region', { name: 'Check it, then send' })
+  const confirm = async () => {
+    fireEvent.click(within(await checked()).getByRole('button', { name: 'Confirm & send' }))
+  }
+  const pasteIn = async (hash: string) => {
+    fireEvent.change(paste().getByRole('textbox'), { target: { value: hash } })
+    await press('Deliver it')
+  }
+
+  it('is closed when Veil says so, and still lists what has not arrived', async () => {
+    mainnet.info = () => CLOSED
+    keepUnfinished(WALLET, FROM_BASE)
+    evmWallet()
+    render(<OtherChainPage />)
+    await screen.findByRole('heading', { name: 'Closed on mainnet' })
+    expect(requests).toHaveBeenCalledWith('/api/cctp/deliver?network=mainnet', { cache: 'no-store' })
+    expect(screen.queryByRole('region', { name: 'Your transfer' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Already sent it?' })).toBeNull()
+    expect(screen.queryAllByRole('button')).toEqual([])
+    // Nor how it would go, as if it were open.
+    expect(screen.queryByRole('list', { name: 'The way in' })).toBeNull()
+    expect(screen.queryByText(/^Real USDC|You need no XLM/)).toBeNull()
+    expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xbbbb…bbbbbb'])
+  })
+
+  it.each([
+    ['cannot be reached', () => 'offline' as const],
+    ['cannot read Stellar', () => reply({ error: 'The network could not be reached. Try again.' }, 502)],
+  ])('is not called closed when Veil %s: it says so, and asks again until it knows', async (_case, noAnswer) => {
+    mainnet.info = noAnswer
+    keepUnfinished(WALLET, FROM_BASE)
+    evmWallet()
+    jest.useFakeTimers()
+    try {
+      render(<OtherChainPage />)
+      await ticket().findByText('Veil could not reach its server, so nothing can be sent or delivered yet. It will ask again.')
+      expect(screen.queryByRole('heading', { name: 'Closed on mainnet' })).toBeNull()
+      expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xbbbb…bbbbbb'])
+      expect((button('Deliver it now') as HTMLButtonElement).disabled).toBe(true)
+
+      mainnet.info = () => reply(MAINNET_INFO)
+      await act(async () => {
+        jest.advanceTimersByTime(5_000)
+      })
+      await waitFor(() => expect((button('Deliver it now') as HTMLButtonElement).disabled).toBe(false))
+      expect((button('Connect your EVM wallet') as HTMLButtonElement).disabled).toBe(false)
+      expect(ticket().queryByText(/could not reach its server/)).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('offers nothing to send or deliver until Veil has said it delivers there', async () => {
+    let answer!: () => void
+    mainnet.ready = new Promise<void>((resolve) => (answer = resolve))
+    evmWallet()
+    render(<OtherChainPage />)
+    fireEvent.change(paste().getByRole('textbox'), { target: { value: hashOf('dd') } })
+    // Still asking: neither open nor closed, and nothing can start.
+    expect(screen.queryByRole('heading', { name: 'Closed on mainnet' })).toBeNull()
+    expect((button('Connect your EVM wallet') as HTMLButtonElement).disabled).toBe(true)
+    expect((button('Deliver it') as HTMLButtonElement).disabled).toBe(true)
+    expect(ticket().queryByText(/^Up to/)).toBeNull()
+
+    answer()
+    // Circle's 1.3 bps on 1 USDC, rounded up, and a unit more.
+    await ticket().findByText('Up to 0.000131 USDC')
+    expect((button('Connect your EVM wallet') as HTMLButtonElement).disabled).toBe(false)
+    expect((button('Deliver it') as HTMLButtonElement).disabled).toBe(false)
+    expect(actions).toEqual([])
+    expect(asked).toEqual([])
+  })
+
+  it('offers Base alone, as real USDC, while Veil lists only that', async () => {
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    expect(chainOnTicket()).toContain('Base')
+    expect(chainOnTicket()).not.toContain('Sepolia')
+    expect(screen.getByText('Real USDC, 1 to 100 at a time')).not.toBeNull()
+    expect(screen.queryByText('Test USDC, which has no value')).toBeNull()
+    expect(ticket().getByText('ETH, from your EVM wallet')).not.toBeNull()
+
+    fireEvent.click(ticket().getByRole('button', { name: /^From/ }))
+    const picker = within(screen.getByRole('dialog'))
+    expect(picker.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Base0.013% fee'])
+    expect(picker.queryByRole('link')).toBeNull()
+  })
+
+  it('offers exactly the chains Veil lists, starting on one of them', async () => {
+    const [arbitrum, polygon] = ['Arbitrum', 'Polygon'].map((name) => MAINNET_SOURCE_CHAINS.find((c) => c.name === name)!)
+    mainnet.info = () =>
+      reply({
+        ...MAINNET_INFO,
+        sources: [
+          { name: 'Arbitrum', domain: arbitrum.domain, fastFeeBps: 1.4 },
+          { name: 'Polygon', domain: polygon.domain, fastFeeBps: null },
+        ],
+      })
+    // One from Base, which Veil has closed since.
+    keepUnfinished(WALLET, FROM_BASE)
+    render(<OtherChainPage />)
+    await waitFor(() => expect(chainOnTicket()).toContain('Arbitrum'))
+    fireEvent.click(ticket().getByRole('button', { name: /^From/ }))
+    const picker = within(screen.getByRole('dialog'))
+    expect(picker.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Arbitrum0.014% fee', 'PolygonNo fee'])
+    fireEvent.click(picker.getByRole('button', { name: /^Polygon/ }))
+    expect(chainOnTicket()).toContain('Polygon')
+
+    // It is still shown, and cannot be asked for now.
+    expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xbbbb…bbbbbb'])
+    expect(earlier().getByText('Veil is not delivering from Base right now. You can deliver it from here once it does.')).not.toBeNull()
+    expect((button('Deliver it now') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('holds a transfer to between 1 and 100 USDC, and Max to 100', async () => {
+    evmWallet({ balance: 250_000_000 })
+    render(<OtherChainPage />)
+    await press('Connect your EVM wallet')
+    await ticket().findByText('250 USDC')
+
+    fireEvent.change(amountField(), { target: { value: '0.5' } })
+    expect(ticket().getByText('Send at least 1 USDC.')).not.toBeNull()
+    expect((button(/^Send 0.5 USDC/) as HTMLButtonElement).disabled).toBe(true)
+
+    // Ten characters, which the full size would cut off.
+    fireEvent.change(amountField(), { target: { value: '250' } })
+    expect(ticket().getByText('249.967499')).not.toBeNull()
+    expect(screen.getByRole('region', { name: 'Your transfer' }).hasAttribute('data-long')).toBe(true)
+
+    fireEvent.change(amountField(), { target: { value: '100.5' } })
+    expect(ticket().getByText('Send at most 100 USDC at a time.')).not.toBeNull()
+    expect((button(/^Send 100.5 USDC/) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(ticket().getByRole('button', { name: 'Max' }))
+    expect(amountField().value).toBe('100')
+    expect(ticket().queryByText(/^Send at (least|most)/)).toBeNull()
+    await waitFor(() => expect((button(/^Send 100 USDC/) as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('asks Veil about the address with its passkey, then shows the whole transfer to check before the EVM wallet is asked', async () => {
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    fireEvent.change(amountField(), { target: { value: '5' } })
+    await press(/^Send 5 USDC/)
+
+    const shown = await checked()
+    expect(actions).toEqual([ASKING])
+    expect(sent).toEqual([])
+    // Nothing is set up, so nothing is said of it.
+    expect(within(shown).queryByRole('note')).toBeNull()
+    // Circle's 1.3 bps on 5 USDC, rounded up, and a unit more: 651 units at most.
+    expect(shown.querySelector('.veil-form__said')?.textContent).toBe('5 USDC')
+    expect(rows(shown)).toEqual({
+      From: 'Base',
+      Speed: 'FastUsually under a minute',
+      "Circle's fee": 'Up to 0.000651 USDC',
+      'You receive': 'At least 4.999349 USDC',
+      To: `Your wallet address${WALLET}`,
+    })
+
+    fireEvent.click(within(shown).getByRole('button', { name: 'Back' }))
+    expect(toCheck()).toBeNull()
+    expect(amountField().value).toBe('5')
+    expect(sent).toEqual([])
+
+    await press(/^Send 5 USDC/)
+    await confirm()
+    await ticket().findByText('Circle has not seen it yet.')
+    // Asked on each Send, and once more just before the burn: each time with the passkey. Nothing is set up.
+    expect(actions).toEqual([ASKING, ASKING, ASKING])
+    expect(sent).toHaveLength(1)
+    expect(sent[0].to).toBe(BASE_MAINNET.tokenMessenger)
+    // The burn is the transfer that was checked: its amount, the fee shown, and Veil's mainnet forwarder.
+    const burn = decodeDepositForBurnWithHook(sent[0].data)
+    const forwarder = contractBytes32(CCTP_STELLAR_MAINNET.forwarder)
+    expect([burn.amount, burn.maxFee, burn.mintRecipient, burn.destinationCaller]).toEqual([
+      5_000_000n,
+      651n,
+      forwarder,
+      forwarder,
+    ])
+    expect(parseForwardRecipient(burn.hookData)).toBe(WALLET)
+    expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: SENT_NOW, walletKey: POINT }])
+    // The passkey goes in the body, never in an address.
+    expect(posted()).toEqual(Array(4).fill('/api/cctp/deliver?network=mainnet'))
+
+    await press('Stop waiting')
+    await waitFor(() => expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xcccc…cccccc']))
+  })
+
+  it('says it is checking while Veil is asked about the address', async () => {
+    let answer!: () => void
+    const held = new Promise<void>((resolve) => (answer = resolve))
+    mainnet.check = async () => {
+      await held
+      return { ok: true }
+    }
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    await press(/^Send 1 USDC/)
+    expect((button('Checking…') as HTMLButtonElement).disabled).toBe(true)
+    expect(toCheck()).toBeNull()
+    answer()
+    await checked()
+  })
+
+  it('sends once when Confirm is pressed twice', async () => {
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    await press(/^Send 1 USDC/)
+    const go = within(await checked()).getByRole('button', { name: 'Confirm & send' })
+    fireEvent.click(go)
+    fireEvent.click(go)
+    await ticket().findByText('Circle has not seen it yet.')
+    expect(sent).toHaveLength(1)
+  })
+
+  it("aims at the wallet address, never the spending account, even when that trusts Circle's USDC", async () => {
+    const spending = trustingSpendingAccount(USDC_MAINNET_ISSUER)
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    expect(ticket().getByText(/^In your wallet address/).textContent).toContain(shortStellar(WALLET))
+
+    await press(/^Send 1 USDC/)
+    const shown = await checked()
+    expect(rows(shown).To).toBe(`Your wallet address${WALLET}`)
+    expect(shown.textContent).not.toContain(spending)
+    await confirm()
+    await ticket().findByText('Circle has not seen it yet.')
+    expect(parseForwardRecipient(decodeDepositForBurnWithHook(sent[0].data).hookData)).toBe(WALLET)
+    // Horizon is not even asked whether the spending account trusts USDC.
+    expect(requests.mock.calls.filter(([url]) => String(url).includes('/accounts/'))).toEqual([])
+  })
+
+  it('confirms a Standard transfer: no fee to Circle, about 20 minutes, and the whole amount arrives', async () => {
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    fireEvent.change(amountField(), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('radio', { name: /^Standard/ }))
+    await press(/^Send 5 USDC/)
+
+    expect(rows(await checked())).toEqual({
+      From: 'Base',
+      Speed: 'StandardAbout 20 minutes',
+      "Circle's fee": 'None',
+      'You receive': '5 USDC',
+      To: `Your wallet address${WALLET}`,
+    })
+    await confirm()
+    await ticket().findByText('Circle has not seen it yet.')
+    const burn = decodeDepositForBurnWithHook(sent[0].data)
+    expect([burn.amount, burn.maxFee, burn.minFinalityThreshold]).toEqual([5_000_000n, 0n, 2000])
+  })
+
+  describe('a wallet that is not on Stellar yet', () => {
+    it('is set up on Confirm, which the check says, and only then is anything sent', async () => {
+      notThereYet()
+      let sentBefore = -1
+      let ready!: () => void
+      const held = new Promise<void>((resolve) => (ready = resolve))
+      const setUpNow = mainnet.setUp
+      mainnet.setUp = async () => {
+        sentBefore = sent.length
+        await held
+        return setUpNow()
+      }
+      evmWallet()
+      render(<OtherChainPage />)
+      await connect()
+      await press(/^Send 1 USDC/)
+
+      const shown = await checked()
+      expect(rows(shown)['Before that']).toBe('Veil sets your wallet upVeil pays for itIt can take half a minute')
+      expect(within(shown).getByRole('note').textContent).toBe(LINKS_IT)
+      // Not before the person has said yes.
+      expect(actions).toEqual([ASKING])
+
+      await confirm()
+      await ticket().findByText('Veil sets your wallet up on Stellar…')
+      expect(sentBefore).toBe(0)
+      expect(sent).toEqual([])
+      // Nothing is being sent yet, and the button does not say so.
+      expect(button('Setting up…')).not.toBeNull()
+      expect(screen.queryByRole('button', { name: 'Sending…' })).toBeNull()
+      ready()
+
+      await ticket().findByText('Circle has not seen it yet.')
+      expect(ticket().getByText('Veil sets your wallet up on Stellar: done')).not.toBeNull()
+      // Set up, seen there, and asked about once more just before the burn.
+      expect(actions).toEqual([ASKING, SETTING_UP, ASKING_ANY, ASKING])
+      expect(sent).toHaveLength(1)
+      expect(parseForwardRecipient(decodeDepositForBurnWithHook(sent[0].data).hookData)).toBe(WALLET)
+    })
+
+    // Breaks: the burn is asked for on whatever chain the EVM wallet was moved to meanwhile.
+    it('has the EVM wallet moved back to its chain, if it was moved while the wallet was set up', async () => {
+      notThereYet()
+      const wallet = evmWallet()
+      const setUpNow = mainnet.setUp
+      mainnet.setUp = () => {
+        wallet.moveTo({ chainId: 1 })
+        return setUpNow()
+      }
+      render(<OtherChainPage />)
+      await connect()
+      await press(/^Send 1 USDC/)
+      await confirm()
+      await ticket().findByText('Circle has not seen it yet.')
+      expect(wallet.sentOn).toEqual([BASE_MAINNET.chainId])
+    })
+
+    const notSetUp: [string, () => Answer, string][] = [
+      [
+        'Veil is not setting wallets up',
+        () => reply({ error: 'Veil is not setting up new wallets on Stellar mainnet right now. Try again later.', code: 'setup-closed' }, 503),
+        'Veil is not setting up new wallets on Stellar mainnet right now. Try again later. Nothing was sent from Base.',
+      ],
+      [
+        'it fails',
+        () => reply({ error: 'Veil could not set your wallet up on Stellar. Try again in a few minutes.', code: 'setup-failed' }, 502),
+        'Veil could not set your wallet up on Stellar. Try again in a few minutes. Nothing was sent from Base.',
+      ],
+      [
+        'Veil is busy',
+        () => reply({ error: 'Veil is busy just now. Try again in a few seconds.', code: 'busy' }, 503),
+        'Veil is busy just now. Try again in a few seconds. Nothing was sent from Base.',
+      ],
+      [
+        'Veil cannot be reached',
+        () => 'offline',
+        'Veil could not set your wallet up. Check your connection and try again. Nothing was sent from Base.',
+      ],
+      [
+        'it turns out to have settings Veil cannot sign for',
+        () => reply({ error: ODD_SETTINGS, code: 'recipient-refused', recipient: WALLET }, 422),
+        `${ODD_SETTINGS} ${WARNING} Nothing was sent from Base.`,
+      ],
+      [
+        'it turns out to be there, made in the Android app',
+        () => reply({ error: MADE_IN_THE_APP, code: 'android-wallet', recipient: WALLET }, 422),
+        `${MADE_IN_THE_APP} Nothing was sent from Base.`,
+      ],
+      [
+        'Veil says it did, and it cannot be seen there',
+        () => reply(SET_UP),
+        'Veil set your wallet up, but cannot see it on Stellar yet. Try again in a few seconds. Nothing was sent from Base.',
+      ],
+    ]
+    it.each(notSetUp)('is sent nothing when %s', async (_case, setUp, words) => {
+      mainnet.check = () => NOT_THERE
+      mainnet.setUp = setUp
+      evmWallet()
+      render(<OtherChainPage />)
+      await connect()
+      await press(/^Send 1 USDC/)
+      await confirm()
+      expect((await ticket().findByRole('alert')).textContent).toBe(words)
+      expect(actions).toContainEqual(SETTING_UP)
+      expect(sent).toEqual([])
+      expect(asked).toEqual([])
+      expect(notes()).toEqual([])
+      // And it can be tried again.
+      expect((button(/^Send 1 USDC/) as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    it('is sent nothing when, once set up, Veil finds settings it cannot sign for', async () => {
+      let there = false
+      mainnet.check = () => (there ? { ok: false, reason: ODD_SETTINGS } : NOT_THERE)
+      mainnet.setUp = () => {
+        there = true
+        return reply(SET_UP)
+      }
+      evmWallet()
+      render(<OtherChainPage />)
+      await connect()
+      await press(/^Send 1 USDC/)
+      await confirm()
+      expect((await ticket().findByRole('alert')).textContent).toBe(`${ODD_SETTINGS} ${WARNING} Nothing was sent from Base.`)
+      expect(sent).toEqual([])
+    })
+
+    it('is not set up for a transfer the EVM wallet cannot pay for', async () => {
+      notThereYet()
+      evmWallet({ balance: 1_000_000 })
+      render(<OtherChainPage />)
+      await press('Connect your EVM wallet')
+      await ticket().findByText('1 USDC')
+      fireEvent.change(amountField(), { target: { value: '2' } })
+      await press(/^Send 2 USDC/)
+      await confirm()
+      expect((await ticket().findByRole('alert')).textContent).toBe('Your EVM wallet holds 1 USDC on Base, less than 2.')
+      expect(actions).toEqual([ASKING])
+    })
+
+    /** Veil will not deliver `hash` to this wallet until it has been set up. */
+    const deliveredOnceSetUp = (hash: string) => {
+      notThereYet()
+      answers[hash] = reply(
+        { error: 'There is no Veil wallet at this address on Stellar mainnet yet.', code: 'recipient-refused', recipient: WALLET },
+        422,
+      )
+      const setUpNow = mainnet.setUp
+      mainnet.setUp = () => {
+        answers[hash] = reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: WALLET, amount: '5', feeXlm: 0.0253765 })
+        return setUpNow()
+      }
+    }
+    const FROM_BEFORE = hashOf('bb')
+    const leftBefore: [string, () => Promise<void>][] = [
+      ['a pasted transfer', () => pasteIn(FROM_BEFORE)],
+      ['one that had not arrived', () => press('Deliver it now')],
+    ]
+
+    // Breaks: the wallet is linked to this website without the person being asked.
+    it.each(leftBefore)('is set up for %s once the person agrees, and it is then delivered', async (which, start) => {
+      deliveredOnceSetUp(FROM_BEFORE)
+      if (which !== 'a pasted transfer') keepUnfinished(WALLET, FROM_BASE)
+      render(<OtherChainPage />)
+      await start()
+      expect((await screen.findByRole('note')).textContent).toBe(LINKS_IT)
+      expect(actions).toEqual([ASKING_ANY])
+      expect(asked).toHaveLength(1)
+      // While the person is asked, nothing is being delivered.
+      expect(screen.queryByRole('button', { name: 'Delivering…' })).toBeNull()
+
+      await press('Set it up & deliver')
+      await said('Delivered 5 USDC to your wallet address.')
+      expect(actions).toEqual([ASKING_ANY, SETTING_UP, ASKING_ANY])
+      expect(asked).toHaveLength(2)
+      expect(screen.queryByRole('note')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it.each(leftBefore)('is left as it is for %s when the person would rather not', async (which, start) => {
+      deliveredOnceSetUp(FROM_BEFORE)
+      if (which !== 'a pasted transfer') keepUnfinished(WALLET, FROM_BASE)
+      render(<OtherChainPage />)
+      await start()
+      await press('Not now')
+      await waitFor(() => expect(screen.queryByRole('note')).toBeNull())
+      expect(actions).toEqual([ASKING_ANY])
+      expect(asked).toHaveLength(1)
+      expect(screen.queryByRole('alert')).toBeNull()
+      // It can be asked for again.
+      if (which === 'a pasted transfer') await waitFor(() => expect((button('Deliver it') as HTMLButtonElement).disabled).toBe(false))
+      else await waitFor(() => expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xbbbb…bbbbbb']))
+    })
+
+    it.each([
+      [
+        'Veil cannot set it up now',
+        NOT_THERE,
+        'Veil could not set your wallet up on Stellar. Try again in a few minutes. Your transfer has not been delivered yet.',
+      ],
+      ['Veil cannot sign for it', { ok: false, reason: ODD_SETTINGS }, `${ODD_SETTINGS} ${WARNING}`],
+    ] as const)('keeps a pasted transfer to it waiting when %s', async (_case, check, words) => {
+      mainnet.check = () => check
+      mainnet.setUp = () => reply({ error: 'Veil could not set your wallet up on Stellar. Try again in a few minutes.', code: 'setup-failed' }, 502)
+      answers[hashOf('dd')] = reply({ error: 'Refused.', code: 'recipient-refused', recipient: WALLET }, 422)
+      render(<OtherChainPage />)
+      await pasteIn(hashOf('dd'))
+      if (check === NOT_THERE) {
+        await screen.findByRole('note')
+        await press('Set it up & deliver')
+      }
+      expect((await paste().findByRole('alert')).textContent).toBe(words)
+      expect(asked).toHaveLength(1)
+    })
+  })
+
+  it('sends nothing to a wallet Veil cannot sign for, and warns against sending it money', async () => {
+    mainnet.check = () => ({ ok: false, reason: ODD_SETTINGS })
+    const wallet = evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    const before = wallet.methods.length
+    expect(ticket().getByText(/^In your wallet address/).textContent).toContain('Home then offers to move it')
+    await press(/^Send 1 USDC/)
+    expect((await ticket().findByRole('alert')).textContent).toBe(`${ODD_SETTINGS} ${WARNING}`)
+    // It cannot be moved, so nothing says that Home would.
+    expect(ticket().getByText(/^In your wallet address/).textContent).not.toContain('Home then')
+    expect(toCheck()).toBeNull()
+    expect(actions.filter(({ action }) => action === 'set-up-wallet')).toEqual([])
+    expect(wallet.methods.slice(before)).toEqual([])
+  })
+
+  // Breaks: the web page sends USDC to a wallet it cannot move it from.
+  it('sends nothing to a wallet made in the Android app, says so in its own words, and does not call the address bad', async () => {
+    mainnet.check = () => ({ ok: false, reason: MADE_IN_THE_APP, code: 'android-wallet' })
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    expect(ticket().getByText(/^In your wallet address/).textContent).toContain('Home then offers to move it')
+    await press(/^Send 1 USDC/)
+    expect((await ticket().findByRole('alert')).textContent).toBe(MADE_IN_THE_APP)
+    expect(toCheck()).toBeNull()
+    expect(sent).toEqual([])
+    expect(actions).toEqual([ASKING])
+    expect(ticket().getByText(/^In your wallet address/).textContent).not.toContain('Home then')
+  })
+
+  it('still brings in a transfer already on its way to a wallet made in the Android app, and says where to move it', async () => {
+    keepUnfinished(WALLET, FROM_BASE)
+    answers[FROM_BASE.hash] = reply({
+      status: 'delivered', hash: 'f'.repeat(64), recipient: WALLET, amount: '5', feeXlm: 0.0253765, android: true,
+    })
+    render(<OtherChainPage />)
+    await press('Deliver it now')
+    await said('Delivered 5 USDC to your wallet address.')
+    expect(earlier().getByText('This wallet was made in the Android app, so open the app to move it.')).not.toBeNull()
+    expect(screen.queryByText(/^Home shows it/)).toBeNull()
+  })
+
+  // Breaks: the result of one transfer is read as the result of the one in the form.
+  it('finishes an earlier transfer in a place of its own above the form, never in it', async () => {
+    evmWallet()
+    keepUnfinished(WALLET, { domain: 0, hash: hashOf('aa') })
+    keepUnfinished(WALLET, FROM_BASE)
+    render(<OtherChainPage />)
+    await connect()
+    const place = screen.getByRole('region', { name: 'Your earlier transfers' })
+    const form = screen.getByRole('region', { name: 'Your transfer' })
+    expect(place.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(notes()).toHaveLength(2)
+    expect(ticket().queryByRole('button', { name: 'Deliver it now' })).toBeNull()
+
+    fireEvent.click(earlier().getAllByRole('button', { name: 'Deliver it now' })[0])
+    await earlier().findByText('Circle has not seen it yet.')
+    // One link to each transfer, and the other one waits its turn.
+    expect(earlier().getAllByRole('link')).toHaveLength(2)
+    expect((earlier().getByRole('button', { name: 'Deliver it now' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(ticket().queryByText(/Circle has not seen it/)).toBeNull()
+    fireEvent.click(button('Stop waiting'))
+    await waitFor(() => expect(earlier().getAllByRole('button', { name: 'Deliver it now' })).toHaveLength(2))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your earlier transfers' }))
+
+    answers[FROM_BASE.hash] = reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: WALLET, amount: '25', feeXlm: 0.05 })
+    fireEvent.click(earlier().getAllByRole('button', { name: 'Deliver it now' })[0])
+    await earlier().findByText(/^Delivered 25 USDC to your wallet address\./)
+    expect(earlier().getByText(/^Base transaction/)).not.toBeNull()
+    expect(form.textContent).not.toMatch(/Delivered|25 USDC/)
+    expect(notes()).toHaveLength(1)
+  })
+
+  it('puts a transfer sent from here above the form when Veil fails to deliver it, with the way to ask again', async () => {
+    answers[SENT_NOW] = reply({ error: 'It failed on Stellar.', code: 'delivery-failed-twice', hash: 'e'.repeat(64) }, 409)
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    await press(/^Send 1 USDC/)
+    await confirm()
+    await screen.findByRole('region', { name: 'Your earlier transfer' })
+    expect((await earlier().findByRole('alert')).textContent).toBe('It failed on Stellar.')
+    expect(ticket().queryByRole('alert')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your earlier transfer' }))
+    expect(earlier().getAllByRole('link')).toHaveLength(1)
+    expect((button('Deliver it now') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('says it is the chain, and nothing against the wallet, when the chain is refused, without asking further', async () => {
+    const reason = 'Veil is not taking deposits from that chain right now.'
+    mainnet.check = () => ({ ok: false, reason, code: 'chain-closed' })
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    await press(/^Send 1 USDC/)
+    expect((await ticket().findByRole('alert')).textContent).toBe(reason)
+    expect(actions).toEqual([ASKING])
+    expect(sent).toEqual([])
+  })
+
+  it.each([
+    ['cannot read Stellar', { status: 502, error: 'The network could not be reached. Try again.' }, 'The network could not be reached. Try again.'],
+    ['cannot be reached', 'offline', 'Veil could not check where it delivers. Check your connection and try again.'],
+  ] as const)('shows why, and asks the EVM wallet nothing, when Veil %s', async (_case, check, words) => {
+    mainnet.check = () => check
+    const wallet = evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    const before = wallet.methods.length
+    await press(/^Send 1 USDC/)
+    expect((await ticket().findByRole('alert')).textContent).toBe(words)
+    expect(toCheck()).toBeNull()
+    expect(wallet.methods.slice(before)).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  it('asks again on Confirm, and burns nothing when the answer has changed', async () => {
+    let times = 0
+    mainnet.check = () => (++times === 1 ? { ok: true } : { ok: false, reason: ODD_SETTINGS })
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    await press(/^Send 1 USDC/)
+    await confirm()
+
+    expect((await ticket().findByRole('alert')).textContent).toBe(ODD_SETTINGS)
+    expect(ticket().getByText(/^In your wallet address/).textContent).not.toContain('Home then')
+    expect(actions).toEqual([ASKING, ASKING])
+    expect(sent).toEqual([])
+    expect(asked).toEqual([])
+    expect(notes()).toEqual([])
+  })
+
+  // Breaks: a browser that has lost the wallet's passkey burns USDC it could not move afterwards.
+  it('sends nothing from a browser without the passkey of the wallet, and does not blame the address', async () => {
+    walletLocal.removeItem('invisible_wallet_public_key')
+    const reason = 'This browser has no passkey for this wallet. Recover the wallet here first, then try again.'
+    mainnet.check = () => ({ ok: false, reason, code: 'no-passkey' })
+    evmWallet()
+    render(<OtherChainPage />)
+    await connect()
+    await press(/^Send 1 USDC/)
+    expect((await ticket().findByRole('alert')).textContent).toBe(reason)
+    expect(sent).toEqual([])
+    expect(asked).toEqual([])
+  })
+
+  describe("the wallet's passkey", () => {
+    /** What the page asks of Veil about the address, with `stored` kept as the passkey. */
+    const askedWith = async (stored: string | null) => {
+      if (stored === null) walletLocal.removeItem('invisible_wallet_public_key')
+      else walletLocal.setItem('invisible_wallet_public_key', stored)
+      evmWallet()
+      render(<OtherChainPage />)
+      await connect()
+      await press(/^Send 1 USDC/)
+      await waitFor(() => expect(actions.length).toBeGreaterThan(0))
+      return actions[0]
+    }
+
+    it('is sent as hex, also when an older version kept it as base64url', async () => {
+      // Bytes whose base64 has both characters base64url writes another way.
+      const point = '04' + 'fbff'.repeat(32)
+      const bytes = (point.match(/../g) ?? []).map((pair) => parseInt(pair, 16))
+      const base64 = btoa(String.fromCharCode(...bytes))
+      expect(base64).toMatch(/\+/)
+      expect(base64).toMatch(/\//)
+      const stored = base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+      expect(await askedWith(stored)).toEqual({ ...ASKING, walletKey: point })
+      await checked()
+    })
+
+    it("is mainnet's own, not the one kept for testnet", async () => {
+      expect(localStorage.getItem('invisible_wallet_public_key')).toBe(TESTNET_POINT)
+      expect(localStorage.getItem('invisible_wallet_public_key_mainnet')).toBe(POINT)
+      expect(await askedWith(POINT)).toEqual(ASKING)
+      await checked()
+    })
+
+    it('is left out when there is none, and a wallet that is not there is then sent nothing', async () => {
+      const reason = 'There is no Veil wallet at this address on Stellar mainnet yet.'
+      mainnet.check = () => ({ ok: false, reason })
+      expect(await askedWith(null)).toEqual({
+        action: 'check-recipient',
+        recipient: WALLET,
+        sourceDomain: BASE_MAINNET.domain,
+      })
+      expect((await ticket().findByRole('alert')).textContent).toBe(`${reason} ${WARNING}`)
+      expect(sent).toEqual([])
+      expect(actions.filter(({ action }) => action === 'set-up-wallet')).toEqual([])
+    })
+  })
+
+  it("delivers a pasted transfer, without this wallet's passkey, and links the delivery on mainnet's explorer", async () => {
+    render(<OtherChainPage />)
+    expect(paste().getByText(/^Paste the/).textContent).toBe(
+      'Paste the Base transaction of a transfer of 1 USDC or more, made here or anywhere else. Veil delivers it if it is ' +
+        'to this wallet, or to another Veil wallet already set up on Stellar.',
+    )
+    const delivery = 'f'.repeat(64)
+    answers[hashOf('dd')] = reply({ status: 'delivered', hash: delivery, recipient: WALLET, amount: '5', feeXlm: 0.0253765 })
+    await pasteIn(hashOf('dd'))
+
+    await said('Delivered 5 USDC to your wallet address. Veil paid the Stellar fee of 0.0253765 XLM.')
+    expect(screen.getByRole('link', { name: /^The delivery on Stellar Expert/ }).getAttribute('href')).toBe(
+      `https://stellar.expert/explorer/public/tx/${delivery}`,
+    )
+    expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: hashOf('dd') }])
+    expect(posted()).toEqual(['/api/cctp/deliver?network=mainnet'])
+  })
+
+  it('says whose a pasted transfer is when Veil will not deliver to that wallet, and leaves this one alone', async () => {
+    const error = 'There is no Veil wallet at this address on Stellar mainnet yet.'
+    answers[hashOf('dd')] = reply({ error, code: 'recipient-refused', recipient: SOMEONE_ELSE }, 422)
+    render(<OtherChainPage />)
+    await pasteIn(hashOf('dd'))
+    expect((await paste().findByRole('alert')).textContent).toBe(`${error} The transfer is for ${shortStellar(SOMEONE_ELSE)}.`)
+    expect(actions).toEqual([])
+  })
+
+  it.each([
+    ['answers that it cannot', () => reply({ error: 'The network could not be reached. Try again.' }, 502)],
+    [
+      'cannot be reached',
+      () => {
+        throw new TypeError('Failed to fetch')
+      },
+    ],
+  ])('keeps waiting when Veil %s for a moment', async (_case, noAnswer) => {
+    keepUnfinished(WALLET, FROM_BASE)
+    // jsdom has no Response. The page makes one for a connection that dropped.
+    const Reply = function (this: object, _body: null, { status }: { status: number }) {
+      return reply({}, status)
+    }
+    Object.assign(globalThis, { Response: Reply })
+    delivering = noAnswer
+    render(<OtherChainPage />)
+    await press('Deliver it now')
+
+    await earlier().findByText('Veil could not get an answer just now. It will ask again in 5 seconds.')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await press('Stop waiting')
+    await waitFor(() => expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xbbbb…bbbbbb']))
+  })
+
+  // Breaks: a person whose USDC has left is shown an error, because its chain was closed meanwhile.
+  it('keeps waiting, calmly, for a transfer whose chain is closed while it is on the way', async () => {
+    const error = 'Veil is not delivering from Base right now. Nothing is lost: Circle keeps your transfer, and Veil can deliver it once Base is open again.'
+    keepUnfinished(WALLET, FROM_BASE)
+    answers[FROM_BASE.hash] = reply({ error, code: 'chain-closed' }, 503)
+    render(<OtherChainPage />)
+    await press('Deliver it now')
+    await earlier().findByText(`${error} It will ask again in 5 seconds.`)
+    expect(screen.queryByRole('alert')).toBeNull()
+    await press('Stop waiting')
+    await waitFor(() => expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xbbbb…bbbbbb']))
+  })
+
+  describe('a delivery that failed on Stellar', () => {
+    const ONCE = 'Veil tried to deliver this transfer and it failed on Stellar.'
+    const TWICE = 'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again.'
+    const failedOnce = (retryAt: string) => reply({ error: ONCE, code: 'delivery-failed', hash: 'e'.repeat(64), retryAt }, 409)
+
+    it('says when Veil can try it again, and keeps one sent from here', async () => {
+      const retryAt = '2026-12-19T15:00:00.000Z'
+      keepUnfinished(WALLET, FROM_BASE)
+      answers[FROM_BASE.hash] = failedOnce(retryAt)
+      render(<OtherChainPage />)
+      await press('Deliver it now')
+
+      const alert = await earlier().findByRole('alert')
+      const time = alert.querySelector('time')
+      expect(time?.dateTime).toBe(retryAt)
+      expect(time?.textContent).toBe(timeLabel(Date.parse(retryAt)))
+      expect(alert.textContent).toBe(`${ONCE} Veil can try it again from ${timeLabel(Date.parse(retryAt))}.`)
+      expect(asked).toHaveLength(1)
+      expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xbbbb…bbbbbb'])
+
+      // The time goes with the error it belongs to.
+      answers[FROM_BASE.hash] = reply({ error: TWICE, code: 'delivery-failed-twice', hash: 'e'.repeat(64) }, 409)
+      await press('Deliver it now')
+      await waitFor(() => expect(earlier().getByRole('alert').textContent).toBe(TWICE))
+      expect(notes()).toEqual(['Your transfer from Base has not arrived yet: 0xbbbb…bbbbbb'])
+    })
+
+    it('asks for a pasted one to be pasted again then, as it is not kept', async () => {
+      const retryAt = '2026-12-19T15:00:00.000Z'
+      answers[hashOf('dd')] = failedOnce(retryAt)
+      render(<OtherChainPage />)
+      await pasteIn(hashOf('dd'))
+      expect((await paste().findByRole('alert')).textContent).toBe(
+        `${ONCE} Veil can try it again from ${timeLabel(Date.parse(retryAt))}. Paste it again then.`,
+      )
+      expect(notes()).toEqual([])
+    })
+  })
 })

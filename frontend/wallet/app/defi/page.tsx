@@ -1,16 +1,18 @@
 /**
  * DeFi overview: what works on testnet, each in a block of its own colour with
  * a piece of the screen that does it, and then what is not built yet, in words
- * only.
+ * only. Cross-chain also runs on mainnet, so there the facts say what is true
+ * of it.
  */
 import type { CSSProperties } from 'react'
 import Link from 'next/link'
 import { ArrowUpRight } from 'lucide-react'
 
 import { FeaturePiece } from '@/components/defi/FeaturePiece'
+import { OnNetwork } from '@/components/defi/OnNetwork'
 import { PerpsLiveProvider, PerpsPanel } from '@/components/defi/PerpsShowcase'
 import { Shout } from '@/components/defi/Shout'
-import { DEFI_FEATURES, defiFeature, workingScreen, type DefiFeature } from '@/lib/defiFeatures'
+import { CROSS_CHAIN_TRIED, DEFI_FEATURES, defiFeature, workingScreen, type DefiFeature } from '@/lib/defiFeatures'
 import { PERPS_MARKETS, leverageWords } from '@/lib/perpsMarkets'
 
 const enter = (step: number) => ({ '--d': step }) as CSSProperties
@@ -52,9 +54,22 @@ export default function DefiPage() {
           <Link href={screenOf(crossChain)} className="veil-btn veil-btn--line">{doorOf(crossChain)}</Link>
         </div>
         <ul className="veil-facts veil-enter" style={enter(3)}>
-          <li>Runs on Stellar’s testnet</li>
-          <li>Test dollars only</li>
-          <li>Mainnet is not built yet</li>
+          <OnNetwork
+            testnet={
+              <>
+                <li>Runs on Stellar’s testnet</li>
+                <li>Test dollars only</li>
+                <li>On mainnet, only Cross-chain is built</li>
+              </>
+            }
+            mainnet={
+              <>
+                <li>Cross-chain takes real USDC, to Veil wallets</li>
+                <li>{CROSS_CHAIN_TRIED}</li>
+                <li>Everything else here runs on testnet</li>
+              </>
+            }
+          />
         </ul>
       </header>
 
