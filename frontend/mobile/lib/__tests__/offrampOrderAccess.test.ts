@@ -9,6 +9,8 @@
  * generic failure the screen would retry forever.
  */
 
+import { Keypair } from '@stellar/stellar-sdk';
+
 const store: Record<string, string> = {};
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -145,7 +147,7 @@ describe('offramp order access', () => {
       const listener = jest.fn();
       const unsubscribe = subscribeDepositAddresses(listener);
 
-      const address1 = 'GBTEST1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234';
+      const address1 = Keypair.random().publicKey();
       await rememberDepositAddress(address1);
 
       expect(listener).toHaveBeenCalledTimes(1);
@@ -157,7 +159,7 @@ describe('offramp order access', () => {
       expect(listener).toHaveBeenCalledTimes(1);
 
       // Remembering a second address adds it to the front and notifies
-      const address2 = 'GBTEST9876543210ZYXWVUTSRQPONMLKJIHGFEDCBA4321';
+      const address2 = Keypair.random().publicKey();
       await rememberDepositAddress(address2);
       expect(listener).toHaveBeenCalledTimes(2);
       expect(listener).toHaveBeenCalledWith([address2, address1]);
@@ -166,7 +168,7 @@ describe('offramp order access', () => {
       unsubscribe();
 
       // After unsubscribe, no further notifications
-      const address3 = 'GBTEST0000000000AAAAAAAAAAAAAAAAAAAAAAAAAAAA0000';
+      const address3 = Keypair.random().publicKey();
       await rememberDepositAddress(address3);
       expect(listener).toHaveBeenCalledTimes(2);
     });

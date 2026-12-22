@@ -88,11 +88,15 @@ export default function ActivityFeed({
   const [depositAddresses, setDepositAddresses] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
-    void knownDepositAddresses().then((a) => {
-      if (alive) setDepositAddresses(a);
-    });
+    let gotLiveUpdate = false;
+    // Subscribe before reading storage so a cash-out remembered while the read
+    // is in flight is not overwritten by the older snapshot when it resolves.
     const unsubscribe = subscribeDepositAddresses((next) => {
+      gotLiveUpdate = true;
       if (alive) setDepositAddresses(next);
+    });
+    void knownDepositAddresses().then((a) => {
+      if (alive && !gotLiveUpdate) setDepositAddresses(a);
     });
     return () => {
       alive = false;
