@@ -228,11 +228,14 @@ the first real transfers right after ([below](#the-first-real-transfers)).
   passkey sent is found among the wallet's signers. The page then goes on to the
   check, and says so before anything else: the wallet was made in the Veil app
   on Android, the USDC will arrive in it, and it is spent from the app. It asks
-  one question, whether the person can open this wallet in the app on their
-  phone. Nothing is chosen to begin with, Confirm stays off until they say yes,
-  and the answer is never kept: every check asks again. With a no, the page
-  tells them not to send here, and to make a wallet on this website, in another
-  browser or browser profile, as each holds one wallet.
+  one question: whether Receive, in the app on their Android phone, shows this
+  Contract address. The address is under the question, shortened as the app
+  shortens it, because the app may hold another wallet by now. Nothing is chosen
+  to begin with, Confirm stays off until they say yes, and the answer is never
+  kept: every check asks again. With a yes, and before Confirm, the page says
+  what using the USDC there takes. With a no, it tells them not to send here,
+  that the iPhone app cannot spend it, and to make a wallet on this website, in
+  another browser or browser profile, as each holds one wallet.
 
   The yes is for one address. `sendDeposit` takes it as `opensInApp`, and goes
   on only when the route says `android-wallet` about that same address, for the
@@ -371,9 +374,11 @@ use, takes from that address first when it covers the amount. What it needs:
   only the assets the spending account has a trustline for, and add what the
   wallet's own address holds of those. Without a USDC trustline, USDC in the
   wallet is there but not listed. Receive, then Enable USDC, adds it. It needs
-  about 0.6 XLM, 0.5 of it a reserve that can be had back. The page says this
-  when the USDC has arrived.
-- **The app on mainnet, with this wallet open**, on a phone that has its passkey.
+  about 0.6 XLM, 0.5 of it a reserve that can be had back. The page says so
+  before Confirm, as about 1 XLM to spare, and again when the USDC has arrived.
+- **The app on mainnet, with this wallet open**, on an Android phone that has its
+  passkey. The wallet answers only to the Android app, so an iPhone cannot spend
+  from it.
 
 ### Circle's contracts and the chains
 
@@ -578,8 +583,8 @@ keeps the message, and it can be delivered later.
   other contract, is refused.
 - A wallet signs only where it was made for: one made in the Android app from
   that app, and one set up from the web from https://app.useveilapp.xyz. The
-  page takes deposits for the first only once the person says they can open it in
-  the app. It cannot check that for them.
+  page takes deposits for the first only once the person says the app on their
+  phone shows its address. It cannot check that for them.
 - A pasted transfer to another Veil wallet that is not on Stellar yet is
   refused, and the page says whose it is. It can be delivered from that wallet's
   own page, which has it set up first.
@@ -611,7 +616,7 @@ keeps the message, and it can be delivered later.
 - **The wallets there are.** On 22 December the factory had made 20 wallets, all
   with Veil's own site. 7 keep the web origin, and 13 the Android app's. A
   deposit from the page goes to the first kind, and to the second once the
-  person says they can open the wallet in the app.
+  person says the app on their phone shows its address.
 - **Setting a wallet up.** Simulated on mainnet on 22 December: it returned the
   address the passkey makes, for a resource fee of about 0.0757 XLM, or 0.0857
   with the bid.

@@ -290,7 +290,7 @@ describe('a deposit to Stellar mainnet', () => {
     }
 
     it('burns for it once the person has said they can open that wallet there, asking again after the approval', async () => {
-      const { provider, sent } = fakeWallet(0n)
+      const { provider, sent } = fakeWallet(0n, '0x1', BASE_MAINNET)
       const fetchImpl = veil(IN_APP)
       await send(provider, fetchImpl, yes)
       expect(sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc, BASE_MAINNET.tokenMessenger])
@@ -306,7 +306,7 @@ describe('a deposit to Stellar mainnet', () => {
       ['their yes was for another address', { walletKey: POINT, opensInApp: 'CB2HMWD2GRCOFKZ6ETPACWPO4GE4C4BQUEDEYSLLFNUHZLZWT4EDSNBB' }],
       ['this browser has no passkey to send', { opensInApp: WALLET }],
     ])('asks nothing of the EVM wallet when %s', async (_case, more) => {
-      const { provider } = fakeWallet(0n)
+      const { provider } = fakeWallet(0n, '0x1', BASE_MAINNET)
       const refused = send(provider, veil(IN_APP), more)
       await expect(refused).rejects.toMatchObject({
         code: 'android-wallet',
@@ -324,18 +324,18 @@ describe('a deposit to Stellar mainnet', () => {
       ['is one for this website after all', { ok: true }, CHANGED],
     ]
     it.each(others)('burns nothing with a yes when the wallet %s', async (_case, verdict, words) => {
-      const first = fakeWallet(0n)
+      const first = fakeWallet(0n, '0x1', BASE_MAINNET)
       await expect(send(first.provider, veil(verdict), yes)).rejects.toThrow(words)
       expect(first.provider.request).not.toHaveBeenCalled()
 
       // And when that is only so once they have approved: the approval went, the burn does not.
-      const later = fakeWallet(0n)
+      const later = fakeWallet(0n, '0x1', BASE_MAINNET)
       await expect(send(later.provider, inTurn(IN_APP, verdict), yes)).rejects.toThrow(words)
       expect(later.sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc])
     })
 
     it('burns nothing when the server cannot be asked again after the approval', async () => {
-      const { provider, sent } = fakeWallet(0n)
+      const { provider, sent } = fakeWallet(0n, '0x1', BASE_MAINNET)
       const fetchImpl = offline().mockImplementationOnce(veil(IN_APP))
       await expect(send(provider, fetchImpl, yes)).rejects.toThrow(NO_CONNECTION)
       expect(sent.map((s) => s.to)).toEqual([BASE_MAINNET.usdc])

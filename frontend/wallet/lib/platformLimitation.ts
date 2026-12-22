@@ -42,16 +42,20 @@ export const WALLET_SETUP_LIMITATION_MESSAGE =
  * Bringing USDC in from another chain (app/receive/other-chain) to a wallet
  * made in the Android app: what is said before anything else, the question it
  * asks, what a yes needs, the way out for a no, and what is said on arrival.
+ *
+ * The question is about the address, which the page shows under it as the app
+ * shows it, because the app may hold another wallet by now. "Contract address",
+ * "Receive" and "Enable USDC" are the app's own words (frontend/mobile/app/receive.tsx).
  */
 export const APP_WALLET_DEPOSIT = {
   notice:
     'This wallet was made in the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.',
-  question: 'Can you open this wallet in the app on your phone?',
-  yes: 'Receiving it needs no XLM. Sending it on from the app takes a little.',
-  no: 'Without the app, you could not spend the USDC. Make a wallet on this website instead, and bring your USDC to that one.',
+  question: 'Open Receive in the Veil app on your Android phone. Is this its Contract address?',
+  yes: 'Receiving it needs no XLM. Using it does: keep about 1 XLM to spare in the app. If USDC is not listed there, open Receive and tap Enable USDC.',
+  no: 'Only the Android app that holds this wallet can spend the USDC. The iPhone app cannot. Make a wallet on this website instead, and bring your USDC to that one.',
   /** After the address of the web wallet, said by the page. */
-  how: 'This browser already has a wallet, so use another browser, or another browser profile. Open {address} there and press Create wallet.',
-  arrived: 'Open the Veil app on your phone to use it.',
+  how: 'This browser already has a wallet, so use another browser, or another browser profile, that has your EVM wallet. Open {address} there, press Create wallet, and check that it is on Mainnet.',
+  arrived: 'Open the Veil app on your Android phone to use it.',
   notListed: 'If the app does not list USDC yet, open Receive there and tap Enable USDC. It takes a little XLM.',
 } as const
 

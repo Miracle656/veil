@@ -144,6 +144,7 @@ const STAGE: Record<Phase, BridgeStage> = {
   attesting: 'crossing',
   delivered: 'arrived',
 }
+/** An address as an EVM wallet, and Veil's Android app, shorten it. */
 const short = (text: string) => `${text.slice(0, 6)}…${text.slice(-6)}`
 /** A Stellar address as the sidebar writes it, so the two can be matched. The word joiner keeps it on one line. */
 const shortStellar = (address: string) => `${address.slice(0, 4)}…\u2060${address.slice(-4)}`
@@ -643,6 +644,7 @@ function BringIn() {
 
   const onConfirm = () => {
     const ticket = confirming
+    // The button is off until the yes, and sendDeposit refuses without one: this is a second lock.
     if (!ticket || (ticket.inApp && opensApp !== true)) return
     const opensInApp = opensApp === true ? ticket.recipient.address : null
     void run('send', 'send', (wallet) => burn(wallet, ticket, opensInApp), ticket.evm)
@@ -1010,7 +1012,7 @@ function BringIn() {
             <>
               In your wallet address <b className="veil-mono">{shortStellar(recipient.address)}</b>.
               {spentIn === 'app'
-                ? ' You spend it from the Veil app on your phone.'
+                ? ' You spend it from the Veil app on your Android phone.'
                 : spentIn === null && ' Home then offers to move it to your spending account.'}
             </>
           )}
@@ -1131,10 +1133,13 @@ function BringIn() {
         {APP_WALLET_DEPOSIT.notice}
       </p>
       <fieldset className="min-w-0">
-        <legend className="veil-label">{APP_WALLET_DEPOSIT.question}</legend>
+        <legend className="veil-label">
+          {APP_WALLET_DEPOSIT.question}{' '}
+          <b className="veil-crossing__same veil-mono">{short(confirming.recipient.address)}</b>
+        </legend>
         <div className="veil-options">
           {[
-            { can: true, name: 'Yes', means: 'I can open it' },
+            { can: true, name: 'Yes', means: 'It is the same' },
             { can: false, name: 'No', means: 'Or I am not sure' },
           ].map(({ can, name, means }) => (
             <label key={name} className="veil-option">
@@ -1247,7 +1252,7 @@ function BringIn() {
         {!leaveIt && (
           <p className="veil-hint">
             {unanswered
-              ? 'First say, above, whether you can open this wallet in the app.'
+              ? 'First say, above, whether the app shows this address.'
               : `${confirming.setUpFirst ? 'Your EVM wallet asks you after that' : 'Your EVM wallet asks you next'}. Once it is sent, it cannot be undone.`}
           </p>
         )}

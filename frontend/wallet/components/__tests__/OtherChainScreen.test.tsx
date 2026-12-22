@@ -821,6 +821,24 @@ describe('on mainnet', () => {
       expect((button(/^Send 1 USDC/) as HTMLButtonElement).disabled).toBe(false)
     })
 
+    // Breaks: it is told that Veil cannot see the wallet yet, and tries again for ever.
+    it('is sent nothing when, once set up, it turns out to be one made in the Android app', async () => {
+      let there = false
+      mainnet.check = () => (there ? { ok: false, reason: MADE_IN_THE_APP, code: 'android-wallet' } : NOT_THERE)
+      mainnet.setUp = () => {
+        there = true
+        return reply(SET_UP)
+      }
+      evmWallet()
+      render(<OtherChainPage />)
+      await connect()
+      await press(/^Send 1 USDC/)
+      await confirm()
+      expect((await ticket().findByRole('alert')).textContent).toBe(`${MADE_IN_THE_APP} Nothing was sent from Base.`)
+      expect(sent).toEqual([])
+      expect(notes()).toEqual([])
+    })
+
     it('is sent nothing when, once set up, Veil finds settings it cannot sign for', async () => {
       let there = false
       mainnet.check = () => (there ? { ok: false, reason: ODD_SETTINGS } : NOT_THERE)
@@ -946,7 +964,8 @@ describe('on mainnet', () => {
     const IN_APP: Check = { ok: false, reason: MADE_IN_THE_APP, code: 'android-wallet' }
     const NOTICE =
       'This wallet was made in the Veil app on Android. The USDC will arrive in it, and you spend it from the app, not from this website.'
-    const QUESTION = 'Can you open this wallet in the app on your phone?'
+    /** With the address as the app's Receive screen writes it, to be compared. */
+    const QUESTION = `Open Receive in the Veil app on your Android phone. Is this its Contract address? ${WALLET.slice(0, 6)}…${WALLET.slice(-6)}`
     const NOT_THEIRS = 'This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.'
     const radio = (name: RegExp) => screen.getByRole('radio', { name }) as HTMLInputElement
     const go = () => screen.queryByRole('button', { name: 'Confirm & send' }) as HTMLButtonElement | null
@@ -975,7 +994,7 @@ describe('on mainnet', () => {
       expect(rows(shown).To).toBe(`Your wallet address${WALLET}`)
 
       expect(go()?.disabled).toBe(true)
-      expect(shown.textContent).toContain('First say, above, whether you can open this wallet in the app.')
+      expect(shown.textContent).toContain('First say, above, whether the app shows this address.')
       fireEvent.click(go()!)
       expect(toCheck()).not.toBeNull()
       expect(since()).toEqual([])
@@ -986,7 +1005,12 @@ describe('on mainnet', () => {
       answers[SENT_NOW] = reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: WALLET, amount: '0.999869', feeXlm: 0.0253765, android: true })
       await toTheCheck()
       fireEvent.click(radio(/^Yes/))
-      expect(screen.getByText('Receiving it needs no XLM. Sending it on from the app takes a little.')).not.toBeNull()
+      // What using it there takes, before it is sent and not after.
+      expect(
+        screen.getByText(
+          'Receiving it needs no XLM. Using it does: keep about 1 XLM to spare in the app. If USDC is not listed there, open Receive and tap Enable USDC.',
+        ),
+      ).not.toBeNull()
       expect(go()?.disabled).toBe(false)
       fireEvent.click(go()!)
 
@@ -998,9 +1022,9 @@ describe('on mainnet', () => {
       expect(actions).toEqual([ASKING, ASKING])
       expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: SENT_NOW, walletKey: POINT }])
 
-      expect(ticket().getByText('Open the Veil app on your phone to use it.')).not.toBeNull()
+      expect(ticket().getByText('Open the Veil app on your Android phone to use it.')).not.toBeNull()
       expect(ticket().getByText(/tap Enable USDC/)).not.toBeNull()
-      expect(ticket().getByText(/^In your wallet address/).textContent).toContain('You spend it from the Veil app on your phone.')
+      expect(ticket().getByText(/^In your wallet address/).textContent).toContain('You spend it from the Veil app on your Android phone.')
       expect(document.body.textContent).not.toMatch(/Home (shows|then)/)
       expect(screen.queryByRole('link', { name: 'See it on Home' })).toBeNull()
     })
@@ -1011,7 +1035,7 @@ describe('on mainnet', () => {
       fireEvent.click(radio(/^Yes/))
       fireEvent.click(go()!)
       await said('This transfer was already delivered: 0.999869 USDC to your wallet address.')
-      expect(ticket().getByText('Open the Veil app on your phone to use it.')).not.toBeNull()
+      expect(ticket().getByText('Open the Veil app on your Android phone to use it.')).not.toBeNull()
       expect(document.body.textContent).not.toMatch(/Home (shows|then)/)
     })
 
@@ -1020,9 +1044,9 @@ describe('on mainnet', () => {
       fireEvent.click(radio(/^No/))
       const shown = screen.getByRole('region', { name: 'Do not send it here' })
       expect(shown.textContent).toContain(
-        'Without the app, you could not spend the USDC. Make a wallet on this website instead, and bring your USDC to that one.',
+        'Only the Android app that holds this wallet can spend the USDC. The iPhone app cannot. Make a wallet on this website instead, and bring your USDC to that one.',
       )
-      expect(shown.textContent).toContain('Open app.useveilapp.xyz there and press Create wallet.')
+      expect(shown.textContent).toContain('Open app.useveilapp.xyz there, press Create wallet, and check that it is on Mainnet.')
       expect(go()).toBeNull()
       // It can be put right, or left.
       fireEvent.click(radio(/^Yes/))
@@ -1130,7 +1154,7 @@ describe('on mainnet', () => {
     render(<OtherChainPage />)
     await press('Deliver it now')
     await said('Delivered 5 USDC to your wallet address.')
-    expect(earlier().getByText('Open the Veil app on your phone to use it.')).not.toBeNull()
+    expect(earlier().getByText('Open the Veil app on your Android phone to use it.')).not.toBeNull()
     expect(screen.queryByText(/^Home shows it/)).toBeNull()
   })
 
