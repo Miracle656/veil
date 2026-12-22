@@ -79,6 +79,9 @@ interface WalletAsset {
   spendable?: string
 }
 
+/** How long to wait before the balances are read again by themselves, after one failed read and after two. */
+const READ_AGAIN_MS = [3_000, 8_000]
+
 function assetKey(a: WalletAsset): string {
   return a.issuer ? `${a.code}:${a.issuer}` : a.code
 }
@@ -278,8 +281,10 @@ export default function SendPage() {
   const [walletHeld, setWalletHeld]   = useState<IssuedWalletAsset[]>([])
   const [isMoving, setIsMoving]       = useState(false)
   const [moveError, setMoveError]     = useState<string | null>(null)
-  /** Bumped after a move so the balances below are read again. */
+  /** Bumped after a move, or a failed read, so the balances below are read again. */
   const [balancesNonce, setBalancesNonce] = useState(0)
+  /** The balances could not be read. What is shown is then what Home last read, or nothing. */
+  const [unread, setUnread]           = useState<'old' | 'none' | null>(null)
 
   useEffect(() => {
     const addr = walletSession.getItem('invisible_wallet_address')
@@ -311,8 +316,18 @@ export default function SendPage() {
       setSelectedAsset(xlm)
       return
     }
+    let current = true
+    let again: ReturnType<typeof setTimeout> | undefined
+    /** The first asset, unless one is picked already and still there. */
+    const show = (list: WalletAsset[]) => {
+      setAssets(list)
+      setSelectedAsset((prev) =>
+        list.find((a) => prev && a.code === prev.code && a.issuer === prev.issuer) ?? list[0] ?? null,
+      )
+    }
     const server = new Server(network.horizonUrl)
     server.loadAccount(signerPublicKey).then(account => {
+      if (!current) return
       const list: WalletAsset[] = filterPlainAssetBalances(
         account.balances as unknown as HorizonBalanceEntry[],
       ).map(b => {
@@ -337,17 +352,37 @@ export default function SendPage() {
           balance: issued.balance,
         }
       })
-      setAssets(list)
-      // Keep whatever was selected across a reload (after a move); the first
-      // load has nothing selected and takes the first asset.
-      setSelectedAsset((prev) =>
-        list.find((a) => prev && a.code === prev.code && a.issuer === prev.issuer) ?? list[0] ?? null,
-      )
-    }).catch(() => {
-      const xlm: WalletAsset = { code: 'XLM', issuer: null, contractId: getNativeAssetContractId(), balance: '0' }
-      setAssets([xlm])
-      setSelectedAsset(xlm)
+      setUnread(null)
+      show(list)
+    }).catch((error: unknown) => {
+      if (!current) return
+      // The account is not on Stellar yet, so it holds nothing.
+      if ((error as { response?: { status?: number } } | null)?.response?.status === 404) {
+        setUnread(null)
+        show([{ code: 'XLM', issuer: null, contractId: getNativeAssetContractId(), balance: '0' }])
+        return
+      }
+      // Stellar did not answer. That says nothing of what the account holds, so nothing is said to be missing.
+      const last = homeOf(addr)
+      const known = last.spending === signerPublicKey && last.spendingAssets !== null && last.spendingXlm !== null
+      setUnread(known ? 'old' : 'none')
+      if (known) {
+        show([
+          ...last.spendingAssets!.filter((a) => a.issuer).map((a) => ({
+            code: a.code,
+            issuer: a.issuer ?? null,
+            contractId: new Asset(a.code, a.issuer!).contractId(network.networkPassphrase),
+            balance: a.balance,
+          })),
+          { code: 'XLM', issuer: null, contractId: getNativeAssetContractId(), balance: last.spendingXlm!.toFixed(7) },
+        ])
+      }
+      if (balancesNonce < READ_AGAIN_MS.length) again = setTimeout(() => setBalancesNonce((n) => n + 1), READ_AGAIN_MS[balancesNonce])
     })
+    return () => {
+      current = false
+      clearTimeout(again)
+    }
   }, [router, balancesNonce])
 
   const walletOffer = walletBalanceToOffer(selectedAsset, walletHeld, amount)
@@ -828,11 +863,21 @@ export default function SendPage() {
             aria-label={`Amount in ${code || 'asset'}`}
           />
         </div>
+        {unread && (
+          <p role="status" className="veil-hint">
+            {unread === 'old'
+              ? 'Veil could not read your balances just now, so these are from the last time. '
+              : 'Veil could not read your balances just now, so it cannot say what you can send. '}
+            <button type="button" className="veil-link" onClick={() => setBalancesNonce((n) => n + 1)}>
+              Try again
+            </button>
+          </p>
+        )}
         <div className="veil-form__under">
           {worth && <span>{worth}</span>}
           <span>
             {/* "Balance" would be a different figure for XLM, part of which is locked. */}
-            {selectedAsset ? `${formatTokenAmount(most.toFixed(7))} ${code} available` : <Pending width="9em" />}
+            {unread === 'none' ? null : selectedAsset ? `${formatTokenAmount(most.toFixed(7))} ${code} available` : <Pending width="9em" />}
           </span>
         </div>
         <div className="veil-form__picks">
