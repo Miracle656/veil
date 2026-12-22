@@ -16,6 +16,7 @@ import { p256 } from '@noble/curves/nist'
 import {
   Account,
   Address,
+  Asset,
   Keypair,
   Networks,
   SorobanDataBuilder,
@@ -39,6 +40,7 @@ import {
   forwarderHookData,
   hexToBytes,
 } from '@/lib/cctp'
+import { USDC_MAINNET_ISSUER } from '@/lib/assets'
 import fixture from '@/lib/__tests__/fixtures/cctp-base-sepolia-to-stellar.json'
 import mainnetFixture from '@/lib/__tests__/fixtures/cctp-base-to-stellar-mainnet.json'
 
@@ -207,6 +209,22 @@ function accountHolding(key: xdr.LedgerKey, stroops: bigint) {
   )
 }
 
+/** How a spending account takes Circle's USDC: whole USDC under its limit, and whether it is authorised. Null: it has no trustline. */
+type Line = { room: number; authorised?: boolean } | null
+/** The USDC trustline `key` names, as `line` has it. */
+function usdcLine(key: xdr.LedgerKey, { room, authorised = true }: NonNullable<Line>) {
+  return xdr.LedgerEntryData.trustline(
+    new xdr.TrustLineEntry({
+      accountId: key.trustLine().accountId(),
+      asset: key.trustLine().asset(),
+      balance: new xdr.Int64(0),
+      limit: new xdr.Int64(BigInt(room) * 10_000_000n),
+      flags: authorised ? 1 : 0,
+      ext: new xdr.TrustLineEntryExt(0),
+    }),
+  )
+}
+
 /** A call the route had simulated: the function, its contract, who sent it, on which network, and how. */
 type Simulated = { fn: string; contract: string; source: string; passphrase: string; mode?: string }
 /** An entry the route read from the ledger: its kind, and the RPC it asked. */
@@ -219,6 +237,10 @@ type Faked = {
   wallet?: Kept | null
   /** Contracts at addresses of their own, whatever `wallet` says. */
   at?: Record<string, Kept>
+  /** The spending accounts there are, and how each takes Circle's USDC; 'gone' for one that is not on Stellar. */
+  spending?: Record<string, Line | 'gone'>
+  /** Why simulating a delivery fails. */
+  deliveryError?: string
   /** The resource fee of a delivery, or of setting a wallet up. */
   resourceFee?: number
   /** The latest ledger. */
@@ -241,8 +263,21 @@ type Faked = {
   /** Run when the route reaches that point: something happens elsewhere meanwhile. */
   onAccount?: () => void | Promise<void>
   onSetupSimulated?: () => void
+  onDeliverySimulated?: () => void
   onPoll?: (host: string) => void | Promise<void>
 }
+
+/** The account an account or trustline entry is of. */
+const ownerOf = (key: xdr.LedgerKey) =>
+  StrKey.encodeEd25519PublicKey((key.switch().name === 'account' ? key.account() : key.trustLine()).accountId().ed25519())
+/** Where the ledger keeps how `account` holds Circle's mainnet USDC. */
+const circlesLine = (account: string) =>
+  xdr.LedgerKey.trustline(
+    new xdr.LedgerKeyTrustLine({
+      accountId: Keypair.fromPublicKey(account).xdrAccountId(),
+      asset: new Asset('USDC', USDC_MAINNET_ISSUER).toTrustLineXDRObject(),
+    }),
+  )
 
 /** Stellar RPC, faked. `state` may be changed during a test. */
 function stellar(faked: Faked = {}) {
@@ -250,6 +285,7 @@ function stellar(faked: Faked = {}) {
     used: false,
     wallet: veilWallet() as Kept | null,
     at: {} as Record<string, Kept>,
+    spending: {} as Record<string, Line | 'gone'>,
     resourceFee: 150_000,
     latest: LATEST,
     payerStroops: 1_000_000_000n as bigint | null,
@@ -284,11 +320,14 @@ function stellar(faked: Faked = {}) {
     const contract = Address.fromScAddress(call.contractAddress()).toString()
     simulated.push({ fn, contract, source, passphrase: networkPassphrase, mode })
     if (fn === 'is_nonce_used') return answer(xdr.ScVal.scvBool(state.used), 0)
-    if (fn !== 'deploy') return answer(xdr.ScVal.scvVoid(), state.resourceFee)
-    state.onSetupSimulated?.()
-    if (state.setupError) {
-      return { _parsed: true, id: '1', latestLedger: state.latest, events: [], error: state.setupError } as unknown as rpc.Api.SimulateTransactionResponse
+    const failing = (error: string) =>
+      ({ _parsed: true, id: '1', latestLedger: state.latest, events: [], error }) as unknown as rpc.Api.SimulateTransactionResponse
+    if (fn !== 'deploy') {
+      state.onDeliverySimulated?.()
+      return state.deliveryError ? failing(state.deliveryError) : answer(xdr.ScVal.scvVoid(), state.resourceFee)
     }
+    state.onSetupSimulated?.()
+    if (state.setupError) return failing(state.setupError)
     return answer(new Address(state.setupAddress ?? madeBy(call)).toScVal(), state.resourceFee, state.setupAuth)
   })
   // Answers by the kind of entry asked for, as Stellar RPC does: the fee payer's account, or a contract's instance.
@@ -302,6 +341,12 @@ function stellar(faked: Faked = {}) {
         latestLedger: state.latest,
         entries: keys.flatMap((key) => {
           const type = key.switch().name
+          const line = type === 'account' || type === 'trustline' ? state.spending[ownerOf(key)] : undefined
+          if (line === 'gone') return []
+          if (type === 'trustline') {
+            const circles = key.toXDR('base64') === circlesLine(ownerOf(key)).toXDR('base64')
+            return line && circles ? [{ key, val: usdcLine(key, line) }] : []
+          }
           if (type === 'account' && state.payerStroops !== null) return [{ key, val: accountHolding(key, state.payerStroops) }]
           if (type !== 'contractData') return []
           const kept = state.at[Address.fromScAddress(key.contractData().contract()).toString()] ?? state.wallet
@@ -483,7 +528,7 @@ const MAINNET_CLOSED = {
   code: 'closed',
 }
 const BUSY = { error: 'Veil is busy just now. Try again in a few seconds.', code: 'busy' }
-const NOT_A_WALLET = 'This address is not a Veil wallet, and on mainnet Veil delivers only to Veil wallets.'
+const NOT_A_WALLET = 'This address is not a Veil wallet, so on mainnet Veil does not deliver to it.'
 const WRONG_SETTINGS = 'This wallet has settings Veil cannot sign for, so money sent to it could not be moved.'
 const WRONG_PASSKEY = 'This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.'
 const MADE_IN_THE_APP = 'This wallet was set up by the Veil app on Android, so its USDC is spent from the app, not from this website.'
@@ -495,9 +540,10 @@ const NOBODY_THERE = 'There is no Veil wallet at this address on Stellar mainnet
  * units), with its own `nonce`, and expiring at ledger `expiration` when given.
  */
 function mainnetMessage({ recipient = VEIL_WALLET, amount = 54_932_918n, nonce = freshNonce(), expiration = null as bigint | null } = {}): string {
-  const message = hexToBytes(mainnetFixture.message)
+  const real = hexToBytes(mainnetFixture.message)
+  // The hook comes last, and is longer for an M… address.
+  const message = Uint8Array.from([...real.subarray(0, 148 + 228), ...forwarderHookData(recipient)])
   message.set(hexToBytes(nonce), 12)
-  message.set(forwarderHookData(recipient), 148 + 228)
   message.set(word(amount), 148 + 68)
   if (expiration !== null) message.set(word(expiration), 148 + 196)
   return bytesToHex(message)
@@ -810,14 +856,165 @@ describe('who Veil delivers to on mainnet', () => {
     expect(kindsRead(reads)).toEqual(['account'])
   })
 
-  // Breaks: Veil would take on deliveries to accounts, which need a USDC trustline.
-  it('refuses an account, before and after the burn, without reading it', async () => {
+  describe('a spending account', () => {
+    const OFF = 'This spending account does not take USDC. Turn USDC on in Assets: 0.5 XLM is set aside for it.'
+    const KEPT = 'Nothing is lost: Circle keeps your transfer, and Veil can deliver it once the account can take it.'
+    const ALONE = 'On mainnet Veil delivers to a spending account (G…) only when the Veil wallet it goes with asks for it.'
+    /** A person's wallet and spending account, and what the page sends with every question of its own. */
+    const person = (line: Line | 'gone' = { room: 1_000 }, wallet: Partial<Kept> = {}) => {
+      const account = Keypair.random().publicKey()
+      const walletKey = newPasskey()
+      return { account, own: { wallet: VEIL_WALLET, walletKey }, there: { wallet: veilWallet({ signers: [walletKey], ...wallet }), spending: { [account]: line } } }
+    }
+
+    // Breaks: a deposit made on the website cannot be used there by somebody whose wallet the Android app set up.
+    it('is paid when it can take USDC and the request names a Veil wallet and its passkey', async () => {
+      for (const origin of [WEB, VEIL_ANDROID_ORIGIN]) {
+        const { account, own, there } = person(undefined, { origin })
+        const { send } = stellar(there)
+        const android = origin === VEIL_ANDROID_ORIGIN ? true : undefined
+        expect((await check(account, { ...own, sourceDomain: 6 })).body.recipient).toEqual({ address: account, ok: true, android })
+        attested(mainnetMessage({ recipient: account }))
+        // Whoever has the account's key moves it, wherever the wallet was made, so the app is not said to be where it is spent.
+        expect(await deliver(own)).toEqual({
+          status: 200,
+          body: { status: 'delivered', hash: SENT, recipient: account, amount: '54.925777', feeXlm: 0.0253765 },
+        })
+        expect(send).toHaveBeenCalledTimes(1)
+        jest.restoreAllMocks()
+        pass(3_000)
+        jest.spyOn(Date, 'now').mockImplementation(() => clock)
+      }
+    })
+
+    // Breaks: Veil delivers to an account that comes with no Veil wallet. The wallet and the passkey named are public,
+    // so they do not prove that the account is that wallet's own: the route cannot tell, and does not say it can.
+    it('is refused, unread, without a wallet to go with it, and to a wallet that is not the passkey’s', async () => {
+      const { account, own, there } = person()
+      const { reads, send } = stellar(there)
+      expect((await check(account)).body.recipient).toEqual({ address: account, ok: false, reason: ALONE })
+      attested(mainnetMessage({ recipient: account }))
+      expect(await deliver()).toEqual({ status: 422, body: { error: ALONE, code: 'recipient-refused', recipient: account } })
+      expect(kindsRead(reads)).toEqual(['account'])
+      expect(await deliver({ ...own, walletKey: newPasskey() })).toMatchObject({ status: 422, body: { error: WRONG_PASSKEY, code: 'recipient-refused' } })
+      expect(await deliver({ wallet: own.wallet })).toMatchObject({ status: 422, body: { code: 'no-passkey' } })
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    // Breaks: the forwarder's payment fails at Veil's cost, and the person is not told what would let it through.
+    it.each([
+      ['has not turned USDC on', null, 'usdc-off', /^This spending account does not take USDC\. Turn USDC on in Assets/],
+      ['is not authorised', { room: 1_000, authorised: false }, 'usdc-blocked', /may not receive USDC now/],
+      ['is full', { room: 50 }, 'usdc-full', /no room for (100|54\.925777) more USDC/],
+      ['has been merged', 'gone', 'no-account', /is not on Stellar/],
+    ] as [string, Line | 'gone', string, RegExp][])('is refused, before and after the burn, when it %s, and can be paid once that has changed', async (_case, line, code, words) => {
+      const { account, own, there } = person(line)
+      const { send, state } = stellar(there)
+      const before = (await check(account, own)).body.recipient
+      expect(before).toMatchObject({ address: account, ok: false, code })
+      expect(before.reason).toMatch(words)
+      attested(mainnetMessage({ recipient: account }))
+      const after = await deliver(own)
+      expect(after).toMatchObject({ status: 422, body: { code, recipient: account } })
+      expect(after.body.error).toMatch(words)
+      expect(after.body.error).toContain(KEPT)
+      expect(send).not.toHaveBeenCalled()
+
+      state.spending = { [account]: { room: 55 } }
+      expect(await deliver(own)).toMatchObject({ status: 200, body: { status: 'delivered', recipient: account } })
+    })
+
+    // Breaks: USDC is turned off between Veil's look and its delivery, and the person reads the network's own words for it.
+    it('is told what to turn on when the delivery cannot be simulated because of it, and nothing is sent', async () => {
+      const { account, own, there } = person()
+      const { send, state } = stellar({ ...there, deliveryError: 'HostError: Error(Contract, #13)' })
+      state.onDeliverySimulated = () => {
+        state.spending = { [account]: null }
+      }
+      attested(mainnetMessage({ recipient: account }))
+      expect(await deliver(own)).toEqual({ status: 422, body: { error: `${OFF} ${KEPT}`, code: 'usdc-off', recipient: account } })
+      expect(send).not.toHaveBeenCalled()
+      // It can take it, so the reason is another.
+      state.onDeliverySimulated = undefined
+      state.spending = { [account]: { room: 1_000 } }
+      expect((await deliver(own)).body.error).toMatch(/^The network refused the delivery/)
+    })
+
+    // Breaks: they turn USDC on as told, ask again, and only then hear that Veil waits an hour, or will not try at all.
+    it('is told the same when the delivery then fails on Stellar, with when Veil tries again, and that it will not after a second one', async () => {
+      const { account, own, there } = person()
+      const { send, state } = stellar({ ...there, outcome: 'FAILED' })
+      const turnOff = () => {
+        state.spending = { [account]: null }
+      }
+      const turnOn = () => {
+        state.spending = { [account]: { room: 1_000 } }
+      }
+      state.onPoll = turnOff
+      quiet()
+      attested(mainnetMessage({ recipient: account }))
+      const once = {
+        status: 422,
+        body: {
+          error: `Veil tried to deliver this transfer and it failed on Stellar. ${OFF} ${KEPT}`,
+          code: 'usdc-off',
+          recipient: account,
+          retryAt: new Date(clock + HOUR_MS).toISOString(),
+        },
+      }
+      expect(await deliver(own)).toEqual(once)
+      // Asked again with it still off, and with it on.
+      expect(await deliver(own)).toEqual(once)
+      turnOn()
+      expect(await deliver(own)).toMatchObject({ status: 409, body: { code: 'delivery-failed', retryAt: once.body.retryAt } })
+      expect(send).toHaveBeenCalledTimes(1)
+
+      // The hour is over: only the account stands in the way.
+      pass(HOUR_MS)
+      turnOff()
+      expect(await deliver(own)).toEqual({ status: 422, body: { error: `${OFF} ${KEPT}`, code: 'usdc-off', recipient: account } })
+      turnOn()
+      const twice = {
+        status: 422,
+        body: {
+          error:
+            'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again by itself. ' +
+            `${OFF} Circle keeps your transfer.`,
+          code: 'usdc-off',
+          recipient: account,
+        },
+      }
+      expect(await deliver(own)).toEqual(twice)
+      expect(await deliver(own)).toEqual(twice)
+      turnOn()
+      expect(await deliver(own)).toMatchObject({ status: 409, body: { code: 'delivery-failed-twice' } })
+      expect(send).toHaveBeenCalledTimes(2)
+    })
+
+    it('is said to have been paid already whoever asks, without being read', async () => {
+      const { account } = person()
+      const { reads } = stellar({ used: true })
+      attested(mainnetMessage({ recipient: account }))
+      expect(await deliver()).toEqual({ status: 200, body: { status: 'already-delivered', recipient: account, amount: '54.925777' } })
+      expect(kindsRead(reads)).toEqual(['account'])
+    })
+
+    it('needs the wallet it goes with to be there', async () => {
+      const { account, there } = person()
+      const { passkey, address } = newWallet()
+      stellar({ ...there, wallet: null })
+      expect((await check(account, { wallet: address, walletKey: passkey })).body.recipient).toEqual({ address: account, ok: false, reason: NOT_SET_UP, setup: true })
+    })
+  })
+
+  it('refuses a muxed address, before and after the burn, without reading it', async () => {
     const { reads, send } = stellar()
-    const person = Keypair.random().publicKey()
-    const reason = 'On mainnet Veil delivers only to Veil wallets, whose addresses start with C.'
-    expect((await check(person)).body.recipient).toEqual({ address: person, ok: false, reason })
-    attested(mainnetMessage({ recipient: person }))
-    expect(await deliver()).toEqual({ status: 422, body: { error: reason, code: 'recipient-refused', recipient: person } })
+    const muxed = StrKey.encodeMed25519PublicKey(Buffer.alloc(40, 3))
+    const own = { wallet: VEIL_WALLET, walletKey: newPasskey() }
+    const reason = 'On mainnet Veil delivers to Veil wallets (C…) and their spending accounts (G…), not to an M… address.'
+    expect((await check(muxed, own)).body.recipient).toEqual({ address: muxed, ok: false, reason })
+    attested(mainnetMessage({ recipient: muxed }))
+    expect(await deliver(own)).toEqual({ status: 422, body: { error: reason, code: 'recipient-refused', recipient: muxed } })
     expect(kindsRead(reads)).toEqual(['account'])
     expect(send).not.toHaveBeenCalled()
   })
@@ -1315,7 +1512,7 @@ describe('a mainnet delivery that fails on Stellar', () => {
     retryAt: new Date(at + HOUR_MS).toISOString(),
   })
   const failedTwice = {
-    error: 'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again.',
+    error: 'Veil tried twice to deliver this transfer and it failed on Stellar both times, so Veil will not try it again by itself.',
     code: 'delivery-failed-twice',
     hash: SENT,
   }

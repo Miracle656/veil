@@ -8,7 +8,7 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { rpc as SorobanRpc, StrKey, xdr } from '@stellar/stellar-sdk'
+import { Keypair, rpc as SorobanRpc, StrKey, xdr } from '@stellar/stellar-sdk'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 const push = jest.fn()
@@ -17,7 +17,7 @@ jest.mock('next/navigation', () => ({ useRouter: () => ({ push, replace: push })
 jest.mock('../NetworkSwitcher', () => ({ NetworkSwitcher: () => null }))
 
 import RecoverPage from '../../app/recover/page'
-import { clearFeePayer, ensureFeePayer, resetFeePayer } from '../../lib/feePayer'
+import { clearFeePayer, ensureFeePayer, keepableSpendingAccount, resetFeePayer } from '../../lib/feePayer'
 import { deriveP256KeyPair } from '../../lib/recovery'
 import { walletLocal } from '../../lib/walletStorage'
 
@@ -39,7 +39,7 @@ const signersOf = (phrase: string) => ({
 })
 
 async function recoverWith(phrase: string): Promise<string> {
-  jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue(signersOf(phrase) as never)
+  jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue(signersOf(phrase.trim().split(/\s+/).join(' ')) as never)
   const { container, unmount } = render(<RecoverPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Paper Backup' }))
   fireEvent.change(container.querySelector('input')!, { target: { value: WALLET } })
@@ -78,6 +78,62 @@ it('gives each phrase its own spending key, which Home then keeps', async () => 
     keys.push(fromPhrase)
   }
   expect(keys[0]).not.toBe(keys[1])
+})
+
+describe('a phrase pasted with spaces of another kind', () => {
+  const pasted = `\u00a0${PHRASES[1].replace(/ /g, '\u00a0')} `
+  /** The key made from the words as they were typed, which this screen used until now. */
+  const asTyped = async () => {
+    const seed = await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(pasted.trim()))
+    return Keypair.fromRawEd25519Seed(Buffer.from(seed))
+  }
+  const realFetch = globalThis.fetch
+  const horizon = jest.fn()
+  beforeEach(() => {
+    horizon.mockReset().mockResolvedValue({ ok: false, status: 404 })
+    Object.assign(globalThis, { fetch: horizon })
+  })
+  afterEach(() => void Object.assign(globalThis, { fetch: realFetch }))
+
+  // Breaks: the same 12 words give another spending account on another device.
+  it('gives the spending account that the same words give when they are typed', async () => {
+    const plain = await recoverWith(PHRASES[1])
+    expect(horizon).not.toHaveBeenCalled()
+    expect(keepableSpendingAccount()).toBe(Keypair.fromSecret(plain).publicKey())
+    resetFeePayer()
+    localStorage.clear()
+    sessionStorage.clear()
+    expect(await recoverWith(pasted)).toBe(plain)
+    expect(horizon.mock.calls.map(([url]) => url)).toEqual([`https://horizon-testnet.stellar.org/accounts/${(await asTyped()).publicKey()}`])
+  })
+
+  it('works with words on several lines too', async () => {
+    expect(await recoverWith(PHRASES[1].replace(/ /g, '\n  '))).toBe(await recoverWith(PHRASES[1]))
+  })
+
+  // Breaks: somebody who recovered like this before does not see what that account holds.
+  it('opens the account it gave before when that is on Stellar, and no deposit is aimed at it', async () => {
+    horizon.mockResolvedValue({ ok: true, status: 200 })
+    const before = await asTyped()
+    expect(await recoverWith(pasted)).toBe(before.secret())
+    expect(keepableSpendingAccount()).toBeNull()
+  })
+
+  it.each([
+    ['does not answer', () => horizon.mockRejectedValue(new TypeError('Failed to fetch'))],
+    ['answers with an error', () => horizon.mockResolvedValue({ ok: false, status: 503 })],
+  ])('changes nothing when Stellar %s', async (_case, stub) => {
+    stub()
+    answers(PHRASES[1])
+    render(<RecoverPage />)
+    press('Paper Backup')
+    type('Wallet address', WALLET)
+    type('Your 12 words', pasted)
+    press('Recover with phrase')
+    expect((await screen.findByRole('alert')).textContent).toBe('Veil could not reach Stellar. Check your connection and try again.')
+    expect(walletLocal.getItem('invisible_wallet_address')).toBeNull()
+    expect(walletLocal.getItem('veil_signer_secret')).toBeNull()
+  })
 })
 
 describe('the screen', () => {

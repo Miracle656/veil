@@ -144,8 +144,9 @@ page sends you to "Unlock your wallet". To send, you need an EVM wallet on Base
 Sepolia holding test USDC ([faucet.circle.com](https://faucet.circle.com)) and
 a little Base Sepolia ETH for gas. Without them, paste
 `0x7349296eb332d0f83d78ddf58978609ec8659690c9e495d13263290be402fe27` into
-"Already sent it?". That is an earlier 15 USDC transfer, so the page answers
-that it was already delivered: 15.000001 USDC to `GAQMLQ…2JDYLG`.
+"Sent it, but it isn't here?", under "I have the transaction instead". That is
+an earlier 15 USDC transfer, so the page answers that it was already delivered:
+15.000001 USDC to `GAQMLQ…2JDYLG`.
 
 **Proof.** Two live deposits on 17 December. Each sent 1 USDC from Base Sepolia
 and delivered 0.99987 USDC on Stellar; Circle kept 0.00013 as its fee.
@@ -179,9 +180,11 @@ are built in. The owner opens them one at a time with a setting
 after, and takes it out again if that fails. It works only at
 https://app.useveilapp.xyz, takes 1 to 100 USDC a
 transfer, pays at most 0.2 XLM for a delivery, and reads each burn back before
-the EVM wallet is asked to sign it. It delivers only to Veil wallets, so a
-deposit always goes to the wallet's own address (C…), and only once that wallet
-is on Stellar with the web wallet's own settings. A new wallet is set up there
+the EVM wallet is asked to sign it. It delivers only for Veil wallets that are on
+Stellar with Veil's own settings. A deposit goes to the wallet's spending account
+(G…), which Send, Swap and Pay use, when that account takes Circle's USDC and its
+key can be had again from the passkey or the recovery phrase. Otherwise it goes to
+the wallet's own address (C…). A new wallet is set up there
 first, and Veil pays for it, at most 0.15 XLM. The setup and the test plan are in
 [CCTP_DEPOSIT.md](docs/CCTP_DEPOSIT.md#mainnet).
 

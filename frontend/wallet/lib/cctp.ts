@@ -16,9 +16,10 @@
  */
 
 import { p256 } from '@noble/curves/nist'
-import { Address, Contract, Networks, StrKey, xdr, type rpc } from '@stellar/stellar-sdk'
+import { Address, Asset, Contract, Keypair, Networks, StrKey, xdr, type rpc } from '@stellar/stellar-sdk'
 import { computeWalletAddress } from '@veil/utils'
 
+import { USDC_MAINNET_ISSUER } from './assets'
 import { sourceChains, type CctpNetwork, type SourceChain } from './cctpChains'
 
 /** CCTP's number for Stellar, on testnet and mainnet. */
@@ -85,6 +86,12 @@ export const STELLAR_UNITS_PER_CCTP_UNIT = 10n
  */
 export const MAINNET_MIN_DEPOSIT = 1_000_000n // 1 USDC
 export const MAINNET_MAX_DEPOSIT = 100_000_000n // 100 USDC
+
+/**
+ * The room a spending account needs before a burn for it, in Stellar's
+ * 7-decimal units: the most one transfer may bring.
+ */
+export const MOST_ONE_BRINGS = MAINNET_MAX_DEPOSIT * STELLAR_UNITS_PER_CCTP_UNIT
 
 /** CCTP's 6-decimal USDC units as text. */
 const usdcText = (units: bigint) => formatStellarUsdc(units * STELLAR_UNITS_PER_CCTP_UNIT)
@@ -279,17 +286,32 @@ export function bringsToMainnet(origin: string | null): boolean {
 export type LedgerReader = Pick<rpc.Server, 'getLedgerEntries'>
 
 /**
+ * Why Circle's USDC cannot be paid to an account on mainnet now, each of which
+ * can change.
+ *   `no-account`    it is not on Stellar: never funded, or merged into another
+ *   `usdc-off`      it has no trustline for Circle's USDC, whoever else's it takes
+ *   `usdc-blocked`  its trustline is not fully authorised
+ *   `usdc-full`     its limit leaves too little room, counting what is promised to it
+ */
+export const ACCOUNT_NEEDS = ['no-account', 'usdc-off', 'usdc-blocked', 'usdc-full'] as const
+export type AccountNeed = (typeof ACCOUNT_NEEDS)[number]
+export const isAccountNeed = (code?: string): code is AccountNeed => ACCOUNT_NEEDS.some((need) => need === code)
+
+/**
  * Whether Veil delivers to an address.
- *   `android`  it does, to a wallet made in the Android app, which moves the money
+ *   `android`  it does, and the wallet was made in the Android app: money in the
+ *              wallet itself is moved from there, and money in its spending
+ *              account by whoever has that account's key
  *   `setup`    nothing is there yet, and the passkey sent makes this address, so
  *              Veil can set the wallet up
  *   `code`     a refusal that says nothing against the address: the wallet was
  *              made in the Android app and answers to the passkey sent, this
- *              browser sent no passkey, or the chain is not open now
+ *              browser sent no passkey, the chain is not open now, or the
+ *              spending account cannot take USDC as it is (AccountNeed)
  */
 export type RecipientCheck =
   | { ok: true; android?: true }
-  | { ok: false; reason: string; setup?: true; code?: 'android-wallet' | 'no-passkey' | 'chain-closed' }
+  | { ok: false; reason: string; setup?: true; code?: 'android-wallet' | 'no-passkey' | 'chain-closed' | AccountNeed }
 
 /** Said of a wallet made in the Android app, wherever this website will not go on with it. */
 export const MADE_IN_ANDROID_APP =
@@ -356,17 +378,66 @@ export function walletSetupCall(walletKey: string): xdr.Operation {
   return new Contract(MAINNET_WALLET_FACTORY).call('deploy', bytes(passkey), text(VEIL_RP_ID), text(VEIL_WEB_ORIGIN))
 }
 
+/** The entry of `entries` under `key`, or undefined when it is not there. */
+const entryAt = (entries: rpc.Api.LedgerEntryResult[], key: xdr.LedgerKey) =>
+  entries.find((entry) => entry.key.toXDR('base64') === key.toXDR('base64'))?.val
+
+/**
+ * Whether the mainnet account `account` (G…) can be paid `units` of Circle's
+ * USDC now: it is there, with a trustline for that USDC that is fully
+ * authorised, and room for them under its limit after what is already promised
+ * to it. Throws when the ledger cannot be read, or answers about another account.
+ */
+async function checkAccount(account: string, units: bigint, ledger: LedgerReader): Promise<RecipientCheck> {
+  const accountId = Keypair.fromPublicKey(account).xdrAccountId()
+  const itself = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId }))
+  const usdc = xdr.LedgerKey.trustline(
+    new xdr.LedgerKeyTrustLine({ accountId, asset: new Asset('USDC', USDC_MAINNET_ISSUER).toTrustLineXDRObject() }),
+  )
+  const { entries } = await ledger.getLedgerEntries(itself, usdc)
+  const there = entryAt(entries, itself)?.account()
+  const line = entryAt(entries, usdc)?.trustLine()
+  const found = [there, line].filter((entry) => entry !== undefined)
+  if (found.length !== entries.length || found.some((entry) => StrKey.encodeEd25519PublicKey(entry.accountId().ed25519()) !== account)) {
+    throw new Error('The network answered about something other than the account asked for.')
+  }
+  const no = (code: AccountNeed, reason: string): RecipientCheck => ({ ok: false, reason, code })
+  if (!there) return no('no-account', 'This spending account is not on Stellar. Send it about 2 XLM, then turn USDC on in Assets.')
+  if (!line) return no('usdc-off', 'This spending account does not take USDC. Turn USDC on in Assets: 0.5 XLM is set aside for it.')
+  if ((line.flags() & xdr.TrustLineFlags.authorizedFlag().value) === 0) {
+    return no('usdc-blocked', 'This spending account may not receive USDC now: Circle, which issues it, has not authorised it.')
+  }
+  const promised = line.ext().switch() === 1 ? line.ext().v1().liabilities().buying().toBigInt() : 0n
+  if (line.limit().toBigInt() - line.balance().toBigInt() - promised < units) {
+    return no(
+      'usdc-full',
+      `This spending account has no room for ${formatStellarUsdc(units)} more USDC under the limit set on it. Move some out, or raise the limit.`,
+    )
+  }
+  return { ok: true }
+}
+
 /**
  * Whether Veil will deliver a deposit to `recipient` on `network`. On testnet
- * to any address. On mainnet only to a Veil wallet that is there and that Veil
- * can sign for: a contract running the v1 wallet's wasm, with Veil's own site
- * and origin in its settings and, when `walletKey` (hex) is sent, that passkey
- * among its signers. An address with no wallet yet is refused; when `walletKey`
- * makes it, `setup` says Veil can set the wallet up. Accounts (G…, M…) are
- * refused: they need a USDC trustline, and Veil wallets do not.
+ * to any address. On mainnet to two kinds of address, and never to a muxed one
+ * (M…).
  *
- * The page asks this, through the route, before it burns. It is the web
- * wallet, so only a wallet made for the web origin passes then, and only when
+ * A Veil wallet (C…) that is there and that Veil can sign for: a contract
+ * running the v1 wallet's wasm, with Veil's own site and origin in its settings
+ * and, when `walletKey` (hex) is sent, that passkey among its signers. An
+ * address with no wallet yet is refused; when `walletKey` makes it, `setup`
+ * says Veil can set the wallet up.
+ *
+ * A spending account (G…), when `goesWith.wallet` names a wallet as above and
+ * `walletKey` is a passkey it answers to, before the burn and after, and Circle's
+ * USDC can be paid to the account now (checkAccount): before the burn the most
+ * one transfer may bring, and after it `goesWith.units`. The wallet may be one
+ * made in the Android app, and `android` says so. The ledger does not record
+ * which account goes with which wallet: that the account is this wallet's own is
+ * for the page to know (keepableSpendingAccount in lib/feePayer.ts).
+ *
+ * The page asks this, through the route, before it burns. It is the web wallet,
+ * so of the wallets themselves only one made for the web origin passes then, and only when
  * this browser's passkey for it is sent along. One made in the Android app is
  * refused with a code of its own, and only once that passkey is found among its
  * signers: the page may go on with that one when the person says they can open
@@ -382,10 +453,26 @@ export async function checkRecipient(
   ledger: LedgerReader,
   walletKey?: string | null,
   burned = false,
+  goesWith: { wallet?: string | null; units?: bigint } = {},
 ): Promise<RecipientCheck> {
   if (network !== 'mainnet') return { ok: true }
+  if (StrKey.isValidEd25519PublicKey(recipient)) {
+    const { wallet, units } = goesWith
+    if (!wallet || !StrKey.isValidContract(wallet)) {
+      return refused('On mainnet Veil delivers to a spending account (G…) only when the Veil wallet it goes with asks for it.')
+    }
+    const [account, owner] = await Promise.all([
+      checkAccount(recipient, (burned && units) || MOST_ONE_BRINGS, ledger),
+      // As before a burn, so that the passkey has to be sent and be one of its signers.
+      checkRecipient(wallet, network, ledger, walletKey),
+    ])
+    const android = !owner.ok && owner.code === 'android-wallet'
+    if (!owner.ok && !android && !owner.setup) return owner
+    if (!account.ok) return account
+    return android ? { ok: true, android } : owner
+  }
   if (!StrKey.isValidContract(recipient)) {
-    return refused('On mainnet Veil delivers only to Veil wallets, whose addresses start with C.')
+    return refused('On mainnet Veil delivers to Veil wallets (C…) and their spending accounts (G…), not to an M… address.')
   }
 
   const key = xdr.LedgerKey.contractData(
@@ -398,13 +485,13 @@ export async function checkRecipient(
   const { entries } = await ledger.getLedgerEntries(key)
   const passkey = walletKey ? walletPasskey(walletKey) : null
   if (entries.length > 0) {
-    const data = entries.find((entry) => entry.key.toXDR('base64') === key.toXDR('base64'))?.val.contractData()
+    const data = entryAt(entries, key)?.contractData()
     if (!data || Address.fromScAddress(data.contract()).toString() !== recipient) {
       throw new Error('The network answered about something other than the wallet asked for.')
     }
     const instance = data.val().instance()
     if (wasmHashOf(instance) !== V1_WALLET_WASM_HASH) {
-      return refused('This address is not a Veil wallet, and on mainnet Veil delivers only to Veil wallets.')
+      return refused('This address is not a Veil wallet, so on mainnet Veil does not deliver to it.')
     }
     const settings = walletSettings(instance)
     const android = settings?.origin === VEIL_ANDROID_ORIGIN

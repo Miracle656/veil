@@ -90,7 +90,7 @@ describe('Cross-chain’s own page', () => {
     expect(screen.getByRole('heading', { name: 'Which chains are open' })).not.toBeNull()
     expect(container.textContent).toContain('issues it on Stellar, less its fee if you choose Fast.')
     expect(container.textContent).not.toMatch(/same amount/)
-    expect(factsOf(container)).toEqual(['Real USDC, 1 to 100 at a time', 'Only to Veil wallets', 'Not yet tried with real money'])
+    expect(factsOf(container)).toEqual(['Real USDC, 1 to 100 at a time', 'Only for Veil wallets', 'Not yet tried with real money'])
     expect(container.querySelector('.veil-lead')?.textContent).toBe(crossChain.works?.mainnet?.plan)
     expect(container.querySelector('.veil-today')?.textContent).toBe(crossChain.works?.mainnet?.now)
     expect(container.textContent).not.toMatch(NOT_OF_MAINNET)

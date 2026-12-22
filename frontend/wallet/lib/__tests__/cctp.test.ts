@@ -612,14 +612,13 @@ describe('who Veil delivers to on mainnet', () => {
     }
   }
 
-  const notAWallet = 'This address is not a Veil wallet, and on mainnet Veil delivers only to Veil wallets.'
+  const notAWallet = 'This address is not a Veil wallet, so on mainnet Veil does not deliver to it.'
   const noWalletYet = 'There is no Veil wallet at this address on Stellar mainnet yet.'
   const notItsPasskey = 'This address is not the Veil wallet of the passkey sent with it.'
   const unreadable = "Veil could not read this wallet's passkey, so it cannot tell this is a Veil wallet's address."
   const wrongSettings = 'This wallet has settings Veil cannot sign for, so money sent to it could not be moved.'
   const wrongPasskey = 'This wallet does not answer to the passkey sent with it, so money sent to it could not be moved from here.'
   const toSetUp = { ok: false, reason: 'This wallet is not set up on Stellar mainnet yet.', setup: true }
-  const onlyWallets = 'On mainnet Veil delivers only to Veil wallets, whose addresses start with C.'
 
   it('knows the v1 wallet by the wasm the mainnet factory deploys', () => {
     expect(V1_WALLET_WASM_HASH).toBe(V1_ON_RECORD)
@@ -803,14 +802,136 @@ describe('who Veil delivers to on mainnet', () => {
     expect(settings.map((value) => value.toString())).toEqual(['app.useveilapp.xyz', 'https://app.useveilapp.xyz'])
   })
 
-  // Breaks: Veil would take on deliveries to accounts, which need a USDC trustline.
-  it('refuses an account, G or M, even with a passkey, without reading', async () => {
+  it('refuses a muxed address, M, without reading, whatever is sent with it', async () => {
     const reader = ledger()
-    for (const account of [PERSON, StrKey.encodeMed25519PublicKey(Buffer.alloc(40, 3))]) {
-      await expect(checkRecipient(account, 'mainnet', reader)).resolves.toEqual({ ok: false, reason: onlyWallets })
-      await expect(checkRecipient(account, 'mainnet', reader, newPasskey())).resolves.toEqual({ ok: false, reason: onlyWallets })
-    }
+    const muxed = StrKey.encodeMed25519PublicKey(Buffer.alloc(40, 3))
+    const reason = 'On mainnet Veil delivers to Veil wallets (C…) and their spending accounts (G…), not to an M… address.'
+    await expect(checkRecipient(muxed, 'mainnet', reader)).resolves.toEqual({ ok: false, reason })
+    await expect(checkRecipient(muxed, 'mainnet', reader, newPasskey(), true, { wallet: VEIL_WALLET })).resolves.toEqual({ ok: false, reason })
     expect(reader.getLedgerEntries).not.toHaveBeenCalled()
+  })
+
+  describe('a spending account', () => {
+    const MINE = newPasskey()
+    const accountKey = (account: string) =>
+      xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(account).xdrAccountId() }))
+    const lineKey = (account: string, issuer = USDC_MAINNET_ISSUER) =>
+      xdr.LedgerKey.trustline(
+        new xdr.LedgerKeyTrustLine({
+          accountId: Keypair.fromPublicKey(account).xdrAccountId(),
+          asset: new Asset('USDC', issuer).toTrustLineXDRObject(),
+        }),
+      )
+    const accountEntry = (account: string) =>
+      xdr.LedgerEntryData.account(
+        new xdr.AccountEntry({
+          accountId: Keypair.fromPublicKey(account).xdrAccountId(), balance: new xdr.Int64(50_000_000n), seqNum: new xdr.Int64(1),
+          numSubEntries: 1, inflationDest: null, flags: 0, homeDomain: '', thresholds: Buffer.from([1, 0, 0, 0]), signers: [],
+          ext: new xdr.AccountEntryExt(0),
+        }),
+      )
+    /** Whole USDC, in Stellar's units. */
+    const whole = (usdc: number) => BigInt(usdc) * 10_000_000n
+    type Line = { balance?: bigint; limit?: bigint; flags?: number; promised?: bigint; issuer?: string }
+    const line = (account: string, { balance = 0n, limit = 9223372036854775807n, flags = 1, promised, issuer }: Line = {}) =>
+      xdr.LedgerEntryData.trustline(
+        new xdr.TrustLineEntry({
+          accountId: Keypair.fromPublicKey(account).xdrAccountId(),
+          asset: new Asset('USDC', issuer ?? USDC_MAINNET_ISSUER).toTrustLineXDRObject(),
+          balance: new xdr.Int64(balance),
+          limit: new xdr.Int64(limit),
+          flags,
+          ext:
+            promised === undefined
+              ? new xdr.TrustLineEntryExt(0)
+              : new xdr.TrustLineEntryExt(
+                  1,
+                  new xdr.TrustLineEntryV1({
+                    liabilities: new xdr.Liabilities({ buying: new xdr.Int64(promised), selling: new xdr.Int64(0) }),
+                    ext: new xdr.TrustLineEntryV1Ext(0),
+                  }),
+                ),
+        }),
+      )
+    type Held = [xdr.LedgerKey, xdr.LedgerEntryData][]
+    /** Mainnet with the wallet of MINE, and `account` as `held` has it. */
+    const mainnetWith = (held: Held, storage: Kept = veilStorage(MINE)) => ledger([instanceKey(VEIL_WALLET), instance(VEIL_WALLET, V1_ON_RECORD, storage)], ...held)
+    const taking = (more?: Line): Held => [[accountKey(PERSON), accountEntry(PERSON)], [lineKey(PERSON, more?.issuer), line(PERSON, more)]]
+    const ask = (reader: ReturnType<typeof ledger>, burned = false, units?: bigint) =>
+      checkRecipient(PERSON, 'mainnet', reader, MINE, burned, { wallet: VEIL_WALLET, units })
+
+    it("is asked about Circle's own mainnet USDC", () => {
+      expect(new Asset('USDC', USDC_MAINNET_ISSUER).contractId(Networks.PUBLIC)).toBe(CCTP_STELLAR_MAINNET.usdc)
+    })
+
+    // Breaks: the money waits in the wallet contract, where a wallet the Android app set up cannot use it on this website.
+    it("is paid when it takes Circle's USDC and the request names its Veil wallet with the passkey, before the burn and after", async () => {
+      await expect(ask(mainnetWith(taking()))).resolves.toEqual({ ok: true })
+      await expect(ask(mainnetWith(taking()), true, whole(3))).resolves.toEqual({ ok: true })
+      const app = { ...veilStorage(MINE), Origin: text(VEIL_ANDROID_ORIGIN) }
+      await expect(ask(mainnetWith(taking(), app))).resolves.toEqual({ ok: true, android: true })
+    })
+
+    // Breaks: Circle's forwarder cannot pay an account like this, and the transfer waits undelivered.
+    const cannot: [string, Held, string, RegExp][] = [
+      ['is not on Stellar, or no longer is', [], 'no-account', /is not on Stellar\. Send it about 2 XLM, then turn USDC on in Assets\./],
+      ['has not turned USDC on', [[accountKey(PERSON), accountEntry(PERSON)]], 'usdc-off', /does not take USDC\. Turn USDC on in Assets: 0\.5 XLM is set aside for it\./],
+      ["takes another issuer's USDC only", taking({ issuer: Keypair.random().publicKey() }), 'usdc-off', /does not take USDC/],
+      ['is not authorised by the issuer', taking({ flags: 0 }), 'usdc-blocked', /may not receive USDC now/],
+      ['may only keep what it has', taking({ flags: 2 }), 'usdc-blocked', /may not receive USDC now/],
+      ['has a limit under 100 USDC', taking({ limit: whole(100) - 1n }), 'usdc-full', /no room for 100 more USDC/],
+      ['is nearly full', taking({ balance: whole(901), limit: whole(1000) }), 'usdc-full', /no room for 100 more USDC/],
+      ['has promised its room to offers', taking({ balance: whole(400), limit: whole(1000), promised: whole(501) }), 'usdc-full', /no room for 100 more USDC/],
+    ]
+    it.each(cannot)('is refused, with a code and what to do, when it %s', async (_case, held, code, words) => {
+      const verdict = await ask(mainnetWith(held))
+      expect(verdict).toMatchObject({ ok: false, code })
+      expect(verdict.ok ? '' : verdict.reason).toMatch(words)
+      if (code !== 'usdc-full') await expect(ask(mainnetWith(held), true, whole(3))).resolves.toMatchObject({ ok: false, code })
+    })
+
+    it('needs room for 100 USDC before the burn, and for the transfer itself after it', async () => {
+      await expect(ask(mainnetWith(taking({ limit: whole(100) })))).resolves.toEqual({ ok: true })
+      const nearlyFull = mainnetWith(taking({ balance: whole(95), limit: whole(100) }))
+      await expect(ask(nearlyFull)).resolves.toMatchObject({ code: 'usdc-full' })
+      await expect(ask(nearlyFull, true, whole(5))).resolves.toEqual({ ok: true })
+      await expect(ask(nearlyFull, true, whole(5) + 1n)).resolves.toMatchObject({ code: 'usdc-full', reason: expect.stringContaining('no room for 5.0000001 more USDC') })
+    })
+
+    // Breaks: Veil's XLM pays to deliver to any account at all, for anyone.
+    it('is refused without a Veil wallet to go with it, before the burn and after', async () => {
+      const reason = 'On mainnet Veil delivers to a spending account (G…) only when the Veil wallet it goes with asks for it.'
+      for (const burned of [false, true]) {
+        const nobody = mainnetWith(taking())
+        for (const wallet of [undefined, null, '', PERSON, 'nonsense']) {
+          await expect(checkRecipient(PERSON, 'mainnet', nobody, MINE, burned, { wallet })).resolves.toEqual({ ok: false, reason })
+        }
+        expect(nobody.getLedgerEntries).not.toHaveBeenCalled()
+        const answers = async (reader: ReturnType<typeof ledger>, key?: string, wallet = VEIL_WALLET) =>
+          checkRecipient(PERSON, 'mainnet', reader, key, burned, { wallet })
+        await expect(answers(mainnetWith(taking()), newPasskey())).resolves.toEqual({ ok: false, reason: wrongPasskey })
+        await expect(answers(mainnetWith(taking()))).resolves.toMatchObject({ ok: false, code: 'no-passkey' })
+        await expect(answers(mainnetWith(taking(), { ...veilStorage(MINE), RpId: text('elsewhere.example') }), MINE)).resolves.toEqual({ ok: false, reason: wrongSettings })
+        await expect(answers(ledger([instanceKey(VEIL_WALLET), instance(VEIL_WALLET, '11'.repeat(32))], ...taking()), MINE)).resolves.toEqual({ ok: false, reason: notAWallet })
+        await expect(answers(ledger(...taking()), MINE, walletOf(MINE))).resolves.toEqual(toSetUp)
+      }
+    })
+
+    it('fails, rather than answers, when the network answers about another account, or not at all', async () => {
+      const other = Keypair.random().publicKey()
+      const reader = {
+        getLedgerEntries: async (...keys: xdr.LedgerKey[]) => {
+          const [key] = keys
+          if (key.switch().name === 'contractData') return { latestLedger: 1, entries: [{ key, val: instance(VEIL_WALLET, V1_ON_RECORD, veilStorage(MINE)) }] }
+          return { latestLedger: 1, entries: [{ key: accountKey(other), val: accountEntry(other) }, { key: lineKey(other), val: line(other) }] }
+        },
+      }
+      await expect(checkRecipient(PERSON, 'mainnet', reader, MINE, false, { wallet: VEIL_WALLET })).rejects.toThrow(
+        'The network answered about something other than the account asked for.',
+      )
+      const offline = { getLedgerEntries: async () => { throw new Error('offline') } }
+      await expect(checkRecipient(PERSON, 'mainnet', offline, MINE, false, { wallet: VEIL_WALLET })).rejects.toThrow('offline')
+    })
   })
 
   it('delivers anywhere on testnet, without reading the ledger', async () => {
