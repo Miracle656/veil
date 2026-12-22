@@ -62,7 +62,9 @@ export function mapHorizonOpToEvent(op: RawHorizonOp, accountId: string): Activi
     }
   }
 
-  if (op.type === 'path_payment_strict_send') {
+  // Horizon sends two kinds of path payment. In both, `amount` is what arrived
+  // and `source_amount` is what was spent, so they map the same way.
+  if (op.type === 'path_payment_strict_send' || op.type === 'path_payment_strict_receive') {
     const srcAsset = op.source_asset_type === 'native' ? 'XLM' : (op.source_asset_code ?? 'XLM')
     const dstAsset = op.asset_type === 'native' ? 'XLM' : (op.asset_code ?? '')
     return {
