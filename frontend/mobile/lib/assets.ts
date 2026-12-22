@@ -14,9 +14,9 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Horizon, StrKey } from '@stellar/stellar-sdk';
+import { Asset, Horizon, StrKey } from '@stellar/stellar-sdk';
 
-import { getNetwork } from './network';
+import { getNetwork, NETWORKS } from './network';
 
 /** AsyncStorage key holding the active wallet's public key (shared with backupFile). */
 export const WALLET_PUBLIC_KEY_KEY = 'invisible_wallet_public_key';
@@ -261,6 +261,46 @@ export function sacContractIdForCode(code: string, network: 'mainnet' | 'testnet
   if (!asset) return null;
   if (asset.sacContractId && network === 'mainnet') return asset.sacContractId;
   return KNOWN_SAC_CONTRACT_IDS[network][asset.code] ?? null;
+}
+
+/**
+ * Reverse of the registry: the verified asset code whose SAC contract id is
+ * `contractId` on `network`, or null when no registered asset derives it.
+ *
+ * The contract id is derived per registry entry with
+ * `new Asset(code, issuer).contractId(passphrase)`, so the match is pinned by
+ * issuer, never by code alone — an impostor USDC from another issuer derives a
+ * different contract id and resolves to null here. The native asset is
+ * included. A mainnet-only registry entry is not matched on testnet (USDC's
+ * testnet issuer is the one exception, as in `getAssetIssuer`).
+ */
+const contractIdToCodeCache = new Map<'mainnet' | 'testnet', Map<string, string>>();
+
+export function assetCodeForContractId(
+  contractId: string,
+  network: 'mainnet' | 'testnet',
+): string | null {
+  if (!contractId) return null;
+  let byContractId = contractIdToCodeCache.get(network);
+  if (!byContractId) {
+    const passphrase = NETWORKS[network].networkPassphrase;
+    byContractId = new Map<string, string>();
+    byContractId.set(Asset.native().contractId(passphrase), 'XLM');
+    for (const asset of Object.values(ASSET_REGISTRY)) {
+      if (asset.kind === 'native' || !asset.issuer) continue;
+      if (asset.code === 'USDC' && network === 'testnet') {
+        byContractId.set(
+          new Asset(asset.code, USDC_TESTNET_ISSUER).contractId(passphrase),
+          asset.code,
+        );
+        continue;
+      }
+      if (asset.network !== 'all' && asset.network !== network) continue;
+      byContractId.set(new Asset(asset.code, asset.issuer).contractId(passphrase), asset.code);
+    }
+    contractIdToCodeCache.set(network, byContractId);
+  }
+  return byContractId.get(contractId) ?? null;
 }
 
 /** A single non-native asset held by the wallet. */
