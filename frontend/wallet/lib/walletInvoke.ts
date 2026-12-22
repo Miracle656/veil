@@ -41,7 +41,7 @@ import {
 import type { WebAuthnSignature } from '@veil/sdk'
 
 import { inclusionFee } from './fees'
-import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from './txUnconfirmed'
+import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError, sequenceUsed } from './txUnconfirmed'
 import { walletContractErrorMessage } from './walletContractError'
 
 /**
@@ -200,8 +200,8 @@ export interface InvokeAsWalletParams {
  * Throws a plain Error when it is known not to have gone through, and an
  * UnconfirmedTransactionError when the network never said that it did.
  */
-async function sendAndWait(
-  rpc: SorobanRpc.Server,
+export async function sendAndWait(
+  rpc: Pick<SorobanRpc.Server, 'sendTransaction' | 'getTransaction'>,
   tx: Transaction,
   label: string,
   onSending?: (hash: string) => void,
@@ -218,14 +218,15 @@ async function sendAndWait(
     // The network may have taken it before the connection failed.
     throw unconfirmed(UNCONFIRMED_MESSAGE)
   }
-  if (sendResult.status === 'ERROR') {
+  const mayBeIn = sendResult.status === 'ERROR' && sequenceUsed(sendResult)
+  if (sendResult.status === 'ERROR' && !mayBeIn) {
     throw new Error(
       `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
     )
   }
 
   let looked = false
-  for (let i = 0; i < TX_WAIT_POLLS; i++) {
+  for (let i = 0; i < (mayBeIn ? SEQUENCE_USED_POLLS : TX_WAIT_POLLS); i++) {
     let result: SorobanRpc.Api.GetTransactionResponse | null
     try {
       result = await rpc.getTransaction(sendResult.hash)
@@ -244,7 +245,7 @@ async function sendAndWait(
   }
 
   // Only the network can say that it is not there.
-  throw unconfirmed(looked ? TX_NOT_SEEN_MESSAGE : UNCONFIRMED_MESSAGE)
+  throw unconfirmed(looked && !mayBeIn ? TX_NOT_SEEN_MESSAGE : UNCONFIRMED_MESSAGE)
 }
 
 /**

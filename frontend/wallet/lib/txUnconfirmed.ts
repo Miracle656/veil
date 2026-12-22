@@ -5,8 +5,9 @@
  * through until its time bounds run out, so nothing about it is known until
  * its hash is looked up.
  *
- * lib/sorobanTx.ts, lib/walletInvoke.ts and lib/submitClassic.ts throw it. A screen that catches one says the transaction
- * may have gone through, links it, and never says that nothing was sent.
+ * lib/sorobanTx.ts, lib/walletInvoke.ts and lib/submitClassic.ts throw it. A
+ * screen that catches one says the transaction may have gone through, links
+ * it, and never says that nothing was sent.
  * It lives on its own, with no imports, so tests that stand in for
  * lib/sorobanTx.ts can still throw the real thing.
  */
@@ -27,3 +28,21 @@ export class UnconfirmedTransactionError extends Error {
 /** Said of one, beside its link. */
 export const UNCONFIRMED_MESSAGE =
   'The network did not confirm it, so it may still have gone through. Look at the transaction before you try again.'
+
+/**
+ * True when a node refused a transaction because its sequence number is used.
+ * That is no proof that it failed: the mainnet proxy asks a second provider
+ * when the first does not answer (lib/rpcFailover.ts), and the transaction
+ * itself may be what used the number. So its hash is looked up first.
+ */
+export function sequenceUsed(sent: { errorResult?: unknown }): boolean {
+  try {
+    const result = sent.errorResult as { result(): { switch(): { name: string } } }
+    return result.result().switch().name === 'txBadSeq'
+  } catch {
+    return false
+  }
+}
+
+/** How many times to look one of those up, a second apart. If it used the number, it is in a ledger already. */
+export const SEQUENCE_USED_POLLS = 10

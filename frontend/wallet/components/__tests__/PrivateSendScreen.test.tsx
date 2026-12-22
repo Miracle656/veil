@@ -50,6 +50,9 @@ it('is out of the address before it is sent, and stays out when it is not known 
   await review()
   await next(/^Confirm/)
   await screen.findByText('No answer')
+  // Breaks: the same payment is offered again, and made twice.
+  await screen.findByRole('heading', { name: 'Veil does not know if this was sent' })
+  expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull()
   expect(mockClient.privateSend).toHaveBeenCalledTimes(1)
   expect(window.location.pathname + window.location.search).toBe('/privacy/send')
 })
@@ -81,4 +84,11 @@ it('is done once it has a hash, and says when the new balance could not be read'
   fireEvent.change(screen.getByLabelText(/^Recipient/), { target: { value: Keypair.random().publicKey() } })
   await next(/^Continue/)
   expect(screen.getByText('Unavailable')).not.toBeNull()
+})
+
+it('links what the pool did send before it failed', async () => {
+  mockClient.privateSend.mockRejectedValue(Object.assign(new Error('Failed part way'), { hashes: ['ef'.repeat(32)] }))
+  await review()
+  await next(/^Confirm/)
+  expect((await screen.findByRole('link', { name: /ledger/ })).getAttribute('href')).toContain('ef'.repeat(32))
 })

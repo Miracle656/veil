@@ -20,7 +20,7 @@ jest.mock('../../lib/soroswap', () => ({
 }))
 const mockSend = jest.fn()
 jest.mock('../../lib/sorobanTx', () => ({ signAndSubmitSorobanXdr: (sent: unknown) => mockSend(sent) }))
-const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn(), strictSendPaths: jest.fn() }
+const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn(), strictSendPaths: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return { ...actual, Horizon: { ...actual.Horizon, Server: jest.fn(() => horizon) } }

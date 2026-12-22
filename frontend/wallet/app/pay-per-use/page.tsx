@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { unitsToUsdc } from '@/lib/assistantAllowance'
 import { getNetwork } from '@/lib/network'
@@ -38,6 +39,7 @@ import {
   type PayCurrency,
   type PriceCheck,
 } from '@/lib/payPerUse'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { describeAnswer } from '@/lib/payPerUseAnswer'
 
@@ -57,7 +59,7 @@ const message = (e: unknown) =>
       : String(e)
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-type Notice = { text: string; ok: boolean } | null
+type Notice = { text: string; ok: boolean; hash?: string } | null
 
 export default function PayPerUsePage() {
   const router = useRouter()
@@ -116,7 +118,10 @@ export default function PayPerUsePage() {
     try {
       await work()
     } catch (e) {
-      setNotice({ text: message(e), ok: false })
+      // The draw from the allowance may have gone through, so the same payment is not offered again.
+      const unknown = e instanceof UnconfirmedTransactionError
+      if (unknown) setPrice(null)
+      setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
     } finally {
       setBusy(null)
     }
@@ -223,6 +228,7 @@ export default function PayPerUsePage() {
               role={notice.ok ? 'status' : 'alert'}
             >
               {notice.text}
+              {notice.hash && <> <TxLink hash={notice.hash} /></>}
             </p>
           </Card>
         )}

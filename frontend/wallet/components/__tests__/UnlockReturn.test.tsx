@@ -65,7 +65,7 @@ jest.mock('../../hooks/useYield', () => ({
 jest.mock('../../lib/platformFee', () => ({ fetchPlatformFee: async () => null }))
 jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
 jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async () => [] }))
-const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn() }
+const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return { ...actual, Horizon: { ...actual.Horizon, Server: jest.fn(() => horizon) } }

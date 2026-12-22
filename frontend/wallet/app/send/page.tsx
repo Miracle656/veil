@@ -45,6 +45,7 @@ import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/netw
 import { beginTx, endTx } from '@/lib/txState'
 import { takeLinkOut } from '@/lib/linkInAddress'
 import { submitClassic } from '@/lib/submitClassic'
+import { sendAndWait } from '@/lib/walletInvoke'
 import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 import { fetchPrices } from '@/lib/fetchPrice'
@@ -554,8 +555,8 @@ export default function SendPage() {
     const link = takeLinkOut()
     const asked = connectTold ? null : connectPay
     /** Just before it is sent: from here on it is not offered again, from the link or by the app that asked. */
-    const sending = (tx: { hash(): Buffer }) => {
-      if (asked) markSent(asked, tx.hash().toString('hex'))
+    const sending = (hash: string) => {
+      if (asked) markSent(asked, hash)
       link.spent()
     }
     setStep('signing')
@@ -673,8 +674,7 @@ export default function SendPage() {
         await applyTxDeadline(builder, horizonServer)
         const tx = builder.build()
         tx.sign(feePayerKp)
-        sending(tx)
-        const hash = await submitClassic(horizonServer, tx)
+        const hash = await submitClassic(horizonServer, tx, sending)
         setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
@@ -708,30 +708,9 @@ export default function SendPage() {
         const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
         assembled.sign(feePayerKp)
 
-        sending(assembled)
-        const unconfirmed = () => new UnconfirmedTransactionError(UNCONFIRMED_MESSAGE, assembled.hash().toString('hex'), null)
-        const sendResult = await rpcServer.sendTransaction(assembled).catch(() => { throw unconfirmed() })
-        if (sendResult.status === 'ERROR') {
-          throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
-        }
-        // Waits a little longer than the transaction is valid, so "not seen"
-        // means it did not happen. A look that failed is not an answer: it is
-        // asked again, and if the last one failed too, nothing is known.
-        let looked = false
-        for (let i = 0; i < TX_VALID_SECONDS + 15; i++) {
-          const result = await rpcServer.getTransaction(sendResult.hash).catch(() => null)
-          looked = result !== null
-          if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-            if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-              throw new Error(`Transaction failed: ${result.status}`)
-            }
-            break
-          }
-          await new Promise(r => setTimeout(r, 1_000))
-        }
-        if (!looked) throw unconfirmed()
+        const hash = await sendAndWait(rpcServer, assembled, 'send', sending)
         setPaidFrom(feePayerKp.publicKey())
-        setTxHash(sendResult.hash)
+        setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
       }

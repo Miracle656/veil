@@ -342,18 +342,20 @@ export default function WithdrawPage() {
         .build()
 
       tx.sign(feePayerKp)
-      let hash: string
-      try {
-        hash = await submitClassic(horizonServer, tx)
-        setUnconfirmed(false)
-      } catch (err) {
-        if (!(err instanceof UnconfirmedTransactionError)) throw err
-        hash = err.hash
+      // Kept from just before it is sent: the anchor may give up before Stellar answers.
+      await submitClassic(horizonServer, tx, (hash) => {
+        paymentSentRef.current = true
+        setPaymentHash(hash)
         setUnconfirmed(true)
-      }
-      paymentSentRef.current = true
-      setPaymentHash(hash)
-      setStep('polling')
+      }).then(() => setUnconfirmed(false), (err: unknown) => {
+        if (err instanceof UnconfirmedTransactionError) return
+        // Refused, so nothing left the wallet.
+        paymentSentRef.current = false
+        setPaymentHash(null)
+        throw err
+      })
+      // The anchor may have said how it ended while Stellar had not answered yet.
+      setStep(prev => (prev === 'paying' ? 'polling' : prev))
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       setError(
@@ -638,8 +640,19 @@ export default function WithdrawPage() {
                 {error}
               </p>
             )}
+            {paymentHash && (
+              <div role="status" style={{ fontSize: '0.875rem', color: 'var(--fg)', marginBottom: '2rem', lineHeight: 1.5 }}>
+                <p style={{ marginBottom: '0.5rem' }}>
+                  {unconfirmed
+                    ? 'A payment for this withdrawal was sent and may have gone through.'
+                    : 'The payment for this withdrawal was sent.'}{' '}
+                  Ask {anchor} about it before you start again.
+                </p>
+                <TxLink hash={paymentHash} />
+              </div>
+            )}
             <button className="btn-gold" onClick={cancelAndReset}>
-              Try again
+              {paymentHash ? 'Start again' : 'Try again'}
             </button>
           </div>
         )}

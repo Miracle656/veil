@@ -52,7 +52,9 @@ Three things to know before you write more:
 - **A call that does not complete rejects** with an error whose `code` is
   `cancelled` (the person closed the window or pressed Cancel), `refused`
   (Veil would not take the request; read `message`), or `blocked` (the browser
-  blocked the window).
+  blocked the window). `cancelled` does not prove that nothing was sent: when
+  the network has not confirmed a payment or a call yet, the person can still
+  go back to you. Look on chain before you ask them to do it again.
 - **A result is a claim from the browser.** Your server must check it on the
   network before acting. See [Verify on your server](#verify-on-your-server).
 

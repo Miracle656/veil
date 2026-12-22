@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Keypair, TransactionBuilder, Operation,
@@ -19,20 +19,27 @@ import {
   totalsByAsset,
   type WebPayoutRow,
   type RowError,
-  type RowOutcome,
 } from '@/lib/bulkPayoutWeb'
+import { shortAddress } from '@/lib/about'
+import {
+  forgetPayout, keepPayout, notConfirmedMessage, payoutLines, readPayout, type PayoutRecord,
+} from '@/lib/bulkPayoutRecord'
 import { submitPayoutRows } from '@/lib/bulkPayoutSubmit'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 import { submitClassic } from '@/lib/submitClassic'
 import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { sendAndWait } from '@/lib/walletInvoke'
 
 const Server = Horizon.Server
 
 type Step = 'input' | 'review' | 'signing' | 'done'
 
-/** Said of a row that was sent and may have been paid. */
-const notConfirmed = (hash: string) =>
-  new Error(`Not confirmed (tx ${hash}). It may have gone through: look it up before you pay this row again.`)
+const walletAddress = () => walletSession.getItem('invisible_wallet_address') ?? ''
+
+/** A row that was sent and may have been paid is not called failed. */
+const sayNotConfirmed = (err: unknown): never => {
+  throw err instanceof UnconfirmedTransactionError ? new Error(notConfirmedMessage(err.hash)) : err
+}
 
 const PLACEHOLDER =
   'recipient,amount,asset,issuer,memo\nGCSWM5I2FRYFIDSVJDGLWDH4TMQZY6IVT4JDF2SCFW6PPJ56TSBH23NO,10,XLM,,\nGCSWM5I2FRYFIDSVJDGLWDH4TMQZY6IVT4JDF2SCFW6PPJ56TSBH23NO,25,USDC,GD2VUFNSFXBAVZEZIU6VRPFU2KMSU4VQKP65SCE4TR5C2MJPLJ6VEAIM,payroll'
@@ -45,8 +52,29 @@ export default function BulkPayoutPage() {
   const [csvText, setCsvText] = useState('')
   const [rows, setRows] = useState<WebPayoutRow[]>([])
   const [parseErrors, setParseErrors] = useState<RowError[]>([])
-  const [outcomes, setOutcomes] = useState<RowOutcome[]>([])
+  /** The payout that is running, or the last one, until the person has seen what came of it. */
+  const [payout, setPayout] = useState<PayoutRecord | null>(null)
   const [signing, setSigning] = useState(false)
+  const left = useRef(false)
+
+  useEffect(() => {
+    left.current = false
+    const kept = readPayout(walletAddress())
+    if (kept) {
+      setPayout(kept)
+      setStep('done')
+    }
+    // Leaving the page stops it before the next row.
+    return () => { left.current = true }
+  }, [])
+
+  // A reload stops it too, so the browser asks first.
+  useEffect(() => {
+    if (!signing) return
+    const ask = (event: BeforeUnloadEvent) => { event.preventDefault() }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [signing])
 
   const network = getNetwork()
 
@@ -57,7 +85,8 @@ export default function BulkPayoutPage() {
     setStep(errors.length === 0 && parsedRows.length > 0 ? 'review' : 'input')
   }
 
-  async function submitOneRow(row: WebPayoutRow): Promise<string> {
+  /** `sending` is given the hash just before the row is sent. */
+  async function submitOneRow(row: WebPayoutRow, sending: (hash: string) => void): Promise<string> {
     const signerSecret = walletSession.getItem('veil_signer_secret')
       || walletLocal.getItem('veil_signer_secret')
     if (!signerSecret) throw new Error('Signing key not found. Set up a fee-payer first.')
@@ -78,9 +107,7 @@ export default function BulkPayoutPage() {
       if (row.memo) builder.addMemo(Memo.text(row.memo))
       const tx = builder.setTimeout(TX_VALID_SECONDS).build()
       tx.sign(feePayerKp)
-      return submitClassic(horizonServer, tx).catch((err) => {
-        throw err instanceof UnconfirmedTransactionError ? notConfirmed(err.hash) : err
-      })
+      return submitClassic(horizonServer, tx, sending).catch(sayNotConfirmed)
     }
 
     // Contract recipient, or a non-native asset: go through the SAC transfer,
@@ -112,34 +139,13 @@ export default function BulkPayoutPage() {
     if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Simulation failed: ${sim.error}`)
     const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
     assembled.sign(feePayerKp)
-    const sendResult = await rpcServer.sendTransaction(assembled).catch(() => {
-      throw notConfirmed(assembled.hash().toString('hex'))
-    })
-    if (sendResult.status === 'ERROR') {
-      throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
-    }
-    for (let i = 0; i < 30; i++) {
-      // A look that failed is not an answer: ask again.
-      const result = await rpcServer.getTransaction(sendResult.hash).catch(() => null)
-      if (result !== null && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-        if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-          throw new Error(`Transaction failed: ${result.status}`)
-        }
-        return sendResult.hash
-      }
-      await new Promise(r => setTimeout(r, 1_000))
-    }
-    // The RPC accepted the transaction but it still hadn't landed in a ledger
-    // after 30s. A hash existing is not the same as the payment having
-    // happened — resending this row risks a double payment if it does land
-    // later, so this must surface as a distinct outcome, not a success.
-    throw notConfirmed(sendResult.hash)
+    return sendAndWait(rpcServer, assembled, 'bulk-payout', sending).catch(sayNotConfirmed)
   }
 
   async function handleSignAndSubmit() {
     beginTx()
     setSigning(true)
-    setOutcomes([])
+    setPayout(null)
     setStep('signing')
     try {
       const keyId = walletLocal.getItem('invisible_wallet_key_id')
@@ -160,10 +166,23 @@ export default function BulkPayoutPage() {
         if (!assertion) throw new Error('Passkey verification was cancelled.')
       }
 
-      const results = await submitPayoutRows(rows, submitOneRow, (outcome) => {
-        setOutcomes(prev => [...prev, outcome])
-      })
-      setOutcomes(results)
+      const wallet = walletAddress()
+      let record: PayoutRecord = { rows, outcomes: [], sending: null }
+      const change = (next: Partial<PayoutRecord>) => {
+        record = { ...record, ...next }
+        setPayout(record)
+        keepPayout(wallet, record)
+      }
+      change({})
+      await submitPayoutRows(
+        rows,
+        (row, number) => submitOneRow(row, (hash) => change({ sending: { row: number, hash } })),
+        (outcome) => {
+          // The payment is over, so a full store must not stop the rows after it: they are kept before they are sent.
+          try { change({ outcomes: [...record.outcomes, outcome], sending: null }) } catch { /* still on the screen */ }
+        },
+        () => left.current,
+      )
       setStep('done')
     } catch (err: unknown) {
       setParseErrors([{ row: 0, field: 'recipient', message: passkeyErrorMessage(err) }])
@@ -174,12 +193,14 @@ export default function BulkPayoutPage() {
     }
   }
 
+  const lines = payout ? payoutLines(payout) : []
+  const unsent = lines.filter((line) => line.outcome === null).length
   const totals = totalsByAsset(rows)
   const feeXlm = ((Number(inclusionFee()) * rows.length) / 10_000_000).toFixed(7)
 
   return (
     <div className="wallet-shell" style={{ padding: '1.5rem 1.25rem 4rem' }}>
-      <Nav title="Bulk payout" onBack={() => router.push('/dashboard')} />
+      <Nav title="Bulk payout" onBack={signing ? undefined : () => router.push('/dashboard')} />
       <div style={{ maxWidth: 560, width: '100%', margin: '0 auto' }}>
         <div style={{ marginBottom: '1.5rem' }}>
           <PageHeader title="Bulk payout" />
@@ -259,9 +280,12 @@ export default function BulkPayoutPage() {
         {step === 'signing' && (
           <Card>
             <p style={{ fontSize: '0.875rem', marginBottom: '0.75rem' }}>
-              Sending {outcomes.length} of {rows.length}…
+              Sending {payout?.outcomes.length ?? 0} of {rows.length}…
             </p>
             <span className="spinner" />
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.75rem' }}>
+              Keep this page open. Rows that are not sent yet are not paid if you leave.
+            </p>
           </Card>
         )}
 
@@ -269,26 +293,41 @@ export default function BulkPayoutPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <Card>
               <p style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.5rem' }}>
-                {outcomes.filter(o => o.status === 'success').length} of {outcomes.length} sent
+                {lines.filter(({ outcome }) => outcome?.status === 'success').length} of {lines.length} sent
               </p>
+              {unsent > 0 && (
+                <p role="status" style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
+                  This payout stopped before it was finished. {unsent} row{unsent === 1 ? ' was' : 's were'} not sent. If it
+                  is still running in another window, wait for it there.
+                </p>
+              )}
             </Card>
-            {outcomes.map(o => (
-              <Card key={o.row} padded={false}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 1rem' }}>
-                  <span style={{ fontSize: '0.8125rem' }}>Row {o.row}</span>
+            {lines.map(({ row, recipient, amount, assetCode, outcome: o }) => (
+              <Card key={row} padded={false}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', padding: '0.75rem 1rem' }}>
+                  <span style={{ fontSize: '0.8125rem' }}>
+                    Row {row}: {amount} {assetCode} to {shortAddress(recipient)}
+                  </span>
                   <span
                     style={{
                       fontSize: '0.8125rem',
                       fontFamily: 'Inconsolata, monospace',
-                      color: o.status === 'success' ? 'var(--up)' : 'rgba(220,38,38,0.9)',
+                      wordBreak: 'break-word',
+                      color: !o ? 'var(--muted)' : o.status === 'success' ? 'var(--up)' : 'rgba(220,38,38,0.9)',
                     }}
                   >
-                    {o.status === 'success' ? `✓ ${o.txHash?.slice(0, 10)}…` : `✗ ${o.error}`}
+                    {!o ? 'Not sent' : o.status === 'success' ? `✓ ${o.txHash?.slice(0, 10)}…` : `✗ ${o.error}`}
                   </span>
                 </div>
               </Card>
             ))}
-            <button className="btn-gold" onClick={() => router.push('/dashboard')}>
+            <button
+              className="btn-gold"
+              onClick={() => {
+                forgetPayout(walletAddress())
+                router.push('/dashboard')
+              }}
+            >
               Done
             </button>
           </div>

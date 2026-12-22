@@ -442,8 +442,9 @@ export type PendingConnect = {
   /**
    * Set from just before what it asks for is sent, until it is known to have
    * gone through or not. While it is set the request is not offered again.
+   * The network is the one it was sent on: the wallet may be on another later.
    */
-  sent?: { hash: string }
+  sent?: { hash: string; network: ConnectNetwork }
 }
 
 export const PENDING_KEY = 'veil_connect_pending'
@@ -468,9 +469,10 @@ export function decodePending(raw: string | null, allowDemo = false): PendingCon
   if (!request.ok) return null
   const pending: PendingConnect = { appId: app.id, origin: p.origin, request: request.request }
   if (p.sent === undefined) return pending
-  const hash = (p.sent as { hash?: unknown } | null)?.hash
+  const { hash, network } = (p.sent ?? {}) as { hash?: unknown; network?: unknown }
   if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return null
-  return { ...pending, sent: { hash } }
+  if (network !== 'mainnet' && network !== 'testnet') return null
+  return { ...pending, sent: { hash, network } }
 }
 
 /** The send-page link for a payment request. The issuer comes from Veil, never from the app. */

@@ -336,6 +336,18 @@ describe('signAndSubmitSorobanXdr', () => {
     expect(mockGetTransaction).not.toHaveBeenCalled()
   })
 
+  // (f4) the second provider the proxy asks refuses a transaction that the first one took
+  it('looks up a transaction refused because its sequence number is used', async () => {
+    mockSimulate.mockResolvedValue({})
+    mockSendTransaction.mockResolvedValue({
+      status: 'ERROR',
+      hash: TEST_HASH,
+      errorResult: { result: () => ({ switch: () => ({ name: 'txBadSeq' }) }), toXDR: () => 'DEADBEEF' },
+    })
+    mockGetTransaction.mockResolvedValueOnce({ status: SorobanRpc.Api.GetTransactionStatus.SUCCESS })
+    await expect(signAndSubmitSorobanXdr(baseParams())).resolves.toBe(TEST_HASH)
+  })
+
   // (g) success returns the hash
   it('returns the transaction hash on success', async () => {
     happyPath()

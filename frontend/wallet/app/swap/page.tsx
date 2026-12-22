@@ -454,8 +454,7 @@ export default function SwapPage() {
       await applyTxDeadline(txBuilder, server)
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
-      link.spent()
-      setTxHash(await submitClassic(server, tx))
+      setTxHash(await submitClassic(server, tx, link.spent))
       setStep('done')
     } catch (err: unknown) {
       // It may have gone through, so it is not offered again.

@@ -4,7 +4,7 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Account, Keypair, type Operation, type Transaction } from '@stellar/stellar-sdk'
+import { Account, Keypair, xdr, type Operation, type Transaction } from '@stellar/stellar-sdk'
 
 jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn() }
@@ -13,7 +13,7 @@ jest.mock('next/navigation', () => {
 jest.mock('../../lib/platformFee', () => ({ fetchPlatformFee: jest.fn() }))
 jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
 jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async () => [] }))
-const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn() }
+const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn() }
 /** What a payment to a contract address goes through instead. */
 const soroban = { getAccount: jest.fn(), simulateTransaction: jest.fn(), sendTransaction: jest.fn(), getTransaction: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
@@ -297,6 +297,37 @@ describe('a payment filled in from a link', () => {
     await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Sent' })).not.toBeNull(), { timeout: 3_000 })
     expect(soroban.getTransaction).toHaveBeenCalledTimes(2)
+  })
+
+  // Breaks: a payment that never reached the ledger is shown as sent.
+  it.each(['PENDING', 'TRY_AGAIN_LATER', 'DUPLICATE'])('is not called sent when a contract address never gets it: %s', async (status) => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    soroban.sendTransaction.mockResolvedValue({ status, hash: 'ab'.repeat(32) })
+    soroban.getTransaction.mockResolvedValue({ status: 'NOT_FOUND' })
+    jest.useFakeTimers({ advanceTimers: true })
+    try {
+      await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+      await waitFor(() => expect(soroban.getTransaction).toHaveBeenCalled())
+      await act(async () => { await jest.advanceTimersByTimeAsync(110_000) })
+      await heading('Sent, not confirmed yet')
+      expect(screen.queryByRole('heading', { name: 'Sent' })).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  // Breaks: a payment that went through is called failed when a second provider refuses it, and is paid again.
+  it('is sent when it is refused for a used sequence number but is on the ledger', async () => {
+    soroban.getAccount.mockResolvedValue(new Account(spending.publicKey(), '1'))
+    soroban.simulateTransaction.mockResolvedValue({})
+    const errorResult = new xdr.TransactionResult({
+      feeCharged: xdr.Int64.fromString('0'), result: xdr.TransactionResultResult.txBadSeq(), ext: new xdr.TransactionResultExt(0),
+    })
+    soroban.sendTransaction.mockResolvedValue({ status: 'ERROR', hash: 'ab'.repeat(32), errorResult })
+    soroban.getTransaction.mockResolvedValue({ status: 'SUCCESS' })
+    await confirm(request('CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'))
+    await heading('Sent')
   })
 
   it('is out of the address once a contract address may have been paid too', async () => {

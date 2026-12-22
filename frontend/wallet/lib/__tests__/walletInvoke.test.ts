@@ -24,7 +24,7 @@ import {
 } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 
-import { UNCONFIRMED_MESSAGE } from '../txUnconfirmed'
+import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE } from '../txUnconfirmed'
 
 import {
   describeFailure,
@@ -244,10 +244,10 @@ function buildDiagnosticContractErrorMeta(
   return xdr.TransactionMeta.fromXDR(raw.toXDR('base64'), 'base64')
 }
 
-function buildErrorTransactionResult(): xdr.TransactionResult {
+function buildErrorTransactionResult(why = xdr.TransactionResultResult.txFailed([])): xdr.TransactionResult {
   const raw = new xdr.TransactionResult({
     feeCharged: xdr.Int64.fromString('100'),
-    result: xdr.TransactionResultResult.txFailed([]),
+    result: why,
     ext: new xdr.TransactionResultExt(0),
   })
   return xdr.TransactionResult.fromXDR(raw.toXDR('base64'), 'base64')
@@ -1074,6 +1074,34 @@ describe('a transaction the network does not confirm', () => {
     const caught = sent.catch((err: unknown) => err)
     await jest.runAllTimersAsync()
     expect(await caught).toMatchObject({ name: 'UnconfirmedTransactionError', message: UNCONFIRMED_MESSAGE, hash: hashOf(rpc as never) })
+  })
+})
+
+// The second provider the proxy asks refuses a transaction that the first one took (lib/rpcFailover.ts).
+describe('a transaction refused because its sequence number is used', () => {
+  afterEach(() => jest.useRealTimers())
+  const send = (getTransaction: jest.Mock) => {
+    jest.useFakeTimers()
+    const refused = { status: 'ERROR', hash: FAKE_TX_HASH, errorResult: buildErrorTransactionResult(xdr.TransactionResultResult.txBadSeq()) }
+    createMockRpc({ simulateTransaction: jest.fn().mockResolvedValue(buildSimSuccess()), sendTransaction: jest.fn().mockResolvedValue(refused), getTransaction })
+    return invokeAsFeePayer({
+      contractId: TARGET_CONTRACT_ID, method: 'transfer', args: [], feePayerKeypair: FEE_PAYER_KP, rpcUrl: RPC_URL, networkPassphrase: TESTNET,
+    }).catch((err: unknown) => err)
+  }
+
+  // Breaks: a payment that went through is called failed, and paid again.
+  it('went through when the network has it', async () => {
+    const sent = send(jest.fn().mockResolvedValueOnce({ status: 'NOT_FOUND' }).mockResolvedValue({ status: 'SUCCESS' }))
+    await jest.advanceTimersByTimeAsync(1_100)
+    expect(await sent).toBe(FAKE_TX_HASH)
+  })
+
+  it('is not known when the network does not have it, and is not waited for long', async () => {
+    const look = jest.fn().mockResolvedValue({ status: 'NOT_FOUND' })
+    const sent = send(look)
+    await jest.runAllTimersAsync()
+    expect(await sent).toMatchObject({ name: 'UnconfirmedTransactionError', message: UNCONFIRMED_MESSAGE })
+    expect(look).toHaveBeenCalledTimes(SEQUENCE_USED_POLLS)
   })
 })
 

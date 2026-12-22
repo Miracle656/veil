@@ -10,10 +10,13 @@ import type { WebPayoutRow, RowOutcome } from './bulkPayoutWeb'
 export async function submitPayoutRows(
   rows: WebPayoutRow[],
   submitRow: (row: WebPayoutRow, rowNumber: number) => Promise<string>,
-  onProgress?: (outcome: RowOutcome) => void
+  onProgress?: (outcome: RowOutcome) => void,
+  /** Asked before each row. The rows after it says so are not sent. */
+  stopped?: () => boolean,
 ): Promise<RowOutcome[]> {
   const outcomes: RowOutcome[] = []
   for (let i = 0; i < rows.length; i++) {
+    if (stopped?.()) break
     const rowNumber = i + 1
     try {
       const txHash = await submitRow(rows[i], rowNumber)

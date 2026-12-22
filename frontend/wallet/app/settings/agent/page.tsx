@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import {
   ALLOWANCE_DAY_CHOICES,
@@ -25,6 +26,7 @@ import {
 import {
   afterProblem,
   afterSuccess,
+  afterUnknown,
   duePlans,
   loadPlans,
   newPlan,
@@ -36,6 +38,7 @@ import {
 } from '@/lib/assistantTopUp'
 import { isNairaNetwork } from '@/lib/ngn'
 import { detectNetwork, MOBILE_NETWORKS } from '@/lib/nigerianNetworks'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletSession } from '@/lib/walletStorage'
 
 const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem' }
@@ -127,25 +130,36 @@ export default function AssistantAllowancePage() {
     setNotice({ text: 'Top-up saved. Press "Pay now" for the first one. After that it is paid when it falls due and you open this page.', ok: true })
   }
 
-  const run = useCallback(async (plan: TopUpPlan, current: TopUpPlan[]): Promise<TopUpPlan[]> => {
-    if (!wallet) return current
+  /** Changes one plan as it is stored, so that nothing older on this screen is written over it. */
+  const changePlan = useCallback((id: string, change: (plan: TopUpPlan) => TopUpPlan) => {
+    if (wallet) keepPlans(loadPlans(window.localStorage, wallet).map((p) => (p.id === id ? change(p) : p)))
+  }, [wallet, keepPlans])
+
+  const run = useCallback(async (plan: TopUpPlan) => {
+    if (!wallet) return
     setBusy(plan.id); setNotice(null)
     try {
+      // Kept first, so that a reload in the middle does not pay it again. When it cannot be kept, nothing is paid.
+      changePlan(plan.id, (p) => afterUnknown(p, Date.now()))
       const done = await payTopUp(wallet, plan)
       setNotice({
         text: `Paid ₦${plan.amountNgn.toLocaleString('en-US')} of ${plan.network} airtime to ${plan.phone} with ${done.spentUsdc} USDC from the allowance.`,
         ok: true,
         hash: done.drawHash,
       })
-      return current.map((p) => (p.id === plan.id ? afterSuccess(p, Date.now(), done.orderId) : p))
+      // It is paid, whatever this browser keeps of it: what was kept before stays.
+      try { changePlan(plan.id, (p) => afterSuccess(p, Date.now(), done.orderId)) } catch { /* a full or blocked store */ }
     } catch (e) {
-      setNotice({ text: message(e), ok: false })
-      return current.map((p) => (p.id === plan.id ? afterProblem(p, Date.now(), message(e)) : p))
+      const unknown = e instanceof UnconfirmedTransactionError
+      setNotice({ text: message(e), ok: false, hash: unknown ? e.hash : undefined })
+      try {
+        changePlan(plan.id, (p) => (unknown ? afterUnknown : afterProblem)(p, Date.now(), message(e)))
+      } catch { /* a full or blocked store: what was kept before stays */ }
     } finally {
       setBusy(null)
       void refresh(wallet)
     }
-  }, [wallet, refresh])
+  }, [wallet, refresh, changePlan])
 
   // Pay whatever has fallen due, one at a time, once per visit.
   const [ranDue, setRanDue] = useState(false)
@@ -157,13 +171,13 @@ export default function AssistantAllowancePage() {
     const due = duePlans(plans, Date.now()).filter((p) => p.lastRunAt !== undefined || p.lastProblem !== undefined)
     if (due.length === 0) return
     void (async () => {
-      let current = plans
-      for (const plan of due) current = await run(plan, current)
-      keepPlans(current)
+      for (const plan of due) {
+        // Read again: another window may have paid it while the ones before it were being paid.
+        const stored = loadPlans(window.localStorage, wallet).find((p) => p.id === plan.id)
+        if (stored && duePlans([stored], Date.now()).length > 0) await run(stored)
+      }
     })()
-  }, [ranDue, wallet, allowance, plans, run, keepPlans])
-
-  const payNow = async (plan: TopUpPlan) => keepPlans(await run(plan, plans))
+  }, [ranDue, wallet, allowance, plans, run])
 
   return (
     <div className="wallet-shell">
@@ -203,7 +217,10 @@ export default function AssistantAllowancePage() {
         {notice && (
           <div className="card" role={notice.ok ? 'status' : 'alert'} style={{ borderColor: notice.ok ? 'rgba(253,218,36,0.35)' : 'rgba(220,38,38,0.5)' }}>
             <p style={{ fontSize: '0.875rem', lineHeight: 1.5 }}>{notice.text}</p>
-            {notice.hash && <p style={{ ...mono, marginTop: '0.5rem' }}>Transaction {notice.hash}</p>}
+            {notice.hash && <div style={{ ...mono, marginTop: '0.5rem' }}>
+              <p>Transaction {notice.hash}</p>
+              {!notice.ok && <TxLink hash={notice.hash} />}
+            </div>}
           </div>
         )}
 
@@ -262,9 +279,9 @@ export default function AssistantAllowancePage() {
                 {every(plan.everyDays)}. {plan.nextRunAt <= Date.now() ? 'Due now.' : `Next ${when(plan.nextRunAt)}.`}
                 {plan.lastRunAt ? ` Last paid ${when(plan.lastRunAt)}.` : ''}
               </p>
-              {plan.lastProblem && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>Last attempt: {plan.lastProblem}</p>}
+              {plan.lastProblem && busy !== plan.id && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>Last attempt: {plan.lastProblem}</p>}
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button className="btn-gold" onClick={() => void payNow(plan)} disabled={busy !== null || !allowance?.usable}>
+                <button className="btn-gold" onClick={() => void run(plan)} disabled={busy !== null || !allowance?.usable}>
                   {busy === plan.id ? 'Paying…' : 'Pay now'}
                 </button>
                 <button className="btn-ghost" onClick={() => keepPlans(plans.filter((p) => p.id !== plan.id))} disabled={busy !== null}>

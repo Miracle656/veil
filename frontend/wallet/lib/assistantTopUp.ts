@@ -33,6 +33,7 @@ import { detectNetwork, MOBILE_NETWORKS } from './nigerianNetworks'
 import { getFeePayerKeypair } from './passkeySigner'
 import { spendableNativeXlm, type HorizonAccountLike } from './reserves'
 import { buildChangeTrustTx, type HorizonBalanceLike } from './trustlines'
+import { UnconfirmedTransactionError } from './txUnconfirmed'
 import { walletLocal, walletSession } from './walletStorage'
 
 export const MIN_TOPUP_NGN = 50
@@ -150,6 +151,18 @@ export function afterProblem(plan: TopUpPlan, now: number, problem: string): Top
 }
 
 /**
+ * The plan from just before it is paid, and after, when it is not known what
+ * came of it. It counts as run: the next one is a whole period away, so that
+ * neither a reload in the middle nor the next day pays it twice.
+ */
+export function afterUnknown(plan: TopUpPlan, now: number, problem: string = CLOSED_WHILE_PAYING): TopUpPlan {
+  return { ...plan, nextRunAt: now + plan.everyDays * DAY_MS, lastProblem: problem }
+}
+
+const CLOSED_WHILE_PAYING =
+  'Veil was closed while this was being paid, so it does not know if it went through. Check your activity before you pay it again.'
+
+/**
  * The USDC cost of a naira amount at a rate, in USDC's smallest unit. Rounded
  * to seven decimals exactly as the Airtime screen does, so the order and the
  * payment carry the same figure.
@@ -171,7 +184,9 @@ export interface TopUpResult {
 
 /**
  * Pay one top-up from the allowance. Throws with a sentence the person can
- * act on. Until the draw succeeds, nothing has left the wallet.
+ * act on. Until the draw succeeds, nothing has left the wallet. Throws
+ * UnconfirmedTransactionError when the draw, or the payment, may have gone
+ * through: it must not be tried again by itself.
  */
 export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | 'network' | 'amountNgn'>): Promise<TopUpResult> {
   const customerRef = getCustomerRef()
@@ -257,6 +272,13 @@ export async function payTopUp(wallet: string, plan: Pick<TopUpPlan, 'phone' | '
       skipPasskey: true,
     })
   } catch (err) {
+    if (err instanceof UnconfirmedTransactionError) {
+      throw new UnconfirmedTransactionError(
+        `The airtime payment of ${unitsToUsdc(units)} USDC was sent, but it is not confirmed yet. It may still go through. Look at the transaction before you pay this top-up again.`,
+        err.hash,
+        err.validUntil,
+      )
+    }
     const why = err instanceof Error ? err.message : String(err)
     throw new Error(
       `${unitsToUsdc(units)} USDC was taken from the allowance into your spending account, but paying for the airtime failed, so the USDC is still there. (${why})`,

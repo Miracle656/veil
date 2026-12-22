@@ -846,16 +846,24 @@ export default function BillsPage() {
             <div data-testid="airtime-failed-screen" className="flex flex-col gap-5">
               <Card className="border-[rgba(255,77,77,0.35)]">
                 <h2 className="text-[22px] font-semibold text-[#FF4D4D] mb-2">Payment failed</h2>
-                <p className="text-[14px] leading-relaxed text-muted">
-                  Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} is being returned
-                  to this wallet. No airtime was added to {phoneDigits}.
-                </p>
+                {payUnconfirmed ? (
+                  <p className="text-[14px] leading-relaxed text-muted">
+                    No airtime was added to {phoneDigits}. The network did not confirm your payment of{' '}
+                    {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code}, so Veil does not know if it left this wallet.{' '}
+                    {payHash && <TxLink hash={payHash} />}
+                  </p>
+                ) : (
+                  <p className="text-[14px] leading-relaxed text-muted">
+                    Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} is being returned
+                    to this wallet. No airtime was added to {phoneDigits}.
+                  </p>
+                )}
               </Card>
 
               <Card>
                 <div className="flex flex-col divide-y divide-border-dim">
                   <DetailRow label={`${provider} didn't complete the top-up`} value="—" />
-                  <DetailRow label="Refund on its way back" value="Usually a few minutes" />
+                  {!payUnconfirmed && <DetailRow label="Refund on its way back" value="Usually a few minutes" />}
                   {orderId && (
                     <DetailRow
                       label="Reference"
@@ -867,7 +875,9 @@ export default function BillsPage() {
               </Card>
 
               <p className="text-[13px] text-muted leading-relaxed">
-                Nothing for you to do. It returns to this wallet and will show in your activity.
+                {payUnconfirmed
+                  ? 'If the payment did leave, the money comes back to this wallet and will show in your activity. If it did not, there is nothing to return. Look at the payment before you buy again.'
+                  : 'Nothing for you to do. It returns to this wallet and will show in your activity.'}
               </p>
 
               <div className="flex flex-col gap-3">

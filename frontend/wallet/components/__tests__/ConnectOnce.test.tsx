@@ -19,7 +19,7 @@ jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
 jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async () => [] }))
 const mockPasskey = jest.fn()
 jest.mock('../../lib/passkeyAuth', () => ({ ...jest.requireActual('../../lib/passkeyAuth'), requirePasskey: () => mockPasskey() }))
-const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn() }
+const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn() }
 const soroban = {
   getAccount: jest.fn(), getLatestLedger: jest.fn(), simulateTransaction: jest.fn(), sendTransaction: jest.fn(), getTransaction: jest.fn(),
 }
@@ -211,5 +211,52 @@ describe('a payment another app asked for', () => {
     await loadConnect()
     expect(button('Continue')).toBeTruthy()
     expect(told()).toEqual([])
+  })
+
+  // Breaks: the site is told that it was paid, and hands over what was bought.
+  it('is not told as paid when a payment to a contract address never reaches the ledger', async () => {
+    soroban.getTransaction.mockResolvedValue({ status: 'NOT_FOUND' })
+    const toContract = { ...pay, to: call.contract }
+    ask(toContract)
+    await load(<SendPage />, sendPathFor(toContract, getUsdcIssuer()))
+    await press(/^Review/)
+    jest.useFakeTimers({ advanceTimers: true })
+    try {
+      await press('Confirm & sign')
+      await waitFor(() => expect(soroban.getTransaction).toHaveBeenCalled())
+      await act(async () => { await jest.advanceTimersByTimeAsync(110_000) })
+    } finally {
+      jest.useRealTimers()
+    }
+    await screen.findByRole('heading', { name: 'Sent, not confirmed yet' })
+    expect(told()).toEqual([])
+    await press('Back to Demo app')
+    expect(told()).toEqual([expect.objectContaining({ id: pay.id, result: { ok: false, error: 'cancelled' } })])
+  })
+
+  // Breaks: Send is empty but still says who asked, and what is typed again is paid without the reference.
+  it('leads back to the request when Send is loaded again during the passkey prompt', async () => {
+    walletLocal.setItem('invisible_wallet_key_id', btoa('a passkey'))
+    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get: () => new Promise(() => {}) } })
+    await confirm()
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+    await load(<ConnectResume />, window.location.pathname + window.location.search)
+    expect(mockRouter.replace).toHaveBeenLastCalledWith('/connect?app=demo')
+    await loadConnect()
+    await press('Continue')
+    expect(mockRouter.push).toHaveBeenLastCalledWith(sendPathFor(pay, getUsdcIssuer()))
+  })
+
+  it('is left on Send while what was asked for is in the address', async () => {
+    ask(pay)
+    await load(<ConnectResume />, sendPathFor(pay, getUsdcIssuer()))
+    expect(mockRouter.replace).not.toHaveBeenCalled()
+  })
+
+  // Breaks: the link leads to the other network's explorer, where it reads as never sent.
+  it('is linked on the network it was sent on, whatever network the wallet is on now', async () => {
+    writePending({ appId: 'demo', origin: SITE, request: pay, sent: { hash: 'cd'.repeat(32), network: 'mainnet' } })
+    await loadConnect()
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toBe(`https://stellar.expert/explorer/public/tx/${'cd'.repeat(32)}`)
   })
 })

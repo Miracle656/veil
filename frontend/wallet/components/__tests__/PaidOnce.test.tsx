@@ -39,7 +39,7 @@ jest.mock('../../lib/ngn', () => ({
   payBill: () => mockPayBill(),
   getBillStatus: () => mockBillStatus(),
 }))
-const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn() }
+const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn() }
 const soroban = { getAccount: jest.fn(), simulateTransaction: jest.fn(), sendTransaction: jest.fn(), getTransaction: jest.fn() }
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
@@ -54,6 +54,7 @@ import BillsPage from '../../app/bills/page'
 import BulkPayoutPage from '../../app/bulk-payout/page'
 import PayPerUsePage from '../../app/pay-per-use/page'
 import WithdrawPage from '../../app/withdraw/page'
+import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 const spending = Keypair.random()
@@ -110,11 +111,39 @@ describe('Withdraw', () => {
     await screen.findByText('Withdrawal complete')
   })
 
+  // Breaks: a finished withdrawal goes back to "not confirmed yet", and stays there.
+  it('stays complete when the anchor says so before Stellar answers', async () => {
+    let giveUp: (err: Error) => void = () => {}
+    horizon.submitTransaction.mockReturnValue(new Promise((_, reject) => { giveUp = reject }))
+    await pay()
+    mockAnchorStatus.mockResolvedValue({ id: 'w1', status: 'completed' })
+    await act(async () => { await jest.advanceTimersByTimeAsync(4_100) })
+    await screen.findByText('Withdrawal complete')
+    await act(async () => { giveUp(new Error('Network Error')) })
+    expect(screen.getByText('Withdrawal complete')).toBeTruthy()
+  })
+
+  // Breaks: the payment is gone from the screen, and a second withdrawal is paid.
+  it.each([['after Stellar did not answer', false], ['while Stellar has not answered', true]])(
+    'keeps the payment on the screen when the anchor gives up %s',
+    async (_case, waiting) => {
+      if (waiting) horizon.submitTransaction.mockReturnValue(new Promise(() => {}))
+      await pay()
+      mockAnchorStatus.mockResolvedValue({ id: 'w1', status: 'expired' })
+      await act(async () => { await jest.advanceTimersByTimeAsync(4_100) })
+      await screen.findByText('Something went wrong')
+      expect(screen.getByRole('status').textContent).toMatch(/may have gone through\. Ask anchor\.example about it/)
+      expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(sentHash())
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    },
+  )
+
   it('says it failed when Stellar refused it', async () => {
     horizon.submitTransaction.mockRejectedValue(Object.assign(new Error('Refused'), { response: { status: 400 } }))
     await pay()
     await screen.findByText('Something went wrong')
     expect(button('Try again')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /ledger/ })).toBeNull()
   })
 })
 
@@ -132,6 +161,39 @@ describe('Bulk payout', () => {
     const said = await screen.findByText(/Not confirmed/)
     expect(said.textContent).toContain(sentHash())
     expect(said.textContent).toContain('before you pay this row again')
+  })
+
+  // Breaks: the page comes back empty, and the rows that were paid are paid again.
+  it('says which rows were paid after it was left part way, and pays no more of them', async () => {
+    const landed: ((sent: { hash: string }) => void)[] = []
+    horizon.submitTransaction.mockImplementation(() => new Promise((resolve) => { landed.push(resolve) }))
+    const { unmount } = render(<BulkPayoutPage />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: `recipient,amount,asset,issuer,memo\n${[1, 2, 3].map((n) => `${PAYEE},${n},XLM,,`).join('\n')}` } })
+    await press('Validate rows')
+    await press(/^Sign & send 3/)
+    await waitFor(() => expect(landed).toHaveLength(1))
+    expect(screen.queryByRole('button', { name: /Back/ })).toBeNull()
+    await act(async () => { landed[0]({ hash: 'ab'.repeat(32) }) })
+    await waitFor(() => expect(landed).toHaveLength(2))
+    unmount()
+
+    // Row 2 was being sent, and row 3 was not.
+    const second = horizon.submitTransaction.mock.calls[1][0].hash().toString('hex')
+    const again = render(<BulkPayoutPage />)
+    await screen.findByText('1 of 3 sent')
+    expect(screen.getByText(/^Row 1:/).parentElement?.textContent).toContain('✓ ab')
+    expect(screen.getByText(/^Row 2:/).parentElement?.textContent).toContain(`Not confirmed (tx ${second})`)
+    expect(screen.getByText(/^Row 3:/).parentElement?.textContent).toContain('Not sent')
+    again.unmount()
+
+    await act(async () => { landed[1]({ hash: 'cd'.repeat(32) }); await jest.advanceTimersByTimeAsync(5_000) })
+    expect(landed).toHaveLength(2)
+    render(<BulkPayoutPage />)
+    await screen.findByText('2 of 3 sent')
+    await press('Done')
+    cleanup()
+    render(<BulkPayoutPage />)
+    expect(button('Validate rows')).toBeTruthy()
   })
 
   it('asks again when a look at a sent row fails', async () => {
@@ -158,6 +220,15 @@ describe('Pay per use', () => {
     expect(screen.queryByRole('button', { name: /^Pay 0\.01/ })).toBeNull()
   })
 
+  // Breaks: the allowance is drawn from again.
+  it('is not offered again when it is not known if the allowance was drawn from', async () => {
+    mockPayAndFetch.mockRejectedValue(new UnconfirmedTransactionError('It may have moved.', 'cd'.repeat(32), null))
+    await pay()
+    expect((await screen.findByRole('alert')).textContent).toContain('It may have moved.')
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain('cd'.repeat(32))
+    expect(screen.queryByRole('button', { name: /^Pay 0\.01/ })).toBeNull()
+  })
+
   it('may be paid when no answer came at all', async () => {
     mockPayAndFetch.mockResolvedValue({ response: null, paid: { ...paid, settlement: null } })
     await pay()
@@ -167,8 +238,7 @@ describe('Pay per use', () => {
 })
 
 describe('Bills', () => {
-  // Breaks: a second order is made, and paid, while the first may have been paid.
-  it('follows the order when the network did not answer, and does not offer to pay again', async () => {
+  const buy = async () => {
     mockPayBill.mockResolvedValue({ id: 'order-0001', wallet: PAYEE })
     mockBillStatus.mockResolvedValue({ status: 'pending' })
     render(<BillsPage />)
@@ -180,10 +250,26 @@ describe('Bills', () => {
     await press(/^Continue/)
     await press(/^Pay|^Confirm|^Buy|^Send/)
     await waitFor(() => expect(horizon.submitTransaction).toHaveBeenCalledTimes(1))
+  }
+
+  // Breaks: a second order is made, and paid, while the first may have been paid.
+  it('follows the order when the network did not answer, and does not offer to pay again', async () => {
+    await buy()
     await screen.findByText('Sending your top-up')
     await act(async () => { await jest.advanceTimersByTimeAsync(130_000) })
     await screen.findByTestId('airtime-unconfirmed-screen')
     expect(screen.getByText(/the network has not confirmed it/)).toBeTruthy()
     expect(screen.queryByText(/left this wallet/)).toBeNull()
+  })
+
+  // Breaks: a refund is promised for money that may never have left.
+  it('promises no refund when the order fails and the payment was not confirmed', async () => {
+    await buy()
+    mockBillStatus.mockResolvedValue({ status: 'cancelled' })
+    await act(async () => { await jest.advanceTimersByTimeAsync(20_000) })
+    const failed = await screen.findByTestId('airtime-failed-screen')
+    expect(failed.textContent).toContain('Veil does not know if it left this wallet')
+    expect(failed.textContent).not.toMatch(/is being returned|on its way back|Nothing for you to do/)
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(sentHash())
   })
 })

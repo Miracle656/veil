@@ -12,6 +12,7 @@ import {
   type ConnectResult,
   type PendingConnect,
 } from './connect'
+import { getNetworkName } from './network'
 
 /**
  * The demo app answers only to pages on localhost. It is on in development,
@@ -45,7 +46,7 @@ export function writePending(pending: PendingConnect): void {
  * `writePending(pending)` takes it back once it is known not to have gone through.
  */
 export function markSent(pending: PendingConnect, hash: string): void {
-  writePending({ ...pending, sent: { hash } })
+  writePending({ ...pending, sent: { hash, network: getNetworkName() } })
   if (readPending()?.sent?.hash !== hash) {
     throw new Error('This browser does not let Veil keep a note of what it sends, so nothing was sent.')
   }

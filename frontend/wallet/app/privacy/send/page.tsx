@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { ContactPicker } from '@/components/ContactPicker'
 import { QrScanner } from '@/components/QrScanner'
+import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import {
   attachPrivacyProgress,
@@ -32,7 +33,7 @@ import { isPrivacyEnabled } from '@/lib/privacy/config'
 import { takeLinkOut } from '@/lib/linkInAddress'
 import { StrKey } from '@stellar/stellar-sdk'
 
-type FlowStep = 'recipient' | 'amount' | 'review' | 'submitting' | 'done'
+type FlowStep = 'recipient' | 'amount' | 'review' | 'submitting' | 'done' | 'unknown'
 
 export default function PrivateSendPage() {
   if (!isPrivacyEnabled()) redirect('/dashboard')
@@ -65,6 +66,8 @@ export default function PrivateSendPage() {
 
   const [proofState, setProofState] = useState<string>('Preparing transfer…')
   const [txResult, setTxResult] = useState<{ txHash: string; amount: string } | null>(null)
+  /** The transactions the pool did send, when it is not known what came of the payment. */
+  const [sentHashes, setSentHashes] = useState<string[]>([])
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [copied, setCopied] = useState<boolean>(false)
 
@@ -167,18 +170,20 @@ export default function PrivateSendPage() {
 
   // Submit the private send through the shared client. `pool.transfer` proves
   // and submits inside the pool and resolves to the real on-chain transaction
-  // hash; anything else (rejection, failure) surfaces as an error and the
-  // screen stays on review — the flow never invents a hash.
+  // hash; the flow never invents one. It proves and sends in one, and does not
+  // say which of the two failed, so once it was asked to send the payment is
+  // not offered again.
   async function handleConfirmSend() {
     const link = takeLinkOut()
     setErrorMsg(null)
     setStep('submitting')
+    let asked = false
 
     try {
       const client: PrivacyClient = await getPrivacyClient()
       const stroops = xlmToStroops(amount)
-      // It proves and sends in one, and does not say which of the two failed.
       link.spent()
+      asked = true
       const txHash = await client.privateSend(recipient.trim(), stroops)
 
       // It was sent. The old balance is no longer right, and a new one that
@@ -189,7 +194,8 @@ export default function PrivateSendPage() {
       setStep('done')
     } catch (err) {
       setErrorMsg(toUserFacingPrivacyError(err))
-      setStep('review')
+      setSentHashes((err as { hashes?: string[] } | null)?.hashes ?? [])
+      setStep(asked ? 'unknown' : 'review')
     } finally {
       link.release()
     }
@@ -766,6 +772,23 @@ export default function PrivateSendPage() {
             <p style={{ fontSize: '0.75rem', color: 'var(--muted)', lineHeight: 1.5 }}>
               The wallet proves and submits inside the testnet pool. Neither your keys nor your private notes leave this device.
             </p>
+          </div>
+        )}
+
+        {step === 'unknown' && (
+          <div className="card" style={{ padding: '2rem 1.5rem', textAlign: 'center' }}>
+            <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.375rem', color: 'var(--fg)', marginBottom: '0.75rem' }}>
+              Veil does not know if this was sent
+            </h2>
+            <p role="status" style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5, marginBottom: '1.25rem' }}>
+              Check your private balance and your activity before you try again.
+            </p>
+            {sentHashes.map((hash) => (
+              <p key={hash} style={{ marginBottom: '1.25rem' }}><TxLink hash={hash} network="testnet" /></p>
+            ))}
+            <button type="button" className="btn-gold" style={{ width: '100%' }} onClick={() => router.push('/dashboard')}>
+              Back to dashboard
+            </button>
           </div>
         )}
 

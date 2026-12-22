@@ -1,7 +1,7 @@
 import { Keypair, TransactionBuilder, rpc as SorobanRpc, type Transaction } from '@stellar/stellar-sdk'
 import { buildSponsoredFeeBumpTransaction } from './feeBump'
 import { rpcOptions } from './rpcOptions'
-import { UnconfirmedTransactionError } from './txUnconfirmed'
+import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed } from './txUnconfirmed'
 import { describeFailure } from './walletInvoke'
 
 export { UnconfirmedTransactionError } from './txUnconfirmed'
@@ -78,13 +78,14 @@ export async function signAndSubmitSorobanXdr(params: {
       validUntil,
     )
   }
-  if (sendResult.status === 'ERROR') {
+  const mayBeIn = sendResult.status === 'ERROR' && sequenceUsed(sendResult)
+  if (sendResult.status === 'ERROR' && !mayBeIn) {
     throw new Error(
       `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`
     )
   }
 
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < (mayBeIn ? SEQUENCE_USED_POLLS : 30); i++) {
     let result: SorobanRpc.Api.GetTransactionResponse | null
     try {
       result = await rpc.getTransaction(sendResult.hash)
