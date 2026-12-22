@@ -40,13 +40,13 @@ import {
   type Snapshot,
 } from '@/lib/v2/agentLimits'
 import { walletPasskey, type TestPasskey } from '@/lib/v2/passkey'
-import type { Receipt } from '@/lib/v2/submit'
+import { NO_ANSWER, gotNoAnswer, type Receipt } from '@/lib/v2/submit'
 import { FUND_XLM, createMainAccount, startSession, type Session } from '@/lib/v2/test'
 
 const proofOf = (receipt: Receipt): Proof => ({ hash: receipt.hash, feeXlm: receipt.feeXlm, byVeil: !!receipt.paidBy })
 
 /** The first line of an error, short enough to read. */
-const briefly = (error: unknown) => passkeyErrorMessage(error).split('\n')[0].slice(0, 240)
+const briefly = (error: unknown) => (gotNoAnswer(error) ? NO_ANSWER : passkeyErrorMessage(error)).split('\n')[0].slice(0, 240)
 
 function refusalText(refusal: Refusal, payee: string | null, limitXlm: number | null): string {
   switch (refusal) {
@@ -271,10 +271,12 @@ export function AgentLimits() {
     ? Math.round(Object.values(received).reduce((sum, xlm) => sum + xlm, 0) * 1e7) / 1e7
     : null
   const list = view?.list ?? null
+  // Veil's facilitator pays from the fee relay's account: this server has both or neither.
+  const x402 = testing?.veilPays ?? false
   const incomplete = unread || (view !== null && spent === null)
 
   return (
-    <div className="veil-agent" data-busy={busy !== null || starting}>
+    <div className="veil-agent" data-busy={busy !== null || starting} data-tour-hold={busy !== null || starting || undefined}>
       <AgentBar
         wallet={wallet}
         balance={unread ? undefined : view && (view.walletXlm ?? undefined)}
@@ -294,10 +296,11 @@ export function AgentLimits() {
             log={log}
             busy={busy}
             step={step}
+            x402={x402}
             onTry={tryShop}
             onSelfAdd={selfAdd}
           >
-            <Assistant ready={assistantReady} busy={busy} step={step} answer={answer} onAsk={ask} />
+            <Assistant ready={assistantReady} x402={x402} busy={busy} step={step} answer={answer} onAsk={ask} />
           </AgentPanel>
         ) : (
           <Setup

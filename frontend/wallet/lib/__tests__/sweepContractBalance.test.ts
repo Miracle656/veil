@@ -19,6 +19,7 @@ Object.defineProperty(global, 'crypto', {
 })
 
 import { sweepContractBalance } from '../sweepContractBalance'
+import { NOT_SENT_MESSAGE } from '../txFailed'
 import { TX_WAIT_POLLS } from '../walletInvoke'
 import { Keypair, Account, Networks } from '@stellar/stellar-sdk'
 
@@ -27,6 +28,12 @@ import { Keypair, Account, Networks } from '@stellar/stellar-sdk'
 // the factory — standard pattern for jest.mock with typed SDK modules.
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+// The simulations here name no fee. lib/__tests__/testnetFees.test.ts tries the real one.
+jest.mock('@veil/testnet-fees', () => ({
+  assembleCall: (tx: unknown, sim: unknown) => jest.requireMock('@stellar/stellar-sdk').rpc.assembleTransaction(tx, sim).build(),
+  signCall: (tx: { sign: (key: unknown) => void }, key: unknown) => (tx.sign(key), tx),
+  tooDearMessage: () => null,
+}))
 jest.mock('@stellar/stellar-sdk', (): any => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return {
@@ -313,7 +320,7 @@ describe('sweepContractBalance', () => {
 
     await expect(
       sweepContractBalance(CONTRACT_ADDRESS, FEE_PAYER_KP, mockSignAuthEntry, RPC_URL, NETWORK_PASSPHRASE)
-    ).rejects.toThrow('Simulation failed')
+    ).rejects.toThrow(NOT_SENT_MESSAGE)
 
     expect(mockServer.sendTransaction).not.toHaveBeenCalled()
   })

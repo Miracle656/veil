@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
         paymentPayload: { x402Version: X402_VERSION, accepted: payment.requirement, payload: { transaction: payment.transaction } },
         paymentRequirements: payment.requirement,
       },
-      { key, server: testnetServer() },
+      { key, server: testnetServer(), caller },
     )
   } catch (error: unknown) {
     console.error('[x402 shop]', error instanceof Error ? error.message : error)

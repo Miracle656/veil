@@ -42,6 +42,7 @@ import {
   Networks,
   Transaction,
 } from '@stellar/stellar-sdk'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 const Server = Horizon.Server
 import { VeilMark } from '@/components/ui/VeilMark'
@@ -86,7 +87,10 @@ type Step = 'form' | 'confirm' | 'swapping' | 'done' | 'unconfirmed' | 'error'
 
 
 // ── Swap Page ─────────────────────────────────────────────────────────────────
-export default function SwapPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(SwapPage, <PageHeader title="Swap" />)
+
+function SwapPage() {
   const router = useRouter()
   useInactivityLock()
   const [step, setStep] = useState<Step>('form')

@@ -21,6 +21,7 @@ import {
 } from '@stellar/stellar-sdk'
 import { fetchPlatformFee, type PlatformFee } from '@/lib/platformFee'
 import { shortAddress } from '@/lib/about'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 const Server = Horizon.Server
 import { ContactPicker } from '@/components/ContactPicker'
@@ -44,7 +45,9 @@ import { CONTRACT_MEMO_MESSAGE, validateMemoText } from '@/lib/memo'
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
 import { takeLinkOut } from '@/lib/linkInAddress'
+import { assembleCall, signCall } from '@veil/testnet-fees'
 import { submitClassic } from '@/lib/submitClassic'
+import { notSent } from '@/lib/txFailed'
 import { sendAndWait } from '@/lib/walletInvoke'
 import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
@@ -95,7 +98,10 @@ function maxSendable(asset: WalletAsset): number {
   return libMaxSendable(asset, inclusionFee())
 }
 
-export default function SendPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(SendPage, <h1 className="sr-only">Send</h1>)
+
+function SendPage() {
   const router = useRouter()
   useInactivityLock()
   const [step, setStep]               = useState<Step>('form')
@@ -706,12 +712,11 @@ export default function SendPage() {
 
         const sim = await rpcServer.simulateTransaction(tx)
         if (SorobanRpc.Api.isSimulationError(sim)) {
-          throw new Error(`Simulation failed: ${sim.error}`)
+          throw notSent(sim.error)
         }
-        const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
-        assembled.sign(feePayerKp)
+        const signed = signCall(assembleCall(tx, sim), feePayerKp)
 
-        const hash = await sendAndWait(rpcServer, assembled, 'send', sending)
+        const hash = await sendAndWait(rpcServer, signed, 'send', sending)
         setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships

@@ -354,6 +354,10 @@ function stellar(faked: Faked = {}) {
         }),
       }
     })
+  /** Read before testnet's fee payer sends, to fill it up from Friendbot when it runs low. */
+  const topUpRead = jest.spyOn(rpc.Server.prototype, 'getAccountEntry').mockImplementation(async (id) =>
+    accountHolding(xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(id).xdrAccountId() })), 100_000_000_000n).account(),
+  )
   const account = jest.spyOn(rpc.Server.prototype, 'getAccount').mockImplementation(async (id) => {
     await state.onAccount?.()
     return new Account(id, '100')
@@ -375,7 +379,7 @@ function stellar(faked: Faked = {}) {
     await state.onPoll?.(hostOf(this))
     return { status: outcome, resultXdr: { feeCharged: () => ({ toString: () => '253765' }) } } as never
   })
-  return { simulated, simulate, ledger, reads, account, send, state }
+  return { simulated, simulate, ledger, reads, topUpRead, account, send, state }
 }
 
 /** What the route handed to Stellar to send. */
@@ -470,7 +474,7 @@ describe('with a fee payer key', () => {
   })
 
   it("delivers through Circle's testnet forwarder, signed by the testnet fee payer, asking nothing of the recipient", async () => {
-    const { simulated, ledger, send } = stellar()
+    const { simulated, reads, topUpRead, send } = stellar()
     circleAnswers(200, { messages: [{ status: 'complete', message: fixture.message, attestation: fixture.attestation }] })
     const res = await post({ sourceDomain: 6, transactionHash: BURN })
     expect(res.status).toBe(200)
@@ -485,17 +489,20 @@ describe('with a fee payer key', () => {
       ['is_nonce_used', CCTP_STELLAR_TESTNET.messageTransmitter],
       ['mint_and_forward', CCTP_STELLAR_TESTNET.forwarder],
     ])
-    expect(ledger).not.toHaveBeenCalled()
+    expect(reads).toEqual([])
+    expect(topUpRead.mock.calls).toEqual([[relayer.publicKey()]])
     const sent = sentTransaction(send)
     expect(sent.networkPassphrase).toBe(Networks.TESTNET)
     expect(relayer.verify(sent.hash(), sent.signatures[0].signature())).toBe(true)
   })
 
-  // Breaks: one delivery could spend more of Veil's XLM than it means to pay.
+  // Breaks: deliveries stop when testnet's storage gets dear, or one of them empties the fee payer.
+  // Testnet's fees get 10 XLM and a tenth on top, in case rent rises on the way (@veil/testnet-fees).
   it.each([
-    [9_999_900, 200],
-    [9_999_901, 422],
-  ])('pays at most 1 XLM for a testnet delivery: a resource fee of %i answers %i', async (resourceFee, status) => {
+    [220_000_000, 200],
+    [18_090_908_909, 200],
+    [18_090_908_910, 422],
+  ])('pays at most 2,000 XLM for a testnet delivery: a resource fee of %i answers %i', async (resourceFee, status) => {
     const { send } = stellar({ resourceFee })
     circleAnswers(200, { messages: [{ status: 'complete', message: fixture.message, attestation: fixture.attestation }] })
     const res = await post({ sourceDomain: 6, transactionHash: BURN })
@@ -702,7 +709,7 @@ describe('mainnet, with its fee payer key', () => {
   })
 
   it("delivers through Circle's mainnet contracts, on mainnet, signed by the mainnet fee payer", async () => {
-    const { simulated, send } = stellar()
+    const { simulated, topUpRead, send } = stellar()
     attested(mainnetMessage())
     expect(await deliver()).toEqual({
       status: 200,
@@ -720,6 +727,8 @@ describe('mainnet, with its fee payer key', () => {
     expect(mainnetPayer.verify(sent.hash(), sent.signatures[0].signature())).toBe(true)
     // Mainnet refuses the 100-stroop minimum bid, so the route bids what the wallet bids there.
     expect(Number(sent.fee)).toBe(100_000 + 150_000)
+    // Friendbot and testnet's extra room are testnet's alone.
+    expect(topUpRead).not.toHaveBeenCalled()
   })
 
   // Breaks: one delivery could spend more of Veil's XLM than it means to pay.

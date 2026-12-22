@@ -15,7 +15,7 @@ import { PERPS_MARKETS, leverageWords, listed, oracleCountWords, toleranceWords 
 import { isV2TestOffered } from './v2/config'
 import { MAINNET_OPEN_TO_ALL } from './yield/openToAll'
 
-export type DefiStatus = 'building' | 'testnet' | 'live'
+export type DefiStatus = 'building' | 'testnet'
 
 export type DefiFeature = {
   slug: string
@@ -31,7 +31,7 @@ export type DefiFeature = {
   /** What the screen will let you do, in a few plain sentences. */
   plan: string
   status: DefiStatus
-  /** Only once it works (`testnet` or `live`): what works today, and the screen that does it. */
+  /** Only once it works (`testnet`): what works today, and the screen that does it. */
   works?: {
     now: string
     label: string
@@ -41,10 +41,10 @@ export type DefiFeature = {
     /**
      * The screen is built for mainnet too: what is true there, said on mainnet
      * in place of `plan`, `now`, the testnet facts and, where given, `points`.
-     * `elsewhere` is what its page on testnet says of mainnet, and `live` that
-     * it is open to everyone there.
+     * `elsewhere` is what its page on testnet says of mainnet, and `label` how
+     * the splash marks it there, in a word or two.
      */
-    mainnet?: { plan: string; now: string; facts: readonly string[]; elsewhere: string; points?: DefiFeature['points']; live?: boolean }
+    mainnet?: { plan: string; now: string; facts: readonly string[]; elsewhere: string; label: string; points?: DefiFeature['points'] }
   }
   /** Something in the wallet today that does part of the job, if anything. */
   meanwhile?: { label: string; href: string }
@@ -66,7 +66,7 @@ const YIELD_TRIED = 'Veil tried it with real money on 22 December 2026: 1 USDC i
 /** What Yield says of mainnet while it is open to everyone there, and while it is not. */
 export const YIELD_ON_MAINNET = MAINNET_OPEN_TO_ALL ? 'Open on mainnet' : 'Closed on mainnet for now'
 /** The DeFi screens open to everyone on mainnet. */
-export const OPEN_ON_MAINNET = MAINNET_OPEN_TO_ALL ? 'Cross-chain and Yield' : 'Cross-chain'
+export const OPEN_ON_MAINNET = listed(['Cross-chain', 'Liquidity pools', ...(MAINNET_OPEN_TO_ALL ? ['Yield'] : [])])
 
 /** What works on testnet and is not built for mainnet, in a sentence. */
 export const testnetOnly = () => listed(DEFI_FEATURES.filter(({ works }) => works && !works.mainnet).map(({ name }) => name))
@@ -111,21 +111,87 @@ export const DEFI_FEATURES: DefiFeature[] = [
     },
   },
   {
-    slug: 'stocks',
-    name: 'Stocks',
-    summary: 'Tokenized shares, next to your other assets.',
-    headline: ['Stocks, next to', 'your dollars *'],
+    slug: 'cross-chain',
+    name: 'Cross-chain',
+    summary: 'USDC from other chains, straight into this wallet.',
+    headline: ['Bring in USDC *', 'from other chains'],
     thing: 'USDC',
     points: [
-      { title: 'Buy and hold', text: 'Stocks issued as tokens on Stellar, bought with the USDC you already hold.' },
-      { title: 'One list', text: 'Their prices beside your dollars and your XLM, on the same screen.' },
-      { title: 'Sell when you like', text: 'Back to USDC at any time, approved with your passkey.' },
+      { title: 'You send it', text: 'Pick the chain your USDC is on and approve the transfer in your EVM wallet.' },
+      {
+        title: 'Circle moves it',
+        text: 'Circle takes it off that chain and issues it on Stellar. Fast costs a small fee, Standard is free.',
+      },
+      { title: 'Veil delivers it', text: 'It lands in this wallet, and Veil pays the Stellar fee.' },
     ],
     plan:
-      'Buy and hold stocks issued as tokens on Stellar, see their prices beside your other assets, ' +
-      'and sell back to USDC at any time.',
-    status: 'building',
-    meanwhile: { label: 'Invest', href: '/invest' },
+      'Bring USDC in from Ethereum, Base and other chains with Circle’s transfer protocol, ' +
+      'without going through an exchange.',
+    status: 'testnet',
+    works: {
+      now:
+        'On testnet, Base Sepolia is tested from end to end. Eight more test chains are offered and still to be ' +
+        'tested. On mainnet, it is open only while Veil’s server delivers there.',
+      label: 'Bring in USDC',
+      href: '/receive/other-chain',
+      // Mainnet's limits are MAINNET_MIN_DEPOSIT and MAINNET_MAX_DEPOSIT in lib/cctp.ts.
+      mainnet: {
+        plan:
+          'Bring real USDC in from another chain with Circle’s transfer protocol, without going through an exchange.',
+        now: 'It is open only while Veil’s server delivers there, and only from the chains shown as open above.',
+        facts: ['Real USDC, 1 to 100 at a time', 'Only for Veil wallets', CROSS_CHAIN_TRIED],
+        elsewhere: 'On mainnet, open only while Veil delivers there',
+        label: 'Real USDC',
+      },
+    },
+  },
+  {
+    slug: 'pools',
+    name: 'Liquidity pools',
+    summary: 'Put in two tokens, and earn a share of each swap’s fee.',
+    headline: ['Fill a pool,', 'share its fees *'],
+    thing: 'XLM',
+    points: [
+      {
+        title: 'Two tokens, side by side',
+        text:
+          'A pool holds two tokens, such as XLM and USDC, that other people swap between. You put in some of both, from ' +
+          'your spending account.',
+      },
+      {
+        title: 'A share of each fee',
+        text: 'Each swap pays 0.30%, and you earn your share of it. It stays in the pool and comes out with your money.',
+      },
+      {
+        title: 'You can get back less',
+        text:
+          'When one price moves against the other, the pool leaves you with more of the one that fell. You can get back ' +
+          'less than you put in.',
+      },
+    ],
+    plan:
+      'Put test XLM and another test token into one of Stellar’s own pools, for others to swap between, and take them out ' +
+      'whenever you like. Your passkey approves each time.',
+    status: 'testnet',
+    works: {
+      now:
+        'On testnet, the tokens are test tokens with no value. On mainnet it works with real ones. The pools are part of ' +
+        'Stellar itself, and Veil shows the ones between tokens it has checked.',
+      label: 'See the pools',
+      href: '/pools',
+      // Which pools are shown is decided in lib/pools/list.ts.
+      mainnet: {
+        plan:
+          'Put two tokens, such as XLM and USDC, into one of Stellar’s own pools, for others to swap between, and take them ' +
+          'out whenever you like. Your passkey approves each time.',
+        now:
+          'The pools are part of Stellar itself. Veil shows the ones between tokens it has checked. The first time in a pool ' +
+          'locks a little XLM, which stays locked after you take the rest out.',
+        facts: ['Open on mainnet', 'Real money, and you can get back less', 'Only tokens Veil has checked'],
+        elsewhere: 'Open on mainnet',
+        label: 'Live',
+      },
+    },
   },
   {
     slug: 'yield',
@@ -175,7 +241,7 @@ export const DEFI_FEATURES: DefiFeature[] = [
           : `It is closed to the public for now, so nothing can be put in. ${YIELD_TRIED} You can still take out what you have lent, with your passkey.`,
         facts: [YIELD_ON_MAINNET, '1 to 100 USDC at a time while it is new', 'Blend’s contracts, not Veil’s'],
         elsewhere: YIELD_ON_MAINNET,
-        live: MAINNET_OPEN_TO_ALL,
+        label: MAINNET_OPEN_TO_ALL ? 'Live' : 'Closed for now',
         points: [
           {
             title: 'Borrowers pay you',
@@ -194,40 +260,6 @@ export const DEFI_FEATURES: DefiFeature[] = [
               'lenders leave, you may have to wait.',
           },
         ],
-      },
-    },
-  },
-  {
-    slug: 'cross-chain',
-    name: 'Cross-chain',
-    summary: 'USDC from other chains, straight into this wallet.',
-    headline: ['Bring in USDC *', 'from other chains'],
-    thing: 'USDC',
-    points: [
-      { title: 'You send it', text: 'Pick the chain your USDC is on and approve the transfer in your EVM wallet.' },
-      {
-        title: 'Circle moves it',
-        text: 'Circle takes it off that chain and issues it on Stellar. Fast costs a small fee, Standard is free.',
-      },
-      { title: 'Veil delivers it', text: 'It lands in this wallet, and Veil pays the Stellar fee.' },
-    ],
-    plan:
-      'Bring USDC in from Ethereum, Base and other chains with Circle’s transfer protocol, ' +
-      'without going through an exchange.',
-    status: 'testnet',
-    works: {
-      now:
-        'On testnet, Base Sepolia is tested from end to end. Eight more test chains are offered and still to be ' +
-        'tested. On mainnet, it is open only while Veil’s server delivers there.',
-      label: 'Bring in USDC',
-      href: '/receive/other-chain',
-      // Mainnet's limits are MAINNET_MIN_DEPOSIT and MAINNET_MAX_DEPOSIT in lib/cctp.ts.
-      mainnet: {
-        plan:
-          'Bring real USDC in from another chain with Circle’s transfer protocol, without going through an exchange.',
-        now: 'It is open only while Veil’s server delivers there, and only from the chains shown as open above.',
-        facts: ['Real USDC, 1 to 100 at a time', 'Only for Veil wallets', CROSS_CHAIN_TRIED],
-        elsewhere: 'On mainnet, open only while Veil delivers there',
       },
     },
   },
@@ -256,6 +288,23 @@ export const DEFI_FEATURES: DefiFeature[] = [
       v2Test: true,
     },
   },
+  {
+    slug: 'stocks',
+    name: 'Stocks',
+    summary: 'Tokenized shares, next to your other assets.',
+    headline: ['Stocks, next to', 'your dollars *'],
+    thing: 'USDC',
+    points: [
+      { title: 'Buy and hold', text: 'Stocks issued as tokens on Stellar, bought with the USDC you already hold.' },
+      { title: 'One list', text: 'Their prices beside your dollars and your XLM, on the same screen.' },
+      { title: 'Sell when you like', text: 'Back to USDC at any time, approved with your passkey.' },
+    ],
+    plan:
+      'Buy and hold stocks issued as tokens on Stellar, see their prices beside your other assets, ' +
+      'and sell back to USDC at any time.',
+    status: 'building',
+    meanwhile: { label: 'Invest', href: '/invest' },
+  },
 ]
 
 /** The screen a feature's tile opens, or null when it has none in this build. */
@@ -277,9 +326,8 @@ export function defiFeature(slug: string): DefiFeature | undefined {
 export const DEFI_STATUS_LABEL: Record<DefiStatus, string> = {
   building: 'Not built yet',
   testnet: 'Testnet',
-  live: 'Live',
 }
 
-/** What is true of a feature on the network the wallet is on: one open to everyone on mainnet is live there. */
-export const statusOn = (feature: DefiFeature, network: VeilNetworkName): DefiStatus =>
-  network === 'mainnet' && feature.works?.mainnet?.live ? 'live' : feature.status
+/** How a feature is marked on the network the wallet is on. What runs on testnet alone says so on mainnet. */
+export const statusLabel = (feature: DefiFeature, network: VeilNetworkName): string =>
+  network === 'testnet' || !feature.works ? DEFI_STATUS_LABEL[feature.status] : (feature.works.mainnet?.label ?? 'Testnet only')

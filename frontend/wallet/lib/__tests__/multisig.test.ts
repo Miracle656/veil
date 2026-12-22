@@ -507,10 +507,10 @@ describe('deployAndInitMultisig', () => {
   it('stops if the deploy is rejected or fails', async () => {
     // Breaks: initialize sent to a contract that does not exist.
     rpc.sendTransaction.mockResolvedValueOnce({ status: 'ERROR', hash: 'x', errorResult: null })
-    await expect(deployAndInitMultisig({ owners, threshold: 2, ...fee })).rejects.toThrow('Deploy failed')
+    await expect(deployAndInitMultisig({ owners, threshold: 2, ...fee })).rejects.toThrow('The network rejected this transaction.')
     expect(sendCount()).toBe(1)
     txOutcome = () => ({ status: 'FAILED' })
-    await expect(deployAndInitMultisig({ owners, threshold: 2, ...fee })).rejects.toThrow('status: FAILED')
+    await expect(deployAndInitMultisig({ owners, threshold: 2, ...fee })).rejects.toThrow('Nothing moved, and only the network fee was taken.')
   })
 })
 
@@ -572,7 +572,7 @@ describe('proposeTransaction', () => {
   it('reports a proposal that failed on chain instead of returning as if it worked', async () => {
     // FINDING, fixed: the on-chain status was never checked.
     txOutcome = () => ({ status: 'FAILED' })
-    await expect(propose()).rejects.toThrow('Proposal failed on-chain with status: FAILED')
+    await expect(propose()).rejects.toThrow('Nothing moved, and only the network fee was taken.')
   })
 })
 
@@ -698,9 +698,9 @@ describe('signTransaction', () => {
   it('reports a signature rejected or failed on chain', async () => {
     // FINDING, fixed: a FAILED status used to return as success.
     rpc.sendTransaction.mockResolvedValueOnce({ status: 'ERROR', hash: 'x', errorResult: null })
-    await expect(sign(A)).rejects.toThrow('Signing failed')
+    await expect(sign(A)).rejects.toThrow('The network rejected this transaction.')
     txOutcome = () => ({ status: 'FAILED' })
-    await expect(sign(A)).rejects.toThrow('Signing failed on-chain')
+    await expect(sign(A)).rejects.toThrow('Nothing moved, and only the network fee was taken.')
     expect(chain.proposals[0].approvals).toEqual([])
   })
 })

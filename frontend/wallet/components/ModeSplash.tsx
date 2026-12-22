@@ -19,9 +19,9 @@ import { createPortal } from 'react-dom'
 import { usePathname } from 'next/navigation'
 
 import { NAV_DEFI, NAV_MAIN, type NavItem } from '@/components/navItems'
-import { DEFI_FEATURES, DEFI_STATUS_LABEL, statusOn } from '@/lib/defiFeatures'
+import { DEFI_FEATURES, statusLabel } from '@/lib/defiFeatures'
 import { getNetworkName } from '@/lib/network'
-import { registerModeSplash, setWalletMode, type ModeFollowUp, type WalletMode } from '@/lib/walletMode'
+import { getWalletMode, modeSettled, registerModeSplash, setWalletMode, type ModeFollowUp, type WalletMode } from '@/lib/walletMode'
 
 /** How long each part lasts, in milliseconds. The mode changes when the fade in ends. */
 export const SPLASH_TIMING = { fadeIn: 280, hold: 1400, fadeOut: 420 } as const
@@ -39,7 +39,7 @@ const BASIC_SCREENS = ['/send', '/receive', '/swap', '/earn', '/buy-ngn', '/bill
 export const SPLASH_COPY: Record<WalletMode, { title: string; lede: string; foot: string }> = {
   defi: {
     title: 'DeFi',
-    lede: 'Perps, stocks, yield and cross-chain USDC join your menu and home screen.',
+    lede: 'Perps, cross-chain USDC, liquidity pools, yield and agent limits join your menu and home screen.',
     foot: 'Nothing moves and nothing is locked. Switch back any time.',
   },
   basic: {
@@ -57,7 +57,7 @@ export function splashItems(mode: WalletMode): { item: NavItem; status: string |
   return NAV_DEFI.filter((i) => i.href !== '/defi').map((item) => {
     const slug = item.href.startsWith('/defi/') ? item.href.slice('/defi/'.length) : null
     const feature = slug ? DEFI_FEATURES.find((f) => f.slug === slug) : undefined
-    return { item, status: feature ? DEFI_STATUS_LABEL[statusOn(feature, getNetworkName())] : null }
+    return { item, status: feature ? statusLabel(feature, getNetworkName()) : null }
   })
 }
 
@@ -100,7 +100,12 @@ export function ModeSplash() {
     waiting.current = false
     landing.current = null
     setShown((s) => (s ? { ...s, phase: 'out' } : s))
-    timers.current.push(window.setTimeout(() => setShown(null), SPLASH_TIMING.fadeOut))
+    timers.current.push(
+      window.setTimeout(() => {
+        setShown(null)
+        modeSettled(getWalletMode())
+      }, SPLASH_TIMING.fadeOut),
+    )
   }
 
   useEffect(() => {
@@ -125,6 +130,7 @@ export function ModeSplash() {
         setShown(null)
         setWalletMode(next)
         after?.()
+        modeSettled(next)
         return
       }
       pending.current = { next, after }
@@ -171,6 +177,7 @@ export function ModeSplash() {
             data-mode={shown.mode}
             data-phase={shown.phase}
             data-testid="mode-splash"
+            data-tour-hold=""
             aria-hidden="true"
             onClick={() => steps.current.finish(true)}
           >

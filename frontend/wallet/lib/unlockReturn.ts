@@ -66,9 +66,14 @@ export function keepForUnlock(): void {
 /**
  * Called for each page as it is shown, /lock included. A page opened locked is
  * kept at once, since /lock may be reached by a full page load. One opened
- * unlocked is kept when it is left for /lock.
+ * unlocked is kept when it is left for /lock. Making or recovering a wallet
+ * stands between the page and the person too, so what is kept stays through it.
  */
 export function visitPage(path: string, query: string): void {
+  if (path === '/' || path === '/recover') {
+    visit = null
+    return
+  }
   if (path === '/lock') {
     keepForUnlock()
     visit = null

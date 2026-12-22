@@ -26,6 +26,7 @@ import { getNetwork } from './network'
 import { COLLECTION_SIZE } from './masqueradeFigures'
 import { usdcBalance } from './namesPurchase'
 import { simulateRead } from './sorobanRead'
+import { technicalDetail } from './txFailed'
 import { invokeAsFeePayer, invokeAsWallet, type AuthEntrySigner } from './walletInvoke'
 
 /** What one figure costs, in USDC stroops. Mirrors `PRICE * UNIT`. */
@@ -267,7 +268,7 @@ const MASQUERADE_ERRORS: Record<number, string> = {
  * explanation.
  */
 export function masqueradeErrorMessage(err: unknown, collectionId?: string | null): string | null {
-  const text = err instanceof Error ? err.message : String(err ?? '')
+  const text = technicalDetail(err)
   const match = /Error\(Contract, #(\d+)\)/.exec(text)
   if (!match) return null
 

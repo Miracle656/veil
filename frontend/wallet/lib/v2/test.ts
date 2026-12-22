@@ -59,7 +59,7 @@ import { NETWORKS } from '@/lib/network'
 import { V2_TESTNET, type V2Deployment } from './config'
 import { assertWithPrf, type TestPasskey } from './passkey'
 import { fetchRelayInfo, submitViaRelay, type RelayInfo } from './relay'
-import { submitThrough, type AuthSigner, type Call, type Receipt } from './submit'
+import { submitThrough, withAnswerLimit, type AuthSigner, type Call, type Receipt } from './submit'
 
 export const PASSPHRASE = Networks.TESTNET
 /** The test XLM each new wallet gets. */
@@ -90,6 +90,8 @@ export type Session = {
   /** Veil's fee payer, when this server offers one. */
   relay: RelayInfo | null
   passkey: TestPasskey
+  /** Part of each new wallet's address. Without one of its own, a second visit with the same passkey would ask for a wallet that is there already. */
+  salt: number
   mlDsa: MlDsa65
   main?: { address: string; quantumPublicKey: Uint8Array }
   allowance?: { helper: Keypair; ruleId: number }
@@ -131,10 +133,11 @@ export async function startSession(passkey: TestPasskey): Promise<Session> {
   if (!funded.ok) throw new V2TestError('Could not get test funds from Friendbot. Try again in a moment.')
   return {
     deployment: V2_TESTNET,
-    server: new rpc.Server(testnet.rpcUrl, { allowHttp: testnet.rpcUrl.startsWith('http://') }),
+    server: withAnswerLimit(new rpc.Server(testnet.rpcUrl, { allowHttp: testnet.rpcUrl.startsWith('http://') })),
     submitter,
     relay,
     passkey,
+    salt: crypto.getRandomValues(new Uint32Array(1))[0],
     mlDsa: await loadMlDsa(),
     privates: {},
   }
@@ -172,11 +175,11 @@ async function refused(run: () => Promise<unknown>): Promise<boolean> {
 }
 
 async function deployAndFund(session: Session, signers: ExternalSigner[]): Promise<{ address: string; deploy: Receipt }> {
-  const address = predictAccountAddress({ networkPassphrase: PASSPHRASE, factory: session.deployment.factory, signers })
+  const address = predictAccountAddress({ networkPassphrase: PASSPHRASE, factory: session.deployment.factory, signers, salt: session.salt })
   const deploy = await submit(session, {
     contract: session.deployment.factory,
     fn: 'deploy',
-    args: [xdr.ScVal.scvVec(signers.map(signerToScVal)), xdr.ScVal.scvMap([]), nativeToScVal(0, { type: 'u32' })],
+    args: [xdr.ScVal.scvVec(signers.map(signerToScVal)), xdr.ScVal.scvMap([]), nativeToScVal(session.salt, { type: 'u32' })],
   })
   if (!deploy.returnValue || Address.fromScVal(deploy.returnValue).toString() !== address) {
     throw new V2TestError('The wallet was created at an address this page did not expect. Stop and report this.')

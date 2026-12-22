@@ -27,7 +27,7 @@
 .veil-perps-grid > * { min-width: 0; }
 .veil-perps-grid > [data-area='chart'] { grid-area: chart; }
 .veil-perps-grid > [data-area='ticket'] { grid-area: ticket; }
-.veil-perps-grid > [data-area='positions'] { grid-area: positions; }
+.veil-perps-grid > [data-area='positions'] { grid-area: positions; align-self: start; }
 .veil-perps-grid > [data-area='side'] { grid-area: side; }
 @container (min-width: 700px) {
   .veil-perps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'chart chart' 'ticket side' 'positions positions'; }

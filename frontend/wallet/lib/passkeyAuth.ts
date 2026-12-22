@@ -1,4 +1,5 @@
 import { PHRASE_KEY_ID } from '@/lib/feePayer'
+import { noAccountMessage } from '@/lib/horizonError'
 import { walletLocal } from '@/lib/walletStorage'
 import {
   PASSKEY_CANCELLED_MESSAGE,
@@ -75,5 +76,5 @@ export function passkeyErrorMessage(err: unknown): string {
   if (outcome === 'refused') return passkeyFailureMessage(err) ?? PASSKEY_REFUSED_MESSAGE
 
   const raw = passkeyRawMessage(err)
-  return raw || 'Something went wrong. Please try again.'
+  return noAccountMessage(raw) ?? (raw || 'Something went wrong. Please try again.')
 }

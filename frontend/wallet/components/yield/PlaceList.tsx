@@ -90,16 +90,19 @@ function Place({
   venue,
   labels,
   onLabel,
+  first,
 }: {
   venue: YieldVenue
   labels: Read<PlaceLabel[] | null> | undefined
   onLabel: (shown: ShownLabel) => void
+  /** The first of them, which the tour points at (lib/defiTour.ts). */
+  first: boolean
 }) {
   const { figures } = venue
   const status = venue.kind === 'pool' && figures ? poolStatusInfo(venue.status) : null
   const held = figures?.held ?? null
   return (
-    <li className="veil-place" data-unread={figures ? undefined : ''}>
+    <li className="veil-place" data-tour={first ? 'yield-place' : undefined} data-unread={figures ? undefined : ''}>
       <div className="veil-place__top">
         <div>
           <h3 className="veil-h3">{venue.name}</h3>
@@ -189,7 +192,7 @@ export function PlaceList({
     <ol className="veil-places" aria-label="Places, by estimated rate" aria-busy={pending || undefined}>
       {pending
         ? Array.from({ length: expected }, (_, i) => (
-            <li key={i} className="veil-place" aria-hidden="true">
+            <li key={i} className="veil-place" data-tour={i === 0 ? 'yield-place' : undefined} aria-hidden="true">
               <div className="veil-place__top">
                 <Pending width="9em" />
                 <Pending width="4em" />
@@ -197,7 +200,7 @@ export function PlaceList({
               <Pending width="100%" />
             </li>
           ))
-        : venues.map((venue) => <Place key={venue.id} venue={venue} labels={labels[venue.id]} onLabel={onLabel} />)}
+        : venues.map((venue, i) => <Place key={venue.id} venue={venue} labels={labels[venue.id]} onLabel={onLabel} first={i === 0} />)}
       {greyed.map((place) => (
         <Greyed key={place.id} place={place} onLabel={onLabel} />
       ))}

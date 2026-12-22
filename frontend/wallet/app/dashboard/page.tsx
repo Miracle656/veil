@@ -10,17 +10,20 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ConnectDAppModal } from '@/components/ConnectDAppModal'
 import { DefiTiles } from '@/components/DefiTiles'
-import { OnNetwork } from '@/components/defi/OnNetwork'
+import { EmptyTestWallet } from '@/components/defi/EmptyTestWallet'
+import { OnNetwork, useWalletNetwork } from '@/components/defi/OnNetwork'
 import { WalletConnectApprovalModal } from '@/components/WalletConnectApprovalModal'
 import { DepositModal } from '@/components/DepositModal'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { PrivateBalanceCard } from '@/components/PrivateBalanceCard'
 import { StealthSweepCard } from '@/components/StealthSweepCard'
+import { getDefaultAnchor } from '@/lib/anchors'
 import { isPrivacyEnabled, isStealthEnabled } from '@/lib/privacy/config'
 import { useHome } from '@/hooks/useHome'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
+import { useTestMoney } from '@/hooks/useTestMoney'
 import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, keyOnlyHereText, peekFeePayerAddress, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
@@ -135,6 +138,11 @@ function DashboardPageContent() {
   const { code: currencyCode, rate: fxRate } = useCurrency()
   useEffect(() => { hydrateCurrency() }, [])
   const usd = (n: number) => formatFiat(n, currencyCode, fxRate)
+
+  // Test money is worth nothing, whatever the price of the real asset: on
+  // testnet the card says how much XLM there is, and nothing says dollars.
+  const testnet = useWalletNetwork() === 'testnet'
+  const testMoney = useTestMoney(testnet ? spending : null, () => void refresh())
 
   // Null means "could not be priced". Holding nothing is worth 0, not unknown.
   // It takes both accounts to say that: one read and one not leaves it unknown.
@@ -363,13 +371,14 @@ function DashboardPageContent() {
   }
 
   return (
-    <div className="wallet-shell">
+    <div className="wallet-shell" data-tour-hold={isFunding || isSweeping || movingAsset !== null || undefined}>
 
       <div className="wallet-main">
         {/* The card below says it to the eye. */}
         <h1 className="sr-only">Your wallet</h1>
 
         {/* ── Things to settle first ── */}
+        <EmptyTestWallet money={testMoney} />
         {spending === null && (
           <Prompt
             title="Signing key not found"
@@ -469,7 +478,7 @@ function DashboardPageContent() {
           <div className="vw-silver__sheen" />
           <div className="vw-silver__top">
             <div>
-              <div className="vw-silver__label">Total balance</div>
+              <div className="vw-silver__label">{testnet ? 'Test money, no value' : 'Total balance'}</div>
               <div className="vw-silver__status" role="status">
                 {waiting.has('balances') ? (
                   isRead(home)
@@ -498,9 +507,11 @@ function DashboardPageContent() {
 
           <div className="vw-silver__amountrow">
             <div className="veil-figure" data-testid="home-total">
-              {money(portfolio.totalUsd ?? (holdsNothing ? 0 : null), pending.total)}
+              {testnet
+                ? hideAmounts ? '••••' : pending.assets ? <Pending /> : allRead ? `${formatTxAmount((contractXlm + home.spendingXlm!).toFixed(2))} XLM` : '—'
+                : money(portfolio.totalUsd ?? (holdsNothing ? 0 : null), pending.total)}
             </div>
-            {!hideAmounts && dayChange !== null && (
+            {!testnet && !hideAmounts && dayChange !== null && (
               <span className={'vw-silver__delta ' + (dayChange >= 0 ? 'vw-silver__delta--up' : 'vw-silver__delta--down')}>
                 {dayChange >= 0 ? 'Up' : 'Down'} {Math.abs(dayChange).toFixed(2)}% in 24 hours
               </span>
@@ -508,7 +519,7 @@ function DashboardPageContent() {
           </div>
 
           <div className="vw-silver__foot">
-            <dl className="vw-silver__buckets">
+            {!testnet && <dl className="vw-silver__buckets">
               {([
                 ['Cash', portfolio.cashUsd ?? (holdsNo('cash') ? 0 : null), pending.total],
                 ['Lending', portfolio.lendingUsd ?? (home.lending?.length === 0 ? 0 : null), pending.lending],
@@ -519,11 +530,14 @@ function DashboardPageContent() {
                   <dd>{money(bucketUsd, isPending)}</dd>
                 </div>
               ))}
-            </dl>
+            </dl>}
             <div className="vw-silver__go">
               <button className="veil-btn" onClick={() => router.push('/send')}>Send</button>
               <button className="veil-btn veil-btn--line" onClick={() => router.push('/receive')}>Receive</button>
-              <button className="veil-btn veil-btn--line" onClick={() => setSep24Modal('deposit')}>Add money</button>
+              {/* On testnet Friendbot gives the money, and mostly nobody sells any. */}
+              {(!testnet || getDefaultAnchor()) && (
+                <button className="veil-btn veil-btn--line" onClick={() => setSep24Modal('deposit')}>Add money</button>
+              )}
             </div>
           </div>
 
@@ -597,6 +611,7 @@ function DashboardPageContent() {
               fxRate={fxRate}
               hideAmounts={hideAmounts}
               walletAddress={walletAddress}
+              testMoney={testnet}
               loading={pending.assets}
               unread={!allRead}
               pricing={pending.total}

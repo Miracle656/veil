@@ -29,11 +29,12 @@ export function PoolList({
       role="radiogroup"
       aria-labelledby="pools-list"
       className="veil-pools-list"
+      data-tour="pools-list"
       onPointerDown={() => (byHand.current = true)}
       onKeyDown={() => (byHand.current = false)}
     >
-      {pools.map(({ pool, sizeUsd, takeOutOnly }) => (
-        <label key={pool.id} className="veil-pool">
+      {pools.map(({ pool, sizeUsd, takeOutOnly }, i) => (
+        <label key={pool.id} className="veil-pool" data-tour={i === 0 ? 'pools-row' : undefined}>
           <input type="radio" name="pool" className="sr-only" checked={pool.id === chosen} onChange={() => onChoose(pool.id, byHand.current)} />
           <PoolCoins pool={pool} size={32} />
           <span className="veil-pool__words">

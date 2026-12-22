@@ -32,14 +32,18 @@ export function generateStaticParams() {
 /** The hero's parts come in one after another, `step` apart. */
 const enter = (step: number) => ({ '--d': step }) as CSSProperties
 
-/** The colour each one is told in: sand moves money, lilac is the agent. Perps is gold (PerpsPanel). */
-const GROUND: Record<string, string> = { 'cross-chain': 'on-sand', 'agent-limits': 'on-lilac', yield: 'on-teal' }
+/** The colour each one is told in: sand moves money, teal earns, lilac is the agent. Perps is gold (PerpsPanel). */
+const GROUND: Record<string, string> = { 'cross-chain': 'on-sand', 'agent-limits': 'on-lilac', yield: 'on-teal', pools: 'on-teal' }
 
 const BLOCK: Record<string, { title: string; mainnet?: string; text: string }> = {
   'cross-chain': {
     title: 'Nine test chains to come from',
     mainnet: 'Which chains are open',
     text: 'Pick the one your USDC is on. Circle destroys it there and issues it on Stellar, less its fee if you choose Fast.',
+  },
+  pools: {
+    title: 'What goes in, and what comes out',
+    text: 'You own a share of the pool, not the exact tokens you put in. What your share is made of moves with their prices.',
   },
   'agent-limits': {
     title: 'The wallet decides, not the agent',

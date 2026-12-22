@@ -19,6 +19,13 @@ before you assess or change any of that work.
   (`docs/CCTP_DEPOSIT.md`).
   `app/yield` is built for both networks and closed to the public on mainnet
   for now (`docs/YIELD_ROUTER.md`). `app/earn` follows it there.
+- `frontend/wallet/lib/defiTour.ts`: the words of the DeFi tour, which starts
+  the first time somebody switches to DeFi, and from "Show me around". Its stops
+  point at `data-tour` attributes: keep them when you change those screens. A
+  notice that stands in for a page, such as "Closed for now", carries
+  `data-tour-instead`, so that seeing it does not count as seeing the page. The
+  tour itself is in `components/tour/`. `components/defi/TryTestnet.tsx` is the
+  one way to testnet from a page on mainnet, and the tour points at it.
 - `frontend/wallet/lib/v2/`: the v2 wallet's client: testnet contract ids
   (`config.ts`), the fee payer and its policy, agent limits.
 - `contracts-v2/`: the v2 wallet's contracts, one crate each.
@@ -30,6 +37,10 @@ before you assess or change any of that work.
 - `contracts/`: the v1 contracts, deployed on mainnet and not upgradeable.
 - `sdk/`: invisible-wallet-sdk. `scripts/v2-testnet-e2e.ts` runs the v2
   contracts end to end on testnet with a software key.
+- `sdk/src/testnetFees.ts` (`@veil/testnet-fees` in the web wallet): how every
+  contract call gets its fee. Assemble with `assembleCall` and sign with
+  `signCall`, not with the Stellar SDK's own, which fails while testnet's
+  storage is dear. On mainnet both do what the Stellar SDK does.
 - `docs/`: one document per feature, each recording its testnet run with full
   transaction hashes. The owner keeps the hashes of what was tried with real
   money: never write them here, nor the owner's addresses. Design records are in

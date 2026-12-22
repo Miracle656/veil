@@ -51,6 +51,7 @@ import {
 import { beginTx, endTx } from '@/lib/txState'
 import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { TxLink } from '@/components/ui/Job'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 type Step = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed'
@@ -63,7 +64,10 @@ function naira(n: number): string {
   return `₦${n.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`
 }
 
-export default function BillsPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(BillsPage, <PageHeader title="Bills & airtime" />)
+
+function BillsPage() {
   const router = useRouter()
 
   const mainnetOnly = !isNairaNetwork()

@@ -290,7 +290,7 @@ offered, as turning USDC on would change nothing.
 | Its nonce is unused on Stellar (`MessageTransmitter.is_nonce_used`) | 200 `already-delivered`: nothing is sent, nothing is paid |
 | It has not expired (`expirationBlock`, a Stellar ledger) | 422: Circle must attest it again |
 | The simulation succeeds in enforce mode, as Veil's account signs only the fee | 422 |
-| The fee is at most 1 XLM | 422 |
+| The fee is at most 2,000 test XLM: storage on testnet can cost thousands of times what it does on mainnet (V2_FEE_RELAY.md) | 422 |
 | Limits: 30 deliveries an hour from one caller, 300 an hour from everyone, and 1,200 lookups an hour from one caller | 429 |
 | Pace: 6 questions at once from one caller and then 1 a second, and 15 calls to Circle at once from the server and then 5 a second | 503, `code: 'busy'`: the page keeps waiting, and asks again in a few seconds |
 
@@ -446,7 +446,7 @@ otherwise.
   XLM. If any of it fails, nothing is burned, and the page says why. For a
   pasted transfer, or one that had not arrived, the page asks with the same note
   before it has the wallet set up. "Not now" leaves everything as it was.
-- **At most 0.2 XLM per delivery** (1 XLM on testnet). Someone else's real
+- **At most 0.2 XLM per delivery** (2,000 on testnet, where it has no value). Someone else's real
   mainnet delivery ([below](#what-was-checked-on-mainnet-with-nothing-sent))
   was charged 0.0253765 XLM. Mainnet's Soroban fees are surge-priced, so the
   route bids 0.01 XLM for inclusion, as the wallet does there. The cap includes

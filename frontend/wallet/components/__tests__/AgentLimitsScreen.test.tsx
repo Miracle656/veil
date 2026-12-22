@@ -13,6 +13,7 @@ const mockShops = ['Cafe', 'Bookshop', 'Market'].map((name) => ({ name, address:
 const [cafe, bookshop] = mockShops
 const mockReceipt = { hash: 'ab'.repeat(32), feeXlm: 0.01, instructions: 0, txBytes: 0 }
 
+jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: async () => false }))
 jest.mock('../../lib/v2/passkey', () => ({
   walletPasskey: () => ({ credentialId: new Uint8Array(), publicKey: new Uint8Array(65), source: 'wallet' }),
   createTestPasskey: jest.fn(),

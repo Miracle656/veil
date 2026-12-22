@@ -37,6 +37,7 @@ jest.mock('../../lib/network', () => {
 
 // Only the words of lib/platformLimitation are used here, not what it reads of the wallet.
 jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn() }))
+jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: async () => false }))
 
 import OtherChainPage from '../../app/receive/other-chain/page'
 import { USDC_MAINNET_ISSUER, USDC_TESTNET_ISSUER } from '../../lib/assets'
@@ -524,7 +525,8 @@ describe('on mainnet', () => {
     expect(requests).toHaveBeenCalledWith('/api/cctp/deliver?network=mainnet', { cache: 'no-store' })
     expect(screen.queryByRole('region', { name: 'Your transfer' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Sent it, but it isn’t here?' })).toBeNull()
-    expect(screen.queryAllByRole('button')).toEqual([])
+    // The page's tour says so too. There is nothing else to press.
+    expect(screen.queryAllByRole('button').map((button) => button.textContent)).toEqual(['Show me around'])
     // Nor how it would go, as if it were open.
     expect(screen.queryByRole('list', { name: 'The way in' })).toBeNull()
     expect(screen.queryByText(/^Real USDC|You need no XLM/)).toBeNull()

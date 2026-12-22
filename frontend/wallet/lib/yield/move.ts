@@ -50,6 +50,7 @@ import { getFeePayerKeypair } from '../passkeySigner'
 import { rpcOptions } from '../rpcOptions'
 import { simulateRead } from '../sorobanRead'
 import { signAndSubmitSorobanXdr } from '../sorobanTx'
+import { technicalDetail } from '../txFailed'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 import { TX_VALID_SECONDS } from '../txValidity'
 import { checkPoolTransaction, type ExpectedPoolCall } from './check'
@@ -135,7 +136,7 @@ const POOL_WORDS: Record<string, string> = {
  * failed there moved nothing, and cost its fee.
  */
 function explainPool(err: unknown): Error {
-  const message = messageOf(err)
+  const message = technicalDetail(err)
   const words = POOL_WORDS[/(?:Error\(Contract, #|sceContract=)(\d+)/.exec(message)?.[1] ?? '']
   if (words === undefined) return err instanceof Error ? err : new Error(message)
   return new Error(`${words} ${message.startsWith('Simulation failed') ? 'Nothing was sent.' : 'The transaction failed on the network, so no USDC moved.'}`)
@@ -656,7 +657,7 @@ async function fundsToSpend(account: string): Promise<SpendingFunds> {
 }
 
 /** Whether the pool answered and refused. Anything else is a read that failed, and the withdrawal itself is left to find out. */
-const poolRefused = (err: unknown) => /Simulation failed|Nothing was sent/.test(messageOf(err))
+const poolRefused = (err: unknown) => /Simulation failed|Nothing was sent/.test(technicalDetail(err))
 
 /**
  * Before the passkey, for taking money out of a mainnet pool: that there is

@@ -14,7 +14,7 @@ import { renderToString } from 'react-dom/server'
 
 jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
-  return { notFound: jest.fn(), useRouter: () => router }
+  return { notFound: jest.fn(), useRouter: () => router, usePathname: () => '/', useSearchParams: () => new URLSearchParams() }
 })
 // The server's network is testnet, which it has no way to know better, and the browser's is mainnet.
 jest.mock('../../lib/network', () => {
@@ -42,7 +42,13 @@ jest.mock('../defi/PerpsShowcase', () => ({
   PerpsFees: () => null,
 }))
 
+import BillsPage from '../../app/bills/page'
+import BuyWithNairaPage from '../../app/buy-ngn/page'
 import DefiPage from '../../app/defi/page'
+import PayPerUsePage from '../../app/pay-per-use/page'
+import PerpsPage from '../../app/perps/page'
+import SendPage from '../../app/send/page'
+import SwapPage from '../../app/swap/page'
 import DefiFeaturePage from '../../app/defi/[feature]/page'
 import OtherChainPage from '../../app/receive/other-chain/page'
 import ReceivePage from '../../app/receive/page'
@@ -52,8 +58,21 @@ const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name
 
 const WALLET = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'
 const MAINNET_INFO = { relayer: 'G', network: 'mainnet', sources: [{ name: 'Base', domain: 6, fastFeeBps: 1.3 }] }
+/** Screens that read the network all through what they draw, and what each says on mainnet. */
+const drawnByNetwork: [string, React.ComponentType, RegExp][] = [
+  ['Perps', PerpsPage, /testnet only/],
+  ['Pay per use', PayPerUsePage, /testnet only/],
+  ['Send', SendPage, /Stellar Mainnet|Amount/],
+  ['Swap', SwapPage, /You pay/],
+  ['Buy with naira', BuyWithNairaPage, /Buy with naira/],
+  ['Bills', BillsPage, /Bills/],
+]
+
 /** What the boot script sets on <html> before React runs. */
 const KEPT = { theme: 'light', sidebar: 'collapsed', walletMode: 'defi' }
+
+// Perps draws its chart to the size of its box, which jsdom does not tell.
+Object.assign(globalThis, { ResizeObserver: class { observe() {} disconnect() {} } })
 
 let root: Root | undefined
 
@@ -98,6 +117,7 @@ const pages: [string, () => Promise<React.ReactElement>, string][] = [
   ['Bring in USDC', async () => <OtherChainPage />, 'Real USDC, 1 to 100 at a time'],
   ['Receive', async () => <ReceivePage />, 'Bring USDC from Base.'],
   ['the DeFi overview', async () => <DefiPage />, 'Cross-chain takes real USDC, to Veil wallets'],
+  ['Perps', async () => <PerpsPage />, 'Perps run on testnet only for now'],
   ['Cross-chain’s own page', () => DefiFeaturePage({ params: Promise.resolve({ feature: 'cross-chain' }) }), 'Which chains are open'],
 ]
 
@@ -105,6 +125,14 @@ it.each(pages)('%s: React keeps what the server wrote, and <html> keeps its sett
   const { complaints } = await openDirectly(await make())
   await waitFor(() => expect(document.body.textContent).toContain(onMainnet))
   expect(complaints).toEqual([])
+  expect({ ...document.documentElement.dataset }).toEqual(KEPT)
+})
+
+// Breaks: Basic | DeFi stands on Basic after a full load, because React drew the document again (error 418).
+it.each(drawnByNetwork)('%s: <html> keeps its settings whichever network the browser is on', async (_name, Page, says) => {
+  const { complaints } = await openDirectly(<Page />)
+  await waitFor(() => expect(document.body.textContent).toMatch(says))
+  expect(complaints.filter((said) => /hydrat|server/i.test(said))).toEqual([])
   expect({ ...document.documentElement.dataset }).toEqual(KEPT)
 })
 

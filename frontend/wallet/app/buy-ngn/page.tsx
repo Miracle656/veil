@@ -26,6 +26,7 @@ import { useRouter } from 'next/navigation'
 
 import { Card, PageHeader, Pending, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
 import { TxLink } from '@/components/ui/Job'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { ensureFeePayer } from '@/lib/feePayer'
 import {
   createOnrampOrder,
@@ -87,7 +88,10 @@ const COINS: { id: BuyWant; label: string }[] = [
   { id: 'xlm', label: 'XLM' },
 ]
 
-export default function BuyWithNairaPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(BuyWithNairaPage, <PageHeader title="Buy with naira" />)
+
+function BuyWithNairaPage() {
   const router = useRouter()
 
   const mainnetOnly = !isNairaNetwork()

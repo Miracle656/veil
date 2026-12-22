@@ -568,6 +568,10 @@ it('says no testnet words, whatever is on it', async () => {
   for (const open of [true, false]) {
     mockLine.open = open
     const { container, unmount } = await opened()
+    // Closed, it offers testnet, in one place. Nothing else says a word of it.
+    const offer = container.querySelector('.veil-to-testnet')
+    expect(offer === null).toBe(open)
+    offer?.remove()
     expect(container.textContent).not.toMatch(/test|DeFindex|Spectra|vault/i)
     unmount()
   }

@@ -31,7 +31,7 @@ export function Setup({
   onCreate: () => void
 }) {
   return (
-    <section aria-label="Set up" data-area="stage" className={`veil-panel veil-agent-stage ${wallet ? 'bg-card' : 'on-lilac'}`}>
+    <section aria-label="Set up" data-area="stage" data-tour={wallet ? undefined : 'agent-setup'} className={`veil-panel veil-agent-stage ${wallet ? 'bg-card' : 'on-lilac'}`}>
       {!testing && (
         <>
           <h2 className="veil-agent-title">An agent that pays only the shops you approve</h2>
@@ -44,7 +44,7 @@ export function Setup({
             Try it on testnet, with a wallet made for this visit. Your Veil wallet and its money are not touched, and
             closing the page forgets the test one.
           </p>
-          <div className="veil-agent-stage__go">
+          <div className="veil-agent-stage__go" data-tour="agent-begin">
             {hasWalletPasskey === null ? (
               <span className="skeleton h-[52px] w-[204px] !rounded-pill" aria-hidden="true" />
             ) : (
@@ -98,7 +98,7 @@ export function Setup({
               ? 'Veil pays the network fees, so the wallet never spends XLM on them.'
               : 'This server does not pay fees, so a test account pays them.'}
           </p>
-          <div className="veil-agent-stage__go">
+          <div className="veil-agent-stage__go" data-tour="agent-begin">
             <Act id="wallet" busy={busy} variant="primary" onClick={onCreate}>
               Create the test wallet
             </Act>

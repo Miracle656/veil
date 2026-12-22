@@ -36,6 +36,7 @@ import { invokeAsFeePayer, invokeAsWallet, type AuthEntrySigner } from './wallet
 import { fetchContractOrigin, isWrongPlatformOrigin } from './platformLimitation'
 import { ensureWalletDeployed } from './walletDeployment'
 import { getNetwork } from './network'
+import { technicalDetail } from './txFailed'
 import { probeAccount, simulateRead } from './sorobanRead'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
@@ -517,7 +518,7 @@ export const NAME_ERROR_MESSAGES: Record<number, string> = {
 
 /** Pull `Error(Contract, #N)` out of a thrown Soroban error, if present. */
 export function nameErrorMessage(err: unknown): string | null {
-  const text = err instanceof Error ? err.message : String(err ?? '')
+  const text = technicalDetail(err)
   const match = /Error\(Contract, #(\d+)\)/.exec(text)
   if (!match) return null
   return NAME_ERROR_MESSAGES[Number(match[1])] ?? null
