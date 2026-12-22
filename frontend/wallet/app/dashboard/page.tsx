@@ -428,7 +428,7 @@ function DashboardPageContent() {
           >
             {listed(inWallet)} {inWallet.length > 1 ? 'are' : 'is'} in this wallet&apos;s own address.{' '}
             {elsewhere === 'android-app'
-              ? 'You made this wallet in the Veil app on Android, so only the app can move money out of it. Open it on your phone and tap Send. Your balance here counts this too.'
+              ? 'The Veil app on Android set this wallet up on Stellar, so only the app can move money out of it. Open it on your phone and tap Send. Your balance here counts this too.'
               : elsewhere === 'another-passkey'
                 ? ANOTHER_PASSKEY_MESSAGE
                 : otherSettingsMessage(walletAddress!)}

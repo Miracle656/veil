@@ -8,7 +8,7 @@ export const NOT_SHOWN: Readonly<Record<Exclude<WalletSetup, 'this-website'> | '
   reading: 'Checking your wallet on Stellar…',
   'not-set-up': 'Your contract address is not ready yet. Receive with your spending address.',
   'android-app':
-    'This wallet was made in the Android app, which shows its contract address. Here, receive with your spending address.',
+    'This wallet was set up by the Android app, which shows its contract address. Here, receive with your spending address.',
   'another-passkey': ANOTHER_PASSKEY_MESSAGE,
   'other-settings':
     "Do not send money to this wallet's contract address. Receive with your spending address instead.",

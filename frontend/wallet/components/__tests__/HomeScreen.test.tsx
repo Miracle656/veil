@@ -148,7 +148,7 @@ describe("money in the wallet's own address, on mainnet", () => {
     complete: true,
   })
   const PHONE =
-    "0.99987 USDC and 1.0097655 XLM are in this wallet's own address. You made this wallet in the Veil app on Android, " +
+    "0.99987 USDC and 1.0097655 XLM are in this wallet's own address. The Veil app on Android set this wallet up on Stellar, " +
     'so only the app can move money out of it. Open it on your phone and tap Send. Your balance here counts this too.'
   const moves = () => screen.queryAllByRole('button', { name: /to spending wallet/ })
   beforeEach(() => {
