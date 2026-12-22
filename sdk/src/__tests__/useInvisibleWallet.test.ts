@@ -774,29 +774,51 @@ describe('useInvisibleWallet', () => {
       )
     })
 
-    it('registers a new credential, preserves the wallet address, and stores the new key', async () => {
+    // rotate_signer needs the wallet's own authorisation. A simulation that asks
+    // for none would mean submitting an unsigned change (and overwriting local
+    // storage on a broken flow). The full signed rotation path, with real XDR
+    // and enforce-mode re-simulation, is covered in passkeyResimulation.test.ts.
+    it('refuses to submit rotate_signer and preserves stored keys when the simulation asks for no wallet authorisation', async () => {
       mockCredentialsCreate.mockResolvedValueOnce(makeMockRegistrationCredential())
+
+      const sendTransaction = jest.fn()
+      jest.mocked(SorobanRpc.Server).mockImplementationOnce(
+        () =>
+          ({
+            getAccount: jest.fn().mockResolvedValue({
+              accountId:      () => 'GPUBKEY',
+              sequenceNumber: () => '0',
+            }),
+            getContractData:     jest.fn().mockResolvedValue({}),
+            simulateTransaction: jest.fn().mockResolvedValue({
+              result: { retval: {} },
+              minResourceFee: '0',
+              transactionData: {},
+              events: [],
+              latestLedger: 1,
+            }),
+            sendTransaction,
+            getTransaction:  jest.fn().mockResolvedValue({ status: 'SUCCESS' }),
+          }) as any,
+      )
 
       const { result } = renderHook(() => useInvisibleWallet(CONFIG))
       await act(async () => {}) // flush mount effect so the stored address is picked up
 
       const signer = mockSigner('GUSER')
 
-      let rotateResult!: Awaited<ReturnType<typeof result.current.rotateSigner>>
       await act(async () => {
-        rotateResult = await result.current.rotateSigner(signer, 'new-device')
+        await expect(
+          result.current.rotateSigner(signer, 'new-device')
+        ).rejects.toThrow('did not ask for authorisation')
       })
 
-      // A brand-new WebAuthn credential was registered.
       expect(mockCredentialsCreate).toHaveBeenCalledTimes(1)
-      // The wallet address (and therefore balances) is unchanged.
-      expect(rotateResult.walletAddress).toBe('CEXISTING_WALLET')
+      expect(sendTransaction).not.toHaveBeenCalled()
+      // Wallet address and stored key must remain untouched when authorisation fails.
       expect(result.current.address).toBe('CEXISTING_WALLET')
-      // A new 65-byte uncompressed P-256 key was produced.
-      expect(rotateResult.newPublicKeyBytes).toHaveLength(65)
-      // Storage now holds the new public key, not the old one.
-      expect(localStorage.getItem('invisible_wallet_public_key')).not.toBe('aabbcc')
-      expect(result.current.error).toBeNull()
+      expect(localStorage.getItem('invisible_wallet_public_key')).toBe('aabbcc')
+      expect(localStorage.getItem('invisible_wallet_key_id')).toBe('bW9jay1jcmVkZW50aWFsLWlk')
     })
 
     it('throws when there is no existing public key in storage', async () => {

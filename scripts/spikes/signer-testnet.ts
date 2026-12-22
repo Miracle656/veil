@@ -19,17 +19,17 @@
  * with type webauthn.get, the challenge and the origin). The wallet contract
  * verifies that signature with secp256r1 like any other passkey.
  *
- * Step 3 currently FAILS, on main as well as on this branch, with
- * invokeHostFunctionResourceLimitExceeded. sendPayment simulates before the
- * passkey signs and submits without simulating again, so the resources do not
- * cover verifying the passkey signature. That is a separate, existing SDK bug,
- * not part of #1312. The apps' own send paths do not use sendPayment.
+ * Step 3 used to fail with invokeHostFunctionResourceLimitExceeded: sendPayment
+ * simulated before the passkey signed and submitted without simulating again,
+ * so the resources did not cover verifying the passkey signature. Since #1567
+ * the SDK simulates the signed transaction again (enforce mode) and submits
+ * what that simulation assembled, so step 3 prints a send hash.
  *
  * Swap is not covered: no SDK function swaps. The apps swap with their own
  * code and reach the SDK only through deploy, which step 1 covers.
  *
  * Usage (testnet only, keys are random and funded by friendbot):
- *   cd sdk && NODE_PATH=node_modules npx ts-node --transpile-only ../scripts/spikes/signer-testnet.ts
+ *   cd sdk && NODE_PATH=node_modules npx tsx ../scripts/spikes/signer-testnet.ts
  */
 
 import { createHash, generateKeyPairSync, sign as nodeSign, randomBytes } from 'crypto';

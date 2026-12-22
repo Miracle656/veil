@@ -636,6 +636,62 @@ function resolveSponsor(config: WalletConfig): ResolvedSigner | null {
 }
 
 /**
+ * Rebuild a Soroban invocation transaction carrying signed authorisation
+ * entries so a second simulation runs in enforce mode (verifying `__check_auth`
+ * and sizing the footprint and resource budget for it).
+ *
+ * Preserves the source account, exact sequence number, memo, preconditions, and
+ * classic fee (stripping any prior Soroban resource fee so assembling the
+ * enforce-mode simulation does not double-count it).
+ */
+function withSignedAuth(
+    tx: Transaction,
+    authEntries: xdr.SorobanAuthorizationEntry[],
+    refreshTimeoutSeconds?: number,
+): Transaction {
+    const invoke = tx.operations[0] as Operation.InvokeHostFunction | undefined;
+    if (!invoke || invoke.type !== 'invokeHostFunction') {
+        throw new Error(
+            'Cannot attach authorisation entries to a transaction without an invokeHostFunction operation.'
+        );
+    }
+
+    let classicFee = BigInt(tx.fee);
+    const envelope = tx.toEnvelope();
+    const rawSorobanData = envelope.switch() === xdr.EnvelopeType.envelopeTypeTx()
+        ? envelope.v1().tx().ext().value()
+        : undefined;
+    if (rawSorobanData) {
+        const priorResourceFee = rawSorobanData.resourceFee().toBigInt();
+        if (classicFee - priorResourceFee > 0n) {
+            classicFee -= priorResourceFee;
+        }
+    }
+
+    const opts: NonNullable<Parameters<typeof TransactionBuilder.cloneFrom>[1]> = {
+        fee: classicFee.toString(),
+        networkPassphrase: tx.networkPassphrase,
+    };
+    if (refreshTimeoutSeconds !== undefined) {
+        opts.timebounds = {
+            minTime: 0,
+            maxTime: Math.floor(Date.now() / 1000) + refreshTimeoutSeconds,
+        };
+    }
+
+    const builder = TransactionBuilder.cloneFrom(tx, opts);
+    builder.clearOperations();
+    builder.addOperation(
+        Operation.invokeHostFunction({
+            func: invoke.func,
+            auth: authEntries,
+            source: invoke.source,
+        })
+    );
+    return builder.build();
+}
+
+/**
  * Sign `tx` as `signer` (a callback signer, or a deprecated Keypair/secret) and,
  * when a sponsor is configured, wrap it in a fee-bump signed by the sponsor.
  */
@@ -1346,9 +1402,9 @@ export class InvisibleWalletCore {
         sim: SorobanRpc.Api.SimulateTransactionSuccessResponse,
         server: SorobanRpc.Server,
         simulated: Transaction,
-    ): Promise<void> {
+    ): Promise<number> {
         const authEntries = sim.result?.auth;
-        if (!authEntries) return;
+        if (!authEntries || authEntries.length === 0) return 0;
 
         const walletAddress = this.requireAddress();
         const allowed = hostFunctionCalls(simulated);
@@ -1362,6 +1418,7 @@ export class InvisibleWalletCore {
         // needs neither a nonce nor a ledger.
         const nonces = new Map<string, bigint>();
         let latestLedger: number | undefined;
+        let signedCount = 0;
 
         for (const parsed of authEntries) {
             const cred = parsed.credentials();
@@ -1410,7 +1467,10 @@ export class InvisibleWalletCore {
                     })
                 )
             );
+            signedCount += 1;
         }
+
+        return signedCount;
     }
 
     /**
@@ -1437,67 +1497,101 @@ export class InvisibleWalletCore {
     }
 
     /**
-     * Submit a call the wallet contract authorises on ITSELF
-     * (`current_contract_address().require_auth()`), with the stored passkey.
+     * Prepare a passkey-gated Soroban transaction in the order Soroban's host
+     * requires:
      *
-     * The order matters and is the one the mobile wallet proved on mainnet:
-     * simulate in recording mode to learn the auth entries, sign them, rebuild
-     * the transaction carrying the signed entries, then re-simulate in enforce
-     * mode so the footprint covers the storage `__check_auth` reads. Assembling
-     * the recording-mode simulation instead leaves those reads out.
+     * 1. Simulate in recording mode to discover the auth entries.
+     * 2. Validate and sign wallet address credentials with the stored passkey.
+     * 3. Rebuild the transaction carrying the signed entries (preserving the
+     *    sequence number, memo, and preconditions).
+     * 4. Re-simulate in enforce mode so the footprint and resource budget cover
+     *    everything `__check_auth` reads and spends (stored signer, nonce,
+     *    P-256 verification).
+     * 5. Assemble from the enforce-mode simulation.
      *
-     * `onSubmitted` fires once the network has accepted the transaction, which
-     * is the line between "definitely did not happen" and "may have happened".
+     * Assembling the recording-mode simulation instead leaves `__check_auth`'s
+     * storage reads and CPU out, causing `INVOKE_HOST_FUNCTION_RESOURCE_LIMIT_EXCEEDED`
+     * on chain.
      */
-    private async submitSelfAuthorizedCall(
-        signer: SignerInput,
-        operation: xdr.Operation,
-        onSubmitted?: () => void,
-    ): Promise<SorobanRpc.Api.GetTransactionResponse> {
-        const { rpcUrl, networkPassphrase } = this.config;
-        const server = new SorobanRpc.Server(rpcUrl);
-        const feePayer = resolveSigner(signer).publicKey;
+    private async prepareAuthorizedTransaction(
+        tx: Transaction | FeeBumpTransaction,
+        server: SorobanRpc.Server,
+        options?: {
+            requireAuth?: boolean;
+            addlResources?: SorobanRpc.Server.ResourceLeeway;
+            refreshTimeoutSeconds?: number;
+        },
+    ): Promise<Transaction> {
+        // A fee bump carries no operations of its own; the calls being
+        // authorised are the inner transaction's, so that is what entries are
+        // checked against and attached to.
+        const inner = 'innerTransaction' in tx ? tx.innerTransaction : tx;
 
-        const recording = new TransactionBuilder(await server.getAccount(feePayer), {
-            fee: BASE_FEE,
-            networkPassphrase,
-        })
-            .addOperation(operation)
-            .setTimeout(30)
-            .build();
-
-        const sim = await server.simulateTransaction(recording);
+        const sim = options?.addlResources
+            ? await server.simulateTransaction(tx, options.addlResources)
+            : await server.simulateTransaction(tx);
         if (SorobanRpc.Api.isSimulationError(sim)) {
             throw new Error(`Simulation failed: ${sim.error}`);
         }
         const success = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse;
         const authEntries = success.result?.auth ?? [];
-        if (authEntries.length === 0) {
-            throw new Error('The wallet contract did not ask for authorisation; refusing to submit an unsigned change.');
+
+        const signedCount = await this.authorizeEntries(success, server, inner);
+        if (signedCount === 0) {
+            if (options?.requireAuth) {
+                throw new Error(
+                    'The wallet contract did not ask for authorisation; refusing to submit an unsigned change.'
+                );
+            }
+            return SorobanRpc.assembleTransaction(tx, success).build();
         }
-        await this.authorizeEntries(success, server, recording);
 
-        const invoke = recording.operations[0] as Operation.InvokeHostFunction;
-        const signed = new TransactionBuilder(await server.getAccount(feePayer), {
-            fee: BASE_FEE,
-            networkPassphrase,
-        })
-            .addOperation(
-                Operation.invokeHostFunction({
-                    func: invoke.func,
-                    auth: authEntries,
-                    source: invoke.source,
-                })
-            )
-            .setTimeout(30)
-            .build();
-
-        const enforce = await server.simulateTransaction(signed);
+        const signed = withSignedAuth(inner, authEntries, options?.refreshTimeoutSeconds);
+        const enforce = options?.addlResources
+            ? await server.simulateTransaction(signed, options.addlResources)
+            : await server.simulateTransaction(signed);
         if (SorobanRpc.Api.isSimulationError(enforce)) {
             throw new Error(`Simulation failed: ${enforce.error}`);
         }
 
-        const assembled = SorobanRpc.assembleTransaction(signed, enforce).build();
+        return SorobanRpc.assembleTransaction(signed, enforce).build();
+    }
+
+    /**
+     * Build, passkey-authorise, re-simulate in enforce mode, sign for
+     * submission, submit, and await confirmation for a passkey-gated contract
+     * call (`sendPayment`, `addSigner`, `removeSigner`, `setGuardian`,
+     * `rotateSigner`, `approve`).
+     *
+     * `onSubmitted` fires once the network has accepted the transaction, which
+     * is the line between "definitely did not happen" and "may have happened".
+     */
+    private async submitAuthorizedCall(
+        signer: SignerInput,
+        operation: xdr.Operation,
+        options?: {
+            memo?: Memo;
+            onSubmitted?: () => void;
+        },
+    ): Promise<{ hash: string; txResult: SorobanRpc.Api.GetTransactionResponse }> {
+        const { rpcUrl, networkPassphrase } = this.config;
+        const server = new SorobanRpc.Server(rpcUrl);
+        const feePayer = resolveSigner(signer).publicKey;
+
+        const builder = new TransactionBuilder(await server.getAccount(feePayer), {
+            fee: BASE_FEE,
+            networkPassphrase,
+        }).addOperation(operation);
+
+        if (options?.memo !== undefined) {
+            builder.addMemo(options.memo);
+        }
+
+        const recording = builder.setTimeout(30).build();
+        const assembled = await this.prepareAuthorizedTransaction(recording, server, {
+            requireAuth: true,
+            refreshTimeoutSeconds: 30,
+        });
         const submissionTx = await signForSubmission(assembled, signer, this.config);
 
         const sendResult = await server.sendTransaction(submissionTx);
@@ -1506,13 +1600,13 @@ export class InvisibleWalletCore {
                 `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
             );
         }
-        onSubmitted?.();
+        options?.onSubmitted?.();
 
         const txResult = await waitForTransaction(server, sendResult.hash);
         if (txResult.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
             throw new Error(`Transaction failed with status: ${txResult.status}`);
         }
-        return txResult;
+        return { hash: sendResult.hash, txResult };
     }
 
     // ── getNonce ──────────────────────────────────────────────────────────────
@@ -1598,7 +1692,7 @@ export class InvisibleWalletCore {
             'add_signer',
             nativeToScVal(newPublicKeyBytes, { type: 'bytes' })
         );
-        const txResult = await this.submitSelfAuthorizedCall(signer, operation, onSubmitted);
+        const { txResult } = await this.submitAuthorizedCall(signer, operation, { onSubmitted });
 
         let signerIndex = 0;
         if ('returnValue' in txResult && txResult.returnValue) {
@@ -1820,7 +1914,7 @@ export class InvisibleWalletCore {
                 'remove_signer',
                 nativeToScVal(signerIndex, { type: 'u32' })
             );
-            await this.submitSelfAuthorizedCall(signer, operation);
+            await this.submitAuthorizedCall(signer, operation);
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
             this.setError(message);
@@ -1836,53 +1930,15 @@ export class InvisibleWalletCore {
         signer: SignerInput,
         guardianAddress: string
     ): Promise<void> => {
-        const { rpcUrl, networkPassphrase } = this.config;
-
         this.setIsPending(true);
         this.setError(null);
         try {
             const address = this.requireAddress();
-
-            const server = new SorobanRpc.Server(rpcUrl);
-            const walletContract = new Contract(address);
-            const sourceAccount = await server.getAccount(resolveSigner(signer).publicKey);
-
-            const tx = new TransactionBuilder(sourceAccount, {
-                fee: BASE_FEE,
-                networkPassphrase,
-            })
-                .addOperation(
-                    walletContract.call(
-                        'set_guardian',
-                        nativeToScVal(guardianAddress, { type: 'address' })
-                    )
-                )
-                .setTimeout(30)
-                .build();
-
-            const sim = await server.simulateTransaction(tx);
-            if (SorobanRpc.Api.isSimulationError(sim)) {
-                throw new Error(`Simulation failed: ${sim.error}`);
-            }
-
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
-
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
-
-            const submissionTx = await signForSubmission(assembled, signer, this.config);
-
-            const sendResult = await server.sendTransaction(submissionTx);
-            if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
-            }
-
-            const txResult = await waitForTransaction(server, sendResult.hash);
-            if (txResult.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-                throw new Error(`Transaction failed with status: ${txResult.status}`);
-            }
-
+            const operation = new Contract(address).call(
+                'set_guardian',
+                nativeToScVal(guardianAddress, { type: 'address' })
+            );
+            await this.submitAuthorizedCall(signer, operation);
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
             this.setError(message);
@@ -1899,7 +1955,6 @@ export class InvisibleWalletCore {
         username?: string,
         options?: RegisterOptions
     ): Promise<RotateSignerResult> => {
-        const { rpcUrl, networkPassphrase } = this.config;
         const store = this.store;
 
         this.setIsPending(true);
@@ -1958,50 +2013,16 @@ export class InvisibleWalletCore {
                 }
             }
 
-            // 2. Build the rotate_signer(old, new) call against the wallet contract.
-            const server = new SorobanRpc.Server(rpcUrl);
-            const walletContract = new Contract(address);
-            const sourceAccount = await server.getAccount(resolveSigner(signer).publicKey);
-
-            const tx = new TransactionBuilder(sourceAccount, {
-                fee: BASE_FEE,
-                networkPassphrase,
-            })
-                .addOperation(
-                    walletContract.call(
-                        'rotate_signer',
-                        nativeToScVal(oldPublicKeyBytes, { type: 'bytes' }),
-                        nativeToScVal(newPublicKeyBytes, { type: 'bytes' })
-                    )
-                )
-                .setTimeout(30)
-                .build();
-
-            const sim = await server.simulateTransaction(tx);
-            if (SorobanRpc.Api.isSimulationError(sim)) {
-                throw new Error(`Simulation failed: ${sim.error}`);
-            }
-
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
-
-            // 3. Authorize the rotation with the CURRENT passkey. signAuthEntry reads
-            //    the still-current credential from storage, so this must run before we
-            //    persist the new credential below.
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
-
-            const submissionTx = await signForSubmission(assembled, signer, this.config);
-
-            const sendResult = await server.sendTransaction(submissionTx);
-            if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
-            }
-
-            const txResult = await waitForTransaction(server, sendResult.hash);
-            if (txResult.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-                throw new Error(`Transaction failed with status: ${txResult.status}`);
-            }
+            // 2. Build, authorise with the CURRENT passkey, re-simulate in
+            //    enforce mode, and submit rotate_signer(old, new). signAuthEntry
+            //    reads the still-current credential from storage, so this must
+            //    run before we persist the new credential below.
+            const operation = new Contract(address).call(
+                'rotate_signer',
+                nativeToScVal(oldPublicKeyBytes, { type: 'bytes' }),
+                nativeToScVal(newPublicKeyBytes, { type: 'bytes' })
+            );
+            await this.submitAuthorizedCall(signer, operation);
 
             // 4. Rotation confirmed on-chain — the new credential is now the active
             //    signer. Persist it; the wallet address is intentionally untouched.
@@ -2242,61 +2263,29 @@ export class InvisibleWalletCore {
         token?: string,
         memo?: string,
     ): Promise<{ transactionHash: string; status: 'PENDING' | 'SUCCESS' | 'FAILED' }> => {
-        const { rpcUrl, networkPassphrase } = this.config;
+        const { networkPassphrase } = this.config;
 
         this.setIsPending(true);
         this.setError(null);
         try {
             const address = this.requireAddress();
-
-
             const contractAddress = token ?? Asset.native().contractId(networkPassphrase);
-            const tokenContract = new Contract(contractAddress);
             const amountValue = typeof amount === 'bigint'
                 ? amount
                 : BigInt(Math.round(amount));
 
-            const server = new SorobanRpc.Server(rpcUrl);
-            const sourceAccount = await server.getAccount(resolveSigner(signer).publicKey);
-            const txBuilder = new TransactionBuilder(sourceAccount, {
-                fee: BASE_FEE,
-                networkPassphrase,
-            })
-                .addOperation(tokenContract.call(
-                    'transfer',
-                    nativeToScVal(address, { type: 'address' }),
-                    nativeToScVal(to, { type: 'address' }),
-                    nativeToScVal(amountValue, { type: 'i128' }),
-                ));
+            const operation = new Contract(contractAddress).call(
+                'transfer',
+                nativeToScVal(address, { type: 'address' }),
+                nativeToScVal(to, { type: 'address' }),
+                nativeToScVal(amountValue, { type: 'i128' }),
+            );
 
-            if (memo !== undefined) {
-                txBuilder.addMemo(Memo.text(String(memo)));
-            }
+            const { hash } = await this.submitAuthorizedCall(signer, operation, {
+                memo: memo !== undefined ? Memo.text(String(memo)) : undefined,
+            });
 
-            const tx = txBuilder.setTimeout(30).build();
-            const sim = await server.simulateTransaction(tx);
-            if (SorobanRpc.Api.isSimulationError(sim)) {
-                throw new Error(`Simulation failed: ${sim.error}`);
-            }
-
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
-
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
-
-            const submissionTx = await signForSubmission(assembled, signer, this.config);
-            const sendResult = await server.sendTransaction(submissionTx);
-            if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
-            }
-
-            const txResult = await waitForTransaction(server, sendResult.hash);
-            if (txResult.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-                throw new Error(`Transaction failed with status: ${txResult.status}`);
-            }
-
-            return { transactionHash: sendResult.hash, status: 'SUCCESS' };
+            return { transactionHash: hash, status: 'SUCCESS' };
 
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
@@ -2371,50 +2360,15 @@ export class InvisibleWalletCore {
         amount: number | bigint,
         expiry?: number | bigint
     ): Promise<void> => {
-        const { rpcUrl, networkPassphrase } = this.config;
-
         this.setIsPending(true);
         this.setError(null);
         try {
             const address = this.requireAddress();
-
-            const server = new SorobanRpc.Server(rpcUrl);
-            const walletContract = new Contract(address);
-            const sourceAccount = await server.getAccount(resolveSigner(signer).publicKey);
-
-            const tx = new TransactionBuilder(sourceAccount, {
-                fee: BASE_FEE,
-                networkPassphrase,
-            })
-                .addOperation(
-                    walletContract.call('approve', ...encodeApproveArgs(spender, token, amount, expiry))
-                )
-                .setTimeout(30)
-                .build();
-
-            const sim = await server.simulateTransaction(tx);
-            if (SorobanRpc.Api.isSimulationError(sim)) {
-                throw new Error(`Simulation failed: ${sim.error}`);
-            }
-
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
-
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
-
-            const submissionTx = await signForSubmission(assembled, signer, this.config);
-
-            const sendResult = await server.sendTransaction(submissionTx);
-            if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
-            }
-
-            const txResult = await waitForTransaction(server, sendResult.hash);
-            if (txResult.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-                throw new Error(`Transaction failed with status: ${txResult.status}`);
-            }
-
+            const operation = new Contract(address).call(
+                'approve',
+                ...encodeApproveArgs(spender, token, amount, expiry)
+            );
+            await this.submitAuthorizedCall(signer, operation);
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
             this.setError(message);
@@ -2469,16 +2423,9 @@ export class InvisibleWalletCore {
             signTransaction: async (xdrString) => {
                 const rpc = new SorobanRpc.Server(this.config.rpcUrl);
                 const tx = TransactionBuilder.fromXDR(xdrString, this.config.networkPassphrase);
-                // A fee bump carries no operations of its own; the calls being
-                // authorised are the inner transaction's, so that is what the
-                // entries have to be checked against.
-                const inner = 'innerTransaction' in tx ? tx.innerTransaction : tx;
-                const sim = await rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any);
-                if (SorobanRpc.Api.isSimulationError(sim)) {
-                    throw new Error(`Simulation failed: ${sim.error}`);
-                }
-                await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, rpc, inner);
-                const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+                const assembled = await this.prepareAuthorizedTransaction(tx, rpc, {
+                    addlResources: { cpuInstructions: 5_000_000 },
+                });
                 return assembled.toXDR();
             },
             signAuthPayload: async (payloadHash: Uint8Array) => {
