@@ -67,8 +67,8 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
       <span style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
         <StellarIdenticon address={tx.counterparty} />
         <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-          <span style={{ fontSize: '14px', fontWeight: 500 }}>{label(tx)}</span>
-          <span className="vw-meta">{displayParty}</span>
+          <span style={{ fontSize: '14px', fontWeight: 500, overflowWrap: 'anywhere' }}>{tx.deposit ?? label(tx)}</span>
+          <span className="vw-meta">{tx.deposit && 'From '}{displayParty}</span>
         </span>
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', flexShrink: 0 }}>

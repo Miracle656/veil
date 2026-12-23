@@ -584,10 +584,11 @@ function DashboardPageContent() {
             ) : recent.map((tx) => (
               <Row key={tx.id} onClick={() => setSelectedTx(tx)}>
                 <span className="grid gap-0.5 min-w-0">
-                  <span className="font-semibold">
-                    {tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swapped' : 'Received'}
+                  <span className="font-semibold [overflow-wrap:anywhere]">
+                    {tx.deposit ?? (tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swapped' : 'Received')}
                   </span>
                   <span className="vw-meta">
+                    {tx.deposit && 'From '}
                     {tx.counterparty.length > 12
                       ? tx.counterparty.slice(0, 6) + '…' + tx.counterparty.slice(-6)
                       : tx.counterparty}
