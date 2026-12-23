@@ -1,0 +1,44 @@
+/* A pay link's page (app/pay). It stands outside the menu, for somebody with no
+   wallet: the state and the button in the one block of colour, and the other
+   ways to pay beside it, or under it on a phone. */
+
+/* The visitor's own network is not the link's. The page names the link's itself. */
+body:has(.veil-paylink) .veil-testnet { display: none; }
+
+/* The amount is in the title and can have twenty digits. --chars is how many
+   letters its longest line has, and this makes that line fit its column: the
+   page, or what the block of colour leaves of it (as .veil-job has them). */
+.veil-paylink .veil-job .veil-shout { font-size: clamp(1.375rem, calc(100cqi / (var(--chars) * 0.47 + 0.95)), 3.75rem); overflow-wrap: anywhere; }
+@container (min-width: 860px) {
+  .veil-paylink .veil-job .veil-shout { font-size: clamp(1.375rem, calc((100cqi - 460px - 56px) / (var(--chars) * 0.47 + 0.95)), 8.25rem); }
+}
+
+.veil-paylink .veil-form p { overflow-wrap: anywhere; }
+.veil-paylink .veil-form h2 { outline: none; }
+.veil-paylink q { font-weight: 600; }
+
+/* What came in: how much, from whom, and where to see it. */
+.veil-paylink__came { display: grid; border-block: 1px solid var(--line); list-style: none; font-size: 0.9375rem; line-height: 1.5; }
+.veil-paylink__came > li { display: grid; justify-items: start; gap: 4px; padding: 14px 0; }
+.veil-paylink__came > li + li { border-top: 1px solid var(--line); }
+.veil-paylink__came strong { font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
+.veil-paylink__came .veil-link { margin-top: 4px; font-size: 0.9375rem; }
+.veil-form__part > .veil-paylink__came { border-block: 0; }
+
+/* The steps of a payment with test money. */
+.veil-paylink__steps { display: grid; gap: 14px; list-style: none; }
+.veil-paylink__steps > li { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+.veil-paylink__steps > li > span:first-child { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border: 1.5px solid var(--edge); border-radius: 50%; font-size: 0.875rem; font-weight: 600; }
+.veil-paylink__steps > li[data-state] { color: var(--fg); font-weight: 600; }
+.veil-paylink__steps > li[data-state='now'] > span:first-child { border-color: transparent; }
+.veil-paylink__steps > li[data-state='done'] > span:first-child { border-color: var(--accent); background: var(--accent); color: var(--accent-on); }
+
+/* The other ways. */
+.veil-paylink .veil-point { grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 16px; }
+.veil-paylink .veil-point > .veil-small > strong { font-weight: 600; color: var(--fg); }
+.veil-paylink__address { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; width: 100%; }
+.veil-paylink__address > div:last-child { display: grid; justify-items: start; gap: 16px; flex: 1 1 15rem; min-width: 0; }
+.veil-paylink__qr { padding: 14px; border-radius: 18px; background: #FFFFFF; }
+.veil-paylink__qr svg { display: block; width: 200px; max-width: 100%; height: auto; }
+.veil-paylink .veil-address { font-size: 1.125rem; font-weight: 600; }
+.veil-paylink__command { width: 100%; padding: 16px 18px; border-radius: 18px; background: var(--card); font-family: var(--font-inconsolata), Inconsolata, monospace; font-size: 0.9375rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
