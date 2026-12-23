@@ -11,6 +11,7 @@
 
 import { forgetOnrampOrder, loadOnrampOrder, rememberOnrampOrder } from '../onramp';
 import type { OnrampOrder } from '../onramp';
+import { LATE_CHECK_GRACE_MS } from '../onrampOrderState';
 
 jest.mock('../walletStore', () => ({ getWalletAddress: jest.fn(async () => null) }));
 
@@ -45,14 +46,64 @@ describe('loadOnrampOrder', () => {
     });
   });
 
-  // Restoring a dead order is worse than losing it: it tells someone to pay an
-  // account that has stopped accepting payment.
-  it('refuses an expired order and clears it', async () => {
+  // Restoring a dead unpaid order is worse than losing it: it tells someone to
+  // pay an account that has stopped accepting payment.
+  it('refuses an unpaid expired order and clears it', async () => {
     await rememberOnrampOrder({ ...ORDER, expiresAt: new Date(Date.now() - 1000).toISOString() });
 
     await expect(loadOnrampOrder()).resolves.toBeNull();
     // Cleared on the way out, so the next launch does not re-read it.
     await expect(loadOnrampOrder()).resolves.toBeNull();
+  });
+
+  // When the user already tapped "I've sent the transfer", dropping the order
+  // loses their order reference across a restart. Keep it during and after the
+  // extra checking window until they complete or explicitly dismiss it.
+  it('retains a paid-claimed order past expiresAt during the bounded grace window', async () => {
+    const paidOrder: OnrampOrder = {
+      ...ORDER,
+      paidClaimed: true,
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    await rememberOnrampOrder(paidOrder);
+
+    await expect(loadOnrampOrder()).resolves.toMatchObject({
+      orderId: 'ofr_123',
+      paidClaimed: true,
+      expiresAt: paidOrder.expiresAt,
+    });
+  });
+
+  it('retains a paid-claimed order after the extra window so the user does not lose their reference on reopen', async () => {
+    const stalePaidOrder: OnrampOrder = {
+      ...ORDER,
+      paidClaimed: true,
+      expiresAt: new Date(Date.now() - LATE_CHECK_GRACE_MS - 60_000).toISOString(),
+    };
+    await rememberOnrampOrder(stalePaidOrder);
+
+    await expect(loadOnrampOrder()).resolves.toMatchObject({
+      orderId: 'ofr_123',
+      paidClaimed: true,
+      expiresAt: stalePaidOrder.expiresAt,
+    });
+  });
+
+  it('retains a paid-claimed order that ended in failed or unconfirmed across restarts', async () => {
+    const failedPaidOrder: OnrampOrder = {
+      ...ORDER,
+      paidClaimed: true,
+      terminalStep: 'failed',
+      status: 'failed',
+      expiresAt: new Date(Date.now() - LATE_CHECK_GRACE_MS - 60_000).toISOString(),
+    };
+    await rememberOnrampOrder(failedPaidOrder);
+
+    await expect(loadOnrampOrder()).resolves.toMatchObject({
+      orderId: 'ofr_123',
+      paidClaimed: true,
+      terminalStep: 'failed',
+    });
   });
 
   it('has no order after one is forgotten', async () => {

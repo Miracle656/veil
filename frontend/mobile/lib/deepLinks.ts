@@ -6,7 +6,7 @@
  * running in the background (warm resume):
  *
  *   1. `veil://pay?...`                  custom scheme (app.config.ts `scheme`)
- *   2. `https://app.veil.xyz/pay?...`    iOS universal link / Android app link
+ *   2. `https://app.useveilapp.xyz/pay?...`    iOS universal link / Android app link
  *   3. `web+stellar:pay?destination=...` SEP-7 payment request
  *
  * Everything here is pure string handling with no React Native or Expo imports,
@@ -23,7 +23,8 @@
 export const DEEP_LINK_SCHEME = 'veil';
 
 /** Hosts whose `https://` links are claimed as universal / app links. */
-export const ASSOCIATED_DOMAINS = ['app.useveilapp.xyz'] as const;
+export const APP_HOST = 'app.useveilapp.xyz';
+export const ASSOCIATED_DOMAINS = [APP_HOST] as const;
 
 /** SEP-7 URI scheme, without the trailing colon. */
 export const SEP7_SCHEME = 'web+stellar';
@@ -50,6 +51,10 @@ const LINKABLE_ROUTES: Record<string, readonly string[]> = {
   // The link the Veil Discord bot gives. The code only fills in a field: the
   // screen looks it up and the user still reads a name and approves.
   '/link-discord': ['code'],
+  // Claim links carry the balance id in the path (`/claim/<id>`), folded into
+  // `id` by `resolveInAppPath`, plus optional `network` and plain-text `note`.
+  // The `#s=` bearer secret stays strictly in process memory — never in a query string.
+  '/claim': ['id', 'network', 'note'],
   // Read-only destinations for launcher shortcuts (`lib/voice/actions.ts`).
   // Exact paths with no parameters: a link can open these screens but cannot
   // choose what they show.
@@ -66,6 +71,56 @@ const PATH_ALIASES: Record<string, string> = {
   // Paths are lowercased before lookup, but asset codes are case-sensitive.
   '/token/xlm': '/token/XLM',
 };
+
+const MAX_EPHEMERAL_SECRETS_IN_MEMORY = 16;
+
+/**
+ * Process-local, in-memory-only map holding `#s=` bearer secrets extracted from
+ * inbound `/claim/<id>#s=...` deep links until the claim screen consumes or
+ * dismisses them. Never written to `AsyncStorage` or echoed into a URL query.
+ */
+const ephemeralClaimSecrets = new Map<string, string>();
+
+function stashClaimLinkSecret(balanceId: string, secret: string): void {
+  const cleanId = balanceId.trim();
+  const cleanSecret = secret.trim();
+  if (!cleanId || !cleanSecret) return;
+  if (ephemeralClaimSecrets.has(cleanId)) {
+    ephemeralClaimSecrets.delete(cleanId);
+  } else if (ephemeralClaimSecrets.size >= MAX_EPHEMERAL_SECRETS_IN_MEMORY) {
+    const oldest = ephemeralClaimSecrets.keys().next().value;
+    if (oldest !== undefined) ephemeralClaimSecrets.delete(oldest);
+  }
+  ephemeralClaimSecrets.set(cleanId, cleanSecret);
+}
+
+/** Read an in-memory bearer secret previously extracted for `balanceId`, if any. */
+export function peekClaimLinkSecret(balanceId: string): string | null {
+  return ephemeralClaimSecrets.get(balanceId.trim()) ?? null;
+}
+
+/** Wipe one or all in-memory claim secrets (on claim completion, dismiss, or tests). */
+export function clearClaimLinkSecret(balanceId?: string): void {
+  if (balanceId !== undefined) {
+    ephemeralClaimSecrets.delete(balanceId.trim());
+    return;
+  }
+  ephemeralClaimSecrets.clear();
+}
+
+/** Extract the `#s=` bearer secret from a raw URL's fragment without touching query params. */
+export function extractSecretFromUrlFragment(url: string | null | undefined): string | null {
+  if (typeof url !== 'string') return null;
+  const hashIndex = url.indexOf('#');
+  if (hashIndex === -1) return null;
+  const fragment = url.slice(hashIndex + 1);
+  for (const [key, value] of parseQuery(fragment)) {
+    if (key === 's' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return null;
+}
 
 /**
  * SEP-7 `pay` field names mapped onto the query parameters the `/pay` route
@@ -183,7 +238,7 @@ function buildTarget(route: string, query: string, rename?: Record<string, strin
  *
  * @example
  * resolveDeepLink('veil://pay?to=GABC&amount=10')          // '/pay?to=GABC&amount=10'
- * resolveDeepLink('https://app.veil.xyz/receive')          // '/receive'
+ * resolveDeepLink('https://app.useveilapp.xyz/receive')          // '/receive'
  * resolveDeepLink('web+stellar:pay?destination=GABC')      // '/pay?to=GABC&uri=…'
  * resolveDeepLink('https://evil.example/pay')              // '/'
  */
@@ -224,8 +279,22 @@ export function resolveDeepLink(url: string, _context: DeepLinkContext = {}): st
 }
 
 function resolveInAppPath(pathAndQuery: string): string {
+  const secret = extractSecretFromUrlFragment(pathAndQuery);
   const { path, query } = splitPathAndQuery(pathAndQuery);
   const normalized = normalizePath(path);
+  // `/claim/<balanceId>`: the id is case-sensitive, so take it from the raw path.
+  const claimMatch = /^\/claim\/([^/]+)$/i.exec(`/${decodeURIComponent(path.trim()).replace(/^\/+/, '').replace(/\/+$/, '')}`);
+  if (claimMatch?.[1]) {
+    const id = claimMatch[1];
+    if (secret) stashClaimLinkSecret(id, secret);
+    const merged = query ? `id=${encodeURIComponent(id)}&${query}` : `id=${encodeURIComponent(id)}`;
+    return buildTarget('/claim', merged);
+  }
+  if (normalized === '/claim' && secret) {
+    for (const [k, v] of parseQuery(query)) {
+      if (k === 'id' && v.trim()) stashClaimLinkSecret(v.trim(), secret);
+    }
+  }
   const route = PATH_ALIASES[normalized] ?? normalized;
   if (!(route in LINKABLE_ROUTES)) return FALLBACK_ROUTE;
   return buildTarget(route, query);
@@ -236,7 +305,7 @@ function resolveWebLink(rest: string): string {
   const authorityAndPath = rest.replace(/^\/\//, '');
   const slashIndex = authorityAndPath.search(/[/?#]/);
   const authority = slashIndex === -1 ? authorityAndPath : authorityAndPath.slice(0, slashIndex);
-  // Drop any userinfo (`user@host`) and port so `evil.com@app.veil.xyz` cannot
+  // Drop any userinfo (`user@host`) and port so `evil.com@app.useveilapp.xyz` cannot
   // masquerade as an associated domain.
   const host = authority.split('@').pop()?.split(':')[0] ?? '';
   if (!isAssociatedDomain(host)) return FALLBACK_ROUTE;

@@ -122,7 +122,7 @@ describe('invocationToRecord', () => {
       new Set([contract, feePayer]),
       base,
     );
-    expect(row).toEqual({ ...base, type: 'sent', amount: '25', asset: 'USDC', counterparty: recipient });
+    expect(row).toEqual({ ...base, type: 'sent', amount: '25', isDust: false, asset: 'USDC', counterparty: recipient });
   });
 
   it('turns a receipt into a received row', () => {
@@ -133,7 +133,7 @@ describe('invocationToRecord', () => {
       new Set([contract]),
       base,
     );
-    expect(row).toEqual({ ...base, type: 'received', amount: '2.5', asset: 'XLM', counterparty: sender });
+    expect(row).toEqual({ ...base, type: 'received', amount: '2.5', isDust: false, asset: 'XLM', counterparty: sender });
   });
 
   it('collapses a swap with router hops in between into one swapped row', () => {

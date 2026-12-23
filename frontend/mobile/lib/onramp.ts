@@ -30,6 +30,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getWalletAddress } from './walletStore';
 import { OfframpTimeout, OfframpUnavailable, withoutProviderName } from './offramp';
 import { wraithBase, wraithDirectUrl, wraithReady } from './wraithBase';
+import { isOrderRetentionActive, type OnrampTerminalStep } from './onrampOrderState';
 
 // Direct, or through the web wallet when the backend's host cannot be reached: see wraithBase.ts.
 const BASE_URL = wraithDirectUrl();
@@ -415,6 +416,19 @@ export interface OnrampOrder {
   /** ISO-8601. After this the order is dead and the money must not be sent. */
   expiresAt: string;
   status: string;
+  /**
+   * Set locally when the user taps "I've sent the transfer". Stored alongside
+   * the order so an app restart keeps checking for a bounded grace window past
+   * `expiresAt` and preserves the order reference if the order later fails or
+   * goes unconfirmed.
+   */
+  paidClaimed?: boolean;
+  /**
+   * Persisted terminal state for a paid-claimed order (`failed` or
+   * `unconfirmed`) so closing and reopening the app still shows the order
+   * reference and guidance until the user explicitly starts a new order.
+   */
+  terminalStep?: OnrampTerminalStep;
 }
 
 /**
@@ -457,9 +471,14 @@ export async function rememberOnrampOrder(order: OnrampOrder): Promise<void> {
 }
 
 /**
- * The stored order, or null when there is none, it is unreadable, or its window
- * has closed. An expired order is cleared on the way out: restoring a dead one
- * is how someone pays an account that has stopped accepting it.
+ * The stored order, or null when there is none, it is unreadable, or its
+ * retention window has closed.
+ *
+ * An unpaid order is cleared as soon as `expiresAt` passes: restoring a closed
+ * account number risks sending money to an account that stopped accepting it.
+ * When the user already tapped "I've sent the transfer" (`paidClaimed`), the
+ * order is retained for a bounded grace period past `expiresAt` so status
+ * polling can resume across a restart.
  */
 export async function loadOnrampOrder(): Promise<OnrampOrder | null> {
   const raw = await AsyncStorage.getItem(ACTIVE_ORDER_KEY).catch(() => null);
@@ -467,7 +486,14 @@ export async function loadOnrampOrder(): Promise<OnrampOrder | null> {
   try {
     const order = JSON.parse(raw) as OnrampOrder;
     if (!order?.orderId || !order?.expiresAt) return null;
-    if (secondsUntil(order.expiresAt) <= 0) {
+    if (
+      !isOrderRetentionActive(
+        order.expiresAt,
+        Boolean(order.paidClaimed),
+        Date.now(),
+        order.terminalStep,
+      )
+    ) {
       await forgetOnrampOrder();
       return null;
     }
@@ -505,6 +531,57 @@ export function getOnrampStatus(customerRef: string, orderId: string): Promise<O
 
 export type BillCategory = 'airtime' | 'data' | 'electricity' | 'cabletv' | 'betting';
 
+/**
+ * A data bundle product returned by wraith for a given operator.
+ *
+ * The `id` is opaque — pass it straight to `payBill` as `bundleId`, never as
+ * `customerId`, which stays the subscriber's phone number.
+ * `sizeMb` and `validityDays` are the two things a user actually needs to see:
+ * a list of naira prices alone tells them nothing about what they are buying.
+ */
+export interface DataBundle {
+  id: string;
+  /** Human-readable label, e.g. "1 GB" or "500 MB". */
+  label: string;
+  /** Size in megabytes. Use this to sort and to render "1 GB / 500 MB". */
+  sizeMb: number;
+  /** How many days the bundle lasts once activated. */
+  validityDays: number;
+  /** Cost in naira, as returned by the provider. */
+  amountNgn: number;
+}
+
+/**
+ * Fetch the available data bundles for a given mobile operator.
+ *
+ * Returns an empty array — **not** an error — when the operator has no bundles
+ * configured on wraith's side. The screen must surface this state gracefully
+ * rather than treating it as a failure: the user has already chosen an operator
+ * and done nothing wrong.
+ *
+ * This is mainnet-gated at the router level (same as `/ngn/bills`), so it will
+ * always return an empty array on testnet unless the backend strips that gate.
+ */
+export async function fetchDataBundles(operator: string): Promise<DataBundle[]> {
+  // The backend names two fields differently: `code` for the id and `megabytes`.
+  const { bundles } = await call<{
+    bundles: {
+      code: string;
+      label: string;
+      megabytes: number;
+      validityDays: number;
+      amountNgn: number;
+    }[];
+  }>(`/ngn/bills/data-bundles?provider=${encodeURIComponent(operator)}`);
+  return (Array.isArray(bundles) ? bundles : []).map((b) => ({
+    id: b.code,
+    label: b.label,
+    sizeMb: b.megabytes,
+    validityDays: b.validityDays,
+    amountNgn: b.amountNgn,
+  }));
+}
+
 export interface BillOrder {
   id: string;
   customerRef: string;
@@ -526,6 +603,12 @@ export function payBill(params: {
   provider: string;
   /** The phone number for airtime, the meter number for electricity. */
   customerId: string;
+  /**
+   * The provider's opaque product id for a data purchase. Travelling next to
+   * `customerId` rather than replacing it is the whole point: the phone number
+   * says who, the bundle id says what. Mirrors wraith#305's purchase field.
+   */
+  bundleId?: string;
   amountNgn: number;
   amountStableCoin: number;
   rate: number;
