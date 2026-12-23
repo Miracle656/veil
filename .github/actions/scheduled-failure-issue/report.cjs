@@ -120,17 +120,17 @@ async function reportScheduledFailure(options) {
   const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
 
   if (status === 'success') {
-    // On success, close every open issue that belongs to this workflow.
-    // Marker-bearing issues are the modern ones; legacy issues created before
-    // the marker system (e.g. #1090, #1232, #1252, #1263) carry only the
-    // workflow's extra label(s) and a title prefixed with `titlePrefix`, so
-    // match on either signal. Query the extra labels too because those legacy
-    // issues lack the `ci-failure` label.
+    // On success, close every open issue that this workflow opened. Newer ones
+    // carry its marker. Older ones (#1252, for example) were made before the
+    // marker existed: they have the workflow's extra labels and a title that
+    // starts with `titlePrefix`, but not the `ci-failure` label, so the extra
+    // labels are asked for too.
     const candidates = await listOpenIssues(github, owner, repo, [LABEL, ...extraLabelNames]);
+    // Only issues this workflow opened itself: never a person's, never a pull request.
     const toClose = candidates.filter((issue) => {
+      if (issue.pull_request || issue.user?.login !== 'github-actions[bot]') return false;
       if (issue.body?.includes(marker)) return true;
-      if (titlePrefix && issue.title?.startsWith(titlePrefix)) return true;
-      return false;
+      return Boolean(titlePrefix && issue.title?.startsWith(titlePrefix));
     });
 
     if (toClose.length === 0) {

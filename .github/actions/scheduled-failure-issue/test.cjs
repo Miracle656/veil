@@ -59,6 +59,7 @@ const options = (github, status, additional = {}) => ({
 const openIssue = {
   number: 7,
   state: 'open',
+  user: { login: 'github-actions[bot]' },
   body: '<!-- scheduled-failure-key: nightly-smoke -->',
 };
 
@@ -145,6 +146,7 @@ test('success closes a legacy issue that lacks the marker but matches the title 
     number: 1252,
     state: 'open',
     title: 'Nightly smoke failed — 2026-10-23',
+    user: { login: 'github-actions[bot]' },
     body: '## Nightly smoke failed\n\nThe test failed.',
   };
   const { github, calls } = mockOctokit([legacyIssue]);
@@ -185,4 +187,18 @@ test('error excerpt is ANSI-stripped, redacted, and limited to the final 40 line
   const long = extractError('x'.repeat(15_000));
   assert.ok(long.length <= 12_000 + '[...truncated...]\n'.length);
   assert.ok(long.startsWith('[...truncated...]'));
+});
+
+test('success does not close what a person wrote, or a pull request, even with the same title and marker', async () => {
+  const sameWords = {
+    state: 'open',
+    title: 'Nightly smoke failed because the balance check is wrong',
+    body: 'Quoting the robot: <!-- scheduled-failure-key: nightly-smoke -->',
+  };
+  const byPerson = { ...sameWords, number: 998, user: { login: 'someone' } };
+  const pullRequest = { ...sameWords, number: 999, user: { login: 'github-actions[bot]' }, pull_request: {} };
+  const { github, calls } = mockOctokit([byPerson, pullRequest]);
+  await reportScheduledFailure(options(github, 'success', { extraLabels: 'testnet-smoke-failure,ci' }));
+  assert.equal(calls.comments.length, 0);
+  assert.equal(calls.updates.length, 0);
 });
