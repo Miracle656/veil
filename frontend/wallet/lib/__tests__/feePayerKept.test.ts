@@ -14,6 +14,11 @@ import { Keypair } from '@stellar/stellar-sdk'
 import { deriveFeePayerSeedFromPrf, type PrfEvaluator } from '@veil/prf'
 import { deriveFeePayerKeypair } from '@veil/sdk'
 
+// One copy of the SDK for every load of the page below. It keeps nothing about the page, and with a
+// copy for each of the 840 loads this file held 2.4 GB, and GitHub's runner ran out of memory.
+const sdk = jest.requireActual('@stellar/stellar-sdk')
+jest.doMock('@stellar/stellar-sdk', () => sdk)
+
 type Network = 'testnet' | 'mainnet'
 type FeePayer = typeof import('../feePayer')
 
