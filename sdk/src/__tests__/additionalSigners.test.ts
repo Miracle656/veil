@@ -154,8 +154,12 @@ function invokedFunction(tx: Transaction): string {
   return op.func.invokeContract().functionName().toString()
 }
 
-/** Wire the RPC stand-in. `signersAfter` is what get_signers returns. */
-function wireServer(opts: { signersAfter?: Uint8Array[]; txStatus?: string } = {}) {
+/**
+ * Wire the RPC stand-in. `signers` is what get_signers returns, by index, until
+ * something is sent; `signersAfter` is added to it from then on. `nextIndex` is
+ * where the contract says that add_signer would write.
+ */
+function wireServer(opts: { signers?: [number, Uint8Array][]; signersAfter?: Uint8Array[]; nextIndex?: number; txStatus?: string } = {}) {
   const sent: Transaction[] = []
   mockServer.getAccount.mockImplementation(async () => new Account(FEE_PAYER_KP.publicKey(), '100'))
   mockServer.getLatestLedger.mockResolvedValue({ sequence: 5000 })
@@ -165,8 +169,8 @@ function wireServer(opts: { signersAfter?: Uint8Array[]; txStatus?: string } = {
       return { result: { retval: nativeToScVal(WALLET_NONCE, { type: 'u64' }) }, latestLedger: 1 }
     }
     if (fn === 'get_signers') {
-      const map = new Map<number, Buffer>()
-      ;[PRIMARY_KEY, ...(opts.signersAfter ?? [])].forEach((k, i) => map.set(i, Buffer.from(k)))
+      const map = new Map<number, Buffer>((opts.signers ?? [[0, PRIMARY_KEY]]).map(([i, k]) => [i, Buffer.from(k)]))
+      if (sent.length > 0) (opts.signersAfter ?? []).forEach((k, i) => map.set(i + 1, Buffer.from(k)))
       return {
         result: {
           retval: xdr.ScVal.scvMap(
@@ -183,7 +187,10 @@ function wireServer(opts: { signersAfter?: Uint8Array[]; txStatus?: string } = {
     if ((op.auth ?? []).length === 0) {
       // Recording mode: tell the caller which authorisation the contract wants.
       return {
-        result: { retval: xdr.ScVal.scvVoid(), auth: [recordingAuthEntry(fn, op.func.invokeContract().args())] },
+        result: {
+          retval: fn === 'add_signer' ? nativeToScVal(opts.nextIndex ?? 1, { type: 'u32' }) : xdr.ScVal.scvVoid(),
+          auth: [recordingAuthEntry(fn, op.func.invokeContract().args())],
+        },
         latestLedger: 1,
       }
     }
@@ -323,9 +330,77 @@ describe('addSigner()', () => {
   it('refuses to submit when the contract did not ask for wallet authorisation', async () => {
     const store = memoryStore(PRIMARY_BINDING)
     wireServer()
-    mockServer.simulateTransaction.mockResolvedValueOnce({ result: { retval: xdr.ScVal.scvVoid(), auth: [] }, latestLedger: 1 })
+    const answer = mockServer.simulateTransaction.getMockImplementation()!
+    mockServer.simulateTransaction.mockImplementation(async (tx: Transaction) => {
+      const said = await answer(tx)
+      return invokedFunction(tx) === 'add_signer' ? { ...said, result: { ...said.result, auth: [] } } : said
+    })
 
     await expect(makeWallet(store).addSigner(FEE_PAYER, NEW_KEY)).rejects.toThrow(/did not ask for authorisation/)
+    expect(mockServer.sendTransaction).not.toHaveBeenCalled()
+  })
+})
+
+// The wallet that is live on mainnet writes a new key at the NUMBER of keys. With #0 taken away and #1 left, that is #1.
+describe('a wallet whose next index is in use', () => {
+  const LEFT = p256Key(1)
+  const gap = { signers: [[1, LEFT]] as [number, Uint8Array][], nextIndex: 1 }
+
+  // Breaks: the new passkey is written over the 12 words, and the paper opens nothing any more.
+  it('takes no new key: nothing is signed, made or sent', async () => {
+    const store = memoryStore(PRIMARY_BINDING)
+    wireServer(gap)
+    await expect(makeWallet(store).addSigner(FEE_PAYER, NEW_KEY)).rejects.toThrow(/take the place of a key that opens it now/)
+    await expect(makeWallet(store).registerAdditionalSigner(FEE_PAYER)).rejects.toThrow(/take the place of a key that opens it now/)
+    expect(mockCreate).not.toHaveBeenCalled()
+    expect(mockAuthenticate).not.toHaveBeenCalled()
+    expect(mockServer.sendTransaction).not.toHaveBeenCalled()
+  })
+
+  // Breaks: a wallet of the newer code, which never uses an index twice, is refused too.
+  it('takes one when the contract itself says the place is free', async () => {
+    wireServer({ signers: [[1, LEFT]], nextIndex: 2 })
+    mockAuthenticate.mockResolvedValue(assertion())
+    await makeWallet(memoryStore(PRIMARY_BINDING)).addSigner(FEE_PAYER, NEW_KEY)
+    expect(mockServer.sendTransaction).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('registerAdditionalSigner({ replaces })', () => {
+  const LOST = p256Key(3)
+
+  // Breaks: replacing the lost phone's key takes two steps, with a wallet between them that cannot take a new key.
+  it('swaps the two keys in one call, and leaves this device as it is', async () => {
+    const store = memoryStore(PRIMARY_BINDING)
+    const sent = wireServer({ signers: [[0, LOST], [1, PRIMARY_KEY]], signersAfter: [NEW_KEY] })
+    mockCreate.mockResolvedValue({ credentialId: 'bmV3LWNyZWQ', publicKeyBytes: NEW_KEY, transports: [] })
+    mockAuthenticate.mockResolvedValue(assertion())
+    const res = await makeWallet(store).registerAdditionalSigner(FEE_PAYER, { replaces: hex(LOST) })
+    const call = (sent[0].operations[0] as Operation.InvokeHostFunction).func.invokeContract()
+    expect(call.functionName().toString()).toBe('rotate_signer')
+    expect(call.args().map((a) => hex(scValToNative(a)))).toEqual([hex(LOST), hex(NEW_KEY)])
+    expect(sent).toHaveLength(1)
+    expect(res.status).toBe('active')
+    expect(primarySnapshot(store)).toEqual(PRIMARY_BINDING)
+  })
+
+  // Breaks: a wallet whose contract has no such call shows a raw host error, and a passkey that opens nothing is left behind.
+  it('says how to do it in two steps when the contract cannot swap keys, before a passkey is made', async () => {
+    wireServer({ signers: [[0, LOST], [1, PRIMARY_KEY]] })
+    const answer = mockServer.simulateTransaction.getMockImplementation()!
+    mockServer.simulateTransaction.mockImplementation(async (tx: Transaction) =>
+      invokedFunction(tx) === 'rotate_signer' ? { error: 'HostError: Error(WasmVm, MissingValue)', latestLedger: 1 } : answer(tx))
+    await expect(makeWallet(memoryStore(PRIMARY_BINDING)).registerAdditionalSigner(FEE_PAYER, { replaces: hex(LOST) }))
+      .rejects.toThrow(/Add the new passkey first, and then remove the old one/)
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it('refuses this device’s own key, and one that is not there, before a passkey is made', async () => {
+    wireServer({ signers: [[1, PRIMARY_KEY]] })
+    const wallet = makeWallet(memoryStore(PRIMARY_BINDING))
+    await expect(wallet.registerAdditionalSigner(FEE_PAYER, { replaces: hex(PRIMARY_KEY) })).rejects.toThrow(/this device signs with/)
+    await expect(wallet.registerAdditionalSigner(FEE_PAYER, { replaces: hex(LOST) })).rejects.toThrow(/not on this wallet any more/)
+    expect(mockCreate).not.toHaveBeenCalled()
     expect(mockServer.sendTransaction).not.toHaveBeenCalled()
   })
 })
@@ -503,8 +578,13 @@ describe('a simulation that asks for something else', () => {
       if (fn === 'get_nonce') {
         return { result: { retval: nativeToScVal(WALLET_NONCE, { type: 'u64' }) }, latestLedger: 1 }
       }
+      if (fn === 'get_signers') {
+        return { result: { retval: xdr.ScVal.scvMap([
+          new xdr.ScMapEntry({ key: nativeToScVal(0, { type: 'u32' }), val: nativeToScVal(Buffer.from(PRIMARY_KEY), { type: 'bytes' }) }),
+        ]) }, latestLedger: 1 }
+      }
       if ((op.auth ?? []).length === 0) {
-        return { result: { retval: xdr.ScVal.scvVoid(), auth: [entry] }, latestLedger: 1 }
+        return { result: { retval: nativeToScVal(1, { type: 'u32' }), auth: [entry] }, latestLedger: 1 }
       }
       return { result: { retval: xdr.ScVal.scvVoid(), auth: [] }, latestLedger: 1 }
     })

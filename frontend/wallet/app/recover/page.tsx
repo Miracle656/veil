@@ -11,12 +11,13 @@ import { Job, Stage, WholeAddress } from '@/components/ui/Job'
 import { isIOSInAppBrowser } from '@/lib/iosBrowser'
 import { derToRawSignature, bufferToHex, hexToUint8Array } from '@veil/utils'
 import { FEE_PAYER_PRF_SALT, evaluateFeePayerPrf } from '@veil/prf'
-import { PHRASE_KEY_ID, adoptPhraseFeePayer, ensureFeePayer, makeWayFor } from '@/lib/feePayer'
+import { PHRASE_KEY_ID, adoptPhraseFeePayer, ensureFeePayer, hasNoPasskeyHere, makeWayFor } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import {
   rpc as SorobanRpc, Contract, TransactionBuilder, BASE_FEE,
   Account, Keypair, scValToNative,
 } from '@stellar/stellar-sdk'
+import { keepPhraseKey, passkeyOpensAnother, WORDS_BRING_BACK } from '@/lib/phraseSigner'
 import { deriveP256KeyPair, phraseSpendingKey, plainPhrase } from '@/lib/recovery'
 import { takeUnlockReturn } from '@/lib/unlockReturn'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
@@ -30,6 +31,20 @@ type Step = 'idle' | 'checking' | 'passkey' | 'done' | 'error'
 type Problem = { at: 'address' | 'phrase' | 'wallet'; text: string }
 
 const wordsIn = (phrase: string) => phrase.trim().split(/\s+/).filter(Boolean).length
+
+const notFound = () =>
+  `Veil could not find this wallet on ${network.displayName}. Its address is for one network only. If it came from the other one, switch at the top and try again.`
+
+/** Setting up Paper Backup puts the wallet on Stellar, so a wallet that is not there has no words. */
+const WORDS_NEVER_SAVED =
+  'If this is the right network, this wallet was never set up on Stellar, so no words were saved on it and they cannot open it. Open it in the browser where you made it, with its passkey.'
+
+/** The same for a passkey: what this page reads to know it is the right one is not there yet. */
+const PASSKEY_NOT_YET =
+  'If this is the right network, this wallet was never set up on Stellar. Until it is, its passkey opens it only in the browser where you made it.'
+
+const WORDS_NOT_LISTED =
+  'Those 12 words do not open this wallet. Check each word, their order, and the address. If all are right, the words were never saved on the wallet, or were taken off it. Then only its passkey opens it.'
 
 /** The reasons thrown below are already plain. These are the ones that come from the browser and the Stellar SDK. */
 function plainReason(err: unknown): string {
@@ -57,10 +72,21 @@ export default function RecoverPage() {
   // Read after mount: the server sees neither the browser's name nor its storage.
   const [inAppBrowser, setInAppBrowser] = useState(false)
   const [hasWallet, setHasWallet]       = useState(false)
+  /** The wallet here, when it came back with its words: this is where they are typed again. */
+  const [again, setAgain]               = useState<string | null>(null)
+  /** What its new passkey does not bring along, for the same wallet. */
+  const [another, setAnother]           = useState<string | null>(null)
   const onMainnet = useWalletNetwork() === 'mainnet'
   useEffect(() => {
     try { setInAppBrowser(isIOSInAppBrowser()) } catch { /* no navigator */ }
-    setHasWallet(walletLocal.getItem('invisible_wallet_address') !== null)
+    const here = walletLocal.getItem('invisible_wallet_address')
+    setHasWallet(here !== null)
+    if (here && hasNoPasskeyHere()) {
+      setAgain(here)
+      setAnother(passkeyOpensAnother())
+      setTab('paper')
+      setWalletInput(here)
+    }
   }, [])
 
   /** Nothing has been asked of anyone yet: say what to put right, and go to it. */
@@ -105,7 +131,7 @@ export default function RecoverPage() {
 
       const sim = await server.simulateTransaction(tx)
       if (SorobanRpc.Api.isSimulationError(sim)) {
-        throw new Error(`Veil could not find this wallet on ${network.displayName}. Its address is for one network only. If it came from the other one, switch at the top and try again.`)
+        throw new Error(`${notFound()} ${PASSKEY_NOT_YET}`)
       }
 
       const simResult  = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
@@ -278,7 +304,7 @@ export default function RecoverPage() {
 
       const sim = await server.simulateTransaction(tx)
       if (SorobanRpc.Api.isSimulationError(sim)) {
-        throw new Error(`Veil could not find this wallet on ${network.displayName}. Its address is for one network only. If it came from the other one, switch at the top and try again.`)
+        throw new Error(`${notFound()} ${WORDS_NEVER_SAVED}`)
       }
 
       const simResult  = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
@@ -306,7 +332,7 @@ export default function RecoverPage() {
 
       const isMatched = publicKeys.some(pubKeyBytes => bufferToHex(pubKeyBytes) === matchedHex)
       if (!isMatched) {
-        throw new Error('Those 12 words do not open this wallet. Check each word, their order, and the address.')
+        throw new Error(WORDS_NOT_LISTED)
       }
 
       // Before anything is stored, as it may have to ask Stellar.
@@ -321,7 +347,7 @@ export default function RecoverPage() {
       walletLocal.setItem('invisible_wallet_key_id',     PHRASE_KEY_ID)
       walletLocal.setItem('invisible_wallet_public_key', matchedHex)
       walletSession.setItem('invisible_wallet_address', walletAddress)
-      walletSession.setItem('invisible_wallet_recovery_private_key', bufferToHex(privateKey))
+      keepPhraseKey(privateKey)
 
       if (!kept) adoptPhraseFeePayer(spending.key, { asTyped: spending.asTyped })
 
@@ -374,10 +400,17 @@ export default function RecoverPage() {
         </p>
       )}
 
-      {hasWallet && (
+      {hasWallet && walletInput !== again && (
         <p role="note" className="veil-note">
           This browser already has a wallet. <strong>Move its money out first.</strong> Recovering another one here
           removes it, and Veil may not be able to bring it back.
+        </p>
+      )}
+
+      {/* The same wallet, opened another way: its own address stays, and the spending account does not. */}
+      {tab === 'passkey' && another && walletInput === again && (
+        <p role="note" className="veil-note [overflow-wrap:anywhere]">
+          {another}
         </p>
       )}
 
@@ -406,7 +439,9 @@ export default function RecoverPage() {
           </p>
         ) : (
           <p id="recover-address-hint" className="veil-hint">
-            Find this on another device where your wallet is open. It starts with C.
+            {tab === 'paper'
+              ? 'You need it as well as the words. It starts with C.'
+              : 'Find this on another device where your wallet is open. It starts with C.'}
           </p>
         )}
       </div>
@@ -463,6 +498,10 @@ export default function RecoverPage() {
           {onMainnet &&
             ' If it is not ready there yet, keep using your wallet on that device. You can recover it here once the address is ready.'}
         </p>
+        <p className="veil-small mt-2">
+          No other device? {tab === 'paper' && 'Look beside your 12 words, where Veil asks you to write it. '}Somebody who
+          paid that address can find it in their payment.
+        </p>
       </section>
       {tab === 'paper' ? (
         <section className="veil-point">
@@ -470,6 +509,8 @@ export default function RecoverPage() {
           <p className="veil-small">
             You wrote them down when you set up Paper Backup in Settings. If you never did, use your passkey.
           </p>
+          <h2 className="veil-h3 mt-7">What they bring back</h2>
+          <p className="veil-small">{WORDS_BRING_BACK}</p>
         </section>
       ) : (
         <section className="veil-point">

@@ -11,10 +11,12 @@
  */
 import { Horizon } from '@stellar/stellar-sdk'
 
+import { hasNoPasskeyHere } from './feePayer'
 import { loadPayingAccount } from './horizonError'
 import { needXlmMessage, receiveReadiness, type IssuedWalletAsset } from './moveFromWallet'
 import { getNetwork } from './network'
 import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
+import { PhraseKeyError, WORDS_NEEDED, needsWordsAgain } from './phraseSigner'
 import { spendableNativeXlm, type HorizonAccountLike } from './reserves'
 import { sweepContractBalance } from './sweepContractBalance'
 import { buildChangeTrustTx, type HorizonBalanceLike } from './trustlines'
@@ -23,6 +25,23 @@ import type { TransactionSigner } from '@veil/sdk'
 
 export const WALLET_NOT_SET_UP_MESSAGE =
   'Your wallet is not fully set up yet. Open your dashboard once, then try again.'
+
+/**
+ * The spending account, which pays the fee of the move and receives it.
+ *
+ * The 12 words open a new one, so after coming back with them it does not
+ * exist until somebody sends it a little XLM, even while the wallet's own
+ * address holds plenty. "This wallet has no money in it yet" would be wrong.
+ */
+export function loadSpendingAccount() {
+  const spending = getFeePayerKeypair().publicKey()
+  return loadPayingAccount(
+    () => new Horizon.Server(getNetwork().horizonUrl).loadAccount(spending),
+    hasNoPasskeyHere()
+      ? `Your 12 words opened a new spending account. It pays the network fee, and it is still empty. Send 2 XLM to ${spending} first, then try again. Nothing has moved.`
+      : undefined,
+  )
+}
 
 /**
  * Returns the hash of the transfer.
@@ -36,10 +55,12 @@ export async function moveAssetToSpending(
   walletAddress: string,
   deploy?: (signer: TransactionSigner) => Promise<unknown>,
 ): Promise<string> {
+  // Before the trustline below, which would be sent and paid for, and the screen would say that nothing was.
+  if (needsWordsAgain()) throw new PhraseKeyError(WORDS_NEEDED)
   const network = getNetwork()
   const feePayerKp = getFeePayerKeypair()
   const horizonServer = new Horizon.Server(network.horizonUrl)
-  const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
+  const account = await loadSpendingAccount()
   const readiness = receiveReadiness(
     account.balances as unknown as HorizonBalanceLike[],
     spendableNativeXlm(account as unknown as HorizonAccountLike),

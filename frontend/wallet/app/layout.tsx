@@ -43,6 +43,7 @@ import { SentryInit } from "./SentryInit";
 import { BootnodeBanner } from "./BootnodeBanner";
 import { ConnectResume } from "@/components/ConnectResume";
 import { ModeSplash } from "@/components/ModeSplash";
+import { PhraseKeyLock } from "@/components/PhraseKeyLock";
 import { TestnetMark } from "@/components/TestnetMark";
 import { UnlockReturn } from "@/components/UnlockReturn";
 import { SIDEBAR_BOOT_SCRIPT } from "@/lib/sidebarState";
@@ -135,6 +136,7 @@ export default async function RootLayout({
         <BootnodeBanner />
         <ConnectResume />
         <UnlockReturn />
+        <PhraseKeyLock />
         <InstallBanner />
         <SentryInit />
       </body>

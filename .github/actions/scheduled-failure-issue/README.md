@@ -6,7 +6,9 @@ the log artifact the failing job uploaded as it ran, and keeps a sanitized 40-li
 excerpt. The current run's log archive cannot be downloaded from inside the run: GitHub
 only serves it after the run finishes. Issues are keyed by the hidden body marker and
 the `ci-failure` label; subsequent failures comment on the open issue, and a successful
-run comments and closes it as completed.
+run comments and closes it as completed. It also closes older issues that this workflow
+opened before the marker existed, found by their title. It never closes an issue that a
+person opened, or a pull request.
 
 ## Workflows
 

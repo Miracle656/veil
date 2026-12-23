@@ -39,12 +39,15 @@ let mockSpending: string | null = 'GSPENDING'
 let mockOpen = true
 /** What Home finds out about the key: made without PRF, and whether its only copy is here. */
 let mockKey = { downgraded: false, onlyHere: false }
+/** The wallet came back with its 12 words and has no passkey here. */
+let mockWords = false
 jest.mock('@/lib/feePayer', () => ({
   ensureFeePayer: async (_key: undefined, how?: { passive: boolean }) =>
     how?.passive && !mockSpending ? null : { publicKey: () => 'GSPENDING' },
   peekFeePayerAddress: () => mockSpending,
   peekFeePayerSecret: () => (mockSpending && mockOpen ? 'S' : null),
   getFeePayerMode: () => 'prf-raw',
+  hasNoPasskeyHere: () => mockWords,
   isFeePayerPrfDowngrade: () => mockKey.downgraded,
   spendingKeyOnlyHere: () => mockKey.onlyHere,
   KEY_ONLY_HERE: jest.requireActual('@/lib/feePayer').KEY_ONLY_HERE,
@@ -64,7 +67,7 @@ jest.mock('@/lib/walletDeployment', () => ({
 }))
 jest.mock('@/lib/testMoney', () => ({ isEmptyTestAccount: async () => false, fillTestAccount: async () => {} }))
 jest.mock('@/lib/sweepContractBalance', () => ({ sweepContractBalance: async () => 'hash' }))
-jest.mock('@/lib/moveToSpending', () => ({ moveAssetToSpending: async () => 'hash' }))
+jest.mock('@/lib/moveToSpending', () => ({ loadSpendingAccount: async () => ({}), moveAssetToSpending: async () => 'hash' }))
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({ deploy: jest.fn() }) }))
 jest.mock('@veil/events', () => ({ createActivityFeed: () => ({ stop: () => {} }) }))
 jest.mock('@/hooks/useInactivityLock', () => ({ useInactivityLock: () => {} }))
@@ -85,6 +88,7 @@ jest.mock('@/lib/yield/openToAll', () => ({
 
 import ActivityPage from '../../app/activity/page'
 import Home from '../../app/dashboard/page'
+import { keepPhraseKey } from '../../lib/phraseSigner'
 import { forgetHome, homeOf, updateHome } from '../../lib/homeSnapshot'
 import { depositLimits } from '../../lib/yield/open'
 
@@ -107,6 +111,7 @@ beforeEach(() => {
   mockSpending = 'GSPENDING'
   mockOpen = true
   mockKey = { downgraded: false, onlyHere: false }
+  mockWords = false
   mockNetwork = 'testnet'
   mockLine.open = false
   answer = { parts: {}, complete: true }
@@ -123,6 +128,39 @@ const press = async (name: string | RegExp) => {
   fireEvent.click(screen.getByRole('button', { name }))
   await act(async () => {})
 }
+
+describe('Home of a wallet that came back with its 12 words', () => {
+  beforeEach(() => {
+    mockWords = true
+    answer = { parts: { contractXlm: 3, contractAssets: [USDC], spendingXlm: 5, spendingAssets: [], ...priced }, complete: true }
+  })
+
+  // Breaks: it promises a passkey prompt to somebody who has no passkey here.
+  it('says that the words approve the move', async () => {
+    keepPhraseKey(new Uint8Array(32).fill(1))
+    await open(Home)
+    expect(screen.getByText(/Your 12 words approve it/)).toBeTruthy()
+    expect(screen.queryByText(/You will be asked for your passkey/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Move to spending wallet' })).toBeTruthy()
+  })
+
+  // Breaks: after a lock its buttons can only fail, and nothing says how to go on.
+  it('asks for the words again after a lock, in place of buttons that would only fail', async () => {
+    await open(Home)
+    expect(screen.getByText(/20.* USDC.*3.* XLM.*own address/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Move/ })).toBeNull()
+    router.push.mockClear()
+    await press('Type my 12 words')
+    expect(router.push).toHaveBeenCalledWith('/recover')
+  })
+
+  it('says nothing of words to a wallet with a passkey', async () => {
+    mockWords = false
+    await open(Home)
+    expect(screen.queryByText(/12 words/)).toBeNull()
+    expect(screen.getByText(/You will be asked for your passkey/)).toBeTruthy()
+  })
+})
 
 describe('Home’s panel about idle USDC', () => {
   const panel = () => screen.getByRole('heading', { name: 'Earn on dollars you are not spending' }).parentElement!.textContent!

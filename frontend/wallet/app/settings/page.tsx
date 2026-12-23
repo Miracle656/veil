@@ -18,9 +18,16 @@ import {
   deriveP256KeyPair,
   encryptMnemonic,
   decryptMnemonic,
-  storeEncryptedMnemonic,
   getEncryptedMnemonic,
+  readWordsOf,
+  saveWordsOf,
+  storeEncryptedMnemonic,
+  type KeptWords,
 } from '@/lib/recovery'
+import { WORDS_BRING_BACK } from '@/lib/phraseSigner'
+import { WholeAddress } from '@/components/ui/Job'
+import { SignerName } from '@/components/SignerName'
+import { bufferToHex } from '@veil/utils'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { isFeePayerPrfDowngrade, getFeePayerDiagnostics } from '@/lib/feePayer'
 import {
@@ -157,6 +164,9 @@ function ConnectedApps() {
   )
 }
 
+const ANOTHER_WALLET_HERE =
+  'Another wallet was opened in this browser since this tab was opened. Close this tab, open Veil again, and make the words there. Nothing was sent.'
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
@@ -168,7 +178,8 @@ export default function SettingsPage() {
   const [prfDowngraded, setPrfDowngraded] = useState(false)
 
   const [signers, setSigners] = useState<SignerInfo[]>([])
-  const [localPublicKey, setLocalPublicKey] = useState<string | null>(null)
+  /** Whether `signers` is what the wallet's contract said, and not only the empty list this page starts with. Null while it is asked. */
+  const [signersRead, setSignersRead] = useState<boolean | null>(null)
 
   // Guardian section: the on-chain state plus the two forms (nominate /
   // act-as-guardian). `undefined` = still loading, null = none set.
@@ -179,7 +190,7 @@ export default function SettingsPage() {
   const [recoverNewKeyHex, setRecoverNewKeyHex] = useState('')
 
   // Paper Backup state
-  const [hasBackup, setHasBackup] = useState(false)
+  const [keptWords, setKeptWords] = useState<KeptWords | null>(null)
   const [backupMnemonic, setBackupMnemonic] = useState('')
   const [backupPassphrase, setBackupPassphrase] = useState('')
   const [revealPassphrase, setRevealPassphrase] = useState('')
@@ -188,23 +199,24 @@ export default function SettingsPage() {
   const wallet = useInvisibleWallet(walletConfig)
 
   const checkBackup = useCallback(async () => {
+    if (!address) return
     try {
-      const enc = await getEncryptedMnemonic()
-      if (enc) {
-        setHasBackup(true)
-        setBackupStep('configured')
-      } else {
-        setHasBackup(false)
-        setBackupStep('initial')
-      }
+      const words = await readWordsOf(address)
+      setKeptWords(words)
+      setBackupStep(words ? 'configured' : 'initial')
     } catch (e) {
       console.error(e)
     }
-  }, [])
+  }, [address])
 
   useEffect(() => {
     checkBackup()
   }, [checkBackup])
+
+  /** Whether the words kept here open THIS wallet: only its contract can say. Null when that is not known. */
+  const wordsWork = !keptWords?.publicKey || !signersRead ? null : signers.some((s) => s.publicKey === keptWords.publicKey)
+
+  const reading = keptWords?.publicKey != null && signersRead === null
 
   async function handleGenerateBackup() {
     const mnemonic = generateMnemonicPhrase()
@@ -221,6 +233,8 @@ export default function SettingsPage() {
     setLoading(true)
     setStatus(null)
     try {
+      // The SDK adds to the wallet this browser keeps, and the paper gets the address of the one open in this tab.
+      if (walletLocal.getItem('invisible_wallet_address') !== address) throw new Error(ANOTHER_WALLET_HERE)
       // 1. Derive key pair
       const { publicKey } = deriveP256KeyPair(backupMnemonic)
       
@@ -232,14 +246,17 @@ export default function SettingsPage() {
       
       // 3. Encrypt and store in IndexedDB
       const encrypted = await encryptMnemonic(backupMnemonic, backupPassphrase)
-      await storeEncryptedMnemonic(encrypted)
-      
-      setHasBackup(true)
+      const kept = { encrypted, publicKey: bufferToHex(publicKey) }
+      await saveWordsOf(address!, kept)
+
+      // The contract said where it put them. Asked again now, a node that is one ledger behind would say that they are not there.
+      setSigners((list) => [...list.filter((s) => s.publicKey !== kept.publicKey), { index: res.signerIndex, publicKey: kept.publicKey }])
+      setSignersRead(true)
+      setKeptWords(kept)
       setBackupStep('configured')
       setBackupMnemonic('')
       setBackupPassphrase('')
       setStatus(`Paper backup configured successfully! Signer added at index ${res.signerIndex}`)
-      await fetchSigners()
     } catch (err: unknown) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -255,12 +272,17 @@ export default function SettingsPage() {
     setLoading(true)
     setStatus(null)
     try {
-      const encrypted = await getEncryptedMnemonic()
-      if (!encrypted) throw new Error('No backup found')
-      const mnemonic = await decryptMnemonic(encrypted, revealPassphrase)
+      if (!keptWords) throw new Error('No backup found')
+      const mnemonic = await decryptMnemonic(keptWords.encrypted, revealPassphrase)
       setBackupMnemonic(mnemonic)
       setRevealPassphrase('')
       setStatus('Decryption successful!')
+      // Kept before there was a place per wallet: now it can be told whether they are this one's.
+      if (!keptWords.publicKey) {
+        const words = { encrypted: keptWords.encrypted, publicKey: bufferToHex(deriveP256KeyPair(mnemonic).publicKey) }
+        setKeptWords(words)
+        if (signers.some((s) => s.publicKey === words.publicKey)) await saveWordsOf(address!, words)
+      }
     } catch (err: unknown) {
       setStatus('Invalid passphrase. Could not decrypt.')
     } finally {
@@ -272,11 +294,14 @@ export default function SettingsPage() {
     setLoading(true)
     setStatus(null)
     try {
-      await storeEncryptedMnemonic('')
-      setHasBackup(false)
-      setBackupStep('initial')
+      // The copy that is shown, and no other: the one all wallets shared may be another wallet's only copy.
+      const own = await getEncryptedMnemonic(address!)
+      if (own) await saveWordsOf(address!, null)
+      // Also when it is the same copy, which typing the passphrase put in this wallet's own place.
+      if (!own || (await getEncryptedMnemonic()) === keptWords?.encrypted) await storeEncryptedMnemonic('')
       setBackupMnemonic('')
       setStatus('Paper backup removed from this device storage.')
+      await checkBackup()
     } catch (err: unknown) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -299,25 +324,27 @@ export default function SettingsPage() {
 
   const fetchSigners = useCallback(async () => {
     try {
+      // The list would be of the wallet this browser keeps, and not of the one open in this tab.
+      if (walletLocal.getItem('invisible_wallet_address') !== address) throw new Error(ANOTHER_WALLET_HERE)
       // An undeployed wallet has no signer list on chain to read yet. That is
       // a normal state now (deploy-on-first-use), not a failure to report.
       if ((await getDeploymentState(address)) === 'undeployed') {
         setSigners([])
+        setSignersRead(true)
         return
       }
       const list = await wallet.getSigners();
       setSigners(list)
+      setSignersRead(true)
     } catch (e) {
+      setSignersRead(false)
       console.error('Failed to fetch signers', e)
     }
   }, [wallet.getSigners, address]);
 
   useEffect(() => {
-    if (address && section === 'overview') {
+    if (address && (section === 'overview' || section === 'recovery-backup')) {
       fetchSigners()
-    }
-    if (typeof window !== 'undefined') {
-      setLocalPublicKey(walletLocal.getItem('invisible_wallet_public_key'))
     }
   }, [address, section, fetchSigners])
 
@@ -340,23 +367,6 @@ export default function SettingsPage() {
           ? `New signer added at index ${res.signerIndex}`
           : 'Submitted. The wallet has not listed the new signer yet — refresh in a moment.',
       )
-      await fetchSigners()
-    } catch (err: unknown) {
-      setStatus(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  async function handleRemoveSigner(index: number) {
-    if (signers.length <= 1) return
-    setLoading(true)
-    setStatus(null)
-    try {
-      const signer = createKeypairSigner(getSignerKeypair())
-      await ensureWalletDeployed(wallet.deploy, address)
-      await wallet.removeSigner(signer, index)
-      setStatus(`Signer #${index} removed`)
       await fetchSigners()
     } catch (err: unknown) {
       setStatus(err instanceof Error ? err.message : String(err))
@@ -479,6 +489,17 @@ export default function SettingsPage() {
       setLoading(false)
     }
   }
+
+  /** The words alone open nothing: whoever comes back with them is asked for this too, and may have no other device to read it on. */
+  const addressForPaper = address && (
+    <div className="card-md">
+      <p style={{ fontWeight: 600, fontSize: '0.875rem', marginBottom: '0.5rem' }}>Write down this address too</p>
+      <WholeAddress value={address} />
+      <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginTop: '0.5rem', lineHeight: 1.5 }}>
+        You need both to get your wallet back: the 12 words, and this address of your wallet. It is not a secret.
+      </p>
+    </div>
+  )
 
   const shortAddr = address ? `${address.slice(0, 8)}...${address.slice(-8)}` : '—'
 
@@ -854,9 +875,13 @@ export default function SettingsPage() {
                 <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, marginBottom: '0.5rem' }}>
                   Registered signers
                 </p>
+                {signers.length > 0 && (
+                  <button className="veil-link" style={{ marginBottom: '0.625rem' }} onClick={() => router.push('/settings/passkeys')}>
+                    Replace or remove one
+                  </button>
+                )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
                   {signers.map(s => {
-                    const isThisDevice = localPublicKey === s.publicKey
                     const truncated = `0x${s.publicKey.slice(0, 12)}...${s.publicKey.slice(-8)}`
                     return (
                       <div key={s.index} className="card-md" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -865,24 +890,12 @@ export default function SettingsPage() {
                             <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--fg)' }}>
                               #{s.index}
                             </p>
-                            {isThisDevice && (
-                              <span style={{ fontSize: '0.625rem', background: 'rgba(94, 234, 212, 0.1)', color: 'var(--up)', padding: '0.125rem 0.375rem', borderRadius: '4px', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
-                                This device
-                              </span>
-                            )}
+                            <SignerName publicKey={s.publicKey} words={keptWords?.publicKey} />
                           </div>
                           <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                             {truncated}
                           </p>
                         </div>
-
-                        <button
-                          onClick={() => handleRemoveSigner(s.index)}
-                          disabled={loading || signers.length <= 1}
-                          style={{ background: 'none', border: 'none', color: signers.length <= 1 ? 'color-mix(in srgb, var(--fg) 10%, transparent)' : 'var(--up)', fontSize: '0.75rem', cursor: signers.length <= 1 ? 'not-allowed' : 'pointer', textDecoration: 'underline' }}
-                        >
-                          Remove
-                        </button>
                       </div>
                     )
                   })}
@@ -1097,6 +1110,9 @@ export default function SettingsPage() {
               Configure a paper backup using a standard BIP-39 12-word recovery phrase.
               This provides a secondary signer to recover your wallet if you lose your device.
             </p>
+            <p style={{ fontSize: '0.875rem', color: 'var(--fg)', marginTop: '-1rem', marginBottom: '2rem', lineHeight: 1.6 }}>
+              {WORDS_BRING_BACK}
+            </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {status && (
@@ -1136,9 +1152,12 @@ export default function SettingsPage() {
                       </p>
                     </div>
                     <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 35%, transparent)', marginTop: '0.5rem' }}>
-                      Write down these 12 words in order and keep them offline.
+                      Write down these 12 words in order and keep them offline. They do not work yet: they start to work
+                      when you press the button below and this page says Backup Configured.
                     </p>
                   </div>
+
+                  {addressForPaper}
 
                   <div>
                     <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
@@ -1163,7 +1182,7 @@ export default function SettingsPage() {
                     <button
                       className="btn"
                       style={{ border: '1px solid var(--line)', color: 'var(--muted)' }}
-                      onClick={() => { setBackupStep('initial'); setBackupMnemonic(''); setBackupPassphrase('') }}
+                      onClick={() => { setBackupMnemonic(''); setBackupPassphrase(''); void checkBackup() }}
                       disabled={loading}
                     >
                       Cancel
@@ -1174,14 +1193,36 @@ export default function SettingsPage() {
 
               {backupStep === 'configured' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                  <div className="card-md" style={{ borderLeft: '3px solid var(--up)' }}>
-                    <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--up)', marginBottom: '0.25rem' }}>
-                      Backup Configured
-                    </p>
-                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)' }}>
-                      An encrypted backup is stored in IndexedDB, and the derived key is registered as a signer.
-                    </p>
-                  </div>
+                  {wordsWork ? (
+                    <div className="card-md" style={{ borderLeft: '3px solid var(--up)' }}>
+                      <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--up)', marginBottom: '0.25rem' }}>
+                        Backup Configured
+                      </p>
+                      <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.5 }}>
+                        Your 12 words are saved on this wallet, so they open it. An encrypted copy is kept in this browser.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="card-md" role="status" style={{ borderLeft: '3px solid var(--accent)' }}>
+                      <p style={{ fontWeight: 600, fontSize: '0.875rem', marginBottom: '0.25rem' }}>
+                        {wordsWork === false ? 'These words do not open this wallet' : reading ? 'Checking your 12 words' : 'Not known yet if these words open this wallet'}
+                      </p>
+                      <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.5 }}>
+                        {wordsWork === false
+                          ? 'This browser keeps 12 words, but they are not saved on this wallet. They may belong to another wallet of yours, so keep them. Make new ones for this wallet.'
+                          : keptWords?.publicKey
+                            ? reading ? 'Veil is reading this wallet on Stellar.' : 'Veil could not read this wallet on Stellar. Open this page again in a moment.'
+                            : 'This browser keeps 12 words, and they may belong to another wallet of yours. Type your passphrase below, and Veil checks them with this wallet.'}
+                      </p>
+                      {(wordsWork === false || !keptWords?.publicKey) && (
+                        <button className="veil-btn veil-btn--sm" style={{ marginTop: '0.875rem' }} onClick={handleGenerateBackup} disabled={loading}>
+                          Make 12 words for this wallet
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {wordsWork && addressForPaper}
 
                   {backupMnemonic ? (
                     <div>

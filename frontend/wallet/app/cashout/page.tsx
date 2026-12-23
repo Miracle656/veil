@@ -29,6 +29,7 @@ import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWalle
 import { moveAssetToSpending } from '@/lib/moveToSpending'
 import { horizonErrorMessage } from '@/lib/horizonError'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { howItIsApproved } from '@/lib/phraseSigner'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import {
   OfframpUnavailable,
@@ -488,7 +489,7 @@ export default function CashOutPage() {
                     <div className="vw-cashout-move">
                       <p>
                         You have {walletUsdc.balance} USDC in your wallet address. Move it to your
-                        spending wallet to cash it out. You will be asked for your passkey.
+                        spending wallet to cash it out. {howItIsApproved()}
                       </p>
                       {moveError && (
                         <p role="alert" className="vw-cashout-move__error">
