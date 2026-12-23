@@ -972,7 +972,7 @@ describe('on mainnet', () => {
 
     describe('when the passkey has not been used in this session', () => {
       const WHY = 'To see whether that is your spending account, Veil needs your passkey.'
-      const COULD_NOT = `The transfer is for ACCOUNT. Veil could not check whether that is your spending account, as your passkey was not used.`
+      const COULD_NOT = `The transfer is for ACCOUNT. Veil could not check whether that is your spending account, as your passkey was not used or Stellar did not answer.`
       const couldNot = (account: string) => COULD_NOT.replace('ACCOUNT', shortStellar(account))
       const arrives = (account: string) => reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: account, amount: '5', feeXlm: 0.02 })
 
@@ -1972,7 +1972,7 @@ describe('a transfer sent from somewhere else', () => {
   })
 
   describe('when the passkey has not been used in this session', () => {
-    const NOT_LOOKED = 'Veil did not look for transfers to your spending account, as your passkey was not used. Press Find my transfer to try again.'
+    const NOT_LOOKED = 'Veil did not look for transfers to your spending account, as your passkey was not used or Stellar did not answer. Press Find my transfer to try again.'
 
     // Breaks: a transfer to the person's own spending account is not found, and they are told that another account sent it.
     it('asks for the passkey on that tap, saying why, and then finds one to the spending account', async () => {
