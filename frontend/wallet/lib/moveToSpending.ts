@@ -16,6 +16,7 @@ import { loadPayingAccount } from './horizonError'
 import { needXlmMessage, receiveReadiness, type IssuedWalletAsset } from './moveFromWallet'
 import { getNetwork } from './network'
 import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
+import { PhraseKeyError, WORDS_NEEDED, needsWordsAgain } from './phraseSigner'
 import { spendableNativeXlm, type HorizonAccountLike } from './reserves'
 import { sweepContractBalance } from './sweepContractBalance'
 import { buildChangeTrustTx, type HorizonBalanceLike } from './trustlines'
@@ -54,6 +55,8 @@ export async function moveAssetToSpending(
   walletAddress: string,
   deploy?: (signer: TransactionSigner) => Promise<unknown>,
 ): Promise<string> {
+  // Before the trustline below, which would be sent and paid for, and the screen would say that nothing was.
+  if (needsWordsAgain()) throw new PhraseKeyError(WORDS_NEEDED)
   const network = getNetwork()
   const feePayerKp = getFeePayerKeypair()
   const horizonServer = new Horizon.Server(network.horizonUrl)

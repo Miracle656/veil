@@ -164,6 +164,9 @@ function ConnectedApps() {
   )
 }
 
+const ANOTHER_WALLET_HERE =
+  'Another wallet was opened in this browser since this tab was opened. Close this tab, open Veil again, and make the words there. Nothing was sent.'
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
@@ -175,8 +178,8 @@ export default function SettingsPage() {
   const [prfDowngraded, setPrfDowngraded] = useState(false)
 
   const [signers, setSigners] = useState<SignerInfo[]>([])
-  /** Whether `signers` is what the wallet's contract said, and not only the empty list this page starts with. */
-  const [signersRead, setSignersRead] = useState(false)
+  /** Whether `signers` is what the wallet's contract said, and not only the empty list this page starts with. Null while it is asked. */
+  const [signersRead, setSignersRead] = useState<boolean | null>(null)
 
   // Guardian section: the on-chain state plus the two forms (nominate /
   // act-as-guardian). `undefined` = still loading, null = none set.
@@ -213,6 +216,8 @@ export default function SettingsPage() {
   /** Whether the words kept here open THIS wallet: only its contract can say. Null when that is not known. */
   const wordsWork = !keptWords?.publicKey || !signersRead ? null : signers.some((s) => s.publicKey === keptWords.publicKey)
 
+  const reading = keptWords?.publicKey != null && signersRead === null
+
   async function handleGenerateBackup() {
     const mnemonic = generateMnemonicPhrase()
     setBackupMnemonic(mnemonic)
@@ -228,6 +233,8 @@ export default function SettingsPage() {
     setLoading(true)
     setStatus(null)
     try {
+      // The SDK adds to the wallet this browser keeps, and the paper gets the address of the one open in this tab.
+      if (walletLocal.getItem('invisible_wallet_address') !== address) throw new Error(ANOTHER_WALLET_HERE)
       // 1. Derive key pair
       const { publicKey } = deriveP256KeyPair(backupMnemonic)
       
@@ -242,12 +249,14 @@ export default function SettingsPage() {
       const kept = { encrypted, publicKey: bufferToHex(publicKey) }
       await saveWordsOf(address!, kept)
 
+      // The contract said where it put them. Asked again now, a node that is one ledger behind would say that they are not there.
+      setSigners((list) => [...list.filter((s) => s.publicKey !== kept.publicKey), { index: res.signerIndex, publicKey: kept.publicKey }])
+      setSignersRead(true)
       setKeptWords(kept)
       setBackupStep('configured')
       setBackupMnemonic('')
       setBackupPassphrase('')
       setStatus(`Paper backup configured successfully! Signer added at index ${res.signerIndex}`)
-      await fetchSigners()
     } catch (err: unknown) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -286,8 +295,10 @@ export default function SettingsPage() {
     setStatus(null)
     try {
       // The copy that is shown, and no other: the one all wallets shared may be another wallet's only copy.
-      if (await getEncryptedMnemonic(address!)) await saveWordsOf(address!, null)
-      else await storeEncryptedMnemonic('')
+      const own = await getEncryptedMnemonic(address!)
+      if (own) await saveWordsOf(address!, null)
+      // Also when it is the same copy, which typing the passphrase put in this wallet's own place.
+      if (!own || (await getEncryptedMnemonic()) === keptWords?.encrypted) await storeEncryptedMnemonic('')
       setBackupMnemonic('')
       setStatus('Paper backup removed from this device storage.')
       await checkBackup()
@@ -313,6 +324,8 @@ export default function SettingsPage() {
 
   const fetchSigners = useCallback(async () => {
     try {
+      // The list would be of the wallet this browser keeps, and not of the one open in this tab.
+      if (walletLocal.getItem('invisible_wallet_address') !== address) throw new Error(ANOTHER_WALLET_HERE)
       // An undeployed wallet has no signer list on chain to read yet. That is
       // a normal state now (deploy-on-first-use), not a failure to report.
       if ((await getDeploymentState(address)) === 'undeployed') {
@@ -1192,13 +1205,13 @@ export default function SettingsPage() {
                   ) : (
                     <div className="card-md" role="status" style={{ borderLeft: '3px solid var(--accent)' }}>
                       <p style={{ fontWeight: 600, fontSize: '0.875rem', marginBottom: '0.25rem' }}>
-                        {wordsWork === false ? 'These words do not open this wallet' : 'Not known yet if these words open this wallet'}
+                        {wordsWork === false ? 'These words do not open this wallet' : reading ? 'Checking your 12 words' : 'Not known yet if these words open this wallet'}
                       </p>
                       <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                         {wordsWork === false
                           ? 'This browser keeps 12 words, but they are not saved on this wallet. They may belong to another wallet of yours, so keep them. Make new ones for this wallet.'
                           : keptWords?.publicKey
-                            ? 'Veil could not read this wallet on Stellar. Open this page again in a moment.'
+                            ? reading ? 'Veil is reading this wallet on Stellar.' : 'Veil could not read this wallet on Stellar. Open this page again in a moment.'
                             : 'This browser keeps 12 words, and they may belong to another wallet of yours. Type your passphrase below, and Veil checks them with this wallet.'}
                       </p>
                       {(wordsWork === false || !keptWords?.publicKey) && (

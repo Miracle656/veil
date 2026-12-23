@@ -57,7 +57,7 @@ it('sends nothing at the first tap, and says what goes', async () => {
   await open([[0, LOST], [1, OWN]])
   fireEvent.click(bin(0))
   nothingSent()
-  expect(row(0).getByText(/cannot open the wallet with it after this.*12 words in another browser/)).toBeTruthy()
+  expect(row(0).getByText(/cannot open the wallet with it after this.*12 words, here or in another browser/)).toBeTruthy()
   fireEvent.click(row(0).getByRole('button', { name: 'Keep it' }))
   expect(screen.queryByRole('button', { name: 'Yes, remove it' })).toBeNull()
   nothingSent()
@@ -90,7 +90,7 @@ it('names the words in the browser where they were made, and says the paper is o
 it('says before a removal when the wallet may then take no new key, and offers the swap in its place', async () => {
   await open([[0, LOST], [1, OWN]])
   fireEvent.click(bin(0))
-  expect(screen.getByText(/may not take another new passkey.*choose Replace/)).toBeTruthy()
+  expect(screen.getByText(/may never take another passkey, or 12 words.*choose Replace/)).toBeTruthy()
   fireEvent.click(row(0).getByRole('button', { name: 'Replace' }))
   nothingSent()
   fireEvent.click(row(0).getByRole('button', { name: 'Yes, replace it' }))
@@ -100,7 +100,7 @@ it('says before a removal when the wallet may then take no new key, and offers t
   cleanup()
   await open([[0, OWN], [1, LOST]])
   fireEvent.click(bin(1))
-  expect(screen.queryByText(/may not take another new passkey/)).toBeNull()
+  expect(screen.queryByText(/may never take another passkey/)).toBeNull()
 })
 
 // Breaks: the money moved with the words leaves Home once the new passkey opens the wallet, and this page said it would stay.
@@ -109,4 +109,14 @@ it('tells somebody with the words what a new passkey does not show', async () =>
   await open([[0, LOST], [1, OWN]], { byWords: true })
   expect(screen.getByRole('note').textContent).toContain(account.publicKey())
   expect(screen.queryByText(/your fee account stay as they are/)).toBeNull()
+})
+
+// Breaks: the words were made here before there was a place per wallet, this page cannot name them, and says that they are of another browser.
+it('does not say that unnamed words are of another browser', async () => {
+  mockKept = { publicKey: null }
+  await open([[0, OWN], [1, WORDS]])
+  fireEvent.click(bin(1))
+  expect(row(1).getByText(/If you ever made 12 words, here or in another browser, this can be them/)).toBeTruthy()
+  fireEvent.click(row(1).getByRole('button', { name: 'Replace' }))
+  expect(row(1).getByText(/If you ever made 12 words, here or in another browser, this can be them/)).toBeTruthy()
 })

@@ -481,7 +481,7 @@ function DashboardPageContent() {
             }
           >
             {inWallet.length > 0 && <>{listed(inWallet)} {inWallet.length > 1 ? 'are' : 'is'} in your wallet&apos;s own address (C…). </>}
-            This wallet has no passkey here, so your 12 words approve what leaves that address. Veil forgets them when it
+            This wallet has no passkey here, so your 12 words approve what leaves {inWallet.length > 0 ? 'that address' : <>its own address (C…)</>}. Veil forgets them when it
             locks and when the tab is closed.
           </Prompt>
         )}

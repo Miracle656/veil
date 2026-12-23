@@ -73,3 +73,24 @@ it('waits for a payment that is under way, and does nothing for a wallet with a 
   minutes(1)
   expect(router.replace).toHaveBeenCalledWith('/lock')
 })
+
+// Breaks: with two tabs on a phone, where the one behind stands still, every change of tab locks the other, and the 12 words are typed again each time.
+it('does not lock the tab where the words were typed again when it hears late of the lock before', () => {
+  keepPhraseKey(new Uint8Array(32).fill(1))
+  minutes(1)
+  localStorage.setItem(LAST_LOCKED(), String(Date.now())) // another tab locked, and this one stood still
+  const lock = localStorage.getItem(LAST_LOCKED())
+  minutes(1) // there, the words were typed again meanwhile
+  render(<PhraseKeyLock />)
+  expect(holdsPhraseKey()).toBe(false)
+  expect(localStorage.getItem(LAST_LOCKED())).toBe(lock)
+})
+
+// Breaks: the clock was fast when Veil locked, and the words that are typed now count as older than that lock.
+it('takes words typed now, whatever clock the last lock was noted by', () => {
+  localStorage.setItem(LAST_LOCKED(), String(Date.now() + 86_400_000))
+  keepPhraseKey(new Uint8Array(32).fill(1))
+  render(<PhraseKeyLock />)
+  minutes(1)
+  expect(holdsPhraseKey()).toBe(true)
+})

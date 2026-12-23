@@ -229,6 +229,18 @@ it('tells a wallet that is open with its words which account a passkey leaves be
   expect(passkeyOpensAnother()).toContain(account.publicKey())
 })
 
+// Breaks: a key that is only in this browser is said to come back with the 12 words, and somebody clears the browser.
+it('does not say that the words open an account whose key is only in this browser', () => {
+  const account = Keypair.random()
+  cameBack()
+  walletLocal.setItem('veil_signer_secret', account.secret())
+  walletLocal.setItem('veil_signer_public_key', account.publicKey())
+  localStorage.setItem('veil_signer_secret_mode', `random ${account.publicKey()}`)
+  expect(passkeyOpensAnother()).toBeNull()
+  localStorage.setItem('veil_signer_secret_mode', `phrase ${account.publicKey()}`)
+  expect(passkeyOpensAnother()).toContain(account.publicKey())
+})
+
 it('says what approves the move', () => {
   expect(howItIsApproved()).toMatch(/passkey\.$/)
   cameBack()

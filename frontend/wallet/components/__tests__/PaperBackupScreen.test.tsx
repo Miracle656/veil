@@ -42,7 +42,7 @@ jest.mock('../../lib/recovery', () => {
 
 import SettingsPage from '../../app/settings/page'
 import { deriveP256KeyPair, encryptMnemonic } from '../../lib/recovery'
-import { walletSession } from '../../lib/walletStorage'
+import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 // A published BIP-39 test vector.
 const PHRASE = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
@@ -53,6 +53,7 @@ const OTHER = StrKey.encodeContract(Buffer.alloc(32, 6))
 
 async function open(wallet: string, signers: string[]) {
   mockWallet.getSigners.mockResolvedValue(signers.map((publicKey, index) => ({ index, publicKey })))
+  walletLocal.setItem('invisible_wallet_address', wallet)
   walletSession.setItem('invisible_wallet_address', wallet)
   walletSession.setItem('veil_signer_secret', Keypair.random().secret())
   render(<SettingsPage />)
@@ -85,6 +86,7 @@ it('calls it configured only when this wallet’s own contract lists the words',
 it('says so for a wallet that is not on Stellar yet', async () => {
   mockState = 'undeployed'
   mockDb.set(WALLET, JSON.stringify({ encrypted: 'x', publicKey: WORDS }))
+  walletLocal.setItem('invisible_wallet_address', WALLET)
   walletSession.setItem('invisible_wallet_address', WALLET)
   render(<SettingsPage />)
   fireEvent.click(await screen.findByRole('button', { name: /^Paper backup/ }))
@@ -119,4 +121,46 @@ it('shows the wallet’s address beside the words, whole, and again once they wo
   expect(await screen.findByText('Backup Configured', undefined, { timeout: 4000 })).toBeTruthy()
   expect(shows(WALLET)).toBe(true)
   expect(mockDb.has(WALLET)).toBe(true)
+})
+
+async function make() {
+  fireEvent.click(await screen.findByRole('button', { name: /Generate Recovery Phrase|Make 12 words/ }))
+  fireEvent.change(screen.getByPlaceholderText(/Enter a secure password/), { target: { value: 'pass' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm & Register Signer' }))
+}
+
+// Breaks: right after making them somebody reads that the words do not open the wallet, and is told to make others.
+it('calls new words configured at once, also when the node is one ledger behind', async () => {
+  const seen: string[] = []
+  const look = new MutationObserver(() => { if (document.body.textContent?.includes('These words do not open this wallet')) seen.push('false alarm') })
+  look.observe(document.body, { subtree: true, childList: true, characterData: true })
+  await open(WALLET, [PASSKEY])
+  mockWallet.addSigner.mockResolvedValue({ signerIndex: 1 }) // and get_signers goes on without them
+  await make()
+  expect(await screen.findByText('Backup Configured', undefined, { timeout: 4000 })).toBeTruthy()
+  look.disconnect()
+  expect(seen).toEqual([])
+})
+
+// Breaks: this tab is open on one wallet, another tab opened another, and the words go on that one beside this one's address.
+it('makes no words when the browser keeps another wallet than the one open in this tab', async () => {
+  await open(WALLET, [PASSKEY])
+  walletLocal.setItem('invisible_wallet_address', OTHER)
+  await make()
+  expect(await screen.findByText(/Another wallet was opened in this browser/)).toBeTruthy()
+  expect(mockWallet.addSigner).not.toHaveBeenCalled()
+})
+
+// Breaks: "removed from this device", and the copy that was kept the old way is still here.
+it('takes the old copy of the same words away too, and leaves one of other words', async () => {
+  for (const [old, left] of [['x', false], ['another wallet\u2019s', true]] as const) {
+    mockDb.set('old', old)
+    mockDb.set(WALLET, JSON.stringify({ encrypted: 'x', publicKey: WORDS }))
+    await open(WALLET, [PASSKEY, WORDS])
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Local Backup' }))
+    await screen.findByText(/Paper backup removed/)
+    expect(!!mockDb.get('old')).toBe(left)
+    expect(!!mockDb.get(WALLET)).toBe(false)
+    cleanup()
+  }
 })

@@ -31,9 +31,9 @@ function beforeRemoving(signer: SignerInfo, all: SignerInfo[], words: string | n
       ? 'These are your 12 words. After this they open nothing, and the paper you wrote them on is of no use for this wallet.'
       : kind === 'this-device'
         ? 'This is the passkey of this browser. After this, this browser cannot move what is in your wallet’s own address. Go on only if another passkey or your 12 words open this wallet.'
-        : 'Whoever has this passkey cannot open the wallet with it after this. If you made 12 words in another browser, this can be them, and they would stop working.',
+        : 'Whoever has this passkey cannot open the wallet with it after this. If you ever made 12 words, here or in another browser, this can be them, and they would stop working.',
     ...(left.some((s) => s.index >= left.length)
-      ? ['This wallet may not take another new passkey after this. If you want a new one in its place, choose Replace.']
+      ? [`This wallet may never take another passkey, or 12 words, after this. If you want 12 words, make them first, in Settings, Paper backup.${kind === 'this-device' ? '' : ' If you want a new passkey in its place, choose Replace.'}`]
       : []),
   ]
 }
@@ -286,9 +286,9 @@ export default function PasskeysPage() {
                     ? beforeRemoving(s, signers, words).map((line) => <p key={line}>{line}</p>)
                     : (
                       <p>
-                        This device makes a new passkey, and it takes the place of #{s.index}. {kind === 'words'
+                        {byWords ? `This device makes a new passkey, and it takes the place of #${s.index}.` : `The new passkey takes the place of #${s.index}. Make it on another phone or a security key: this device already has one for this wallet.`} {kind === 'words'
                           ? 'These are your 12 words: after this they open nothing.'
-                          : 'Use this for a phone or key you have lost: after this it cannot open the wallet. If you made 12 words in another browser, this can be them.'}
+                          : 'Use this for a phone or key you have lost: after this it cannot open the wallet. If you ever made 12 words, here or in another browser, this can be them.'}
                       </p>
                     )}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.625rem' }}>

@@ -22,7 +22,7 @@ import { sha256 } from '@noble/hashes/sha256'
 import type { WebAuthnSignature } from '@veil/sdk'
 import { bufferToHex, hexToUint8Array } from '@veil/utils'
 
-import { hasNoPasskeyHere, peekFeePayerAddress } from './feePayer'
+import { hasNoPasskeyHere, peekFeePayerAddress, spendingKeyOnlyHere } from './feePayer'
 import { getIdleTimeout, idleTimeoutToMs } from './idle-lock'
 import { namespaceKey, walletConfig } from './network'
 import { walletLocal, walletSession } from './walletStorage'
@@ -35,7 +35,10 @@ const PRIVATE_KEY = 'invisible_wallet_recovery_private_key'
 export const WORDS_NEEDED =
   'Veil needs your 12 words again before it can do this. It forgets them when it locks and when the tab is closed. Go to Home and choose "Type my 12 words". Nothing was sent.'
 
-/** When the key was typed, in this tab beside it, and when any tab was last used or locked. Per network, like the key. */
+/**
+ * When the key was typed, in this tab beside it and per network like it, and when any tab was last used or locked.
+ * Those two are one for both networks: a lock on one ends the words of the other too.
+ */
 const SINCE = () => `${namespaceKey(PRIVATE_KEY)}_since`
 const LAST_USED = () => `${namespaceKey('veil_words')}_used_at`
 export const LAST_LOCKED = () => `${namespaceKey('veil_words')}_locked_at`
@@ -66,6 +69,11 @@ export class PhraseKeyError extends Error {
 export function keepPhraseKey(privateKey: Uint8Array): void {
   writeNow(sessionStorage, SINCE())
   writeNow(localStorage, LAST_USED())
+  // Typed now, so every lock so far is an older one, even one noted while this computer's clock was ahead.
+  const since = timeIn(sessionStorage, SINCE())
+  if (timeIn(localStorage, LAST_LOCKED()) >= since) {
+    try { localStorage.setItem(LAST_LOCKED(), String(since - 1)) } catch { /* blocked: the words are asked for again */ }
+  }
   walletSession.setItem(PRIVATE_KEY, bufferToHex(privateKey))
 }
 
@@ -86,9 +94,12 @@ export const notePhraseKeyUsed = (): void => writeNow(localStorage, LAST_USED())
 
 /** Take the key out of this tab. `everywhere`: the other tabs do the same when they see it. */
 export function dropPhraseKey({ everywhere = false } = {}): void {
+  // Ended by a lock that every tab was already told of: this tab only hears of it late, as a phone's background tabs do.
+  // Telling them again would lock the tab where the words were typed since.
+  const told = timeIn(sessionStorage, SINCE()) <= timeIn(localStorage, LAST_LOCKED())
   walletSession.removeItem(PRIVATE_KEY)
   try { sessionStorage.removeItem(SINCE()) } catch { /* blocked: there is no key either */ }
-  if (everywhere) writeNow(localStorage, LAST_LOCKED())
+  if (everywhere && !told) writeNow(localStorage, LAST_LOCKED())
 }
 
 /** Whether this wallet has no passkey here and its words are needed again before its contract can be asked for anything. */
@@ -98,7 +109,8 @@ export function needsWordsAgain(): boolean {
 
 /** Said to somebody whose wallet is open with its words, wherever a passkey is about to open it instead. Null for any other. */
 export function passkeyOpensAnother(): string | null {
-  const account = hasNoPasskeyHere() ? peekFeePayerAddress() : null
+  // A key that is only in this browser stays when a passkey opens the wallet (makeWayFor), and no words make it again.
+  const account = hasNoPasskeyHere() && !spendingKeyOnlyHere() ? peekFeePayerAddress() : null
   return account &&
     `A passkey opens another spending account than your 12 words do. What is in this one (${account}) will not be on Home then. First send it to your wallet’s own address, which starts with C. Or keep your 12 words: they open this account again.`
 }

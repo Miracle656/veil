@@ -270,7 +270,7 @@ export class SignerSlotTakenError extends Error {
     constructor() {
         super(
             'This wallet has no free place for one more key: a new one would take the place of a key that opens it now. ' +
-                'If it has a key you no longer need, replace that one instead. Nothing was sent.',
+                'If it has a key you no longer need, replace that one instead. If it has none, only a new wallet can have one more key. Nothing was sent.',
         );
         this.name = 'SignerSlotTakenError';
     }
