@@ -78,6 +78,15 @@ describe('what another page hands over', () => {
     expect(readDeposit(SITE + payPath(request))).toEqual(request)
   })
 
+  it('says what is still to come when some of it was paid', () => {
+    const partly = { ...request, amount: 200n, rest: 120n }
+    expect(readHandOver(query(sendPath(partly)))).toEqual(partly)
+    // The pay page adds up what came in by itself.
+    expect(payPath(partly)).not.toContain('rest')
+    for (const rest of [0n, 200n, 201n]) expect(readHandOver(query(sendPath({ ...partly, rest })))).toMatchObject({ ok: false })
+    expect(readHandOver(query(sendPath({ ...partly, amount: null })))).toMatchObject({ ok: false })
+  })
+
   it('is a page that unlocking, and making a wallet, come back to', () => {
     expect(isReturnable(sendPath(request))).toBe(true)
     expect(isReturnable(sendPath({ ...request, note: '👩🏾‍🎨'.repeat(15) }))).toBe(true)

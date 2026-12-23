@@ -8,8 +8,9 @@
  */
 import { decodeMuxedContract } from '@veil/muxed-contract'
 
-import { depositAssets, depositsAreOpen, payQuery, readPayLink, type DepositAsset, type PayRequest, type Refused } from './depositAddresses'
+import { depositAssets, depositsAreOpen, payQuery, readAmount, readPayLink, type DepositAsset, type PayRequest, type Refused } from './depositAddresses'
 import { getNetworkName, type VeilNetworkName } from './network'
+import { formatUnits } from './yield/units'
 
 /** Said wherever somebody would pay a deposit address from mainnet. */
 export const DEPOSITS_CLOSED = 'Deposit addresses work on the test network for now, so this one cannot be paid from mainnet.'
@@ -17,7 +18,10 @@ export const DEPOSITS_CLOSED = 'Deposit addresses work on the test network for n
 const NOT_WHOLE = 'This deposit address is not right. Copy the whole of it again, or ask for its link.'
 
 /** What was asked for. `network` can be another one than the wallet is on: then it is not to be filled in. */
-export type DepositRequest = PayRequest
+export interface DepositRequest extends PayRequest {
+  /** What is still to come of the amount, when some of it was paid. */
+  rest?: bigint
+}
 
 const refuse = (reason: string): Refused => ({ ok: false, reason })
 
@@ -55,8 +59,12 @@ export const readDeposit = (text: string, network?: VeilNetworkName): DepositReq
 
 // ── Handed over in Send's own address ──────────────────────────────────────
 
-/** Send with `request` filled in: /send?to=W…&n=testnet&asset=XLM&amount=5&for=…&from=…. */
-export const sendPath = (request: DepositRequest): string => `/send?${new URLSearchParams([['to', request.address], ...payQuery(request)])}`
+/** Send with `request` filled in: /send?to=W…&n=testnet&asset=XLM&amount=5&for=…&from=…, and &rest=2 when 3 of the 5 came in. */
+export function sendPath(request: DepositRequest): string {
+  const query = new URLSearchParams([['to', request.address], ...payQuery(request)])
+  if (request.rest !== undefined) query.set('rest', formatUnits(request.rest))
+  return `/send?${query}`
+}
 
 /** The page that shows whether `request` was paid. */
 export const payPath = (request: DepositRequest): string => `/pay/${request.address}?${payQuery(request)}`
@@ -72,15 +80,25 @@ export function readHandOver(query: URLSearchParams, network: VeilNetworkName = 
     params.set('n', network)
   }
   const request = readPayLink(to, params)
+  if (!request.ok) return request
   const issuer = query.get('issuer')
   // The other pages that open Send name the issuer as well. It must be the one that is paid.
-  if (request.ok && issuer !== null && (!request.asset || issuerOf(request.asset, request.network) !== issuer)) {
+  if (issuer !== null && (!request.asset || issuerOf(request.asset, request.network) !== issuer)) {
     return refuse('This link asks for an asset that Veil does not know. Do not pay it.')
   }
-  return request
+  const typed = query.get('rest')
+  if (typed === null) return request
+  const rest = readAmount(typed)
+  if (rest === null || request.amount === null || rest >= request.amount || query.getAll('rest').length > 1) {
+    return refuse('The amount in this link is not right. Ask for the link again.')
+  }
+  return { ...request, rest }
 }
 
-// ── What it can be paid in ─────────────────────────────────────────────────
+// ── What it is paid with ──────────────────────────────────────────────────
+
+/** The amount to fill in: what is still to come, or all that was asked for. Null for any. */
+export const toPay = ({ amount, rest }: DepositRequest): bigint | null => rest ?? amount
 
 /** Who issues `asset`, or null for XLM. */
 export const issuerOf = (asset: DepositAsset, network: VeilNetworkName = getNetworkName()): string | null =>
