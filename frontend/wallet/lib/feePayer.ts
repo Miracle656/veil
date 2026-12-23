@@ -109,6 +109,11 @@ export type FeePayerDiagnostics = {
 let cached: Keypair | null = null
 let cachedDiagnostics: FeePayerDiagnostics | null = null
 
+const PASSKEY_NOT_USED =
+  'Your passkey was not used, so your spending account is not open yet. Try again and approve it.'
+const PASSKEY_GAVE_NONE =
+  'Your passkey did not give the key of your spending account this time. Try again and approve it. If it still does not, recover your wallet.'
+
 function hasWindow(): boolean {
   return typeof window !== 'undefined'
 }
@@ -479,13 +484,19 @@ export async function ensureFeePayer(
       }
       chosen = pinnedCandidate
     }
-  } else if (
-    aboutOther && !options.newHere && getNetwork().name === 'mainnet'
-    && prfOutcome === 'success' && !candidates.some((c) => c.kp.publicKey() === walletLocal.getItem(PUBKEY))
-  ) {
-    // Only the address that is kept here spoke against the pin, and this passkey
-    // does not make that one. Its key was another, and it is gone, as the pin says.
-    return null
+  } else if (aboutOther && !options.newHere && getNetwork().name === 'mainnet') {
+    // Only the address that is kept here spoke against the pin, so only its own
+    // key will do, whichever of the passkey's accounts Stellar has.
+    const own = candidates.find((c) => c.kp.publicKey() === walletLocal.getItem(PUBKEY))
+    if (own) {
+      chosen = own
+    } else if (options.passive || prfOutcome === 'success') {
+      // Not asked properly yet, or this passkey does not make that one. Then
+      // its key was another, and it is gone, as the pin says.
+      return null
+    } else {
+      throw new Error(prfOutcome === 'error' ? PASSKEY_NOT_USED : PASSKEY_GAVE_NONE)
+    }
   } else {
     probed = true
     const picked = await pickFundedCandidate(candidates)
@@ -530,9 +541,7 @@ export async function ensureFeePayer(
         // may well have the account that its passkey makes, and a random key in
         // its place would show an empty one. A passkey that cannot make one
         // answers without it, which is no error, unless it made one before.
-        throw new Error(prfOutcome === 'error'
-          ? 'Your passkey was not used, so your spending account is not open yet. Try again and approve it.'
-          : 'Your passkey did not give the key of your spending account this time. Try again and approve it.')
+        throw new Error(prfOutcome === 'error' ? PASSKEY_NOT_USED : PASSKEY_GAVE_NONE)
       } else {
         chosen = { mode: 'random', kp: Keypair.random() }
       }
