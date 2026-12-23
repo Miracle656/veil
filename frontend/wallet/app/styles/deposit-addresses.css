@@ -26,7 +26,7 @@
 /* The four of them fit on one line of a phone. */
 .veil-depo-new__assets > .veil-chip { padding-inline: 14px; }
 .veil-depo-new__go { display: flex; flex-wrap: wrap; gap: 10px; }
-.veil-depo-new__go > .veil-btn { flex: 1 1 9rem; }
+.veil-depo-new__go > .veil-btn { flex: 1 1 9rem; padding-inline: 16px; white-space: nowrap; }
 
 @container deposit-new (min-width: 34rem) {
   .veil-depo-new__asks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -56,12 +56,16 @@
 .veil-depo-open__give { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 22px; }
 .veil-depo-open__qr { display: grid; place-items: center; align-self: start; padding: 16px; border-radius: 18px; background: #FFFFFF; }
 .veil-depo-open__qr canvas { display: block; width: 100% !important; max-width: 240px; height: auto !important; }
-.veil-depo-open__words { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; min-width: 0; overflow-wrap: anywhere; }
+/* On a phone the words and the buttons come first. The QR takes no keyboard, so their order stays right. */
+.veil-depo-open__words { order: -1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; min-width: 0; overflow-wrap: anywhere; }
 .veil-depo-open__words .veil-address { margin-bottom: 8px; font-size: 1.125rem; font-weight: 600; }
 .veil-depo-open__go { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.veil-depo-open__go > .btn-gold { grid-column: 1 / -1; }
+.veil-depo-open__go > :first-child { grid-column: 1 / -1; }
 .veil-depo-open__go > .btn-ghost { gap: 8px; padding-inline: 6px; }
 .veil-depo-open__part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0 22px; padding: 20px 0; border-top: 1px solid var(--line); }
+.veil-depo-open__part:first-child { padding-top: 22px; border-top: 0; }
+.veil-depo-open__part > .veil-h2 { margin-bottom: 14px; overflow-wrap: anywhere; }
+.veil-depo-open__give[data-after] { margin-inline: 22px; padding-inline: 0; border-top: 1px solid var(--line); }
 .veil-depo-open__more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .veil-depo-open__more > p { margin-right: auto; }
 .veil-depo-open__rename > div, .veil-depo-open__sure > div { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -88,8 +92,11 @@
 @container deposit-open (max-width: 15rem) { .veil-depo-open__go { grid-template-columns: minmax(0, 1fr); } }
 @container deposit-open (min-width: 38rem) {
   .veil-depo-open__give { grid-template-columns: auto minmax(0, 1fr); gap: 32px; padding: 32px; }
+  .veil-depo-open__words { order: 0; }
   .veil-depo-open__qr canvas { width: 240px !important; }
-  .veil-depo-open__part { margin-inline: 32px; }
+  .veil-depo-open__part, .veil-depo-open__give[data-after] { margin-inline: 32px; }
+  .veil-depo-open__give[data-after] { padding-inline: 0; }
+  .veil-depo-open__part:first-child { padding-top: 32px; }
 }
 
 /* ── Beside it ────────────────────────────────────────────────────────── */

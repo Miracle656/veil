@@ -433,7 +433,7 @@ body {
 .veil-state[data-tone='off']::before { background: var(--faint); }
 
 /* Said for a moment after something is done. */
-.veil-toast { position: fixed; left: 50%; bottom: 28px; z-index: 70; max-width: calc(100vw - 40px); padding: 14px 24px; border-radius: 100px; background: var(--paper); color: var(--ink); font-size: 0.9375rem; font-weight: 600; transform: translateX(-50%); }
+.veil-toast { position: fixed; left: 50%; bottom: 28px; z-index: 70; width: max-content; max-width: calc(100vw - 40px); padding: 14px 24px; border-radius: 100px; background: var(--paper); color: var(--ink); font-size: 0.9375rem; font-weight: 600; transform: translateX(-50%); }
 @media (max-width: 1023px) { .veil-toast { bottom: 92px; } }
 
 /* Something to know. A real warning is solid coral. */

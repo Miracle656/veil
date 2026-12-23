@@ -29,8 +29,12 @@ export interface Deposits extends SortedDeposits {
   lookedAt: number | null
   /** Whether it looks again by itself: not when every address has all it asked for. */
   waiting: boolean
-  /** False when this browser did not store the list, or what came in. */
-  kept: boolean
+  /** Where the last look ended: what is after it came in since. Null before the network was ever read. */
+  readTo: string | null
+  /** False when this browser did not store the list. */
+  listKept: boolean
+  /** False when it did not store all that came in. */
+  paymentsKept: boolean
   /** Shows a list that was just changed. */
   changed: (next: ChangedList) => void
   lookNow: () => void
@@ -49,7 +53,7 @@ export function useDeposits(wallet: string | null): Deposits | null {
   const [look, setLook] = useState<Deposits['look']>('first')
   const [lookedAt, setLookedAt] = useState<number | null>(null)
   const [listKept, setListKept] = useState(true)
-  const [seenKept, setSeenKept] = useState(true)
+  const [paymentsKept, setPaymentsKept] = useState(true)
   const [byHand, setByHand] = useState(0)
   /** When the network was last asked, so that a change to the list or a tab shown again does not ask it too soon. */
   const asked = useRef(-Infinity)
@@ -80,7 +84,7 @@ export function useDeposits(wallet: string | null): Deposits | null {
       if (stop.signal.aborted) return
       failures = next.end === 'failed' ? failures + 1 : 0
       setSeen(next)
-      setSeenKept(next.kept)
+      setPaymentsKept(next.kept)
       setLook(failures > 0 ? 'failed' : 'good')
       if (failures === 0) setLookedAt(Date.now())
       if (failures > 0 || sortDeposits(list, next.deposits).addresses.some(mayBePaid)) {
@@ -124,7 +128,9 @@ export function useDeposits(wallet: string | null): Deposits | null {
     look,
     lookedAt,
     waiting: sorted.addresses.some(mayBePaid),
-    kept: listKept && seenKept,
+    readTo: seen.readTo,
+    listKept,
+    paymentsKept,
     changed,
     lookNow,
     dismiss,

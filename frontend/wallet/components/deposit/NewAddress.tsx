@@ -3,9 +3,18 @@
  * to ask the payer for and a few words to them. It needs no passkey and sends
  * nothing: an address is only written down.
  */
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 
-import { depositAssets, makeDepositAddress, type ChangedList, type DepositAddress, type DepositAsset } from '@/lib/depositAddresses'
+import {
+  MAX_NAME,
+  MAX_NOTE,
+  depositAssets,
+  makeDepositAddress,
+  type ChangedList,
+  type DepositAddress,
+  type DepositAsset,
+  type RefusedField,
+} from '@/lib/depositAddresses'
 import { latestLedger } from '@/lib/muxedDeposits'
 import type { VeilNetworkName } from '@/lib/network'
 
@@ -21,13 +30,17 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
   onCancel: () => void
 }) {
   const id = useId()
-  const nameField = useRef<HTMLInputElement>(null)
   const [name, setName] = useState('')
   const [asset, setAsset] = useState<DepositAsset | null>(null)
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
   const [making, setMaking] = useState(false)
-  const [refused, setRefused] = useState<string | null>(null)
+  const [refused, setRefused] = useState<{ reason: string; field?: RefusedField } | null>(null)
+  /** What a field is described by: why it was refused, then its hint. */
+  const describes = (field: RefusedField) =>
+    refused?.field === field
+      ? { 'aria-invalid': true, 'aria-describedby': `${id}-refused ${id}-${field}-hint` }
+      : { 'aria-describedby': `${id}-${field}-hint` }
 
   const make = async (event: FormEvent) => {
     event.preventDefault()
@@ -40,8 +53,8 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
     setMaking(false)
     if (result.ok) onMade(result.made, result)
     else {
-      setRefused(result.reason)
-      if (!name.trim()) nameField.current?.focus()
+      setRefused(result)
+      if (result.field) document.getElementById(`${id}-${result.field}`)?.focus()
     }
   }
 
@@ -53,16 +66,15 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
       <div>
         <label htmlFor={`${id}-name`} className="veil-label">Who or what is it for?</label>
         <input
-          ref={nameField}
           id={`${id}-name`}
           className="input-field"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Ada, or Invoice 104"
           autoComplete="off"
-          aria-describedby={`${id}-name-hint`}
+          {...describes('name')}
         />
-        <p id={`${id}-name-hint`} className="veil-hint">Only you see this name.</p>
+        <p id={`${id}-name-hint`} className="veil-hint">Only you see this name. At most {MAX_NAME} characters.</p>
       </div>
       <div className="veil-depo-new__asks">
         <fieldset className="veil-depo-new__assets">
@@ -84,7 +96,7 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
               onChange={(e) => setAmount(e.target.value)}
               placeholder="Any amount"
               autoComplete="off"
-              aria-describedby={`${id}-amount-hint`}
+              {...describes('amount')}
             />
             <p id={`${id}-amount-hint`} className="veil-hint">Leave it empty and the payer decides.</p>
           </div>
@@ -99,11 +111,11 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
           onChange={(e) => setNote(e.target.value)}
           placeholder="Optional"
           autoComplete="off"
-          aria-describedby={`${id}-note-hint`}
+          {...describes('note')}
         />
-        <p id={`${id}-note-hint`} className="veil-hint">Anybody with the pay link can read them.</p>
+        <p id={`${id}-note-hint`} className="veil-hint">Anybody with the pay link can read them. At most {MAX_NOTE} characters.</p>
       </div>
-      {refused && <p role="alert" className="veil-error">{refused}</p>}
+      {refused && <p id={`${id}-refused`} role="alert" className="veil-error">{refused.reason}</p>}
       <div className="veil-depo-new__go">
         <button type="submit" className="veil-btn" aria-disabled={making}>{making ? 'Making it…' : 'Make address'}</button>
         {!first && <button type="button" className="veil-btn veil-btn--line" onClick={onCancel}>Cancel</button>}

@@ -30,7 +30,7 @@ function Item({ wallet, address, cameIn, open, focus, onOpen, onChanged, onTaken
         <button ref={row} type="button" className="veil-depo-row" aria-expanded={open} aria-controls={open ? part : undefined} onClick={() => onOpen(!open)}>
           <span className="veil-depo-row__in">
             <span className="veil-words">
-              <strong>{address.name}</strong>
+              <strong id={`${part}-name`}>{address.name}</strong>
               <small>{asksFor(address)}</small>
             </span>
             <span className="veil-depo-row__end">
@@ -42,7 +42,7 @@ function Item({ wallet, address, cameIn, open, focus, onOpen, onChanged, onTaken
         </button>
       </h3>
       {open && (
-        <div id={part} role="region" aria-label={address.name}>
+        <div id={part} role="region" aria-labelledby={`${part}-name`}>
           <OpenAddress wallet={wallet} address={address} cameIn={cameIn} onChanged={onChanged} onTakenOff={onTakenOff} />
         </div>
       )}

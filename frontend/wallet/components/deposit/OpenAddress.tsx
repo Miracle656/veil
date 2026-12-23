@@ -73,13 +73,25 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
     putBack()
   }
 
+  /** All that was asked for came in: what came is first then, and nothing asks to send the link again. */
+  const finished = address.amount !== null && (cameIn.state === 'paid' || cameIn.state === 'over')
+  const stands = <p className="veil-h2">{standingInFull(address, cameIn)}</p>
+  const came = cameIn.deposits.length > 0 && (
+    <section aria-labelledby={`${id}-in`} className="veil-depo-open__part">
+      {finished && stands}
+      <h3 id={`${id}-in`} className="veil-h3">What came in</h3>
+      <CameInList deposits={cameIn.deposits} network={getNetworkName()} all />
+    </section>
+  )
+
   return (
     <div className="veil-depo-open on-sand">
-      <div className="veil-depo-open__give">
+      {finished && came}
+      <div className="veil-depo-open__give" data-after={finished || undefined}>
         <div ref={qr} className="veil-depo-open__qr">
           <QRCodeCanvas
             // On the canvas itself, which is already an image to a screen reader.
-            aria-label={`QR code of the deposit address for ${address.name}`}
+            aria-label="QR code of this deposit address"
             value={address.address}
             size={240}
             bgColor="#ffffff"
@@ -90,17 +102,17 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
           />
         </div>
         <div className="veil-depo-open__words">
-          <p className="veil-h2">{standingInFull(address, cameIn)}</p>
+          {!finished && stands}
           <div>
             <WholeAddress value={address.address} />
             {/* The address itself does not say which network it is for. */}
             <p className="veil-small">
-              For {getNetworkName() === 'mainnet' ? 'mainnet' : 'the test network'} only. Few wallets can pay an address like this
-              yet, so send the pay link: it says how.
+              For {getNetworkName() === 'mainnet' ? 'mainnet' : 'the test network'} only.
+              {!finished && ' Few wallets can pay an address like this yet, so send the pay link: it says how.'}
             </p>
           </div>
           <div className="veil-depo-open__go">
-            <button type="button" className="btn-gold" onClick={() => copy('link', link)}>
+            <button type="button" className={finished ? 'btn-ghost' : 'btn-gold'} onClick={() => copy('link', link)}>
               {copied === 'link' ? <Check size={18} aria-hidden="true" /> : <Link2 size={18} aria-hidden="true" />}
               <span aria-live="polite">{copied === 'link' ? 'Copied' : 'Copy pay link'}</span>
             </button>
@@ -125,12 +137,7 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
         </div>
       </div>
 
-      {cameIn.deposits.length > 0 && (
-        <section aria-labelledby={`${id}-in`} className="veil-depo-open__part">
-          <h3 id={`${id}-in`} className="veil-h3">What came in</h3>
-          <CameInList deposits={cameIn.deposits} network={getNetworkName()} all />
-        </section>
-      )}
+      {!finished && came}
       {cameIn.others.length > 0 && (
         <section aria-labelledby={`${id}-others`} className="veil-depo-open__part">
           <h3 id={`${id}-others`} className="veil-h3">Came in, but not in {address.asset}</h3>

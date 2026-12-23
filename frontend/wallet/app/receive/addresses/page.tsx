@@ -29,6 +29,7 @@ import type { VeilNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
 
 const TITLE = 'Deposit addresses'
+const WHAT = 'Give each customer or invoice its own address: all of them pay your wallet, and you see which one was paid.'
 const BACK = { href: '/receive', name: 'Receive' }
 /** What is open: the form, or the address with this number. */
 type Open = 'new' | { id: string } | null
@@ -36,17 +37,18 @@ const SAID_FOR_MS = 6_000
 
 /** Says what came in while the page is open, for a moment and to a screen reader. */
 function useArrivals(deposits: Deposits | null, say: (text: string) => void) {
-  const known = useRef<Set<string> | null>(null)
+  const lookedTo = useRef<string | null>(null)
   useEffect(() => {
-    // Only what comes after the first look: what is found by that one is on the screen, and is not new.
-    if (!deposits || deposits.look === 'first') return
-    const all = deposits.addresses.flatMap(({ address, cameIn }) =>
-      [...cameIn.deposits, ...cameIn.others].map((deposit) => ({ deposit, name: address.name })),
+    // Only what comes after the first good look: what is found by that one is on the screen, and is not new.
+    if (!deposits?.readTo || (lookedTo.current === null && deposits.look !== 'good')) return
+    const before = lookedTo.current
+    if (before === null || deposits.readTo > before) lookedTo.current = deposits.readTo
+    if (before === null) return
+    // By its place in the chain. An older payment is not arriving now: its address was read back from a file.
+    const fresh = deposits.addresses.flatMap(({ address, cameIn }) =>
+      [...cameIn.deposits, ...cameIn.others].filter(({ eventId }) => eventId > before).map((deposit) => ({ deposit, name: address.name })),
     )
-    const before = known.current
-    known.current = new Set(all.map(({ deposit }) => deposit.eventId))
-    const fresh = before && all.filter(({ deposit }) => !before.has(deposit.eventId))
-    if (!fresh || fresh.length === 0) return
+    if (fresh.length === 0) return
     const { deposit, name } = fresh[fresh.length - 1]
     say(fresh.length === 1 ? `${money(deposit.amount, deposit.asset)} came in for ${name}.` : `${fresh.length} payments came in.`)
   }, [deposits, say])
@@ -58,10 +60,11 @@ function GoodToKnow() {
     <section aria-labelledby="deposit-know" className="veil-depo-side">
       <h2 id="deposit-know" className="veil-h3">Good to know</h2>
       <ul>
-        <li>The money goes straight to your own wallet. Nobody holds it in between.</li>
+        <li>Each address is your own wallet with a number added. The money goes straight to you, and nobody holds it in between.</li>
+        <li>To send or swap what came in, first move it to your spending wallet on Home, with your passkey.</li>
         <li>Anybody can read your wallet’s address from a deposit address, and see on Stellar what came in.</li>
         <li>Anybody can pay any amount to any of them. Veil shows what came in, not why.</li>
-        <li>Open this page or Home at least once a week. After about 7 days the network forgets which address was paid. The money is yours either way.</li>
+        <li>Open this page or Home at least once a week. After about 7 days Veil can no longer read which address was paid. The money is yours either way.</li>
       </ul>
     </section>
   )
@@ -85,16 +88,21 @@ function Addresses({ wallet, network }: { wallet: string; network: VeilNetworkNa
   const focusHeading = () => setTimeout(() => page.current?.querySelector<HTMLElement>('h2[tabindex]')?.focus(), 0)
 
   if (!deposits) return <Pending className="w-full" label="Loading" />
-  const { list, addresses, unknown, look, lookedAt, waiting, forgotten, kept, changed } = deposits
+  const { list, addresses, unknown, look, lookedAt, waiting, forgotten, listKept, paymentsKept, changed } = deposits
   const none = list.length === 0
   const making = none || open === 'new'
 
   return (
     <div ref={page} className="veil-depo__grid">
       <div data-area="main" className="veil-depo__main">
-        {!kept && (
+        {!listKept && (
           <p role="alert" className="veil-note vw-notice--warn">
             This browser did not store {none ? 'the change' : 'your list'}. It is gone when you close this page, so save it to a file first.
+          </p>
+        )}
+        {!paymentsKept && (
+          <p className="veil-note">
+            Veil cannot keep every payment on this device. After about 7 days, some may be missing from this list. The money is in your wallet either way.
           </p>
         )}
         {making && (
@@ -134,8 +142,8 @@ function Addresses({ wallet, network }: { wallet: string; network: VeilNetworkNa
             {forgotten && (
               <div className="veil-depo__forgotten">
                 <p>
-                  Veil did not look here for more than 7 days, and the network has forgotten some of that time. Money that came in
-                  then is in your wallet, but it may be missing from this list.
+                  Veil did not look here for more than 7 days, so it could not read some of that time. Money that came in then is in
+                  your wallet, but it may be missing from this list.
                 </p>
                 <button type="button" className="veil-chip" onClick={deposits.dismiss}>OK</button>
               </div>
@@ -202,7 +210,7 @@ export default function DepositAddressesPage() {
   if (network !== null && !open) {
     return (
       <div className="veil-page veil-depo">
-        <PageHeader back={BACK} title={TITLE} lead="Deposit addresses work on the test network for now. That is a copy of Stellar for trying things out." />
+        <PageHeader back={BACK} title={TITLE} lead={`${WHAT} It works on the test network for now, a copy of Stellar for trying things out.`} />
         <TryTestnet />
       </div>
     )
@@ -212,7 +220,7 @@ export default function DepositAddressesPage() {
       <PageHeader
         back={BACK}
         title={TITLE}
-        lead="Give each customer or invoice its own address: all of them pay your wallet, and you see which one was paid."
+        lead={WHAT}
       />
       {network === 'testnet' && (
         <ul className="veil-facts">

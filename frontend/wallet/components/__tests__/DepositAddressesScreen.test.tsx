@@ -24,11 +24,12 @@ jest.mock('../../lib/network', () => {
 })
 jest.mock('../../hooks/useInactivityLock', () => ({ useInactivityLock: () => {} }))
 jest.mock('qrcode.react', () => ({
-  QRCodeCanvas: ({ value }: { value: string }) => jest.requireActual('react').createElement('i', { 'data-qr': value }),
+  QRCodeCanvas: ({ value, 'aria-label': label }: { value: string; 'aria-label': string }) =>
+    jest.requireActual('react').createElement('i', { 'data-qr': value, 'aria-label': label }),
 }))
 
 import DepositAddressesPage from '../../app/receive/addresses/page'
-import { depositAddresses, makeDepositAddress, readPayLink, type NewAddress } from '../../lib/depositAddresses'
+import { depositAddresses, depositListFile, makeDepositAddress, readPayLink, takeOffDepositAddress, type NewAddress } from '../../lib/depositAddresses'
 import { forgetDeposits } from '../../lib/depositsKept'
 import { walletSession } from '../../lib/walletStorage'
 import { paymentEvent, rpcAnswer, type Payment, type PaymentEvent } from '../../lib/__tests__/fixtures/depositEvents'
@@ -118,6 +119,10 @@ describe('with no address yet', () => {
     expect(one.querySelector('.veil-address')?.textContent).toBe(made.address)
     expect(one.querySelector('[data-qr]')?.getAttribute('data-qr')).toBe(made.address)
     expect(one.textContent).toContain('For the test network only')
+    // An error report notes labels (lib/sentry.ts), and only the owner sees this name.
+    for (const each of document.querySelectorAll('[aria-label], [title]')) {
+      expect(`${each.getAttribute('aria-label')} ${each.getAttribute('title')}`).not.toContain('owes')
+    }
 
     await press('Copy address')
     expect(copied).toHaveBeenLastCalledWith(made.address)
@@ -147,7 +152,12 @@ describe('with no address yet', () => {
     type('How much XLM?', '1,000')
     await press('Make address')
     expect(screen.getByRole('alert').textContent).toContain('Write the amount in numbers')
-    expect((screen.getByLabelText('How much XLM?') as HTMLInputElement).value).toBe('1,000')
+    const amount = screen.getByLabelText('How much XLM?') as HTMLInputElement
+    expect(amount.value).toBe('1,000')
+    expect(document.activeElement).toBe(amount)
+    expect(amount.getAttribute('aria-invalid')).toBe('true')
+    expect(amount.getAttribute('aria-describedby')!.split(' ')).toContain(screen.getByRole('alert').id)
+    expect(screen.getByLabelText('Who or what is it for?').getAttribute('aria-invalid')).toBeNull()
     expect(depositAddresses(WALLET)).toEqual([])
     // Asking for no asset, there is no amount either, whatever was typed before.
     await press('Any')
@@ -200,6 +210,20 @@ describe('the list', () => {
     expect(within(came).getAllByRole('link')[0].getAttribute('href')).toBe(`https://stellar.expert/explorer/testnet/account/${PAYER}`)
     expect(screen.getByRole('region', { name: 'Came in, but not in USDC' }).textContent).toContain('1 XLM')
     expect(row(/^Ada/).textContent).toContain('Paid')
+  })
+
+  it('puts what came in first once all of it did, and stops asking to send the link', async () => {
+    const made = has({ asset: 'USDC', amount: '5' })
+    await open()
+    await press(/^Ada/)
+    const order = () => screen.getByRole('region', { name: 'Ada' }).textContent!.replace(/\u00A0/g, ' ')
+    expect(order()).toContain('so send the pay link')
+    pay(made.id, '5')
+    await later(6_000)
+    expect(order()).not.toContain('so send the pay link')
+    expect(order().indexOf('5 USDC came in, all you asked for')).toBe(0)
+    expect(order().indexOf('Transaction')).toBeLessThan(order().indexOf('Copy pay link'))
+    expect(row(/^Copy pay link/).className).toBe('btn-ghost')
   })
 
   it('gives an address another name', async () => {
@@ -325,6 +349,24 @@ describe('keeping the list', () => {
     await later()
   }
 
+  it('does not say that an old payment arrives when its address is read back', async () => {
+    const [ada, bola] = [has({ fromLedger: 95 }), has({ name: 'Bola', fromLedger: 90 })]
+    const { text: saved } = depositListFile(WALLET)
+    pay(ada.id, '5')
+    takeOffDepositAddress(WALLET, ada.id)
+    await open()
+    expect(screen.getByRole('region', { name: 'Paid to an address that is not on this list' })).toBeTruthy()
+    await read(saved)
+    await later(10)
+    expect(row(/^Ada/).textContent).toContain('Came in')
+    expect(text()).not.toContain('came in for Ada')
+    // What comes after that is said, for any of them.
+    await later(6_000)
+    pay(bola.id, '2')
+    await later(6_000)
+    expect(document.querySelector('.veil-toast')!.textContent).toMatch(/^2\sUSDC came in for Bola\.$/)
+  })
+
   it('is saved to a file that brings the addresses back', async () => {
     const made = has({ asset: 'USDC', amount: '5', note: 'Cakes' })
     let blob: Blob | undefined
@@ -366,6 +408,20 @@ describe('keeping the list', () => {
     expect(row(/^Ada/)).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('This browser did not store your list.')
   })
+
+  it('does not call the list lost when it is the payments that were not stored', async () => {
+    const made = has()
+    const real = Storage.prototype.setItem
+    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key.includes(':seen:')) throw new DOMException('full', 'QuotaExceededError')
+      real.call(this, key, value)
+    })
+    pay(made.id, '5')
+    await open()
+    expect(row(/^Ada/).textContent).toContain('Came in')
+    expect(text()).toContain('Veil cannot keep every payment on this device.')
+    expect(text()).not.toContain('did not store your list')
+  })
 })
 
 describe('who may use it', () => {
@@ -378,7 +434,7 @@ describe('who may use it', () => {
   it('works on the test network only for now, and says so on mainnet', async () => {
     chosenNetwork.name = 'mainnet'
     await open()
-    expect(text()).toContain('Deposit addresses work on the test network for now.')
+    expect(text()).toMatch(/Give each customer or invoice its own address.*It works on the test network for now/)
     expect(screen.getByRole('button', { name: 'Try it with test money' })).toBeTruthy()
     expect(screen.queryByRole('form')).toBeNull()
     expect(router.replace).not.toHaveBeenCalled()

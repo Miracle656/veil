@@ -191,26 +191,28 @@ export interface NewAddress {
   fromLedger: number | null
 }
 
-export type Made = ({ ok: true; made: DepositAddress } & ChangedList) | Refused
+/** The field of the form that a refusal is about, when it is about one. */
+export type RefusedField = 'name' | 'amount' | 'note'
+export type Made = ({ ok: true; made: DepositAddress } & ChangedList) | (Refused & { field?: RefusedField })
 
 /**
  * Makes an address of `wallet`, the wallet's own C… address and never a typed
  * one, and puts it on the list. Needs no network: the address works at once.
  */
 export function makeDepositAddress(wallet: string, wanted: NewAddress): Made {
-  const refuse = (reason: string): Refused => ({ ok: false, reason })
+  const refuse = (reason: string, field?: RefusedField) => ({ ok: false as const, reason, field })
   if (!depositsAreOpen()) return refuse('Deposit addresses work on the test network for now.')
   if (!StrKey.isValidContract(wallet)) return refuse('Open your wallet first. An address is made from your own wallet’s address.')
   const name = tidy(wanted.name)
-  if (!name) return refuse('Give it a name, so that you know who paid.')
-  if (lengthOf(name) > MAX_NAME) return refuse(`Use at most ${MAX_NAME} characters for the name.`)
+  if (!name) return refuse('Give it a name, so that you know who paid.', 'name')
+  if (lengthOf(name) > MAX_NAME) return refuse(`Use at most ${MAX_NAME} characters for the name.`, 'name')
   const note = tidy(wanted.note ?? '')
-  if (lengthOf(note) > MAX_NOTE) return refuse(`Use at most ${MAX_NOTE} characters for the note.`)
+  if (lengthOf(note) > MAX_NOTE) return refuse(`Use at most ${MAX_NOTE} characters for the note.`, 'note')
   const asset = wanted.asset ?? null
   if (asset !== null && !isDepositAsset(asset, getNetworkName())) return refuse(`${String(asset)} cannot be asked for on this network.`)
   const typed = wanted.amount?.trim() ?? ''
   const amount = typed ? readAmount(typed) : null
-  if (typed && amount === null) return refuse('Write the amount in numbers, like 12.5, with at most 7 decimals.')
+  if (typed && amount === null) return refuse('Write the amount in numbers, like 12.5, with at most 7 decimals.', 'amount')
   if (amount !== null && asset === null) return refuse('Choose what the amount is in, or leave the amount empty.')
 
   const list = depositAddresses(wallet)
