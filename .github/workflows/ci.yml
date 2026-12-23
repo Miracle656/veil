@@ -75,13 +75,44 @@ jobs:
       - name: Run cargo audit
         working-directory: contracts
         run: |
+          # Every advisory ignored below has its dependency path, reasoning and
+          # upstream link written down in docs/CARGO_AUDIT.md. Re-check that file
+          # before adding to or removing from this list. Never add an id without it.
+          #
           # RUSTSEC-2026-0009 (time <0.3.47, DoS via RFC 2822 parse recursion):
           # `time` is a host/dev-only dependency — it is NOT in the wasm32 build
           # tree (verified with `cargo tree -i time --target wasm32-unknown-unknown`),
           # so the parsing path is unreachable in the deployed contract. Patching
           # forward pulls time-macros, which raises the MSRV to Rust 1.88 and
-          # breaks the pinned 1.85 reproducible build.
-          cargo audit --ignore RUSTSEC-2026-0009
+          # breaks the pinned 1.85 reproducible build. (Re-checked for #1267.)
+          #
+          # RUSTSEC-2026-0387 (crypto-bigint 0.5.5, constant-time timing leaks):
+          # pulled in via elliptic-curve 0.13 -> p256/k256/ecdsa (soroban-env-host
+          # and our factory). The fix is only in crypto-bigint 0.7.6+, which needs
+          # elliptic-curve 0.14; soroban-env-host (22.x up to the latest 30.0.1)
+          # pins elliptic-curve ^0.13, so it is not reachable without upstream.
+          # Our contracts only verify signatures / parse PUBLIC keys; no secret
+          # scalar is ever processed on-chain, and the WASM runs on validators
+          # where no attacker can time it. Signing happens client-side (WebAuthn).
+          # See also #1272.
+          #
+          # RUSTSEC-2026-0620 (curve25519-dalek <5.1.0, AVX-512 backend bug):
+          # host-only via soroban-env-host -> ed25519-dalek; not in the wasm32
+          # tree. Only affects nightly builds on x86_64 CPUs with AVX-512 IFMA;
+          # CI and the reproducible build use stable 1.85 (serial/AVX2 backend).
+          #
+          # RUSTSEC-2026-0650 / RUSTSEC-2026-0659 (serde_json 1.0.108):
+          # used only by the soroban-env-macros proc-macro at compile time to
+          # read the env interface JSON vendored inside that crate (trusted
+          # input). Not in the wasm32 tree. Bumping it drags serde 1.0.192 ->
+          # 1.0.230, which IS in the wasm tree and would change the deployed
+          # bytecode pinned in contracts/expected-hashes.json.
+          cargo audit \
+            --ignore RUSTSEC-2026-0009 \
+            --ignore RUSTSEC-2026-0387 \
+            --ignore RUSTSEC-2026-0620 \
+            --ignore RUSTSEC-2026-0650 \
+            --ignore RUSTSEC-2026-0659
 
   contracts:
     name: Rust contracts — build & test
