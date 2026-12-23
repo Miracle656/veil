@@ -117,7 +117,7 @@ async function openDirectly(page: React.ReactElement) {
 const pages: [string, () => Promise<React.ReactElement>, string][] = [
   ['Bring in USDC', async () => <OtherChainPage />, 'Real USDC, 1 to 100 at a time'],
   ['Receive', async () => <ReceivePage />, 'Bring USDC from Base.'],
-  ['Deposit addresses', async () => <DepositAddressesPage />, 'Deposit addresses work on the test network for now'],
+  ['Deposit addresses', async () => <DepositAddressesPage />, 'It works on the test network for now'],
   ['the DeFi overview', async () => <DefiPage />, 'Cross-chain takes real USDC, to Veil wallets'],
   ['Perps', async () => <PerpsPage />, 'Perps run on testnet only for now'],
   ['Cross-chain’s own page', () => DefiFeaturePage({ params: Promise.resolve({ feature: 'cross-chain' }) }), 'Which chains are open'],
