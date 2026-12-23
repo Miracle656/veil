@@ -9,6 +9,30 @@ import * as offramp from '../lib/offramp';
 jest.mock('expo-router', () => ({
   useRouter: () => ({ back: jest.fn() }),
 }));
+jest.mock('../hooks/useSavedRecipients', () => ({
+  useSavedRecipients: () => ({
+    // Made-up placeholder, not a real account.
+    recipients: [
+      {
+        kind: 'bank',
+        bankCode: '001',
+        bankName: 'Test Bank',
+        accountNumber: '0000000001',
+        accountName: 'Sample One',
+      },
+    ],
+    save: jest.fn(async () => undefined),
+    remove: jest.fn(async () => undefined),
+  }),
+}));
+jest.mock('../components/SavedRecipients', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const React = require('react');
+  return {
+    SavedRecipients: (props: object) => React.createElement('SavedRecipients', props),
+    SaveRecipientSwitch: () => null,
+  };
+});
 jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => undefined),
 }));
@@ -238,5 +262,49 @@ describe('cash-out screen resume and expiry', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('cash-out saved accounts (#1428)', () => {
+  it('asks the bank again on every tap, even when the account is already in the form', async () => {
+    mockActiveOrder.mockResolvedValue(null);
+    const verify = offramp.verifyBankAccount as jest.Mock;
+    verify.mockResolvedValue({
+      bankCode: '001',
+      bankName: 'Test Bank',
+      accountNumber: '0000000001',
+      accountName: 'Sample One',
+    });
+
+    const tree = await renderScreen();
+    const amount = tree.root.findAll(
+      (node) =>
+        node.props?.accessibilityLabel === 'Amount in naira' &&
+        typeof node.props?.onChangeText === 'function',
+    )[0];
+    await renderer.act(async () => {
+      (amount.props.onChangeText as (text: string) => void)('1000');
+    });
+    await renderer.act(async () => {
+      (buttonWithText(tree, 'Continue').props.onPress as () => void)();
+    });
+
+    const tapSaved = async () => {
+      const saved = tree.root.findAll((node) => typeof node.props?.onPick === 'function')[0];
+      await renderer.act(async () => {
+        (saved.props.onPick as (key: string) => void)('001:0000000001');
+      });
+      await flush();
+    };
+
+    await tapSaved();
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(buttonWithText(tree, 'Continue').props.disabled).toBe(false);
+
+    await tapSaved();
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(buttonWithText(tree, 'Continue').props.disabled).toBe(false);
+
+    await unmount(tree);
   });
 });

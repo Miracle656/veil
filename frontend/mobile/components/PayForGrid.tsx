@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
@@ -16,6 +16,7 @@ import {
   TVIcon,
   type IconProps,
 } from './icons';
+import { PressableScale } from './ui/PressableScale';
 
 export type BillService = {
   id: string;
@@ -92,12 +93,12 @@ export function PayForGrid({
       <Text style={styles.heading}>Pay for</Text>
       <View style={styles.grid}>
         {live.map((service) => (
-          <Pressable
+          <PressableScale
             key={service.id}
             onPress={() => onSelect?.(service)}
             accessibilityRole="button"
             accessibilityLabel={`${service.label} — ${service.hint}`}
-            style={({ pressed }) => [styles.cell, pressed && styles.pressed]}
+            style={styles.cell}
           >
             <View style={[styles.iconWrap, service.accent && styles.iconWrapAccent]}>
               <service.Icon size={20} color={service.accent ? colors.accent : colors.textPrimary} />
@@ -106,15 +107,15 @@ export function PayForGrid({
             <Text style={styles.cellHint} numberOfLines={1}>
               {service.hint}
             </Text>
-          </Pressable>
+          </PressableScale>
         ))}
 
         {onMore ? (
-          <Pressable
+          <PressableScale
             onPress={onMore}
             accessibilityRole="button"
             accessibilityLabel="More — all services"
-            style={({ pressed }) => [styles.cell, pressed && styles.pressed]}
+            style={styles.cell}
           >
             <View style={[styles.iconWrap, styles.iconWrapAccent]}>
               <GridIcon size={20} color={colors.accent} />
@@ -123,7 +124,7 @@ export function PayForGrid({
             <Text style={styles.cellHint} numberOfLines={1}>
               All services
             </Text>
-          </Pressable>
+          </PressableScale>
         ) : null}
       </View>
     </View>
@@ -188,9 +189,6 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textFaint,
       fontFamily: fontFamily.body,
       fontSize: 10,
-    },
-    pressed: {
-      opacity: 0.6,
     },
   });
 

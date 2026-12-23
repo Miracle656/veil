@@ -65,6 +65,8 @@ import {
   type PersistedBillOrder,
 } from '../lib/billOrders';
 import { CheckIcon, CopyIcon } from '../components/icons';
+import { SavedRecipients, SaveRecipientSwitch } from '../components/SavedRecipients';
+import { useSavedRecipients } from '../hooks/useSavedRecipients';
 
 export type Step = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed';
 
@@ -122,6 +124,9 @@ export default function ElectricityScreen() {
   const [provider, setProvider] = useState<string>('IKEDC');
   const [meterType, setMeterType] = useState<MeterType>('prepaid');
   const [meterNumber, setMeterNumber] = useState('');
+  const [saveForNextTime, setSaveForNextTime] = useState(false);
+  const savedMeters = useSavedRecipients('meter');
+  const saveMeterRecipient = savedMeters.save;
   const [amountNGN, setAmountNGN] = useState('');
   const [coin, setCoin] = useState<NairaCoin>('usdc');
 
@@ -206,6 +211,10 @@ export default function ElectricityScreen() {
   const cleanMeterDigits = meterNumber.replace(/\D/g, '');
   const isMeterFormatValid = cleanMeterDigits.length >= 10 && cleanMeterDigits.length <= 13;
 
+  // Each check gets a number, and any change to the meter moves it on, so a
+  // late answer for one meter can never verify another.
+  const verifyRun = useRef(0);
+
   // Meter Verification action
   const handleVerifyMeter = useCallback(async () => {
     if (!isMeterFormatValid) {
@@ -214,6 +223,7 @@ export default function ElectricityScreen() {
       return;
     }
 
+    const run = ++verifyRun.current;
     setVerificationState('verifying');
     setVerificationError(null);
     setVerifiedCustomer(null);
@@ -226,6 +236,7 @@ export default function ElectricityScreen() {
         meterType,
         customerRef: customerRef ?? undefined,
       });
+      if (verifyRun.current !== run) return;
 
       if (res && res.valid && (res.customerName || res.accountHolderName)) {
         setVerifiedCustomer(res);
@@ -239,6 +250,7 @@ export default function ElectricityScreen() {
         );
       }
     } catch (err) {
+      if (verifyRun.current !== run) return;
       setVerificationState('failed');
       setVerificationError(
         errorMessage(err) ||
@@ -249,6 +261,7 @@ export default function ElectricityScreen() {
 
   // Reset verification when meter number, disco, or meter type changes
   const onMeterNumberChange = (text: string) => {
+    verifyRun.current += 1;
     setMeterNumber(text.replace(/[^\d]/g, '').slice(0, 13));
     setVerificationState('idle');
     setVerifiedCustomer(null);
@@ -257,6 +270,7 @@ export default function ElectricityScreen() {
   };
 
   const onProviderChange = (discoId: string) => {
+    verifyRun.current += 1;
     setProvider(discoId);
     setVerificationState('idle');
     setVerifiedCustomer(null);
@@ -265,6 +279,7 @@ export default function ElectricityScreen() {
   };
 
   const onMeterTypeChange = (type: MeterType) => {
+    verifyRun.current += 1;
     setMeterType(type);
     setVerificationState('idle');
     setVerifiedCustomer(null);
@@ -479,6 +494,15 @@ export default function ElectricityScreen() {
 
       setWaitingForPasskey(false);
       setPayHash(hash);
+      if (saveForNextTime) {
+        void saveMeterRecipient({
+          kind: 'meter',
+          meterNumber: cleanMeterDigits,
+          provider,
+          meterType,
+        }).catch(() => undefined);
+        setSaveForNextTime(false);
+      }
     } catch (err) {
       setWaitingForPasskey(false);
       if (err instanceof NotEnoughToSend) {
@@ -504,6 +528,8 @@ export default function ElectricityScreen() {
     code,
     meterType,
     refreshPastOrders,
+    saveForNextTime,
+    saveMeterRecipient,
   ]);
 
   const copyToClipboard = async (tok: string) => {
@@ -562,6 +588,28 @@ export default function ElectricityScreen() {
           {/* ── Step 1: Form ──────────────────────────────────────────────── */}
           {!mainnetOnly && step === 'form' && (
             <>
+              <SavedRecipients
+                choices={savedMeters.recipients.map((item) => ({
+                  key: `${item.provider}:${item.meterType}:${item.meterNumber}`,
+                  label: `${item.provider} · ${item.meterType}`,
+                  detail: item.meterNumber,
+                }))}
+                onPick={(key) => {
+                  const item = savedMeters.recipients.find(
+                    (entry) => `${entry.provider}:${entry.meterType}:${entry.meterNumber}` === key
+                  );
+                  if (!item) return;
+                  onMeterNumberChange(item.meterNumber);
+                  onProviderChange(item.provider);
+                  onMeterTypeChange(item.meterType);
+                }}
+                onRemove={(key) => {
+                  const item = savedMeters.recipients.find(
+                    (entry) => `${entry.provider}:${entry.meterType}:${entry.meterNumber}` === key
+                  );
+                  if (item) void savedMeters.remove(item).catch(() => undefined);
+                }}
+              />
               {/* Distribution Company (Disco) Selector */}
               <Text style={styles.label}>DISTRIBUTION COMPANY (DISCO)</Text>
               <ScrollView
@@ -846,6 +894,7 @@ export default function ElectricityScreen() {
               </View>
 
               {/* Name Confirmation Requirement */}
+              <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
               <View style={styles.confirmationCard}>
                 <Text style={styles.confirmationTitle}>Confirm Customer Name</Text>
                 <Text style={styles.confirmationDesc}>

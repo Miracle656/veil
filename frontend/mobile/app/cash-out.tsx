@@ -61,6 +61,8 @@ import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
 import { useWallet } from '../components/WalletProvider';
 import { BankMark } from '../components/BankMark';
+import { SavedRecipients, SaveRecipientSwitch } from '../components/SavedRecipients';
+import { useSavedRecipients } from '../hooks/useSavedRecipients';
 import { CloseIcon, SearchIcon } from '../components/icons';
 
 /** Circle's USDC on mainnet — the only asset Linq's Stellar leg credits. */
@@ -157,6 +159,11 @@ export default function CashOutScreen() {
   const [bankCode, setBankCode] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [verified, setVerified] = useState<VerifiedBank | null>(null);
+  const [saveForNextTime, setSaveForNextTime] = useState(false);
+  const savedBanks = useSavedRecipients('bank');
+  // Bumped when a saved account is tapped, so tapping the one already in the
+  // form asks the bank again instead of leaving Continue disabled.
+  const [lookup, setLookup] = useState(0);
 
   const [order, setOrder] = useState<OfframpOrder | null>(null);
   // Linq expires an order 10 minutes after creation if no deposit arrives.
@@ -445,7 +452,7 @@ export default function CashOutScreen() {
     return () => {
       cancelled = true;
     };
-  }, [step, bankCode, accountNumber]);
+  }, [step, bankCode, accountNumber, lookup]);
 
   /** Any edit to the pair invalidates the name the bank gave us for it. */
   const clearVerification = () => {
@@ -478,6 +485,16 @@ export default function CashOutScreen() {
         walletAddress: wallet,
         idempotencyKey: idempotencyKey.current,
       });
+      if (saveForNextTime) {
+        void savedBanks.save({
+          kind: 'bank',
+          bankCode: verified.bankCode,
+          bankName: verified.bankName || bankName(verified.bankCode),
+          accountNumber: verified.accountNumber,
+          accountName: verified.accountName,
+        }).catch(() => undefined);
+        setSaveForNextTime(false);
+      }
       setOrder(created);
       setStatus(created.status);
       setCreatedAt(Date.now());
@@ -762,6 +779,29 @@ export default function CashOutScreen() {
         {!mainnetOnly && step === 'bank' && (
           <>
             <Text style={styles.question}>Which account should we pay?</Text>
+            <SavedRecipients
+              choices={savedBanks.recipients.map((item) => ({
+                key: `${item.bankCode}:${item.accountNumber}`,
+                label: item.bankName,
+                detail: item.accountNumber,
+              }))}
+              onPick={(key) => {
+                const item = savedBanks.recipients.find(
+                  (entry) => `${entry.bankCode}:${entry.accountNumber}` === key
+                );
+                if (!item) return;
+                clearVerification();
+                setBankCode(item.bankCode);
+                setAccountNumber(item.accountNumber);
+                setLookup((n) => n + 1);
+              }}
+              onRemove={(key) => {
+                const item = savedBanks.recipients.find(
+                  (entry) => `${entry.bankCode}:${entry.accountNumber}` === key
+                );
+                if (item) void savedBanks.remove(item).catch(() => undefined);
+              }}
+            />
 
             <View style={styles.field}>
               <View style={styles.fieldHead}>
@@ -961,6 +1001,8 @@ export default function CashOutScreen() {
               The exact USDC amount is fixed when the order is created, and you have 10
               minutes to send it.
             </Text>
+
+            <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
 
             <Pressable
               onPress={handleCreateOrder}
