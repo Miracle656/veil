@@ -1,11 +1,14 @@
-/** What the deposit addresses screen (app/receive/addresses) says of an address and of what came in for it. */
+/** What the owner's screen (app/receive/addresses) and the payer's page (app/pay) say of an address and of what came in for it. */
 import { formatTxAmount } from '@/lib/formatTxAmount'
 import { DEPOSIT_ASSETS, type AskedFor, type DepositAsset } from '@/lib/depositAddresses'
 import type { CameIn } from '@/lib/muxedDeposits'
 import { formatUnits } from '@/lib/yield/units'
 
+/** "1,250.5", with every digit there is. */
+export const figure = (units: bigint): string => formatTxAmount(formatUnits(units))
+
 /** "1,250.5 USDC", never broken between the two. */
-export const money = (amount: bigint, asset: DepositAsset): string => `${formatTxAmount(formatUnits(amount))}\u00A0${asset}`
+export const money = (amount: bigint, asset: DepositAsset): string => `${figure(amount)}\u00A0${asset}`
 
 const eachOf = (totals: CameIn['totals']): string[] =>
   DEPOSIT_ASSETS.flatMap((asset) => (totals[asset] ? [money(totals[asset], asset)] : []))
@@ -14,7 +17,7 @@ const eachOf = (totals: CameIn['totals']): string[] =>
 export const cameInFigure = ({ totals }: CameIn): string => eachOf(totals).join(' + ')
 
 /** The same in a sentence: "5 XLM and 2 USDC". */
-function moneyOf(totals: CameIn['totals']): string {
+export function moneyOf(totals: CameIn['totals']): string {
   const each = eachOf(totals)
   return each.length < 2 ? each.join('') : `${each.slice(0, -1).join(', ')} and ${each.at(-1)}`
 }

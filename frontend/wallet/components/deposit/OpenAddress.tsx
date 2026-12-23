@@ -2,11 +2,10 @@
  * One deposit address in full: how it stands, the QR and the whole address to
  * give away, what came in and from whom, and its name and place on the list.
  */
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { ArrowUpRight, Check, Copy, Download, Link2, Share } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 
-import { explorer, shortAddress } from '@/components/defi/screen'
 import { WholeAddress } from '@/components/ui/Job'
 import {
   payLink,
@@ -16,41 +15,12 @@ import {
   type DepositAddress,
 } from '@/lib/depositAddresses'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
-import type { CameIn, MuxedDeposit } from '@/lib/muxedDeposits'
+import type { CameIn } from '@/lib/muxedDeposits'
 import { getNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
 
-import { money, standingInFull } from './words'
-
-/** Payments, newest first: how much, from whom, when, and the transaction. */
-export function CameInList({ deposits, of }: { deposits: readonly MuxedDeposit[]; of?: (deposit: MuxedDeposit) => ReactNode }) {
-  return (
-    <ul className="veil-depo-in">
-      {[...deposits].reverse().map((deposit) => (
-        <li key={deposit.eventId}>
-          <span className="veil-words">
-            <strong>{money(deposit.amount, deposit.asset)}</strong>
-            <small>
-              {of?.(deposit)}From{' '}
-              <a
-                href={explorer(deposit.from.startsWith('C') ? 'contract' : 'account', deposit.from)}
-                target="_blank"
-                rel="noreferrer"
-                className="veil-inline veil-mono"
-              >
-                {shortAddress(deposit.from)}
-              </a>
-              , {timeLabel(Date.parse(deposit.at))}
-            </small>
-          </span>
-          <a href={explorer('tx', deposit.txHash)} target="_blank" rel="noreferrer" className="veil-link">
-            Transaction <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
-        </li>
-      ))}
-    </ul>
-  )
-}
+import { CameInList } from './CameInList'
+import { standingInFull } from './words'
 
 export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: {
   wallet: string
@@ -158,14 +128,14 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
       {cameIn.deposits.length > 0 && (
         <section aria-labelledby={`${id}-in`} className="veil-depo-open__part">
           <h3 id={`${id}-in`} className="veil-h3">What came in</h3>
-          <CameInList deposits={cameIn.deposits} />
+          <CameInList deposits={cameIn.deposits} network={getNetworkName()} all />
         </section>
       )}
       {cameIn.others.length > 0 && (
         <section aria-labelledby={`${id}-others`} className="veil-depo-open__part">
           <h3 id={`${id}-others`} className="veil-h3">Came in, but not in {address.asset}</h3>
           <p className="veil-small">This is in your wallet too. It does not count toward what you asked for.</p>
-          <CameInList deposits={cameIn.others} />
+          <CameInList deposits={cameIn.others} network={getNetworkName()} all />
         </section>
       )}
 

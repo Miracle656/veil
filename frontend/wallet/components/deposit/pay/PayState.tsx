@@ -8,14 +8,12 @@ import { Stage, TxLink } from '@/components/ui/Job'
 import type { PayRequest } from '@/lib/depositAddresses'
 import type { MuxedDeposit } from '@/lib/muxedDeposits'
 import type { TestPayStep } from '@/lib/payWithTestMoney'
-import { timeLabel } from '@/lib/timeLabel'
 
 import type { Payments } from './usePayments'
 import type { TestPay, TestPayment } from './useTestPayment'
-import { ends, figure, NETWORK_WORDS, sum } from './words'
-
-/** Payments listed one by one. Anybody can send crumbs, so there can be many. */
-const MOST_LISTED = 5
+import { CameInList } from '../CameInList'
+import { asksFor, figure, money, moneyOf } from '../words'
+import { NETWORK_WORDS } from './words'
 
 /** What is asked for, in the page's first figures. */
 function Asked({ request: { asset, amount, network, address, note, noteDropped } }: { request: PayRequest }) {
@@ -24,7 +22,7 @@ function Asked({ request: { asset, amount, network, address, note, noteDropped }
       <dl className="veil-rows">
         <div>
           <dt>Asked for</dt>
-          <dd>{asset ? (amount === null ? `Any amount of ${asset}` : sum(amount, asset)) : 'Any amount'}</dd>
+          <dd>{asset && amount !== null ? money(amount, asset) : asksFor({ asset, amount })}</dd>
         </div>
         {note && (
           <div>
@@ -40,35 +38,12 @@ function Asked({ request: { asset, amount, network, address, note, noteDropped }
         </div>
         <div>
           <dt>To</dt>
-          <dd className="veil-mono">{ends(address)}</dd>
+          <dd className="veil-mono">{/* They all begin alike, so more of the end than usual. */}
+          {`${address.slice(0, 4)}…${address.slice(-8)}`}</dd>
         </div>
       </dl>
       {noteDropped && <p className="veil-small">The note in this link is not shown. It is too long, or has characters that hide.</p>}
     </>
-  )
-}
-
-function Listed({ deposits, request: { network }, own, summed }: {
-  deposits: MuxedDeposit[]
-  request: PayRequest
-  own: ReadonlySet<string>
-  /** Their sum stands above, so one alone need not say it again. */
-  summed?: boolean
-}) {
-  const newest = [...deposits].reverse().slice(0, MOST_LISTED)
-  return (
-    <ul className="veil-paylink__came">
-      {newest.map(({ eventId, amount, asset, from, at, txHash }) => (
-        <li key={eventId}>
-          {!(summed && deposits.length === 1) && <strong>{sum(amount, asset)}</strong>}
-          <span>
-            {own.has(txHash) ? 'From the test account this page made' : <>From <span className="veil-mono">{ends(from)}</span></>}, {timeLabel(Date.parse(at))}
-          </span>
-          <TxLink hash={txHash} network={network} />
-        </li>
-      ))}
-      {deposits.length > newest.length && <li>And {deposits.length - newest.length} more before these.</li>}
-    </ul>
   )
 }
 
@@ -115,7 +90,7 @@ interface View {
 
 export function PayState({ request, payments, test }: { request: PayRequest; payments: Payments; test: TestPay }) {
   const { cameIn, checked, trouble, forgotten, resting, look } = payments
-  const { money, missing, now } = test
+  const { money: offer, missing, now } = test
   /** The transactions this page sent itself, to say so where they are listed. */
   const own = useRef(new Set<string>())
   if ('hash' in now) own.current.add(now.hash)
@@ -129,16 +104,16 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
     what()
   }
 
-  const pay = money === null ? (
+  const pay = offer === null ? (
     noButton(request) && <p className="veil-small">{noButton(request)}</p>
   ) : (
     <>
-      <button type="button" className="veil-btn" onClick={press(test.pay)} disabled={!money}>
+      <button type="button" className="veil-btn" onClick={press(test.pay)} disabled={!offer}>
         {now.is === 'failed' ? 'Try again' : cameIn.state === 'part' ? 'Pay the rest with test money' : 'Pay with test money'}
       </button>
       <p className="veil-hint">
-        {money
-          ? `This page makes a new test account, and it pays ${sum(money.amount, money.asset)}. You need no wallet, and it costs nothing.`
+        {offer
+          ? `This page makes a new test account, and it pays ${money(offer.amount, offer.asset)}. You need no wallet, and it costs nothing.`
           : 'Asking the test network what a test account can pay…'}
       </p>
     </>
@@ -150,7 +125,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
       {cameIn.others.length > 0 && (
         <div className="veil-form__part">
           <p>This came in as well. It is not what was asked for, so it does not count here.</p>
-          <Listed deposits={cameIn.others} request={request} own={own.current} />
+          <CameInList deposits={cameIn.others} network={request.network} own={own.current} />
         </div>
       )}
       {trouble && checked && <p className="veil-small">The network does not answer just now, so a new payment may be missing here. The page keeps asking.</p>}
@@ -217,15 +192,16 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
     const { state, totals, deposits } = cameIn
     if (state === 'paid' || state === 'over') {
       const came = Object.entries(totals) as [MuxedDeposit['asset'], bigint][]
+      const open = request.amount === null
       const more = state === 'over' && request.asset && request.amount !== null ? totals[request.asset]! - request.amount : 0n
       const [one] = came.length === 1 ? came : []
       return {
         name: 'paid',
-        said: `Paid. ${came.map(([asset, amount]) => sum(amount, asset)).join(' and ')} came in.`,
+        said: `${open ? '' : 'Paid. '}${moneyOf(totals)} came in.`,
         part: (
-          <Stage is="done" title="Paid" amount={one && figure(one[1])} unit={one?.[0]}>
-            {more > 0n && <p className="veil-text">That is {sum(more, request.asset!)} more than was asked for.</p>}
-            <Listed deposits={deposits} request={request} own={own.current} summed />
+          <Stage is="done" title={open ? 'Came in' : 'Paid'} amount={one && figure(one[1])} unit={one?.[0]}>
+            {more > 0n && <p className="veil-text">That is {money(more, request.asset!)} more than was asked for.</p>}
+            <CameInList deposits={deposits} network={request.network} own={own.current} />
             <Asked request={request} />
             {small}
           </Stage>
@@ -245,15 +221,15 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
       }
     }
     if (state === 'part') {
-      const rest = sum(missing!, request.asset!)
+      const rest = money(missing!, request.asset!)
       const came = totals[request.asset!]!
       return {
         name: 'part',
-        said: `Paid in part. ${rest} is still missing.`,
+        said: `Part paid. ${rest} is still to come.`,
         part: (
-          <Stage is="check" title="Paid in part" amount={figure(came)} unit={request.asset!} go={pay}>
-            <p className="veil-text">{rest} of {sum(request.amount, request.asset!)} is still missing.</p>
-            <Listed deposits={deposits} request={request} own={own.current} summed />
+          <Stage is="check" title="Part paid" amount={figure(came)} unit={request.asset!} go={pay}>
+            <p className="veil-text">{rest} of {money(request.amount!, request.asset!)} is still to come.</p>
+            <CameInList deposits={deposits} network={request.network} own={own.current} />
             <Asked request={request} />
             {small}
             {old}

@@ -128,7 +128,7 @@ describe('what it says first', () => {
     await open(INVOICE)
     await read([came(1, 125_000_000n)])
     expect(watch.mock.calls[0][0].network).toBe('testnet')
-    expect(screen.getByRole('link', { name: /Stellar's ledger/ }).getAttribute('href')).toBe(`https://stellar.expert/explorer/testnet/tx/${hashOf(1)}`)
+    expect(screen.getByRole('link', { name: 'Transaction' }).getAttribute('href')).toBe(`https://stellar.expert/explorer/testnet/tx/${hashOf(1)}`)
   })
 
   it('gives a command that sends exactly what was asked for, to that address', async () => {
@@ -198,7 +198,10 @@ describe('what came in', () => {
     expect(heading()).toBe('Paid 12.5 XLM')
     const block = container.querySelector<HTMLElement>('.on-teal')!
     expect(within(block).getByRole('heading', { name: 'Paid' })).toBeTruthy()
-    expect(within(block).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([`https://stellar.expert/explorer/testnet/tx/${hashOf(1)}`])
+    expect(within(block).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+      `https://stellar.expert/explorer/testnet/account/${PAYER}`,
+      `https://stellar.expert/explorer/testnet/tx/${hashOf(1)}`,
+    ])
     expect(screen.queryAllByRole('button')).toHaveLength(0)
     expect(container.querySelector('code, [data-qr]')).toBeNull()
   })
@@ -206,7 +209,7 @@ describe('what came in', () => {
   it('says how much is missing, and pays and commands the rest alone', async () => {
     const { container } = await open(INVOICE)
     await read([came(1, 5n * XLM)])
-    expect(screen.getByText('7.5 XLM of 12.5 XLM is still missing.')).toBeTruthy()
+    expect(screen.getByText('7.5 XLM of 12.5 XLM is still to come.')).toBeTruthy()
     expect(container.querySelector('code')!.textContent).toMatch(/ --amount 75000000$/)
     await press('Pay the rest with test money')
     expect(payment().money).toEqual({ asset: 'XLM', amount: 75_000_000n })
@@ -230,8 +233,9 @@ describe('what came in', () => {
     const { container } = await open()
     expect(heading()).toBe('Pay any amount')
     await read([came(1, XLM), came(2, 2n * XLM, 'USDC')])
-    expect(heading()).toBe('It is paid')
-    expect(screen.getByRole('status').textContent).toBe('Paid. 1 XLM and 2 USDC came in.')
+    expect(heading()).toBe('It came in')
+    expect(screen.getByRole('status').textContent!.replace(/\u00A0/g, ' ')).toBe('1 XLM and 2 USDC came in.')
+    expect(screen.getByRole('heading', { name: 'Came in' })).toBeTruthy()
     expect(container.querySelector('[data-qr]')).toBeTruthy()
     expect(button(/test money/)).toBeNull()
   })
@@ -246,7 +250,7 @@ describe('what came in', () => {
     copy.focus()
     await payment().done(hashOf(1))
     await read([came(1, 5n * XLM)])
-    expect(screen.getByRole('heading', { name: 'Paid in part' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Part paid' })).toBeTruthy()
     expect(document.activeElement).toBe(copy)
   })
 
@@ -266,7 +270,7 @@ describe('looking', () => {
     await show('visible')
     expect(watching()).toHaveLength(1)
     await read([])
-    expect(screen.getByRole('heading', { name: 'Paid in part' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Part paid' })).toBeTruthy()
     // Seen again, it still counts once.
     await read([came(1, 5n * XLM)])
     expect(screen.getByText(/7.5 XLM of 12.5 XLM/)).toBeTruthy()

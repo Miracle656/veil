@@ -17,14 +17,6 @@ body:has(.veil-paylink) .veil-testnet { display: none; }
 .veil-paylink .veil-form h2 { outline: none; }
 .veil-paylink q { font-weight: 600; }
 
-/* What came in: how much, from whom, and where to see it. */
-.veil-paylink__came { display: grid; border-block: 1px solid var(--line); list-style: none; font-size: 0.9375rem; line-height: 1.5; }
-.veil-paylink__came > li { display: grid; justify-items: start; gap: 4px; padding: 14px 0; }
-.veil-paylink__came > li + li { border-top: 1px solid var(--line); }
-.veil-paylink__came strong { font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
-.veil-paylink__came .veil-link { margin-top: 4px; font-size: 0.9375rem; }
-.veil-form__part > .veil-paylink__came { border-block: 0; }
-
 /* The steps of a payment with test money. */
 .veil-paylink__steps { display: grid; gap: 14px; list-style: none; }
 .veil-paylink__steps > li { display: flex; align-items: center; gap: 12px; color: var(--muted); }

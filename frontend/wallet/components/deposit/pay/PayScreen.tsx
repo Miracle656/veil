@@ -15,11 +15,12 @@ import { Front } from '@/components/ui/Front'
 import { Job } from '@/components/ui/Job'
 import { readPayLink, type PayRequest } from '@/lib/depositAddresses'
 
+import { figure } from '../words'
 import { PayState } from './PayState'
 import { usePayments } from './usePayments'
 import { useTestPayment } from './useTestPayment'
 import { WaysToPay } from './WaysToPay'
-import { NETWORK_WORDS, sum } from './words'
+import { NETWORK_WORDS } from './words'
 
 /** `lines` set the size of the title: a long amount has to fit as well. */
 function Page({ network, lines, children }: { network?: string; lines: readonly string[]; children: ReactNode }) {
@@ -50,8 +51,9 @@ export function PayScreen({ address, query }: { address: string; query: string }
 /** The page's opening words: what to do, or that it is done. */
 function titleOf({ asset, amount }: PayRequest, paid: boolean): { lines: [string, string]; thing: ShoutThing } {
   const thing = asset === 'XLM' || asset === 'USDC' ? asset : 'card'
-  if (asset && amount !== null) return { lines: [paid ? 'Paid' : 'Pay', `${sum(amount, asset)} *`], thing }
-  if (paid) return { lines: ['It is', 'paid *'], thing }
+  if (asset && amount !== null) return { lines: [paid ? 'Paid' : 'Pay', `${figure(amount)} ${asset} *`], thing }
+  // Never "paid" where no amount was asked for, as the owner's list has it too: more can always come.
+  if (paid) return { lines: ['It came', 'in *'], thing }
   return { lines: asset ? ['Pay in', `${asset} *`] : ['Pay any', 'amount *'], thing }
 }
 

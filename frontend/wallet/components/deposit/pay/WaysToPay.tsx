@@ -8,7 +8,8 @@ import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import { WholeAddress } from '@/components/ui/Job'
 import { depositAssets, type PayRequest } from '@/lib/depositAddresses'
 
-import { NETWORK_WORDS, SOME, sum } from './words'
+import { money } from '../words'
+import { NETWORK_WORDS, SOME } from './words'
 
 function CopyButton({ value, children }: { value: string; children: ReactNode }) {
   const [said, setSaid] = useState<'copied' | 'not' | null>(null)
@@ -40,7 +41,7 @@ function commandFor({ network, address, asset }: PayRequest, missing: bigint | n
     `--from YOUR_KEY --to ${address}`,
     `--amount ${amount}`,
   ].join(' ')
-  return { command, sends: sum(amount, code) }
+  return { command, sends: money(amount, code) }
 }
 
 export function WaysToPay({ request, missing, done }: {

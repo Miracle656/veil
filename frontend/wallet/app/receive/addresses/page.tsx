@@ -15,9 +15,9 @@ import { useRouter } from 'next/navigation'
 import { TryTestnet } from '@/components/defi/TryTestnet'
 import { useWalletNetwork } from '@/components/defi/OnNetwork'
 import { AddressList } from '@/components/deposit/AddressList'
+import { CameInList } from '@/components/deposit/CameInList'
 import { KeepList } from '@/components/deposit/KeepList'
 import { NewAddress } from '@/components/deposit/NewAddress'
-import { CameInList } from '@/components/deposit/OpenAddress'
 import { money } from '@/components/deposit/words'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 import { useContractAddress } from '@/hooks/useContractAddress'
@@ -32,8 +32,6 @@ const TITLE = 'Deposit addresses'
 const BACK = { href: '/receive', name: 'Receive' }
 /** What is open: the form, or the address with this number. */
 type Open = 'new' | { id: string } | null
-/** How many payments to numbers that are not on the list are shown. */
-const UNKNOWN_SHOWN = 5
 const SAID_FOR_MS = 6_000
 
 /** Says what came in while the page is open, for a moment and to a screen reader. */
@@ -174,8 +172,7 @@ function Addresses({ wallet, network }: { wallet: string; network: VeilNetworkNa
           <section aria-labelledby="deposit-unknown" className="veil-depo__unknown">
             <h2 id="deposit-unknown" className="veil-h3">Paid to an address that is not on this list</h2>
             <p className="veil-small">You may have taken it off, or made it on another device. The money is in your wallet.</p>
-            <CameInList deposits={unknown.slice(-UNKNOWN_SHOWN)} />
-            {unknown.length > UNKNOWN_SHOWN && <p className="veil-small">And {unknown.length - UNKNOWN_SHOWN} before these.</p>}
+            <CameInList deposits={unknown} network={network} />
           </section>
         )}
       </div>
