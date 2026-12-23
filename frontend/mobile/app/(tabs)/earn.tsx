@@ -198,7 +198,7 @@ export default function EarnRoute() {
         return;
       }
       if (isBuy) {
-        router.push({ pathname: '/swap', params: { outputAsset: asset.code } } as any);
+        router.push({ pathname: '/swap', params: { to: asset.code } } as any);
       } else {
         await handleEnableUsdy();
       }
@@ -213,7 +213,7 @@ export default function EarnRoute() {
     setAckAsset(null);
     setPendingInvestAction(null);
     if (action?.isBuy) {
-      router.push({ pathname: '/swap', params: { outputAsset: action.asset.code } } as any);
+      router.push({ pathname: '/swap', params: { to: action.asset.code } } as any);
     } else {
       await handleEnableUsdy();
     }
@@ -405,7 +405,7 @@ export default function EarnRoute() {
             <Text style={[typography.accent, styles.eyebrow]}>Earn</Text>
             <Text style={[typography.heading, styles.title]}>Put idle money to work</Text>
             <Text style={styles.lede}>
-              Lend USDC or XLM to Blend pools or invest in tokenized real-world assets.
+              Lend USDC or XLM to Blend and earn interest. Nothing is locked, withdraw any time.
             </Text>
           </View>
 
