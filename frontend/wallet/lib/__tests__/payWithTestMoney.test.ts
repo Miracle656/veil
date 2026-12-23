@@ -349,7 +349,7 @@ describe('paying with test money', () => {
   })
 
   it('looks a payment up before it calls it refused: a lost answer may have been a yes', async () => {
-    Object.assign(net, { sent: ['lost', 'ERROR'], looked: ['SUCCESS'] })
+    Object.assign(net, { sent: ['lost', 'ERROR'], looked: ['NOT_FOUND', 'SUCCESS'] })
     expect(await pay()).toMatchObject({ asset: 'XLM' })
   })
 

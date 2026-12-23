@@ -257,6 +257,7 @@ describe('reading the ledgers', () => {
   })
 
   it('has nothing new, and loses no place, when this node is behind', async () => {
+    chain.events = [transfer(97, 7n, 1n)]
     const { readTo } = await read()
     chain.trouble = [3]
     expect(await read({ after: readTo })).toEqual({ deposits: [], readTo, end: 'all', forgotten: null })
@@ -296,6 +297,16 @@ describe('reading the ledgers', () => {
     expect(chain.asked).toHaveLength(1)
     expect((await read({ signal: stop.signal })).end).toBe('stopped')
     expect(chain.asked).toHaveLength(1)
+  })
+
+  it('does not go round and round with an RPC that never gets further', async () => {
+    let asked = 0
+    global.fetch = (async () => {
+      asked++
+      return answer({ result: { events: [], cursor: endOf(50), latestLedger: 100 } })
+    }) as unknown as typeof fetch
+    expect(await read()).toMatchObject({ end: 'failed', readTo: endOf(50) })
+    expect(asked).toBe(2)
   })
 
   it('does not throw at an answer it does not know', async () => {
