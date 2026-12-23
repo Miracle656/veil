@@ -86,14 +86,7 @@ export async function checkForNewActivity(): Promise<number> {
 
     await fireTransferNotification({
       type: tx.type,
-      amount: tx.amount,
-      asset: tx.asset,
-      counterparty: tx.counterparty,
-      txId: tx.id,
-      hash: tx.hash,
-      // The wallet is effectively locked while it is closed, and the in-app
-      // rule for a locked wallet is that a notification never shows the amount.
-      hideAmount: true,
+      eventId: tx.id,
     });
     posted++;
   }

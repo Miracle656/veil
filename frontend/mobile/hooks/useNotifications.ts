@@ -78,20 +78,12 @@ export function processNotificationSnapshot(records: TxRecord[], seen: Set<strin
     if (tx.type === 'received') {
       void fireTransferNotification({
         type: 'received',
-        amount: tx.amount,
-        asset: tx.asset,
-        counterparty: tx.counterparty,
-        txId: tx.id,
-        hash: tx.hash,
+        eventId: tx.id,
       });
     } else if (tx.type === 'sent') {
       void fireTransferNotification({
         type: 'sent',
-        amount: tx.amount,
-        asset: tx.asset,
-        counterparty: tx.counterparty,
-        txId: tx.id,
-        hash: tx.hash,
+        eventId: tx.id,
       });
     }
     // 'swapped' records are intentionally not notified — they are

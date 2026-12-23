@@ -60,7 +60,7 @@ it('notifies about a payment that arrived while the app was closed, without the 
   await expect(checkForNewActivity()).resolves.toBe(1);
 
   expect(mockFire).toHaveBeenCalledTimes(1);
-  expect(mockFire).toHaveBeenCalledWith(expect.objectContaining({ hash: 'new', hideAmount: true }));
+  expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-new' });
   expect(JSON.parse(mockStorage.get('veil_notified_movements')!)).toEqual(['old', 'new']);
 });
 

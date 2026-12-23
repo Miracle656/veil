@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StrKey } from '@stellar/stellar-sdk';
 import type { BottomSheetModal } from '@gorhom/bottom-sheet';
+import { useLocalSearchParams } from 'expo-router';
 
 import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
@@ -31,6 +32,7 @@ const TABS: { key: HistoryFilter; label: string }[] = [
 ];
 
 export default function TransactionsScreen() {
+  const { eventId, eventType } = useLocalSearchParams<{ eventId?: string; eventType?: string }>();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [refreshing, setRefreshing] = useState(false);
@@ -69,12 +71,20 @@ export default function TransactionsScreen() {
         cursorRef.current = page.nextCursor;
         setHasOlder(!!page.nextCursor);
         setOlder('idle');
+        const notificationRecord =
+          typeof eventId === 'string' && typeof eventType === 'string'
+            ? page.records.find((record) => record.id === eventId && record.type === eventType)
+            : undefined;
+        if (notificationRecord) {
+          setSelectedTx(notificationRecord);
+          detailSheetRef.current?.present();
+        }
       } catch {
         // keep whatever is in the store
       }
     }
     setLoading(false);
-  }, []);
+  }, [eventId, eventType]);
 
   /**
    * Append the next older Horizon page. Merging rather than replacing is what
