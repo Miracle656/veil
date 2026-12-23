@@ -134,6 +134,26 @@ describe('loadSoroswapLpPositions', () => {
     expect(mockSimulateRead).toHaveBeenCalledTimes(6);
   });
 
+  it('asks once more when a read is dropped, and still caches the result', async () => {
+    let dropped = false;
+    mockSimulateRead.mockImplementation(async (_contract: string, method: string) => {
+      if (method === 'all_pairs_length') return 1;
+      if (method === 'all_pairs') return EMPTY_PAIR;
+      if (method === 'balance') {
+        if (dropped) return 0n;
+        dropped = true;
+        return null;
+      }
+      throw new Error(`Unexpected contract call: ${method}`);
+    });
+
+    await expect(loadSoroswapLpPositions(FEE_PAYER)).resolves.toEqual([]);
+    expect(mockSimulateRead).toHaveBeenCalledTimes(4);
+
+    await expect(loadSoroswapLpPositions(FEE_PAYER)).resolves.toEqual([]);
+    expect(mockSimulateRead).toHaveBeenCalledTimes(4);
+  });
+
   it('marks tokens not in the verified asset registry as unverified and excludes them from USD value', async () => {
     mockSimulateRead.mockImplementation(async (_contract: string, method: string) => {
       if (method === 'all_pairs_length') return 1;

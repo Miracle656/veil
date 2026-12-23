@@ -20,8 +20,8 @@ const MAX_TOKEN_DECIMALS = 38;
 
 /** Pair list changes rarely (factory is append-only); cache for 6 hours. */
 export const PAIR_LIST_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
-/** Resolved user LP positions cache TTL (10 minutes) to avoid repeated RPC scans. */
-export const LP_POSITIONS_CACHE_TTL_MS = 10 * 60 * 1_000;
+/** Resolved user LP positions cache TTL (1 hour) to avoid repeated RPC scans. */
+export const LP_POSITIONS_CACHE_TTL_MS = 60 * 60 * 1_000;
 
 const PAIR_LIST_STORAGE_KEY_PREFIX = 'soroswap_lp_pair_ids_v1:';
 const LP_POSITIONS_STORAGE_KEY_PREFIX = 'soroswap_lp_positions_v1:';
@@ -109,7 +109,10 @@ async function requiredRead(
   method: string,
   args: Parameters<typeof simulateRead>[2] = []
 ): Promise<unknown> {
-  const value = await simulateRead(contractId, method, args);
+  // One more try, so that a single dropped read does not throw away the scan.
+  const value =
+    (await simulateRead(contractId, method, args)) ??
+    (await simulateRead(contractId, method, args));
   if (value === null) throw readError(contractId, method);
   return value;
 }
