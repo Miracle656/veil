@@ -161,8 +161,6 @@ function invoke(contractId: string, fn: string, args: unknown[], source: string)
         delay_seconds: nativeToScVal(c.delay_seconds, { type: 'u64' }),
       })
     }
-    case 'initialize':
-      return xdr.ScVal.scvVoid()
     case 'get_reserved_amount':
       return nativeToScVal(v.reserved, { type: 'i128' })
     case 'get_available_balance':
@@ -209,10 +207,7 @@ function apply(contractId: string, fn: string, args: unknown[]) {
   }
   const v = vaults.get(contractId)
   if (!v) return
-  if (fn === 'initialize') {
-    const [owner, token, delay] = args as [string, string, bigint]
-    v.config = { owner, token, delay_seconds: delay }
-  } else if (fn === 'queue_withdrawal') {
+  if (fn === 'queue_withdrawal') {
     const [to, amount] = args as [string, bigint]
     const c = v.config!
     v.withdrawals.push({
@@ -312,7 +307,15 @@ beforeEach(() => {
       const op = tx.operations[0]
       if (op.func.switch().name === 'hostFunctionTypeCreateContractV2' || op.func.switch().name === 'hostFunctionTypeCreateContract') {
         sent.push({ deploy: tx })
-        vaults.set(deployedId, { config: null, balance: 0n, reserved: 0n, withdrawals: [] })
+        // __constructor(owner, token, delay_seconds) runs with the deploy.
+        const ctorArgs = op.func.switch().name === 'hostFunctionTypeCreateContractV2'
+          ? op.func.createContractV2().constructorArgs().map((a: any) => scValToNative(a))
+          : []
+        const [owner, token, delay] = ctorArgs as [string, string, bigint]
+        vaults.set(deployedId, {
+          config: ctorArgs.length === 3 ? { owner, token, delay_seconds: delay } : null,
+          balance: 0n, reserved: 0n, withdrawals: [],
+        })
       } else {
         const call = decodeCall(tx)
         sent.push(call)
@@ -501,17 +504,20 @@ describe('deployAndInitializeVault', () => {
     expectNothingSignedOrSent()
   })
 
-  it('deploys the configured code, then initialises it owned by the signer, holding XLM, with the delay', async () => {
+  it('deploys the configured code in one transaction, constructor args owned by the signer, holding XLM, with the delay', async () => {
     // Breaks: a vault owned by someone else, for another token, or with a
-    // different lock than the user chose.
+    // different lock than the user chose — or a second initialize transaction
+    // against a contract that no longer has one.
     const id = await deployAndInitializeVault({ delaySeconds: DELAY, ...as(OWNER) })
     expect(id).toBe(deployedId)
     expect(StrKey.isValidContract(id)).toBe(true)
 
-    expect(sent).toHaveLength(2)
+    expect(sent).toHaveLength(1)
+    expect(rpc.sendTransaction).toHaveBeenCalledTimes(1)
     const deploy = (sent[0] as { deploy: sdk.Transaction }).deploy
     const create = (deploy.operations[0] as sdk.Operation.InvokeHostFunction).func
-    const args = create.switch().name === 'hostFunctionTypeCreateContractV2' ? create.createContractV2() : create.createContract()
+    expect(create.switch().name).toBe('hostFunctionTypeCreateContractV2')
+    const args = create.createContractV2()
     expect(args.executable().wasmHash().toString('hex')).toBe(WASM_HASH)
     // FINDING, fixed here: this was passed as a bare string, and the SDK threw
     // before anything was built. Breaks: no vault can be created at all.
@@ -519,22 +525,25 @@ describe('deployAndInitializeVault', () => {
     expect(Address.fromScAddress(deployer).toString()).toBe(OWNER.publicKey())
     expect(args.contractIdPreimage().fromAddress().salt()).toHaveLength(32)
 
-    const init = sent[1] as ReturnType<typeof decodeCall>
-    expect(init.contractId).toBe(deployedId)
-    expect(init.fn).toBe('initialize')
-    expect(init.args).toEqual([OWNER.publicKey(), NATIVE, BigInt(DELAY)])
-    expect(init.rawArgs[2].switch().name).toBe('scvU64')
+    const ctorArgs = args.constructorArgs()
+    expect(ctorArgs.map((a) => scValToNative(a))).toEqual([OWNER.publicKey(), NATIVE, BigInt(DELAY)])
+    expect(ctorArgs[2].switch().name).toBe('scvU64')
+    // The constructor fixed the config atomically: the new vault reads back
+    // owned by the signer, holding XLM, with the chosen delay.
+    expect(vaults.get(deployedId)!.config).toEqual({
+      owner: OWNER.publicKey(), token: NATIVE, delay_seconds: BigInt(DELAY),
+    })
   })
 
   it('reads the new contract id from v3 result meta too', async () => {
     // Breaks: deploy "failing" on an RPC that still returns v3 meta, leaving
-    // an uninitialised vault anyone could claim.
+    // the user without the id of the vault they just created.
     txOutcome = () => ({ status: SUCCESS, resultMetaXdr: metaReturning(deployedId, 'transactionMetaV3') })
     await expect(deployAndInitializeVault({ delaySeconds: DELAY, ...as(OWNER) })).resolves.toBe(deployedId)
   })
 
-  it('stops if the deployment is rejected or fails, without sending initialize', async () => {
-    // Breaks: initialize sent to a contract that does not exist.
+  it('stops if the deployment is rejected or fails, sending nothing else', async () => {
+    // Breaks: a follow-up transaction sent for a vault that does not exist.
     rpc.sendTransaction.mockResolvedValueOnce({ status: 'ERROR', hash: 'x' })
     await expect(deployAndInitializeVault({ delaySeconds: DELAY, ...as(OWNER) })).rejects.toThrow('deployment was rejected')
     expect(rpc.sendTransaction).toHaveBeenCalledTimes(1)
@@ -574,8 +583,8 @@ describe('depositToVault refuses before sending', () => {
   })
 
   it('a contract that is not an initialised vault', async () => {
-    // FINDING, fixed here. An uninitialised vault's `initialize` is open to
-    // anyone, who then owns whatever was deposited. Breaks: the deposit lost.
+    // FINDING, fixed here. A contract that is not a vault has no withdrawal
+    // path back out. Breaks: the deposit lost.
     await expect(depositToVault({ contractId: NOT_A_VAULT, amountXlm: '1', ...as(OWNER) })).rejects.toThrow('not an initialised vault')
     const unknown = StrKey.encodeContract(seed('nothing deployed here'))
     await expect(depositToVault({ contractId: unknown, amountXlm: '1', ...as(OWNER) })).rejects.toThrow('not an initialised vault')

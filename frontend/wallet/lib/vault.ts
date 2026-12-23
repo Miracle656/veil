@@ -257,6 +257,7 @@ export async function deployAndInitializeVault(params: {
   const account = await server.getAccount(signer.publicKey())
   const salt = crypto.getRandomValues(new Uint8Array(32))
 
+  const tokenAddress = Asset.native().contractId(network.networkPassphrase)
   const deployTransaction = new TransactionBuilder(account, {
     fee: inclusionFee(),
     networkPassphrase: network.networkPassphrase,
@@ -267,6 +268,13 @@ export async function deployAndInitializeVault(params: {
       address: new Address(signer.publicKey()),
       wasmHash: Buffer.from(getVaultWasmHash(), 'hex'),
       salt: Buffer.from(salt),
+      // The contract's __constructor(owner, token, delay_seconds) runs
+      // atomically with deployment; there is no separate initialize call.
+      constructorArgs: [
+        nativeToScVal(signer.publicKey(), { type: 'address' }),
+        nativeToScVal(tokenAddress, { type: 'address' }),
+        nativeToScVal(BigInt(params.delaySeconds), { type: 'u64' }),
+      ],
     }))
     .setTimeout(60)
     .build()
@@ -281,21 +289,7 @@ export async function deployAndInitializeVault(params: {
   }
 
   const deployment = await waitForTransaction(server, submitted.hash)
-  const contractId = extractContractId(deployment)
-  const contract = new Contract(contractId)
-  const tokenAddress = Asset.native().contractId(network.networkPassphrase)
-
-  await submitOperation(
-    contract.call(
-      'initialize',
-      nativeToScVal(signer.publicKey(), { type: 'address' }),
-      nativeToScVal(tokenAddress, { type: 'address' }),
-      nativeToScVal(BigInt(params.delaySeconds), { type: 'u64' }),
-    ),
-    signer,
-  )
-
-  return contractId
+  return extractContractId(deployment)
 }
 
 export async function depositToVault(params: {
@@ -309,9 +303,9 @@ export async function depositToVault(params: {
   const amountStroops = xlmToStroops(params.amountXlm)
   // A deposit is a plain token transfer, so nothing on chain stops it landing
   // somewhere that is not a vault. Check the target first: a G... account has
-  // no timelock at all, an uninitialised contract can be initialised by anyone
-  // (who then owns the deposit), a vault for another token can never pay XLM
-  // back out, and a vault owned by another key cannot be withdrawn by this one.
+  // no timelock at all, a contract that is not a vault has no withdrawal path
+  // back out, a vault for another token can never pay XLM back out, and a
+  // vault owned by another key cannot be withdrawn by this one.
   if (!StrKey.isValidContract(contractId)) {
     throw new Error('A vault address starts with C. Deposits only go to a vault contract.')
   }
