@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { PressableScale } from './ui/PressableScale';
 
 import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
@@ -17,6 +16,7 @@ import {
   TVIcon,
   type IconProps,
 } from './icons';
+import { PressableScale } from './ui/PressableScale';
 
 export type BillService = {
   id: string;
@@ -189,9 +189,6 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textFaint,
       fontFamily: fontFamily.body,
       fontSize: 10,
-    },
-    pressed: {
-      opacity: 0.6,
     },
   });
 

@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useRef } from 'react';
 import {
-  AccessibilityInfo,
   Animated,
   Pressable,
   type PressableProps,
@@ -8,6 +7,10 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+
+import { useReduceMotion } from '../../hooks/useReduceMotion';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export type PressableScaleProps = {
   children: React.ReactNode;
@@ -20,7 +23,10 @@ export type PressableScaleProps = {
   accessibilityLabel?: PressableProps['accessibilityLabel'];
   testID?: string;
   style?: StyleProp<ViewStyle>;
-} & Omit<PressableProps, 'onPress' | 'disabled' | 'style'>;
+} & Omit<
+  PressableProps,
+  'children' | 'onPress' | 'onPressIn' | 'onPressOut' | 'disabled' | 'style'
+>;
 
 /**
  * A shared Pressable that animates a short scale + opacity change on press in
@@ -45,24 +51,10 @@ export function PressableScale({
 }: PressableScaleProps) {
   const scale = useRef(new Animated.Value(1)).current;
   const opacity = useRef(new Animated.Value(1)).current;
-  const reduceMotionRef = useRef(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (!cancelled) reduceMotionRef.current = enabled;
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const reduceMotion = useReduceMotion();
 
   const animateTo = useCallback(
     (toScale: number, toOpacity: number) => {
-      if (disabled) return;
-      const reduceMotion = reduceMotionRef.current;
       const animations: Animated.CompositeAnimation[] = [];
       if (!reduceMotion) {
         animations.push(
@@ -82,7 +74,7 @@ export function PressableScale({
       );
       Animated.parallel(animations).start();
     },
-    [disabled, opacity, scale],
+    [opacity, reduceMotion, scale],
   );
 
   const handlePressIn = useCallback(() => {
@@ -93,13 +85,16 @@ export function PressableScale({
     animateTo(0.98, 0.85);
   }, [animateTo, disabled, haptic]);
 
-  const handlePressOut = useCallback(() => {
-    if (disabled) return;
-    animateTo(1, 1);
-  }, [animateTo, disabled]);
+  // Not skipped when disabled: a button that turns disabled while it is held
+  // must still return to its full size.
+  const handlePressOut = useCallback(() => animateTo(1, 1), [animateTo]);
 
+  // The caller's style and the animation sit on the Pressable itself, so a
+  // `flex` or a percentage width still reaches the element that is laid out.
+  // `style` comes last, so a disabled button keeps its own opacity.
   return (
-    <Pressable
+    <AnimatedPressable
+      {...rest}
       accessibilityRole={accessibilityRole}
       accessibilityState={accessibilityState}
       accessibilityLabel={accessibilityLabel}
@@ -108,19 +103,9 @@ export function PressableScale({
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       testID={testID}
-      {...rest}
+      style={[{ transform: [{ scale }], opacity }, style]}
     >
-      <Animated.View
-        style={[
-          {
-            transform: [{ scale }],
-            opacity,
-          },
-          style,
-        ]}
-      >
-        {children}
-      </Animated.View>
-    </Pressable>
+      {children}
+    </AnimatedPressable>
   );
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 
 import { useTheme } from '../hooks/useTheme';
@@ -87,11 +87,11 @@ export function VeilTabBar({ state, navigation }: BottomTabBarProps) {
               it gave *Swap* the weight of the app's primary action, which Swap
               is not. A + makes no such claim: it opens a menu, and lifting it
               is what tells you it does something rather than goes somewhere. */}
-          <Pressable
+          <PressableScale
             onPress={() => setMoreOpen(true)}
             accessibilityRole="button"
             accessibilityLabel="More actions"
-            style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+            style={styles.tab}
           >
             <View style={styles.fab}>
               <PlusIcon size={24} color={colors.onAccent} strokeWidth={2.6} />
@@ -99,7 +99,7 @@ export function VeilTabBar({ state, navigation }: BottomTabBarProps) {
             <Text style={[styles.label, styles.fabLabel]} numberOfLines={1}>
               More
             </Text>
-          </Pressable>
+          </PressableScale>
           {renderTab('agent')}
           {renderTab('settings')}
         </View>
@@ -209,8 +209,5 @@ const createStyles = (colors: ThemeColors) =>
     fabLabel: {
       fontFamily: fontFamily.bodySemiBold,
       color: colors.accent,
-    },
-    pressed: {
-      opacity: 0.6,
     },
   });

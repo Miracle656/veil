@@ -1,11 +1,10 @@
 import { useMemo } from "react";
 import { StyleSheet, Text, type ViewStyle } from "react-native";
 
-import { PressableScale } from "./PressableScale";
-
 import { useTheme } from "../../hooks/useTheme";
 import type { ThemeColors } from "../../lib/theme";
 import { fontFamily } from "../../theme/typography";
+import { PressableScale } from "./PressableScale";
 
 type ButtonProps = {
   label: string;
@@ -78,9 +77,6 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: "transparent",
       borderWidth: 1,
       borderColor: colors.border,
-    },
-    pressed: {
-      transform: [{ scale: 0.98 }],
     },
     disabled: {
       opacity: 0.4,
