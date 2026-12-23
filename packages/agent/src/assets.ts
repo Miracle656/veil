@@ -412,9 +412,16 @@ export function classifyHolding(
  * Turn the `CODE:ISSUER` entries of a getBalances() result into classified
  * holdings. XLM entries (no issuer) are skipped. Never matches on code alone.
  */
-export function classifyBalances(balances: Record<string, string>, network: StellarNetwork = NETWORK): Holding[] {
+export function classifyBalances(
+  balances: Record<string, unknown>,
+  network: StellarNetwork = NETWORK,
+): Holding[] {
   const holdings: Holding[] = []
   for (const [key, balance] of Object.entries(balances)) {
+    // Split keys (CODE_contract / CODE_feepayer) and the partial/missing
+    // markers carry no issuer; only the CODE:ISSUER total is classified,
+    // with its issuer and verified status preserved.
+    if (typeof balance !== 'string') continue
     const sep = key.indexOf(':')
     if (sep === -1) continue
     const code = key.slice(0, sep)

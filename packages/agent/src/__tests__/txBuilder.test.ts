@@ -24,6 +24,7 @@ const mockTxInstance: any = {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mockLoadAccount: any = jest.fn()
+const mockGetSACBalance: any = jest.fn()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mockOperationPayment: any = jest.fn()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -71,7 +72,7 @@ jest.unstable_mockModule('@stellar/stellar-sdk', () => {
     },
     Asset: AssetConstructor,
     BASE_FEE: '100',
-    rpc: { Server: jest.fn() },
+    rpc: { Server: jest.fn().mockImplementation(() => ({ getSACBalance: mockGetSACBalance })) },
     Contract: jest.fn(),
     Account: jest.fn(),
     Keypair: { random: jest.fn().mockReturnValue({ publicKey: () => 'GRANDOM' }) },
@@ -93,9 +94,9 @@ jest.unstable_mockModule('@stellar/stellar-sdk', () => {
 })
 
 // Dynamic import AFTER mock registration so txBuilder receives the mock
-const { buildPayment, buildSwap } = await import('../txBuilder.js')
+const { buildPayment, buildSwap, getBalances } = await import('../txBuilder.js')
 import type { PaymentInput, SwapInput } from '../txBuilder.js'
-import { registeredAsset } from '../assets.js'
+import { classifyBalances, registeredAsset } from '../assets.js'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -428,5 +429,134 @@ describe('buildPayment refusals', () => {
     for (const amount of [1e-7, 0.1, 0.1234567, 25, 1e3]) {
       await expect(buildPayment({ ...base, to_address: DEST, amount } as PaymentInput)).resolves.toBe('mock-xdr-string')
     }
+  })
+})
+
+
+// ── getBalances ───────────────────────────────────────────────────────────────
+
+describe('getBalances', () => {
+  const CONTRACT = 'C' + 'A'.repeat(55)
+  // A checksum-valid address that issues nothing (same fixture as assets.test).
+  const FAKE_ISSUER = 'GC35JBERU4SFTDVOF32A2SIJN5FHSLSZFZSGP6VVFWCZNDVGJFLQBANK'
+  const usdcIssuer = registeredAsset('USDC')!.issuer
+
+  /** SAC amounts in stroops, keyed by asset code; absent means no entry. */
+  function sacAmounts(amounts: Record<string, string>) {
+    mockGetSACBalance.mockImplementation(async (_address: string, asset: any) => {
+      const amount = amounts[asset.getCode()]
+      return amount === undefined ? { latestLedger: 1 } : { latestLedger: 1, balanceEntry: { amount } }
+    })
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    resetChain()
+  })
+
+  it('splits and totals each registered asset across spending and contract', async () => {
+    mockLoadAccount.mockResolvedValue(makeAccount([
+      { asset_type: 'native', balance: '10.0000000' },
+      { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: usdcIssuer, balance: '30.0000000' },
+      { asset_type: 'credit_alphanum12', asset_code: 'USDT0', asset_issuer: FAKE_ISSUER, balance: '7.0000000' },
+    ]))
+    sacAmounts({ XLM: '50000000', USDC: '200000000' })
+
+    const balances = await getBalances('GFEEPAYER', CONTRACT)
+
+    expect(balances).toMatchObject({
+      XLM_contract: '5.0000000',
+      XLM_feepayer: '10.0000000',
+      XLM: '15.0000000',
+      USDC_contract: '20.0000000',
+      USDC_feepayer: '30.0000000',
+      USDC: '50.0000000',
+      [`USDC:${usdcIssuer}`]: '50.0000000',
+      [`USDT0:${FAKE_ISSUER}`]: '7.0000000',
+    })
+    expect(balances.partial).toBeUndefined()
+    // The impostor USDT0 is never aliased to the bare registered code.
+    expect(balances.USDT0).toBeUndefined()
+    // Every registered asset was read at its pinned issuer, not by code.
+    const reads = mockGetSACBalance.mock.calls.map((call: any[]) => [
+      call[0],
+      call[1].getCode(),
+      call[1].getIssuer(),
+    ])
+    expect(reads).toContainEqual([CONTRACT, 'USDC', usdcIssuer])
+    expect(reads).toContainEqual([CONTRACT, 'EURC', registeredAsset('EURC')!.issuer])
+    expect(reads).toContainEqual([CONTRACT, 'USDT0', registeredAsset('USDT0')!.issuer])
+    // Holdings classify the combined total, issuer and status preserved.
+    const holdings = classifyBalances(balances)
+    expect(holdings).toContainEqual(
+      expect.objectContaining({ code: 'USDC', issuer: usdcIssuer, balance: '50.0000000', status: 'verified' }),
+    )
+    expect(holdings).toContainEqual(
+      expect.objectContaining({ code: 'USDT0', issuer: FAKE_ISSUER, status: 'unverified' }),
+    )
+  })
+
+  it('reports an asset held only in the contract', async () => {
+    mockLoadAccount.mockResolvedValue(makeAccount([
+      { asset_type: 'native', balance: '1.0000000' },
+    ]))
+    sacAmounts({ USDC: '125000000' })
+
+    const balances = await getBalances('GFEEPAYER', CONTRACT)
+
+    expect(balances).toMatchObject({
+      XLM_contract: '0.0000000',
+      XLM: '1.0000000',
+      USDC_contract: '12.5000000',
+      USDC_feepayer: '0.0000000',
+      USDC: '12.5000000',
+    })
+    expect(classifyBalances(balances)).toContainEqual(
+      expect.objectContaining({ code: 'USDC', issuer: usdcIssuer, balance: '12.5000000', status: 'verified' }),
+    )
+  })
+
+  it('marks a failed contract read partial and names what is missing', async () => {
+    mockLoadAccount.mockResolvedValue(makeAccount([
+      { asset_type: 'native', balance: '10.0000000' },
+      { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: usdcIssuer, balance: '30.0000000' },
+    ]))
+    mockGetSACBalance.mockImplementation(async (_address: string, asset: any) => {
+      if (asset.getCode() === 'USDC') throw new Error('RPC unavailable')
+      return asset.getCode() === 'XLM'
+        ? { latestLedger: 1, balanceEntry: { amount: '50000000' } }
+        : { latestLedger: 1 }
+    })
+
+    const balances = await getBalances('GFEEPAYER', CONTRACT)
+
+    expect(balances.partial).toBe(true)
+    expect(balances.missing).toEqual(['USDC_contract'])
+    // Absent, not a fabricated zero; the known side still reports.
+    expect(balances.USDC_contract).toBeUndefined()
+    expect(balances.USDC_feepayer).toBe('30.0000000')
+    expect(balances.USDC).toBe('30.0000000')
+    expect(balances.XLM_contract).toBe('5.0000000')
+    expect(balances.XLM).toBe('15.0000000')
+  })
+
+  it('still works with no contract address, reading only the spending account', async () => {
+    mockLoadAccount.mockResolvedValue(makeAccount([
+      { asset_type: 'native', balance: '10.0000000' },
+      { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: usdcIssuer, balance: '30.0000000' },
+    ]))
+
+    const balances = await getBalances('GFEEPAYER')
+
+    expect(mockGetSACBalance).not.toHaveBeenCalled()
+    expect(balances).toMatchObject({
+      XLM_feepayer: '10.0000000',
+      XLM: '10.0000000',
+      USDC_feepayer: '30.0000000',
+      USDC: '30.0000000',
+    })
+    expect(balances.XLM_contract).toBeUndefined()
+    expect(balances.USDC_contract).toBeUndefined()
+    expect(balances.partial).toBeUndefined()
   })
 })
