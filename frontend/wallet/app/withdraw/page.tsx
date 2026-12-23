@@ -100,7 +100,7 @@ export default function WithdrawPage() {
     }
     if (!publicKey) publicKey = walletLocal.getItem('veil_signer_public_key')
     if (!publicKey || !publicKey.startsWith('G')) {
-      setError('Your spending account is not set up yet. Go to Home and tap “Set up fee-payer” first.')
+      setError('Your spending account is not open in this browser. Go to Home and tap “Set up fee-payer”.')
       setStep('error')
       return
     }
