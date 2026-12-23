@@ -17,7 +17,7 @@ import { CANNOT_PAY } from '../depositPayee'
 import { readDepositsTry, stopDepositsTry } from '../depositsOpen'
 import { forgetDepositsPaid, inDoubt } from '../depositsPaid'
 import { DEPOSITS_CLOSED } from '../depositToPay'
-import { payDepositAddress, plainPayment, signPayment, type DepositPayment } from '../muxedPayment'
+import { checkBytes, payDepositAddress, plainPayment, signPayment, type DepositPayment } from '../muxedPayment'
 import { NETWORKS } from '../network'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 import { mainnetAnswer, mainnetAsItIs, type Mainnet } from './fixtures/mainnetPayment'
@@ -227,15 +227,22 @@ describe('what is signed, when anything on the way was changed', () => {
     ...found,
     results: [{ ...found.results[0], auth: what(xdr.SorobanAuthorizationEntry.fromXDR(found.results[0].auth[0], 'base64')).map((one) => one.toXDR('base64')) }],
   })
+  /** The same agreement, to pay somebody else. */
+  const elsewhere = (auth: xdr.SorobanAuthorizationEntry) => {
+    const other = xdr.SorobanAuthorizationEntry.fromXDR(auth.toXDR())
+    callOf(other).args()[1] = new Address(key.publicKey()).toScVal()
+    return other
+  }
   const callOf = (auth: xdr.SorobanAuthorizationEntry) => auth.rootInvocation().function().contractFn()
 
   // Breaks: the payer agrees to more than the one transfer that was on the screen.
   it.each<[string, NonNullable<Mainnet['spoil']>]>([
-    ['agrees to a second thing', change((auth) => [auth, auth])],
+    ['agrees to the same thing twice', change((auth) => [auth, auth])],
+    ['agrees to a second thing', change((auth) => [auth, elsewhere(auth)])],
     ['agrees to nothing', change(() => [])],
     ['agrees to another amount', change((auth) => { callOf(auth).args()[2] = nativeToScVal(12_345_679n, { type: 'i128' }); return [auth] })],
     ['agrees to another token', change((auth) => { callOf(auth).contractAddress(new Address(depositAssets('mainnet')[2].contract).toScAddress()); return [auth] })],
-    ['agrees to something under it', change((auth) => { auth.rootInvocation().subInvocations([xdr.SorobanAuthorizedInvocation.fromXDR(auth.rootInvocation().toXDR())]); return [auth] })],
+    ['agrees to something under it', change((auth) => { auth.rootInvocation().subInvocations([elsewhere(auth).rootInvocation()]); return [auth] })],
   ])('is not signed when it %s', async (_, spoil) => {
     net.spoil = spoil
     await expect(pay()).rejects.toThrow(/not signed|does not pay that address once/)
@@ -272,6 +279,35 @@ describe('what is signed, when anything on the way was changed', () => {
     expect(() => sign(base().addMemo(Memo.text('hello')).setTimeout(90).build())).toThrow(/not signed/)
     expect(() => sign(base().setTimeout(0).build())).toThrow(/not signed/)
     expect(() => sign(base().addOperation(Operation.bumpSequence({ bumpTo: '99' })).setTimeout(90).build())).toThrow()
+  })
+
+  // Breaks: the money comes in without a name, or under another one, or is taken from somebody else.
+  it('is read again as it will be signed: the number in both places, the payer, the fee and the time', () => {
+    const { envelope, plain } = sign(rawOf())
+    const bytes = Buffer.from(envelope, 'base64').subarray(4, -72 - 4)
+    const until = plain.timeBounds!.maxTime
+    const fee = Number(plain.fee)
+    const check = (made: Buffer, more: Partial<typeof asked> = {}, thisFee = fee, thisUntil = until) => () => checkBytes('mainnet', made, { ...asked, ...more }, thisFee, thisUntil)
+    expect(check(bytes)).not.toThrow()
+    const hex = bytes.toString('hex')
+    const [withId, without] = [muxedIn(W), plainIn(W)].map((part) => part.toString('hex'))
+    const other = muxedIn(encodeMuxedContract(WALLET, 5n)).toString('hex')
+    const last = hex.lastIndexOf(withId)
+    for (const made of [
+      hex.replace(withId, without),
+      hex.slice(0, last) + without + hex.slice(last + withId.length),
+      hex.replaceAll(withId, without),
+      hex.replaceAll(withId, other),
+      hex.replace(withId, other),
+      // The spending account of somebody else in the call, and in what is agreed to.
+      hex.replaceAll(`0000001200000000${'00000000'}${key.rawPublicKey().toString('hex')}`, `0000001200000000${'00000000'}${Keypair.random().rawPublicKey().toString('hex')}`),
+    ]) {
+      expect(made).not.toBe(hex)
+      expect(check(Buffer.from(made, 'hex'))).toThrow(/not signed/)
+    }
+    expect(check(bytes, {}, fee + 1)).toThrow(/not signed/)
+    expect(check(bytes, {}, fee, String(Number(until) + 1))).toThrow(/not signed/)
+    expect(check(bytes, { address: encodeMuxedContract(WALLET, 5n) })).toThrow(/not signed/)
   })
 
   // Breaks: a payment that was put together on one network is signed for the other.

@@ -13,6 +13,7 @@
 import { Address, scValToNative, xdr } from '@stellar/stellar-sdk'
 
 import { DEPOSIT_ASSETS, depositAssets, type AskedFor, type DepositAddress, type DepositAsset, type KnownAsset } from './depositAddresses'
+import { DEPOSIT_NETWORKS } from './depositNetworks'
 import { keep, putAside, readKept } from './depositsKept'
 import { NETWORKS, getNetworkName, type VeilNetworkName } from './network'
 import { RpcAnswered, ask, askOnce, wait } from './rpcAsk'
@@ -167,9 +168,9 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
   let cursor = after && ledgerOf(after) !== null ? after : null
   let first = cursor === null ? (firstLedger ?? null) : null
   /** How many ledgers to ask for at a time. Null: as many as the RPC likes. */
-  let narrow: number | null = null
-  /** The most to ask for at a time: half of what was refused. On mainnet each refusal costs the RPC 10 seconds of work, so the same one is not asked for twice. */
-  let widest = WIDEST
+  let narrow: number | null = DEPOSIT_NETWORKS[network].ledgersAtOnce
+  /** The most to ask for at a time: half of what was refused. On mainnet each refusal costs the RPC 10 seconds of work, so the same one is not asked for twice. Not less than a few hundred, as one refusal can be a busy moment. */
+  let widest = narrow ?? WIDEST
   const result = (end: DepositsRead['end']): DepositsRead => ({ deposits, readTo: cursor, end, forgotten })
 
   try {
@@ -204,7 +205,7 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
       } catch (error) {
         if (!(error instanceof RpcAnswered)) throw error
         if (error.code === TOO_MUCH && (narrow === null || narrow > NARROWEST)) {
-          widest = Math.max(NARROWEST, Math.floor((narrow ?? WIDEST) / 2))
+          widest = Math.max(NARROW / 4, Math.floor((narrow ?? WIDEST) / 2))
           narrow = narrow === null ? NARROW : Math.max(NARROWEST, Math.floor(narrow / 4))
           continue
         }

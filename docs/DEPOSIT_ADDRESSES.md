@@ -1,7 +1,7 @@
 # Deposit addresses: one wallet, an address for each customer
 
 Status: on testnet, in the web wallet at `/receive/addresses` and `/pay/<address>`.
-Closed on mainnet for now: see [Limits](#limits).
+Closed to the public on mainnet: see [On mainnet](#on-mainnet).
 Built: 23 December 2026, for Stellar Hacks: Full Orbit (idea 14, "One contract, a
 million deposit addresses").
 Why it is built this way: [ADR 0014](adr/0014-deposit-addresses.md).
@@ -50,8 +50,8 @@ So the number is a label on a payment. The balance does not know it.
 
 Before the first address, an example says what they are for: two payments to one
 address for everybody, beside the same two to an address each
-(`components/deposit/BeforeAfter.tsx`). It stands above the form, and on mainnet
-above the way to the test network. It is gone once there is a list.
+(`components/deposit/BeforeAfter.tsx`). It stands above the form, and where the page
+is closed above the way to the test network. It is gone once there is a list.
 
 **The payer** opens the pay link. They need no wallet and no passkey. The page
 says what is asked for, on which network, and to which address. It turns to Paid
@@ -76,9 +76,11 @@ checked first (`readPayLink`): a damaged link shows no address and nothing to pa
 | The list, the pay link, the file | `frontend/wallet/lib/depositAddresses.ts` |
 | Reading what came in | `lib/muxedDeposits.ts` |
 | Making, signing and sending a payment to a W address | `lib/muxedPayment.ts`, for Send and for the pay page |
+| What differs by network: fees, limits, how often it looks | `lib/depositNetworks.ts` |
+| Whether the wallet that is paid is on Stellar | `lib/depositPayee.ts`, `hooks/useDepositPayee.ts` |
 | Paying with test money | `lib/payWithTestMoney.ts` |
 | What Send makes of a W address or a pay link | `lib/depositToPay.ts`, `app/send`, `components/deposit/SendTo.tsx` |
-| The one line that decides mainnet | `lib/depositsOpen.ts` |
+| Whether mainnet is open, to all or in this browser | `lib/depositsOpen.ts` |
 | The owner's screen | `app/receive/addresses`, `components/deposit/`, `hooks/useDeposits.ts` |
 | The pay page | `app/pay/[address]`, `components/deposit/pay/` |
 | Names in Home and Activity | `lib/depositActivity.ts` |
@@ -98,7 +100,12 @@ plain contract, and then the W address is written over it in the finished bytes.
 test holds the bytes that the Stellar CLI makes for the same payment, and Veil's
 are equal to them.
 
-A payment bids 0.1 test XLM at most for its place in a ledger, and pays what the others
+Before it is signed, the finished bytes are read again and compared with what was
+asked for: one transfer, of that amount, in that asset's own contract, from that
+account, to that wallet with that number in both of its places, with nobody else's
+agreement and an end to its time. Anything else is not signed.
+
+On testnet a payment bids 0.1 test XLM at most for its place in a ledger, and pays what the others
 in that ledger make it cost. With the smallest bid, 0.00001 XLM, one of ours was taken by
 the network and never reached a ledger: see [the run from Send](#the-run-from-veils-own-send).
 
@@ -123,18 +130,82 @@ it up until it is in a ledger, or until its 90 seconds are over by the network's
 clock. When a link asks for an amount, Send also looks once whether it came in already.
 It says "This was paid already", or fills in the rest alone.
 
-**The fee.** A payment costs the payer 0.0007 to 0.0163 XLM in the runs below. But what is
+**The fee, on testnet.** A payment costs the payer 0.0007 to 0.0163 XLM in the runs below. But what is
 signed allows about 10.1 XLM. What a contract stores on testnet can cost more by the time
 the payment reaches a ledger, and one that allows too little fails. The whole of it must
 be in the account as the payment is made, and what is not used comes back in the same
 ledger. So Send keeps about 11 XLM out of what can be sent to a W or a C address there, and says so.
 
-**Test network only.** On mainnet Send says that a deposit address cannot be paid. A
-link for the test network offers to go there, and comes back to the same payment.
-`lib/muxedPayment.ts` signs over testnet's passphrase alone, whatever the rest of the
-wallet says.
+**One network at a time.** A link for the other network than the wallet is on fills in
+nothing. Send offers to go there, and comes back to the same payment. While mainnet is
+closed, Send says there that a deposit address cannot be paid.
 
 The payer's history names the W address, from the number that Horizon gives.
+
+## On mainnet
+
+It is closed to the public. `DEPOSITS_ON_MAINNET` in `lib/depositsOpen.ts` is false, and
+the owner decides when that changes. Receive has no such row there, `/receive/addresses`
+shows the example and offers the test network, and the pay page and Send refuse a link
+for mainnet. It is being tried in browsers that asked for it. That is kept in the browser
+alone, so a pay link opens it for nobody. The owner's page, the pay page and Send ask the
+same function (`depositsAreOpen`).
+
+**How the two networks are kept apart.** A payment is made for one network, which is
+handed in and never looked up again. Its passphrase, its RPC, the contracts and issuers of
+its assets and its fees all follow from that. The RPC is asked which network it is before
+anything is signed. What is signed names its network, and is sent there and nowhere else.
+A signature over mainnet's passphrase counts for nothing on testnet, and the other way
+round. Every number that differs is in `lib/depositNetworks.ts`.
+
+**Real money only goes to a wallet that is on Stellar.** The owner's page shows no address
+until the wallet has been read there. The pay page looks up the wallet behind the address
+first, and until it is found there is no address, no QR and no button. Send does the same
+on its form, and once more just before it signs. When the network does not answer, nothing
+can be paid.
+
+**While it is new**, Send pays at most 10 XLM, 10 USDC or 10 EURC at a time. Anybody can
+pay any amount from elsewhere.
+
+### What it costs on mainnet
+
+Read there on 23 December 2026, with dry runs that send nothing, from accounts that hold
+all three assets to a wallet that is on Stellar:
+
+| | Fee for the work and the storage |
+|---|---|
+| A payment to a wallet that has held the asset before | 0.0011 XLM |
+| A wallet's first payment in an asset | 0.0443 XLM: the network charges for the new balance |
+
+- The simulated event has the number, as `to_muxed_id`, for all three assets.
+- The bid for a place in a ledger was 200 stroops (0.00002 XLM) for 99 of 100 contract
+  calls in one reading and 5,000 in another, minutes later. Veil bids 0.01 XLM, as it does
+  for everything on mainnet, or twice what 99 of 100 bid when that is more, and never more
+  than 0.1 XLM. The others in the ledger decide how much of it is paid.
+- Veil signs for what was simulated, a quarter more, and 0.01 XLM: 0.021 or 0.075 XLM in
+  all, with the bid. What is not used is not paid. So Send keeps 0.1 XLM free.
+- **Never more than 0.5 XLM.** That is over six times the dearest ordinary payment. Above
+  it Veil refuses, and says so.
+
+The bytes that Veil signs were compared with the Stellar CLI's (30.0.1) for the same
+payments, in all three assets: the same transaction, the same hash and the same signature.
+They were signed with a key that never held anything, and never sent.
+
+### Reading events on mainnet
+
+- **7 days there too.** The four public RPCs behind Veil's own (`lib/rpcFailover.ts`) all
+  say 120,960 ledgers, which was 7.0 days. A provider that is configured in front of them
+  can keep another number, and is to be asked (`getHealth`) before this is opened.
+- One look for what is new is one request, with an answer of about 200 bytes. Everybody's
+  wallet shares the RPC there, so the owner's page and the pay page look every 15 seconds,
+  and not every 6 and every 3 as on testnet.
+- **Going far back is slow.** The RPCs give up on 5,000 to 10,000 ledgers after 10 seconds
+  of work, so Veil asks mainnet for 2,000 at a time. In our tries it read the last hour in
+  one request and under a second, a day in 9 requests and 12 to 15 seconds, and three days
+  in one to two minutes. So the owner's page says to stay until it shows its last look, and
+  the page of a link that is some days old takes that long to say whether it was paid. What
+  was read is kept, and the next look goes on from there. Home alone, which looks for 20
+  seconds, is not enough after some days away.
 
 ## Check it yourself
 
@@ -177,7 +248,7 @@ number. Veil itself does not read Horizon for this.
 | Freighter from 5.52.0 | By its [release notes](https://github.com/stellar/freighter/releases/tag/5.52.0). We have not tried it |
 | xBull, Albedo | Not yet: their public code takes G, M and C addresses only (read on 18 December 2026) |
 | Exchanges, anchors, SEP-7 payment links | Not yet. We found no exchange that sends to one. SEP-6, SEP-24 and SEP-7 do not name this kind of address |
-| Veil's own Send | Yes, on the test network, from the spending account (G…). [Tried](#the-run-from-veils-own-send) in XLM and USDC. EURC goes the same way, and only our tests have paid in it |
+| Veil's own Send | Yes, on the test network and [where mainnet is open](#on-mainnet), from the spending account (G…). [Tried](#the-run-from-veils-own-send) in XLM and USDC. EURC goes the same way, and only our tests have paid in it |
 | A contract (C…), such as a Veil wallet's own | We have only asked the test network with a dry run of the CLI, which signs and sends nothing. It accepted XLM from a Veil wallet's contract to a W address, and the event had the number. Veil has no button for it |
 
 So today a W address is for a payer with one of the first four, or with Veil. That is why the
@@ -263,7 +334,7 @@ Horizon names each W address, as `contract_muxed`. Wallet 2's Home and Activity 
 payments with the W address, and the details of the first show it whole, with the wallet it
 pays.
 
-On mainnet, with an account made up for it, Send refused the bare W address in words, with
+On mainnet, where it is closed, with an account made up for it, Send refused the bare W address in words, with
 the button to go on switched off. The same amount to a plain address switched it on. The
 test link filled in nothing. No payment was sent.
 
@@ -306,18 +377,16 @@ and see on Stellar what came in to every number. The screens say so.
 
 **It does not spend.** The money lands in the wallet's contract, as any payment to
 its C address does. To send it on, Home moves it to the spending account, with the
-passkey.
+passkey and a little XLM in that account.
 
 ## Limits
 
-- **Testnet only.** `DEPOSITS_ON_MAINNET` in `lib/depositsOpen.ts` is false. On
-  mainnet Receive has no such row, `/receive/addresses` shows the example and
-  offers the test network, and a pay link for mainnet is refused. Protocol 30 is
-  live on mainnet too; it is closed because few wallets can pay such an address
-  yet, and it has not been tried with real money.
+- **Closed to the public on mainnet**: see [On mainnet](#on-mainnet). Protocol 30 is
+  live there too. It is closed because few wallets can pay such an address yet, and it
+  has not been paid with real money.
 - **About 7 days.** The network's RPC forgets events after about a week. Veil
   keeps what it has seen on the device, so opening Home or the list once a week is
-  enough. What came in while nobody looked for longer is in the wallet, without its
+  enough on testnet. On mainnet it takes the list, and [some minutes](#reading-events-on-mainnet). What came in while nobody looked for longer is in the wallet, without its
   name, and the page says that once.
 - **The names are on one device.** The list is in the browser's storage and
   nowhere else. It can be saved to a file and read back. The file holds the list,

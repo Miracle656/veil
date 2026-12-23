@@ -237,6 +237,17 @@ describe('reading the ledgers', () => {
     expect(tooWide).toHaveLength(1)
   })
 
+  // Breaks: a payer waits half a minute for the page of a link that is a day old, while the RPC refuses what it always refuses there.
+  it('never asks mainnet for more than it looks through', async () => {
+    Object.assign(chain, { latest: 17_280, most: 2_000 })
+    const result = await read({ network: 'mainnet' })
+    expect(result.end).toBe('all')
+    expect(eventsAsked().every(({ params }) => params.endLedger! - params.startLedger! <= 2_000)).toBe(true)
+    expect(eventsAsked().length).toBeLessThan(12)
+    // And goes on from there: nothing new, and nothing lost.
+    expect(await read({ network: 'mainnet', after: result.readTo })).toMatchObject({ end: 'all', readTo: result.readTo, forgotten: null })
+  })
+
   it('gives up on an RPC that finds everything too much', async () => {
     chain.latest = 9_000
     chain.most = -1

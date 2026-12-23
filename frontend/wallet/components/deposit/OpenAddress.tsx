@@ -14,6 +14,7 @@ import {
   type ChangedList,
   type DepositAddress,
 } from '@/lib/depositAddresses'
+import { DEPOSITS_ON_MAINNET } from '@/lib/depositsOpen'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
 import type { CameIn } from '@/lib/muxedDeposits'
 import { getNetworkName } from '@/lib/network'
@@ -108,7 +109,9 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
             {/* The address itself does not say which network it is for. */}
             <p className="veil-small">
               For {getNetworkName() === 'mainnet' ? 'mainnet' : 'the test network'} only.
-              {!finished && ' Few wallets can pay an address like this yet, so send the pay link: it says how.'}
+              {!finished && (getNetworkName() === 'mainnet' && !DEPOSITS_ON_MAINNET
+                ? ' While this is a trial, the pay link opens only in a browser that is in the trial too. For anybody else it says not to pay.'
+                : ' Few wallets can pay an address like this yet, so send the pay link: it says how.')}
             </p>
           </div>
           <div className="veil-depo-open__go">

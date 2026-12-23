@@ -196,7 +196,7 @@ export interface Asked extends Money {
  * asked, to that address with its number in both of its places, by that account
  * and with nobody else's agreement, and offer no more than `fee`.
  */
-function checkBytes(network: VeilNetworkName, bytes: Uint8Array, { address, key, asset, amount, sequence }: Asked, fee: number, until: string): void {
+export function checkBytes(network: VeilNetworkName, bytes: Uint8Array, { address, key, asset, amount, sequence }: Asked, fee: number, until: string): void {
   const isIt = () => {
     const { withId, plain } = inACall(address)
     const { bytes: readable, times } = swapped(bytes, withId, plain)

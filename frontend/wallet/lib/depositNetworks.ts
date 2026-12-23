@@ -40,6 +40,10 @@ export interface DepositNetwork {
   mostAtOnce: number | null
   /** Whether the wallet that is paid is looked up first, and Send says what is missing before the passkey. */
   realMoney: boolean
+  /** The most ledgers to ask events of in one go. Null: as many as the RPC looks through by itself. */
+  ledgersAtOnce: number | null
+  /** How often to come back for the names of those who paid, before the network forgets them. */
+  comeBack: string
   /** How often the owner's page looks for payments, and how often a pay page does. */
   ownerLooksMs: number
   payerLooksMs: number
@@ -73,6 +77,8 @@ export const DEPOSIT_NETWORKS: Readonly<Record<VeilNetworkName, DepositNetwork>>
     feeSaid: 'Usually less than 0.02 XLM',
     mostAtOnce: null,
     realMoney: false,
+    ledgersAtOnce: null,
+    comeBack: 'Open this page or Home at least once a week.',
     ownerLooksMs: 6_000,
     payerLooksMs: 3_000,
   },
@@ -88,9 +94,13 @@ export const DEPOSIT_NETWORKS: Readonly<Record<VeilNetworkName, DepositNetwork>>
     // storage or a place in a ledger costs more, and still a small loss if it all went.
     mostFee: XLM / 2,
     room: 0.1,
-    feeSaid: 'Usually less than 0.05 XLM, never more than 0.5 XLM',
+    feeSaid: 'Usually less than 0.05\u00A0XLM, never more than 0.5\u00A0XLM',
     mostAtOnce: 10,
     realMoney: true,
+    // The RPCs there give up on 5,000 or more after 10 seconds of work, and look through 2,000 in one or two.
+    ledgersAtOnce: 2_000,
+    // Home looks for 20 seconds, which is not enough for a week of mainnet.
+    comeBack: 'Open this page at least once a week, and leave it open until it shows its last look. After some days that can take a few minutes.',
     // One key is shared by everybody's wallet there, so it is asked less often.
     ownerLooksMs: 15_000,
     payerLooksMs: 15_000,

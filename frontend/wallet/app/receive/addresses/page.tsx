@@ -62,17 +62,16 @@ function useArrivals(deposits: Deposits | null, say: (text: string) => void) {
 
 /** What to know before giving one away. */
 function GoodToKnow({ network }: { network: VeilNetworkName }) {
-  const { realMoney } = DEPOSIT_NETWORKS[network]
+  const { realMoney, comeBack } = DEPOSIT_NETWORKS[network]
   return (
     <section aria-labelledby="deposit-know" className="veil-depo-side">
       <h2 id="deposit-know" className="veil-h3">Good to know</h2>
       <ul>
-        {realMoney && <li>This is new with real money. Begin with a small amount.</li>}
         <li>Each address is your own wallet with a number added. The money goes straight to you, and nobody holds it in between.</li>
         <li>To send or swap what came in, first move it to your spending wallet on Home, with your passkey{realMoney && ' and a little XLM in your spending account'}.</li>
         <li>Anybody can read your wallet’s address from a deposit address, and see on Stellar what came in.</li>
         <li>Anybody can pay any amount to any of them. Veil shows what came in, not why.</li>
-        <li>Open this page or Home at least once a week. After about 7 days Veil can no longer read which address was paid. The money is yours either way.</li>
+        <li>{comeBack} After about 7 days Veil can no longer read which address was paid. The money is yours either way.</li>
       </ul>
     </section>
   )

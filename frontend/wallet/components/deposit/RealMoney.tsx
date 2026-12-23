@@ -13,6 +13,7 @@ export function RealMoneyFacts() {
     <ul className="veil-facts">
       <li>On mainnet</li>
       <li>Real money</li>
+      <li>New, so begin with a small amount</li>
     </ul>
   )
 }

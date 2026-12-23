@@ -1,6 +1,6 @@
 # ADR 0014: Deposit addresses: the person's own wallet, not a shared contract
 
-Status: accepted, on testnet. Closed on mainnet for now.
+Status: accepted, on testnet. Closed to the public on mainnet, where it is being tried.
 Date: 2026-12-23
 
 ## Decision
@@ -16,7 +16,9 @@ Five choices shape it:
    or an indexer.
 4. **The Stellar SDK is not given a W address.** Veil writes and reads that form
    itself.
-5. **Testnet only for now**, by one constant.
+5. **Closed to the public on mainnet for now**, by one constant.
+6. **A payment is for one network, which is handed in.** What differs by network is in
+   one file.
 
 ## Why
 
@@ -64,6 +66,24 @@ Five choices shape it:
 - When the SDK is moved up, `sdk/src/muxedContract.ts` and the last step of
   `lib/muxedPayment.ts` can go.
 
+### One network, handed in
+
+- **A payment for the wrong network must not be possible**, and not only unlikely. So the
+  code that pays never asks which network the wallet is on. It is given one. The
+  passphrase, the RPC, the assets and the fees follow from it, the RPC is asked whether it
+  is that network, and the signed payment carries the network it is sent to.
+- **Testnet's fees must not reach mainnet.** Testnet's room for a fee, 10 XLM, is worth
+  nothing there and is real money here. Each network has its own numbers, side by side in
+  `frontend/wallet/lib/depositNetworks.ts`, and mainnet's have a limit above which nothing
+  is signed.
+- **The finished bytes are read again before they are signed.** They are changed after the
+  Stellar SDK has made them, so what the SDK checked is not what is signed.
+- **On mainnet the wallet that is paid is looked up first.** Real money only goes to a
+  wallet that is on Stellar. On testnet an address works before that, which is part of what
+  there is to try.
+- **The trial is in the browser, not in the link.** Otherwise whoever is sent a pay link
+  would be in it too.
+
 ### A public page that can pay
 
 - Few wallets can pay a W address yet. An address alone would leave most people with
@@ -83,14 +103,14 @@ Five choices shape it:
 - **Prove who paid, or why.** Anybody can pay any number.
 - **Hide anything.** See [ADR 0006](0006-stealth-payments-veil-wallet.md) for
   payments that do.
-- **Send to a W address with real money.** Veil's own Send takes one on the test network
-  alone.
+- **Send to a W address with real money, for the public.** Veil's own Send takes one on
+  mainnet only where the trial is on, and at most 10 XLM, USDC or EURC at a time.
 - **Match a payment from an asset's own issuer**, which Stellar records as a mint.
 
 ## To open it on mainnet
 
-Set `DEPOSITS_ON_MAINNET` in `frontend/wallet/lib/depositsOpen.ts` to true. Send still
-refuses then, until `lib/muxedPayment.ts`, which signs for testnet alone, has mainnet's
-fees and passphrase too. Before that: try it there with real money, see how many days of
-events the wallet's mainnet RPC keeps, and read the pay page's words again for real money,
-where the test button is not there. The owner decides it.
+Set `DEPOSITS_ON_MAINNET` in `frontend/wallet/lib/depositsOpen.ts` to true. The owner's
+page, the pay page and Send all go by it. Before that: pay one there with real money, and
+ask the RPC that is configured for mainnet how many ledgers of events it keeps. After it,
+think again about the limit for one payment (`mostAtOnce` in `lib/depositNetworks.ts`),
+which stays until it is changed. The owner decides all of it.
