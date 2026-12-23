@@ -32,6 +32,7 @@ jest.mock('../notifications', () => ({ fireTransferNotification: (...a: unknown[
 jest.mock('../walletStore', () => ({ getWalletAddress: () => mockGetWalletAddress() }));
 
 import { checkForNewActivity } from '../backgroundActivity';
+import { movementOfEvent } from '../notifiedEvents';
 import { __resetNotifiedMovementsForTest } from '../notifiedMovements';
 
 const received = (hash: string) => ({
@@ -60,8 +61,21 @@ it('notifies about a payment that arrived while the app was closed, without the 
   await expect(checkForNewActivity()).resolves.toBe(1);
 
   expect(mockFire).toHaveBeenCalledTimes(1);
-  expect(mockFire).toHaveBeenCalledWith(expect.objectContaining({ hash: 'new', hideAmount: true }));
+  expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-new' });
+  expect(movementOfEvent('op-new')).toBe('new');
   expect(JSON.parse(mockStorage.get('veil_notified_movements')!)).toEqual(['old', 'new']);
+});
+
+it('goes on to the next payment when one cannot be announced', async () => {
+  mockStorage.set('veil_notified_movements', JSON.stringify(['old']));
+  mockLoadActivity.mockResolvedValue([received('second'), received('first'), received('old')]);
+  mockFire.mockRejectedValueOnce(new Error('odd id'));
+
+  await expect(checkForNewActivity()).resolves.toBe(1);
+
+  expect(mockFire).toHaveBeenCalledTimes(2);
+  expect(mockFire).toHaveBeenLastCalledWith({ type: 'received', eventId: 'op-second' });
+  expect(JSON.parse(mockStorage.get('veil_notified_movements')!)).toEqual(['old', 'first', 'second']);
 });
 
 it('does not announce the same payment on the next pass', async () => {
@@ -124,5 +138,5 @@ it('notifies for a real payment of 0.0001', async () => {
 
   await expect(checkForNewActivity()).resolves.toBe(1);
   expect(mockFire).toHaveBeenCalledTimes(1);
-  expect(mockFire).toHaveBeenCalledWith(expect.objectContaining({ hash: 'tiny-real', amount: '0.0001' }));
+  expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-tiny-real' });
 });

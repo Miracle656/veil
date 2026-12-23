@@ -44,3 +44,24 @@ export function takeLockReturn(): string | null {
 export function clearLockReturn(): void {
   lockedFrom = null;
 }
+
+/**
+ * Whether the app has decided to lock and the lock screen is not up yet. The
+ * router moves a moment after it is asked to, and nothing else may navigate in
+ * between.
+ */
+let lockDue = false;
+
+/** The app is on its way to the lock screen. */
+export function noteLockDue(): void {
+  lockDue = true;
+}
+
+/** The lock screen is up; from here on the route itself says so. */
+export function noteLockShown(): void {
+  lockDue = false;
+}
+
+export function isLockDue(): boolean {
+  return lockDue;
+}

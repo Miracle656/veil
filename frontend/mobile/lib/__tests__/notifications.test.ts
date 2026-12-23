@@ -1,46 +1,98 @@
 import {
-  counterpartyPreposition,
+  assertSafePushBody,
+  fireTransferNotification,
   routeForNotificationResponse,
-  shortenAddress,
 } from '../notifications';
+import * as Notifications from 'expo-notifications';
+import { Keypair } from '@stellar/stellar-sdk';
 
 jest.mock('expo-notifications', () => ({
   scheduleNotificationAsync: jest.fn(),
   getLastNotificationResponseAsync: jest.fn(),
   addNotificationResponseReceivedListener: jest.fn(),
 }));
+jest.mock('../notificationPrefs', () => ({
+  hydrateNotifPrefs: jest.fn().mockResolvedValue(undefined),
+  getNotifIncoming: jest.fn().mockReturnValue(true),
+  getNotifOutgoing: jest.fn().mockReturnValue(true),
+}));
 
-describe('counterpartyPreposition', () => {
-  it('names the sender for money coming in', () => {
-    expect(counterpartyPreposition('received')).toBe('From');
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
+describe('assertSafePushBody', () => {
+  it('accepts only generic payment text', () => {
+    expect(assertSafePushBody('A payment arrived.')).toBe('A payment arrived.');
   });
 
-  it('names the recipient for money going out', () => {
-    // The bug this pins: a sent payment read "Payment sent — From GB3JS2…",
-    // which labels the recipient as the sender. On a notification that line is
-    // the only context there is, so it reads as money arriving from an address
-    // the user does not recognise — the opposite of what happened, and
-    // alarming rather than merely wrong.
-    expect(counterpartyPreposition('sent')).toBe('To');
+  it('rejects the natural amount-and-address notification', () => {
+    expect(() =>
+      assertSafePushBody(
+        `Your 5.00 USDC arrived from ${Keypair.random().publicKey()}`
+      )
+    ).toThrow(/Refusing to send/);
   });
 
-  it('treats a confirmation as outgoing', () => {
-    expect(counterpartyPreposition('confirmed')).toBe('To');
+  it('rejects a Stellar address', () => {
+    expect(() => assertSafePushBody(`Payment from G${'A'.repeat(55)}.`)).toThrow(
+      /Refusing to send/
+    );
+  });
+
+  it('rejects a contract id', () => {
+    expect(() => assertSafePushBody(`Contract C${'A'.repeat(55)} confirmed.`)).toThrow(
+      /Refusing to send/
+    );
+  });
+
+  it('rejects a transaction hash', () => {
+    expect(() => assertSafePushBody(`Transaction ${'a'.repeat(64)} confirmed.`)).toThrow(
+      /Refusing to send/
+    );
+  });
+
+  it('rejects an 11-digit identifier without storing a NIN fixture', () => {
+    const digits = Array.from({ length: 11 }, (_, i) => String(i % 10)).join('');
+    expect(() => assertSafePushBody(`Payment for ${digits}.`)).toThrow(/Refusing to send/);
+  });
+
+  it('rejects personal names and other unapproved dynamic text', () => {
+    expect(() => assertSafePushBody('Payment received for Jane Doe.')).toThrow(/Refusing to send/);
+  });
+
+  it('rejects a decimal amount', () => {
+    expect(() => assertSafePushBody('Received 5.00 USDC.')).toThrow(/Refusing to send/);
   });
 });
 
-describe('shortenAddress', () => {
-  it('keeps both ends so the address stays checkable', () => {
-    const address = 'GB3JS2ABCDEFGHIJKLMNOPQRSTUVWXYZ234567WCKUZW';
-    const short = shortenAddress(address);
+describe('fireTransferNotification', () => {
+  it('sends only generic text and an event type/id for local lookup', async () => {
+    await fireTransferNotification({ type: 'received', eventId: '123' });
 
-    expect(short.startsWith(address.slice(0, 6))).toBe(true);
-    expect(short.endsWith(address.slice(-6))).toBe(true);
-    expect(short.length).toBeLessThan(address.length);
+    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: expect.objectContaining({
+          body: 'A payment arrived.',
+          data: {
+            route: '/transactions',
+            eventType: 'received',
+            eventId: '123',
+          },
+        }),
+      })
+    );
   });
 
-  it('leaves a short value alone rather than mangling it', () => {
-    expect(shortenAddress('GABC')).toBe('GABC');
+  it('refuses an unsafe event id before scheduling a notification', async () => {
+    const elevenDigits = Array.from({ length: 11 }, (_, i) => String(i % 10)).join('');
+    const refused = ['', 'a b', 'a'.repeat(64), Keypair.random().publicKey(), elevenDigits];
+    for (const eventId of refused) {
+      await expect(fireTransferNotification({ type: 'received', eventId })).rejects.toThrow(
+        /safe activity event id/
+      );
+    }
+    expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
   });
 });
 
@@ -51,8 +103,37 @@ describe('routeForNotificationResponse', () => {
 
   it('returns the route a transfer notification carries', () => {
     expect(routeForNotificationResponse(withData({ route: '/transactions' }))).toBe(
-      '/transactions',
+      '/transactions'
     );
+  });
+
+  it('carries only an event type and safe id for local lookup', () => {
+    expect(
+      routeForNotificationResponse(
+        withData({ route: '/transactions', eventType: 'received', eventId: 'w-42' })
+      )
+    ).toBe('/transactions?eventId=w-42&eventType=received');
+  });
+
+  it('carries the id of a contract event', () => {
+    const eventId = '0263471823746322432-0000000001';
+    expect(
+      routeForNotificationResponse(
+        withData({ route: '/transactions', eventType: 'sent', eventId })
+      )
+    ).toBe(`/transactions?eventId=${eventId}&eventType=sent`);
+  });
+
+  it('opens the list when the id or the type is not one it knows', () => {
+    const route = '/transactions';
+    for (const extra of [
+      { eventType: 'received' },
+      { eventType: 'received', eventId: 'a b' },
+      { eventType: 'received', eventId: Keypair.random().publicKey() },
+      { eventType: 'other', eventId: 'w-42' },
+    ]) {
+      expect(routeForNotificationResponse(withData({ route, ...extra }))).toBe(route);
+    }
   });
 
   it('returns null when there is no data, so a tap is a no-op not a crash', () => {

@@ -23,6 +23,7 @@ import { isDustRecord } from './dust';
 import { loadHorizonActivity } from './horizonActivity';
 import { hydrateNetwork } from './network';
 import { fireTransferNotification } from './notifications';
+import { rememberNotifiedEvent } from './notifiedEvents';
 import { loadNotifiedMovements, notifiedMovements, saveNotifiedMovements } from './notifiedMovements';
 import { getWalletAddress } from './walletStore';
 
@@ -84,18 +85,16 @@ export async function checkForNewActivity(): Promise<number> {
     if (tx.type !== 'received' && tx.type !== 'sent') continue;
     if (isDustRecord(tx)) continue;
 
-    await fireTransferNotification({
-      type: tx.type,
-      amount: tx.amount,
-      asset: tx.asset,
-      counterparty: tx.counterparty,
-      txId: tx.id,
-      hash: tx.hash,
-      // The wallet is effectively locked while it is closed, and the in-app
-      // rule for a locked wallet is that a notification never shows the amount.
-      hideAmount: true,
-    });
-    posted++;
+    rememberNotifiedEvent(tx.id, key);
+    try {
+      await fireTransferNotification({
+        type: tx.type,
+        eventId: tx.id,
+      });
+      posted++;
+    } catch {
+      // This one is skipped; the others still go out and the set is still saved.
+    }
   }
 
   await saveNotifiedMovements();

@@ -30,7 +30,6 @@ import {
   configureNotificationChannel,
   configureNotificationHandler,
   requestNotificationPermissions,
-  setAppLocked,
 } from '../lib/notifications';
 import { WalletConnectApprovalModal } from '../components/WalletConnectApprovalModal';
 import { BrandSplash } from '../components/BrandSplash';
@@ -135,7 +134,6 @@ export default function RootLayout() {
               <OutboxReplayGate />
               <InactivityLockGate />
               <NotificationGate />
-              <LockStateTracker />
               <Stack
                 screenOptions={{
                   headerShown: false,
@@ -190,18 +188,6 @@ function InactivityLockGate() {
  */
 function NotificationGate() {
   useNotifications();
-  return null;
-}
-
-/**
- * Tracks the current route and updates the module-level lock flag in
- * `notifications.ts` so that notification content respects the lock state.
- */
-function LockStateTracker() {
-  const segments = useSegments();
-  useEffect(() => {
-    setAppLocked(segments[0] === 'lock');
-  }, [segments]);
   return null;
 }
 

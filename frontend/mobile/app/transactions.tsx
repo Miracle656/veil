@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StrKey } from '@stellar/stellar-sdk';
 import type { BottomSheetModal } from '@gorhom/bottom-sheet';
+import { useLocalSearchParams } from 'expo-router';
 
 import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
@@ -10,10 +11,11 @@ import { FlowHeader } from '../components/FlowHeader';
 import ActivityFeed, { type ActivityFilter } from '../components/ActivityFeed';
 import { NairaOrderHistory } from '../components/NairaOrderHistory';
 import { TxDetailSheet } from '../components/TxDetailSheet';
-import { hydrateActivityFeed, type TxRecord } from '../lib/activityFeed';
+import { hydrateActivityFeed, movementKey, type TxRecord } from '../lib/activityFeed';
 import { loadHorizonActivityPage } from '../lib/horizonActivity';
 import { getWalletAddress } from '../lib/walletStore';
 import { getNetwork } from '../lib/network';
+import { movementOfEvent } from '../lib/notifiedEvents';
 
 /**
  * Full transaction history — the "See all" destination from the dashboard's
@@ -31,6 +33,7 @@ const TABS: { key: HistoryFilter; label: string }[] = [
 ];
 
 export default function TransactionsScreen() {
+  const { eventId, eventType } = useLocalSearchParams<{ eventId?: string; eventType?: string }>();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [refreshing, setRefreshing] = useState(false);
@@ -46,6 +49,8 @@ export default function TransactionsScreen() {
   const addressRef = useRef<string | null>(null);
   const cursorRef = useRef<string | null>(null);
   const detailSheetRef = useRef<BottomSheetModal>(null);
+  // The event whose sheet was already opened, so a refresh does not reopen it.
+  const openedEvent = useRef<string | null>(null);
 
   const handleSelectTx = useCallback((tx: TxRecord) => {
     setSelectedTx(tx);
@@ -69,12 +74,27 @@ export default function TransactionsScreen() {
         cursorRef.current = page.nextCursor;
         setHasOlder(!!page.nextCursor);
         setOlder('idle');
+        // Opened from a notification: show the transaction it was about. The
+        // same payment can have another id here than when it was announced, so
+        // the movement is compared when no row has the id.
+        const movement = typeof eventId === 'string' ? movementOfEvent(eventId) : undefined;
+        const ofEventType = page.records.filter((record) => record.type === eventType);
+        const notificationRecord =
+          ofEventType.find((record) => record.id === eventId) ??
+          (movement
+            ? ofEventType.find((record) => movementKey(record) === movement)
+            : undefined);
+        if (notificationRecord && openedEvent.current !== eventId) {
+          openedEvent.current = eventId ?? null;
+          setSelectedTx(notificationRecord);
+          detailSheetRef.current?.present();
+        }
       } catch {
         // keep whatever is in the store
       }
     }
     setLoading(false);
-  }, []);
+  }, [eventId, eventType]);
 
   /**
    * Append the next older Horizon page. Merging rather than replacing is what
