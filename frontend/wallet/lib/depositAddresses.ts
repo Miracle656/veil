@@ -281,6 +281,9 @@ export interface PayRequest extends AskedFor {
   fromLedger: number | null
 }
 
+/** All that a pay link says, by name. */
+const LINK_NAMES = ['n', 'asset', 'amount', 'for', 'from']
+
 /**
  * Reads a pay link's address and query, which anybody can write. What decides
  * where the money goes or how much is refused when it is not exactly right:
@@ -294,8 +297,12 @@ export function readPayLink(address: string, query: URLSearchParams | string): P
   const muxed = decodeMuxedContract(address)
   if (!muxed || muxed.id === 0n) return refuse('The address in this link is not right. Ask for the link again.')
 
+  // A name that was damaged on the way ("&amp;amount=5", "Amount=5") would be left out, and the payer not told what was asked for.
+  if ([...params.keys()].some((name) => !LINK_NAMES.includes(name) && LINK_NAMES.includes(name.toLowerCase().replace(/^(amp;)+/, '')))) {
+    return refuse('This link is not right. Ask for it again.')
+  }
   // Said twice, a thing could be read one way here and another way elsewhere.
-  if (['n', 'asset', 'amount', 'for', 'from'].some((name) => params.getAll(name).length > 1)) {
+  if (LINK_NAMES.some((name) => params.getAll(name).length > 1)) {
     return refuse('This link says the same thing twice. Ask for it again.')
   }
 

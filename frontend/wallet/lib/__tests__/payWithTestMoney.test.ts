@@ -297,7 +297,7 @@ describe('paying with test money', () => {
   })
 
   it('never says that nothing was paid when that is not known', async () => {
-    net.sent = ['lost']
+    Object.assign(net, { sent: ['lost'], looked: ['NOT_FOUND'] })
     await expect(pay()).rejects.toBeInstanceOf(UnconfirmedTransactionError)
     Object.assign(net, { sent: ['PENDING'], looked: ['NOT_FOUND'] })
     const failure = await pay().catch((error) => error)
@@ -306,7 +306,7 @@ describe('paying with test money', () => {
   })
 
   it('never gives the hash of the purchase for the payment’s', async () => {
-    net.sent = ['lost']
+    Object.assign(net, { sent: ['lost'], looked: ['NOT_FOUND'] })
     const failure = await pay({}, { asset: 'USDC', amount: 50_000_000n }).catch((error) => error)
     expect(net.transactions.length).toBeGreaterThan(0)
     expect(failure).not.toBeInstanceOf(UnconfirmedTransactionError)

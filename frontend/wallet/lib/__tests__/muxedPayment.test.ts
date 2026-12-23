@@ -12,6 +12,7 @@ import { Address, Keypair, Networks, StrKey, scValToNative, xdr } from '@stellar
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets } from '../depositAddresses'
+import { depositsPaidIn, depositsPaidText, forgetDepositsPaid, inDoubt } from '../depositsPaid'
 import { DEPOSITS_CLOSED } from '../depositToPay'
 import { payDepositAddress, type DepositPayment } from '../muxedPayment'
 import { NETWORKS } from '../network'
@@ -29,7 +30,10 @@ const net = {
   refusal: null as string | null,
   resourceFee: null as string | null,
   sent: { status: 'PENDING' } as { status: string; errorResultXdr?: string } | 'lost',
-  looked: { status: 'SUCCESS' } as { status: string; resultXdr?: string },
+  looked: { status: 'SUCCESS' } as { status: string; resultXdr?: string; latestLedgerCloseTime?: string },
+  /** Looks that find nothing before `looked`. */
+  lateBy: 0,
+  stroops: undefined as string | undefined,
   asked: [] as string[],
   transactions: [] as Buffer[],
 }
@@ -39,7 +43,7 @@ async function network(url: string, init: { body: string }) {
   const { method, params } = JSON.parse(init.body)
   net.asked.push(method)
   if (method === 'getNetwork') return json({ result: { passphrase: net.passphrase } })
-  if (method === 'getLedgerEntries') return json({ result: { entries: net.account ? [{ xdr: accountEntry(params.keys[0]) }] : [] } })
+  if (method === 'getLedgerEntries') return json({ result: { entries: net.account ? [{ xdr: accountEntry(params.keys[0], net.stroops) }] : [] } })
   if (method === 'simulateTransaction') {
     if (net.refusal) return json({ result: { error: net.refusal, latestLedger: 100, events: [] } })
     const found = simulateTransfer(params.transaction)
@@ -55,6 +59,7 @@ async function network(url: string, init: { body: string }) {
     if (net.sent === 'lost') throw new TypeError('Failed to fetch')
     return json({ result: net.sent })
   }
+  if (method === 'getTransaction' && net.lateBy-- > 0) return json({ result: { status: 'NOT_FOUND' } })
   if (method === 'getTransaction') return json({ result: net.looked })
   throw new Error(`Not asked for here: ${method}`)
 }
@@ -66,8 +71,9 @@ let now = 1_797_000_000_000
 beforeEach(() => {
   Object.assign(net, {
     passphrase: Networks.TESTNET, account: true, refusal: null, resourceFee: null,
-    sent: { status: 'PENDING' }, looked: { status: 'SUCCESS' }, asked: [], transactions: [],
+    sent: { status: 'PENDING' }, looked: { status: 'SUCCESS' }, asked: [], transactions: [], lateBy: 0, stroops: undefined,
   })
+  forgetDepositsPaid()
   onSending.mockReset()
   global.fetch = network as unknown as typeof fetch
   jest.spyOn(console, 'error').mockImplementation(() => {})
@@ -115,7 +121,7 @@ describe('a payment to a deposit address', () => {
   })
 
   it.each([1n, 9_007_199_254_740_993n, 2n ** 63n - 1n])('keeps every digit of %s', async (amount) => {
-    await pay({ amount })
+    await pay({ amount, asset: 'USDC' })
     expect(sent().args[2]).toBe(amount)
   })
 
@@ -181,7 +187,7 @@ describe('a payment to a deposit address', () => {
   })
 
   it('may have gone through when the connection went as it was sent', async () => {
-    net.sent = 'lost'
+    Object.assign(net, { sent: 'lost', looked: { status: 'NOT_FOUND' } })
     const doubt = await pay().catch((error) => error)
     expect(doubt).toBeInstanceOf(UnconfirmedTransactionError)
     // Asked again after a lost answer, but always for the very same payment.
@@ -195,6 +201,7 @@ describe('a payment to a deposit address', () => {
     expect(hash).toBe(sent().digest)
     Object.assign(net, { looked: { status: 'NOT_FOUND' }, transactions: [] })
     onSending.mockReset()
+    forgetDepositsPaid()
     const doubt = await pay().catch((error) => error)
     expect(doubt).toBeInstanceOf(UnconfirmedTransactionError)
     expect(doubt.hash).toBe(sent().digest)
@@ -213,5 +220,68 @@ describe('a payment to a deposit address', () => {
   it('says that nothing moved when it failed in a ledger', async () => {
     net.looked = { status: 'FAILED', resultXdr: resultOf(xdr.TransactionResultResult.txBadAuth()) }
     await expect(pay()).rejects.toThrow(/did not go through. Nothing moved/)
+  })
+})
+
+describe('a payment whose answer got lost', () => {
+  // Breaks: a payment that is in a ledger is called unconfirmed, because Veil stopped looking at once.
+  it('is looked up until it is found', async () => {
+    Object.assign(net, { sent: 'lost', lateBy: 40 })
+    const hash = await pay()
+    expect(hash).toBe(onSending.mock.calls[0][0])
+  })
+
+  it('is known not to have gone through once its time is over by the network’s own clock', async () => {
+    Object.assign(net, { sent: 'lost', looked: { status: 'NOT_FOUND', latestLedgerCloseTime: String(Math.ceil(now / 1000) + 3_600) } })
+    const failure = await pay().catch((error) => error)
+    expect(failure).not.toBeInstanceOf(UnconfirmedTransactionError)
+    expect(failure.message).toMatch(/can no longer go through. Nothing was paid/)
+    expect(inDoubt(W, 'testnet')).toBeNull()
+  })
+
+  // Breaks: 10 XLM are paid for a request of 5.
+  it('stands in the way of another payment to the same address, and of none to others', async () => {
+    net.looked = { status: 'NOT_FOUND' }
+    await expect(pay()).rejects.toBeInstanceOf(UnconfirmedTransactionError)
+    const first = onSending.mock.calls[0][0]
+    expect(inDoubt(W, 'testnet')).toMatchObject({ hash: first, asset: 'XLM', amount: 123_456_789n })
+    onSending.mockReset()
+    await expect(pay()).rejects.toThrow(/moment ago, and it is not confirmed yet. Nothing more was paid/)
+    expect(onSending).not.toHaveBeenCalled()
+    expect(net.transactions).toHaveLength(1)
+
+    net.looked = { status: 'SUCCESS' }
+    await expect(pay({ address: encodeMuxedContract(WALLET, 5n) })).resolves.toBeTruthy()
+  })
+
+  it('is remembered before it is sent, and settled when the network has said what became of it', async () => {
+    let whenSent = ''
+    const real = global.fetch
+    global.fetch = (async (url: string, init: { body: string }) => {
+      if (init.body.includes('sendTransaction')) whenSent = depositsPaidText()
+      return real(url, init as never)
+    }) as unknown as typeof fetch
+    const hash = await pay()
+    expect(depositsPaidIn(whenSent)).toMatchObject([{ hash, is: 'sent', address: W }])
+    expect(depositsPaidIn(depositsPaidText())).toMatchObject([{ hash, is: 'landed' }])
+    expect(inDoubt(W, 'testnet')).toBeNull()
+  })
+})
+
+describe('the room for its fee', () => {
+  const XLM = 10_000_000
+  // 2 entries of 0.5 XLM are the reserve, and the fee that is signed is about 10.1 XLM.
+  // Breaks: "Max" fails in a ledger, costs a fee, and fails again each time.
+  it('is asked for before it is signed, with the most that can be sent', async () => {
+    net.stroops = String(20 * XLM)
+    await expect(pay({ amount: BigInt(12 * XLM) })).rejects.toThrow(/needs about 11 XLM free for its fee, and what is not used comes back. So you can send 8\.\d+ XLM at most. Nothing was paid/)
+    expect(onSending).not.toHaveBeenCalled()
+    await expect(pay({ amount: BigInt(8 * XLM) })).resolves.toBeTruthy()
+  })
+
+  it.each(['XLM', 'USDC'] as const)('is asked for in words when %s is paid from an account with hardly any XLM', async (asset) => {
+    net.stroops = String(5 * XLM)
+    await expect(pay({ asset, amount: 1n })).rejects.toThrow(/needs about 11 XLM free for its fee.*has less XLM than that. Nothing was paid/)
+    expect(net.transactions).toEqual([])
   })
 })

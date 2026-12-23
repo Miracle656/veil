@@ -21,6 +21,8 @@ const NOT_WHOLE = 'This deposit address is not right. Copy the whole of it again
 export interface DepositRequest extends PayRequest {
   /** What is still to come of the amount, when some of it was paid. */
   rest?: bigint
+  /** It can be paid in its asset alone, as the page that hands it over is priced in it. */
+  locked?: true
 }
 
 const refuse = (reason: string): Refused => ({ ok: false, reason })
@@ -63,6 +65,7 @@ export const readDeposit = (text: string, network?: VeilNetworkName): DepositReq
 export function sendPath(request: DepositRequest): string {
   const query = new URLSearchParams([['to', request.address], ...payQuery(request)])
   if (request.rest !== undefined) query.set('rest', formatUnits(request.rest))
+  if (request.locked) query.set('lock', 'asset')
   return `/send?${query}`
 }
 
@@ -73,7 +76,7 @@ export const payPath = (request: DepositRequest): string => `/pay/${request.addr
 export function readHandOver(query: URLSearchParams, network: VeilNetworkName = getNetworkName()): DepositRequest | Refused | null {
   const to = query.get('to')
   if (!to?.startsWith('W')) return null
-  if (query.getAll('to').length > 1) return refuse('This link says the same thing twice. Ask for it again.')
+  if (['to', 'issuer', 'rest', 'lock'].some((name) => query.getAll(name).length > 1)) return refuse('This link says the same thing twice. Ask for it again.')
   const params = new URLSearchParams(query)
   if (!params.has('n')) {
     if (!depositsAreOpen(network)) return refuse(DEPOSITS_CLOSED)
@@ -86,13 +89,14 @@ export function readHandOver(query: URLSearchParams, network: VeilNetworkName = 
   if (issuer !== null && (!request.asset || issuerOf(request.asset, request.network) !== issuer)) {
     return refuse('This link asks for an asset that Veil does not know. Do not pay it.')
   }
+  const handed: DepositRequest = query.get('lock') === 'asset' && request.asset ? { ...request, locked: true } : request
   const typed = query.get('rest')
-  if (typed === null) return request
+  if (typed === null) return handed
   const rest = readAmount(typed)
-  if (rest === null || request.amount === null || rest >= request.amount || query.getAll('rest').length > 1) {
+  if (rest === null || request.amount === null || rest >= request.amount) {
     return refuse('The amount in this link is not right. Ask for the link again.')
   }
-  return { ...request, rest }
+  return { ...handed, rest }
 }
 
 // ── What it is paid with ──────────────────────────────────────────────────

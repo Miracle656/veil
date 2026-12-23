@@ -248,6 +248,8 @@ describe('the pay link', () => {
     ['an asset nobody knows', W, 'n=testnet&asset=DOGE', /asset/],
     ['an asset in small letters', W, 'n=testnet&asset=usdc', /asset/],
     ['an empty asset', W, 'n=testnet&asset=', /asset/],
+    ['& written as &amp;', W, 'n=testnet&amp;asset=XLM&amp;amount=5', /not right/],
+    ['names in other letters', W, 'n=testnet&Asset=XLM&Amount=5', /not right/],
     ['an amount that is no number', W, 'n=testnet&asset=XLM&amount=ten', /amount/],
     ['an amount of nothing', W, 'n=testnet&asset=XLM&amount=0', /amount/],
     ['an amount with 8 decimals', W, 'n=testnet&asset=XLM&amount=1.00000001', /amount/],

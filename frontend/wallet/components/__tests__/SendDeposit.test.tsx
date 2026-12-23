@@ -19,6 +19,8 @@ jest.mock('next/navigation', () => {
 jest.mock('../../lib/platformFee', () => ({ fetchPlatformFee: jest.fn() }))
 jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
 jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async () => [] }))
+// A wallet that is not on chain yet, as each new one is.
+jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getDeploymentState: async () => 'undeployed' }))
 const mockOn: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
 const mockSwitch = jest.fn((_to: string, _page?: string) => true)
 jest.mock('../../lib/network', () => {
@@ -36,8 +38,13 @@ import { encodeMuxedContract } from '@veil/muxed-contract'
 import SendPage from '../../app/send/page'
 import { depositAssets, makeDepositAddress } from '../../lib/depositAddresses'
 import { DEPOSITS_CLOSED, issuerOf, readHandOver } from '../../lib/depositToPay'
+import { depositsPaidIn, depositsPaidText, rememberPaid } from '../../lib/depositsPaid'
+import { writePending } from '../../lib/connectWindow'
+import { CONNECT_APPS } from '../../lib/connect'
+import { FIRST_SPEND_LIMITATION_MESSAGE } from '../../lib/platformLimitation'
 import { fetchPlatformFee } from '../../lib/platformFee'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
+import { paymentEvent, rpcAnswer, type PaymentEvent } from '../../lib/__tests__/fixtures/depositEvents'
 import { accountEntry, json, muxedIn, readSent, simulateTransfer, times } from '../../lib/__tests__/fixtures/testnetPayment'
 
 const spending = Keypair.random()
@@ -50,11 +57,12 @@ const xlm = { asset_type: 'native', balance: '50.0000000', selling_liabilities: 
 const usdc = { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: issuerOf('USDC', 'testnet'), balance: '100.0000000' }
 const aqua = { asset_type: 'credit_alphanum4', asset_code: 'AQUA', asset_issuer: FRIEND, balance: '9.0000000' }
 
-const net = { sent: [] as Buffer[], asked: [] as string[], status: 'PENDING', looked: 'SUCCESS' }
+const net = { sent: [] as Buffer[], asked: [] as string[], status: 'PENDING', looked: 'SUCCESS', closed: undefined as number | undefined, cameIn: [] as PaymentEvent[], silent: false }
 /** The address in the browser as the payment was sent. */
 const addressWhenSent: string[] = []
 async function network(_url: string, init: { body: string }) {
   const { method, params } = JSON.parse(init.body)
+  if (method === 'getEvents') return net.silent ? json({}, 503) : rpcAnswer(init.body, net.cameIn, 100)
   net.asked.push(method)
   if (method === 'getNetwork') return json({ result: { passphrase: Networks.TESTNET } })
   if (method === 'getLedgerEntries') return json({ result: { entries: [{ xdr: accountEntry(params.keys[0]) }] } })
@@ -65,7 +73,7 @@ async function network(_url: string, init: { body: string }) {
     if (net.status === 'lost') throw new TypeError('Failed to fetch')
     return json({ result: { status: net.status } })
   }
-  return json({ result: { status: net.looked } })
+  return json({ result: { status: net.looked, latestLedgerCloseTime: net.closed } })
 }
 
 const holds = (...balances: object[]) =>
@@ -84,7 +92,7 @@ beforeEach(() => {
   sessionStorage.clear()
   mockOn.name = 'testnet'
   mockSwitch.mockClear()
-  Object.assign(net, { sent: [], asked: [], status: 'PENDING', looked: 'SUCCESS' })
+  Object.assign(net, { sent: [], asked: [], status: 'PENDING', looked: 'SUCCESS', closed: undefined, cameIn: [], silent: false })
   addressWhenSent.length = 0
   global.fetch = network as unknown as typeof fetch
   walletSession.setItem('invisible_wallet_address', OWN)
@@ -289,17 +297,32 @@ describe('one press', () => {
   })
 
   it('may have gone through when Stellar does not say, and is not offered again', async () => {
-    net.status = 'lost'
-    await openSend(`?to=${W}&n=testnet&asset=XLM&amount=5`)
-    await pay()
-    await heading('Sent, not confirmed yet')
+    Object.assign(net, { status: 'lost', looked: 'NOT_FOUND' })
+    jest.useFakeTimers({ advanceTimers: true })
+    try {
+      await openSend(`?to=${W}&n=testnet&asset=XLM&amount=5`)
+      await pay()
+      await heading('Sending')
+      await act(async () => { await jest.advanceTimersByTimeAsync(120_000) })
+      await heading('Sent, not confirmed yet')
+      expectInDoubt()
+      // It is found at last: then it is sent, and the screen says so by itself.
+      net.looked = 'SUCCESS'
+      await act(async () => { await jest.advanceTimersByTimeAsync(5_000) })
+      await heading('Sent')
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  function expectInDoubt() {
     expect(new Set(net.sent.map(String)).size).toBe(1)
     // Breaks: loading the page again fills in a payment that may have been made.
     expect(new Set(addressWhenSent)).toEqual(new Set(['']))
     expect(window.location.search).toBe('')
     expect(screen.queryByRole('button', { name: /again|Confirm|Review/ })).toBeNull()
     expect(screen.getByRole('link', { name: /pay page/ })).toBeTruthy()
-  })
+  }
 })
 
 describe('handed over by another page', () => {
@@ -358,5 +381,160 @@ describe('on mainnet', () => {
     await type(to(), LINK.replace('n=testnet', 'n=mainnet'))
     expect(text()).toMatch(/this link is for mainnet\. Do not pay it/)
     expect(to().value).toBe('')
+  })
+})
+
+describe('a payment that was made a moment ago', () => {
+  const HASH = 'ab'.repeat(32)
+  const paidEarlier = () => rememberPaid({ network: 'testnet', address: W, hash: HASH, asset: 'XLM', amount: 50_000_000n, until: Math.floor(Date.now() / 1000) + 60 })
+
+  // Breaks: it is paid a second time, because Send forgot the first.
+  it('is not made again while it is in doubt, and can be once it cannot go through any more', async () => {
+    paidEarlier()
+    net.looked = 'NOT_FOUND'
+    await openSend()
+    await type(to(), LINK)
+    expect(text()).toContain('You sent 5 XLM to this address a moment ago, and it is not confirmed yet.')
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(HASH)
+    expect(button(/^Review/).disabled).toBe(true)
+    net.closed = Date.now()
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 6_000 })
+    expect(depositsPaidIn(depositsPaidText())).toMatchObject([{ is: 'gone' }])
+    expect(text()).not.toContain('a moment ago')
+  }, 10_000)
+
+  it('does not stand in the way of another address', async () => {
+    paidEarlier()
+    net.looked = 'NOT_FOUND'
+    await openSend()
+    await type(to(), LINK.replace(W, encodeMuxedContract(SHOP, 105n)))
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+  })
+})
+
+describe('a link that was paid before', () => {
+  const came = (amount: bigint) => { net.cameIn = [paymentEvent({ to: SHOP, from: FRIEND, id: '104', asset: 'XLM', amount, ledger: 90 })] }
+
+  // Breaks: somebody finds the link in their chat again, and pays it a second time.
+  it('says so, on the form and on the check, and can still be paid', async () => {
+    came(50_000_000n)
+    await openSend()
+    await type(to(), LINK)
+    await screen.findByText(/This was paid already: 5 XLM came in\./)
+    expect(screen.getByRole('link', { name: /pay page/ }).getAttribute('href')).toContain(`/pay/${W}?`)
+    await toCheck()
+    expect(text()).toContain('This was paid already: 5 XLM came in.')
+  })
+
+  it('fills in the rest alone when some of it came in, and leaves an amount that was typed', async () => {
+    came(20_000_000n)
+    await openSend()
+    await type(to(), LINK)
+    await waitFor(() => expect(amount().value).toBe('3'))
+    expect(row('Still to come')).toBe('3 XLM')
+    expect(text()).not.toContain('This pays')
+    await type(amount(), '1')
+    expect(text()).toContain('You were asked for 3 XLM. This pays 1 XLM.')
+    await toCheck()
+    expect(text()).toContain('You were asked for 3 XLM. This pays 1 XLM.')
+  })
+
+  it('says that it could not check when the network does not answer', async () => {
+    net.silent = true
+    await openSend()
+    await type(to(), LINK)
+    await screen.findByText(/could not check just now whether this was paid already/, {}, { timeout: 4_000 })
+    expect(button(/^Review/).disabled).toBe(false)
+  })
+})
+
+describe('what a link leaves behind', () => {
+  // Breaks: the next recipient gets an amount that somebody else asked for.
+  it('is not its amount, when another recipient or a bad link takes its place', async () => {
+    await openSend()
+    await type(to(), LINK)
+    await type(to(), FRIEND)
+    expect([to().value, amount().value]).toEqual([FRIEND, ''])
+    await type(to(), LINK)
+    await type(to(), LINK.replace('amount=5', 'amount=5x'))
+    expect([to().value, amount().value]).toEqual(['', ''])
+    await type(to(), LINK)
+    await type(amount(), '2')
+    await type(to(), FRIEND)
+    expect(amount().value).toBe('2')
+  })
+})
+
+describe('the amount', () => {
+  // Breaks: 1,5 is paid as 15.
+  it('takes a comma for the decimals, and never leaves a sign out in silence', async () => {
+    await openSend()
+    await type(to(), W)
+    await type(amount(), '1,5')
+    expect(amount().value).toBe('1.5')
+    for (const strange of ['1 000', '1,000', '1.000,5', '1e3', '5 XLM']) {
+      await type(amount(), strange)
+      expect(amount().value).toBe(strange)
+      expect(text()).toContain('Write the amount in numbers, like 12.5')
+      expect(button(/^Review/).disabled).toBe(true)
+    }
+    await type(to(), FRIEND)
+    await type(amount(), '1 000')
+    expect(button(/^Review/).disabled).toBe(true)
+  })
+
+  // Breaks: Max fails in a ledger, costs a fee, and fails again.
+  it('leaves the fee’s room of XLM, and says that what is not used comes back', async () => {
+    holds(xlm)
+    await openSend()
+    expect(text()).toMatch(/48\.\d+ XLM available/)
+    await type(to(), W)
+    // 50, less the reserve of 1.5 and 11 for the fee.
+    expect(text()).toMatch(/37\.\d+ XLM available/)
+    expect(text()).toContain('stays behind for the network\'s reserve and fee. What the fee does not use comes back.')
+    await act(async () => { fireEvent.click(button('Max')) })
+    await toCheck()
+    expect(row('Network fee')).toBe('Usually less than 0.02 XLM')
+    expect(text()).toContain('What is not used comes back at once.')
+  })
+})
+
+describe('the check', () => {
+  // Breaks: the loudest words before signing are not true of this payment, and are gone when they are.
+  it('does not say that the wallet is linked to this website, as its spending account pays', async () => {
+    await openSend()
+    await type(to(), LINK)
+    await toCheck()
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)) })
+    expect(text()).not.toContain(FIRST_SPEND_LIMITATION_MESSAGE)
+    await act(async () => { fireEvent.click(button('Confirm & sign')) })
+    await heading('Sent')
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('veil_first_spend'))).toEqual([])
+    expect(screen.getByText('Invoice 104').tagName).toBe('Q')
+  })
+})
+
+describe('handed over with a lock, or while an app waits', () => {
+  it('can only be paid in the asset it is priced in', async () => {
+    await openSend(`?to=${W}&asset=USDC&issuer=${issuerOf('USDC', 'testnet')}&amount=5&lock=asset`)
+    await screen.findByText(/can only be paid in USDC\./)
+    expect(screen.queryByRole('button', { name: /^Pay with/ })).toBeNull()
+    await pay()
+    await heading('Sent')
+    expect(paid().what).toEqual([50_000_000n, 'USDC', SHOP])
+  })
+
+  it('puts the keyboard on the payment', async () => {
+    await openSend(`?to=${W}&n=testnet&asset=XLM&amount=5`)
+    expect(document.activeElement!.textContent).toBe('Your payment')
+  })
+
+  it('says whose payment this window is for, when the memo cannot be taken out', async () => {
+    const app = CONNECT_APPS.santa
+    writePending({ appId: 'santa', origin: app.origins[0], request: { type: 'pay', id: 'request-1', to: FRIEND, amount: '5', asset: 'XLM', reference: 'order7' } })
+    await openSend(`?to=${FRIEND}&amount=5&memo=order7`)
+    await type(to(), LINK)
+    expect(text()).toContain(`${app.name} asked for another payment, and finds it by this memo.`)
+    expect(text()).not.toContain('Take the memo out')
   })
 })

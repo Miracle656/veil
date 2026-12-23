@@ -6,11 +6,15 @@ import { useEffect, useRef } from 'react'
 import { TryTestnet } from '@/components/defi/TryTestnet'
 import { shortAddress } from '@/lib/about'
 import { depositAddresses } from '@/lib/depositAddresses'
-import { sendPath, toPay, type DepositRequest } from '@/lib/depositToPay'
+import { payPath, sendPath, toPay, type DepositRequest } from '@/lib/depositToPay'
+import type { PaidDeposit } from '@/lib/depositsPaid'
+import type { CameIn } from '@/lib/muxedDeposits'
 import type { Money } from '@/lib/muxedPayment'
 import { walletSession } from '@/lib/walletStorage'
 
-import { asksFor, money } from './words'
+import { TxLink } from '@/components/ui/Job'
+
+import { asksFor, money, moneyOf } from './words'
 
 const isOwn = ({ contract }: DepositRequest) => contract === walletSession.getItem('invisible_wallet_address')
 
@@ -59,11 +63,38 @@ export function WhoseWallet({ to, contact }: { to: DepositRequest; contact?: str
   )
 }
 
+/** What stands out, on the form and once more on the check: that a link was paid already, or that another payment is made than it asked for. */
+export function Careful({ asked, already, pays }: { asked: DepositRequest | null; already: CameIn | 'unknown' | null; pays: Money | null }) {
+  if (!asked) return null
+  const paid = already !== null && already !== 'unknown' && (already.state === 'paid' || already.state === 'over') ? already : null
+  const strong = 'text-[0.9375rem] font-semibold leading-normal'
+  return (
+    <>
+      {paid && (
+        <p className={strong} role="status">
+          This was paid already: {moneyOf(paid.totals)} came in.{' '}
+          <a href={payPath(asked)} target="_blank" rel="noopener" className="veil-inline">See it on the pay page</a>
+        </p>
+      )}
+      {already === 'unknown' && <p className="veil-hint m-0!">Veil could not check just now whether this was paid already.</p>}
+      {pays && differs(asked, pays) && (
+        <p className={strong}>
+          You were asked for {toPay(asked) === null ? asked.asset : money(toPay(asked)!, asked.asset!)}. This pays {money(pays.amount, pays.asset)}.
+        </p>
+      )}
+    </>
+  )
+}
+
 /** Under the field, once it holds a whole deposit address. */
-export function DepositTo({ to, asked, contact, pays }: {
+export function DepositTo({ to, asked, already, doubt, contact, pays }: {
   to: DepositRequest
   /** The link it came with, if it came with one. */
   asked: DepositRequest | null
+  /** What came in for that link before. */
+  already: CameIn | 'unknown' | null
+  /** A payment of this browser to the same address that may still go through. It is not paid again until that is known. */
+  doubt: PaidDeposit | null
   /** What the person calls the wallet behind it, from their contacts. */
   contact?: string
   /** What the form would pay now, or null while that is not known. */
@@ -86,10 +117,16 @@ export function DepositTo({ to, asked, contact, pays }: {
         </dl>
       )}
       {asked?.noteDropped && <p className="veil-hint m-0!">The note in this link is not shown. It is too long, or has characters that hide.</p>}
-      {asked && pays && differs(asked, pays) && (
-        <p className="text-[0.9375rem] font-semibold leading-normal">
-          You were asked for {toPay(asked) === null ? asked.asset : money(toPay(asked)!, asked.asset!)}. This pays {money(pays.amount, pays.asset)}.
-        </p>
+      {doubt ? (
+        <div role="status">
+          <p className="text-[0.9375rem] font-semibold leading-normal">
+            You sent {money(doubt.amount, doubt.asset)} to this address a moment ago, and it is not confirmed yet.
+          </p>
+          <p className="veil-hint">Veil is finding out, which can take two minutes. Until then it does not pay this address again.</p>
+          <p className="mt-2"><TxLink hash={doubt.hash} network={doubt.network} /></p>
+        </div>
+      ) : (
+        <Careful asked={asked} already={already} pays={pays} />
       )}
     </div>
   )

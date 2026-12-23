@@ -31,6 +31,7 @@ import { decodeMuxedContract } from '@veil/muxed-contract'
 import { assembleCall, mostItCosts } from '@veil/testnet-fees'
 
 import { depositAssets, depositsAreOpen, type DepositAsset } from './depositAddresses'
+import { ONE_IN_DOUBT, inDoubt, rememberPaid, settlePaid } from './depositsPaid'
 import { DEPOSITS_CLOSED } from './depositToPay'
 import { EMPTY_TEST_WALLET_MESSAGE } from './horizonError'
 import { NETWORKS, type VeilNetworkName } from './network'
@@ -38,6 +39,7 @@ import { ask, wait } from './rpcAsk'
 import { failedOnLedger, notSent, refused } from './txFailed'
 import { TX_VALID_SECONDS } from './txValidity'
 import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from './txUnconfirmed'
+import { formatUnits } from './yield/units'
 
 const TESTNET = NETWORKS.testnet
 export const LOOK_AGAIN_MS = 1_000
@@ -179,12 +181,25 @@ export function signPayment(raw: Transaction, sim: rpc.Api.SimulateTransactionSu
 
 export const question = (method: string, params: object, signal?: AbortSignal) => ask(TESTNET.rpcUrl, method, params, signal)
 
-/** The account as the RPC knows it, or null while it does not. */
-export async function accountOf(key: Keypair, signal?: AbortSignal): Promise<Account | null> {
+async function entryOf(key: Keypair, signal?: AbortSignal): Promise<xdr.AccountEntry | null> {
   const ledgerKey = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: key.xdrPublicKey() }))
   const { entries } = (await question('getLedgerEntries', { keys: [ledgerKey.toXDR('base64')] }, signal)) as { entries?: { xdr: string }[] }
-  if (!entries?.length) return null
-  return new Account(key.publicKey(), xdr.LedgerEntryData.fromXDR(entries[0].xdr, 'base64').account().seqNum().toString())
+  return entries?.length ? xdr.LedgerEntryData.fromXDR(entries[0].xdr, 'base64').account() : null
+}
+
+/** The account as the RPC knows it, or null while it does not. */
+export async function accountOf(key: Keypair, signal?: AbortSignal): Promise<Account | null> {
+  const entry = await entryOf(key, signal)
+  return entry && new Account(key.publicKey(), entry.seqNum().toString())
+}
+
+/** The XLM an account can let go of, in stroops: all but its reserve and what its offers hold. */
+export function freeXlm(entry: xdr.AccountEntry): bigint {
+  const first = entry.ext().switch() === 1 ? entry.ext().v1() : null
+  const second = first?.ext().switch() === 2 ? first.ext().v2() : null
+  const selling = first ? BigInt(first.liabilities().selling().toString()) : 0n
+  const reserves = 2 + entry.numSubEntries() + (second ? second.numSponsoring() - second.numSponsored() : 0)
+  return BigInt(entry.balance().toString()) - selling - BigInt(reserves) * 5_000_000n
 }
 
 /** What the network said when it did not take a payment: its result, in base64, when it gave one. No W address is in either. */
@@ -193,6 +208,8 @@ export interface NotTaken {
   onSending?: string
   /** From the ledger it failed in. */
   onLedger?: string
+  /** No ledger had it, and by the network's own clock its time is over: it can no longer go through. */
+  tooLate?: true
 }
 
 /** Sends a signed transaction and waits until it is in a ledger. `why` makes the error to throw when it is known not to have gone through. */
@@ -209,7 +226,9 @@ export async function sendSigned({ hash, envelope }: Signed, why: (said: NotTake
       // Sent twice, it still counts once: it has one hash.
       answer = (await question('sendTransaction', { transaction: envelope }, signal)) as typeof answer
     } catch {
-      throw notKnown()
+      if (signal?.aborted) throw notKnown()
+      // The answer got lost, and the payment perhaps did not: it is looked up until its time is over.
+      break
     }
     if (answer.status === 'PENDING' || answer.status === 'DUPLICATE') break
     if (answer.status === 'TRY_AGAIN_LATER' && tries < 5) {
@@ -222,13 +241,16 @@ export async function sendSigned({ hash, envelope }: Signed, why: (said: NotTake
     left = SEQUENCE_USED_POLLS
     break
   }
-  while (Date.now() / 1000 < until + 5) {
+  // Some seconds more, for the ledger that closes after its time.
+  while (Date.now() / 1000 < until + 15) {
     await wait(LOOK_AGAIN_MS, signal)
     stopWhenTold(signal)
     // Only the status and the result are read: the envelope in the answer holds the W address.
-    const answer = (await question('getTransaction', { hash }, signal).catch(() => null)) as { status?: unknown; resultXdr?: string } | null
+    const answer = (await question('getTransaction', { hash }, signal).catch(() => null)) as
+      { status?: unknown; resultXdr?: string; latestLedgerCloseTime?: unknown } | null
     if (answer?.status === 'SUCCESS') return
     if (answer?.status === 'FAILED') throw why({ onLedger: answer.resultXdr ?? '' })
+    if (answer?.status === 'NOT_FOUND' && Number(answer.latestLedgerCloseTime) > until) throw why({ tooLate: true })
     if (--left <= 0) throw why({ onSending })
   }
   throw notKnown()
@@ -267,13 +289,13 @@ export async function payDepositAddress({ network, address, key, asset, amount, 
   if (network !== 'testnet' || !depositsAreOpen(network) || TESTNET.networkPassphrase !== Networks.TESTNET) throw new Error(DEPOSITS_CLOSED)
 
   // And the RPC itself says so: its address can be set to another one when the site is built.
-  const [{ passphrase }, account] = await Promise.all([question('getNetwork', {}) as Promise<{ passphrase?: unknown }>, accountOf(key)]).catch(() => {
+  const [{ passphrase }, entry] = await Promise.all([question('getNetwork', {}) as Promise<{ passphrase?: unknown }>, entryOf(key)]).catch(() => {
     throw new Error('The test network did not answer. Nothing was paid. Try again in a moment.')
   })
   if (passphrase !== Networks.TESTNET) throw new Error(DEPOSITS_CLOSED)
-  if (!account) throw new Error(EMPTY_TEST_WALLET_MESSAGE)
+  if (!entry) throw new Error(EMPTY_TEST_WALLET_MESSAGE)
 
-  const raw = plainPayment(account, address, { asset, amount })
+  const raw = plainPayment(new Account(key.publicKey(), entry.seqNum().toString()), address, { asset, amount })
   const sim = rpc.parseRawSimulation(
     (await question('simulateTransaction', { transaction: raw.toXDR() }).catch(() => {
       throw new Error('The test network did not answer. Nothing was paid. Try again in a moment.')
@@ -284,12 +306,32 @@ export async function payDepositAddress({ network, address, key, asset, amount, 
     throw NOT_ENOUGH.test(said) ? new Error(`Your spending account does not have that much ${asset} to send. Nothing was paid.`) : notSent(said)
   }
   const signed = signPayment(raw, sim, address, key)
+  // The whole fee must be in the account as the payment is made, though most of it comes back.
+  // Without it the payment fails in a ledger, each time it is tried, and costs a fee each time.
+  const fee = BigInt(signed.plain.fee)
+  const most = freeXlm(entry) - fee
+  if (most < (asset === 'XLM' ? amount : 0n)) {
+    const needs = `about ${(fee + 9_999_999n) / 10_000_000n} XLM free for its fee, and what is not used comes back`
+    throw new Error(
+      asset === 'XLM' && most > 0n
+        ? `This payment needs ${needs}. So you can send ${formatUnits(most)} XLM at most. Nothing was paid.`
+        : `This payment needs ${needs}. Your spending account has less XLM than that. Nothing was paid.`,
+    )
+  }
+  // The last thing before it goes: another tab may have sent one since this one was opened.
+  if (inDoubt(address, network)) throw new Error(ONE_IN_DOUBT)
+  rememberPaid({ network, address, asset, amount, hash: signed.hash, until: Number(signed.plain.timeBounds!.maxTime) })
   onSending(signed.hash)
-  await sendSigned(signed, ({ onLedger, onSending: atOnce }) => {
+  await sendSigned(signed, ({ onLedger, onSending: atOnce, tooLate }) => {
+    if (tooLate) return new Error('The test network did not take this payment in time, and it can no longer go through. Nothing was paid. Try again.')
     if (onLedger !== undefined) return failedOnLedger({ resultXdr: resultIn(onLedger) }, 'FAILED')
     const errorResult = resultIn(atOnce)
     // Only a reason says that it is not there. One whose number is used may be the payment that used it, and is not known either.
     return errorResult ? refused({ hash: signed.hash, errorResult }, signed.plain) : new UnconfirmedTransactionError(UNCONFIRMED_MESSAGE, signed.hash, null)
+  }).catch((error) => {
+    if (!(error instanceof UnconfirmedTransactionError)) settlePaid(signed.hash, 'gone')
+    throw error
   })
+  settlePaid(signed.hash, 'landed')
   return signed.hash
 }

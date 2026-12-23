@@ -123,3 +123,19 @@ it('knows an asset by its issuer too', () => {
   expect(asDepositAsset({ code: 'XLM', issuer: issuerOf('USDC') })).toBeNull()
   expect(asDepositAsset({ code: 'AQUA', issuer: null })).toBeNull()
 })
+
+describe('a page that is priced in one asset', () => {
+  const query = `to=${W}&n=testnet&asset=USDC&amount=5&lock=asset`
+  // Breaks: 5 XLM are paid for an order of 5 USDC.
+  it('hands the lock over with the payment, and it is kept on the way to the other network', () => {
+    const request = readHandOver(new URLSearchParams(query)) as DepositRequest
+    expect(request).toMatchObject({ ok: true, asset: 'USDC', locked: true })
+    expect(readHandOver(new URL(sendPath(request), SITE).searchParams)).toEqual(request)
+    expect(readHandOver(new URLSearchParams(query.replace('&lock=asset', '')))).not.toHaveProperty('locked')
+  })
+
+  it('is refused when it names two issuers', () => {
+    const issuer = issuerOf('USDC', 'testnet')
+    expect(readHandOver(new URLSearchParams(`${query}&issuer=${issuer}&issuer=${WALLET}`))).toMatchObject({ ok: false, reason: expect.stringMatching(/twice/) })
+  })
+})

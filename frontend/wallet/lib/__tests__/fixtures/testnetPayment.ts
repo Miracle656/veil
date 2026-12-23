@@ -44,11 +44,11 @@ export function simulateTransfer(transaction: string) {
 }
 
 /** The ledger's entry for the account in `ledgerKey`, whose last transaction was number 41. */
-export const accountEntry = (ledgerKey: string) =>
+export const accountEntry = (ledgerKey: string, stroops = '100000000000') =>
   xdr.LedgerEntryData.account(
     new xdr.AccountEntry({
       accountId: xdr.LedgerKey.fromXDR(ledgerKey, 'base64').account().accountId(),
-      balance: xdr.Int64.fromString('100000000000'),
+      balance: xdr.Int64.fromString(stroops),
       seqNum: xdr.Int64.fromString('41') as never,
       numSubEntries: 0,
       inflationDest: null,

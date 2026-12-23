@@ -33,6 +33,7 @@ import { depositAssets, type AskedFor, type DepositAsset } from '../../lib/depos
 import { watchDeposits, type DepositsWatched, type MuxedDeposit } from '../../lib/muxedDeposits'
 import { payWithTestMoney, testMoneyFor, type TestMoney, type TestPayStep } from '../../lib/payWithTestMoney'
 import { getNetworkName } from '../../lib/network'
+import { depositsPaidIn, depositsPaidText, rememberPaid, settlePaid } from '../../lib/depositsPaid'
 import { ask } from '../../lib/rpcAsk'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import { LOOK_FOR_MS } from '../deposit/pay/usePayments'
@@ -91,6 +92,7 @@ const show = (state: 'visible' | 'hidden') => act(async () => {
 beforeEach(() => {
   jest.useFakeTimers()
   jest.clearAllMocks()
+  localStorage.clear()
   ends = []
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
   watch.mockImplementation(() => new Promise(() => {}))
@@ -399,6 +401,62 @@ describe('paying with Veil’s own Send', () => {
     await payment().done(hashOf(5))
     expect(link()).toBeNull()
     expect((button('Pay with Veil') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  describe('a moment ago', () => {
+    const mine = hashOf(7)
+    const paidHere = () => rememberPaid({ network: 'testnet', address: ADDRESS, hash: mine, asset: 'XLM', amount: 125_000_000n, until: Math.floor(Date.now() / 1000) + 60 })
+
+    // Breaks: 10 XLM are paid for a request of 5, by somebody whose connection dropped.
+    it('is not offered again before it is known what became of it', async () => {
+      paidHere()
+      ;(ask as jest.Mock).mockResolvedValue({ status: 'NOT_FOUND', latestLedgerCloseTime: '1' })
+      await open(INVOICE)
+      await read()
+      expect(screen.getByRole('heading', { name: 'Your payment is not confirmed yet' })).toBeTruthy()
+      expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(mine)
+      expect(button(/test money/)).toBeNull()
+      expect(link()).toBeNull()
+      expect((button('Pay with Veil') as HTMLButtonElement).disabled).toBe(true)
+
+      // Its time is over, by the network's own clock.
+      ;(ask as jest.Mock).mockResolvedValue({ status: 'NOT_FOUND', latestLedgerCloseTime: String(Math.floor(Date.now() / 1000) + 600) })
+      await act(async () => { await jest.advanceTimersByTimeAsync(5_000) })
+      expect(link()).toBeTruthy()
+      expect(button('Pay with test money')).toBeTruthy()
+    })
+
+    it('and in a ledger, is waited for until the page has seen it, also where more can come', async () => {
+      paidHere()
+      settlePaid(mine, 'landed')
+      await open({ asset: 'XLM' })
+      await read()
+      expect(screen.getByRole('heading', { name: 'Your payment went through' })).toBeTruthy()
+      expect(link()).toBeNull()
+      await read([came(7, 125_000_000n)])
+      expect(screen.queryByRole('heading', { name: 'Your payment went through' })).toBeNull()
+      expect(link()).toBeTruthy()
+    })
+
+    it('is known to have gone through once the page has seen it', async () => {
+      paidHere()
+      ;(ask as jest.Mock).mockResolvedValue({ status: 'NOT_FOUND', latestLedgerCloseTime: '1' })
+      await open(INVOICE)
+      await read([came(7, 125_000_000n)])
+      expect(heading()).toBe('Paid 12.5 XLM')
+      expect(depositsPaidIn(depositsPaidText())).toMatchObject([{ hash: mine, is: 'landed' }])
+    })
+  })
+
+  // Breaks: on a slow connection nothing answers the press.
+  it('says that it opens Send, and what it does to a wallet that is on mainnet', async () => {
+    localStorage.setItem('invisible_wallet_address_mainnet', WALLET)
+    await open(INVOICE)
+    await read()
+    expect(screen.getByText(/Your Veil is on mainnet now\. This moves it to the test network/)).toBeTruthy()
+    expect((screen.getByRole('link', { name: /Have a Veil wallet/ }) as HTMLAnchorElement).hash).toBe(`#${link()!.closest('section')!.id}`)
+    await act(async () => { fireEvent.click(link()!) })
+    expect(screen.getByRole('link', { name: 'Opening Send…' })).toBeTruthy()
   })
 
   it('no longer says that Veil cannot', async () => {
