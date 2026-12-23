@@ -29,7 +29,7 @@ export const whatMovingTakes = () =>
 /** Where a wallet is not on Stellar yet: what puts it there, what that costs, and where. */
 export function HowToSetUp() {
   return (
-    <div className="veil-note grid justify-items-start gap-3">
+    <div className="veil-note mt-5 grid justify-items-start gap-3">
       <p>
         Deposit addresses need a wallet that is on Stellar. Yours is put there the first time that is needed. Adding a second passkey in Settings does it now,
         and usually costs less than 0.2 XLM from your spending account. Then come back here.
@@ -42,7 +42,7 @@ export function HowToSetUp() {
 /** On the test network, in a browser that is in the trial: real money is one press away, and this page is not it. */
 export function TrialIsOnMainnet() {
   return (
-    <div className="veil-note grid justify-items-start gap-3" role="status">
+    <div className="veil-note mt-5 grid justify-items-start gap-3" role="status">
       <p>
         <strong>The trial with real money is on, but your wallet is on the test network.</strong> An address that you make here is for test money. To try it with
         real money, go to mainnet.
