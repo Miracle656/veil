@@ -75,7 +75,9 @@ export type ForwardResult = {
  * POST `body` to each upstream in turn until one answers.
  *
  * Retrying `sendTransaction` on another provider is safe: a signed transaction
- * has one hash, and the network accepts it at most once.
+ * has one hash, and the network accepts it at most once. If the first provider
+ * did take it, the next may refuse it as txBAD_SEQ, so whoever sent it looks it
+ * up before calling it failed (`sequenceUsed` in lib/txUnconfirmed.ts).
  */
 export async function forwardWithFailover(
   upstreams: readonly string[],

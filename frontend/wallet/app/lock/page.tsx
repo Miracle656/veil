@@ -1,16 +1,21 @@
 'use client'
 
 import { NetworkSwitcher } from '@/components/NetworkSwitcher'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { CreateWallet } from '@/components/CreateWallet'
 import { Shout } from '@/components/defi/Shout'
 import { Front } from '@/components/ui/Front'
 import { computeWalletAddress, useInvisibleWallet } from '@veil/sdk'
 import { ensureFeePayer } from '@/lib/feePayer'
 import { FEE_PAYER_PRF_SALT, type PrfEvaluator } from '@veil/prf'
 import { getNetwork, getNetworkName, walletConfig } from '@/lib/network'
-import { adoptPasskeyFromOtherNetwork, walletLocal, walletSession } from '@/lib/walletStorage'
+import { fillTestAccount } from '@/lib/testMoney'
+import { adoptPasskeyFromOtherNetwork, hasWalletHere, hasWalletOnOther, openingMakesWallet, walletLocal, walletSession } from '@/lib/walletStorage'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { takeUnlockReturn } from '@/lib/unlockReturn'
 
 /**
  * The active network's wallet address for a stored passkey public key, or null.
@@ -43,6 +48,37 @@ function deriveAddressForActiveNetwork(stored: string | null): string | null {
   }
 }
 
+/** What this browser's storage has, read once: opening or making a wallet here changes it. */
+interface Here {
+  /** There is a wallet to unlock. */
+  wallet: boolean
+  /** Unlocking makes it, with the other network's passkey. */
+  makes: boolean
+  /** The other network has a wallet here too, which stays as it is. */
+  other: boolean
+}
+
+/**
+ * Which wallet the button opens, and which money is in it. The two networks'
+ * wallets open with one passkey, so a person who came by "Try it with test
+ * money", or back from it, is told which one this is.
+ */
+function whichWallet({ wallet, makes, other }: Here): string {
+  if (getNetworkName() === 'testnet') {
+    const mainnetStays = 'Your mainnet wallet stays as it is.'
+    if (!wallet) {
+      return other
+        ? `There is no test wallet in this browser yet. It takes a passkey and a few seconds, and Veil fills it with test money, which has no value. ${mainnetStays}`
+        : 'There is no wallet in this browser yet. It takes a passkey and a few seconds. This one is on testnet: Veil fills it with test money, which has no value.'
+    }
+    if (makes) return `This makes a test wallet with the passkey you already have. Veil fills it with test money, which has no value. ${mainnetStays}`
+    return `This opens your test wallet. Test money has no value.${other ? ` ${mainnetStays}` : ''}`
+  }
+  if (!wallet) return 'There is no wallet in this browser yet. It takes a passkey and a few seconds. There is no seed phrase to write down.'
+  if (makes) return 'You have no mainnet wallet in this browser yet. This makes one with the passkey you already have. It is for real money. Your test wallet stays as it is.'
+  return 'Use your passkey to open it. Veil also locks itself after a while with no activity.'
+}
+
 // ── Lock screen ───────────────────────────────────────────────────────────────
 export default function LockPage() {
   const router = useRouter()
@@ -51,10 +87,17 @@ export default function LockPage() {
 
   const [error, setError]           = useState<string | null>(null)
   const [isUnlocking, setIsUnlocking] = useState(false)
+  /** The passkey's id is gone from this browser, and only recovering brings the wallet back. */
+  const [lost, setLost] = useState(false)
+  /** Null until this browser's storage was read. */
+  const [here, setHere] = useState<Here | null>(null)
+  useEffect(() => setHere({ wallet: hasWalletHere(), makes: openingMakesWallet(), other: hasWalletOnOther() }), [])
+  const makes = here?.makes === true
 
   const handleUnlock = useCallback(async () => {
     setError(null)
     setIsUnlocking(true)
+    let unlocked = false
 
     try {
       // Step 1 — Require a real WebAuthn biometric assertion.
@@ -68,7 +111,8 @@ export default function LockPage() {
 
       const keyId = walletLocal.getItem('invisible_wallet_key_id')
       if (!keyId) {
-        setError('No passkey is saved in this browser yet. Create a wallet to set one up.')
+        setError('This browser no longer has the passkey of your wallet.')
+        setLost(true)
         return
       }
 
@@ -173,36 +217,52 @@ export default function LockPage() {
       // sessionStorage only — nothing plaintext is restored to localStorage, so
       // the lock actually protects the key at rest (ADR 0003, C3). Legacy wallets
       // restore from localStorage without a prompt. Best-effort — a failure here
-      // must not block entry to the dashboard.
-      await ensureFeePayer(prfEvaluator).catch(() => null)
+      // must not block entry to the wallet.
+      const payer = await ensureFeePayer(prfEvaluator, { newHere: makes }).catch(() => null)
+      // A mainnet wallet's passkey opens a testnet wallet here too, which has nothing in it the first time.
+      if (payer) await fillTestAccount(payer.publicKey())
 
-      router.replace('/dashboard')
+      // Back to the page that was opened, or Home. The page is given once, so
+      // the button stays busy until this screen is left.
+      unlocked = true
+      router.replace(takeUnlockReturn() ?? '/dashboard')
 
     } catch (err: unknown) {
-      setError(passkeyErrorMessage(err))
+      setError(
+        isPasskeyCancellation(err)
+          ? `Your passkey was not used, so the wallet ${makes ? 'was not made' : 'is still locked'}. Try again.`
+          : passkeyErrorMessage(err),
+      )
     } finally {
-      setIsUnlocking(false)
+      if (!unlocked) setIsUnlocking(false)
     }
-  }, [wallet, router])
+  }, [wallet, router, makes])
 
   const busy = isUnlocking || wallet.isPending
+
+  if (!here?.wallet) {
+    return (
+      <Front action={<NetworkSwitcher className="w-[212px]" />}>
+        {here && <CreateWallet short title={<Shout lines={['Make your', 'wallet *']} thing="card" />} lead={whichWallet(here)} />}
+      </Front>
+    )
+  }
 
   return (
     <Front action={<NetworkSwitcher className="w-[212px]" />}>
       <div className="veil-open" data-short>
-        <Shout lines={['Unlock your', 'wallet *']} thing="card" />
+        <Shout lines={[makes ? 'Make your' : 'Unlock your', 'wallet *']} thing="card" />
         {/* This screen is both the way back in after the inactivity lock and the
             first one for anyone returning with a wallet, so it does not claim
             either reason. */}
-        <p className="veil-lead">
-          Use your passkey to open it. Veil also locks itself after a while with no activity.
-        </p>
+        <p className="veil-lead">{whichWallet(here)}</p>
         <button type="button" onClick={handleUnlock} disabled={busy} className="veil-btn">
-          {busy ? 'Verifying…' : 'Unlock with passkey'}
+          {busy ? (makes ? 'Making it…' : 'Verifying…') : makes ? 'Make it with my passkey' : 'Unlock with passkey'}
         </button>
         {error && (
           <p role="alert" className="veil-error">
             {error}
+            {lost && <> <Link href="/recover" className="veil-inline">Recover your wallet</Link></>}
           </p>
         )}
       </div>

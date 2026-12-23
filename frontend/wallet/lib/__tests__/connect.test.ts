@@ -156,6 +156,14 @@ describe('what the Veil window remembers', () => {
     expect(decodePending(encodePending(stored()))).toEqual(stored())
   })
 
+  it('keeps that it was sent, and drops one whose note of that cannot be read', () => {
+    const sent = { ...stored(), sent: { hash: 'ab'.repeat(32), network: 'mainnet' as const } }
+    expect(decodePending(encodePending(sent))).toEqual(sent)
+    for (const bad of [null, {}, { hash: 'ab', network: 'mainnet' }, { hash: 7, network: 'mainnet' }, { hash: 'ab'.repeat(32) }, { hash: 'ab'.repeat(32), network: 'other' }]) {
+      expect(decodePending(JSON.stringify({ ...stored(), sent: bad }))).toBeNull()
+    }
+  })
+
   it('drops a stored value that no longer passes the rules', () => {
     expect(decodePending(null)).toBeNull()
     expect(decodePending('not json')).toBeNull()
@@ -188,6 +196,13 @@ describe('the hand-off to the Send screen', () => {
     const q = new URLSearchParams(sendPathFor(request({ reference: uuid }), ISSUER).split('?')[1])
     expect(q.get('memo')).toBeNull()
     expect(q.get('memo_type')).toBeNull()
+  })
+
+  // Breaks: Stellar refuses the payment, because a contract transaction carries no memo.
+  it('sends no memo to a contract address', () => {
+    const q = new URLSearchParams(sendPathFor(request({ to: C_ADDRESS, reference: 'order-7' }), ISSUER).split('?')[1])
+    expect(q.get('to')).toBe(C_ADDRESS)
+    expect(q.get('memo')).toBeNull()
   })
 
   it('names USDC by Veil\'s own issuer and locks the asset', () => {

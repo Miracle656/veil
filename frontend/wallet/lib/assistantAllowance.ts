@@ -27,6 +27,7 @@ import { spendFromAllowance } from './allowanceSpend'
 import { fetchAllowances, STOP_REPLACEMENT, trackPairs, type Allowance, type PairStore } from './allowances'
 import { getNetwork, getUsdcIssuer } from './network'
 import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
+import { UnconfirmedTransactionError } from './txUnconfirmed'
 import { invokeAsWallet } from './walletInvoke'
 
 /** USDC has seven decimal places on Stellar. */
@@ -137,14 +138,27 @@ export function stopAssistantAllowance(wallet: string): Promise<string> {
 /**
  * Take `units` of USDC from the wallet into the spending account, under the
  * allowance. No passkey: the allowance is the approval. The wallet contract
- * refuses if it is more than what is left, or the allowance has ended.
+ * refuses if it is more than what is left, or the allowance has ended. Throws
+ * UnconfirmedTransactionError when it may have moved, or, with `tooLate`, when
+ * it did not and no longer can. `onSending` is called just before it is sent,
+ * and throws to stop it.
  */
-export function drawFromAllowance(wallet: string, units: bigint): Promise<string> {
+export async function drawFromAllowance(wallet: string, units: bigint, onSending?: (hash: string) => void): Promise<string> {
   const network = getNetwork()
   const spender = getFeePayerKeypair()
-  return spendFromAllowance(
-    { wallet, token: usdcTokenId(), to: spender.publicKey(), amount: units },
-    spender,
-    { rpcUrl: network.rpcUrl, networkPassphrase: network.networkPassphrase },
-  )
+  try {
+    return await spendFromAllowance(
+      { wallet, token: usdcTokenId(), to: spender.publicKey(), amount: units },
+      spender,
+      { rpcUrl: network.rpcUrl, networkPassphrase: network.networkPassphrase },
+      onSending,
+    )
+  } catch (err) {
+    if (!(err instanceof UnconfirmedTransactionError) || err.tooLate) throw err
+    throw new UnconfirmedTransactionError(
+      `The network did not confirm that ${unitsToUsdc(units)} USDC moved from the allowance into your spending account, so nothing was paid with it. It may have moved. Look at the transaction before you try again.`,
+      err.hash,
+      err.validUntil,
+    )
+  }
 }

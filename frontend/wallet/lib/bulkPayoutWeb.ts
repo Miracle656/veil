@@ -12,7 +12,7 @@
  * here is validated as MEMO_TEXT — see the header comment in lib/memo.ts.
  */
 import { Asset, StrKey } from '@stellar/stellar-sdk'
-import { validateMemoText } from './memo'
+import { CONTRACT_MEMO_MESSAGE, validateMemoText } from './memo'
 
 export interface WebPayoutRow {
   recipient: string
@@ -52,7 +52,7 @@ export function validateRow(row: WebPayoutRow, rowNumber: number): RowError[] {
     errors.push({ row: rowNumber, field: 'asset', message: `Invalid issuer address: ${row.issuer}` })
   }
 
-  const memoProblem = validateMemoText(row.memo)
+  const memoProblem = row.memo && StrKey.isValidContract(row.recipient) ? CONTRACT_MEMO_MESSAGE : validateMemoText(row.memo)
   if (memoProblem) {
     errors.push({ row: rowNumber, field: 'memo', message: memoProblem })
   }
@@ -122,7 +122,8 @@ export function parsePayoutCsv(csvText: string): ParsedPayoutFile {
 
 export interface RowOutcome {
   row: number
-  status: 'success' | 'failed'
+  /** `unconfirmed` was sent and may have been paid. */
+  status: 'success' | 'failed' | 'unconfirmed'
   txHash?: string
   error?: string
 }

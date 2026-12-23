@@ -50,7 +50,7 @@ const data: ProductPageData = {
       { title: 'Dollars and more', body: 'Hold USDC, USDT0 and XLM, and read the total in naira, cedi, shilling or rand.' },
       {
         title: 'Earn on what you are not spending',
-        body: 'Lend your USDC through Blend, a lending pool on Stellar, and take it back whenever you want. The rate moves and is not guaranteed.',
+        body: 'Lend your USDC through Blend, a lending pool on Stellar, and take it back when you like, as far as the pool has it free. The rate moves, and your USDC can be lost. New deposits are closed for now in the web wallet.',
       },
       {
         title: 'Airtime, bills and bank cash-out',

@@ -14,25 +14,31 @@
  */
 import { Address, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, rpc, xdr, type Transaction } from '@stellar/stellar-sdk'
 
+import { assembleCall, mostItCosts, signCall } from '@veil/testnet-fees'
+import { MAX_TESTNET_FEE_STROOPS, refillWhenLow } from '../testnetPayer'
 import { V2_TESTNET } from './config'
-import { createWindowLimiter, testnetTokens, type RelayKind, type RelayScope } from './relayPolicy'
+import { createWindowLimiter, testnetTokens, type RelayScope } from './relayPolicy'
 
 export const STROOPS_PER_XLM = 10_000_000
 /**
- * The most the fee payer pays for one call. Creating a wallet costs far more
- * than using one: it pays rent on the wallet's keys, the ML-DSA-65 public key
- * alone being 1,952 bytes.
+ * The most the fee payer pays for one call, whatever the call is. Which call
+ * costs most depends on what it stores, and on testnet's price for storage that
+ * day: on 22 December 2026 a wallet cost up to 28 XLM to create, and an
+ * agent's first payment from it up to 98.
  */
-export const MAX_FEE_STROOPS: Record<RelayKind, number> = {
-  'create-wallet': 20 * STROOPS_PER_XLM,
-  'wallet-call': 2 * STROOPS_PER_XLM,
-  send: 2 * STROOPS_PER_XLM,
-}
-/** The most this server instance spends in a day, on everyone's calls together. */
-const DAILY_BUDGET_STROOPS = 1_000 * STROOPS_PER_XLM
+export const MAX_FEE_STROOPS = MAX_TESTNET_FEE_STROOPS
+/**
+ * The most this server instance spends in a day, on everyone's calls together:
+ * ten fillings from Friendbot. A visit that tries everything costs about 300
+ * XLM at the prices of 22 December 2026, and 3,000 at ten times those.
+ */
+const DAILY_BUDGET_STROOPS = 100_000 * STROOPS_PER_XLM
+/** Of that, one caller's share, so nobody spends the day's budget for everyone else. */
+const CALLER_BUDGET_STROOPS = DAILY_BUDGET_STROOPS / 4
 const DAY_MS = 24 * 3_600_000
 
 const budget = createWindowLimiter(DAILY_BUDGET_STROOPS, DAY_MS)
+const budgetByCaller = createWindowLimiter(CALLER_BUDGET_STROOPS, DAY_MS)
 
 // Testnet only, like the v2 wallet itself. Not read from lib/network, which
 // loads the client SDK.
@@ -48,6 +54,17 @@ export const scope: RelayScope = {
   recipientList: V2_TESTNET.recipientAllowlistPolicy,
 }
 
+/** Every contract a call Veil pays for may run, besides the wallets that sign it and the one it creates. */
+const VEILS_OWN: readonly string[] = [
+  ...scope.tokens,
+  V2_TESTNET.factory,
+  V2_TESTNET.webauthnVerifier,
+  V2_TESTNET.ed25519Verifier,
+  V2_TESTNET.mldsaVerifier,
+  V2_TESTNET.spendingLimitPolicy,
+  V2_TESTNET.recipientAllowlistPolicy,
+]
+
 export function relayerKey(): Keypair | null {
   const secret = process.env.V2_RELAYER_SECRET_KEY?.trim()
   if (!secret) return null
@@ -58,7 +75,16 @@ export function relayerKey(): Keypair | null {
   }
 }
 
-export const testnetServer = () => new rpc.Server(testnet.rpcUrl, { allowHttp: testnet.rpcUrl.startsWith('http://') })
+/** Calls go one at a time, so an RPC that never answers one would hold up everybody's. */
+const RPC_TIMEOUT_MS = 15_000
+
+/** Testnet's RPC, with a time limit on every question. The SDK has no option for it, so it goes on its HTTP client. */
+export function testnetServer(): rpc.Server {
+  const server = new rpc.Server(testnet.rpcUrl, { allowHttp: testnet.rpcUrl.startsWith('http://') })
+  const { httpClient } = server as unknown as { httpClient: { defaults: { timeout?: number } } }
+  httpClient.defaults.timeout = RPC_TIMEOUT_MS
+  return server
+}
 
 export const xlm = (stroops: number) => stroops / STROOPS_PER_XLM
 
@@ -96,12 +122,42 @@ export type WalletCall = { func: xdr.HostFunction; auth: xdr.SorobanAuthorizatio
 
 export type Prepared =
   | { ok: true; prepared: Transaction; sim: rpc.Api.SimulateTransactionSuccessResponse; fee: number }
-  | { ok: false; sim: rpc.Api.SimulateTransactionErrorResponse }
+  /** It would run a contract that is not Veil's. */
+  | { ok: false; outside: string }
+  | { ok: false; outside?: undefined; sim: rpc.Api.SimulateTransactionErrorResponse }
+
+/**
+ * A contract the simulated call touches that is not Veil's, or null. The call
+ * alone does not show it: a wallet's policies and signature verifiers are
+ * contracts anybody can write, and the wallet runs them. Whatever runs or
+ * stores anything has its contract in the footprint.
+ */
+function outsideContract(call: WalletCall, sim: rpc.Api.SimulateTransactionSuccessResponse): string | null {
+  const known = new Set(VEILS_OWN)
+  for (const entry of call.auth) known.add(Address.fromScAddress(entry.credentials().address().address()).toString())
+  const called = call.func.invokeContract()
+  const created = sim.result?.retval
+  if (
+    Address.fromScAddress(called.contractAddress()).toString() === scope.factory &&
+    created?.switch().value === xdr.ScValType.scvAddress().value
+  ) {
+    known.add(Address.fromScVal(created).toString())
+  }
+  const footprint = sim.transactionData.build().resources().footprint()
+  for (const key of [...footprint.readOnly(), ...footprint.readWrite()]) {
+    if (key.switch().value !== xdr.LedgerEntryType.contractData().value) continue
+    const contract = Address.fromScAddress(key.contractData().contract()).toString()
+    if (!known.has(contract)) return contract
+  }
+  return null
+}
 
 /**
  * The call as a transaction from the fee payer, simulated in enforce mode and
- * assembled. Nothing is signed or sent. To send it afterwards, call this inside
- * oneAtATime, so the sequence number is still the next one.
+ * assembled. Nothing is signed or sent. A call that would run a contract that
+ * is not Veil's is not prepared. Its authorizations must have passed planRelay
+ * or the x402 checks: each an address's own. To send it afterwards, call this
+ * inside oneAtATime, so the sequence number is still the next one.
  */
 export async function prepareAsFeePayer(server: rpc.Server, key: Keypair, call: WalletCall): Promise<Prepared> {
   const source = await server.getAccount(key.publicKey())
@@ -111,8 +167,10 @@ export async function prepareAsFeePayer(server: rpc.Server, key: Keypair, call: 
     .build()
   const sim = await server.simulateTransaction(tx, undefined, 'enforce')
   if (rpc.Api.isSimulationError(sim)) return { ok: false, sim }
-  const prepared = rpc.assembleTransaction(tx, sim).build()
-  return { ok: true, prepared, sim, fee: Number(prepared.fee) }
+  const outside = outsideContract(call, sim)
+  if (outside) return { ok: false, outside }
+  const prepared = assembleCall(tx, sim)
+  return { ok: true, prepared, sim, fee: mostItCosts(prepared) }
 }
 
 /** The authorizations a prepared transaction will carry: what was signed must still be only these. */
@@ -120,27 +178,52 @@ export const authOf = (prepared: Transaction) => (prepared.operations[0] as Oper
 
 export type Sent =
   | { ok: true; hash: string; feeStroops: number; returnValue: xdr.ScVal | null }
-  | { ok: false; status: 429 | 502; error: string; hash?: string }
+  | { ok: false; status: 429 | 502 | 503; error: string; hash?: string }
+
+/** Said when it was sent and nobody knows how it ended. It may still go through. */
+const LOST = 'The network has not said whether this went through, and it still may. Look at the wallet before trying again.'
 
 /**
- * Sign the fee and send, inside today's budget. Call inside oneAtATime, after
- * prepareAsFeePayer. Waits for the result.
+ * Sign the fee and send, inside today's budget and `caller`'s share of it. Call
+ * inside oneAtATime, after prepareAsFeePayer. Waits for the result.
  */
-export async function sendAsFeePayer(server: rpc.Server, key: Keypair, prepared: Transaction, fee: number): Promise<Sent> {
+export async function sendAsFeePayer(server: rpc.Server, key: Keypair, prepared: Transaction, fee: number, caller: string): Promise<Sent> {
+  if (!budgetByCaller.take(caller, fee)) {
+    return { ok: false, status: 429, error: "Veil's fee payer has paid as much from here as it will today. Try again tomorrow." }
+  }
   if (!budget.take('all', fee)) {
+    budgetByCaller.give(caller, fee)
     return { ok: false, status: 429, error: "Veil's fee payer has spent today's budget. Try again tomorrow." }
   }
-  prepared.sign(key)
-  const submitted = await server.sendTransaction(prepared)
+  const giveBack = (stroops: number) => {
+    budget.give('all', stroops)
+    budgetByCaller.give(caller, stroops)
+  }
+  await refillWhenLow(server, key.publicKey())
+  const signed = signCall(prepared, key)
+  // Known before it is sent, so an answer that never comes still names it.
+  const lost: Sent = { ok: false, status: 502, error: LOST, hash: signed.hash().toString('hex') }
+  const ask = <T>(question: Promise<T>): Promise<T | null> =>
+    question.catch((error: unknown) => {
+      console.error('[v2 fee payer]', error instanceof Error ? error.message : error)
+      return null
+    })
+  const submitted = await ask(server.sendTransaction(signed))
+  // What may have been spent stays counted.
+  if (!submitted) return lost
   if (submitted.status !== 'PENDING') {
-    budget.give('all', fee)
+    giveBack(fee)
+    if (submitted.errorResult?.result().switch().name === 'txInsufficientBalance') {
+      return { ok: false, status: 503, error: "Veil's fee payer is out of test XLM. Try again in a minute." }
+    }
     return { ok: false, status: 502, error: `The network did not accept the transaction (${submitted.status}).` }
   }
-  const done = await server.pollTransaction(submitted.hash, { attempts: 30, sleepStrategy: () => 1000 })
+  const done = await ask(server.pollTransaction(submitted.hash, { attempts: 30, sleepStrategy: () => 1000 }))
+  if (!done || done.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return lost
+  const charged = Number(done.resultXdr.feeCharged().toString())
+  giveBack(Math.max(0, fee - charged))
   if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
     return { ok: false, status: 502, error: `The transaction did not succeed (${done.status}).`, hash: submitted.hash }
   }
-  const charged = Number(done.resultXdr.feeCharged().toString())
-  budget.give('all', Math.max(0, fee - charged))
   return { ok: true, hash: submitted.hash, feeStroops: charged, returnValue: done.returnValue ?? null }
 }

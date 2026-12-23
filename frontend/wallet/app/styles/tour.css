@@ -1,0 +1,108 @@
+/* The DeFi tour (components/tour): the page dims flat, with one opening around
+   what is being explained, and a card of one colour says what it is. Where they
+   go is worked out in components/tour/place.ts. */
+
+/* The button that starts it. */
+.veil-around { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.veil-around__said { font-size: 0.9375rem; line-height: 1.45; color: var(--muted); }
+
+dialog.veil-guide {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--paper);
+}
+dialog.veil-guide::backdrop { background: none; }
+/* Closed, it still shows while the dark lifts, and the page is live again. */
+dialog.veil-guide:not([open]) { pointer-events: none; opacity: 0; transition: opacity 200ms linear; }
+
+.veil-guide__shade { position: absolute; inset: 0; width: 100%; height: 100%; animation: veil-guide-dim 280ms linear backwards; }
+.veil-guide__shade path { fill: var(--ink); fill-opacity: 0.88; }
+/* What is lit is a little lighter than an ink page, so it reads as a block there too. On a color this cannot be seen. */
+.veil-guide__lit { fill: var(--paper); fill-opacity: 0.07; }
+.veil-guide__line { fill: none; stroke: var(--gold); stroke-width: 1.5; }
+@keyframes veil-guide-dim { from { opacity: 0; } }
+
+.veil-guide__foot { position: absolute; bottom: 0; width: 1px; height: max(12px, env(safe-area-inset-bottom)); visibility: hidden; }
+.veil-guide__foot[data-tabbar] { height: calc(var(--tabbar-space) + 4px); }
+
+/* The card holds a face for each stop, one over the other, and one row of
+   buttons over all of them. Tour.tsx sets its height, and draws a new face over
+   the last from its side. */
+.veil-guide__card {
+  --edge: rgba(15, 15, 15, 0.62);
+  --pad: 22px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: min(100% - 24px, 30rem);
+  overflow: hidden;
+  border-radius: 24px;
+  outline: none;
+  animation: veil-guide-dim 280ms 160ms linear backwards;
+}
+.veil-guide .veil-guide__card { background: none; }
+.veil-guide__face { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 0 var(--pad) var(--row, 80px); visibility: hidden; }
+.veil-guide__face[data-under] { visibility: visible; }
+.veil-guide__face[data-now] { z-index: 1; visibility: visible; }
+.veil-guide__words { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-bottom: 1px solid transparent; }
+.veil-guide__card[data-moving] .veil-guide__words { overflow: hidden; }
+/* There is more to read under this line. */
+.veil-guide__card[data-more] .veil-guide__words { border-color: var(--edge); }
+.veil-guide__text { padding-top: var(--pad); }
+.veil-guide__title { font-family: var(--font-anton), Anton, Impact, sans-serif; font-size: min(2.875rem, 12vw, 5.6vh); font-weight: 400; line-height: 1.06; letter-spacing: 0.005em; text-transform: uppercase; text-wrap: balance; }
+.veil-guide__text p { margin-top: 10px; font-size: 1rem; line-height: 1.5; text-wrap: pretty; }
+
+.veil-guide__groups { margin-top: 10px; }
+.veil-guide__groups h3 { padding: 4px 0 6px; font-size: 0.875rem; font-weight: 600; line-height: 1.3; }
+.veil-guide__groups > div + div { margin-top: 6px; }
+.veil-guide__groups .veil-error { padding-block: 6px 4px; }
+.veil-guide__choices { list-style: none; }
+.veil-guide__choices li { border-top: 1px solid var(--line); }
+.veil-guide__choices :is(a, button) { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 46px; padding: 8px 0; font-size: 1.0625rem; font-weight: 600; line-height: 1.3; text-align: left; cursor: pointer; }
+.veil-guide__choices :is(a, button):hover { text-decoration: underline; text-underline-offset: 3px; }
+.veil-guide__choices :is(a, button):focus-visible { outline-offset: -2px; }
+.veil-guide__choices svg { flex-shrink: 0; }
+
+.veil-guide__go { position: absolute; right: 0; bottom: 0; left: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px var(--pad) 18px; user-select: none; -webkit-user-select: none; }
+/* The buttons move under the pointer from stop to stop, so they do not lift for it. */
+.veil-guide__go .veil-btn:hover { transform: none; }
+.veil-guide__count { margin-left: auto; font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.veil-guide__plain { min-height: 44px; padding: 0; font-size: 0.9375rem; font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; cursor: pointer; }
+.veil-guide__count + .veil-guide__plain { margin-left: 12px; }
+.veil-guide__plain:hover { text-decoration-thickness: 2px; }
+
+@media (max-width: 359px), (max-height: 600px) { .veil-guide__text p { margin-top: 6px; font-size: 0.9375rem; line-height: 1.45; } }
+@media (max-width: 359px) { .veil-guide__card { --pad: 18px; } .veil-guide__go .veil-btn--sm { padding-inline: 16px; } }
+/* The card stands by the thing: isRoomy in components/tour/place.ts. */
+@media (min-width: 640px) and (min-height: 501px) {
+  .veil-guide__card { --pad: 28px; border-radius: 28px; }
+  .veil-guide__title { font-size: min(4rem, 7.2vh); }
+  .veil-guide__text p { margin-top: 14px; }
+  .veil-guide__go { padding-block: 18px 24px; }
+}
+/* A phone on its side: isLow there. One low strip, over the tab bar, with the buttons beside the title. */
+@media (min-width: 560px) and (max-height: 500px) {
+  .veil-guide__foot[data-tabbar] { height: 12px; }
+  .veil-guide__card { --pad: 20px; width: min(100% - 24px, 60rem); }
+  .veil-guide__face { padding-bottom: 0; }
+  .veil-guide__text { padding-block: 12px 11px; }
+  .veil-guide__title { display: flex; align-items: center; min-height: calc(var(--row, 56px) - 12px); padding-right: min(19rem, 60%); font-size: min(1.75rem, 8vh); }
+  .veil-guide__text p { margin-top: 4px; }
+  .veil-guide__go { bottom: auto; left: auto; max-width: 60%; padding-block: 12px 0; }
+  .veil-guide__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+}
+@media (min-width: 1024px) { .veil-guide__foot[data-tabbar] { height: 12px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .veil-guide__shade, .veil-guide__card { animation: none; }
+  dialog.veil-guide:not([open]) { transition: none; }
+}

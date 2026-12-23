@@ -2,7 +2,8 @@
 
 Veil is a passkey smart wallet on Stellar. The v1 wallet is live on mainnet.
 The v2 wallet (an OpenZeppelin smart account that needs a passkey and an
-ML-DSA-65 key) and all of the Stellar Hacks: Full Orbit work run on testnet.
+ML-DSA-65 key) and all of the Stellar Hacks: Full Orbit work run on testnet,
+with the exceptions under "Rules".
 README.md is the source of truth for what was built, its proof on chain, and
 what existed before 14 December 2026: read its "Built for Full Orbit" section
 before you assess or change any of that work.
@@ -12,6 +13,19 @@ before you assess or change any of that work.
 - `frontend/wallet/`: the web wallet (Next.js). The testnet pages are
   `app/agent-limits`, `app/v2-test`, `app/pay-per-use` and
   `app/receive/other-chain`, with their routes under `app/api/`.
+  `app/receive/other-chain` runs on mainnet too, while the server has its
+  mainnet delivery key and that account holds at least 5 XLM. It takes USDC
+  from the chains `CCTP_MAINNET_CHAINS` names, Base alone when it is not set
+  (`docs/CCTP_DEPOSIT.md`).
+  `app/yield` is built for both networks and closed to the public on mainnet
+  for now (`docs/YIELD_ROUTER.md`). `app/earn` follows it there.
+- `frontend/wallet/lib/defiTour.ts`: the words of the DeFi tour, which starts
+  the first time somebody switches to DeFi, and from "Show me around". Its stops
+  point at `data-tour` attributes: keep them when you change those screens. A
+  notice that stands in for a page, such as "Closed for now", carries
+  `data-tour-instead`, so that seeing it does not count as seeing the page. The
+  tour itself is in `components/tour/`. `components/defi/TryTestnet.tsx` is the
+  one way to testnet from a page on mainnet, and the tour points at it.
 - `frontend/wallet/lib/v2/`: the v2 wallet's client: testnet contract ids
   (`config.ts`), the fee payer and its policy, agent limits.
 - `contracts-v2/`: the v2 wallet's contracts, one crate each.
@@ -23,8 +37,14 @@ before you assess or change any of that work.
 - `contracts/`: the v1 contracts, deployed on mainnet and not upgradeable.
 - `sdk/`: invisible-wallet-sdk. `scripts/v2-testnet-e2e.ts` runs the v2
   contracts end to end on testnet with a software key.
+- `sdk/src/testnetFees.ts` (`@veil/testnet-fees` in the web wallet): how every
+  contract call gets its fee. Assemble with `assembleCall` and sign with
+  `signCall`, not with the Stellar SDK's own, which fails while testnet's
+  storage is dear. On mainnet both do what the Stellar SDK does.
 - `docs/`: one document per feature, each recording its testnet run with full
-  transaction hashes. Design records are in `docs/adr/`.
+  transaction hashes. The owner keeps the hashes of what was tried with real
+  money: never write them here, nor the owner's addresses. Design records are in
+  `docs/adr/`.
 - `frontend/mobile/`: the Expo app. Its newest work lands on the
   `integration/release-next` branch, not `main`.
 
@@ -66,14 +86,48 @@ CI tests the web wallet, the v1 contracts and the DeFi contracts. Run the
 ## Rules
 
 - v2 and all hackathon work stay on testnet. `lib/v2/config.ts` has no mainnet
-  entry, by design. The one exception is the price guard, which the owner
-  deployed on mainnet on 19 December 2026 with their own key (recorded under
-  `mainnet` in `contracts-defi/deployments.json`). The perps markets stay on
-  testnet and read the testnet guards.
+  entry, by design. There are three exceptions. The first is the price guard,
+  which the owner deployed on mainnet on 19 December 2026 with their own key
+  (recorded under `mainnet` in `contracts-defi/deployments.json`). The perps
+  markets stay on testnet and read the testnet guards. The second is deposits
+  from other chains (`docs/CCTP_DEPOSIT.md`): on mainnet a separate server-only
+  key, `CCTP_MAINNET_RELAYER_SECRET_KEY`, pays for the deliveries, and for
+  setting a new wallet up before any money goes to it. Testnet stays
+  the default: `app/api/cctp/deliver` and the calls in `lib/cctpDeposit.ts`
+  use mainnet only when asked (`?network=mainnet`, `network: 'mainnet'`).
+  They were tried with real money on 22 December 2026: 1 USDC from Base reached a
+  Veil wallet in 12 seconds, and a second one a spending account in 14. Still to
+  try: the Standard speed, a deposit to a brand-new wallet, and every other chain.
+  The third is Yield, and Earn with it (`docs/YIELD_ROUTER.md`): on mainnet it
+  lends 1 to 100 USDC a deposit from the spending account into Blend's Fixed
+  v2.1 pool. It is closed to the public for now, and was tried with real money
+  on 22 December 2026, 1 USDC in and out again. `MAINNET_OPEN_TO_ALL` in
+  `lib/yield/openToAll.ts` is the one line that opens and closes putting in and
+  moving. The owner decides it. Taking money out is always open: never make it
+  depend on that line, or on the limits.
+  `scripts/setup-testnet.mjs` stays testnet only.
 - Secrets stay on the server. Read `V2_RELAYER_SECRET_KEY`,
-  `CCTP_RELAYER_SECRET_KEY` and `ANTHROPIC_API_KEY` through `process.env` in
-  server code only, never under a `NEXT_PUBLIC_` name. They live in
-  `frontend/wallet/.env.local`, which git ignores.
+  `CCTP_RELAYER_SECRET_KEY`, `CCTP_MAINNET_RELAYER_SECRET_KEY` and
+  `ANTHROPIC_API_KEY` through `process.env` in server code only, never under a
+  `NEXT_PUBLIC_` name, and never log or return them. They live in
+  `frontend/wallet/.env.local`, which git ignores, except the mainnet key,
+  which the owner keeps in Vercel's Production settings.
+- On mainnet no USDC goes to a wallet that `checkRecipient` (`lib/cctp.ts`) has
+  not found on the ledger with Veil's own settings. Keep that check before the
+  burn, in the page and in `sendDeposit`, and before the delivery. Before the
+  burn only a wallet made for the web passes; one made in the Android app is
+  still paid what was already burned to it. A passkey's public key goes to the
+  route in the body, never in the address.
+- On mainnet USDC goes to a spending account (G…) only when `checkRecipient` has
+  read that it can be paid Circle's USDC now, for a request that names its Veil
+  wallet and that wallet's passkey, before the burn and before the delivery. The
+  page aims at one only by `keepableSpendingAccount` (`lib/feePayer.ts`): its key
+  is here and can be had again. Muxed addresses are refused.
+- Mainnet deposits work only at https://app.useveilapp.xyz (`bringsToMainnet` in
+  `lib/cctp.ts`), in the page and in the route. A localhost page is let through
+  outside production, to look at it and not to send from it.
+- Setting a wallet up links it to this website. The page says so, and the person
+  agrees, before it asks for that.
 - Tests build the Stellar ids they need at run time. The secret scanner flags
   ids written as literals in constants named like `TOKEN`, `SECRET` or `KEY`.
 - A new testnet feature gets a document in `docs/` that records its run, with

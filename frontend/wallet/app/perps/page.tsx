@@ -24,11 +24,16 @@ import { OrderTicket, leverageChoices, type Side } from '@/components/perps/Orde
 import { PositionsPanel, closingKey, type HeldPosition, type PositionsTab } from '@/components/perps/PositionsPanel'
 import { PriceChart, type ChartLine } from '@/components/perps/PriceChart'
 import { Row, explorer, shortAddress } from '@/components/defi/screen'
+import { EmptyTestWallet } from '@/components/defi/EmptyTestWallet'
+import { TryTestnet } from '@/components/defi/TryTestnet'
 import { priceNumber } from '@/components/perps/ui'
+import { ShowAround } from '@/components/tour/ShowAround'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { pricesKey, usePerps } from '@/hooks/usePerps'
 import { isPending } from '@/hooks/useReads'
+import { useTestMoney } from '@/hooks/useTestMoney'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { getNetwork } from '@/lib/network'
 import { passkeyErrorMessage, requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
@@ -41,6 +46,7 @@ import {
   buildOpenXdr,
   formatUsdc,
   openProblem,
+  openUnlessOvertaken,
   parseUsdc,
   perpsErrorMessage,
   previewOpen,
@@ -50,7 +56,9 @@ import {
 import { HOUR_MS, chartWords, periodsFor } from '@/lib/perpsMarketData'
 import { PERPS_MARKETS, marketBySlug, pairOf, type PerpsMarketInfo } from '@/lib/perpsMarkets'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
+import { technicalDetail } from '@/lib/txFailed'
 import { beginTx, endTx } from '@/lib/txState'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 /** Where this device keeps the market it last showed. */
@@ -60,10 +68,13 @@ type Notice = { text: string; ok: boolean; hash?: string } | null
 
 /** A sentence for whatever stopped a trade: the passkey, the contract or the network. */
 function explain(e: unknown): string {
-  return perpsErrorMessage(passkeyErrorMessage(e))
+  return perpsErrorMessage(passkeyErrorMessage(e), technicalDetail(e))
 }
 
-export default function PerpsPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(PerpsPage, <h1 className="sr-only">Perps</h1>)
+
+function PerpsPage() {
   const router = useRouter()
   useInactivityLock()
 
@@ -79,6 +90,8 @@ export default function PerpsPage() {
   /** The account that trades, or why there is none. Null until the wallet has been asked, and nothing is read before. */
   const [account, setAccount] = useState<{ owner: string | null; error?: unknown } | null>(null)
   const owner = account?.owner ?? null
+
+  const testMoney = useTestMoney(isTestnet ? owner : null)
 
   const [chartMs, setChartMs] = useState<number>(15 * 60_000)
   const [side, setSide] = useState<Side>('long')
@@ -99,15 +112,17 @@ export default function PerpsPage() {
     current,
     periodMs,
     enabled: account !== null,
-    busy: busy !== null,
+    // Read again once the test money has come, as after a trade.
+    busy: busy !== null || testMoney.filling,
   })
 
   useEffect(() => {
+    // On mainnet there is only the way to testnet here, which needs no wallet.
+    if (!isTestnet) return
     if (!walletSession.getItem('invisible_wallet_address')) {
       router.replace('/lock')
       return
     }
-    if (!isTestnet) return
     setLast(walletLocal.getItem(LAST_MARKET))
     // Reading needs only the spending account's address, as on the dashboard:
     // in a session whose key is not set up yet, positions still show, and the
@@ -134,7 +149,13 @@ export default function PerpsPage() {
     try {
       await work()
     } catch (e) {
-      setNotice(isPasskeyCancellation(e) ? { text: 'Cancelled. Nothing was sent.', ok: true } : { text: explain(e), ok: false })
+      setNotice(
+        e instanceof UnconfirmedTransactionError
+          ? { text: UNCONFIRMED_MESSAGE, ok: false, hash: e.hash }
+          : isPasskeyCancellation(e)
+            ? { text: 'Cancelled. Nothing was sent.', ok: true }
+            : { text: explain(e), ok: false },
+      )
     } finally {
       endTx()
       // Reads everything again too: hooks/usePerps.ts waits while a trade runs.
@@ -142,17 +163,19 @@ export default function PerpsPage() {
     }
   }
 
-  /** Confirm with the passkey, then sign and send from the spending account. */
-  const send = async (build: () => Promise<string>): Promise<string> => {
+  /** Confirm with the passkey, then sign and send from the spending account, `how` once or more. */
+  const send = async (build: () => Promise<string>, how = (once: () => Promise<string>) => once()): Promise<string> => {
     await requirePasskey()
     const signerSecret = walletSession.getItem('veil_signer_secret') || walletLocal.getItem('veil_signer_secret')
     if (!signerSecret) throw new Error('Signing key not found. Please unlock the wallet again.')
-    return signAndSubmitSorobanXdr({
-      xdr: await build(),
-      signerSecret,
-      rpcUrl: network.rpcUrl,
-      networkPassphrase: network.networkPassphrase,
-    })
+    return how(async () =>
+      signAndSubmitSorobanXdr({
+        xdr: await build(),
+        signerSecret,
+        rpcUrl: network.rpcUrl,
+        networkPassphrase: network.networkPassphrase,
+      }),
+    )
   }
 
   const market = markets[current.slug]?.value ?? null
@@ -206,7 +229,11 @@ export default function PerpsPage() {
     market && price !== null && collateral !== null && collateral > 0n
       ? previewOpen(market.config, collateral, leverage, side === 'long', price)
       : null
-  const problem = market ? openProblem({ market, collateral, leverage, held: spendable, openCount: here.length }) : null
+  const problem = testMoney.empty
+    ? 'Your test wallet is empty. Fill it with test money first, at the top of this page.'
+    : market ? openProblem({ market, collateral, leverage, held: spendable, openCount: here.length }) : null
+  /** What a trade needs is on its way, or missing: nothing is offered that could only fail. */
+  const held = busy ?? (testMoney.empty ? 'empty' : null)
 
   const lines: ChartLine[] = []
   for (const { position, quote } of here) {
@@ -225,7 +252,7 @@ export default function PerpsPage() {
   const onOpen = () =>
     run('open', async () => {
       if (!owner || collateral === null) return
-      const hash = await send(() => buildOpenXdr(network, current, owner, side === 'long', collateral, leverage))
+      const hash = await send(() => buildOpenXdr(network, current, owner, side === 'long', collateral, leverage), openUnlessOvertaken)
       const id = await readReturned(network, hash)
       setTab('positions')
       setNotice({
@@ -259,17 +286,25 @@ export default function PerpsPage() {
 
   if (!isTestnet) {
     return (
-      <PageHeader
-        title="Perps"
-        lead="Perps run on testnet only for now. Switch the wallet to testnet in Settings to try them with test money."
-      />
+      <>
+        <PageHeader
+          title="Perps"
+          lead="Perps run on testnet only for now. That is a copy of Stellar for trying things out."
+          action={<ShowAround place="perps" />}
+        />
+        <div data-tour-instead="">
+          <TryTestnet />
+        </div>
+      </>
     )
   }
 
   return (
     <>
-      <div className="veil-perps">
+      <div className="veil-perps" data-tour-hold={busy !== null || undefined}>
+        <EmptyTestWallet money={testMoney} />
         <MarketBar
+          around={<ShowAround place="perps" />}
           info={current}
           onChoose={() => setPicking(true)}
           market={market}
@@ -346,7 +381,7 @@ export default function PerpsPage() {
             preview={preview}
             price={price}
             problem={problem}
-            busy={busy}
+            busy={held}
             ready={market !== null && owner !== null}
             onOpen={onOpen}
             onTestUsdc={onTestUsdc}
@@ -403,7 +438,7 @@ export default function PerpsPage() {
               </dl>
               <button
                 type="button"
-                disabled={busy !== null}
+                disabled={held !== null}
                 onClick={onTestUsdc}
                 className="veil-btn veil-btn--sm veil-btn--line"
               >

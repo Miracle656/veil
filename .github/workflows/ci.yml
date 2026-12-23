@@ -63,30 +63,25 @@ jobs:
     name: Security Audit — cargo audit
     runs-on: ubuntu-latest
     permissions:
-      # rustsec/audit-check posts results as a check run; the default read-only
-      # GITHUB_TOKEN returned "Resource not accessible by integration".
       contents: read
-      checks: write
-    defaults:
-      run:
-        working-directory: contracts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          working-directory: contracts
+      # rustsec/audit-check was archived and declared EOL on 2026-12-14.
+      # Install cargo-audit directly via the stable toolchain (same pin used
+      # by the contracts job) rather than relying on a third-party composite.
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Run cargo audit
+        working-directory: contracts
+        run: |
           # RUSTSEC-2026-0009 (time <0.3.47, DoS via RFC 2822 parse recursion):
           # `time` is a host/dev-only dependency — it is NOT in the wasm32 build
           # tree (verified with `cargo tree -i time --target wasm32-unknown-unknown`),
           # so the parsing path is unreachable in the deployed contract. Patching
           # forward pulls time-macros, which raises the MSRV to Rust 1.88 and
           # breaks the pinned 1.85 reproducible build.
-          # RUSTSEC-2026-0387 (crypto-bigint timing variability): low exposure,
-          # public-key-only use, cannot upgrade at pinned 1.85 toolchain; see
-          # issue #1272 for reasoning. The code path only validates public keys;
-          # no secret-dependent arithmetic flows through this crate in production.
-          ignore: RUSTSEC-2026-0009,RUSTSEC-2026-0387
+          cargo audit --ignore RUSTSEC-2026-0009
 
   contracts:
     name: Rust contracts — build & test
@@ -290,11 +285,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: wallet
     permissions:
-      # The Lighthouse summary is posted onto a pull request. Commenting on a PR
-      # needs `pull-requests: write`, even though the endpoint is /issues/{n}/comments.
+      # The scores go to the run summary, not to a comment, so the job only
+      # reads the repository. That also works for pull requests from forks.
       contents: read
-      issues: write
-      pull-requests: write
     defaults:
       run:
         working-directory: frontend/wallet
@@ -338,30 +331,84 @@ jobs:
       - name: Run Lighthouse CI
         run: lhci autorun
 
-      - name: Comment PR with Lighthouse results
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const fs = require('fs');
-            const resultsPath = 'frontend/wallet/.lhci/results/lhci_summary.json';
-            
-            if (fs.existsSync(resultsPath)) {
-              const results = JSON.parse(fs.readFileSync(resultsPath, 'utf-8'));
-              
-              let comment = '📊 **Lighthouse Performance Audit Results**\n\n';
-              comment += '| Category | Score | Threshold |\n';
-              comment += '|----------|-------|----------|\n';
-              comment += `| Performance | ${(results.scores.performance * 100).toFixed(0)}/100 | ≥ 80 |\n`;
-              comment += `| Accessibility | ${(results.scores.accessibility * 100).toFixed(0)}/100 | ≥ 90 |\n`;
-              comment += `| PWA | ${(results.scores.pwa * 100).toFixed(0)}/100 | ≥ 80 |\n`;
-              comment += `| Best Practices | ${(results.scores['best-practices'] * 100).toFixed(0)}/100 | ≥ 90 |\n\n`;
-              comment += `📈 [View full report](${results.reportUrl})\n`;
-              
-              github.rest.issues.createComment({
-                issue_number: context.issue.number,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                body: comment
-              });
+      # Lighthouse CI writes its reports to .lighthouseci/ in the working
+      # directory. The newest one is turned into a small table on the run page.
+      # The budgets are read from lighthouserc.js, so the table cannot disagree
+      # with what `lhci assert` checks.
+      - name: Write Lighthouse scores to the run summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+
+          const dir = '.lighthouseci';
+          const categories = [
+            ['performance', 'Performance'],
+            ['accessibility', 'Accessibility'],
+            ['best-practices', 'Best practices'],
+          ];
+
+          const warn = (message) => console.log('::warning title=Lighthouse scores::' + message);
+
+          let reports = [];
+          if (fs.existsSync(dir)) {
+            reports = fs
+              .readdirSync(dir)
+              .filter((name) => /^lhr-.*\.json$/.test(name))
+              .map((name) => ({ name, mtime: fs.statSync(path.join(dir, name)).mtimeMs }))
+              .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+          }
+
+          const lines = ['## Lighthouse scores', ''];
+
+          if (reports.length === 0) {
+            warn('No report found in frontend/wallet/' + dir + ' (lhr-*.json), so there are no scores to show.');
+            lines.push('No Lighthouse report was found in `frontend/wallet/' + dir + '`, so there are no scores to show.');
+          } else {
+            const file = path.join(dir, reports[0].name);
+            let lhr = null;
+            try {
+              lhr = JSON.parse(fs.readFileSync(file, 'utf8'));
+            } catch (err) {
+              warn('The report ' + file + ' could not be read: ' + err.message);
+              lines.push('The Lighthouse report `' + file + '` could not be read.');
             }
+
+            if (lhr) {
+              let assertions = {};
+              try {
+                assertions = require(path.resolve('lighthouserc.js')).ci.assert.assertions;
+              } catch (err) {
+                warn('The budgets in lighthouserc.js could not be read: ' + err.message);
+              }
+
+              lines.push('| Category | Score | Budget | Result |', '| --- | --- | --- | --- |');
+              for (const [id, label] of categories) {
+                const score = lhr.categories && lhr.categories[id] ? lhr.categories[id].score : null;
+                const rule = assertions['categories:' + id];
+                const budget = Array.isArray(rule) && rule[1] && typeof rule[1].minScore === 'number' ? rule[1].minScore : null;
+                const shown = typeof score === 'number' ? String(Math.round(score * 100)) : 'not measured';
+                const wanted = budget === null ? 'none' : 'at least ' + Math.round(budget * 100);
+                let result = 'no budget';
+                if (typeof score !== 'number') result = 'not measured';
+                else if (budget !== null) result = score >= budget ? 'meets the budget' : 'below the budget';
+                lines.push('| ' + label + ' | ' + shown + ' | ' + wanted + ' | ' + result + ' |');
+              }
+
+              const page = lhr.finalDisplayedUrl || lhr.finalUrl || lhr.requestedUrl;
+              lines.push('');
+              lines.push(
+                'Scores are out of 100, from `' + file + '`' +
+                  (page ? ' for `' + page + '`' : '') +
+                  (lhr.lighthouseVersion ? ' (Lighthouse ' + lhr.lighthouseVersion + ')' : '') +
+                  '. A score below its budget is a warning and does not fail the job.',
+              );
+            }
+          }
+
+          const text = lines.join('\n') + '\n';
+          console.log(text);
+          if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
+          NODE

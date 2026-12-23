@@ -244,6 +244,11 @@ export function readPayment(
   return { transaction, payer: described.from, requirement: { ...requirement, amount: paid.toString() } }
 }
 
+/** The public facilitator's own ceiling on fees, which nobody else can raise. */
+const FEE_TOO_HIGH = 'invalid_exact_stellar_payload_fee_exceeds_maximum'
+const FEE_TOO_HIGH_REASON =
+  'The payment service pays at most 0.005 XLM in network fees, and the test network asks for more at the moment. Nothing was charged.'
+
 export type SettleOutcome =
   | { ok: true; settlement: SettlementResponse }
   | { ok: false; status: 402 | 502; reason: string; settlement?: SettlementResponse }
@@ -291,6 +296,7 @@ export async function settleWithFacilitator(
   if (!verify.json) return { ok: false, status: 502, reason: 'The payment service gave no answer. Nothing was charged.' }
   if (verify.json.isValid !== true) {
     const why = typeof verify.json.invalidReason === 'string' ? verify.json.invalidReason : 'not valid'
+    if (why === FEE_TOO_HIGH) return { ok: false, status: 402, reason: FEE_TOO_HIGH_REASON }
     return { ok: false, status: 402, reason: `The payment was not accepted (${why}). Nothing was charged.` }
   }
 

@@ -21,7 +21,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useInvisibleWallet } from '@veil/sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
+import { walletConfig } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
@@ -45,8 +48,12 @@ type Step = 'review' | 'signing' | 'working' | 'done'
 /** The one the hero shows, as in the design. */
 const FEATURED = 11
 
-export default function VeilIansPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(VeilIansPage, <h1 className="sr-only">Veil-ians</h1>)
+
+function VeilIansPage() {
   useInactivityLock()
+  const { deploy } = useInvisibleWallet(walletConfig)
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [checkedWallet, setCheckedWallet] = useState(false)
@@ -173,6 +180,7 @@ export default function VeilIansPage() {
             walletAddress,
             feePayerKeypair: getFeePayerKeypair(),
             amountStroops: buyer.topUpStroops,
+            deploy,
           })
         }
         setStep('working')
@@ -226,7 +234,7 @@ export default function VeilIansPage() {
       </header>
 
       {/* ── hero ───────────────────────────────────────────────── */}
-      <section className="px-5 py-[clamp(40px,7vw,90px)] sm:px-10 lg:px-[72px]">
+      <section className="overflow-x-clip px-5 py-[clamp(40px,7vw,90px)] sm:px-10 lg:px-[72px]">
         <div className="mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-[clamp(40px,6vw,88px)] lg:grid-cols-2">
           <div className="flex max-w-[540px] flex-col gap-6">
             <p className="font-anton text-[14px] tracking-[0.14em] text-accent">VEIL-IANS</p>
@@ -248,7 +256,7 @@ export default function VeilIansPage() {
               your Veil wallet and bought with your passkey.
             </p>
 
-            <div className="flex flex-wrap border-y border-line">
+            <div className="flex border-y border-line">
               <Fact value={String(COLLECTION_SIZE)} label="Pieces" />
               <Fact
                 value={
@@ -659,8 +667,8 @@ function Fact({
     <div
       className={[
         'flex flex-col gap-1 py-4',
-        grow ? 'flex-[1_1_150px]' : 'flex-[1_1_120px]',
-        divided ? 'border-l border-line pl-5 pr-5 last:pr-0' : 'pr-5',
+        grow ? 'flex-[1_1_150px] max-sm:flex-auto' : 'flex-[1_1_120px] max-sm:flex-auto',
+        divided ? 'border-l border-line pl-5 pr-5 last:pr-0 max-sm:px-3.5' : 'pr-5 max-sm:pr-3.5',
       ].join(' ')}
     >
       <span className="whitespace-nowrap text-[24px] font-semibold tabular-nums">{value}</span>

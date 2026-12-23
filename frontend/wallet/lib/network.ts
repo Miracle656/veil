@@ -154,11 +154,16 @@ export function isNetworkAvailable(name: VeilNetworkName): boolean {
   return NETWORKS.mainnet.rpcUrl.length > 0
 }
 
+/** Said when that did not work: the choice lives in this browser's storage. */
+export const NETWORK_NOT_KEPT_MESSAGE =
+  'This browser did not let Veil keep the change. Let this site store data, then try again.'
+
 /**
- * Switch networks and reload. Returns false when the switch was refused
- * (unknown name, or the target network has no reachable RPC).
+ * Switch networks and load the page again, or `page`, a path of this app, in
+ * its place. Returns false when the switch was refused (unknown name, or the
+ * target network has no reachable RPC).
  */
-export function setActiveNetwork(name: VeilNetworkName): boolean {
+export function setActiveNetwork(name: VeilNetworkName, page?: string): boolean {
   if (typeof window === 'undefined') return false
   if (name !== 'testnet' && name !== 'mainnet') return false
   if (!isNetworkAvailable(name)) return false
@@ -190,7 +195,9 @@ export function setActiveNetwork(name: VeilNetworkName): boolean {
     // Session storage unavailable; the reload below still applies the switch.
   }
 
-  window.location.reload()
+  // In its place, so that Back never brings up a page still on the other network.
+  if (page) window.location.replace(page)
+  else window.location.reload()
   return true
 }
 

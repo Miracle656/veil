@@ -18,7 +18,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useInvisibleWallet } from '@veil/sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { walletConfig } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
@@ -107,6 +109,7 @@ function NamePill({ name, layer }: { name: string; layer: 0 | 1 | 2 }) {
 
 export default function NamesPage() {
   useInactivityLock()
+  const { deploy } = useInvisibleWallet(walletConfig)
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [checkedWallet, setCheckedWallet] = useState(false)
@@ -234,15 +237,17 @@ export default function NamesPage() {
         return
       }
 
-      // Move the shortfall into the contract first. Two transactions, one
-      // button: nobody should have to learn that their wallet keeps money in
-      // two places before they can buy a name.
+      // Move the shortfall into the contract first, which also sets the
+      // contract up if it is not there yet. One button: nobody should have to
+      // learn that their wallet keeps money in two places before they can buy
+      // a name.
       if (needsTopUp && funding && funding.topUpStroops > 0n) {
         setTopUpStage(true)
         await topUpWalletUsdc({
           walletAddress,
           feePayerKeypair: getFeePayerKeypair(),
           amountStroops: funding.topUpStroops,
+          deploy,
         })
         setTopUpStage(false)
       }
@@ -286,7 +291,7 @@ export default function NamesPage() {
     <main className="min-h-screen bg-near-black text-fg">
       {/* ── Hero ──────────────────────────────────────────────────────── */}
       <section className="relative overflow-hidden px-4 pb-16 pt-14 sm:pt-20">
-        <div className="pointer-events-none absolute inset-0 hidden lg:block" aria-hidden>
+        <div className="pointer-events-none absolute inset-0 hidden min-[1700px]:block" aria-hidden>
           {CLOUD.map((p) => (
             <div key={p.name} className="absolute" style={{ top: p.top, left: p.left }}>
               <NamePill name={p.name} layer={p.layer} />
@@ -627,7 +632,7 @@ export default function NamesPage() {
               {/* Both states occupy the same grid cell so the card never
                   changes height when the toggle flips. */}
               <div
-                className={`grid min-h-[118px] items-center rounded-[18px] border bg-[#0F0F0F] px-5 py-[18px] transition-colors duration-500 ${
+                className={`grid min-h-[118px] grid-cols-[minmax(0,1fr)] items-center rounded-[18px] border bg-[#0F0F0F] px-5 py-[18px] transition-colors duration-500 ${
                   demoMode === 'name' ? 'border-gold/40' : 'border-line'
                 }`}
               >
@@ -724,11 +729,11 @@ export default function NamesPage() {
                 className="flex flex-col gap-[34px] rounded-[26px] border border-line bg-[#141414] p-7"
                 style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05)' }}
               >
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-[13px] font-semibold text-accent">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span className="whitespace-nowrap text-[13px] font-semibold text-accent">
                     {row.label}
                   </span>
-                  <span className="truncate font-mono text-[15px] text-off-white/[0.55]">
+                  <span className="min-w-0 truncate font-mono text-[15px] text-off-white/[0.55]">
                     {row.example}
                     {SUFFIX}
                   </span>

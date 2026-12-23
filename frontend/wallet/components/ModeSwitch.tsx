@@ -46,7 +46,7 @@ export function ModeSwitch({ className = '' }: { className?: string }) {
   }
 
   return (
-    <div role="group" aria-label="Wallet mode" className={`veil-mode-switch ${className}`}>
+    <div role="group" aria-label="Wallet mode" data-tour="mode-switch" className={`veil-mode-switch ${className}`}>
       <span className="veil-mode-switch__thumb" aria-hidden="true" />
       <button
         type="button"

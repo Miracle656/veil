@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 
+import { NetworkSwitcher } from '@/components/NetworkSwitcher'
 import { PageHeader, Part, Pending, RowLink } from '@/components/ui/primitives'
 import { walletSession } from '@/lib/walletStorage'
 import {
@@ -52,6 +53,8 @@ export default function AboutPage() {
             </div>
           ))}
         </dl>
+        {/* On a phone the menu has no switch, and Perps sends people here for it. */}
+        <NetworkSwitcher className="mt-4 max-w-[320px]" />
       </Part>
 
       <Part title="Contracts" lead="Anyone can read these on Stellar.">

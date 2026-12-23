@@ -1,10 +1,12 @@
 # Scheduled failure issue reporter
 
 This composite action creates, updates, or resolves issues for scheduled workflow failures.
-The action identifies the failing job and step through `listJobsForWorkflowRun`,
-downloads the workflow-run log archive, and keeps a sanitized 40-line excerpt. Issues
-are keyed by the hidden body marker and the `ci-failure` label; subsequent failures
-comment on the open issue, and a successful run comments and closes it as completed.
+The action identifies the failing job and step through `listJobsForWorkflowRun`, reads
+the log artifact the failing job uploaded as it ran, and keeps a sanitized 40-line
+excerpt. The current run's log archive cannot be downloaded from inside the run: GitHub
+only serves it after the run finishes. Issues are keyed by the hidden body marker and
+the `ci-failure` label; subsequent failures comment on the open issue, and a successful
+run comments and closes it as completed.
 
 ## Workflows
 

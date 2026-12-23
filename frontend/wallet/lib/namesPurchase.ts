@@ -28,13 +28,15 @@ import {
   rpc as SorobanRpc,
   scValToNative,
 } from '@stellar/stellar-sdk'
-import type { WebAuthnSignature } from '@veil/sdk'
+import type { TransactionSigner, WebAuthnSignature } from '@veil/sdk'
 
 import { inclusionFee } from './fees'
 import { namesContractIdFor } from './namesContractId'
 import { invokeAsFeePayer, invokeAsWallet, type AuthEntrySigner } from './walletInvoke'
 import { fetchContractOrigin, isWrongPlatformOrigin } from './platformLimitation'
+import { ensureWalletDeployed } from './walletDeployment'
 import { getNetwork } from './network'
+import { technicalDetail } from './txFailed'
 import { probeAccount, simulateRead } from './sorobanRead'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
@@ -321,14 +323,21 @@ export async function checkNameAvailability(
  * `register` spends from the contract, so the money has to be there. A classic
  * payment cannot address a contract, so this goes through the USDC SAC, signed
  * by the fee-payer.
+ *
+ * The wallet is set up first, and on mainnet read back with Veil's settings.
+ * If it cannot be, this throws and no USDC moves. `deploy` comes from the
+ * wallet hook.
  */
 export async function topUpWalletUsdc(params: {
   walletAddress: string
   feePayerKeypair: Keypair
   amountStroops: bigint
+  deploy: (signer: TransactionSigner) => Promise<unknown>
 }): Promise<string> {
   const sacId = getUsdcSacId()
   if (!sacId) throw new Error('No USDC contract is configured for this network.')
+
+  await ensureWalletDeployed(params.deploy, params.walletAddress)
 
   const net = getNetwork()
   return invokeAsFeePayer({
@@ -509,7 +518,7 @@ export const NAME_ERROR_MESSAGES: Record<number, string> = {
 
 /** Pull `Error(Contract, #N)` out of a thrown Soroban error, if present. */
 export function nameErrorMessage(err: unknown): string | null {
-  const text = err instanceof Error ? err.message : String(err ?? '')
+  const text = technicalDetail(err)
   const match = /Error\(Contract, #(\d+)\)/.exec(text)
   if (!match) return null
   return NAME_ERROR_MESSAGES[Number(match[1])] ?? null

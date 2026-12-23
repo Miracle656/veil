@@ -25,6 +25,7 @@ import {
     Address, Asset, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr,
 } from '@stellar/stellar-sdk';
 
+import { assembleCall, signCall } from '../src/testnetFees';
 import {
     LEDGERS_PER_DAY, allowanceGrantArgs, allowanceRecipientArgs, deriveQuantumSeedFromPrf, ed25519Signer, nobleMlDsa65, passkeySigner, predictAccountAddress, privateAccountKeys,
     privateAccountSigners, quantumKeyFromSeed, quantumSigner, signAllowanceAuthEntry, signHybridAuthEntry, signPrivateAuthEntry, signerToScVal,
@@ -91,8 +92,7 @@ async function invoke(
         if (rpc.Api.isSimulationError(sim)) throw new Error(`Simulation with signatures failed: ${sim.error}`);
     }
 
-    const prepared = rpc.assembleTransaction(tx, sim).build();
-    prepared.sign(relayer);
+    const prepared = signCall(assembleCall(tx, sim), relayer);
     const sent = await server.sendTransaction(prepared);
     if (sent.status !== 'PENDING') throw new Error(`Not accepted: ${sent.status} ${sent.errorResult?.toXDR('base64') ?? ''}`);
     const done = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });

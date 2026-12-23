@@ -25,6 +25,7 @@ Object.defineProperty(globalThis, 'crypto', {
   writable: true,
 })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
+const { NOT_SENT_MESSAGE } = jest.requireActual('../txFailed') as typeof import('../txFailed')
 
 jest.mock('@reown/walletkit', () => ({ WalletKit: { init: jest.fn() } }), { virtual: true })
 jest.mock('@walletconnect/core', () => ({ Core: jest.fn() }), { virtual: true })
@@ -262,7 +263,7 @@ async function load(opts: { init?: boolean } = {}) {
     sendTransaction: jest
       .spyOn(proto, 'sendTransaction')
       .mockResolvedValue({ status: 'PENDING', hash: 'c'.repeat(64) }),
-    // getDeploymentState reads the contract instance; resolving means deployed.
+    // On testnet a contract instance being there means deployed.
     getLedgerEntries: jest.spyOn(proto, 'getLedgerEntries').mockResolvedValue({ entries: [{}] }),
   }
   txSign = jest.spyOn(sdk.Transaction.prototype, 'sign')
@@ -449,10 +450,10 @@ describe('requests that are refused before anything is signed', () => {
     expectNothingSigned()
   })
 
-  it('refuses when the simulation fails, naming the failure', async () => {
+  it('refuses when the simulation fails, in words', async () => {
     rpc.simulateTransaction.mockResolvedValueOnce({ id: '1', latestLedger: 1000, events: [], error: 'HostError: boom' })
     await wc.handleSignXdrRequest(request('stellar_signXDR', dappTxXdr()))
-    expect(lastResponse().error).toEqual({ code: 5000, message: 'Simulation failed: HostError: boom' })
+    expect(lastResponse().error).toEqual({ code: 5000, message: NOT_SENT_MESSAGE })
     expect(passkey).not.toHaveBeenCalled()
     expectNothingSigned()
   })
@@ -464,6 +465,16 @@ describe('requests that are refused before anything is signed', () => {
     await wc.handleSignXdrRequest(request('stellar_signXDR', dappTxXdr()))
     expect(lastResponse().error.code).toBe(5000)
     expect(lastResponse().error.message).toContain(feePayer.publicKey())
+    expect(passkey).not.toHaveBeenCalled()
+    expectNothingSigned()
+  })
+
+  it('stops at a wallet that is not set up for this website, before asking for a passkey', async () => {
+    const deployment = require('../walletDeployment') as typeof import('../walletDeployment')
+    const message = deployment.otherSettingsMessage(WALLET)
+    jest.spyOn(deployment, 'getUsableDeployment').mockRejectedValue(new deployment.WalletSettingsError(message))
+    await wc.handleSignXdrRequest(request('stellar_signXDR', dappTxXdr()))
+    expect(lastResponse().error).toEqual({ code: 5000, message })
     expect(passkey).not.toHaveBeenCalled()
     expectNothingSigned()
   })
@@ -726,7 +737,7 @@ describe('stellar_signAndSubmitXDR', () => {
     await wc.handleSignXdrRequest(request('stellar_signAndSubmitXDR', dappTxXdr()))
     expect(lastResponse().error).toEqual({
       code: 5000,
-      message: 'Transaction rejected: AAAAAAAAAGT////7AAAAAA==',
+      message: 'Nothing was sent. The network rejected this transaction.',
     })
   })
 

@@ -45,6 +45,22 @@ export type RelayScope = {
 /** The list changes Veil pays for. Each is `(recipient, context_rule_id, smart_account)`. */
 const LIST_CHANGES = ['add_recipient', 'remove_recipient']
 
+/**
+ * What Veil pays a wallet to do to itself: change its settings. Not `execute`,
+ * which calls any contract there is, nor `upgrade`, which loads any code.
+ */
+const SETTINGS = [
+  'add_context_rule',
+  'update_context_rule_name',
+  'update_context_rule_valid_until',
+  'remove_context_rule',
+  'add_signer',
+  'batch_add_signer',
+  'remove_signer',
+  'add_policy',
+  'remove_policy',
+]
+
 export type RelayKind = 'create-wallet' | 'wallet-call' | 'send'
 
 export type RelayPlan =
@@ -119,7 +135,7 @@ export function planRelay(
     }
     return { ok: true, kind: 'wallet-call', contract, fn, wallets: signers }
   }
-  if (signers.includes(contract)) return { ok: true, kind: 'wallet-call', contract, fn, wallets: signers }
+  if (signers.includes(contract) && SETTINGS.includes(fn)) return { ok: true, kind: 'wallet-call', contract, fn, wallets: signers }
   return refuse(NOT_COVERED)
 }
 

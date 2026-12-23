@@ -7,7 +7,7 @@
  * Addresses are made up here: contract ids from filler bytes, accounts from
  * throw-away keys. The XDR is built with the real SDK.
  */
-import { Address, Keypair, Networks, StrKey, hash, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { Account, Address, Keypair, Networks, SorobanDataBuilder, StrKey, hash, rpc as SorobanRpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 
 import {
   ALLOWANCE_ERRORS,
@@ -16,6 +16,7 @@ import {
   contractErrorCode,
   randomAuthNonce,
   refusalFor,
+  spendFromAllowance,
 } from '../allowanceSpend'
 
 jest.mock('../network', () => ({
@@ -285,3 +286,38 @@ describe('top-up plans', () => {
   })
 })
 
+
+describe('a draw the network does not confirm', () => {
+  const wallet = StrKey.encodeContract(Buffer.alloc(32, 7))
+  const usdc = StrKey.encodeContract(Buffer.alloc(32, 8))
+  const spender = Keypair.random()
+  const draw = (over: Record<string, unknown>) => {
+    const rpc = {
+      getAccount: async () => new Account(spender.publicKey(), '1'),
+      getLatestLedger: async () => ({ sequence: 100 }),
+      simulateTransaction: async () => ({ _parsed: true, minResourceFee: '100', transactionData: new SorobanDataBuilder(), result: { auth: [] } }),
+      sendTransaction: jest.fn(async () => ({ status: 'PENDING', hash: 'ab'.repeat(32) })),
+      getTransaction: jest.fn(async () => ({ status: 'SUCCESS' })),
+      ...over,
+    }
+    Object.entries(rpc).forEach(([name, answer]) => {
+      jest.spyOn(SorobanRpc.Server.prototype, name as 'getAccount').mockImplementation(answer as never)
+    })
+    return spendFromAllowance({ wallet, token: usdc, to: spender.publicKey(), amount: 1n }, spender, { rpcUrl: 'https://rpc.invalid', networkPassphrase: Networks.TESTNET })
+  }
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks() })
+
+  // Breaks: one look that failed reads as a failed payment, and the allowance is drawn from again.
+  it('is looked for again when a look fails', async () => {
+    const sent = draw({ getTransaction: jest.fn().mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue({ status: 'SUCCESS' }) }).catch((e: unknown) => e)
+    await jest.advanceTimersByTimeAsync(1_100)
+    expect(await sent).toBe('ab'.repeat(32))
+  })
+
+  it('is not called failed when sending it got no answer', async () => {
+    const sent = draw({ sendTransaction: jest.fn().mockRejectedValue(new Error('Failed to fetch')) }).catch((e: unknown) => e)
+    await jest.runAllTimersAsync()
+    expect(await sent).toMatchObject({ name: 'UnconfirmedTransactionError' })
+  })
+})

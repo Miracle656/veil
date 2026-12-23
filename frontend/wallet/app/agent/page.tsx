@@ -12,11 +12,14 @@ import { agentLoginMessage } from '@veil/agent-login'
 import { parseInvestIntent } from '../earn/prefill'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { agentChatBody } from '@/lib/agentChatBody'
+import { horizonErrorMessage } from '@/lib/horizonError'
 import { screenButton, type ScreenButton } from '@/lib/assistantScreens'
 import { getNetwork } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { buildSignAuthEntry } from '@/lib/passkeySigner'
+import { submitClassic } from '@/lib/submitClassic'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import {
   proposalRefusal,
@@ -651,13 +654,13 @@ export default function AgentPage() {
       const tx = TransactionBuilder.fromXDR(xdrToSubmit, network.networkPassphrase)
       tx.sign(feePayer)
 
-      const result = await horizonServer.submitTransaction(tx)
+      const hash = await submitClassic(horizonServer, tx)
 
       setMessages((prev) => [
         ...prev,
         {
           role: 'agent',
-          content: `Transaction submitted.\n\nHash: \`${result.hash}\`\n\nSettles in ~5 seconds.`,
+          content: `Transaction submitted.\n\nHash: \`${hash}\`\n\nSettles in ~5 seconds.`,
         },
       ])
     } catch (err: any) {
@@ -669,20 +672,16 @@ export default function AgentPage() {
         ])
         return
       }
-      // Extract detailed Horizon error codes when available
-      let detail = err?.message ?? 'Unknown error'
-      try {
-        const extras = err?.response?.data?.extras
-        if (extras?.result_codes) {
-          const codes = extras.result_codes
-          const opCodes = codes.operations?.join(', ') ?? ''
-          detail = `${codes.transaction ?? 'tx_failed'}${opCodes ? ` — ${opCodes}` : ''}`
-        }
-      } catch { /* use generic message */ }
-      setMessages((prev) => [
-        ...prev,
-        { role: 'agent', content: `Transaction failed: ${detail}` },
-      ])
+      // It may have gone through, so it is not called failed.
+      if (err instanceof UnconfirmedTransactionError) {
+        setMessages((prev) => [
+          ...prev,
+          { role: 'agent', content: `Sent, not confirmed yet. ${err.message}\n\nHash: \`${err.hash}\`` },
+        ])
+        return
+      }
+      const why = horizonErrorMessage(err) ?? (err instanceof Error ? err.message : 'Something went wrong. Check your activity before you try again.')
+      setMessages((prev) => [...prev, { role: 'agent', content: `It did not go through. ${why}` }])
     } finally {
       setApproving(false)
     }

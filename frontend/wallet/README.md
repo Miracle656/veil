@@ -17,6 +17,8 @@ Veil uses a **two-account model** on Stellar:
 
 Horizon only works with classic `G...` accounts — Soroban contract addresses (`C...`) cannot be loaded via `loadAccount`. All sends, swaps, and fee payments go through the fee-payer account. The wallet contract is queried separately via Soroban RPC.
 
+The wallet contract is set up the first time something needs it, not at creation. On mainnet, Receive and "Wallet created" show its address, and the Names and Veil-ians top-ups move USDC to it, only once `lib/walletSetup.ts` has read it on Stellar with Veil's own settings for this website. Until then those two screens give the spending address (`G...`) to receive with.
+
 ---
 
 ## Project structure
@@ -111,7 +113,7 @@ Individual asset page. Shows:
 Address book. Save, edit, and delete named Stellar addresses. Used by the Send page's "Choose from contacts" picker.
 
 ### `/lock` — Lock Screen
-Shown after 5 minutes of inactivity. Re-authenticates with the stored passkey credential before restoring the session. Reads `veil_signer_secret` from `localStorage` back into `sessionStorage`.
+Shown after 5 minutes of inactivity. Re-authenticates with the stored passkey credential before restoring the session. Reads `veil_signer_secret` from `localStorage` back into `sessionStorage`. Then it goes back to the page that was opened, with its query, or Home (`lib/unlockReturn.ts`).
 
 ### `/recover` — Recovery
 Guardian recovery flow. Initiates or completes a time-locked key recovery using a designated guardian address.
@@ -131,6 +133,7 @@ App preferences and wallet management.
 | `invisible_wallet_key_id` | `localStorage` | WebAuthn credential ID (base64url) |
 | `veil_signer_secret` | `localStorage` + `sessionStorage` | Fee-payer Ed25519 secret key |
 | `veil_signer_public_key` | `localStorage` | Fee-payer public key |
+| `veil_unlock_return` | `sessionStorage` | The page to go back to after unlocking, used once. The only key the idle lock keeps |
 
 `sessionStorage` is cleared on lock/tab close. `localStorage` persists across sessions. The lock screen restores `veil_signer_secret` from `localStorage` → `sessionStorage` on re-auth.
 

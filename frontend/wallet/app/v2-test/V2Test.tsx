@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
+import { TestFeesNote } from '@/components/ui/TestFeesNote'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { createTestPasskey, walletPasskey, type TestPasskey } from '@/lib/v2/passkey'
 import {
@@ -145,6 +146,8 @@ export function V2Test() {
               : 'This server does not pay fees, so a test account pays them.'}
           </p>
         )}
+
+        {passkey && <TestFeesNote className="veil-small mt-3" />}
 
         <ol style={{ listStyle: 'none', padding: 0, margin: '1.25rem 0 0', display: 'grid', gap: '0.75rem' }}>
           {STEPS.map((step, i) => {

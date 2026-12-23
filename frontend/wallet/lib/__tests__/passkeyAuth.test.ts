@@ -131,6 +131,16 @@ describe('requirePasskey', () => {
     })
   })
 
+  // Breaks: a wallet that has no passkey here is told, every time, that the person cancelled.
+  it('says in words that a wallet recovered from its phrase has no passkey, and asks for none', async () => {
+    localStorageMock.setItem('invisible_wallet_key_id', 'recovery')
+    mockCredentialsGet.mockRejectedValue(new DOMException('Not allowed.', 'NotAllowedError'))
+    const err = await requirePasskey().catch((e: unknown) => e)
+    expect(err).toMatchObject({ outcome: 'refused' })
+    expect((err as Error).message).toMatch(/recovered from its 12 words and has no passkey here/)
+    expect(mockCredentialsGet).not.toHaveBeenCalled()
+  })
+
   describe('successful biometric authentication', () => {
     beforeEach(() => {
       // Set up a valid base64url-encoded credential ID

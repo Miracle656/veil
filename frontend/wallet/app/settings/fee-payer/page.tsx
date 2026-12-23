@@ -9,9 +9,11 @@ import {
   peekFeePayerKeypair,
   getFeePayerMode,
   getFeePayerDiagnostics,
+  hasNoPasskeyHere,
   isFeePayerPrfDowngrade,
   formatFeePayerDiagnostics,
   retryPrfFeePayer,
+  spendingKeyOnlyHere,
   type FeePayerMode,
   type FeePayerDiagnostics,
   type PrfRetryResult,
@@ -53,9 +55,17 @@ export default function FeePayerSettingsPage() {
   const [settled, setSettled] = useState(false)
 
   const refresh = useCallback(() => {
-    setAddress(peekFeePayerKeypair()?.publicKey() ?? null)
-    setMode(getFeePayerMode())
-    setDiagnostics(getFeePayerDiagnostics())
+    const key = peekFeePayerKeypair()?.publicKey() ?? null
+    setAddress(key)
+    const log = getFeePayerDiagnostics()
+    if (!spendingKeyOnlyHere()) {
+      setMode(getFeePayerMode())
+      setDiagnostics(log)
+      return
+    }
+    // The pinned mode, and the log that repeats it, can be about the other network's wallet. This key is random.
+    setMode('random')
+    setDiagnostics(log?.chosenPublicKey === key ? { ...log!, chosenMode: 'random', candidates: log!.candidates.map((c) => (c.publicKey === key ? { ...c, mode: 'random' } : c)) } : log)
   }, [])
 
   useEffect(() => {
@@ -143,8 +153,10 @@ export default function FeePayerSettingsPage() {
             needs `prfAttempted`, which is only true in the session where the
             ceremony ran. Every later visit takes the pinned fast path and
             records `prfAttempted: false`, so a card gated on it is invisible
-            exactly when someone comes looking for a way out. */}
-        {(mode === 'random' || mode === 'legacy') && (
+            exactly when someone comes looking for a way out. Not offered while
+            the other network's PRF mode is pinned, as retryPrfFeePayer refuses,
+            nor to a wallet recovered from its 12 words, which has no passkey here. */}
+        {(mode === 'random' || mode === 'legacy') && !getFeePayerMode()?.startsWith('prf') && !hasNoPasskeyHere() && (
           <div className="card-md" style={{ marginBottom: '1.5rem' }}>
             <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--fg)', marginBottom: '0.375rem' }}>
               {mode === 'legacy' ? 'Is this the wrong address?' : 'Move this onto your passkey'}

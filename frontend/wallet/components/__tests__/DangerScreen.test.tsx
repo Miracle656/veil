@@ -1,0 +1,145 @@
+/**
+ * Account merge (app/settings/danger) closes the spending account and clears
+ * its key from this browser, so it must not go ahead while money is lent out
+ * from that account, or while that could not be read. The network and the
+ * pools are stand-ins.
+ */
+import * as React from 'react'
+import { TextDecoder, TextEncoder } from 'util'
+Object.assign(globalThis, { React, TextDecoder, TextEncoder })
+
+import { act, fireEvent, render, screen } from '@testing-library/react'
+
+const mockLent = jest.fn()
+const mockShares = jest.fn()
+jest.mock('../../lib/defindex', () => ({ readVaultShares: (...args: unknown[]) => mockShares(...args) }))
+jest.mock('../../lib/blend', () => ({ loadBlendPositions: (...args: unknown[]) => mockLent(...args) }))
+jest.mock('../../lib/network', () => {
+  const real = jest.requireActual('../../lib/network')
+  const chosen: { name: 'testnet' | 'mainnet' } = { name: 'mainnet' }
+  // The page takes its network once, as it loads, so the network it is given follows `chosen`.
+  const net = new Proxy({}, { get: (_target, key) => real.NETWORKS[chosen.name][key] })
+  return { ...real, chosen, getNetwork: () => net, getNetworkName: () => chosen.name }
+})
+jest.mock('next/navigation', () => {
+  const router = { push: jest.fn(), replace: jest.fn() }
+  return { useRouter: () => router }
+})
+jest.mock('../../hooks/useInactivityLock', () => ({ useInactivityLock: () => {} }))
+jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({}) }))
+const mockSubmit = jest.fn()
+jest.mock('@stellar/stellar-sdk', () => {
+  const real = jest.requireActual('@stellar/stellar-sdk')
+  class Server {
+    async loadAccount(id: string) {
+      return Object.assign(new real.Account(id, '1'), { balances: [{ asset_type: 'native', balance: '5.0' }] })
+    }
+    submitTransaction(tx: unknown) {
+      return mockSubmit(tx)
+    }
+  }
+  return { ...real, Horizon: { ...real.Horizon, Server } }
+})
+
+import { Keypair } from '@stellar/stellar-sdk'
+import DangerPage from '../../app/settings/danger/page'
+import { walletLocal, walletSession } from '../../lib/walletStorage'
+import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from '../../lib/yield/mainnet'
+import { DEFINDEX_USDC_VAULT_TESTNET } from '../../lib/yield/testnet'
+
+const chosen = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
+
+let secret: string
+beforeEach(() => {
+  jest.clearAllMocks()
+  chosen.name = 'mainnet'
+  mockShares.mockResolvedValue(0n)
+  jest.spyOn(console, 'error').mockImplementation(() => {})
+  localStorage.clear()
+  sessionStorage.clear()
+  secret = Keypair.random().secret()
+  walletSession.setItem('invisible_wallet_address', 'CWALLET')
+  walletSession.setItem('veil_signer_secret', secret)
+  mockLent.mockResolvedValue([])
+  mockSubmit.mockResolvedValue({ hash: 'a'.repeat(64) })
+})
+afterEach(() => jest.restoreAllMocks())
+
+const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+const press = (name: string) => act(async () => { fireEvent.click(button(name)) })
+const preview = async () => {
+  render(<DangerPage />)
+  const to = Keypair.random().publicKey()
+  for (const field of screen.getAllByPlaceholderText('G...')) fireEvent.change(field, { target: { value: to } })
+  await press('Next step')
+}
+const confirm = async () => {
+  await press('Next step')
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.change(screen.getByPlaceholderText('MERGE'), { target: { value: 'MERGE' } })
+  await press('Merge Account')
+}
+
+it('stops when money is lent out, says so, and links to where it is taken out', async () => {
+  mockLent.mockResolvedValue([{ poolId: BLEND_FIXED_V21.id }])
+  await preview()
+  screen.getByText(/You still have money lent out from this account\. Take it out first/)
+  expect(screen.getByRole('link', { name: 'Open Yield' }).getAttribute('href')).toBe('/yield')
+  expect(screen.getByRole('link', { name: 'Open Earn' }).getAttribute('href')).toBe('/earn')
+  expect(button('Next step').disabled).toBe(true)
+  // Both pools are asked, and one that does not answer is not taken for empty.
+  expect(mockLent).toHaveBeenCalledWith(Keypair.fromSecret(secret).publicKey(), {
+    strict: true,
+    extraPools: expect.arrayContaining([BLEND_FIXED_V21.id, BLEND_FIXED_V2.id]),
+  })
+})
+
+// Breaks: a wallet recovered from its phrase is sent to two pages that cannot do what they are said to.
+it('says that a wallet recovered from its 12 words cannot take it out yet, and sends it nowhere', async () => {
+  walletLocal.setItem('invisible_wallet_key_id', 'recovery')
+  mockLent.mockResolvedValue([{ poolId: BLEND_FIXED_V21.id }])
+  await preview()
+  screen.getByText(/has no passkey here, so it cannot take that money out yet\.$/)
+  expect(screen.queryByText(/Take it out first/)).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Open Yield' })).toBeNull()
+  expect(button('Next step').disabled).toBe(true)
+})
+
+it('asks testnet’s vault too, and stops for what is in it', async () => {
+  chosen.name = 'testnet'
+  walletSession.setItem('invisible_wallet_address', 'CWALLET')
+  walletSession.setItem('veil_signer_secret', secret)
+  mockShares.mockResolvedValue(1n)
+  await preview()
+  screen.getByText(/You still have money lent out/)
+  expect(mockShares).toHaveBeenCalledWith(DEFINDEX_USDC_VAULT_TESTNET.id, Keypair.fromSecret(secret).publicKey(), expect.anything())
+  expect(button('Next step').disabled).toBe(true)
+})
+
+it('stops when what is lent out could not be read', async () => {
+  mockLent.mockRejectedValue(new Error('no answer'))
+  await preview()
+  screen.getByText(/Could not read whether you have money lent out/)
+  expect(button('Next step').disabled).toBe(true)
+})
+
+it('asks again just before it merges, and keeps the key when money was lent since', async () => {
+  await preview()
+  mockLent.mockResolvedValue([{ poolId: BLEND_FIXED_V21.id }])
+  await confirm()
+  screen.getByText(/You still have money lent out/)
+  expect(mockSubmit).not.toHaveBeenCalled()
+  expect(walletSession.getItem('veil_signer_secret')).toBe(secret)
+})
+
+it('merges when nothing is lent out', async () => {
+  // The other network's key, which may have no other copy. Storage itself is not told of `chosen` here, so it is on testnet's slots.
+  localStorage.setItem('veil_signer_secret_mainnet', 'kept')
+  await preview()
+  await confirm()
+  screen.getByText('Merge Successful')
+  expect(mockSubmit).toHaveBeenCalledTimes(1)
+  expect(walletSession.getItem('veil_signer_secret')).toBeNull()
+  expect(walletSession.getItem('invisible_wallet_address')).toBeNull()
+  expect(localStorage.getItem('veil_signer_secret_mainnet')).toBe('kept')
+})

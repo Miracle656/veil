@@ -6,6 +6,7 @@ import type { NairaCoin } from '@/lib/ngn'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { fetchPlatformFee, type PlatformFee } from '@/lib/platformFee'
 import { spendableNativeXlm } from '@/lib/reserves'
+import { submitClassic } from '@/lib/submitClassic'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const Server = Horizon.Server
@@ -71,6 +72,8 @@ export async function previewBillSpendFee(params: {
  * Destination is the classic `G…` address returned by the bill reservation.
  * The payment signs with the fee-payer passkey, applying the Veil platform fee as an
  * additional payment operation when the balance covers both.
+ *
+ * Throws an UnconfirmedTransactionError when it was sent and may have gone through.
  */
 export async function sendBillPayment(params: {
   destination: string
@@ -153,6 +156,5 @@ export async function sendBillPayment(params: {
 
   const tx = builder.build()
   tx.sign(feePayerKp)
-  const result = await horizonServer.submitTransaction(tx)
-  return result.hash
+  return submitClassic(horizonServer, tx)
 }

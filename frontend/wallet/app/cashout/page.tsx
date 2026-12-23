@@ -509,8 +509,7 @@ export default function CashOutPage() {
                   )}
 
                   <p className="vw-cashout-note">
-                    The rate is locked for 10 minutes once the order is created. Your USDC keeps earning
-                    until it leaves.
+                    The rate is locked for 10 minutes once the order is created.
                   </p>
 
                   <button
@@ -805,7 +804,6 @@ export default function CashOutPage() {
                       : 'Closed'
                 }
               />
-              <SummaryRow label="Still earning" value={order ? 'No, USDC has left' : 'Yes, until it leaves'} />
             </div>
           </aside>
         </div>
