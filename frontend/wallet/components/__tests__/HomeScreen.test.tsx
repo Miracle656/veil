@@ -83,7 +83,7 @@ jest.mock('@/lib/yield/openToAll', () => ({
 
 import ActivityPage from '../../app/activity/page'
 import Home from '../../app/dashboard/page'
-import { forgetHome, homeOf } from '../../lib/homeSnapshot'
+import { forgetHome, homeOf, updateHome } from '../../lib/homeSnapshot'
 import { depositLimits } from '../../lib/yield/open'
 
 const router = jest.requireMock('next/navigation').useRouter()
@@ -309,6 +309,22 @@ describe("money in the wallet's own address, on mainnet", () => {
     await act(async () => answerWith('unknown'))
     expect(moves()).toHaveLength(2)
   })
+})
+
+// Breaks: money for an invoice reads "Received" from an address nobody knows.
+it.each([['Home', Home], ['Activity', ActivityPage]])('%s shows money to a deposit address under its name, and from whom', async (_page, Page) => {
+  const from = 'G' + 'A'.repeat(54) + 'Z'
+  const row = { id: 'd-1', type: 'received', amount: '5', asset: 'USDC', counterparty: from, timestamp: 1_797_000_000, hash: 'ab'.repeat(32) }
+  answer = { parts: { activity: [{ ...row, deposit: 'Invoice 104' }, { ...row, id: 'w-2' }] }, complete: true }
+  // As from an earlier visit: Activity opens with what Home remembered.
+  homeOf(wallet)
+  updateHome(wallet, answer.parts)
+  await open(Page)
+  const rows = screen.getAllByRole('button', { name: /5 USDC$|5 USDC.*20\d\d$/ })
+  expect(rows.map((one) => one.textContent)).toEqual([
+    expect.stringMatching(/^Invoice 104From GAAAAA…AAAAAZ/),
+    expect.stringMatching(/^ReceivedGAAAAA…AAAAAZ/),
+  ])
 })
 
 describe('Activity', () => {

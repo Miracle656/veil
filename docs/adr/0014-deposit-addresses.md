@@ -1,0 +1,92 @@
+# ADR 0014: Deposit addresses: the person's own wallet, not a shared contract
+
+Status: accepted, on testnet. Closed on mainnet for now.
+Date: 2026-12-23
+
+## Decision
+
+A Veil wallet hands out as many deposit addresses as its owner likes, one for each
+customer or invoice ([docs/DEPOSIT_ADDRESSES.md](../DEPOSIT_ADDRESSES.md)). Each is
+a muxed contract address (W…, CAP-84): the wallet's own contract, and a number.
+Five choices shape it:
+
+1. **The one contract is the person's own wallet.** Veil deploys nothing for it.
+2. **The number is random and means nothing.** Its name is on the owner's device.
+3. **What came in is read from the RPC's events by the browser**, not by a server
+   or an indexer.
+4. **The Stellar SDK is not given a W address.** Veil writes and reads that form
+   itself.
+5. **Testnet only for now**, by one constant.
+
+## Why
+
+### The person's own wallet, not a shared contract
+
+- **A shared contract would hold other people's money.** One contract that takes
+  everybody's deposits needs a record of who owns what, a way to take money out,
+  and somebody who can change it or not. Each of those can go wrong with money that
+  is not ours. It would also need an audit.
+- **There is nothing for it to do.** Protocol 30 gives every contract 2^64
+  addresses, and a Veil wallet is a contract. The transfer pays the wallet itself,
+  so there is no second step in which money is swept to its owner, and no fee for
+  one.
+- **What it costs.** The wallet's address can be read from every deposit address,
+  so two payers can see that they paid the same person. A shared contract would
+  show that less plainly, and would still show it on chain when the money is taken
+  out.
+
+### A random number, and a name kept on the device
+
+- **Counting up would talk.** Address 104 tells its payer that there are about 103
+  others, and lets anybody guess the next. A random number of 64 bits does neither.
+- **A name on chain or on a server is a record of who pays whom.** It stays in the
+  browser. The price is that a cleared browser forgets it, so the list can be saved
+  to a file and read back.
+
+### The browser reads the events
+
+- **Horizon and the indexer do not serve.** Horizon names the number in an effect,
+  but its feed for one contract would have to be read whole, and SDF says that
+  Horizon will be deprecated. Veil's indexer, Wraith, does not keep the number.
+- **The RPC forgets after about 7 days.** A server that reads all the time would not
+  miss a payment, and it would know every wallet that uses this. What was seen is
+  kept on the device instead, and the page says when it may have missed some.
+- **Only known tokens count.** Any contract can write an event that names a wallet.
+  So only events of the network's own XLM, USDC and EURC contracts are read.
+
+### Our own reading and writing of W
+
+- Veil is on version 14.6.1 of the Stellar SDK, which throws on a W address. Version
+  17 knows it. Moving the whole wallet, with real money in it, three major versions
+  for one testnet feature was not worth its risk this month.
+- The form is small and fixed by SEP-23, and its two published examples are in the
+  tests, as are the bytes the Stellar CLI makes for a payment to one.
+- When the SDK is moved up, `sdk/src/muxedContract.ts` and the last step of
+  `lib/payWithTestMoney.ts` can go.
+
+### A public page that can pay
+
+- Few wallets can pay a W address yet. An address alone would leave most people with
+  a text that their wallet refuses. The pay link says what is asked for, who can pay
+  it and how, and shows when it was paid.
+- "Pay with test money" is for somebody who wants to see it work, with no wallet. It
+  checks that the network is testnet before anything else, and signs for testnet
+  alone. Its key is made on the page and never stored.
+- The link is anybody's to write. Its words are shown as the sender's, as plain
+  text, never in the page's title, and a link that is wrong in any part shows no
+  address.
+
+## What it does not do
+
+- **Prove who paid, or why.** Anybody can pay any number.
+- **Hide anything.** See [ADR 0006](0006-stealth-payments-veil-wallet.md) for
+  payments that do.
+- **Send to a W address.** Veil's own Send does not take one yet.
+- **Match a payment from an asset's own issuer**, which Stellar records as a mint.
+
+## To open it on mainnet
+
+Set `DEPOSITS_ON_MAINNET` in `frontend/wallet/lib/depositsOpen.ts` to true. Before
+that: try it there with real money, see how many days of events the wallet's
+mainnet RPC keeps, and read the pay page's words again for real money, where the test button
+is not there. The owner decides it.

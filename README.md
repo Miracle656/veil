@@ -70,9 +70,10 @@ around" starts it again. The switch is merged for the web
 | [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
 | [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
 | [Yield router](docs/YIELD_ROUTER.md) | Medium | Built on testnet: test USDC in two Blend pools and a DeFindex vault, side by side, each label with its read. A move is two transactions, approved with the passkey once. Built for mainnet too, lending 1 to 100 USDC a deposit through Blend's Fixed v2.1 pool, on Yield and on Earn, and closed to the public there for now. Taking money out is always open. Tried with real money on 22 December 2026 with 1 USDC, in and out again; not tried: a part taken out, a move, a deposit from Earn, or a larger amount | `/yield` |
+| [One contract, a million deposit addresses](#deposit-addresses) | Spicy | Done on testnet: a wallet hands out an address for each customer or invoice, and says which one was paid. The one contract is the person's own wallet, so Veil holds nobody's money. Closed on mainnet for now | `/receive/addresses` |
 | [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, BTC and ETH, on testnet. Perps already run on Stellar mainnet | `/perps` |
 | [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
-| [The other eight](#not-started) | | Not started | |
+| [The other seven](#not-started) | | Not started | |
 
 ### Price guard
 
@@ -443,6 +444,65 @@ directly": the test wallet's own account pays. "Or ask Veil's assistant" needs
 **Not done.** MPP, the screen on Android, and mainnet. Veil's main chat
 assistant doesn't hold such a key; only this screen's assistant does.
 
+### Deposit addresses
+
+Give each customer or invoice an address of its own, and see which one was paid.
+Since Protocol 30 a contract can have 2^64 addresses (W…, CAP-84), and a Veil
+wallet is a contract. So the "one contract" here is **the person's own wallet**: the
+money lands in it, and nothing is deployed. One shared Veil contract would make
+Veil hold other people's money, so we did not build that.
+
+**No wallet?** Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6397499)
+and press **Pay with test money**. It takes about 15 seconds. It asks for no set
+amount, so it can be paid again and again.
+
+**Try it all in a minute.** Open
+[app.useveilapp.xyz/receive/addresses](https://app.useveilapp.xyz/receive/addresses).
+
+1. Press **Try it with test money**, then **Create wallet**, and approve it with your
+   passkey. You come back to the same page. If you have a test wallet already, from
+   Perps for example, or you run Veil yourself, there is no such button: unlock or
+   create the wallet, and open the page again.
+2. Write a name, "Ada", press **XLM**, write 5, and press **Make address**.
+3. Press **Pay page**. It is public: open its link in another browser if you like, no
+   wallet is needed. Press **Pay with test money**. After about 15 seconds it says
+   Paid, and so does the wallet, by itself.
+
+Or pay it with your own key: the pay page has the Stellar CLI command filled in.
+
+**Proof.** On testnet, on 23 December, in a browser with a new wallet,
+[`CCIUJN53FOEYBGZTSEPD3NT2Y26C6IG7SGR3GSU6FJRE5P2XYNIF3YLU`](https://stellar.expert/explorer/testnet/contract/CCIUJN53FOEYBGZTSEPD3NT2Y26C6IG7SGR3GSU6FJRE5P2XYNIF3YLU):
+- 5 XLM to "Ada", with the button on the pay page, Paid 13.4 s after the press:
+  [`7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c`](https://stellar.expert/explorer/testnet/tx/7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c)
+- 2.5 USDC to "Bola", with the pay page's command in the Stellar CLI:
+  [`8456fc85428b8665a3d64694d5a504d2e973e5a7f314b18dd7884ecaba6da60b`](https://stellar.expert/explorer/testnet/tx/8456fc85428b8665a3d64694d5a504d2e973e5a7f314b18dd7884ecaba6da60b)
+- 8 of 20 XLM to "Chidi", Part paid:
+  [`89a5a9342f0544e9c7d07e32ac07288c76364affa4641b63204084b2bda009ec`](https://stellar.expert/explorer/testnet/tx/89a5a9342f0544e9c7d07e32ac07288c76364affa4641b63204084b2bda009ec)
+- 3 XLM to a number on nobody's list. It is in the wallet, and has no name:
+  [`a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc`](https://stellar.expert/explorer/testnet/tx/a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc)
+
+Horizon names the address that was paid, with no part of Veil in between:
+
+```bash
+curl -s https://horizon-testnet.stellar.org/transactions/7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c/effects | grep contract_muxed
+```
+
+**Code.** [`sdk/src/muxedContract.ts`](sdk/src/muxedContract.ts),
+[`lib/muxedDeposits.ts`](frontend/wallet/lib/muxedDeposits.ts),
+[`app/receive/addresses`](frontend/wallet/app/receive/addresses/page.tsx) and
+[`app/pay`](frontend/wallet/app/pay/[address]/page.tsx). The whole run, and who can pay
+such an address today: [docs/DEPOSIT_ADDRESSES.md](docs/DEPOSIT_ADDRESSES.md). Why it
+is built this way: [ADR 0014](docs/adr/0014-deposit-addresses.md).
+
+**Pull request.** [#1715](https://github.com/Miracle656/veil/pull/1715).
+
+**Not done.** Mainnet. Few wallets can pay a W address yet, and Veil's own Send is not
+one of them. A match is a label: anybody can pay any address any amount. To spend what
+came in, the owner first moves it to the spending account on Home, with the passkey.
+Veil reads which address was paid from Stellar's RPC, which keeps it for about 7 days,
+so the wallet has to be opened once a week. The names are kept in one browser, and can
+be saved to a file.
+
 ### A market Stellar lacks: perps
 
 Perps already run on Stellar: [Zenex](https://zenex-docs.pages.dev/) has an
@@ -545,8 +605,7 @@ don't enter this idea.
 ### Not started
 
 Checkout for the CLI, Put tokenized assets to work, Agent payments dashboard,
-Confidential token wallet, One update whole fleet, One contract a million
-deposit addresses, and the other two Wild ideas.
+Confidential token wallet, One update whole fleet, and the other two Wild ideas.
 
 ## How to run
 

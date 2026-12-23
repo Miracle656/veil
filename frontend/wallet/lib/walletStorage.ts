@@ -1,4 +1,5 @@
 import { forgetBlendDeposits } from './blendDeposits'
+import { forgetDeposits } from './depositsKept'
 import { forgetHome } from './homeSnapshot'
 import { WALLET_KEYS, getNetworkName, namespaceKey, namespacedStorageAdapter } from './network'
 import { forgetAllUnfinished } from './unfinishedTransfers'
@@ -92,11 +93,13 @@ export const spendingKeyKindSlot = () => `${namespaceKey('veil_signer_secret')}_
 /**
  * Remove the ACTIVE network's wallet identifiers only — the primitive behind
  * "Reset wallet". Because each key is namespaced, resetting one network cannot
- * touch the other's state. The numbers Home remembered for it go too.
+ * touch the other's state. The numbers Home remembered for it go too, and the
+ * names on its deposit addresses.
  */
 export function clearActiveNetworkWallet(): void {
   forgetHome()
   forgetBlendDeposits()
+  forgetDeposits()
   forgetAllUnfinished()
   for (const key of WALLET_KEYS) {
     walletLocal.removeItem(key)

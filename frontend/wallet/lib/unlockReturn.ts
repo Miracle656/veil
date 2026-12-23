@@ -28,8 +28,8 @@ export const UNLOCK_RETURN_KEY = 'veil_unlock_return'
 const PAGES: ReadonlySet<string> = new Set([
   '/activity', '/agent', '/assets', '/assets/usdy', '/bulk-payout', '/buy', '/cashout', '/dashboard', '/earn',
   '/invest', '/names', '/nfts', '/pay-per-use', '/perps', '/pools', '/privacy/send', '/privacy/unshield', '/receive',
-  '/receive/other-chain', '/send', '/settings', '/settings/agent', '/settings/allowances', '/settings/danger',
-  '/settings/fee-payer', '/settings/passkeys', '/settings/profile', '/settings/security', '/swap', '/vault',
+  '/receive/addresses', '/receive/other-chain', '/send', '/settings', '/settings/agent', '/settings/allowances',
+  '/settings/danger', '/settings/fee-payer', '/settings/passkeys', '/settings/profile', '/settings/security', '/swap', '/vault',
   '/veil-ians', '/withdraw', '/yield',
 ])
 /** A token's page is named by its asset code. */

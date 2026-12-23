@@ -50,6 +50,7 @@ import PerpsPage from '../../app/perps/page'
 import SendPage from '../../app/send/page'
 import SwapPage from '../../app/swap/page'
 import DefiFeaturePage from '../../app/defi/[feature]/page'
+import DepositAddressesPage from '../../app/receive/addresses/page'
 import OtherChainPage from '../../app/receive/other-chain/page'
 import ReceivePage from '../../app/receive/page'
 import { walletSession } from '../../lib/walletStorage'
@@ -116,6 +117,7 @@ async function openDirectly(page: React.ReactElement) {
 const pages: [string, () => Promise<React.ReactElement>, string][] = [
   ['Bring in USDC', async () => <OtherChainPage />, 'Real USDC, 1 to 100 at a time'],
   ['Receive', async () => <ReceivePage />, 'Bring USDC from Base.'],
+  ['Deposit addresses', async () => <DepositAddressesPage />, 'It works on the test network for now'],
   ['the DeFi overview', async () => <DefiPage />, 'Cross-chain takes real USDC, to Veil wallets'],
   ['Perps', async () => <PerpsPage />, 'Perps run on testnet only for now'],
   ['Cross-chain’s own page', () => DefiFeaturePage({ params: Promise.resolve({ feature: 'cross-chain' }) }), 'Which chains are open'],
