@@ -12,7 +12,8 @@ import { Address, Keypair, Networks, StrKey, scValToNative, xdr } from '@stellar
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets } from '../depositAddresses'
-import { DEPOSITS_CLOSED, payDepositAddress, type DepositPayment } from '../muxedPayment'
+import { DEPOSITS_CLOSED } from '../depositToPay'
+import { payDepositAddress, type DepositPayment } from '../muxedPayment'
 import { NETWORKS } from '../network'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 import { accountEntry, json, muxedIn, plainIn, readSent, simulateTransfer, times } from './fixtures/testnetPayment'

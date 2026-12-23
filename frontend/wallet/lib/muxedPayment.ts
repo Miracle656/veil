@@ -31,6 +31,7 @@ import { decodeMuxedContract } from '@veil/muxed-contract'
 import { assembleCall, mostItCosts } from '@veil/testnet-fees'
 
 import { depositAssets, depositsAreOpen, type DepositAsset } from './depositAddresses'
+import { DEPOSITS_CLOSED } from './depositToPay'
 import { EMPTY_TEST_WALLET_MESSAGE } from './horizonError'
 import { NETWORKS, type VeilNetworkName } from './network'
 import { ask, wait } from './rpcAsk'
@@ -220,16 +221,13 @@ export async function sendSigned({ hash, envelope }: Signed, why: (said: NotTake
     // Only the status and the result are read: the envelope in the answer holds the W address.
     const answer = (await question('getTransaction', { hash }, signal).catch(() => null)) as { status?: unknown; resultXdr?: string } | null
     if (answer?.status === 'SUCCESS') return
-    if (answer?.status === 'FAILED') throw why({ onLedger: answer.resultXdr })
+    if (answer?.status === 'FAILED') throw why({ onLedger: answer.resultXdr ?? '' })
     if (--left <= 0) throw why({ onSending })
   }
   throw notKnown()
 }
 
 // ── Send's payment ─────────────────────────────────────────────────────────
-
-/** Said wherever somebody would pay a deposit address from mainnet. */
-export const DEPOSITS_CLOSED = 'Deposit addresses work on the test network for now, so this one cannot be paid from mainnet.'
 
 const resultIn = (result: string | undefined): xdr.TransactionResult | undefined => {
   try {

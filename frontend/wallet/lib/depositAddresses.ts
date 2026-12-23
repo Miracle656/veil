@@ -254,12 +254,17 @@ export function takeOffDepositAddress(wallet: string, id: string): ChangedList {
  * name for it is not in it.
  */
 export function payLink(entry: DepositAddress, origin: string): string {
-  const query = new URLSearchParams({ n: getNetworkName() })
-  if (entry.asset) query.set('asset', entry.asset)
-  if (entry.amount !== null) query.set('amount', formatUnits(entry.amount))
-  if (entry.note) query.set('for', entry.note)
-  if (entry.fromLedger !== null) query.set('from', String(entry.fromLedger))
-  return `${origin}/pay/${entry.address}?${query}`
+  return `${origin}/pay/${entry.address}?${payQuery({ ...entry, network: getNetworkName() })}`
+}
+
+/** What readPayLink reads, written: for a pay link, and for Send (lib/depositToPay.ts). */
+export function payQuery({ network, asset, amount, note, fromLedger }: Pick<PayRequest, 'network' | 'asset' | 'amount' | 'note' | 'fromLedger'>): URLSearchParams {
+  const query = new URLSearchParams({ n: network })
+  if (asset) query.set('asset', asset)
+  if (amount !== null) query.set('amount', formatUnits(amount))
+  if (note) query.set('for', note)
+  if (fromLedger !== null) query.set('from', String(fromLedger))
+  return query
 }
 
 export interface PayRequest extends AskedFor {
