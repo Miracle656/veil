@@ -9,6 +9,8 @@
  * generic failure the screen would retry forever.
  */
 
+import { Keypair } from '@stellar/stellar-sdk';
+
 const store: Record<string, string> = {};
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -72,6 +74,30 @@ describe('offramp order access', () => {
       const { rememberActiveOrder, activeOrder } = require('../offramp');
       await rememberActiveOrder(ORDER_ID);
       await expect(activeOrder()).resolves.toEqual({ id: ORDER_ID });
+    });
+
+    it('saves the deposit hash beside the order once it is paid', async () => {
+      const { rememberActiveOrder, activeOrder } = require('../offramp');
+      await rememberActiveOrder(ORDER_ID, TOKEN, 'tx_deposit_hash_123');
+      await expect(activeOrder()).resolves.toEqual({
+        id: ORDER_ID,
+        token: TOKEN,
+        payHash: 'tx_deposit_hash_123',
+      });
+    });
+
+    it('reads a paid order stored before payHash existed', async () => {
+      store[ACTIVE_ORDER_KEY] = JSON.stringify({ id: ORDER_ID, token: TOKEN });
+      const { activeOrder } = require('../offramp');
+      await expect(activeOrder()).resolves.toEqual({ id: ORDER_ID, token: TOKEN });
+    });
+
+    it('stores an unpaid order without a payHash', async () => {
+      const { rememberActiveOrder, activeOrder } = require('../offramp');
+      await rememberActiveOrder(ORDER_ID, TOKEN);
+      const saved = await activeOrder();
+      expect(saved).toEqual({ id: ORDER_ID, token: TOKEN });
+      expect(saved).not.toHaveProperty('payHash');
     });
 
     it('has nothing to report when nothing is in flight', async () => {
@@ -145,7 +171,7 @@ describe('offramp order access', () => {
       const listener = jest.fn();
       const unsubscribe = subscribeDepositAddresses(listener);
 
-      const address1 = 'GBTEST1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234';
+      const address1 = Keypair.random().publicKey();
       await rememberDepositAddress(address1);
 
       expect(listener).toHaveBeenCalledTimes(1);
@@ -157,7 +183,7 @@ describe('offramp order access', () => {
       expect(listener).toHaveBeenCalledTimes(1);
 
       // Remembering a second address adds it to the front and notifies
-      const address2 = 'GBTEST9876543210ZYXWVUTSRQPONMLKJIHGFEDCBA4321';
+      const address2 = Keypair.random().publicKey();
       await rememberDepositAddress(address2);
       expect(listener).toHaveBeenCalledTimes(2);
       expect(listener).toHaveBeenCalledWith([address2, address1]);
@@ -166,7 +192,7 @@ describe('offramp order access', () => {
       unsubscribe();
 
       // After unsubscribe, no further notifications
-      const address3 = 'GBTEST0000000000AAAAAAAAAAAAAAAAAAAAAAAAAAAA0000';
+      const address3 = Keypair.random().publicKey();
       await rememberDepositAddress(address3);
       expect(listener).toHaveBeenCalledTimes(2);
     });

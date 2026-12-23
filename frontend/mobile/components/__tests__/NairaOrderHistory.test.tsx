@@ -1,0 +1,173 @@
+import React from 'react';
+
+import {
+  NairaOrderHistory,
+  buildNairaHistory,
+  plainOrderStatus,
+  type NairaHistoryItem,
+} from '../NairaOrderHistory';
+import type { PersistedNairaOrder } from '../../lib/nairaOrders';
+import type { PersistedBillOrder } from '../../lib/billOrders';
+
+jest.mock('../../hooks/useTheme', () => ({
+  useTheme: () => ({
+    colors: {
+      accent: '#FFD700',
+      onAccent: '#0F0F0F',
+      surface: '#111111',
+      surfaceMd: '#222222',
+      surfaceRaised: '#333333',
+      border: '#444444',
+      textPrimary: '#FFFFFF',
+      textMuted: '#AAAAAA',
+      textFaint: '#777777',
+      textStrong: '#FFFFFF',
+      positive: '#00D092',
+      danger: '#FF4D4D',
+    },
+  }),
+}));
+
+type Instance = {
+  props: Record<string, unknown>;
+  children: (Instance | string)[] | null;
+};
+type Renderer = {
+  act: (fn: () => Promise<void> | void) => Promise<void> | void;
+  create: (el: unknown) => {
+    root: {
+      findByProps: (p: object) => Instance;
+      findAllByProps: (p: object) => Instance[];
+    };
+    update: (el: unknown) => void;
+    unmount: () => void;
+  };
+};
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const renderer: Renderer = require('react-test-renderer');
+
+function allText(node: Instance): string {
+  return (node.children || [])
+    .map((c) => (typeof c === 'string' ? c : allText(c)))
+    .join(' ');
+}
+
+describe('NairaOrderHistory', () => {
+  it('merges naira and bill orders newest first', () => {
+    const naira: PersistedNairaOrder[] = [
+      { kind: 'cashout', orderId: 'c1', amountNGN: 5000, asset: 'usdc', status: 'settled', time: 100 },
+      { kind: 'buy', orderId: 'b1', amountNGN: 2000, asset: 'xlm', status: 'failed', time: 300 },
+    ];
+    const bills: PersistedBillOrder[] = [
+      {
+        orderId: 'bill1',
+        customerRef: 'ref',
+        category: 'airtime',
+        provider: 'MTN',
+        identifier: '00000000000',
+        amount: 1000,
+        asset: 'usdc',
+        status: 'completed',
+        time: 200,
+      },
+      {
+        orderId: 'bill2',
+        customerRef: 'ref',
+        category: 'electricity',
+        provider: 'IKEDC',
+        identifier: '00000000000',
+        amount: 4000,
+        asset: 'usdc',
+        status: 'pending',
+        time: 400,
+      },
+    ];
+
+    const merged = buildNairaHistory(naira, bills);
+    expect(merged.map((i) => [i.orderId, i.title])).toEqual([
+      ['bill2', 'Electricity'],
+      ['b1', 'Buy'],
+      ['bill1', 'Airtime'],
+      ['c1', 'Cash out'],
+    ]);
+  });
+
+  it('maps raw statuses to plain words', () => {
+    expect(plainOrderStatus('disbursed')).toEqual({ label: 'Completed', tone: 'done' });
+    expect(plainOrderStatus('refunded (failed)')).toEqual({ label: 'Refunded', tone: 'failed' });
+    expect(plainOrderStatus('expired')).toEqual({ label: 'Expired', tone: 'failed' });
+    expect(plainOrderStatus('cancelled')).toEqual({ label: 'Cancelled', tone: 'failed' });
+    expect(plainOrderStatus('initiated')).toEqual({ label: 'Pending', tone: 'pending' });
+    expect(plainOrderStatus('settlement_pending')).toEqual({ label: 'Pending', tone: 'pending' });
+  });
+
+  it('shows the rows and opens a receipt when a row is tapped', async () => {
+    const items: NairaHistoryItem[] = [
+      {
+        key: 'naira-cashout-c1',
+        title: 'Cash out',
+        amountNGN: 5000,
+        status: 'settled',
+        time: 1000,
+        kind: 'cashout',
+        orderId: 'c1',
+        bankName: 'Example Bank',
+        amountCrypto: 3.3,
+        asset: 'usdc',
+      },
+      {
+        key: 'bill-bill1',
+        title: 'Airtime',
+        amountNGN: 1000,
+        status: 'failed',
+        time: 2000,
+        kind: 'bill',
+        orderId: 'bill1',
+      },
+    ];
+
+    let tree: ReturnType<Renderer['create']> | undefined;
+    await renderer.act(async () => {
+      tree = renderer.create(<NairaOrderHistory loadOrders={async () => items} />);
+    });
+
+    const text = allText(tree!.root.findByProps({ testID: 'naira-order-history' }));
+    expect(text).toContain('Cash out');
+    expect(text).toContain('Airtime');
+    expect(text).toContain('Completed');
+    expect(text).toContain('Failed');
+
+    await renderer.act(async () => {
+      tree!.root.findByProps({ testID: 'naira-order-c1' }).props.onPress as () => void;
+      (tree!.root.findByProps({ testID: 'naira-order-c1' }).props.onPress as () => void)();
+    });
+
+    const receipt = allText(tree!.root.findByProps({ testID: 'naira-receipt' }));
+    expect(receipt).toContain('Example Bank');
+    expect(receipt).toContain('3.3 USDC');
+    expect(receipt).toContain('c1');
+
+    await renderer.act(async () => {
+      tree!.unmount();
+    });
+  });
+
+  it('reloads when refreshKey changes', async () => {
+    const loadOrders = jest.fn(async () => [] as NairaHistoryItem[]);
+    let tree: ReturnType<Renderer['create']> | undefined;
+    await renderer.act(async () => {
+      tree = renderer.create(<NairaOrderHistory loadOrders={loadOrders} refreshKey={0} />);
+    });
+    expect(loadOrders).toHaveBeenCalledTimes(1);
+
+    await renderer.act(async () => {
+      tree!.update(<NairaOrderHistory loadOrders={loadOrders} refreshKey={1} />);
+    });
+    expect(loadOrders).toHaveBeenCalledTimes(2);
+
+    await renderer.act(async () => {
+      tree!.unmount();
+    });
+  });
+});

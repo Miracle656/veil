@@ -383,6 +383,17 @@ export function PlusIcon({ size, color = 'currentColor', strokeWidth = 2.2 }: Ic
   );
 }
 
+/** History — a clock with a backwards arrow, for the full transaction list. */
+export function HistoryIcon({ size = DEFAULT_SIZE, color = 'currentColor', strokeWidth = DEFAULT_STROKE }: IconProps) {
+  return (
+    <Base size={size}>
+      <Path d="M3 12a9 9 0 1 0 2.6-6.3L3 8" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M3 3v5h5" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M12 7v5l3 2" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+    </Base>
+  );
+}
+
 /** Back chevron. */
 export function BackIcon({ size = 24, color = 'currentColor', strokeWidth = 2 }: IconProps) {
   return (

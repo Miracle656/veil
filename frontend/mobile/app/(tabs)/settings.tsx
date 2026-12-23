@@ -284,6 +284,7 @@ export default function SettingsScreen() {
     // screen does is worse than one that was always there.
     ...(!onTestnet && ninState !== 'unknown' ? [ninRow] : []),
     { key: 'fee-payer', title: 'Fee payer', subtitle: 'The account that pays network fees, and its balance', onPress: () => router.push('/settings/fee-payer') },
+    { key: 'transactions', title: 'Transaction history', subtitle: 'All your sends, receives, swaps and naira orders', onPress: () => router.push('/transactions') },
     { key: 'veil-name', title: 'Veil name', subtitle: 'Get paid by name instead of a 56-character address', onPress: () => router.push('/names') },
     { key: 'link-discord', title: 'Link Discord', subtitle: 'Prove this wallet is yours and get your roles in the Veil server', onPress: () => router.push('/link-discord') },
     { key: 'veil-ians', title: 'Veil-ians', subtitle: 'Twenty veiled figures, 5 USDC each, for name holders', onPress: () => router.push('/veil-ians') },
@@ -392,6 +393,7 @@ export default function SettingsScreen() {
             key={row.key}
             onPress={row.onPress}
             accessibilityRole="button"
+            accessibilityLabel={`${row.title}. ${row.subtitle}`}
             style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, pressed && styles.pressed]}
           >
             <View style={styles.rowText}>

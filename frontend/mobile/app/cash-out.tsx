@@ -48,8 +48,15 @@ import { getFeePayerAddress } from '../lib/activity';
 import { getWalletAddress } from '../lib/walletStore';
 import { loadHoldings, type Holding } from '../lib/holdings';
 import { errorMessage } from '../lib/errorMessage';
+import {
+  CASH_OUT_POLL_ERROR_NOTICE_AFTER,
+  isOrderExpired,
+  orderSecondsLeft,
+  payDisabledReason,
+} from '../lib/cashOutOrderState';
 import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
 import { consumeCashOutHandoff } from '../lib/cashOutHandoff';
+import { saveNairaOrder } from '../lib/nairaOrders';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
 import { useWallet } from '../components/WalletProvider';
@@ -161,6 +168,10 @@ export default function CashOutScreen() {
   const [copied, setCopied] = useState(false);
   const [bankQuery, setBankQuery] = useState('');
   const [payHash, setPayHash] = useState<string | null>(null);
+  /** Whether a status read has succeeded for the current order. */
+  const [statusReadSucceeded, setStatusReadSucceeded] = useState(false);
+  /** True after several poll failures in a row; never means the order failed. */
+  const [statusRefreshFailed, setStatusRefreshFailed] = useState(false);
   /**
    * What the wallet can actually send when it holds slightly less than the
    * order. The provider's rate rounds the order up (5.4 USDC against 5.3937967
@@ -192,6 +203,19 @@ export default function CashOutScreen() {
         deploy: wallet.deploy,
       });
       setPayHash(hash);
+      // Save the paid state beside the order so leaving the screen, or closing
+      // the app, cannot offer Pay for the same deposit a second time.
+      await rememberActiveOrder(order.id, order.accessToken, hash);
+      void saveNairaOrder({
+        kind: 'cashout',
+        orderId: order.id,
+        amountNGN: order.amountNGN,
+        amountCrypto: order.amountStableCoin,
+        asset: (order.coin || 'usdc').toLowerCase(),
+        status,
+        txHash: hash,
+        readToken: order.accessToken,
+      });
     } catch (err) {
       if (isPasskeyCancellation(err)) {
         // Dismissing the passkey leaves the order where it was, unpaid and
@@ -230,6 +254,8 @@ export default function CashOutScreen() {
     setSendableInstead(null);
     setCreatedAt(null);
     setSecondsLeft(null);
+    setStatusReadSucceeded(false);
+    setStatusRefreshFailed(false);
     setError(null);
     idempotencyKey.current = `veil_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     setStep('amount');
@@ -275,10 +301,24 @@ export default function CashOutScreen() {
     void (async () => {
       const saved = await activeOrder();
       if (!saved || !alive) return;
+      // Restore the saved deposit hash even before the status read returns, so
+      // a paid order never offers Pay again on return.
+      if (saved.payHash) setPayHash(saved.payHash);
       try {
         const live = await getOrderStatus(saved.id, saved.token);
         if (!alive) return;
+        setStatusReadSucceeded(true);
         setStatus(live.status);
+        void saveNairaOrder({
+          kind: 'cashout',
+          orderId: live.id,
+          amountNGN: live.amountNGN,
+          amountCrypto: live.amountStableCoin,
+          asset: 'usdc',
+          status: live.status,
+          // Omitted once the order has ended, so the stored token is dropped.
+          readToken: isTerminal(live.status) ? undefined : saved.token,
+        });
         if (isTerminal(live.status)) {
           setStep('done');
           void forgetActiveOrder();
@@ -441,6 +481,20 @@ export default function CashOutScreen() {
       setOrder(created);
       setStatus(created.status);
       setCreatedAt(Date.now());
+      setPayHash(null);
+      setSendableInstead(null);
+      setStatusReadSucceeded(true);
+      setStatusRefreshFailed(false);
+      void saveNairaOrder({
+        kind: 'cashout',
+        orderId: created.id,
+        amountNGN: created.amountNGN,
+        amountCrypto: created.amountStableCoin,
+        asset: (created.coin || 'usdc').toLowerCase(),
+        status: created.status,
+        bankName: verified.bankName || bankName(verified.bankCode),
+        readToken: created.accessToken,
+      });
       void rememberActiveOrder(created.id, created.accessToken);
       // So the activity feed can call this "Cashed out" rather than a transfer
       // to an unknown address.
@@ -466,14 +520,20 @@ export default function CashOutScreen() {
   // Poll while the order is in flight. The webhook is a push the backend might
   // have missed — a sleeping instance, a failed delivery — so the screen asks
   // rather than waits to be told.
+  const activeOrderId = order?.id;
+  const activeOrderToken = order?.accessToken;
   useEffect(() => {
-    if (step !== 'deposit' || !order) return;
+    if (step !== 'deposit' || !activeOrderId) return;
     let alive = true;
+    let consecutiveErrors = 0;
     let timer: ReturnType<typeof setInterval> | undefined;
     const tick = async () => {
       try {
-        const s = await getOrderStatus(order.id, order.accessToken);
+        const s = await getOrderStatus(activeOrderId, activeOrderToken);
         if (!alive) return;
+        consecutiveErrors = 0;
+        setStatusReadSucceeded(true);
+        setStatusRefreshFailed(false);
         setStatus(s.status);
         // The settled figures replace the quote as soon as the provider has
         // them: a payout follows what arrived, at the rate when it settled, so
@@ -483,6 +543,14 @@ export default function CashOutScreen() {
         setOrder((prev) =>
           prev ? { ...prev, amountStableCoin: s.amountStableCoin, amountNGN: s.amountNGN } : prev,
         );
+        void saveNairaOrder({
+          kind: 'cashout',
+          orderId: activeOrderId,
+          amountNGN: s.amountNGN,
+          amountCrypto: s.amountStableCoin,
+          asset: 'usdc',
+          status: s.status,
+        });
         if (isTerminal(s.status)) {
           setStep('done');
           void forgetActiveOrder();
@@ -503,8 +571,12 @@ export default function CashOutScreen() {
           }
           return;
         }
-        // Transient: the next tick tries again rather than showing an error
-        // over a screen that is otherwise correct.
+        // Transient: the next tick tries again. After a few failures in a row,
+        // say the status cannot be refreshed without calling the order failed.
+        consecutiveErrors += 1;
+        if (alive && consecutiveErrors >= CASH_OUT_POLL_ERROR_NOTICE_AFTER) {
+          setStatusRefreshFailed(true);
+        }
       }
     };
     void tick();
@@ -513,14 +585,11 @@ export default function CashOutScreen() {
       alive = false;
       if (timer) clearInterval(timer);
     };
-  }, [step, order]);
+  }, [step, activeOrderId, activeOrderToken]);
 
   useEffect(() => {
     if (step !== 'deposit' || createdAt === null) return;
-    const tick = () => {
-      const left = Math.max(0, 600 - Math.floor((Date.now() - createdAt) / 1000));
-      setSecondsLeft(left);
-    };
+    const tick = () => setSecondsLeft(orderSecondsLeft(createdAt));
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
@@ -539,6 +608,26 @@ export default function CashOutScreen() {
   // what swaps the POPULAR chips for the results panel.
   const query = bankQuery.trim().toLowerCase();
   const searching = query !== '';
+
+  // A deposit sent from another wallet, or by an older app version, has no hash
+  // here, but the provider's status shows that it arrived.
+  const paidRef =
+    payHash ?? (/bank queue|disbursed|settled/i.test(status) ? 'deposit-seen' : null);
+  const expired = isOrderExpired(secondsLeft, paidRef);
+  const payDisabled = payDisabledReason({
+    busy,
+    payHash: paidRef,
+    secondsLeft,
+    statusReadSucceeded,
+  });
+  const statusText = expired
+    ? 'Expired — no deposit arrived in time'
+    : payHash !== null &&
+        (status === 'initiated' ||
+          status.toLowerCase().includes('wallet worker') ||
+          isFailure(status))
+      ? 'USDC sent — processing your payout'
+      : describeStatus(status);
   // Matched on the short name too, so typing "kuda" finds "Kuda Microfinance
   // Bank" and "gt" finds GTBank.
   const filteredBanks = searching
@@ -900,12 +989,12 @@ export default function CashOutScreen() {
               {/* A ring, not a line of text. The window is the one thing on
                   this screen that runs out, and it should look like it is. */}
               <View style={styles.ring}>
-                <Text style={[styles.ringTime, secondsLeft !== null && secondsLeft < 120 && styles.ringUrgent]}>
+                <Text style={[styles.ringTime, (expired || (secondsLeft !== null && secondsLeft < 120)) && styles.ringUrgent]}>
                   {secondsLeft === null
                     ? '—'
                     : `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`}
                 </Text>
-                <Text style={styles.ringLabel}>left</Text>
+                <Text style={styles.ringLabel}>{expired ? 'expired' : 'left'}</Text>
               </View>
             </View>
 
@@ -926,8 +1015,20 @@ export default function CashOutScreen() {
             <View style={styles.rows}>
               <Row label="They receive" value={`≈ ₦${order.amountNGN.toLocaleString('en-US')}`} />
               <Row label="Rate" value={`₦${order.rate.toLocaleString('en-US')} / USDC`} />
-              <Row label="Status" value={describeStatus(status)} accent />
+              <Row label="Status" value={statusText} accent />
             </View>
+
+            {statusRefreshFailed ? (
+              <Text style={styles.hint}>
+                We cannot refresh this order&apos;s status right now. We will keep trying.
+              </Text>
+            ) : null}
+
+            {expired ? (
+              <Text style={styles.error}>
+                This order has expired. No deposit arrived in time.
+              </Text>
+            ) : null}
 
             <Text style={styles.hint}>
               Send less and the payout follows what actually arrives, proportionally.
@@ -938,11 +1039,11 @@ export default function CashOutScreen() {
                 as the quiet alternative rather than the only option. */}
             <Pressable
               onPress={() => payFromWallet()}
-              disabled={busy || payHash !== null}
+              disabled={payDisabled !== null}
               accessibilityRole="button"
               style={({ pressed }) => [
                 styles.primary,
-                (busy || payHash !== null) && styles.primaryDisabled,
+                payDisabled !== null && styles.primaryDisabled,
                 pressed && styles.pressed,
               ]}
             >
@@ -950,14 +1051,29 @@ export default function CashOutScreen() {
                 <ActivityIndicator color={colors.onAccent} />
               ) : (
                 <Text style={styles.primaryText}>
-                  {payHash
+                  {payDisabled === 'paid'
                     ? 'Sent — processing your payout'
-                    : `Pay ${order.amountStableCoin} USDC from this wallet`}
+                    : payDisabled === 'expired'
+                      ? 'Order expired'
+                      : payDisabled === 'checking'
+                        ? 'Checking order status…'
+                        : `Pay ${order.amountStableCoin} USDC from this wallet`}
                 </Text>
               )}
             </Pressable>
 
-            {sendableInstead !== null && payHash === null ? (
+            {expired ? (
+              <Pressable
+                onPress={cancelOrder}
+                disabled={busy}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.primary, busy && styles.primaryDisabled, pressed && styles.pressed]}
+              >
+                <Text style={styles.primaryText}>Start a new cash-out</Text>
+              </Pressable>
+            ) : null}
+
+            {sendableInstead !== null && paidRef === null && !expired ? (
               <Pressable
                 onPress={() => payFromWallet(sendableInstead)}
                 disabled={busy}
@@ -968,11 +1084,13 @@ export default function CashOutScreen() {
               </Pressable>
             ) : null}
 
-            <Pressable onPress={copyDeposit} accessibilityRole="button" style={styles.secondary}>
-              <Text style={styles.secondaryText}>I&apos;ll send it from elsewhere</Text>
-            </Pressable>
+            {!expired ? (
+              <Pressable onPress={copyDeposit} accessibilityRole="button" style={styles.secondary}>
+                <Text style={styles.secondaryText}>I&apos;ll send it from elsewhere</Text>
+              </Pressable>
+            ) : null}
 
-            {payHash === null ? (
+            {paidRef === null && !expired ? (
               <Pressable
                 onPress={cancelOrder}
                 disabled={busy}
@@ -988,11 +1106,23 @@ export default function CashOutScreen() {
         {!mainnetOnly && step === 'done' && (
           <>
             <View style={styles.hairlineCard}>
-              <Text style={styles.eyebrow}>{isFailure(status) ? 'NOT COMPLETED' : 'PAID OUT'}</Text>
+              <Text style={styles.eyebrow}>
+                {!isFailure(status)
+                  ? 'PAID OUT'
+                  : status.toLowerCase().includes('refund')
+                    ? 'REFUNDED'
+                    : payHash !== null
+                      ? 'BEING CHECKED'
+                      : 'NOT COMPLETED'}
+              </Text>
               <Text style={[styles.moneyLarge, isFailure(status) ? styles.failed : styles.settled]}>
                 {isFailure(status) ? '—' : `₦${(order?.amountNGN ?? 0).toLocaleString('en-US')}`}
               </Text>
-              <Text style={styles.hint}>{describeStatus(status)}</Text>
+              <Text style={styles.hint}>
+                {payHash !== null && isFailure(status) && !status.toLowerCase().includes('refund')
+                  ? 'Your deposit was sent. We are checking the payout — check Activity or your bank alerts.'
+                  : describeStatus(status)}
+              </Text>
             </View>
 
             {/* A bare figure is not a receipt. This is the last thing the user

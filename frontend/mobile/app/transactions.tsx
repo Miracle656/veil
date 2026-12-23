@@ -8,6 +8,7 @@ import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
 import { FlowHeader } from '../components/FlowHeader';
 import ActivityFeed, { type ActivityFilter } from '../components/ActivityFeed';
+import { NairaOrderHistory } from '../components/NairaOrderHistory';
 import { TxDetailSheet } from '../components/TxDetailSheet';
 import { hydrateActivityFeed, type TxRecord } from '../lib/activityFeed';
 import { loadHorizonActivityPage } from '../lib/horizonActivity';
@@ -19,11 +20,14 @@ import { getNetwork } from '../lib/network';
  * 3-row Activity preview. On testnet it (re)loads straight from Horizon; on
  * mainnet it shows the shared store already populated by Wraith.
  */
-const TABS: { key: ActivityFilter; label: string }[] = [
+type HistoryFilter = ActivityFilter | 'naira';
+
+const TABS: { key: HistoryFilter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'sent', label: 'Sent' },
   { key: 'received', label: 'Received' },
   { key: 'swaps', label: 'Swaps' },
+  { key: 'naira', label: 'Naira' },
 ];
 
 export default function TransactionsScreen() {
@@ -32,7 +36,8 @@ export default function TransactionsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedTx, setSelectedTx] = useState<TxRecord | null>(null);
-  const [filter, setFilter] = useState<ActivityFilter>('all');
+  const [filter, setFilter] = useState<HistoryFilter>('all');
+  const [nairaRefreshKey, setNairaRefreshKey] = useState(0);
   // 'error' keeps the control on screen as a retry; the rows already loaded
   // are never touched by a failed page.
   const [older, setOlder] = useState<'idle' | 'loading' | 'error'>('idle');
@@ -102,6 +107,8 @@ export default function TransactionsScreen() {
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await load();
+    // A pull-to-refresh on the Naira tab re-checks its pending orders too.
+    setNairaRefreshKey((k) => k + 1);
     setRefreshing(false);
   }, [load]);
 
@@ -136,10 +143,14 @@ export default function TransactionsScreen() {
           })}
         </View>
 
-        <ActivityFeed filter={filter} loading={loading} onSelectTx={handleSelectTx} />
+        {filter === 'naira' ? (
+          <NairaOrderHistory refreshKey={nairaRefreshKey} />
+        ) : (
+          <ActivityFeed filter={filter} loading={loading} onSelectTx={handleSelectTx} />
+        )}
 
         {/* End of the list, below the rows — never in the tab row above. */}
-        {older === 'error' ? (
+        {filter === 'naira' ? null : older === 'error' ? (
           <View style={styles.olderBox}>
             <Text style={styles.olderError}>Couldn&apos;t load older transactions.</Text>
             <Pressable
@@ -164,7 +175,7 @@ export default function TransactionsScreen() {
           </Pressable>
         ) : null}
 
-        {isContractWallet ? (
+        {isContractWallet && filter !== 'naira' ? (
           <Text style={styles.olderNote}>
             Transfers sent straight to this smart wallet by someone else are kept by the network for
             a short time, so older ones may be missing here.
@@ -183,7 +194,7 @@ const createStyles = (colors: ThemeColors) =>
     screen: { flex: 1, backgroundColor: colors.background },
     header: { paddingHorizontal: 24, paddingTop: 16 },
     body: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: 40 },
-    tabs: { flexDirection: 'row', gap: 8, marginBottom: 16 },
+    tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
     tab: {
       paddingHorizontal: 14,
       paddingVertical: 7,

@@ -1,11 +1,7 @@
 import React from 'react';
+import { Keypair } from '@stellar/stellar-sdk';
 import type { TxRecord } from '../../lib/activityFeed';
-import {
-  rememberDepositAddress,
-  subscribeDepositAddresses,
-  knownDepositAddresses,
-  OFFRAMP_DEPOSIT_ADDRESSES_KEY,
-} from '../../lib/offramp';
+import { rememberDepositAddress } from '../../lib/offramp';
 import ActivityFeed from '../ActivityFeed';
 
 const store: Record<string, string> = {};
@@ -78,17 +74,19 @@ function allText(node: Instance): string {
 }
 
 describe('ActivityFeed live deposit address updates', () => {
-  const TEST_DESTINATION = 'GBAUTO11111111111111111111111111111111111111111111111111TEST';
+  let testDestination: string;
 
   beforeEach(() => {
     for (const k of Object.keys(store)) delete store[k];
+    // A fresh made-up address for every test run; never a real account.
+    testDestination = Keypair.random().publicKey();
     mockTransactions = [
       {
         id: 'tx_cashout_test_1',
         type: 'sent',
         amount: '50',
         asset: 'USDC',
-        counterparty: TEST_DESTINATION,
+        counterparty: testDestination,
         timestamp: Math.floor(Date.now() / 1000),
       },
     ];
@@ -108,7 +106,7 @@ describe('ActivityFeed live deposit address updates', () => {
 
     // Remember the deposit address (simulating cash-out payment completion in another screen)
     await renderer.act(async () => {
-      await rememberDepositAddress(TEST_DESTINATION);
+      await rememberDepositAddress(testDestination);
     });
 
     // Without remounting, the subscription updates the row to "Cashed out"
@@ -133,6 +131,6 @@ describe('ActivityFeed live deposit address updates', () => {
     });
 
     // Remembering an address after unmount should not throw or cause unmounted errors
-    await expect(rememberDepositAddress('GBUNMOUNTED111111111111111111111111111111111111111111TEST')).resolves.not.toThrow();
+    await expect(rememberDepositAddress(Keypair.random().publicKey())).resolves.not.toThrow();
   });
 });

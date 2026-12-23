@@ -13,3 +13,18 @@ export function consumeCashOutHandoff(): CashOutIntent | null {
   pending = null;
   return intent;
 }
+
+/**
+ * Store the intent before navigation. Testnet deliberately has no cash-out
+ * hand-off; the chat renders an explanatory note instead of a button.
+ */
+export function openCashOutHandoff(
+  intent: CashOutIntent,
+  networkName: 'mainnet' | 'testnet',
+  navigate: () => void,
+): boolean {
+  if (networkName !== 'mainnet') return false;
+  setCashOutHandoff(intent);
+  navigate();
+  return true;
+}

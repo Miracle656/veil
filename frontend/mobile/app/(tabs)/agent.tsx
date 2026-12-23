@@ -40,6 +40,7 @@ import { threadBottomInset } from '../../lib/agentComposer';
 import { ArrowUpIcon, BackIcon } from '../../components/icons';
 import { VeilLogo } from '../../components/VeilLogo';
 import {
+  createCashOutMessage,
   describeSubmissionError,
   proposalRefusal,
   nextMessageId,
@@ -57,6 +58,8 @@ import { getPasskeyId, getSignerSecret, getWalletAddress } from '../../lib/walle
 import { useTheme } from '../../hooks/useTheme';
 import type { ThemeColors } from '../../lib/theme';
 import { fontFamily } from '../../theme/typography';
+import { formatNaira } from '../../lib/billFlow';
+import { openCashOutHandoff } from '../../lib/cashOutHandoff';
 
 /**
  * Agent chat (`/agent`) — the assistant can read, explain, and *propose*, but it
@@ -173,12 +176,7 @@ export default function AgentScreen() {
       // A cash-out is only ever a hand-off: the bank, the identity check and
       // the order all stay on the Cash out screen.
       if (reply.cashOutIntent && !reply.pendingTxXdr) {
-        appendMessage({
-          id: nextMessageId('cashout'),
-          kind: 'cashout',
-          text: reply.response,
-          intent: reply.cashOutIntent,
-        });
+        appendMessage(createCashOutMessage(reply.response, reply.cashOutIntent));
         return;
       }
 
@@ -621,11 +619,31 @@ function SwapHandoff({ intent }: { intent: { from: string; to: string; amount?: 
  */
 function CashOutHandoff({ intent }: { intent: import('../../lib/agentMessages').CashOutIntent }) {
   const router = useRouter();
+  const { networkName } = useNetwork();
+  const { colors } = useTheme();
+
+  if (networkName !== 'mainnet') {
+    return (
+      <Text
+        style={{
+          marginTop: 10,
+          color: colors.textMuted,
+          fontFamily: fontFamily.body,
+          fontSize: 13,
+        }}
+      >
+        Cash out is available on mainnet only.
+      </Text>
+    );
+  }
+
   return (
     <View style={{ marginTop: 10 }}>
       <Button
-        label={`Open Cash out · ₦${intent.amountNGN.toLocaleString('en-US')}`}
-        onPress={() => router.push('/cash-out')}
+        label={`Open Cash out · ${formatNaira(intent.amountNGN)}`}
+        onPress={() =>
+          openCashOutHandoff(intent, networkName, () => router.push('/cash-out'))
+        }
       />
     </View>
   );
