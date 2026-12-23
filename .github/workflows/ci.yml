@@ -67,15 +67,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # rustsec/audit-check was archived and declared EOL on 2026-12-14.
-      # Stable toolchain + rust-cache so cargo-audit is cached across runs.
+      # Install cargo-audit directly via the stable toolchain (same pin used
+      # by the contracts job) rather than relying on a third-party composite.
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          cache-targets: false
       - name: Install cargo-audit
-        run: cargo install cargo-audit
+        run: cargo install cargo-audit --locked
       - name: Run cargo audit
-        # --file runs from the repo root, bypassing contracts/rust-toolchain.toml
+        working-directory: contracts
         run: |
           # RUSTSEC-2026-0009 (time <0.3.47, DoS via RFC 2822 parse recursion):
           # `time` is a host/dev-only dependency — it is NOT in the wasm32 build
@@ -83,7 +81,7 @@ jobs:
           # so the parsing path is unreachable in the deployed contract. Patching
           # forward pulls time-macros, which raises the MSRV to Rust 1.88 and
           # breaks the pinned 1.85 reproducible build.
-          cargo audit --file contracts/Cargo.lock --ignore RUSTSEC-2026-0009
+          cargo audit --ignore RUSTSEC-2026-0009
 
   contracts:
     name: Rust contracts — build & test

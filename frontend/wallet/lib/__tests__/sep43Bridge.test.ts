@@ -1,10 +1,10 @@
 import {
-  ALLOWED_ORIGINS,
   VEIL_PROTOCOL,
   describeRequest,
   errorMessage,
   extractMessage,
   extractPayload,
+  getAllowedBridgeOrigins,
   isBridgeMessage,
   isAllowedBridgeOrigin,
   parseBridgeMessage,
@@ -140,28 +140,38 @@ describe('parseBridgeMessage', () => {
 // ── isAllowedBridgeOrigin ────────────────────────────────────────────────────
 
 describe('isAllowedBridgeOrigin', () => {
-  it('allows every listed origin', () => {
-    for (const origin of ALLOWED_ORIGINS) {
+  it('allows every registered app origin', () => {
+    for (const origin of getAllowedBridgeOrigins()) {
       expect(isAllowedBridgeOrigin(origin)).toBe(true)
     }
   })
 
-  it('rejects the apex domain (not in ALLOWED_ORIGINS)', () => {
+  it('allows the stakesync and xebra production origins', () => {
+    expect(isAllowedBridgeOrigin('https://usestakesync.xyz')).toBe(true)
+    expect(isAllowedBridgeOrigin('https://xebra.exchange')).toBe(true)
+  })
+
+  it('rejects Veil\'s own domain (not a dApp)', () => {
+    expect(isAllowedBridgeOrigin('https://app.useveilapp.xyz')).toBe(false)
     expect(isAllowedBridgeOrigin('https://useveilapp.xyz')).toBe(false)
   })
 
   it('rejects look-alikes and variations', () => {
-    expect(isAllowedBridgeOrigin('https://app.useveilapp.xyz.evil.com')).toBe(false)
-    expect(isAllowedBridgeOrigin('http://app.useveilapp.xyz')).toBe(false)
-    expect(isAllowedBridgeOrigin('https://app.useveilapp.xyz:8443')).toBe(false)
+    expect(isAllowedBridgeOrigin('https://usestakesync.xyz.evil.com')).toBe(false)
+    expect(isAllowedBridgeOrigin('http://usestakesync.xyz')).toBe(false)
+    expect(isAllowedBridgeOrigin('https://usestakesync.xyz:8443')).toBe(false)
     expect(isAllowedBridgeOrigin('')).toBe(false)
     expect(isAllowedBridgeOrigin('null')).toBe(false)
   })
 
   it('allows localhost in dev mode only', () => {
     expect(isAllowedBridgeOrigin('http://localhost:3000', true)).toBe(true)
-    expect(isAllowedBridgeOrigin('http://localhost', true)).toBe(true)
-    expect(isAllowedBridgeOrigin('http://localhost:3000', false)).toBe(false)
+    // localhost:3000 is also registered as a test app origin, so it is
+    // allowed even without dev mode.
+    expect(isAllowedBridgeOrigin('http://localhost:3000', false)).toBe(true)
+    // A port not registered in any app is dev-only.
+    expect(isAllowedBridgeOrigin('http://localhost:9999', false)).toBe(false)
+    expect(isAllowedBridgeOrigin('http://localhost:9999', true)).toBe(true)
     expect(isAllowedBridgeOrigin('https://localhost:3000', true)).toBe(true)
   })
 
@@ -171,21 +181,26 @@ describe('isAllowedBridgeOrigin', () => {
   })
 })
 
-// ── ALLOWED_ORIGINS list ─────────────────────────────────────────────────────
+// ── getAllowedBridgeOrigins ───────────────────────────────────────────────────
 
-describe('ALLOWED_ORIGINS list', () => {
-  it('contains only https origins', () => {
-    for (const o of ALLOWED_ORIGINS) {
-      expect(o).toMatch(/^https:\/\//)
+describe('getAllowedBridgeOrigins', () => {
+  it('contains only https origins or registered localhost test origins', () => {
+    for (const o of getAllowedBridgeOrigins()) {
+      // Registered test apps may use localhost http origins.
+      const isHttps = o.startsWith('https://')
+      const isLocalhost = /^https?:\/\/localhost(:\d+)?$/.test(o)
+      expect(isHttps || isLocalhost).toBe(true)
     }
   })
 
-  it('does not include the apex domain', () => {
-    expect(ALLOWED_ORIGINS).not.toContain('https://useveilapp.xyz')
+  it('does not include Veil\'s own domain', () => {
+    expect(getAllowedBridgeOrigins()).not.toContain('https://app.useveilapp.xyz')
+    expect(getAllowedBridgeOrigins()).not.toContain('https://useveilapp.xyz')
   })
 
-  it('includes the app subdomain', () => {
-    expect(ALLOWED_ORIGINS).toContain('https://app.useveilapp.xyz')
+  it('includes at least one registered app origin', () => {
+    expect(getAllowedBridgeOrigins().length).toBeGreaterThan(0)
+    expect(getAllowedBridgeOrigins()).toContain('https://usestakesync.xyz')
   })
 })
 

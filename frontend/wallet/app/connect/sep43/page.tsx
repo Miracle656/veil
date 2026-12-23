@@ -10,8 +10,9 @@
  *
  * What this page does
  * ───────────────────
- * 1. On mount it sends `{ veil: 1, type: 'ready' }` to `window.opener` at the
- *    requester's origin, telling the adapter we are listening.
+ * 1. On mount it sends `{ veil: 1, type: 'ready' }` to `window.opener` at every
+ *    registered dApp origin (from CONNECT_APPS / CONNECT_TEST_APPS), telling the
+ *    adapter we are listening.
  * 2. It waits for one `{ veil: 1, type: 'request', … }` message.
  * 3. It shows the user what they are approving (address share, transaction
  *    sign, auth-entry sign, or message sign) and blocks until they act.
@@ -20,17 +21,20 @@
  *
  * Security
  * ────────
- * - Only origins in `ALLOWED_ORIGINS` (lib/sep43Bridge.ts) may send requests
- *   and receive replies. In development, localhost origins are also accepted.
+ * - Only origins registered in CONNECT_APPS / CONNECT_TEST_APPS may send
+ *   requests and receive replies. In development, localhost origins are also
+ *   accepted.
  * - The request must come from `window.opener` (`event.source === opener`).
  * - Both checks happen before anything is parsed or shown.
+ * - A request for a different network is refused with an error.
+ * - For signAuthEntry, the entry's credential address must match this wallet.
  * - Nothing is signed without an explicit user tap — no auto-approve.
  */
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
 import {
-  ALLOWED_ORIGINS,
+  getAllowedBridgeOrigins,
   VEIL_PROTOCOL,
   describeRequest,
   errorMessage,
@@ -47,7 +51,7 @@ import { buildSignAuthEntry, canSignAsWallet, getFeePayerKeypair } from '@/lib/p
 import { walletSession } from '@/lib/walletStorage'
 import { getNetwork, getNetworkName } from '@/lib/network'
 import {
-  Account,
+  Address,
   Contract,
   Keypair,
   Operation,
@@ -70,6 +74,71 @@ type Phase =
   | 'no-opener' // window.opener is null — opened directly, not via adapter
   | 'bad-origin'// request from a disallowed origin
   | 'error'     // unexpected error
+
+/**
+ * Details decoded from the transaction or auth entry XDR for display.
+ * Any field may be null if the XDR cannot be decoded or the information is
+ * not present.
+ */
+export type TxDetails = {
+  contract: string | null
+  fn: string | null
+}
+
+/**
+ * Decode a transaction or auth entry XDR into display details.
+ * Returns null for each field we cannot read rather than throwing.
+ */
+export function decodeTxDetails(xdrString: string, isAuthEntry: boolean): TxDetails {
+  try {
+    if (isAuthEntry) {
+      const entry = xdr.SorobanAuthorizationEntry.fromXDR(xdrString, 'base64')
+      const inv = entry.rootInvocation()
+      const fn = inv.function()
+      if (fn.switch().name === 'sorobanAuthorizedFunctionTypeContractFn') {
+        const call = fn.contractFn()
+        return {
+          contract: Address.fromScAddress(call.contractAddress()).toString(),
+          fn: call.functionName().toString(),
+        }
+      }
+      return { contract: null, fn: null }
+    }
+
+    const network = getNetwork()
+    const tx = TransactionBuilder.fromXDR(xdrString, network.networkPassphrase)
+    const op = (tx as any).operations?.[0]
+    if (!op || op.type !== 'invokeHostFunction') return { contract: null, fn: null }
+
+    const ihf = op as Operation.InvokeHostFunction
+    const func = ihf.func
+    if (func.switch().name !== 'hostFunctionTypeInvokeContract') return { contract: null, fn: null }
+    const call = func.invokeContract()
+    return {
+      contract: Address.fromScAddress(call.contractAddress()).toString(),
+      fn: call.functionName().toString(),
+    }
+  } catch {
+    return { contract: null, fn: null }
+  }
+}
+
+/**
+ * Check whether the auth entry's credential address matches the wallet.
+ * Returns the mismatch address when the entry belongs to a different account.
+ */
+export function authEntryOwner(entryXdr: string): string | null {
+  try {
+    const entry = xdr.SorobanAuthorizationEntry.fromXDR(entryXdr, 'base64')
+    const creds = entry.credentials()
+    if (creds.switch().value !== xdr.SorobanCredentialsType.sorobanCredentialsAddress().value) {
+      return null
+    }
+    return Address.fromScAddress(creds.address().address()).toString()
+  } catch {
+    return null
+  }
+}
 
 // ── Shell ──────────────────────────────────────────────────────────────────
 
@@ -115,7 +184,8 @@ function Mono({ children }: { children: React.ReactNode }) {
 
 /**
  * Sign an XDR transaction with the wallet's passkey (for auth entries) and the
- * fee-payer key (for the transaction envelope). Returns the signed XDR.
+ * fee-payer key (for the transaction envelope). Returns the signed XDR and
+ * optionally submits it when `submit` is true.
  *
  * The flow mirrors walletInvoke.ts:
  *  1. Parse the transaction from XDR.
@@ -123,9 +193,12 @@ function Mono({ children }: { children: React.ReactNode }) {
  *  3. Sign each auth entry's HashIdPreimage with the passkey.
  *  4. Re-simulate in enforce mode for the correct footprint.
  *  5. Assemble and sign with the fee-payer key.
- *  6. Return the signed XDR (without submitting).
+ *  6. If submit is true, send and wait for confirmation.
  */
-async function signTransactionXdr(xdrString: string): Promise<{ signedTxXdr: string; signerAddress: string }> {
+async function signTransactionXdr(
+  xdrString: string,
+  submit: boolean,
+): Promise<{ signedTxXdr: string; signerAddress: string; submitted?: { ok: boolean; kind?: string }; hash?: string }> {
   const network = getNetwork()
   const feePayer = getFeePayerKeypair()
   const rpc = new SorobanRpc.Server(network.rpcUrl)
@@ -214,15 +287,51 @@ async function signTransactionXdr(xdrString: string): Promise<{ signedTxXdr: str
   const assembled = SorobanRpc.assembleTransaction(signedTxBuilder, sim2).build()
   assembled.sign(feePayer)
 
-  return { signedTxXdr: assembled.toXDR(), signerAddress: walletAddress }
+  if (!submit) {
+    return { signedTxXdr: assembled.toXDR(), signerAddress: walletAddress }
+  }
+
+  // Submit and wait for confirmation.
+  const sendResult = await rpc.sendTransaction(assembled)
+  if (sendResult.status === 'ERROR') {
+    return {
+      signedTxXdr: assembled.toXDR(),
+      signerAddress: walletAddress,
+      submitted: { ok: false, kind: 'error' },
+      hash: sendResult.hash,
+    }
+  }
+
+  for (let i = 0; i < 30; i++) {
+    let txResult: SorobanRpc.Api.GetTransactionResponse | null
+    try {
+      txResult = await rpc.getTransaction(sendResult.hash)
+    } catch {
+      txResult = null
+    }
+    if (txResult !== null && txResult.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+      return {
+        signedTxXdr: assembled.toXDR(),
+        signerAddress: walletAddress,
+        submitted: { ok: txResult.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS },
+        hash: sendResult.hash,
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+  }
+
+  return {
+    signedTxXdr: assembled.toXDR(),
+    signerAddress: walletAddress,
+    submitted: { ok: false, kind: 'offline' },
+    hash: sendResult.hash,
+  }
 }
 
 /**
- * Sign a Soroban auth entry XDR. Returns the WebAuthn signature as base64.
- *
- * The entry's preimage is hashed with the network passphrase and then signed
- * with the wallet's passkey, exactly as walletInvoke.ts does for entries in a
- * full transaction.
+ * Sign a Soroban auth entry XDR. The entry's credential address must match
+ * the current wallet; throws when it belongs to a different account.
+ * Returns the signed auth entry as base64.
  */
 async function signAuthEntryXdr(entryXdr: string): Promise<{ signedAuthEntry: string; signerAddress: string }> {
   const network = getNetwork()
@@ -232,6 +341,12 @@ async function signAuthEntryXdr(entryXdr: string): Promise<{ signedAuthEntry: st
   const entry = xdr.SorobanAuthorizationEntry.fromXDR(entryXdr, 'base64')
   const latestLedger = await rpc.getLatestLedger()
   const validUntilLedger = latestLedger.sequence + 100
+
+  // Verify the entry belongs to this wallet before signing.
+  const entryAddress = authEntryOwner(entryXdr)
+  if (entryAddress && walletAddress && entryAddress !== walletAddress) {
+    throw new Error(`This auth entry is for ${entryAddress}, not for this wallet (${walletAddress}).`)
+  }
 
   const networkIdBytes = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(network.networkPassphrase)),
@@ -280,9 +395,10 @@ async function signAuthEntryXdr(entryXdr: string): Promise<{ signedAuthEntry: st
 
 /**
  * Sign a free-form message with the wallet passkey. The message is hashed with
- * SHA-256 and that hash is used as the WebAuthn challenge. Returns base64.
+ * SHA-256 and that hash is used as the WebAuthn challenge.
+ * Returns `signature` (the field the adapter reads) as base64.
  */
-async function signMessageWithPasskey(message: string): Promise<{ signedMessage: string; signerAddress: string }> {
+async function signMessageWithPasskey(message: string): Promise<{ signature: string; signerAddress: string }> {
   const walletAddress = walletSession.getItem('invisible_wallet_address') ?? ''
   const msgBytes = new TextEncoder().encode(message)
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', msgBytes))
@@ -301,7 +417,7 @@ async function signMessageWithPasskey(message: string): Promise<{ signedMessage:
   }
 
   return {
-    signedMessage: Buffer.from(JSON.stringify(sigObj)).toString('base64'),
+    signature: Buffer.from(JSON.stringify(sigObj)).toString('base64'),
     signerAddress: walletAddress,
   }
 }
@@ -315,6 +431,7 @@ function Sep43Bridge() {
   const [sourceRef, setSourceRef] = useState<Window | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
   const [finishText, setFinishText] = useState<string | null>(null)
+  const [txDetails, setTxDetails] = useState<TxDetails | null>(null)
   const isDev = process.env.NODE_ENV !== 'production'
 
   // Reply helper — sends a message back to the opener at the recorded origin.
@@ -385,19 +502,48 @@ function Sep43Bridge() {
       accepted = true
       clearTimeout(timer)
 
+      // Refuse a request for a different network immediately.
+      const walletNetwork = getNetworkName()
+      if (parsed.request.network !== walletNetwork) {
+        try {
+          opener.postMessage(
+            errorMessage(
+              parsed.request.id,
+              -5,
+              `This wallet is on ${walletNetwork}, not ${parsed.request.network}.`,
+            ),
+            event.origin,
+          )
+        } catch { /* ignore */ }
+        setErrorText(`This wallet is on ${walletNetwork}. The request was for ${parsed.request.network}.`)
+        setPhase('error')
+        return
+      }
+
       setOrigin(event.origin)
       setSourceRef(opener)
       setRequest(parsed.request)
+
+      // Decode transaction/auth-entry details for display.
+      const method = parsed.request.method
+      if (method === 'sign' || method === 'signAuthEntry') {
+        const payload = extractPayload(parsed.request.params)
+        if (payload) {
+          setTxDetails(decodeTxDetails(payload, method === 'signAuthEntry'))
+        }
+      }
+
       setPhase('prompt')
     }
 
     window.addEventListener('message', onMessage)
 
-    // Send 'ready' to every allowed origin so the adapter knows we're alive.
-    // The adapter checks event.source and event.origin before trusting it.
+    // Send 'ready' to every registered dApp origin so the adapter knows we are
+    // listening. The adapter verifies event.source and event.origin before
+    // trusting the reply.
     const origins = isDev
-      ? [...ALLOWED_ORIGINS, 'http://localhost:3000']
-      : [...ALLOWED_ORIGINS]
+      ? [...getAllowedBridgeOrigins(), 'http://localhost:3000']
+      : [...getAllowedBridgeOrigins()]
     for (const o of origins) {
       try { opener.postMessage(readyMessage(), o) } catch { /* not that origin */ }
     }
@@ -428,8 +574,14 @@ function Sep43Bridge() {
         case 'sign': {
           const payload = extractPayload(request.params)
           if (!payload) throw new Error('Missing transaction XDR in request')
-          const signed = await signTransactionXdr(payload)
-          result = { blob: signed.signedTxXdr, address: signed.signerAddress }
+          const submit = request.params.submit === true
+          const signed = await signTransactionXdr(payload, submit)
+          result = {
+            blob: signed.signedTxXdr,
+            address: signed.signerAddress,
+            ...(signed.hash !== undefined ? { hash: signed.hash } : {}),
+            ...(signed.submitted !== undefined ? { submitted: signed.submitted } : {}),
+          }
           break
         }
 
@@ -445,7 +597,8 @@ function Sep43Bridge() {
           const message = extractMessage(request.params)
           if (!message) throw new Error('Missing message in request')
           const signed = await signMessageWithPasskey(message)
-          result = { signedMessage: signed.signedMessage, address: signed.signerAddress }
+          // The adapter reads `result.signature` for signMessage.
+          result = { signature: signed.signature, address: signed.signerAddress }
           break
         }
 
@@ -589,10 +742,24 @@ function Sep43Bridge() {
       )}
 
       {(request.method === 'sign' || request.method === 'signAuthEntry') && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-          <p style={{ fontSize: '0.8rem', opacity: 0.6 }}>Network</p>
-          <Mono>{networkName} ({request.network})</Mono>
-        </div>
+        <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+            <p style={{ fontSize: '0.8rem', opacity: 0.6 }}>Network</p>
+            <Mono>{networkName} ({request.network})</Mono>
+          </div>
+          {txDetails?.contract && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+              <p style={{ fontSize: '0.8rem', opacity: 0.6 }}>Contract</p>
+              <Mono>{txDetails.contract}</Mono>
+            </div>
+          )}
+          {txDetails?.fn && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+              <p style={{ fontSize: '0.8rem', opacity: 0.6 }}>Function</p>
+              <Mono>{txDetails.fn}</Mono>
+            </div>
+          )}
+        </>
       )}
 
       {request.method === 'signMessage' && extractMessage(request.params) && (

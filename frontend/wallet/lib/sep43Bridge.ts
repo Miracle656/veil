@@ -24,26 +24,37 @@
  *
  * Security notes
  * ──────────────
- * The only origins the bridge will accept requests from are the ones in
- * ALLOWED_ORIGINS. `event.source` is compared against the popup handle
- * the adapter kept after `window.open`, and `event.origin` is compared here.
- * Both checks are required: `origin` alone does not prove the sender is the
- * direct opener; `source` alone would allow any frame on the right origin.
+ * The only origins the bridge will accept requests from are the ones registered
+ * in CONNECT_APPS and CONNECT_TEST_APPS (lib/connect.ts). `event.source` is
+ * compared against the popup handle the adapter kept after `window.open`, and
+ * `event.origin` is compared here. Both checks are required: `origin` alone
+ * does not prove the sender is the direct opener; `source` alone would allow
+ * any frame on the right origin.
  *
  * Nothing here is a window and nothing reads `process.env`, so it is safe to
  * import in tests without a DOM.
  */
+
+import { CONNECT_APPS, CONNECT_TEST_APPS } from './connect'
 
 export const VEIL_PROTOCOL = 1
 
 /** Marker on every message either side sends. */
 export const VEIL_MSG_KEY = 'veil' as const
 
-/** Origins that may open the bridge and receive signed results. */
-export const ALLOWED_ORIGINS: readonly string[] = [
-  'https://app.useveilapp.xyz',
-  'https://www.useveilapp.xyz',
-]
+/**
+ * Every origin registered in CONNECT_APPS and CONNECT_TEST_APPS, deduped.
+ * These are the only origins that may open the bridge popup and receive signed
+ * results. The list is derived at module load time so it stays in sync with
+ * connect.ts automatically.
+ */
+export function getAllowedBridgeOrigins(): readonly string[] {
+  const seen = new Set<string>()
+  for (const app of [...Object.values(CONNECT_APPS), ...Object.values(CONNECT_TEST_APPS)]) {
+    for (const o of app.origins) seen.add(o)
+  }
+  return [...seen]
+}
 
 export type Sep43Method = 'connect' | 'sign' | 'signAuthEntry' | 'signMessage'
 
@@ -135,14 +146,15 @@ export function parseBridgeMessage(data: unknown): ParseResult {
 /**
  * Is this origin allowed to use the bridge?
  *
- * Listed origins only. The check is exact: scheme, host and port all matter.
+ * An origin is allowed when it is registered in CONNECT_APPS or
+ * CONNECT_TEST_APPS. The check is exact: scheme, host and port all matter.
  * No suffix matching, no wildcard.
  *
  * In development mode (`isDev = true`) localhost origins are also allowed so
  * you can try the bridge page locally without deploying it.
  */
 export function isAllowedBridgeOrigin(origin: string, isDev = false): boolean {
-  if ((ALLOWED_ORIGINS as string[]).includes(origin)) return true
+  if (getAllowedBridgeOrigins().includes(origin)) return true
   if (isDev && /^https?:\/\/localhost(:\d+)?$/.test(origin)) return true
   return false
 }
