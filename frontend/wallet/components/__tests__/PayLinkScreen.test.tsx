@@ -254,6 +254,7 @@ describe('what came in', () => {
     await payment().done(hashOf(3))
     await read([came(1, XLM), came(2, XLM), came(3, 10n * XLM)])
     expect(container.querySelector('.on-teal')).toBeTruthy()
+    expect(screen.getByText('Your test payment came in. This address can be paid again.')).toBeTruthy()
     expect(screen.getByText(/From the test account this page made/)).toBeTruthy()
     expect(button('Pay with test money')).toBeTruthy()
   })

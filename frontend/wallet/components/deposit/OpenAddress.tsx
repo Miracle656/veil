@@ -80,7 +80,7 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
     <section aria-labelledby={`${id}-in`} className="veil-depo-open__part">
       {finished && stands}
       <h3 id={`${id}-in`} className="veil-h3">What came in</h3>
-      <CameInList deposits={cameIn.deposits} network={getNetworkName()} all />
+      <CameInList deposits={cameIn.deposits} network={getNetworkName()} all summed={finished} />
     </section>
   )
 

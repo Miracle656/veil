@@ -16,6 +16,9 @@ body:has(.veil-paylink) .veil-testnet { display: none; }
 .veil-paylink .veil-form p { overflow-wrap: anywhere; }
 .veil-paylink .veil-form h2 { outline: none; }
 .veil-paylink q { font-weight: 600; }
+/* A long amount goes under its label whole, and does not break in its digits. */
+.veil-paylink .veil-rows > div:first-child { flex-wrap: wrap; column-gap: 20px; row-gap: 2px; }
+.veil-paylink .veil-rows > div:first-child dd { margin-left: auto; }
 
 /* The steps of a payment with test money. */
 .veil-paylink__steps { display: grid; gap: 14px; list-style: none; }
