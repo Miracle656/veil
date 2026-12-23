@@ -105,6 +105,11 @@ describe('a provider that hangs', () => {
     expect(ANSWER_LIMIT_MS - answerLimitMs({ method })).toBeGreaterThanOrEqual(3_000)
   })
 
+  // Breaks: a payment that a slow provider has taken goes to a second one too, which refuses it, and somebody reads that nothing was sent.
+  it('is not left early while it may have taken what was sent', () => {
+    expect(answerLimitMs({ method: 'sendTransaction' })).toBeGreaterThan(10_000)
+  })
+
   // Breaks: a search through many ledgers, which a provider works on for up to 10 seconds, is broken off half way.
   it('has the time that events take, also among others', () => {
     expect(answerLimitMs({ method: 'getEvents' })).toBeGreaterThan(10_000)

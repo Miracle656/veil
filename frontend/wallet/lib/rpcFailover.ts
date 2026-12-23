@@ -63,15 +63,20 @@ export function isProviderRefusal(status: number, body: string): boolean {
   }
 }
 
+/** What needs longer: a search through events, and whatever is sent. */
+const SLOW_METHODS = ['getEvents', 'sendTransaction']
+
 /**
  * How long one provider has to answer before the next is asked. The browser
  * waits 15 seconds for all of it (ANSWER_LIMIT_MS in lib/rpcAsk.ts), so one that
- * hangs must be left well before that. A provider works on a search through events
- * for up to 10 seconds, and then says that it was too much.
+ * hangs must be left before that. A provider works on a search through events for
+ * up to 10 seconds, and then says that it was too much. And a transaction is not
+ * handed to a second provider while the first may only be slow: the second can
+ * refuse what the first has taken, and not everybody who sends looks it up then.
  */
 export function answerLimitMs(payload: unknown): number {
   const calls = Array.isArray(payload) ? payload : [payload]
-  return calls.some((call) => (call as { method?: unknown } | null)?.method === 'getEvents') ? 12_000 : 6_000
+  return calls.some((call) => SLOW_METHODS.includes((call as { method?: string } | null)?.method ?? '')) ? 12_000 : 6_000
 }
 
 export type ForwardResult = {
