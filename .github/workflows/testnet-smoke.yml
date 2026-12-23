@@ -60,6 +60,37 @@ jobs:
       - name: Print the stellar-sdk version
         run: node -p "'stellar-sdk ' + JSON.parse(require('fs').readFileSync('node_modules/@stellar/stellar-sdk/package.json', 'utf8')).version"
 
+      # ── Probe the testnet services the smoke test depends on ─────────────
+      # Answers the triage checklist on the auto-filed failure issue up front:
+      # when the run goes red, the job summary already says whether Friendbot,
+      # Horizon or Soroban RPC was down, so a service outage is not mistaken
+      # for a wallet bug (and vice versa). Informational only: it never fails
+      # the job, the real steps below do.
+      - name: Probe testnet services
+        if: always()
+        run: |
+          probe() {
+            name="$1"; shift
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$@") || true
+            code=${code:-000}
+            # Any answer below 500 means the service is up: Friendbot's root
+            # answers 400 without ?addr=, which is normal. No answer (000) or
+            # a 5xx is an outage.
+            if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then
+              status="up (HTTP $code)"
+            else
+              status="DOWN (HTTP $code)"
+              echo "::warning::$name looks down: HTTP $code"
+            fi
+            echo "$name: $status"
+            echo "- $name: $status" >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo "### Testnet services" >> "$GITHUB_STEP_SUMMARY"
+          probe "Friendbot" https://friendbot.stellar.org/
+          probe "Horizon testnet" https://horizon-testnet.stellar.org/
+          probe "Soroban RPC testnet" -X POST -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' https://soroban-testnet.stellar.org
+
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
         id: keygen
