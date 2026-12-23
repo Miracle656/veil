@@ -66,6 +66,7 @@ import { ALLOW_DEMO_APP, answer, clearPending, markSent, readPending, writePendi
 import { readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, walletBalanceToOffer, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
+import { howItIsApproved } from '@/lib/phraseSigner'
 // TODO(#1003): remove platform limitation warning when multi-origin contract ships
 import {
   FIRST_SPEND_LIMITATION_MESSAGE,
@@ -1013,7 +1014,7 @@ function SendPage() {
         <div className="veil-note grid justify-items-start gap-3">
           <p>
             You have {walletOffer.balance} {walletOffer.code} in your wallet address. Move it to your spending wallet to
-            pay with it. You will be asked for your passkey.
+            pay with it. {howItIsApproved()}
           </p>
           {moveError && <p role="alert" className="veil-error">{moveError}</p>}
           <button

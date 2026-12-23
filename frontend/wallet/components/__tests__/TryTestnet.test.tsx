@@ -343,6 +343,17 @@ it('makes a new passkey on testnet when the mainnet wallet has none', async () =
   expect(screen.getByText(/^There is no test wallet in this browser yet.*Your mainnet wallet stays as it is\.$/)).toBeTruthy()
 })
 
+// Breaks: the words of a testnet wallet make a new, empty address on mainnet, and Home there asks for words that were never saved on it.
+it('makes a new passkey on mainnet when the testnet wallet has none', async () => {
+  localStorage.setItem('invisible_wallet_key_id', 'recovery')
+  localStorage.setItem('invisible_wallet_public_key', 'QUJDRA')
+  on.name = 'mainnet'
+  render(<LockPage />)
+  expect(await screen.findByRole('button', { name: 'Create wallet' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Recover existing wallet' })).toBeTruthy()
+  expect(localStorage.getItem('invisible_wallet_key_id_mainnet')).toBeNull()
+})
+
 describe('“Testnet” at the top', () => {
   // Breaks: test money is taken for real, or there is no way back.
   it('stands there on testnet, and one press goes back to mainnet', async () => {

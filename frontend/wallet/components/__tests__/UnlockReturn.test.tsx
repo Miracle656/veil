@@ -339,6 +339,9 @@ describe('an unlock that does not open the wallet', () => {
 
   it('leads to creating a wallet when this network has none', async () => {
     walletLocal.removeItem('invisible_wallet_address')
+    // The other network's passkey. Words would not do: they are saved on one wallet, on one network.
+    for (const slot of ['invisible_wallet_key_id', 'invisible_wallet_key_id_mainnet']) localStorage.setItem(slot, 'QUJDRA')
+    Object.defineProperty(navigator, 'credentials', { value: { get: async () => null }, configurable: true })
     mockLogin.mockResolvedValue(null)
     load('/send')
     await arrive('/lock')

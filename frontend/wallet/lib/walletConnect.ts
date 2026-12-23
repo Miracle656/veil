@@ -62,11 +62,10 @@ import {
   createSep43Wallet,
   signSorobanAuthEntry,
   signMessage as sdkSignMessage,
-  type WebAuthnSignature,
   type Sep43Wallet,
 } from '@veil/sdk'
-import { derToRawSignature, hexToUint8Array } from '@veil/utils'
 import { getNetwork } from './network'
+import { buildSignAuthEntry } from './passkeySigner'
 import { WalletNotActivatedError, getUsableDeployment } from './walletDeployment'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
@@ -202,52 +201,8 @@ function getFeePayerKeypair(): Keypair {
   return Keypair.fromSecret(signerSecret)
 }
 
-async function signAuthEntry(payload: Uint8Array): Promise<WebAuthnSignature | null> {
-  const keyId = walletLocal.getItem('invisible_wallet_key_id')
-  const publicKeyHex = walletLocal.getItem('invisible_wallet_public_key')
-  if (!keyId || !publicKeyHex) {
-    throw new Error('No passkey found. Please register the wallet first.')
-  }
-
-  const challenge = payload.buffer.slice(
-    payload.byteOffset,
-    payload.byteOffset + payload.byteLength,
-  ) as ArrayBuffer
-
-  const normalized = keyId.replace(/-/g, '+').replace(/_/g, '/')
-  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)
-  const credIdBin = atob(padded)
-  const credId = Uint8Array.from(credIdBin, (c) => c.charCodeAt(0))
-
-  try {
-    const assertion = await navigator.credentials.get({
-      publicKey: {
-        challenge,
-        allowCredentials: [{ id: credId, type: 'public-key' }],
-        userVerification: 'required',
-      },
-    }) as PublicKeyCredential | null
-
-    if (!assertion) return null
-
-    const response = assertion.response as AuthenticatorAssertionResponse
-    return {
-      publicKey: hexToUint8Array(publicKeyHex),
-      authData: new Uint8Array(response.authenticatorData),
-      clientDataJSON: new Uint8Array(response.clientDataJSON),
-      signature: derToRawSignature(response.signature),
-    }
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (
-      message.includes('NotAllowedError')
-      || message.toLowerCase().includes('cancel')
-    ) {
-      return null
-    }
-    throw error
-  }
-}
+/** The passkey, or the words of a wallet that came back with them: one function chooses (lib/passkeySigner.ts). */
+const signAuthEntry = buildSignAuthEntry()
 
 function getRpcServer(): SorobanRpc.Server {
   const network = getNetwork()

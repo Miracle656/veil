@@ -590,6 +590,8 @@ export async function ensureFeePayer(
  * mode, which the other network goes by too. Returns whether the key stayed.
  */
 export function makeWayFor(address: string): boolean {
+  // So does the key of another wallet's 12 words, wherever a copy of it is (lib/phraseSigner.ts).
+  for (const s of [walletSession, walletLocal]) s.removeItem('invisible_wallet_recovery_private_key')
   const store = [walletLocal, walletSession].find((s) => s.getItem(ADDRESS) === address && isRandom(s))
   if (!store) {
     resetFeePayer()
