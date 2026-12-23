@@ -41,8 +41,9 @@ jest.mock('@stellar/stellar-sdk', () => {
   return { ...real, Horizon: { ...real.Horizon, Server } }
 })
 
-import { Keypair } from '@stellar/stellar-sdk'
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import DangerPage from '../../app/settings/danger/page'
+import { depositAddresses, makeDepositAddress } from '../../lib/depositAddresses'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from '../../lib/yield/mainnet'
 import { DEFINDEX_USDC_VAULT_TESTNET } from '../../lib/yield/testnet'
@@ -142,4 +143,24 @@ it('merges when nothing is lent out', async () => {
   expect(walletSession.getItem('veil_signer_secret')).toBeNull()
   expect(walletSession.getItem('invisible_wallet_address')).toBeNull()
   expect(localStorage.getItem('veil_signer_secret_mainnet')).toBe('kept')
+})
+
+// Breaks: the names somebody gave their deposit addresses are gone for good, without a word before it.
+it('says that deposit addresses go too, and where to save them, only when there are some', async () => {
+  chosen.name = 'testnet'
+  const wallet = StrKey.encodeContract(Buffer.alloc(32, 9))
+  walletSession.setItem('invisible_wallet_address', wallet)
+  walletSession.setItem('veil_signer_secret', secret)
+  const { unmount } = render(<DangerPage />)
+  expect(screen.queryByText(/removes your deposit addresses/)).toBeNull()
+  unmount()
+
+  expect(makeDepositAddress(wallet, { name: 'Ada', fromLedger: null }).ok).toBe(true)
+  await preview()
+  screen.getByText(/This also removes your deposit addresses and their names/)
+  expect(screen.getByRole('link', { name: 'Deposit addresses' }).getAttribute('href')).toBe('/receive/addresses')
+  await confirm()
+  screen.getByText('Merge Successful')
+  expect(depositAddresses(wallet)).toEqual([])
+  expect(screen.queryByText(/removes your deposit addresses/)).toBeNull()
 })

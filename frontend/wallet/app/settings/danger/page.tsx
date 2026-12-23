@@ -22,6 +22,7 @@ import { walletLocal, walletSession, clearActiveNetworkWallet } from '@/lib/wall
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 import { loadBlendPositions } from '@/lib/blend'
 import { readVaultShares } from '@/lib/defindex'
+import { depositAddresses } from '@/lib/depositAddresses'
 import { placesOn } from '@/lib/yield/places'
 
 const Server = Horizon.Server
@@ -72,6 +73,8 @@ export default function DangerPage() {
   // Inputs
   const [destinationAddress, setDestinationAddress] = useState('')
   const [confirmAddress, setConfirmAddress] = useState('')
+  /** Whether deposit addresses go with the wallet: their names are in this browser and nowhere else. */
+  const [hasAddresses, setHasAddresses] = useState(false)
   const [understandCheckbox, setUnderstandCheckbox] = useState(false)
   const [confirmText, setConfirmText] = useState('')
 
@@ -85,6 +88,7 @@ export default function DangerPage() {
       router.replace('/lock')
       return
     }
+    setHasAddresses(depositAddresses(addr).length > 0)
 
     const secret =
       walletSession.getItem('veil_signer_secret') ||
@@ -353,6 +357,13 @@ export default function DangerPage() {
               </p>
             )}
           </div>
+        )}
+
+        {hasAddresses && step !== 'success' && (
+          <p style={{ marginBottom: '1.5rem', fontSize: '0.875rem', color: 'var(--fg)', lineHeight: 1.6 }}>
+            This also removes your deposit addresses and their names from this browser. To keep them, first save the list on{' '}
+            <Link href="/receive/addresses" className="veil-inline">Deposit addresses</Link>.
+          </p>
         )}
 
         {/* STEP 1: Address Input */}
