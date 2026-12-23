@@ -1,4 +1,4 @@
-# ADR 0006 — Privacy Mechanisms: Which Problem Each One Solves
+# ADR 0013 — Privacy Mechanisms: Which Problem Each One Solves
 
 | Field     | Value                                              |
 |-----------|----------------------------------------------------|
@@ -26,9 +26,10 @@ behind it, not by the undifferentiated word “private”.
   transaction metadata.
 
 This decision supersedes the blanket label “private” only for privacy
-presentation. The existing cost and threat documents remain scoped to the
-Nethermind/SDF Stellar Private Payments (SPP) pool; they do not describe stealth
-addresses. Issues [#713](https://github.com/Miracle656/veil/issues/713),
+presentation. The existing cost document remains scoped to the Nethermind/SDF
+Stellar Private Payments (SPP) pool and does not describe stealth addresses. The
+threat model is about that pool too, and covers stealth addresses in its
+section 11. Issues [#713](https://github.com/Miracle656/veil/issues/713),
 [#715](https://github.com/Miracle656/veil/issues/715),
 [#718](https://github.com/Miracle656/veil/issues/718),
 [#721](https://github.com/Miracle656/veil/issues/721),
@@ -84,9 +85,9 @@ This table is based on the current code, not the issue plan.
 | Control | Mechanism today | Honest status |
 |---|---|---|
 | Web “Private Send”, “Shield into private balance”, and “Unshield Funds” | Intended to be the Nethermind/SDF shielded pool (`frontend/wallet/lib/privacy/client.ts`) | SPP is testnet-only and behind `NEXT_PUBLIC_PRIVACY_FEATURE_FLAG`; mainnet is forced off in `frontend/wallet/lib/privacy/config.ts`. The controls require the web SPP client and have not produced a verified app proof. |
-| Web Privacy settings “Open Private Send” / “Unshield Funds” | Shielded pool | Testnet-only SPP links; no stealth implementation (`frontend/wallet/app/settings/privacy/page.tsx`) |
+| Web Privacy settings “Open Private Send” / “Unshield Funds” | Shielded pool | Testnet-only SPP links (`frontend/wallet/app/settings/privacy/page.tsx`) |
 | Mobile “Shielded transfers” and mobile shield/send/unshield preview | No working mechanism | Mobile explicitly reports no SPP client and returns `ENGINE_PENDING_MESSAGE` (`frontend/mobile/lib/privacy.ts`); shield/send/unshield do not sign or broadcast (`frontend/mobile/app/privacy/shield.tsx`, `send.tsx`, `unshield.tsx`). |
-| Stealth-address controls | No mechanism | There is no stealth-address implementation or control in the repo today. |
+| Web Privacy settings, stealth receive card (`frontend/wallet/components/StealthSweepCard.tsx`) | Stealth address, receive only, XLM only | Testnet only, behind both privacy flags and always off on mainnet. No Veil screen can pay a stealth address yet. See [ADR 0006](0006-stealth-payments-veil-wallet.md). |
 
 Every privacy control must name the mechanism in its UI copy. Use:
 
@@ -106,6 +107,9 @@ payment occurred.
 existing mainnet transaction hashes in `docs/SCF_STRATEGY.md` prove ordinary
 wallet and passkey operations, not stealth payments, and must not be reused as
 stealth cost evidence.
+
+[ADR 0006](0006-stealth-payments-veil-wallet.md#cost) records the cost on testnet:
+at least 1 XLM stays at each one-time address, plus the sweep fee.
 
 TODO(measure on mainnet): use one or more real stealth payments and list the
 full transaction hashes, base fee paid, XLM reserves for every ledger entry or
@@ -140,10 +144,10 @@ The shielded pool remains worth finishing because it:
 
 The integration is not cheap: it needs a prover, circuits, a bootnode, a trusted
 setup upstream of Veil, and a SPP audit before mainnet. It is currently
-unaudited and testnet-only. Repo evidence also says no proof has been produced
-by the app in [#1202](https://github.com/Miracle656/veil/issues/1202) and
-[#1203](https://github.com/Miracle656/veil/issues/1203); that is a
-proof-and-integration gap, not a reason to call existing controls “private”.
+unaudited and testnet-only. A browser run proved shield, send and unshield on
+testnet on 23 November 2026 ([docs/PRIVACY_E2E.md](../PRIVACY_E2E.md)), but not
+through Veil's own screens
+([#1202](https://github.com/Miracle656/veil/issues/1202)).
 
 ## Consequences
 
@@ -160,6 +164,8 @@ proof-and-integration gap, not a reason to call existing controls “private”.
 
 - What exact one-time-account or claim protocol is intended for Veil stealth
   payments, and whether recipient reserve/costs differ by account creation?
+  [ADR 0006](0006-stealth-payments-veil-wallet.md) proposes an answer for
+  receiving XLM.
 - When, if ever, will a completed stealth payment provide a measured mainnet
   transaction record with full hashes?
 - Which authority can see pool amounts and identity data under a mainnet
