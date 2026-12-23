@@ -117,10 +117,7 @@ interface View {
 
 export function PayState({ request, payments, test }: { request: PayRequest; payments: Payments; test: TestPay }) {
   const { cameIn, checked, trouble, forgotten, resting, look } = payments
-  const { money: offer, missing, now } = test
-  /** The transactions this page sent itself, to say so where they are listed. */
-  const own = useRef(new Set<string>())
-  if ('hash' in now) own.current.add(now.hash)
+  const { money: offer, missing, now, own } = test
 
   // The button that was pressed goes with its part. Whoever pressed it is taken
   // to the next one's heading, unless they have moved on by then.
@@ -152,7 +149,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
       {cameIn.others.length > 0 && (
         <div className="veil-form__part">
           <p>This came in as well. It is not what was asked for, so it does not count here.</p>
-          <CameInList deposits={cameIn.others} network={request.network} own={own.current} />
+          <CameInList deposits={cameIn.others} network={request.network} own={own} />
         </div>
       )}
       {trouble && checked && <p className="veil-small">The network does not answer just now, so a new payment may be missing here. The page keeps asking.</p>}
@@ -222,7 +219,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
     if ((state === 'paid' || state === 'over') && !(open && test.is === 'failed')) {
       const came = Object.entries(totals) as [MuxedDeposit['asset'], bigint][]
       // Done for whoever pays a set amount, and for the visitor whose own payment came in. Not for one who opens a link that others paid.
-      const done = !open || deposits.some((deposit) => own.current.has(deposit.txHash))
+      const done = !open || deposits.some((deposit) => own.has(deposit.txHash))
       const more = state === 'over' && request.asset && request.amount !== null ? totals[request.asset]! - request.amount : 0n
       const [one] = came.length === 1 ? came : []
       return {
@@ -232,7 +229,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
           <Stage is={done ? 'done' : 'check'} title={open ? 'Came in so far' : 'Paid'} amount={one && figure(one[1])} unit={one?.[0]} go={open && pay}>
             {more > 0n && <p className="veil-text">That is {money(more, request.asset!)} more than was asked for.</p>}
             {open && <p className="veil-text">{done && 'Your test payment came in. '}This address can be paid again.</p>}
-            <CameInList deposits={deposits} network={request.network} own={own.current} summed />
+            <CameInList deposits={deposits} network={request.network} own={own} summed />
             <Asked request={request} />
             {small}
             {open && old}
@@ -261,7 +258,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
         part: (
           <Stage is="check" title="Part paid" amount={figure(came)} unit={request.asset!} go={pay}>
             <p className="veil-text">{rest} of {money(request.amount!, request.asset!)} is still to come.</p>
-            <CameInList deposits={deposits} network={request.network} own={own.current} summed />
+            <CameInList deposits={deposits} network={request.network} own={own} summed />
             <Asked request={request} />
             {small}
             {old}

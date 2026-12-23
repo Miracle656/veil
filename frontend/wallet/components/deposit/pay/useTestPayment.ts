@@ -51,6 +51,8 @@ export interface TestPay {
   money: TestMoney | null | undefined
   /** What is still to pay in smallest units. Null when any amount will do. */
   missing: bigint | null
+  /** The transactions this page sent itself. Kept here, as one can be seen to come in before its sender hears of it. */
+  own: ReadonlySet<string>
   pay: () => void
 }
 
@@ -74,15 +76,8 @@ export function useTestPayment(request: PayRequest, { cameIn, look }: Pick<Payme
   const [now, setNow] = useState<TestPayment>({ is: 'ready' })
   /** The payment that is being made. Not state: a second press can come before the first is drawn. */
   const making = useRef<{ stop: AbortController; sending: boolean } | null>(null)
-  const page = useRef<AbortSignal | null>(null)
-  useEffect(() => {
-    const leaving = new AbortController()
-    page.current = leaving.signal
-    return () => {
-      leaving.abort()
-      making.current?.stop.abort()
-    }
-  }, [])
+  const own = useRef(new Set<string>())
+  useEffect(() => () => making.current?.stop.abort(), [])
 
   const pay = useCallback(async () => {
     if (making.current || !money) return
@@ -100,9 +95,11 @@ export function useTestPayment(request: PayRequest, { cameIn, look }: Pick<Payme
           setNow({ is: 'paying', money, step })
         },
       })
+      own.current.add(hash)
       setNow({ is: 'arriving', money, hash, late: false })
     } catch (error) {
       if (error instanceof UnconfirmedTransactionError) {
+        own.current.add(error.hash)
         setNow({ is: 'unsure', money, hash: error.hash, until: error.validUntil ?? Infinity })
       } else if (signal.aborted) {
         setNow({ is: 'ready', stopped: true })
@@ -154,5 +151,5 @@ export function useTestPayment(request: PayRequest, { cameIn, look }: Pick<Payme
     return () => stop.abort()
   }, [now, rpcUrl])
 
-  return { now: arrived ? { is: 'ready' } : now, money, missing, pay: () => void pay() }
+  return { now: arrived ? { is: 'ready' } : now, money, missing, own: own.current, pay: () => void pay() }
 }

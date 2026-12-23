@@ -259,6 +259,17 @@ describe('what came in', () => {
     expect(button('Pay with test money')).toBeTruthy()
   })
 
+  it('knows its own payment when it saw it come in before the sender heard of it', async () => {
+    const { container } = await open()
+    await read()
+    await press('Pay with test money')
+    await payment().step('paying')
+    await read([came(3, 10n * XLM)])
+    await payment().done(hashOf(3))
+    expect(screen.getByText(/From the test account this page made/)).toBeTruthy()
+    expect(container.querySelector('.on-teal')).toBeTruthy()
+  })
+
   it('says that a payment to an open address failed, though others paid it', async () => {
     await open()
     await read([came(1, XLM)])
