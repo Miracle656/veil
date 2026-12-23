@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { useActivityFeed, type TxRecord } from '../lib/activityFeed';
 import { StellarIdenticon } from './StellarIdenticon';
-import { knownDepositAddresses } from '../lib/offramp';
+import { knownDepositAddresses, subscribeDepositAddresses } from '../lib/offramp';
 import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
 import { fontFamily } from '../theme/typography';
@@ -88,11 +88,19 @@ export default function ActivityFeed({
   const [depositAddresses, setDepositAddresses] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
+    let gotLiveUpdate = false;
+    // Subscribe before reading storage so a cash-out remembered while the read
+    // is in flight is not overwritten by the older snapshot when it resolves.
+    const unsubscribe = subscribeDepositAddresses((next) => {
+      gotLiveUpdate = true;
+      if (alive) setDepositAddresses(next);
+    });
     void knownDepositAddresses().then((a) => {
-      if (alive) setDepositAddresses(a);
+      if (alive && !gotLiveUpdate) setDepositAddresses(a);
     });
     return () => {
       alive = false;
+      unsubscribe();
     };
   }, []);
   const { colors } = useTheme();
