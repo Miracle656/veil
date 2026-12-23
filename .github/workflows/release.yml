@@ -25,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # npm trusted publishing requires a current npm CLI with OIDC support.
           node-version: '24'
@@ -72,7 +72,7 @@ jobs:
       # that consumes them. When that PR is merged (versions already bumped, no
       # changesets left), the same action runs `publish` to release to npm.
       - name: Create Release PR or publish
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           version: npm run version-packages
           # Publishing stays gated until every public package exists and has
