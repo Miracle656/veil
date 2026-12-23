@@ -2,6 +2,14 @@
 
 **Research date:** 2026-11-21
 
+**Update, December 2026:** this is a picture of 21 November. On 29 November the
+Fixed V2 pool was read as on ice
+([RESTAKING_DECISION.md](RESTAKING_DECISION.md)), and Veil's new deposits now go
+to Blend's Fixed v2.1 pool
+`CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO`
+([ADR 0012](adr/0012-yield-router.md)). The recommendation to lend directly on
+Blend still stands; the pool named below does not.
+
 ## Summary
 
 Veil's existing savings route is the Blend Fixed V2 lending pool
@@ -78,7 +86,7 @@ Evidence:
 - [Blend Fixed pool on Stellar Expert](https://stellar.expert/explorer/public/contract/CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD).
 - [Blend backstop on Stellar Expert](https://stellar.expert/explorer/public/contract/CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7).
 - The Fixed pool's mainnet contract metadata identifies its USDC SAC
-  `CCW67TSZV3SSS3HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`, backstop
+  `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`, backstop
   `CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7`, and backstop
   token `CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM`; the latter
   also has a [Stellar Expert contract page](https://stellar.expert/explorer/public/contract/CAS3FL6TLZKDGGSISDBWGGPXT3NRR4DYTZD7YOD3HMYO6LTJUVGRVEAM).
