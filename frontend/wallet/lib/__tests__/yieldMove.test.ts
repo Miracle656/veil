@@ -73,7 +73,13 @@ jest.mock('../passkeyAuth', () => ({ requirePasskey: () => mockApprove() }))
 const mockPayer = jest.fn()
 jest.mock('../passkeySigner', () => ({ getFeePayerKeypair: () => mockPayer() }))
 const mockSend = jest.fn()
-jest.mock('../sorobanTx', () => ({ signAndSubmitSorobanXdr: (...args: unknown[]) => mockSend(...args) }))
+// Its hash is given just before it is sent, as lib/sorobanTx.ts does: the model numbers its transactions.
+jest.mock('../sorobanTx', () => ({
+  signAndSubmitSorobanXdr: (given: { onSending?: (sent: object) => void }) => {
+    given.onSending?.({ hash: hashOf(mockSend.mock.calls.length + 1), validUntil: VALID_UNTIL })
+    return mockSend(given)
+  },
+}))
 
 const PASSPHRASE = 'Test SDF Network ; September 2015'
 const USDC = BLEND_TEST_USDC.contract
@@ -261,10 +267,9 @@ beforeAll(() => {
     setItem: (name: string, value: string) => void (stored[name] = value),
     removeItem: (name: string) => void delete stored[name],
   }
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: { localStorage: Object.setPrototypeOf(stored, methods) as Storage },
-  })
+  const localStorage = Object.setPrototypeOf(stored, methods) as Storage
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage } })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: localStorage })
 })
 afterAll(() => {
   delete (globalThis as { window?: unknown }).window
@@ -510,8 +515,8 @@ describe('moving everything from one place to another', () => {
     })
     expect(mockSend).toHaveBeenCalledTimes(1)
     expect(chain).toMatchObject({ usdc: 0n, poolValue: POOL_VALUE })
-    // What went in is still the pool's to show.
-    expect(depositedInto(owner, POOL, USDC)).toBe(120_000_000n)
+    // Whether it is still in is not known, so neither is what went in.
+    expect(depositedInto(owner, POOL, USDC)).toBeNull()
   })
 
   it('when the first was not confirmed but the money has left the place, it went through: the deposit is left to make', async () => {
@@ -582,8 +587,8 @@ describe('moving everything from one place to another', () => {
     await expect(moveAll(pool, { ...vault, asset: madeUpContract(8) })).rejects.toThrow(
       'A move is between two places for the same asset.',
     )
-    jest.mocked(getNetwork).mockReturnValueOnce({ name: 'mainnet' } as never)
-    await expect(moveAll(vault, pool)).rejects.toThrow('Yield runs on testnet only for now.')
+    jest.mocked(getNetwork).mockReturnValueOnce({ name: 'mainnet', displayName: 'Stellar Mainnet' } as never)
+    await expect(moveAll(vault, pool)).rejects.toThrow('That is not a place Veil uses on Stellar Mainnet.')
     expect(mockApprove).toHaveBeenCalledTimes(1)
     expect(mockSend).not.toHaveBeenCalled()
   })

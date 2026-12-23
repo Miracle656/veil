@@ -10,17 +10,22 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ConnectDAppModal } from '@/components/ConnectDAppModal'
 import { DefiTiles } from '@/components/DefiTiles'
+import { EmptyTestWallet } from '@/components/defi/EmptyTestWallet'
+import { OnNetwork, useWalletNetwork } from '@/components/defi/OnNetwork'
 import { WalletConnectApprovalModal } from '@/components/WalletConnectApprovalModal'
 import { DepositModal } from '@/components/DepositModal'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { PrivateBalanceCard } from '@/components/PrivateBalanceCard'
 import { StealthSweepCard } from '@/components/StealthSweepCard'
+import { getDefaultAnchor } from '@/lib/anchors'
 import { isPrivacyEnabled, isStealthEnabled } from '@/lib/privacy/config'
 import { useHome } from '@/hooks/useHome'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
-import { PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, peekFeePayerAddress } from '@/lib/feePayer'
+import { useTestMoney } from '@/hooks/useTestMoney'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
+import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, getFeePayerMode, keyOnlyHereText, peekFeePayerAddress, peekFeePayerSecret, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
 import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
 import { forgetMoved, updateHome } from '@/lib/homeSnapshot'
@@ -28,30 +33,35 @@ import { buildFriendbotUrl, getNetwork, getNetworkName, walletConfig } from '@/l
 import { isMultisigAvailable } from '@/lib/multisigConfig'
 import { sweepContractBalance } from '@/lib/sweepContractBalance'
 import { useInvisibleWallet } from '@veil/sdk'
-import { ensureWalletDeployed } from '@/lib/walletDeployment'
+import { ANOTHER_PASSKEY_MESSAGE, ensureWalletDeployed, otherSettingsMessage } from '@/lib/walletDeployment'
 import { ArrowUpRight, Eye, EyeOff, X } from 'lucide-react'
 import { formatTxAmount } from '@/lib/formatTxAmount'
 import { Amount, Pending, PendingRows, Row } from '@/components/ui/primitives'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { PortfolioSummary } from '@/components/PortfolioSummary'
 import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
+import { listed } from '@/lib/perpsMarkets'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
 import { timeLabel } from '@/lib/timeLabel'
+import { yieldIsOpen } from '@/lib/yield/open'
 
 const network = getNetwork()
+
+/** Kept for the session once the notice about this account's key was put away. */
+const keyNoticeSeen = (account: string | null | undefined) => `veil_key_notice_seen_${account}`
 
 /** Numbers older than this say "Updating…" while new ones are read. */
 const OLD_MS = 60_000
 /** The 24h change compares numbers read just now, never remembered ones. */
 const FRESH_MS = 5 * 60_000
 
-/** Something that waits for a tap before the rest of Home is any use: what it is, why, and the button. */
+/** Something that waits for a tap before the rest of Home is any use: what it is, why, and the button, if there is one. */
 function Prompt({ title, children, error, onDismiss, action }: {
   title: string
   children: ReactNode
   error?: string | null
   onDismiss?: () => void
-  action: ReactNode
+  action?: ReactNode
 }) {
   return (
     <section className="vw-prompt on-sand">
@@ -60,7 +70,7 @@ function Prompt({ title, children, error, onDismiss, action }: {
         <p className="veil-small">{children}</p>
         {error && <p role="alert" className="veil-error">{error}</p>}
       </div>
-      <div className="vw-prompt__go">{action}</div>
+      {action && <div className="vw-prompt__go">{action}</div>}
       {onDismiss && (
         <button type="button" className="vw-prompt__close" onClick={onDismiss} aria-label="Dismiss" title="Dismiss">
           <X size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -79,6 +89,8 @@ function DashboardPageContent() {
   const walletAddress = useSessionWallet()
   // The G… spending account. Undefined until it is known, null when there is none.
   const [spending, setSpending] = useState<string | null>()
+  /** Its key is not open here, though the address may be known. */
+  const [noKey, setNoKey] = useState(false)
   const { home, portfolio, pending, waiting, failed, refresh } = useHome(walletAddress, spending)
   const [selectedTx, setSelectedTx]       = useState<TxRecord | null>(null)
   const [isFunding, setIsFunding]         = useState(false)
@@ -101,6 +113,13 @@ function DashboardPageContent() {
   // #711: true when this wallet's privacy keys cannot be re-derived from a
   // passkey elsewhere — the private-balance card warns before anything shields.
   const privacyRecoveryUnsupported = usePrivacyRecoveryNotice()
+  // Asked of the key itself, so it is said in every session and not only in the
+  // one that made the key. Put away, it stays away until the next session.
+  const keyOnlyHere = !!spending && spendingKeyOnlyHere() ? keyOnlyHereText() : null
+  const dismissKeyNotice = () => {
+    setPrfDowngradeDismissed(true)
+    walletSession.setItem(keyNoticeSeen(spending), '1')
+  }
 
   // Shoulder-surfing guard. Persisted, but read after mount so the server and
   // client render the same first paint.
@@ -122,6 +141,11 @@ function DashboardPageContent() {
   useEffect(() => { hydrateCurrency() }, [])
   const usd = (n: number) => formatFiat(n, currencyCode, fxRate)
 
+  // Test money is worth nothing, whatever the price of the real asset: on
+  // testnet the card says how much XLM there is, and nothing says dollars.
+  const testnet = useWalletNetwork() === 'testnet'
+  const testMoney = useTestMoney(testnet ? spending : null, () => void refresh())
+
   // Null means "could not be priced". Holding nothing is worth 0, not unknown.
   // It takes both accounts to say that: one read and one not leaves it unknown.
   const allRead = home.contractXlm !== null && home.spendingXlm !== null
@@ -134,6 +158,19 @@ function DashboardPageContent() {
   // Swap and Pay screens cannot spend until they are moved.
   const contractXlm = home.contractXlm ?? 0
   const walletHeld = useMemo(() => movableWalletAssets(home.contractAssets ?? []), [home.contractAssets])
+
+  // Only a wallet set up for this website can be asked to move it from here.
+  const inWallet = [
+    ...walletHeld.map((asset) => `${formatTxAmount(asset.balance)} ${asset.code}`),
+    ...(contractXlm > 0 ? [`${formatTxAmount(contractXlm.toFixed(7))} XLM`] : []),
+  ]
+  const setup = useWalletSetup(inWallet.length > 0 ? walletAddress : null)
+  const elsewhere = setup === 'android-app' || setup === 'another-passkey' || setup === 'other-settings' ? setup : null
+  const canMove = setup !== 'reading' && !elsewhere
+  // Put away until the amounts change: there is nothing to do about it here, so it is said once.
+  const [putAway, setPutAway] = useState<string | null>(null)
+  const elsewhereKey = `veil_money_elsewhere_${walletAddress}`
+  useEffect(() => { setPutAway(walletLocal.getItem(elsewhereKey)) }, [elsewhereKey])
 
   // 24h change on the total. Recorded locally rather than fetched: Lens serves
   // a spot price and nothing historical, so this is the change in what the
@@ -180,9 +217,14 @@ function DashboardPageContent() {
     // fee-payer for this session meanwhile (idempotent, no passkey prompt).
     // PRF wallets keep the seed in sessionStorage only — never copied to
     // localStorage — so the lock protects it at rest (ADR 0003, C3).
+    // Before the notice about its key can show, so one put away does not flash.
+    const noticeSeen = () => setPrfDowngradeDismissed(walletSession.getItem(keyNoticeSeen(peekFeePayerAddress())) !== null)
+    noticeSeen()
     setSpending(peekFeePayerAddress() ?? undefined)
     void ensureFeePayer(undefined, { passive: true }).catch(() => null).then(() => {
+      noticeSeen()
       setSpending(peekFeePayerAddress())
+      setNoKey(!peekFeePayerSecret())
       // After the fee-payer is established, check whether a silent PRF→legacy
       // downgrade occurred (issue #629). Show a banner if so.
       setShowPrfDowngrade(isFeePayerPrfDowngrade(getFeePayerDiagnostics()))
@@ -235,9 +277,14 @@ function DashboardPageContent() {
         throw new Error(
           walletLocal.getItem('invisible_wallet_key_id') === PHRASE_KEY_ID
             ? 'This wallet has no spending key here. Recover it again with your 12-word phrase to bring the key back.'
-            : 'No passkey found. Please register again.',
+            : !walletLocal.getItem('invisible_wallet_key_id')
+              ? 'No passkey found. Please register again.'
+              : getFeePayerMode()?.startsWith('prf')
+                ? 'Your passkey did not give the key of your spending account. Tap again and approve it. If that does not help, open Veil in the browser where you made this wallet.'
+                : 'The key of your spending account is not in this browser. Recover your wallet to look for it again.',
         )
       }
+      setNoKey(false)
       const signerPublicKey = feePayer.publicKey()
 
       if (getNetwork().name !== 'testnet') {
@@ -332,16 +379,17 @@ function DashboardPageContent() {
   }
 
   return (
-    <div className="wallet-shell">
+    <div className="wallet-shell" data-tour-hold={isFunding || isSweeping || movingAsset !== null || undefined}>
 
       <div className="wallet-main">
         {/* The card below says it to the eye. */}
         <h1 className="sr-only">Your wallet</h1>
 
         {/* ── Things to settle first ── */}
-        {spending === null && (
+        <EmptyTestWallet money={testMoney} />
+        {(spending === null || noKey) && (
           <Prompt
-            title="Signing key not found"
+            title="Your spending account is not open yet"
             error={fundingError}
             action={
               <button className="veil-btn veil-btn--sm" onClick={handleFund} disabled={isFunding}>
@@ -349,27 +397,36 @@ function DashboardPageContent() {
               </button>
             }
           >
-            Your browser storage was cleared. Set up a new fee-payer account to send, swap and use the agent again.
+            Veil could not open it in this browser. Set it up to send, swap and use the agent.
           </Prompt>
         )}
 
-        {/* PRF downgrade (issue #629) */}
-        {showPrfDowngrade && !prfDowngradeDismissed && (
+        {/* A key only this browser has, or a PRF downgrade (issue #629) */}
+        {(showPrfDowngrade || keyOnlyHere) && !prfDowngradeDismissed && (
           <Prompt
-            title="Gas account: this browser can’t derive the preferred one"
-            onDismiss={() => setPrfDowngradeDismissed(true)}
+            title={keyOnlyHere === KEY_ONLY_HERE ? 'Your spending key is only in this browser' : keyOnlyHere ? 'Your spending key may be only in this tab' : 'Gas account: this browser can’t derive the preferred one'}
+            onDismiss={dismissKeyNotice}
             action={
               <button className="veil-btn veil-btn--sm veil-btn--line" onClick={() => router.push('/settings/fee-payer')}>
-                View diagnostics
+                {keyOnlyHere ? 'See your spending account' : 'View diagnostics'}
               </button>
             }
           >
-            Your wallet address is unaffected: it comes from the passkey itself, not from this. What changed is the account that pays network fees. This browser gave no WebAuthn PRF result, so an older derivation was used. Every device still derives that one too and prefers whichever account holds a balance, so once this one is funded it stays yours.{suggestSafari ? ' On iPhone and iPad only Safari offers PRF: open this page in Safari before funding anything if you would rather have the preferred derivation.' : ' Safari on iOS 18.4 or later supports PRF, if you would rather have the preferred derivation.'}
+            {keyOnlyHere ? (
+              <>
+                {keyOnlyHere}
+                {keyOnlyHere === KEY_ONLY_HERE && suggestSafari && ' On iPhone and iPad, Safari can make a key from your passkey instead, for another spending account. Open this page there before you put money in.'}
+              </>
+            ) : (
+              <>
+                Your wallet address is unaffected: it comes from the passkey itself, not from this. What changed is the account that pays network fees. This browser gave no WebAuthn PRF result, so an older derivation was used. Every device still derives that one too and prefers whichever account holds a balance, so once this one is funded it stays yours.{suggestSafari ? ' On iPhone and iPad only Safari offers PRF: open this page in Safari before funding anything if you would rather have the preferred derivation.' : ' Safari on iOS 18.4 or later supports PRF, if you would rather have the preferred derivation.'}
+              </>
+            )}
           </Prompt>
         )}
 
         {/* XLM at the contract address, which nothing here can spend until it is moved */}
-        {contractXlm > 0 && !sweepDismissed && (
+        {contractXlm > 0 && canMove && !sweepDismissed && (
           <Prompt
             title="Funds in contract wallet"
             error={sweepError}
@@ -385,7 +442,7 @@ function DashboardPageContent() {
         )}
 
         {/* The same for USDC and other issued assets */}
-        {walletHeld.length > 0 && !moveDismissed && (
+        {walletHeld.length > 0 && canMove && !moveDismissed && (
           <Prompt
             title="Money in your wallet address"
             error={moveError}
@@ -405,6 +462,21 @@ function DashboardPageContent() {
           </Prompt>
         )}
 
+        {/* The same money when this website cannot sign for the wallet: where it can be used, and no button that would only fail. */}
+        {inWallet.length > 0 && elsewhere && putAway !== inWallet.join() && (
+          <Prompt
+            title={elsewhere === 'android-app' ? 'Money to use from your phone' : 'Money in your wallet address'}
+            onDismiss={() => { walletLocal.setItem(elsewhereKey, inWallet.join()); setPutAway(inWallet.join()) }}
+          >
+            {listed(inWallet)} {inWallet.length > 1 ? 'are' : 'is'} in this wallet&apos;s own address.{' '}
+            {elsewhere === 'android-app'
+              ? 'The Veil app on Android set this wallet up on Stellar, so only the app can move money out of it. Open it on your phone and tap Send. Your balance here counts this too.'
+              : elsewhere === 'another-passkey'
+                ? ANOTHER_PASSKEY_MESSAGE
+                : otherSettingsMessage(walletAddress!)}
+          </Prompt>
+        )}
+
         {/* ── The balance ──
             One total, one source: the card and the list of assets both read the
             memoized buildPortfolio result (#740), so the two can never disagree.
@@ -414,7 +486,7 @@ function DashboardPageContent() {
           <div className="vw-silver__sheen" />
           <div className="vw-silver__top">
             <div>
-              <div className="vw-silver__label">Total balance</div>
+              <div className="vw-silver__label">{testnet ? 'Test money, no value' : 'Total balance'}</div>
               <div className="vw-silver__status" role="status">
                 {waiting.has('balances') ? (
                   isRead(home)
@@ -443,9 +515,11 @@ function DashboardPageContent() {
 
           <div className="vw-silver__amountrow">
             <div className="veil-figure" data-testid="home-total">
-              {money(portfolio.totalUsd ?? (holdsNothing ? 0 : null), pending.total)}
+              {testnet
+                ? hideAmounts ? '••••' : pending.assets ? <Pending /> : allRead ? `${formatTxAmount((contractXlm + home.spendingXlm!).toFixed(2))} XLM` : '—'
+                : money(portfolio.totalUsd ?? (holdsNothing ? 0 : null), pending.total)}
             </div>
-            {!hideAmounts && dayChange !== null && (
+            {!testnet && !hideAmounts && dayChange !== null && (
               <span className={'vw-silver__delta ' + (dayChange >= 0 ? 'vw-silver__delta--up' : 'vw-silver__delta--down')}>
                 {dayChange >= 0 ? 'Up' : 'Down'} {Math.abs(dayChange).toFixed(2)}% in 24 hours
               </span>
@@ -453,7 +527,7 @@ function DashboardPageContent() {
           </div>
 
           <div className="vw-silver__foot">
-            <dl className="vw-silver__buckets">
+            {!testnet && <dl className="vw-silver__buckets">
               {([
                 ['Cash', portfolio.cashUsd ?? (holdsNo('cash') ? 0 : null), pending.total],
                 ['Lending', portfolio.lendingUsd ?? (home.lending?.length === 0 ? 0 : null), pending.lending],
@@ -464,11 +538,14 @@ function DashboardPageContent() {
                   <dd>{money(bucketUsd, isPending)}</dd>
                 </div>
               ))}
-            </dl>
+            </dl>}
             <div className="vw-silver__go">
               <button className="veil-btn" onClick={() => router.push('/send')}>Send</button>
               <button className="veil-btn veil-btn--line" onClick={() => router.push('/receive')}>Receive</button>
-              <button className="veil-btn veil-btn--line" onClick={() => setSep24Modal('deposit')}>Add money</button>
+              {/* On testnet Friendbot gives the money, and mostly nobody sells any. */}
+              {(!testnet || getDefaultAnchor()) && (
+                <button className="veil-btn veil-btn--line" onClick={() => setSep24Modal('deposit')}>Add money</button>
+              )}
             </div>
           </div>
 
@@ -515,10 +592,11 @@ function DashboardPageContent() {
             ) : recent.map((tx) => (
               <Row key={tx.id} onClick={() => setSelectedTx(tx)}>
                 <span className="grid gap-0.5 min-w-0">
-                  <span className="font-semibold">
-                    {tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swapped' : 'Received'}
+                  <span className="font-semibold [overflow-wrap:anywhere]">
+                    {tx.deposit ?? (tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swapped' : 'Received')}
                   </span>
                   <span className="vw-meta">
+                    {tx.deposit && 'From '}
                     {tx.counterparty.length > 12
                       ? tx.counterparty.slice(0, 6) + '…' + tx.counterparty.slice(-6)
                       : tx.counterparty}
@@ -542,6 +620,7 @@ function DashboardPageContent() {
               fxRate={fxRate}
               hideAmounts={hideAmounts}
               walletAddress={walletAddress}
+              testMoney={testnet}
               loading={pending.assets}
               unread={!allRead}
               pricing={pending.total}
@@ -556,21 +635,30 @@ function DashboardPageContent() {
         </div>
 
         {/* ── Where to go next ── */}
-        <div className="veil-panels vw-home-next">
-          <section className="veil-panel on-teal">
-            <h2 className="veil-h2">Earn on dollars you are not spending</h2>
-            <p className="veil-text">
-              Idle USDC can earn interest in the Blend pool. Nothing is deposited unless you approve it with your passkey.
-            </p>
-            <Link href="/earn" className="veil-link mt-auto">Open Earn <ArrowUpRight size={18} aria-hidden="true" /></Link>
-          </section>
-          <section className="veil-panel on-lilac">
-            <h2 className="veil-h2">Type what you want done</h2>
-            <p className="veil-text">
-              Try &ldquo;swap 10 XLM to USDC and send it to Ada&rdquo;. The agent prepares the transactions and you approve each one with your passkey.
-            </p>
-            <Link href="/agent" className="veil-link mt-auto">Open the agent <ArrowUpRight size={18} aria-hidden="true" /></Link>
-          </section>
+        <div className="veil-fit">
+          <div className="veil-panels vw-home-next">
+            <section className="veil-panel on-teal">
+              <h2 className="veil-h2">Earn on dollars you are not spending</h2>
+              <p className="veil-text">
+                <OnNetwork
+                  testnet="Idle USDC can earn interest in a Blend pool. Nothing is deposited unless you approve it with your passkey."
+                  mainnet={
+                    yieldIsOpen()
+                      ? 'Lend 1 to 100 USDC at a time through a Blend pool and earn interest. The pool is another team’s contracts, and your USDC can be lost. Nothing is deposited unless you approve it with your passkey.'
+                      : 'New deposits are closed for now. If you have lent USDC, it is in Earn, and you can take it out.'
+                  }
+                />
+              </p>
+              <Link href="/earn" className="veil-link mt-auto">Open Earn <ArrowUpRight size={18} aria-hidden="true" /></Link>
+            </section>
+            <section className="veil-panel on-lilac">
+              <h2 className="veil-h2">Type what you want done</h2>
+              <p className="veil-text">
+                Try &ldquo;swap 10 XLM to USDC and send it to Ada&rdquo;. The agent prepares the transactions and you approve each one with your passkey.
+              </p>
+              <Link href="/agent" className="veil-link mt-auto">Open the agent <ArrowUpRight size={18} aria-hidden="true" /></Link>
+            </section>
+          </div>
         </div>
 
         {/* The routes the menu does not carry: the only way to reach Assets,

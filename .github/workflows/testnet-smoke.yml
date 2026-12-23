@@ -22,6 +22,9 @@ jobs:
       contents: read
     # Skip on dependabot branches so dependency PRs don't trigger a burner-key spend
     if: ${{ !startsWith(github.head_ref, 'dependabot/') }}
+    env:
+      # Only says whether the webhook is set; the secret itself stays on the Slack step.
+      HAS_SLACK: ${{ secrets.SMOKE_SLACK_WEBHOOK != '' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,23 +53,71 @@ jobs:
       - name: Install stellar-sdk
         # Keep the Horizon.Server API used below on the SDK v12 major line.
         run: npm install --no-save @stellar/stellar-sdk@^12.0.0
+      # Pin to the committed lockfile. An unpinned `npm install` re-resolved
+      # on every run and broke the job the day stellar-sdk v12 changed the
+      # Horizon export this workflow uses (see #1150). `npm ci --omit=dev`
+      # installs the locked stellar-sdk without rewriting the tree.
+      - name: Install stellar-sdk (locked)
+        run: npm ci --omit=dev
+
+      - name: Print the stellar-sdk version
+        run: node -p "'stellar-sdk ' + JSON.parse(require('fs').readFileSync('node_modules/@stellar/stellar-sdk/package.json', 'utf8')).version"
+
+      # ── Probe the testnet services the smoke test depends on ─────────────
+      # Answers the triage checklist on the auto-filed failure issue up front:
+      # when the run goes red, the job summary already says whether Friendbot,
+      # Horizon or Soroban RPC was down, so a service outage is not mistaken
+      # for a wallet bug (and vice versa). Informational only: it never fails
+      # the job, the real steps below do.
+      - name: Probe testnet services
+        if: always()
+        run: |
+          probe() {
+            name="$1"; shift
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$@") || true
+            code=${code:-000}
+            # Any answer below 500 means the service is up: Friendbot's root
+            # answers 400 without ?addr=, which is normal. No answer (000) or
+            # a 5xx is an outage.
+            if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then
+              status="up (HTTP $code)"
+            else
+              status="DOWN (HTTP $code)"
+              echo "::warning::$name looks down: HTTP $code"
+            fi
+            echo "$name: $status"
+            echo "- $name: $status" >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo "### Testnet services" >> "$GITHUB_STEP_SUMMARY"
+          probe "Friendbot" https://friendbot.stellar.org/
+          probe "Horizon testnet" https://horizon-testnet.stellar.org/
+          probe "Soroban RPC testnet" -X POST -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' https://soroban-testnet.stellar.org
 
       # ── Generate a fresh burner keypair ───────────────────────────────────
       - name: Generate burner keypair
         id: keygen
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP"
+          log="$RUNNER_TEMP/smoke-test.log"
           # The secret lands in GITHUB_OUTPUT because the send step needs it
           # (SENDER_SECRET below). Register it as a mask first so it is redacted
-          # everywhere the runner would otherwise echo it.
-          node -e "
+          # everywhere the runner would otherwise echo it. Do not send the
+          # mask command through `tee`: the raw secret must not reach the log
+          # artifact attached to the failure issue.
+          if ! node -e "
             const { Keypair } = require('@stellar/stellar-sdk');
             const kp = Keypair.random();
             console.log('public=' + kp.publicKey());
             console.log('secret=' + kp.secret());
-          " > keypair.txt
+          " > keypair.txt 2> "$RUNNER_TEMP/keygen-error.txt"; then
+            cat "$RUNNER_TEMP/keygen-error.txt" | tee -a "$log"
+            exit 1
+          fi
           echo "::add-mask::$(sed -n 's/^secret=//p' keypair.txt)"
           cat keypair.txt >> "$GITHUB_OUTPUT"
+          echo "Generated keypair: $(sed -n 's/^public=/public=/p' keypair.txt)" | tee -a "$log"
           rm -f keypair.txt
 
       # ── Sanity-check the keypair outputs ──────────────────────────────────
@@ -77,9 +128,11 @@ jobs:
       - name: Assert the burner keypair was captured
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP"
+          exec > >(tee -a "$RUNNER_TEMP/smoke-test.log") 2>&1
           pub='${{ steps.keygen.outputs.public }}'
           if [ -z "$pub" ]; then
-            echo "::error::the burner public key output is empty — GITHUB_OUTPUT was not written"
+            echo "::error::Step: Assert the burner keypair was captured | Network: Stellar testnet | Response: the burner public key output is empty — GITHUB_OUTPUT was not written"
             exit 1
           fi
           echo "burner public key: $pub"
@@ -88,6 +141,8 @@ jobs:
       - name: Fund burner account via Friendbot
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP"
+          exec > >(tee -a "$RUNNER_TEMP/smoke-test.log") 2>&1
           url="https://friendbot.stellar.org?addr=${{ steps.keygen.outputs.public }}"
           # Friendbot is a public service: retry the transient answers (429/5xx)
           # instead of failing the nightly on a hiccup, and print the body on a
@@ -103,10 +158,10 @@ jobs:
             cat friendbot_response.json 2>/dev/null || true
             case "$code" in
               429|500|502|503|504|000) sleep $((attempt * 5)) ;;
-              *) echo "::error::Friendbot rejected the request with HTTP $code"; exit 1 ;;
+              *) echo "::error::Step: Fund burner account via Friendbot | Network: Stellar testnet | Response: HTTP $code $(cat friendbot_response.json 2>/dev/null || true)"; exit 1 ;;
             esac
           done
-          echo "::error::Friendbot did not fund the account after 5 attempts"
+          echo "::error::Step: Fund burner account via Friendbot | Network: Stellar testnet | Response: Friendbot did not fund the account after 5 attempts (last HTTP $code)"
           exit 1
 
       # ── Create a second burner account (recipient) ────────────────────────
@@ -114,25 +169,33 @@ jobs:
         id: recipient
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP"
+          log="$RUNNER_TEMP/smoke-test.log"
           # The secret lands in GITHUB_OUTPUT because the send step needs it
           # (SENDER_SECRET below). Register it as a mask first so it is redacted
           # everywhere the runner would otherwise echo it.
-          node -e "
+          if ! node -e "
             const { Keypair } = require('@stellar/stellar-sdk');
             const kp = Keypair.random();
             console.log('public=' + kp.publicKey());
             console.log('secret=' + kp.secret());
-          " > keypair.txt
+          " > keypair.txt 2> "$RUNNER_TEMP/keygen-error.txt"; then
+            cat "$RUNNER_TEMP/keygen-error.txt" | tee -a "$log"
+            exit 1
+          fi
           echo "::add-mask::$(sed -n 's/^secret=//p' keypair.txt)"
           cat keypair.txt >> "$GITHUB_OUTPUT"
+          echo "Generated keypair: $(sed -n 's/^public=/public=/p' keypair.txt)" | tee -a "$log"
           rm -f keypair.txt
 
       - name: Assert the recipient keypair was captured
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP"
+          exec > >(tee -a "$RUNNER_TEMP/smoke-test.log") 2>&1
           pub='${{ steps.recipient.outputs.public }}'
           if [ -z "$pub" ]; then
-            echo "::error::the recipient public key output is empty — GITHUB_OUTPUT was not written"
+            echo "::error::Step: Assert the recipient keypair was captured | Network: Stellar testnet | Response: the recipient public key output is empty — GITHUB_OUTPUT was not written"
             exit 1
           fi
           echo "recipient public key: $pub"
@@ -140,6 +203,8 @@ jobs:
       - name: Fund recipient via Friendbot
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP"
+          exec > >(tee -a "$RUNNER_TEMP/smoke-test.log") 2>&1
           url="https://friendbot.stellar.org?addr=${{ steps.recipient.outputs.public }}"
           for attempt in 1 2 3 4 5; do
             code=$(curl -sS -o friendbot_recipient.json -w '%{http_code}' --max-time 60 "$url" || true)
@@ -149,10 +214,10 @@ jobs:
             fi
             case "$code" in
               429|500|502|503|504|000) echo "attempt $attempt: HTTP $code"; sleep $((attempt * 5)) ;;
-              *) echo "::error::Friendbot rejected the recipient with HTTP $code"; cat friendbot_recipient.json || true; exit 1 ;;
+              *) echo "::error::Step: Fund recipient via Friendbot | Network: Stellar testnet | Response: HTTP $code $(cat friendbot_recipient.json 2>/dev/null || true)"; exit 1 ;;
             esac
           done
-          echo "::error::Friendbot did not fund the recipient after 5 attempts"
+          echo "::error::Step: Fund recipient via Friendbot | Network: Stellar testnet | Response: Friendbot did not fund the recipient after 5 attempts (last HTTP $code)"
           exit 1
 
       # ── Send a 1 XLM payment and verify it landed on Horizon ─────────────
@@ -164,34 +229,78 @@ jobs:
           HORIZON_URL: https://horizon-testnet.stellar.org
           NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
         run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP"
+          exec > >(tee -a "$RUNNER_TEMP/smoke-test.log") 2>&1
           node -e "
             const {
               Keypair,
               Horizon,
               TransactionBuilder,
-              Networks,
               Operation,
               Asset,
               BASE_FEE,
             } = require('@stellar/stellar-sdk');
 
+            const STEP = 'Send payment and verify via Horizon';
+            const NETWORK = 'Stellar testnet';
             const horizonUrl = process.env.HORIZON_URL;
+            const passphrase = process.env.NETWORK_PASSPHRASE;
             // stellar-sdk v12 moved the Horizon client under the Horizon
-            // namespace. A bare Server is undefined, so constructing it threw
-            // 'Server is not a constructor' and failed this job every night.
-            // The install step above is unpinned, so it broke on the day v12
-            // published: the check was broken, not the wallet.
+            // namespace. The workflow now installs the locked SDK version, so
+            // this cannot drift to a new major without a lockfile change.
             const server = new Horizon.Server(horizonUrl);
 
             const senderKp = Keypair.fromSecret(process.env.SENDER_SECRET);
             const recipientPublic = process.env.RECIPIENT_PUBLIC;
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+            function fail(step, detail) {
+              console.error('SMOKE TEST FAILED');
+              console.error('Step: ' + step);
+              console.error('Network: ' + NETWORK + ' (' + passphrase + ')');
+              console.error('Horizon: ' + horizonUrl);
+              console.error('Response: ' + detail);
+            }
+
+            async function loadAccountWithRetry(publicKey, label) {
+              let lastError;
+              for (let attempt = 1; attempt <= 10; attempt++) {
+                try {
+                  return await server.loadAccount(publicKey);
+                } catch (err) {
+                  lastError = err;
+                  const status = err && err.response && err.response.status;
+                  const retryable = status === 404 || status === 429 || status === undefined || status >= 500;
+                  if (!retryable) throw err;
+                  console.log(label + ' account not ready (attempt ' + attempt + '/10, HTTP ' + (status || 'no response') + '): ' + (err.message || err));
+                  await sleep(2000);
+                }
+              }
+              throw lastError;
+            }
+
+            function nativeBalance(account) {
+              const xlm = account.balances.find((b) => b.asset_type === 'native');
+              if (!xlm) throw new Error('No XLM balance found on account');
+              return xlm.balance;
+            }
+
+            function toStroops(amount) {
+              const [whole, fraction = ''] = String(amount).split('.');
+              return BigInt(whole || '0') * 10000000n + BigInt((fraction + '0000000').slice(0, 7));
+            }
 
             async function main() {
-              const account = await server.loadAccount(senderKp.publicKey());
+              const senderAccount = await loadAccountWithRetry(senderKp.publicKey(), 'sender');
+              const recipientBefore = await loadAccountWithRetry(recipientPublic, 'recipient');
+              const beforeBalance = nativeBalance(recipientBefore);
+              const beforeStroops = toStroops(beforeBalance);
+              console.log('Recipient XLM balance before payment:', beforeBalance);
 
-              const tx = new TransactionBuilder(account, {
+              const tx = new TransactionBuilder(senderAccount, {
                 fee: BASE_FEE,
-                networkPassphrase: process.env.NETWORK_PASSPHRASE,
+                networkPassphrase: passphrase,
               })
                 .addOperation(
                   Operation.payment({
@@ -205,34 +314,83 @@ jobs:
 
               tx.sign(senderKp);
               const result = await server.submitTransaction(tx);
+              if (result.successful === false) {
+                throw new Error('Horizon reported the transaction as unsuccessful');
+              }
               console.log('Transaction hash:', result.hash);
               console.log('Ledger:', result.ledger);
 
-              // Verify via Horizon that the recipient received funds.
-              const recipientAccount = await server.loadAccount(recipientPublic);
-              const xlmBalance = recipientAccount.balances.find(
-                (b) => b.asset_type === 'native'
-              );
-              if (!xlmBalance) throw new Error('No XLM balance found on recipient');
-
-              const balance = parseFloat(xlmBalance.balance);
-              console.log('Recipient XLM balance:', balance);
-              if (balance < 1) {
-                throw new Error('Expected recipient balance >= 1 XLM, got ' + balance);
+              // Verify via Horizon that the recipient received the payment.
+              // The recipient is funded by Friendbot before this step, so
+              // checking for a balance of at least 1 would pass even if the payment never
+              // landed. Require the balance to increase by exactly 1 XLM.
+              let afterBalance = '';
+              let deltaStroops = 0n;
+              for (let attempt = 1; attempt <= 10; attempt++) {
+                const recipientAfter = await loadAccountWithRetry(recipientPublic, 'recipient');
+                afterBalance = nativeBalance(recipientAfter);
+                deltaStroops = toStroops(afterBalance) - beforeStroops;
+                if (deltaStroops === 10000000n) break;
+                console.log('Recipient balance change not visible yet (attempt ' + attempt + '/10): ' + deltaStroops.toString() + ' stroops');
+                await sleep(2000);
+              }
+              console.log('Recipient XLM balance after payment:', afterBalance);
+              console.log('Recipient balance change (stroops):', deltaStroops.toString());
+              if (deltaStroops !== 10000000n) {
+                throw new Error('Expected recipient balance to increase by exactly 1 XLM (10000000 stroops), got ' + deltaStroops.toString() + ' stroops');
               }
               console.log('SMOKE TEST PASSED');
             }
 
             main().catch((err) => {
-              console.error('SMOKE TEST FAILED:', err.message || err);
+              const response = err && err.response && err.response.data;
+              const status = err && err.response && err.response.status ? 'HTTP ' + err.response.status + ': ' : '';
+              const detail =
+                (response && response.detail) ||
+                (response ? JSON.stringify(response) : '') ||
+                (err && err.message) ||
+                String(err);
+              fail(STEP, status + detail);
               process.exit(1);
             });
           "
 
+      - name: Probe testnet services after failure
+        if: failure()
+        run: |
+          set -uo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/smoke-test.log") 2>&1
+          probe() {
+            name="$1"; shift
+            out="$RUNNER_TEMP/service-probe.out"
+            rm -f "$out" # a service that does not answer must not show the last one's answer
+            code=$(curl -sS -o "$out" -w '%{http_code}' --max-time 30 "$@" || true)
+            body=$(head -c 300 "$out" 2>/dev/null | tr '\n' ' ' || true)
+            echo "$name: HTTP $code $body"
+          }
+          probe "Friendbot (https://friendbot.stellar.org)" "https://friendbot.stellar.org"
+          probe "Horizon testnet (https://horizon-testnet.stellar.org)" "https://horizon-testnet.stellar.org/"
+          probe "Soroban RPC testnet (https://soroban-testnet.stellar.org)" \
+            -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' \
+            "https://soroban-testnet.stellar.org"
+
+      # Capture the failing step's output while it exists. The run log archive
+      # is not served until the run completes, so the report job reads this
+      # artifact instead of trying to download the current run's logs.
+      - name: Upload smoke-test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: testnet-smoke-log
+          path: ${{ runner.temp }}/smoke-test.log
+          if-no-files-found: warn
+          retention-days: 7
+
       #notify on failure
       # Option A — Slack webhook (set SMOKE_SLACK_WEBHOOK secret in repository settings).
       - name: Notify Slack on failure
-        if: failure() && env.SMOKE_SLACK_WEBHOOK != ''
+        if: failure() && env.HAS_SLACK == 'true'
         env:
           SMOKE_SLACK_WEBHOOK: ${{ secrets.SMOKE_SLACK_WEBHOOK }}
         run: |
@@ -260,6 +418,7 @@ jobs:
           status: ${{ needs.testnet-smoke.result }}
           title-prefix: Nightly testnet smoke test failed
           labels: testnet-smoke-failure,ci
+          artifact-name: testnet-smoke-log
           what-to-check: |
             - Check testnet Soroban RPC and Horizon availability.
             - Confirm Friendbot and the funded test accounts are available.

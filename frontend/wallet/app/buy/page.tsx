@@ -126,7 +126,7 @@ export default function BuyPage() {
 
   const openTransak = useCallback(() => {
     if (!feePayerAddress) {
-      setError('Spending wallet not set up yet. Tap "Fund wallet" on the dashboard first.')
+      setError('Your spending account is not open in this browser. Go to Home and tap “Set up fee-payer”.')
       return
     }
     const apiKey = process.env.NEXT_PUBLIC_TRANSAK_API_KEY ?? ''
@@ -146,7 +146,7 @@ export default function BuyPage() {
 
   const openSep24 = async () => {
     if (!feePayerAddress) {
-      setError('Spending wallet not set up yet. Tap "Fund wallet" on the dashboard first.')
+      setError('Your spending account is not open in this browser. Go to Home and tap “Set up fee-payer”.')
       return
     }
     if (!anchorDomain.trim()) {
@@ -229,7 +229,7 @@ export default function BuyPage() {
             {!feePayerAddress && (
               <div style={{ marginBottom: '1.5rem', padding: '1rem 1.25rem', background: 'var(--field)', border: '1px solid var(--line)', borderRadius: '12px' }}>
                 <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
-                  Your spending address isn&apos;t set up yet. Tap <strong style={{ color: 'var(--fg)' }}>Fund wallet</strong> on the dashboard first so the provider knows where to send your funds.
+                  Your spending account is not open in this browser. Go to Home and tap <strong style={{ color: 'var(--fg)' }}>Set up fee-payer</strong> first, so the provider knows where to send your funds.
                 </p>
               </div>
             )}

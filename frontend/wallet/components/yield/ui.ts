@@ -3,14 +3,17 @@
  * place is, the money held in it, when a higher rate elsewhere is stated, and
  * times in words.
  */
-import { poolStatusInfo } from '@/lib/blendStatus'
-import { BLEND_TEST_USDC } from '@/lib/yield/testnet'
+import { depositRefusal, placesOn } from '@/lib/yield/places'
 import { betterRate, type BetterRate, type YieldVenue } from '@/lib/yield/venues'
 
 import type { PlantStage } from './Plant'
 
-/** "USDC (Blend test)": Blend's test token, not the Circle test USDC the rest of the wallet uses. */
-export const ASSET = BLEND_TEST_USDC.label
+/**
+ * "USDC" on mainnet. On testnet "USDC (Blend test)": Blend's test token, not
+ * the Circle test USDC the rest of the wallet uses. The network is fixed while
+ * a page is open (lib/network.ts).
+ */
+export const ASSET = placesOn().asset.label
 
 /** What a place is, under its name. */
 export function kindOf(venue: Pick<YieldVenue, 'kind'>): string {
@@ -20,10 +23,13 @@ export function kindOf(venue: Pick<YieldVenue, 'kind'>): string {
 /** The spending account's money in a place, in smallest units: 0 when there is none, or it was not read. */
 export const heldIn = (venue: YieldVenue): bigint => venue.figures?.held ?? 0n
 
-/** Whether a place takes money in now: the vault does, a pool unless its status closes deposits. Unread places do not. */
+/**
+ * Whether a place takes money in now: the vault does, a pool unless its status
+ * closes deposits. Unread places do not, nor one money may only be taken out of.
+ */
 export function takesDeposits(venue: YieldVenue): boolean {
-  if (!venue.figures) return false
-  return venue.kind === 'vault' || poolStatusInfo(venue.status).canSupply
+  if (!venue.figures || venue.takeOutOnly) return false
+  return venue.kind === 'vault' || depositRefusal(venue.status) === null
 }
 
 /** Whether all of the spending account's money in a place could come out now: the place has that much free. */

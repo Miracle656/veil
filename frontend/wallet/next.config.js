@@ -65,7 +65,15 @@ const nextConfig = {
       },
     ];
   },
-  webpack: (config) => {
+  webpack: (config, { config: resolved }) => {
+    // Vercel gives every deployment an id, and next/font puts it into its styles
+    // and into the class names it makes from them. Webpack's cache does not know
+    // that. The page and the styles came out of caches of different ages, asked
+    // for different names, and every text on the live site fell back to Times
+    // (23 December 2026). So a cache is only for the deployment that made it.
+    if (resolved.deploymentId && config.cache?.version) {
+      config.cache.version += `|${resolved.deploymentId}`;
+    }
     // When webpack compiles SDK source files from ../../sdk/src/, it resolves
     // node_modules going up from that directory and misses the wallet's
     // node_modules. Prepend wallet's node_modules so imports like
@@ -111,6 +119,11 @@ const withPWA = require("next-pwa")({
   // capped number of them after they have actually been looked at.
   publicExcludes: ["!masquerade/**/*"],
   runtimeCaching: [
+    // Whether Veil delivers, and to whom, is asked before money is sent, so it
+    // is always the server's answer now, never one kept from before. First,
+    // because the first rule that matches decides.
+    // `options` must be there: next-pwa adds the offline page's plugin to it.
+    { urlPattern: /\/api\/cctp\//, handler: "NetworkOnly", options: {} },
     ...require("next-pwa/cache"),
     {
       urlPattern: /\/masquerade\/.*\.(?:jpg|json)$/i,

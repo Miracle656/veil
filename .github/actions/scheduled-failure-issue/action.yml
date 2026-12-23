@@ -17,6 +17,13 @@ inputs:
     description: Additional comma-separated issue labels
     required: false
     default: ''
+  artifact-name:
+    description: >-
+      Optional artifact uploaded by the failing job that contains the captured
+      step log. The current run's log archive is not served until the run
+      completes, so the failing job must upload its log as it happens.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -29,28 +36,54 @@ runs:
           const { prepareFailure } = require('./.github/actions/scheduled-failure-issue/prepare.cjs');
           await prepareFailure({ github, context, core });
 
-    - name: Download workflow logs
+    - name: Download captured failure log
       if: ${{ inputs.status == 'failure' }}
       shell: bash
+      continue-on-error: true
       env:
         GH_TOKEN: ${{ github.token }}
-        JOB_NAME: ${{ steps.failure.outputs.job_name }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
       run: |
-        set -euo pipefail
-        archive="$RUNNER_TEMP/scheduled-failure-logs.zip"
-        logs="$RUNNER_TEMP/scheduled-failure-logs.txt"
-        gh api \
-          "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/logs" \
-          > "$archive"
-        mapfile -t entries < <(unzip -Z1 "$archive" | grep -F -- "$JOB_NAME" || true)
-        if [ "${#entries[@]}" -gt 0 ]; then
-          for entry in "${entries[@]}"; do
-            unzip -p "$archive" "$entry"
-          done > "$logs"
-        else
-          unzip -p "$archive" > "$logs"
-        fi
+        set -uo pipefail
+        logs="$RUNNER_TEMP/scheduled-failure-log.txt"
+        : > "$logs"
         echo "SCHEDULED_FAILURE_LOG=$logs" >> "$GITHUB_ENV"
+
+        if [ -z "$ARTIFACT_NAME" ]; then
+          echo "No captured-log artifact was requested for this workflow."
+          exit 0
+        fi
+        case "$ARTIFACT_NAME" in
+          *[!A-Za-z0-9._-]*)
+            echo "Invalid artifact name: $ARTIFACT_NAME" >&2
+            exit 0
+            ;;
+        esac
+
+        api="/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts"
+        artifact_id=""
+        for attempt in 1 2 3; do
+          artifact_id=$(gh api "$api" --jq ".artifacts[] | select(.name == \"$ARTIFACT_NAME\") | .id" 2>/dev/null | head -n 1 || true)
+          if [ -n "$artifact_id" ]; then
+            break
+          fi
+          sleep $((attempt * 2))
+        done
+        if [ -z "$artifact_id" ]; then
+          echo "Captured-log artifact '$ARTIFACT_NAME' was not found in this run." >&2
+          exit 0
+        fi
+
+        archive="$RUNNER_TEMP/scheduled-failure-artifact.zip"
+        if ! gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$archive"; then
+          echo "Could not download captured-log artifact '$ARTIFACT_NAME'." >&2
+          exit 0
+        fi
+        work="$RUNNER_TEMP/scheduled-failure-artifact"
+        rm -rf "$work"
+        mkdir -p "$work"
+        unzip -o -q "$archive" -d "$work"
+        find "$work" -type f -print0 | sort -z | xargs -0 -r cat > "$logs"
 
     - name: Report failure or recovery
       if: ${{ always() }}

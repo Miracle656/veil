@@ -4,7 +4,7 @@
  * drift from the running build. Mirrors frontend/mobile/lib/about.ts.
  */
 import { StrKey } from '@stellar/stellar-sdk'
-import { getNetwork } from './network'
+import { getNetwork, type VeilNetworkName } from './network'
 import { redactEndpoint } from './redactEndpoint'
 
 export function getBuildId(): string {
@@ -58,8 +58,8 @@ export const EXTERNAL_LINKS: ExternalLink[] = [
   { key: 'license', label: 'License', description: 'MIT, including third-party notices', url: 'https://github.com/Miracle656/veil/blob/main/LICENSE' },
 ]
 
-export function explorerNetworkSegment(): 'public' | 'testnet' {
-  return getNetwork().name === 'mainnet' ? 'public' : 'testnet'
+export function explorerNetworkSegment(network: VeilNetworkName = getNetwork().name): 'public' | 'testnet' {
+  return network === 'mainnet' ? 'public' : 'testnet'
 }
 
 export function explorerAddressUrl(address: string): string | null {
@@ -72,8 +72,9 @@ export function explorerAddressUrl(address: string): string | null {
   return null
 }
 
-export function explorerTxUrl(hash: string): string {
-  return `https://stellar.expert/explorer/${explorerNetworkSegment()}/tx/${hash}`
+/** On the network the wallet is on, unless the transaction was sent on another. */
+export function explorerTxUrl(hash: string, network?: VeilNetworkName): string {
+  return `https://stellar.expert/explorer/${explorerNetworkSegment(network)}/tx/${hash}`
 }
 
 export function shortAddress(address: string): string {

@@ -1,4 +1,4 @@
-jest.mock('@sentry/nextjs', () => ({ init: jest.fn() }), { virtual: true })
+jest.mock('@sentry/nextjs', () => ({ init: jest.fn() }))
 
 import * as SentryMock from '@sentry/nextjs'
 import {

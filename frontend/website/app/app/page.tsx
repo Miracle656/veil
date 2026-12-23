@@ -104,8 +104,7 @@ export default async function AppPage() {
         <div className="vh-wrap vh-hero__in vh-enter">
           <Shout lines={['Veil for Android']} />
           <p className="vh-lead">
-            The whole wallet on your phone. Open it the way you unlock your phone, with your face, fingerprint or PIN, spend in naira, and keep earning on
-            the balance you have not spent yet.
+            The whole wallet on your phone. Open it the way you unlock your phone, with your face, fingerprint or PIN, and spend in naira.
           </p>
           <div className="vh-btns">
             <a href={LATEST_APK} className="vh-btn">

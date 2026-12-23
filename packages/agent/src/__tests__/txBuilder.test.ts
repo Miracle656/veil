@@ -93,9 +93,9 @@ jest.unstable_mockModule('@stellar/stellar-sdk', () => {
 })
 
 // Dynamic import AFTER mock registration so txBuilder receives the mock
-const { buildPayment, buildSwap } = await import('../txBuilder.js')
+const { buildPayment, buildSwap, getBalances } = await import('../txBuilder.js')
 import type { PaymentInput, SwapInput } from '../txBuilder.js'
-import { registeredAsset } from '../assets.js'
+import { registeredAsset, USDC_TESTNET_ISSUER } from '../assets.js'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -400,6 +400,24 @@ describe('buildSwap', () => {
     mockLoadAccount.mockRejectedValueOnce(new Error('Account not found'))
     const input: SwapInput = { from_asset: 'XLM', to_asset: 'XLM', amount: 1, wallet_address: 'GINVALID' }
     await expect(buildSwap(input)).rejects.toThrow('Account not found')
+  })
+})
+
+describe('getBalances', () => {
+  // Breaks: somebody who added money to a liquidity pool cannot ask the assistant for a balance any more.
+  it('reads the rest of an account that also holds shares of a liquidity pool, and says that there are some', async () => {
+    mockLoadAccount.mockResolvedValueOnce(makeAccount([
+      { asset_type: 'liquidity_pool_shares', liquidity_pool_id: 'a'.repeat(64), balance: '12.0000000' },
+      { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_TESTNET_ISSUER, balance: '5.0000000' },
+      { asset_type: 'native', balance: '40.0000000' },
+    ]))
+    expect(await getBalances('GSOURCE')).toEqual({
+      [`USDC:${USDC_TESTNET_ISSUER}`]: '5.0000000',
+      USDC: '5.0000000',
+      XLM_feepayer: '40.0000000',
+      XLM: '40.0000000',
+      LIQUIDITY_POOLS: 'Some money is in liquidity pools and is not in these figures. Pools in the web wallet shows it.',
+    })
   })
 })
 

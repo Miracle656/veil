@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   buildPayUri,
+  explorerTxUrl,
   fetchSettlingPayment,
   generateMemo,
+  normalizeAssetCode,
   type ChargeTarget,
   type HorizonPayment,
 } from './pos'
@@ -41,7 +43,8 @@ export function App() {
   function startCharge() {
     setError(null)
     try {
-      const code = assetCode.trim()
+      // Blank and "XLM" both mean native XLM, for the QR code and for the match.
+      const code = normalizeAssetCode(assetCode)
       const issuer = assetIssuer.trim()
       if (code && !issuer) {
         throw new Error('A custom asset needs an issuer address.')
@@ -50,7 +53,7 @@ export function App() {
       const uri = buildPayUri({
         destination: destination.trim(),
         amount: amount.trim(),
-        assetCode: code || undefined,
+        assetCode: code,
         assetIssuer: code ? issuer : undefined,
         memo,
         networkPassphrase: stellarNetwork,
@@ -58,7 +61,7 @@ export function App() {
       const target: ChargeTarget = {
         destination: destination.trim(),
         amount: amount.trim(),
-        assetCode: code || undefined,
+        assetCode: code,
         assetIssuer: code ? issuer : undefined,
         since: new Date().toISOString(),
         memo,
@@ -105,7 +108,10 @@ export function App() {
     setPhase('setup')
   }
 
-  const assetLabel = assetCode.trim() || 'XLM'
+  const assetLabel = normalizeAssetCode(assetCode) ?? 'XLM'
+  const explorerUrl = payment?.transaction_hash
+    ? explorerTxUrl(stellarNetwork, payment.transaction_hash)
+    : null
 
   return (
     <main className="pos">
@@ -131,16 +137,18 @@ export function App() {
         <section className="pos__card">
           <h1 className="pos__title">New charge</h1>
 
-          <label className="pos__label">Receiving account (G…)</label>
+          <label className="pos__label" htmlFor="pos-destination">Receiving account (G…)</label>
           <input
+            id="pos-destination"
             className="pos__input"
             value={destination}
             onChange={(e) => setDestination(e.target.value)}
             placeholder="G… merchant address"
           />
 
-          <label className="pos__label">Amount</label>
+          <label className="pos__label" htmlFor="pos-amount">Amount</label>
           <input
+            id="pos-amount"
             className="pos__input pos__input--amount"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
@@ -150,8 +158,9 @@ export function App() {
 
           <div className="pos__row">
             <div style={{ flex: 1 }}>
-              <label className="pos__label">Asset code (blank = XLM)</label>
+              <label className="pos__label" htmlFor="pos-asset-code">Asset code (blank = XLM)</label>
               <input
+                id="pos-asset-code"
                 className="pos__input"
                 value={assetCode}
                 onChange={(e) => setAssetCode(e.target.value)}
@@ -159,8 +168,9 @@ export function App() {
               />
             </div>
             <div style={{ flex: 2 }}>
-              <label className="pos__label">Asset issuer</label>
+              <label className="pos__label" htmlFor="pos-asset-issuer">Asset issuer</label>
               <input
+                id="pos-asset-issuer"
                 className="pos__input"
                 value={assetIssuer}
                 onChange={(e) => setAssetIssuer(e.target.value)}
@@ -211,10 +221,10 @@ export function App() {
           <p className="pos__amount">
             {payment.amount} {assetLabel}
           </p>
-          {payment.transaction_hash && (
+          {explorerUrl && (
             <a
               className="pos__link"
-              href={`https://stellar.expert/explorer/testnet/tx/${payment.transaction_hash}`}
+              href={explorerUrl}
               target="_blank"
               rel="noreferrer"
             >

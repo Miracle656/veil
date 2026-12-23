@@ -3,9 +3,11 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 // The SDK ships as ES modules, which this test runner does not load; the
+const mockDear = jest.fn(async () => false)
+jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: () => mockDear() }))
 // numbers are the pool contract's own (`RequestType` in pool/src/pool/actions.rs).
 jest.mock('@blend-capital/blend-sdk', () => ({
   PoolV1: {},
@@ -50,10 +52,16 @@ jest.mock('../../lib/yield/testUsdc', () => ({
   quoteTestUsdc: async () => 219_686_332n,
 }))
 const mockSpending = jest.fn((): string | null => 'GOWNER')
-jest.mock('../../lib/feePayer', () => ({ peekFeePayerAddress: () => mockSpending() }))
+const mockNoPasskey = jest.fn(() => false)
+jest.mock('../../lib/feePayer', () => ({
+  peekFeePayerAddress: () => mockSpending(),
+  hasNoPasskeyHere: () => mockNoPasskey(),
+  NO_PASSKEY_HERE: 'This wallet has no passkey here.',
+}))
 
 import YieldPage from '../../app/yield/page'
 import { SPECTRA_CONTRACTS_PAGE } from '../yield/PlaceList'
+import { forgetHalfMove, keepHalfMove } from '../../lib/yield/unfinished'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
 import type { PlaceLabel } from '../../lib/yield/labels'
 import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC, DEFINDEX_USDC_VAULT_TESTNET } from '../../lib/yield/testnet'
@@ -127,6 +135,14 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
 })
 
+/** A move that stops as `result` says, and is kept on this device as lib/yield/move.ts keeps it. */
+const stopsAs = (result: { withdrawHash: string; error: string; unfinished: { to: Parameters<typeof keepHalfMove>[1]['to']; amount: bigint }; sent: { hash: string; validUntil: number | null } | null }) =>
+  mockMove.moveAll.mockImplementation(async () => {
+    const { withdrawHash, error, unfinished, sent } = result
+    keepHalfMove('GOWNER', { fromName: 'TestnetV2', to: unfinished.to, toName: 'Testnet v2.1', amount: unfinished.amount, withdrawHash, first: null, error, sent })
+    return { status: 'deposit-failed', ...result }
+  })
+
 beforeEach(() => {
   jest.clearAllMocks()
   localStorage.clear()
@@ -147,6 +163,18 @@ const opened = async () => {
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
 
+// Breaks: a wallet with no passkey is offered buttons that can only refuse, and reads that after pressing one.
+it('says before the buttons that a wallet recovered from its 12 words cannot use them yet', async () => {
+  mockNoPasskey.mockReturnValue(true)
+  mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 40n * USDC), pool(testnetV21, 0.1836)))
+  await opened()
+  screen.getByText('This wallet has no passkey here.')
+  fireEvent.click(screen.getByRole('radio', { name: 'Withdraw' }))
+  screen.getByText('This wallet has no passkey here.')
+  expect(button(/^Withdraw/).disabled).toBe(true)
+  mockNoPasskey.mockReturnValue(false)
+})
+
 describe('the yield screen', () => {
   it('lists the places by estimated rate, highest first, with Spectra greyed at the foot', async () => {
     mockGroup.mockResolvedValue(group(vault(0), pool(testnetV2, 0.182), pool(testnetV21, 0.1836)))
@@ -157,6 +185,19 @@ describe('the yield screen', () => {
     within(places()).getByText(SPECTRA_GREYED.note)
     // Read for the spending account, so each place shows the money in it.
     expect(mockGroup).toHaveBeenCalledWith('GOWNER')
+  })
+
+  // Breaks: a person's own test account pays 150 XLM for one call, and nothing says why.
+  it('says why its fees are high, only while storage on testnet is dear', async () => {
+    await opened()
+    await act(async () => undefined)
+    expect(screen.queryByTestId('test-fees-note')).toBeNull()
+    cleanup()
+    mockDear.mockResolvedValueOnce(true)
+    await opened()
+    expect((await screen.findAllByTestId('test-fees-note')).map((note) => note.textContent)).toEqual([
+      'These fees are test money. Storing data on the test network costs far more than usual at the moment.',
+    ])
   })
 
   it('names a higher rate as a fact when another place pays a point more and the money can all come out now', async () => {
@@ -290,14 +331,16 @@ describe('the yield screen', () => {
   it('says where the money is when a move stops halfway, keeps saying it, and finishes it', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
     const to = { kind: 'pool' as const, id: testnetV21.id, asset: ASSET }
-    mockMove.moveAll.mockResolvedValue({
-      status: 'deposit-failed',
+    stopsAs({
       withdrawHash: 'a'.repeat(64),
       error: 'The pool did not answer.',
       unfinished: { to, amount: 20n * USDC },
       sent: null,
     })
-    mockMove.finishMove.mockResolvedValue({ hash: 'b'.repeat(64), amount: 20n * USDC, invested: null })
+    mockMove.finishMove.mockImplementation(async () => {
+      forgetHalfMove('GOWNER')
+      return { hash: 'b'.repeat(64), amount: 20n * USDC, invested: null }
+    })
 
     const first = render(<YieldPage />)
     await screen.findByRole('heading', { name: 'TestnetV2', level: 3 })
@@ -463,10 +506,10 @@ describe('the yield screen', () => {
 
   it('says a move whose first transaction was not confirmed may have gone through, and never that nothing moved', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
-    mockMove.moveAll.mockResolvedValue({
-      status: 'withdraw-unconfirmed',
-      error: 'Transaction timed out - check status manually',
-      sent: { hash: 'c'.repeat(64), validUntil: null },
+    mockMove.moveAll.mockImplementation(async () => {
+      const to = { kind: 'pool' as const, id: testnetV21.id, asset: ASSET }
+      keepHalfMove('GOWNER', { fromName: 'TestnetV2', to, toName: 'Testnet v2.1', amount: 20n * USDC, withdrawHash: 'c'.repeat(64), first: { validUntil: null }, error: '', sent: null })
+      return { status: 'withdraw-unconfirmed', error: 'Transaction timed out - check status manually', sent: { hash: 'c'.repeat(64), validUntil: null } }
     })
     await opened()
     fireEvent.click(screen.getByRole('radio', { name: 'Move' }))
@@ -475,25 +518,26 @@ describe('the yield screen', () => {
     })
     const said = (await screen.findByText(
       'The first transaction, out of TestnetV2, was sent, but the network did not confirm it. It may have gone through, ' +
-        'or it may still. Nothing else was sent. Read the places again before you try again.',
+        'or it may still. Nothing else was sent. Check it at the top of this screen before you try again.',
     )).closest('[role="alert"]') as HTMLElement
     expect(said.textContent).not.toMatch(/Nothing moved/)
     expect(within(said).getByRole('link', { name: /See the first transaction/ }).getAttribute('href')).toBe(txLink('c'.repeat(64)))
-    // Nothing is kept to finish: the money may never have left.
-    expect(screen.queryByRole('region', { name: 'A move stopped halfway' })).toBeNull()
+    // It is kept to look up, with nothing to finish: the money may never have left.
+    const waiting = screen.getByRole('region', { name: 'A move is not confirmed yet' })
+    expect(within(waiting).getAllByRole('button').map((b) => b.textContent)).toEqual(['Check the first transaction'])
   })
 
   it('checks a second transaction the network did not confirm before it offers to put the money in', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
     const to = { kind: 'pool' as const, id: testnetV21.id, asset: ASSET }
-    mockMove.moveAll.mockResolvedValue({
-      status: 'deposit-failed',
+    stopsAs({
       withdrawHash: 'a'.repeat(64),
       error: 'Transaction timed out - check status manually',
       unfinished: { to, amount: 20n * USDC },
       sent: { hash: 'b'.repeat(64), validUntil: null },
     })
-    mockMove.sentOutcome.mockResolvedValueOnce('unknown').mockResolvedValueOnce('did-not')
+    // Asked once as the screen opens again, then each time the person asks.
+    mockMove.sentOutcome.mockResolvedValueOnce('unknown').mockResolvedValueOnce('unknown').mockResolvedValueOnce('did-not')
 
     const first = render(<YieldPage />)
     await screen.findByRole('heading', { name: 'TestnetV2', level: 3 })
@@ -534,8 +578,7 @@ describe('the yield screen', () => {
   it('finishes the move when the second transaction turns out to have gone through', async () => {
     mockGroup.mockResolvedValue(group(pool(testnetV2, 0.182, 20n * USDC), pool(testnetV21, 0.1836), vault(0)))
     const to = { kind: 'pool' as const, id: testnetV21.id, asset: ASSET }
-    mockMove.moveAll.mockResolvedValue({
-      status: 'deposit-failed',
+    stopsAs({
       withdrawHash: 'a'.repeat(64),
       error: 'Transaction timed out - check status manually',
       unfinished: { to, amount: 20n * USDC },
@@ -566,18 +609,5 @@ describe('the yield screen', () => {
     expect(within(dialog).getByRole('link', { name: SPECTRA_CONTRACTS_PAGE }).getAttribute('href')).toBe(SPECTRA_CONTRACTS_PAGE)
     within(dialog).getByText(`Stellar mainnet: Router ${SPECTRA_GREYED.id}, and seven other contracts. No Stellar testnet contracts are listed.`)
     within(dialog).getByText(`error: Contract not found: ${SPECTRA_GREYED.id}`)
-  })
-
-  it('says it runs on testnet for now when the wallet is on mainnet, and reads nothing', async () => {
-    chosenNetwork.name = 'mainnet'
-    render(<YieldPage />)
-    screen.getByRole('heading', { name: 'Yield', level: 1 })
-    screen.getByText(
-      'Yield runs on testnet only for now. Switch the wallet to testnet in Settings to compare where test USDC earns and move it between places.',
-    )
-    await act(async () => {})
-    expect(mockGroup).not.toHaveBeenCalled()
-    expect(mockLabels).not.toHaveBeenCalled()
-    expect(screen.queryByRole('list', { name: 'Places, by estimated rate' })).toBeNull()
   })
 })

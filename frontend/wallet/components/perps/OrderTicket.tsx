@@ -6,6 +6,7 @@
  */
 import { Row } from '@/components/defi/screen'
 import { Pending } from '@/components/ui/primitives'
+import { TestFeesNote } from '@/components/ui/TestFeesNote'
 import { formatUsdc, percentFrom, wholeCents, type OpenPreview } from '@/lib/perps'
 import type { PerpsMarketInfo } from '@/lib/perpsMarkets'
 
@@ -87,7 +88,7 @@ export function OrderTicket({
 
   return (
     <section aria-label="Open a position" data-area={area} className="veil-form on-sand">
-      <div>
+      <div data-tour="perps-side">
         <div role="radiogroup" aria-label="Long or short" className="veil-seg veil-seg--wide" data-side={side}>
           {(['long', 'short'] as const).map((s) => (
             <button key={s} type="button" role="radio" aria-checked={side === s} onClick={() => onSide(s)}>
@@ -98,7 +99,7 @@ export function OrderTicket({
         <p className="veil-hint">Gains when {info.code}’s price {long ? 'rises' : 'falls'}.</p>
       </div>
 
-      <div>
+      <div data-tour="perps-margin">
         <div className="veil-form__line">
           <label htmlFor="perps-margin">Margin</label>
           <span>
@@ -125,7 +126,7 @@ export function OrderTicket({
         </div>
       </div>
 
-      <div>
+      <div data-tour="perps-leverage">
         <div className="veil-form__line">
           <span>Leverage</span>
           <span>{leverage}x</span>
@@ -179,6 +180,7 @@ export function OrderTicket({
           {busy === 'open' ? 'Opening…' : `Open ${leverage}x ${side}`}
         </button>
         <p className="veil-hint">Your passkey confirms it. Test USDC has no value, and the network fee is paid in test XLM.</p>
+        <TestFeesNote className="veil-hint" />
       </div>
     </section>
   )

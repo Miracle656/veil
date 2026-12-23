@@ -1,37 +1,49 @@
 'use client'
 
 /**
- * Where the USDC is coming from: the test chains a deposit can start on, in a
- * dialog. Choosing one closes it.
+ * Where the USDC is coming from: the chains it is given, in a dialog. Choosing
+ * one closes it. On mainnet the chains that are not open yet stand below them,
+ * greyed, as plain words: there is nothing there to press or to focus.
  */
 
 import { ArrowUpRight, Check } from 'lucide-react'
 
-import { ChainMark } from '@/components/defi/ChainMark'
+import { ChainMark, Soon } from '@/components/defi/ChainMark'
 import { Sheet } from '@/components/ui/Sheet'
 import { Pending } from '@/components/ui/primitives'
-import { SOURCE_CHAINS, type SourceChain } from '@/lib/cctpChains'
+import { notOpenYet, type CctpNetwork, type SourceChain } from '@/lib/cctpChains'
 import type { DeliveryInfo } from '@/lib/cctpDeposit'
-
-const TRIED = SOURCE_CHAINS.filter((c) => c.tried).map((c) => c.name)
+import { listed } from '@/lib/perpsMarkets'
 
 /** Basis points as a percentage: 1.3 is 0.013%. */
 const percent = (bps: number) => `${Number((bps / 100).toPrecision(3))}%`
 
 export function ChainPicker({
   open,
+  chains,
   current,
   info,
+  network = 'testnet',
   onPick,
   onClose,
 }: {
   open: boolean
+  /** The chains a deposit can come from now: on mainnet, those Veil's server lists. */
+  chains: readonly SourceChain[]
   current: SourceChain
   /** What the delivery server says, for Circle's fee from each chain. Undefined until it has answered. */
   info: DeliveryInfo | null | undefined
+  /** The Stellar network the USDC goes to. On mainnet it is real USDC. */
+  network?: CctpNetwork
   onPick: (chain: SourceChain) => void
   onClose: () => void
 }) {
+  const tried = chains.filter((c) => c.tried).map((c) => c.name)
+  const untried = chains.filter((c) => !c.tried).map((c) => c.name)
+  const mainnet = network === 'mainnet'
+  // Until Veil's server has answered, nobody knows which chains are not open.
+  const soon = mainnet && info ? notOpenYet(chains) : []
+
   const costs = (chain: SourceChain) => {
     if (!chain.fast) return 'No fee'
     if (info === undefined) return <Pending />
@@ -45,10 +57,14 @@ export function ChainPicker({
       open={open}
       onClose={onClose}
       title="Where is your USDC?"
-      lead="Pick the chain your EVM wallet holds it on. These are all test networks."
+      lead={
+        mainnet
+          ? 'Pick the chain your EVM wallet holds it on. This is real USDC.'
+          : 'Pick the chain your EVM wallet holds it on. These are all test networks.'
+      }
     >
       <ul className="veil-sheet__list">
-        {SOURCE_CHAINS.map((chain) => {
+        {chains.map((chain) => {
           const chosen = chain.domain === current.domain
           return (
             <li key={chain.domain}>
@@ -65,19 +81,36 @@ export function ChainPicker({
             </li>
           )
         })}
+        {soon.map((chain) => (
+          <li key={chain.domain} className="is-soon">
+            <ChainMark domain={chain.domain} size={30} />
+            <strong>{chain.name}</strong>
+            <span className="is-end">
+              <Soon />
+            </span>
+          </li>
+        ))}
       </ul>
 
-      <footer>
-        {TRIED.length < SOURCE_CHAINS.length && (
-          <p className="veil-small">
-            Veil has delivered real transfers from {TRIED.join(', ')}. The others use the same Circle contracts and are
-            still to be tested.
-          </p>
-        )}
-        <a href="https://faucet.circle.com" target="_blank" rel="noreferrer" className="veil-link">
-          Get test USDC from Circle <ArrowUpRight size={18} aria-hidden="true" />
-        </a>
-      </footer>
+      {mainnet ? (
+        untried.length > 0 && (
+          <footer>
+            <p className="veil-small">Veil has not delivered a transfer from {listed(untried, 'or')} yet.</p>
+          </footer>
+        )
+      ) : (
+        <footer>
+          {tried.length < chains.length && (
+            <p className="veil-small">
+              Veil has delivered real transfers from {tried.join(', ')}. The others use the same Circle contracts and are
+              still to be tested.
+            </p>
+          )}
+          <a href="https://faucet.circle.com" target="_blank" rel="noreferrer" className="veil-link">
+            Get test USDC from Circle <ArrowUpRight size={18} aria-hidden="true" />
+          </a>
+        </footer>
+      )}
     </Sheet>
   )
 }

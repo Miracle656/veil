@@ -6,7 +6,7 @@
  * there is some. The labels Veil read of it, among them what is in it and
  * what is free to take out now, wait under "How Veil knows", so the list stays
  * short; each label opens the read behind it. A place that could not be read says why,
- * after those that were. Spectra stands greyed at the foot: it is on mainnet only.
+ * after those that were. On testnet, Spectra stands greyed at the foot: it is on mainnet only.
  */
 import { Pending } from '@/components/ui/primitives'
 import { isPending, type Read } from '@/hooks/useReads'
@@ -90,20 +90,23 @@ function Place({
   venue,
   labels,
   onLabel,
+  first,
 }: {
   venue: YieldVenue
   labels: Read<PlaceLabel[] | null> | undefined
   onLabel: (shown: ShownLabel) => void
+  /** The first of them, which the tour points at (lib/defiTour.ts). */
+  first: boolean
 }) {
   const { figures } = venue
   const status = venue.kind === 'pool' && figures ? poolStatusInfo(venue.status) : null
   const held = figures?.held ?? null
   return (
-    <li className="veil-place" data-unread={figures ? undefined : ''}>
+    <li className="veil-place" data-tour={first ? 'yield-place' : undefined} data-unread={figures ? undefined : ''}>
       <div className="veil-place__top">
         <div>
           <h3 className="veil-h3">{venue.name}</h3>
-          <p className="veil-place__kind">{kindOf(venue)}</p>
+          <p className="veil-place__kind">{venue.takeOutOnly ? 'An older Blend lending pool' : kindOf(venue)}</p>
         </div>
         {figures ? (
           <p className="veil-place__rate">
@@ -172,6 +175,7 @@ export function PlaceList({
   pending,
   labels,
   onLabel,
+  expected = 3,
 }: {
   /** In the order to show them: by rate, highest first, then any not read. */
   venues: readonly YieldVenue[]
@@ -181,12 +185,14 @@ export function PlaceList({
   /** Each place's labels, by its contract. */
   labels: Record<string, Read<PlaceLabel[] | null>>
   onLabel: (shown: ShownLabel) => void
+  /** How many places to leave room for while they are read. */
+  expected?: number
 }) {
   return (
     <ol className="veil-places" aria-label="Places, by estimated rate" aria-busy={pending || undefined}>
       {pending
-        ? [0, 1, 2].map((i) => (
-            <li key={i} className="veil-place" aria-hidden="true">
+        ? Array.from({ length: expected }, (_, i) => (
+            <li key={i} className="veil-place" data-tour={i === 0 ? 'yield-place' : undefined} aria-hidden="true">
               <div className="veil-place__top">
                 <Pending width="9em" />
                 <Pending width="4em" />
@@ -194,7 +200,7 @@ export function PlaceList({
               <Pending width="100%" />
             </li>
           ))
-        : venues.map((venue) => <Place key={venue.id} venue={venue} labels={labels[venue.id]} onLabel={onLabel} />)}
+        : venues.map((venue, i) => <Place key={venue.id} venue={venue} labels={labels[venue.id]} onLabel={onLabel} first={i === 0} />)}
       {greyed.map((place) => (
         <Greyed key={place.id} place={place} onLabel={onLabel} />
       ))}

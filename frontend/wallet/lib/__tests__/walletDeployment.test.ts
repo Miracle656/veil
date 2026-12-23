@@ -286,6 +286,19 @@ describe('ensureWalletDeployed retry safety', () => {
     expect(secondSigner.publicKey).toBe(feePayer.publicKey())
   })
 
+  // Breaks: the first call of a new wallet stops because another wallet was set up in the same ledger.
+  it('sets the wallet up once more when the first try failed in its ledger', async () => {
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
+    const failed = new Error('Transaction failed with status: FAILED')
+    deploy.mockRejectedValueOnce(failed)
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
+    expect(deploy).toHaveBeenCalledTimes(2)
+
+    deploy.mockClear().mockRejectedValue(failed)
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).rejects.toThrow('Your wallet could not be set up just now. Try again.')
+    expect(deploy).toHaveBeenCalledTimes(2)
+  })
+
   // Breaks: a deploy that actually landed is submitted again, and the factory's duplicate refusal becomes a permanent error for a live wallet.
   it('does not redeploy when the failed attempt actually landed', async () => {
     getLedgerEntries
@@ -308,6 +321,24 @@ describe('ensureWalletDeployed retry safety', () => {
 
     await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
     expect(deploy).toHaveBeenCalledTimes(1)
+  })
+
+  // Breaks: one failed read of a wallet that is there ends in the factory's raw error, which Names shows as "That name is too short".
+  it("goes on when the factory refuses because the wallet is there", async () => {
+    getLedgerEntries.mockRejectedValue(new Error('fetch failed'))
+    deploy.mockRejectedValue(new Error('Deploy failed to simulate: HostError: Error(Contract, #3)\n\nEvent log (newest first):'))
+
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
+    expect(deploy).toHaveBeenCalledTimes(1)
+  })
+
+  // Breaks: a different refusal, such as a bad key (#4), is taken for a wallet that is there.
+  it('rethrows any other refusal from the factory', async () => {
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
+    const refusal = new Error('Deploy failed to simulate: HostError: Error(Contract, #4)')
+    deploy.mockRejectedValue(refusal)
+
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).rejects.toBe(refusal)
   })
 
   // Breaks: an RPC blip blocks the first spend of a brand-new wallet, even though deployment is idempotent at the SDK level.

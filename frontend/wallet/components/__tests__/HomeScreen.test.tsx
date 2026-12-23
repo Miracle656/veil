@@ -33,15 +33,34 @@ jest.mock('@/lib/homeRefresh', () => ({
 }))
 
 let mockSpending: string | null = 'GSPENDING'
+/** The key of that account, when it is open here. */
+let mockOpen = true
+/** What Home finds out about the key: made without PRF, and whether its only copy is here. */
+let mockKey = { downgraded: false, onlyHere: false }
 jest.mock('@/lib/feePayer', () => ({
   ensureFeePayer: async (_key: undefined, how?: { passive: boolean }) =>
     how?.passive && !mockSpending ? null : { publicKey: () => 'GSPENDING' },
   peekFeePayerAddress: () => mockSpending,
-  isFeePayerPrfDowngrade: () => false,
+  peekFeePayerSecret: () => (mockSpending && mockOpen ? 'S' : null),
+  getFeePayerMode: () => 'prf-raw',
+  isFeePayerPrfDowngrade: () => mockKey.downgraded,
+  spendingKeyOnlyHere: () => mockKey.onlyHere,
+  KEY_ONLY_HERE: jest.requireActual('@/lib/feePayer').KEY_ONLY_HERE,
+  keyOnlyHereText: () => jest.requireActual('@/lib/feePayer').KEY_ONLY_HERE,
   getFeePayerDiagnostics: () => ({}),
 }))
 jest.mock('@/lib/passkeySigner', () => ({ buildSignAuthEntry: () => jest.fn(), getFeePayerKeypair: () => ({}) }))
-jest.mock('@/lib/walletDeployment', () => ({ ensureWalletDeployed: async () => {} }))
+let mockNetwork: 'testnet' | 'mainnet' = 'testnet'
+jest.mock('@/lib/network', () => ({ ...jest.requireActual('@/lib/network'), getNetworkName: () => mockNetwork }))
+/** How the wallet is set up on mainnet, once it has been read there. */
+let mockSetup: () => Promise<string> = async () => 'this-website'
+jest.mock('@/lib/walletDeployment', () => ({
+  ensureWalletDeployed: async () => {},
+  getWalletSetup: () => mockSetup(),
+  ANOTHER_PASSKEY_MESSAGE: "This browser's passkey is not one of this wallet's passkeys.",
+  otherSettingsMessage: (address: string) => `Do not send money to ${address}.`,
+}))
+jest.mock('@/lib/testMoney', () => ({ isEmptyTestAccount: async () => false, fillTestAccount: async () => {} }))
 jest.mock('@/lib/sweepContractBalance', () => ({ sweepContractBalance: async () => 'hash' }))
 jest.mock('@/lib/moveToSpending', () => ({ moveAssetToSpending: async () => 'hash' }))
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({ deploy: jest.fn() }) }))
@@ -54,9 +73,18 @@ jest.mock('@/components/DepositModal', () => ({ DepositModal: () => null }))
 jest.mock('@/components/PrivateBalanceCard', () => ({ PrivateBalanceCard: () => null }))
 jest.mock('@/components/StealthSweepCard', () => ({ StealthSweepCard: () => null }))
 
+/** Stands in for the line in lib/yield/openToAll.ts. Closed to the public, unless a test opens it. */
+const mockLine = { open: false }
+jest.mock('@/lib/yield/openToAll', () => ({
+  get MAINNET_OPEN_TO_ALL() {
+    return mockLine.open
+  },
+}))
+
 import ActivityPage from '../../app/activity/page'
 import Home from '../../app/dashboard/page'
-import { forgetHome, homeOf } from '../../lib/homeSnapshot'
+import { forgetHome, homeOf, updateHome } from '../../lib/homeSnapshot'
+import { depositLimits } from '../../lib/yield/open'
 
 const router = jest.requireMock('next/navigation').useRouter()
 const USDC = { code: 'USDC', issuer: 'GISSUER', balance: '20.0000000' }
@@ -72,6 +100,10 @@ beforeEach(() => {
   localStorage.setItem('invisible_wallet_address', wallet)
   sessionStorage.setItem('invisible_wallet_address', wallet)
   mockSpending = 'GSPENDING'
+  mockOpen = true
+  mockKey = { downgraded: false, onlyHere: false }
+  mockNetwork = 'testnet'
+  mockLine.open = false
   answer = { parts: {}, complete: true }
   router.replace.mockClear()
 })
@@ -87,6 +119,57 @@ const press = async (name: string | RegExp) => {
   await act(async () => {})
 }
 
+describe('Home’s panel about idle USDC', () => {
+  const panel = () => screen.getByRole('heading', { name: 'Earn on dollars you are not spending' }).parentElement!.textContent!
+
+  it('says on mainnet how much, through what, and that it can be lost, while it is open', async () => {
+    mockNetwork = 'mainnet'
+    mockLine.open = true
+    await open(Home)
+    const { least, most } = depositLimits('mainnet')!
+    expect(panel()).toContain(`Lend ${least / 10_000_000n} to ${most / 10_000_000n} USDC at a time through a Blend pool and earn interest.`)
+    expect(panel()).toContain('another team’s contracts, and your USDC can be lost.')
+  })
+
+  it('says new deposits are closed, and that money can still come out, while it is closed to the public', async () => {
+    mockNetwork = 'mainnet'
+    mockLine.open = false
+    await open(Home)
+    expect(panel()).toContain('New deposits are closed for now. If you have lent USDC, it is in Earn, and you can take it out.')
+  })
+})
+
+describe('Home’s notice about a spending key made without PRF', () => {
+  // Breaks: a person whose key is lost with this browser's data reads that it stays theirs.
+  it('says that a random key is only in this browser, and not that other devices have it', async () => {
+    mockKey = { downgraded: true, onlyHere: true }
+    await open(Home)
+    const text = document.body.textContent
+    expect(text).toContain('The key to your spending account is kept only in this browser. If its data is cleared,')
+    expect(text).not.toContain('Every device')
+    expect(text).not.toContain('it stays yours')
+  })
+
+  // Breaks: only the session that made the key says so, and every later one is silent.
+  it('says it in later sessions too, until it is put away for that session', async () => {
+    mockKey = { downgraded: false, onlyHere: true }
+    const first = await open(Home)
+    expect(document.body.textContent).toContain('kept only in this browser')
+    await press('Dismiss')
+    expect(document.body.textContent).not.toContain('kept only in this browser')
+    first.unmount()
+    await open(Home)
+    expect(document.body.textContent).not.toContain('kept only in this browser')
+  })
+
+  it('still says of the older kind that every device can make it', async () => {
+    mockKey = { downgraded: true, onlyHere: false }
+    await open(Home)
+    expect(document.body.textContent).toContain('Every device still derives that one too')
+    expect(document.body.textContent).not.toContain('kept only in this browser')
+  })
+})
+
 describe('Home', () => {
   it('shows a dash, not $0.00, while one of the two accounts has not been read', async () => {
     answer = { parts: { ...priced, spending: 'GSPENDING', contractXlm: 0, contractAssets: [] }, complete: false }
@@ -97,6 +180,7 @@ describe('Home', () => {
   })
 
   it('says an empty wallet is worth nothing once both have been', async () => {
+    mockNetwork = 'mainnet'
     answer = {
       parts: { ...priced, spending: 'GSPENDING', spendingXlm: 0, spendingAssets: [], contractXlm: 0, contractAssets: [], balancesAt: Date.now() },
       complete: true,
@@ -105,7 +189,24 @@ describe('Home', () => {
     expect(total()).toBe('$0.00')
   })
 
+  // Breaks: somebody sent here to try things believes they were given a thousand dollars.
+  it('never says dollars of test money', async () => {
+    answer = {
+      parts: { ...priced, spending: 'GSPENDING', spendingXlm: 9_990, spendingAssets: [USDC], contractXlm: 10, contractAssets: [], balancesAt: Date.now() },
+      complete: true,
+    }
+    await open(Home)
+    expect(total()).toBe('10,000 XLM')
+    expect(screen.getByText('Test money, no value')).toBeTruthy()
+    const text = document.body.textContent!
+    expect(text).not.toContain('Total balance')
+    expect(text).not.toMatch(/\$\d/)
+    expect(text).toContain('20 USDC')
+    expect(screen.queryByRole('button', { name: 'Add money' })).toBeNull()
+  })
+
   it('counts money that moved to the spending account once, even when the next read fails', async () => {
+    mockNetwork = 'mainnet'
     const before = { spending: 'GSPENDING', spendingXlm: 1, spendingAssets: [], contractXlm: 1000, contractAssets: [USDC] }
     answer = { parts: { ...priced, ...before, balancesAt: Date.now() }, complete: true }
     await open(Home)
@@ -121,6 +222,17 @@ describe('Home', () => {
     expect(screen.queryByRole('button', { name: /to spending wallet/ })).toBeNull()
   })
 
+  // Breaks: the other screens send somebody to a button on Home that is not there.
+  it('offers to open the spending account when only its address is known here', async () => {
+    mockOpen = false
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200 })) as unknown as typeof fetch
+    await open(Home)
+    expect(screen.getByText('Your spending account is not open yet')).toBeTruthy()
+    mockOpen = true
+    await press('Set up fee-payer')
+    expect(screen.queryByText('Your spending account is not open yet')).toBeNull()
+  })
+
   it('keeps the way to set up the spending account, and says why, when the faucet fails', async () => {
     mockSpending = null
     global.fetch = jest.fn(async () => ({ ok: false, status: 502 })) as unknown as typeof fetch
@@ -129,6 +241,90 @@ describe('Home', () => {
     expect(document.body.textContent).toContain('Friendbot failed')
     expect(screen.getByRole('button', { name: 'Set up fee-payer' })).toBeTruthy()
   })
+})
+
+describe("money in the wallet's own address, on mainnet", () => {
+  const HELD = { code: 'USDC', issuer: 'GISSUER', balance: '0.9998700' }
+  const holding = (contractXlm: number, contractAssets: unknown[]) => ({
+    parts: { ...priced, spending: 'GSPENDING', spendingXlm: 20, spendingAssets: [], contractXlm, contractAssets, balancesAt: Date.now() },
+    complete: true,
+  })
+  const PHONE =
+    "0.99987 USDC and 1.0097655 XLM are in this wallet's own address. The Veil app on Android set this wallet up on Stellar, " +
+    'so only the app can move money out of it. Open it on your phone and tap Send. Your balance here counts this too.'
+  const moves = () => screen.queryAllByRole('button', { name: /to spending wallet/ })
+  beforeEach(() => {
+    mockNetwork = 'mainnet'
+    mockSetup = async () => 'this-website'
+    answer = holding(1.0097655, [HELD])
+  })
+
+  it('is offered to be moved by a wallet made on this website', async () => {
+    await open(Home)
+    expect(moves()).toHaveLength(2)
+    expect(document.body.textContent).not.toContain('phone')
+  })
+
+  // Breaks: two buttons that can only fail, for everybody whose wallet was made in the app.
+  it('is said to be for the phone when the wallet was made in the Android app, with no button to move it', async () => {
+    mockSetup = async () => 'android-app'
+    await open(Home)
+    expect(moves()).toEqual([])
+    expect(screen.getByRole('heading', { name: 'Money to use from your phone' }).parentElement?.textContent).toContain(PHONE)
+    expect(total()).toBe('$3.10')
+  })
+
+  it('is said once, and again when the amounts have changed', async () => {
+    mockSetup = async () => 'android-app'
+    const first = await open(Home)
+    await press('Dismiss')
+    expect(document.body.textContent).not.toContain('from your phone')
+    first.unmount()
+    const second = await open(Home)
+    expect(document.body.textContent).not.toContain('from your phone')
+    second.unmount()
+    answer = holding(1.0097655, [{ ...HELD, balance: '1.9997400' }])
+    await open(Home)
+    expect(document.body.textContent).toContain('1.99974 USDC and 1.0097655 XLM are in')
+  })
+
+  it.each([
+    ['another-passkey', "0.99987 USDC is in this wallet's own address. This browser's passkey is not one of this wallet's passkeys."],
+    ['other-settings', "0.99987 USDC is in this wallet's own address. Do not send money to "],
+  ])('has no button either when the wallet is %s, and says why', async (setup, words) => {
+    mockSetup = async () => setup
+    answer = holding(0, [HELD])
+    await open(Home)
+    expect(moves()).toEqual([])
+    expect(document.body.textContent).toContain(words)
+    expect(document.body.textContent).not.toContain('phone')
+  })
+
+  it('offers nothing until the wallet has been read, and the move when it could not be', async () => {
+    let answerWith!: (setup: string) => void
+    mockSetup = () => new Promise((resolve) => { answerWith = resolve })
+    await open(Home)
+    expect(moves()).toEqual([])
+    expect(document.body.textContent).not.toContain('own address')
+    await act(async () => answerWith('unknown'))
+    expect(moves()).toHaveLength(2)
+  })
+})
+
+// Breaks: money for an invoice reads "Received" from an address nobody knows.
+it.each([['Home', Home], ['Activity', ActivityPage]])('%s shows money to a deposit address under its name, and from whom', async (_page, Page) => {
+  const from = 'G' + 'A'.repeat(54) + 'Z'
+  const row = { id: 'd-1', type: 'received', amount: '5', asset: 'USDC', counterparty: from, timestamp: 1_797_000_000, hash: 'ab'.repeat(32) }
+  answer = { parts: { activity: [{ ...row, deposit: 'Invoice 104' }, { ...row, id: 'w-2' }] }, complete: true }
+  // As from an earlier visit: Activity opens with what Home remembered.
+  homeOf(wallet)
+  updateHome(wallet, answer.parts)
+  await open(Page)
+  const rows = screen.getAllByRole('button', { name: /5 USDC$|5 USDC.*20\d\d$/ })
+  expect(rows.map((one) => one.textContent)).toEqual([
+    expect.stringMatching(/^Invoice 104From GAAAAA…AAAAAZ/),
+    expect.stringMatching(/^ReceivedGAAAAA…AAAAAZ/),
+  ])
 })
 
 describe('Activity', () => {

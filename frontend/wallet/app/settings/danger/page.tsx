@@ -3,6 +3,7 @@
 import { Pending } from '@/components/ui/primitives'
 import { inclusionFee } from '@/lib/fees'
 import { useEffect, useState, useCallback } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   Keypair,
@@ -13,15 +14,44 @@ import {
 } from '@stellar/stellar-sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { getNetwork, walletConfig } from '@/lib/network'
-import { resetFeePayer } from '@/lib/feePayer'
+import { hasNoPasskeyHere, resetFeePayer } from '@/lib/feePayer'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { useInvisibleWallet } from '@veil/sdk'
 import { walletLocal, walletSession, clearActiveNetworkWallet } from '@/lib/walletStorage'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { loadBlendPositions } from '@/lib/blend'
+import { readVaultShares } from '@/lib/defindex'
+import { depositAddresses } from '@/lib/depositAddresses'
+import { placesOn } from '@/lib/yield/places'
 
 const Server = Horizon.Server
 const network = getNetwork()
+
+const LENT_OUT = 'You still have money lent out from this account. Take it out first, on Yield or on Earn. Then you can merge.'
+const LENT_NO_PASSKEY =
+  'You still have money lent out from this account, so it cannot be merged. This wallet was recovered from its 12 words and has no passkey here, so it cannot take that money out yet.'
+const LENT_UNREAD = 'Could not read whether you have money lent out from this account, so it was not merged. Go back and try again in a moment.'
+
+/**
+ * Why `account` cannot be merged yet, or null. What it lent stays there under
+ * it, and the merge clears its key from this browser. Every place Earn and Yield
+ * use is asked, testnet's DeFindex vault too, and one that does not answer stops
+ * the merge.
+ */
+async function lentProblem(account: string): Promise<string | null> {
+  try {
+    const { places } = placesOn(network.name)
+    const idsOf = (kind: 'pool' | 'vault') => places.filter((place) => place.kind === kind).map((place) => place.id)
+    const [positions, shares] = await Promise.all([
+      loadBlendPositions(account, { strict: true, extraPools: idsOf('pool') }),
+      Promise.all(idsOf('vault').map((vault) => readVaultShares(vault, account, network))),
+    ])
+    return positions.length > 0 || shares.some((held) => held > 0n) ? (hasNoPasskeyHere() ? LENT_NO_PASSKEY : LENT_OUT) : null
+  } catch {
+    return LENT_UNREAD
+  }
+}
 
 type Step = 'address' | 'preview' | 'confirm' | 'success'
 
@@ -43,6 +73,8 @@ export default function DangerPage() {
   // Inputs
   const [destinationAddress, setDestinationAddress] = useState('')
   const [confirmAddress, setConfirmAddress] = useState('')
+  /** Whether deposit addresses go with the wallet: their names are in this browser and nowhere else. */
+  const [hasAddresses, setHasAddresses] = useState(false)
   const [understandCheckbox, setUnderstandCheckbox] = useState(false)
   const [confirmText, setConfirmText] = useState('')
 
@@ -56,6 +88,7 @@ export default function DangerPage() {
       router.replace('/lock')
       return
     }
+    setHasAddresses(depositAddresses(addr).length > 0)
 
     const secret =
       walletSession.getItem('veil_signer_secret') ||
@@ -86,6 +119,7 @@ export default function DangerPage() {
       const native = account.balances.find((b: any) => b.asset_type === 'native')
       const bal = native ? native.balance : '0'
       setCurrentBalance(bal)
+      setError(await lentProblem(feePayerAddress))
     } catch (err: any) {
       console.error(err)
       setError(
@@ -157,6 +191,12 @@ export default function DangerPage() {
     setError(null)
 
     try {
+      // Again, just before it is signed: some may have been lent since.
+      const lent = await lentProblem(feePayerAddress)
+      if (lent) {
+        setError(lent)
+        return
+      }
       const server = new Server(network.horizonUrl)
       const sourceKeypair = Keypair.fromSecret(feePayerSecret)
       const account = await server.loadAccount(feePayerAddress)
@@ -310,7 +350,20 @@ export default function DangerPage() {
             <p style={{ fontSize: '0.875rem', color: 'rgba(248, 113, 113, 0.9)', lineHeight: 1.5 }}>
               {error}
             </p>
+            {error === LENT_OUT && (
+              <p style={{ display: 'flex', gap: '1.25rem', marginTop: '0.75rem', fontSize: '0.875rem' }}>
+                <Link href="/yield" className="veil-inline">Open Yield</Link>
+                <Link href="/earn" className="veil-inline">Open Earn</Link>
+              </p>
+            )}
           </div>
+        )}
+
+        {hasAddresses && step !== 'success' && (
+          <p style={{ marginBottom: '1.5rem', fontSize: '0.875rem', color: 'var(--fg)', lineHeight: 1.6 }}>
+            This also removes your deposit addresses and their names from this browser. To keep them, first save the list on{' '}
+            <Link href="/receive/addresses" className="veil-inline">Deposit addresses</Link>.
+          </p>
         )}
 
         {/* STEP 1: Address Input */}
@@ -445,7 +498,14 @@ export default function DangerPage() {
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
               <button
                 className="btn-gold"
-                style={{ flex: 1, backgroundColor: 'rgba(220, 38, 38, 0.85)', color: 'var(--fg)' }}
+                style={{
+                  flex: 1,
+                  backgroundColor: 'rgba(220, 38, 38, 0.85)',
+                  color: 'var(--fg)',
+                  whiteSpace: 'nowrap',
+                  // Its colour is set here, over the one that shows a button is off.
+                  opacity: loading || error ? 0.45 : 1,
+                }}
                 onClick={() => setStep('confirm')}
                 disabled={loading || !!error}
               >
@@ -519,6 +579,7 @@ export default function DangerPage() {
                   flex: 1,
                   backgroundColor: 'rgb(220, 38, 38)',
                   color: 'var(--fg)',
+                  opacity: loading || !understandCheckbox || confirmText !== 'MERGE' ? 0.45 : 1,
                 }}
                 onClick={handleMergeSubmit}
                 disabled={loading || !understandCheckbox || confirmText !== 'MERGE'}

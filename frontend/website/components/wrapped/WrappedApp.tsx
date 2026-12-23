@@ -40,6 +40,22 @@ function Decor() {
   )
 }
 
+/**
+ * The text after the # of a link, decoded. It never throws.
+ *
+ * `decodeURIComponent` throws when the text has a % that is not part of a
+ * valid code, as in `/wrapped#GABC%`. Nothing caught that, so the whole page
+ * broke. Text that cannot be decoded is used as it is.
+ */
+function textAfterHash(hash: string): string {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash
+  try {
+    return decodeURIComponent(raw).trim()
+  } catch {
+    return raw.trim()
+  }
+}
+
 export function WrappedApp() {
   const [phase, setPhase] = useState<Phase>({ at: 'start' })
   const [value, setValue] = useState('')
@@ -81,9 +97,14 @@ export function WrappedApp() {
 
   // A shared link carries the address after the #, where no server ever sees it.
   useEffect(() => {
-    const fromLink = decodeURIComponent(window.location.hash.slice(1)).trim()
-    if (addressKind(fromLink.toUpperCase()) === 'account') {
-      setValue(fromLink.toUpperCase())
+    const fromLink = textAfterHash(window.location.hash)
+    // No text after the #: the start screen, as it is. With text, the field
+    // shows it and `run` decides: a valid address starts at once, and a wrong
+    // or cut-off one gets the message for it, so the visitor sees that the
+    // link was wrong and not just an empty field.
+    if (fromLink) {
+      const isAccount = addressKind(fromLink.toUpperCase()) === 'account'
+      setValue(isAccount ? fromLink.toUpperCase() : fromLink)
       void run(fromLink)
     }
     return () => abort.current?.abort()

@@ -23,6 +23,7 @@ import { getNetwork, getUsdcIssuer } from './network'
 import { fetchPlatformFee } from './platformFee'
 import { spendableNativeXlm, TRUSTLINE_RESERVE_COST_XLM, type HorizonAccountLike } from './reserves'
 import { canAffordSdexSwapFee } from './sdexSwapFeeAttach'
+import { submitClassic } from './submitClassic'
 import { walletLocal, walletSession } from './walletStorage'
 
 /** 1%. Wide enough for a small order on a liquid pair, tight enough to refuse a bad fill. */
@@ -140,6 +141,7 @@ const toAsset = (a: PathAsset) =>
  *
  * Throws AutoConvertError with a sentence the person can act on. Nothing is
  * signed until a quote is in hand, and a failure leaves the XLM untouched.
+ * UnconfirmedTransactionError is not a failure: the swap may have gone through.
  */
 export async function autoConvertToUsdc(
   deliveredXlm: number,
@@ -229,6 +231,6 @@ export async function autoConvertToUsdc(
 
   const tx = builder.build()
   tx.sign(signer)
-  const result = await server.submitTransaction(tx)
-  return { hash: result.hash, soldXlm: sendAmount, quotedUsdc: best.destination_amount, minUsdc: destMin }
+  const hash = await submitClassic(server, tx)
+  return { hash, soldXlm: sendAmount, quotedUsdc: best.destination_amount, minUsdc: destMin }
 }

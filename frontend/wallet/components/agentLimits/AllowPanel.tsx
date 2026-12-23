@@ -39,7 +39,7 @@ export function AllowForm({
     <section aria-label="What you allow" data-area="allow" className={`veil-form ${ready ? 'on-lilac' : 'bg-card'}`}>
       <h2 className="veil-h2">What you allow</h2>
 
-      <div>
+      <div data-tour="agent-limit">
         <div className="veil-form__line">
           <label htmlFor="agent-limit">Daily limit</label>
         </div>
@@ -58,7 +58,7 @@ export function AllowForm({
         {!limit.ok && <p className="veil-error mt-3">{limit.reason}</p>}
       </div>
 
-      <div>
+      <div data-tour="agent-shops">
         <p className="veil-form__line">Shops it may pay</p>
         <div className="veil-ticks" role="group" aria-label="Shops it may pay">
           {SHOP_NAMES.map((name) => {
@@ -80,7 +80,7 @@ export function AllowForm({
         {picked.length === 0 && <p className="veil-error mt-3">Pick at least one shop.</p>}
       </div>
 
-      <div className="veil-form__go">
+      <div className="veil-form__go" data-tour="agent-give">
         <Act
           id="grant"
           busy={busy}
@@ -150,7 +150,7 @@ export function AllowPanel({
     <section aria-label="What you allow" data-area="allow" className="veil-form bg-card">
       <h2 className="veil-h2">What you allow</h2>
 
-      <div>
+      <div data-tour="agent-limit">
         <p className="veil-form__line">
           <span>Daily limit</span>
           <span>
@@ -162,7 +162,7 @@ export function AllowPanel({
         </span>
       </div>
 
-      <div>
+      <div data-tour="agent-list">
         <p className="veil-form__line">
           <span>Shops it may pay</span>
           <a href={explorer('contract', listContract)} target="_blank" rel="noreferrer" className="veil-inline">
@@ -258,7 +258,7 @@ export function AllowPanel({
         </div>
       )}
 
-      <div className="veil-form__part">
+      <div className="veil-form__part" data-tour="agent-take">
         <Act id="remove-key" busy={busy} onClick={onTakeAway}>
           Take the key away
         </Act>

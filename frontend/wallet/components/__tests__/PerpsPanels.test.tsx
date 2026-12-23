@@ -5,6 +5,8 @@ Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
+jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: async () => false }))
+
 import { GuardPanel } from '../perps/GuardPanel'
 import { MarketBar } from '../perps/MarketBar'
 import { OrderTicket } from '../perps/OrderTicket'

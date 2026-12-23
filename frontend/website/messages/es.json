@@ -16,7 +16,8 @@
       "products": "Productos",
       "docs": "Docs",
       "menu": "Menú",
-      "close": "Cerrar menú"
+      "close": "Cerrar menú",
+      "main": "Principal"
     },
     "action": "Crear una billetera",
     "android": "Descargar para Android",
@@ -63,7 +64,7 @@
       "items": [
         {
           "title": "Gana con los dólares que no estás gastando",
-          "body": "Presta tu USDC a través de Blend, un fondo de préstamos en Stellar, y retíralo cuando quieras. La tasa cambia y no está garantizada."
+          "body": "Presta tu USDC a través de Blend, un fondo de préstamos en Stellar, y retíralo cuando quieras, siempre que el fondo lo tenga disponible. La tasa cambia y puedes perder tu USDC. Por ahora no se aceptan nuevos depósitos en la billetera web."
         },
         {
           "title": "Cambia un activo por otro",
@@ -194,7 +195,8 @@
       "wrapped": "Stellar Wrapped",
       "privacy": "Política de privacidad",
       "terms": "Términos del servicio",
-      "legal": "Veil es un producto de Divinity Labs Limited."
+      "legal": "Veil es un producto de Divinity Labs Limited.",
+      "legalMenu": "Legal"
     }
   }
 }

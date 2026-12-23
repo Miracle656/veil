@@ -18,7 +18,7 @@ import { buildSignAuthEntry, getFeePayerKeypair } from './passkeySigner'
 import { spendableNativeXlm, type HorizonAccountLike } from './reserves'
 import { sweepContractBalance } from './sweepContractBalance'
 import { buildChangeTrustTx, type HorizonBalanceLike } from './trustlines'
-import { ensureWalletDeployed, getDeploymentState } from './walletDeployment'
+import { ensureWalletDeployed, getUsableDeployment } from './walletDeployment'
 import type { TransactionSigner } from '@veil/sdk'
 
 export const WALLET_NOT_SET_UP_MESSAGE =
@@ -51,7 +51,7 @@ export async function moveAssetToSpending(
 
   if (deploy) {
     await ensureWalletDeployed(deploy, walletAddress)
-  } else if ((await getDeploymentState(walletAddress)) === 'undeployed') {
+  } else if ((await getUsableDeployment(walletAddress)) === 'undeployed') {
     throw new Error(WALLET_NOT_SET_UP_MESSAGE)
   }
 

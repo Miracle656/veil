@@ -52,6 +52,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk'
 
+import { assembleCall, feeFits, isTestnet } from '@veil/testnet-fees'
 import { contractErrors } from './v2/submit'
 
 export const X402_VERSION = 2
@@ -507,7 +508,11 @@ export async function preparePayment(input: {
       detail,
     )
   }
-  const assembled = SorobanRpc.assembleTransaction(transaction, sim).build()
+  // The facilitator pays its own fee, not this one, which only has to be writable.
+  const assembled =
+    isTestnet(input.networkPassphrase) && !feeFits(sim)
+      ? assembleCall(transaction, sim)
+      : SorobanRpc.assembleTransaction(transaction, sim).build()
   assertMatchesOffer(assembled.toEnvelope().toXDR('base64'), offer, from, input.networkPassphrase)
 
   return {
@@ -553,7 +558,8 @@ export function payableUrl(input: string): URL {
 }
 
 export interface X402FetchResult {
-  response: Response
+  /** Null when the payment was handed over and no answer came: it may have been taken. */
+  response: Response | null
   /** Set when a payment was made for this request. */
   paid: { offer: PaymentRequirements; settlement: SettlementResponse | null } | null
 }
@@ -598,7 +604,8 @@ export async function fetchWithPayment(input: {
 
   const headers = new Headers(input.init?.headers)
   headers.set(HEADER_PAYMENT_SIGNATURE, prepared.header)
-  const second = await doFetch(url.toString(), { ...base, headers })
+  const second = await doFetch(url.toString(), { ...base, headers }).catch(() => null)
+  if (!second) return { response: null, paid: { offer: prepared.offer, settlement: null } }
   return {
     response: second,
     paid: { offer: prepared.offer, settlement: parseSettlement(second.headers.get(HEADER_PAYMENT_RESPONSE)) },

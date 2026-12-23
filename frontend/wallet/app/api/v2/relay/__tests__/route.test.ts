@@ -48,7 +48,7 @@ describe('with a fee payer key', () => {
     const res = await GET()
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body).toEqual({ relayer: relayer.publicKey(), network: 'testnet', maxFeeXlm: 2, maxCreateFeeXlm: 20 })
+    expect(body).toEqual({ relayer: relayer.publicKey(), network: 'testnet', maxFeeXlm: 2000, maxCreateFeeXlm: 2000 })
     expect(JSON.stringify(body)).not.toContain(relayer.secret())
   })
 

@@ -16,6 +16,8 @@ import {
 } from '@stellar/stellar-sdk'
 
 import { getNetwork } from './network'
+import { assembleCall, prepareCall, signCall } from '@veil/testnet-fees'
+import { TransactionFailedError, failedOnLedger, notSent, refused } from './txFailed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
@@ -157,7 +159,7 @@ async function waitForTransaction(
     const result = await server.getTransaction(hash)
     if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Vault transaction failed with status ${result.status}.`)
+        throw failedOnLedger(result, result.status)
       }
       return result
     }
@@ -165,6 +167,14 @@ async function waitForTransaction(
   }
 
   throw new Error('Vault transaction timed out. Check its status on Stellar Explorer.')
+}
+
+/** What a person can do about the vault's own refusals (`VaultError` in contracts/vault/src/lib.rs). */
+const VAULT_WORDS: Record<string, string> = {
+  '5': 'The vault does not have that withdrawal.',
+  '6': 'That withdrawal was already sent or cancelled.',
+  '7': 'The waiting time of that withdrawal is not over yet.',
+  '8': 'The vault does not have that much free: some may be set aside for another withdrawal.',
 }
 
 async function submitOperation(
@@ -184,18 +194,15 @@ async function submitOperation(
 
   const simulation = await server.simulateTransaction(transaction)
   if (SorobanRpc.Api.isSimulationError(simulation)) {
-    throw new Error(`Vault simulation failed: ${simulation.error}`)
+    const why = VAULT_WORDS[/Error\(Contract, #(\d+)\)/.exec(simulation.error)?.[1] ?? '']
+    const refusal = notSent(simulation.error)
+    throw why ? new TransactionFailedError(`${why} Nothing moved.`, refusal.detail) : refusal
   }
 
-  const assembled = SorobanRpc.assembleTransaction(transaction, simulation).build()
-  assembled.sign(signer)
+  const signed = signCall(assembleCall(transaction, simulation), signer)
 
-  const submitted = await server.sendTransaction(assembled)
-  if (submitted.status === 'ERROR') {
-    throw new Error(
-      `Vault transaction was rejected: ${submitted.errorResult?.toXDR('base64') ?? 'unknown error'}`
-    )
-  }
+  const submitted = await server.sendTransaction(signed)
+  if (submitted.status === 'ERROR') throw refused(submitted, signed)
 
   await waitForTransaction(server, submitted.hash)
   return submitted.hash
@@ -219,7 +226,8 @@ async function simulateCall(
 
   const simulation = await server.simulateTransaction(transaction)
   if (SorobanRpc.Api.isSimulationError(simulation)) {
-    throw new Error(`Could not read ${method} from the vault: ${simulation.error}`)
+    console.error(`[vault] could not read ${method}:`, simulation.error)
+    throw new Error('Your vault could not be read just now. Try again in a moment.')
   }
   if (!simulation.result) {
     throw new Error(`Vault read ${method} returned no result.`)
@@ -272,14 +280,9 @@ export async function deployAndInitializeVault(params: {
     .setTimeout(60)
     .build()
 
-  const prepared = await server.prepareTransaction(deployTransaction)
-  prepared.sign(signer)
-  const submitted = await server.sendTransaction(prepared)
-  if (submitted.status === 'ERROR') {
-    throw new Error(
-      `Vault deployment was rejected: ${submitted.errorResult?.toXDR('base64') ?? 'unknown error'}`
-    )
-  }
+  const signed = signCall(await prepareCall(server, deployTransaction), signer)
+  const submitted = await server.sendTransaction(signed)
+  if (submitted.status === 'ERROR') throw refused(submitted, signed)
 
   const deployment = await waitForTransaction(server, submitted.hash)
   const contractId = extractContractId(deployment)

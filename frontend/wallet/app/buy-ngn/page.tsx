@@ -22,9 +22,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { Card, PageHeader, Pending, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { TxLink } from '@/components/ui/Job'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { ensureFeePayer } from '@/lib/feePayer'
 import {
   createOnrampOrder,
@@ -68,6 +71,7 @@ import {
 } from '@/lib/nairaAutoConvert'
 import { horizonErrorMessage } from '@/lib/horizonError'
 import { requirePasskey } from '@/lib/passkeyAuth'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 
 type Step = 'amount' | 'pay' | 'done'
 /** Where the automatic XLM → USDC swap is, once the order has settled. */
@@ -76,6 +80,7 @@ type Convert =
   | { state: 'working' }
   | { state: 'done'; result: AutoConvertResult }
   | { state: 'failed'; reason: string }
+  | { state: 'unconfirmed'; hash: string }
 
 // What the person wants to hold. The naira service delivers XLM only, so
 // choosing USDC buys XLM and then offers the conversion (lib/nairaBuy.ts).
@@ -84,7 +89,10 @@ const COINS: { id: BuyWant; label: string }[] = [
   { id: 'xlm', label: 'XLM' },
 ]
 
-export default function BuyWithNairaPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(BuyWithNairaPage, <PageHeader title="Buy with naira" />)
+
+function BuyWithNairaPage() {
   const router = useRouter()
 
   const mainnetOnly = !isNairaNetwork()
@@ -92,6 +100,8 @@ export default function BuyWithNairaPage() {
   const [mismatch, setMismatch] = useState(false)
   const [customerRef, setCustomerRef] = useState<string | null>(null)
   const [deliveryAddress, setDeliveryAddress] = useState<string | null>(null)
+  /** The spending account could not be opened, so there is nowhere for the crypto to go. */
+  const [noAccount, setNoAccount] = useState(false)
 
   const [want, setWant] = useState<BuyWant>('usdc')
   const coin: NairaCoin = DELIVERED_COIN
@@ -127,6 +137,12 @@ export default function BuyWithNairaPage() {
         setConvert({ state: 'done', result })
       })
       .catch((err: unknown) => {
+        // It may have gone through, so it is not offered again.
+        if (err instanceof UnconfirmedTransactionError) {
+          markAutoConverted(order.orderId, err.hash)
+          setConvert({ state: 'unconfirmed', hash: err.hash })
+          return
+        }
         const reason =
           err instanceof AutoConvertError
             ? err.message
@@ -171,8 +187,11 @@ export default function BuyWithNairaPage() {
     // idempotent and already runs on the dashboard, so this is usually a
     // cache read rather than a fresh ceremony.
     void ensureFeePayer(undefined, { passive: true })
-      .then((kp) => setDeliveryAddress(kp?.publicKey() ?? null))
-      .catch(() => setDeliveryAddress(null))
+      .catch(() => null)
+      .then((kp) => {
+        setDeliveryAddress(kp?.publicKey() ?? null)
+        setNoAccount(!kp)
+      })
   }, [])
 
   // The rate is indicative until the order locks it, and it is per coin.
@@ -416,7 +435,14 @@ export default function BuyWithNairaPage() {
             )}
             {!deliveryAddress && (
               <p className="text-[12px] text-muted mt-2">
-                Setting up the account that receives your crypto…
+                {noAccount ? (
+                  <>
+                    Veil could not open your spending account, which receives your crypto. Go to{' '}
+                    <Link href="/dashboard" className="veil-inline text-fg">Home</Link> and tap “Set up fee-payer”, then come back.
+                  </>
+                ) : (
+                  'Setting up the account that receives your crypto…'
+                )}
               </p>
             )}
             {error && <p className="text-[13px] text-[rgba(220,38,38,0.9)] mt-3">{error}</p>}
@@ -512,6 +538,13 @@ export default function BuyWithNairaPage() {
                 </p>
                 <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
               </>
+            ) : want === 'usdc' && order && convert.state === 'unconfirmed' ? (
+              <>
+                <p className="text-[15px] font-semibold text-fg mb-2">Swap sent, not confirmed yet</p>
+                <p role="status" className="text-[13px] leading-relaxed text-muted mb-3">{UNCONFIRMED_MESSAGE}</p>
+                <p className="mb-5"><TxLink hash={convert.hash} /></p>
+                <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
+              </>
             ) : want === 'usdc' && order ? (
               <>
                 {convert.state === 'failed' && (
@@ -559,7 +592,7 @@ function Progress({
 }) {
   const paid = stage === 'received' || stage === 'done'
   const delivered = stage === 'done'
-  const steps: { label: string; state: 'done' | 'now' | 'todo' | 'stopped' }[] = [
+  const steps: { label: string; state: 'done' | 'now' | 'todo' | 'stopped' | 'unknown' }[] = [
     {
       label: 'You send the naira',
       state: paid ? 'done' : stage === 'failed' || stage === 'expired' ? 'stopped' : 'now',
@@ -571,14 +604,15 @@ function Progress({
     steps.push({
       label: 'Swapped to USDC',
       state:
-        convert === 'done' ? 'done' : convert === 'working' ? 'now' : convert === 'failed' ? 'stopped' : 'todo',
+        convert === 'done' ? 'done' : convert === 'working' ? 'now' : convert === 'failed' ? 'stopped' : convert === 'unconfirmed' ? 'unknown' : 'todo',
     })
   }
-  const note = { done: ' · done', now: ' · in progress', stopped: ' · stopped', todo: '' }
+  const note = { done: ' · done', now: ' · in progress', stopped: ' · stopped', unknown: ' · not confirmed yet', todo: '' }
   const dot = {
     done: 'bg-gold',
     now: 'bg-gold animate-pulse',
     stopped: 'bg-[rgba(220,38,38,0.9)]',
+    unknown: 'bg-gold',
     todo: 'bg-field',
   }
   return (

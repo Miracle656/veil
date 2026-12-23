@@ -14,12 +14,14 @@ mainnet has no Friendbot to replace.
 ## What it pays for
 
 `lib/v2/relayPolicy.ts` decides from the call alone, before any simulation.
-The route then checks the ledger.
+The route then checks the ledger, and what the simulation touches.
 
 | Call | Paid for? |
 |---|---|
 | The v2 factory's `deploy`: creating a wallet | Yes. Nobody signs it yet. |
-| A call to the wallet itself, signed by it: signers, allowances | Yes |
+| A call to the wallet itself that changes its settings, signed by it: signers, allowances | Yes |
+| The wallet's `execute`, which calls any contract there is, or its `upgrade` | No: 403 |
+| A call that would run any contract but Veil's v2 contracts, the three tokens and the wallets that sign, such as a policy of somebody's own | No: 403, from the simulation's footprint |
 | `add_recipient` or `remove_recipient` on the recipient list policy (ADR 0009), signed by the wallet the call names | Yes |
 | `transfer` of XLM, USDC or EURC, signed by the wallet it comes from | Yes |
 | Any other contract, even when a wallet signs | No: 403 |
@@ -35,21 +37,28 @@ The route then checks the ledger.
 - After simulation, the route checks again that only the wallets' own authorizations will be signed.
 - So a call that names the fee payer as the sender of a payment is refused, and the testnet run below shows it.
 
+**When the network goes silent.** Every question to the RPC has 15 seconds, because calls go one at a time. A call that was sent and never confirmed answers 502 with its hash and says it may still go through. Its fee stays counted against the day's budget. A transaction that failed on chain counts for what it was charged.
+
 ## Limits
 
 | Limit | Value |
 |---|---|
-| Most paid to create a wallet | 20 XLM |
-| Most paid for any other call | 2 XLM |
+| Most paid for one call, whatever it is | 2,000 XLM |
 | Calls per caller (IP) per hour | 60 |
 | New wallets per caller per hour | 5 |
-| Spent per server instance per day | 1,000 XLM |
+| Spent per server instance per day | 100,000 XLM, of which one caller gets at most 25,000 |
 | Signatures per call | 4 |
 
 - **The counts live in each server instance's memory.** They are a first line against one caller emptying the fee payer, not accounting.
 - **One transaction at a time per instance**, because each takes the fee payer's next sequence number. Two instances submitting at once can still collide; the loser answers 502 and the wallet can retry.
 - **The route reads the caller's IP only to count requests,** in memory, and does not log it. Like any relayer, its operator can see which transactions it submits and where they came from (ADR 0007, "What an observer still learns").
-- **Veil's x402 facilitator pays from the same account** (X402_FACILITATOR.md). It takes turns in the same queue and spends from the same 1,000 XLM a day. Both use `lib/v2/feePayer.ts`.
+- **Veil's x402 facilitator pays from the same account** (X402_FACILITATOR.md). It takes turns in the same queue and spends from the same 100,000 XLM a day. Both use `lib/v2/feePayer.ts`.
+
+- **The limits are high because testnet's XLM has no value.** They stop one call, or one caller, from emptying the fee payer. What a call should cost is not their job: rent on testnet can move a thousandfold (below).
+- **The fee payer fills itself up.** Holding less than 5,000 XLM, it asks Friendbot for more before it pays (`lib/testnetPayer.ts`). Friendbot sends 10,000 to an account that holds less than that, whether new or not, and answers 400 to one that holds more. The account that delivers USDC from other chains does the same (CCTP_DEPOSIT.md).
+- **Every fee gets room over its simulation: 10 XLM and a tenth of what was asked,** because rent moves before the transaction lands. What is not used comes back. So a call whose simulation asks more than about 1,809 XLM is over the limit.
+- **A fee above 429.4967295 XLM goes out as a fee bump** by the fee payer of its own transaction, because a transaction's own fee field holds 32 bits.
+- **Both rules are in one file,** `sdk/src/testnetFees.ts` (`@veil/testnet-fees` in the wallet), which every testnet call in the wallet and the SDK goes through. Its `roomFor` says how the room was chosen.
 
 ## Turning it on
 
@@ -79,6 +88,36 @@ The route then checks the ledger.
 | Create the main account (passkey and ML-DSA-65) | `58b660…edfee3`, fee 0.0652 XLM, "paid by Veil" |
 | Pay 1 XLM from it | `736242…7dbfe8`, fee 0.1232 XLM, "paid by Veil". Fee taken from the wallet: none. |
 
+## When testnet's storage is dear, 22 December 2026
+
+Above a network's target size, rent climbs steeply (CAP-66). On 22 December
+testnet held 7.10 GB for a target of 7.00, and 1 KB cost about 84 XLM for 30
+days, against 0.43 at the target. With the limits of 20 and 2 XLM this page
+used to give, nothing could be created or paid. Fees charged that day, all
+paid by Veil's fee payer through `/agent-limits` and `/v2-test`:
+
+| Step | Fee | Transaction |
+|---|---|---|
+| Create a wallet | 26.8135 XLM | `5ed3a81e2b6c0e02ec5d37715473be69a2406609fecff9fd16587a26ce5f9834` |
+| Pay from it for the first time | 56.9315 XLM | `e53b1f573f0e096a8d95c675eb2c91062185200af652c06ab75f66b17cf78466` |
+| Give the agent its key, restoring the recipient list policy | 1,455.5316 XLM, in a fee bump | `d4b303dd8b4a1bd9827ff3dd6dd6f2ffb1c4956e109aecb3281585f314043ac3` |
+| Give a helper its key, nothing to restore | 29.1043 XLM | `cff4fed447ab38371fdc037708136636c52b8d28133d9e2350731fcb995ab1f2` |
+| The agent's first purchase over x402 | 92.3700 XLM | `64c2e103167a5f40493ba9305a28be2c1f01959ddaf1603e78b5d802914b95be` |
+| Its second | 6.9279 XLM | `9b93b736727a0c08bb6a4d6ec9febe1625028b0f955a3cd9e7636fafd2cc7954` |
+| Add a shop to the list | 3.8138 XLM | `f49cd132b5c0aa05b8d873f6423994beedee12e45f8ab960da119d3b22bd99c9` |
+| Take the key away | 0.0083 XLM | `b7ee7442ef44cc914d45b1aa64ae47832c0b3dd67981444bae296f77e6862a60` |
+
+That evening testnet's target was raised to 9.00 GB, and the same calls went back
+to fractions of an XLM: creating a wallet took 0.0630
+(`0d7fe38762856442bd2d70f3b2c86e17ca822e2f9ded787952d1c1761b9ac25f`). The rules
+stay, because it can climb above that again.
+
+**Restoring an archived contract is the dearest thing there is,** and above
+about 1.4 times that day's rent it passes the 2,000 XLM limit. So keep them
+alive: that day the recipient list policy was extended to about 15 January
+2027, like the others, in
+`b48c5642a71946014f5172ee12e0467cc200840ca702336b084abf5a1d8ab5f8` (3,364 XLM).
+
 ## What the first wallet cost, and why
 
 **Creating a wallet costs about 0.065 XLM. The first one today cost 13.75 XLM.** Nearly all of that, 13.747 XLM, was rent.
@@ -92,8 +131,7 @@ That is 58,836 bytes written, against 1.3 KB for the wallet created in the page 
 
 What follows from that:
 - **Keep the shared v2 contracts' time to live extended.** Otherwise the next user pays to restore them.
-- **A wallet creation that must restore them still fits** under the 20 XLM cap.
-- **A payment that must restore them does not**, so it is refused until something restores them.
+- **Whether a call that must restore them fits** depends on the rent of the day (above).
 
 **Done for the hackathon, on 16 December.** The deployer:
 - restored the spending-limit policy's instance, which had been archived;

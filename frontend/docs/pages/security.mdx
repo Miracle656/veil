@@ -9,8 +9,9 @@ import { Callout } from 'nextra/components'
 
 This page documents Veil's security model, the cryptographic guarantees it provides, known limitations, and responsible disclosure policy.
 
-<Callout type="warning">
-  Veil has not undergone a formal third-party security audit. Do **not** use on Stellar Mainnet until a full audit is complete.
+<Callout type="info">
+  Veil is live on Stellar Mainnet (deployed 2026-08-23). An external security
+  audit was delivered on 2026-09-17, and remediation is in progress.
 </Callout>
 
 ---
@@ -81,7 +82,7 @@ The table below summarises key threats at a glance. See the full **[Threat Model
 | Phishing (wrong origin) | WebAuthn origin binding | Authenticator embeds origin in `clientDataJSON`; contract can validate |
 | Signature replay | Challenge binding to `signature_payload` | Each tx has unique payload |
 | Rogue signer added | `add_signer` requires existing signer auth | Cannot add without biometric |
-| Contract bug | Full audit (planned) + unit tests | Immutable on-chain: fixes ship as a new factory; existing wallets keep deployed code |
+| Contract bug | External audit delivered; remediation in progress; unit tests | Immutable on-chain: fixes ship as a new factory; existing wallets keep deployed code |
 | Quantum computer | P-256 is classically secure | Post-quantum migration path: deploy new factory/wallets supporting ML-DSA when Soroban supports it |
 
 ---
@@ -135,20 +136,15 @@ Calling `remove_signer` on the only registered key permanently locks the contrac
 
 If you discover a security vulnerability, please **do not open a public GitHub issue**. Instead:
 
-1. Email: `security@invisible-wallet.dev` (placeholder — update before launch)
-2. Use GitHub's [private vulnerability reporting](https://github.com/Miracle656/veil/security/advisories/new)
-3. Include: description, reproduction steps, affected versions, and potential impact
+1. Report it through GitHub's [private vulnerability reporting](https://github.com/Miracle656/veil/security/advisories/new).
+2. Include: description, reproduction steps, affected versions, and potential impact
 
-We aim to acknowledge reports within 48 hours and resolve critical issues within 7 days.
+We will acknowledge receipt within 3 working days and coordinate remediation before public disclosure. Fixed vulnerabilities are published via GitHub Security Advisories and release notes.
 
 ---
 
 ## Audit Status
 
-| Scope | Auditor | Status |
-|---|---|---|
-| Smart contract (`auth.rs`, `lib.rs`) | TBD | Not yet scheduled |
-| SDK (`utils.ts`, `useInvisibleWallet.ts`) | TBD | Not yet scheduled |
-| Full system | TBD | Planned for Phase 4 |
+Veil is live on Stellar Mainnet (deployed 2026-08-23). An external security audit was delivered on 2026-09-17, and remediation of findings is in progress.
 
 Community review is welcome — see the [GitHub repository](https://github.com/Miracle656/veil) to review the source.

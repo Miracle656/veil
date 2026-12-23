@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react'
 import { Horizon } from '@stellar/stellar-sdk'
 
 import { useReads } from './useReads'
+import { isHorizonNotFound } from '@/lib/horizonError'
 import type { VeilNetwork } from '@/lib/network'
 import { spendingUnits } from '@/lib/payPerUse'
 import { parseUsdc, readHoldings, readMarket, type PerpsHolding, type PerpsMarket } from '@/lib/perps'
@@ -18,9 +19,13 @@ const CHANGE_REFRESH_MS = 5 * 60_000
 /** The name a market's prices for a period are kept under. */
 export const pricesKey = (market: PerpsMarketInfo, periodMs: number) => `${market.slug}:${periodMs}`
 
-/** The spending account's XLM in stroops, which has seven decimals like USDC. */
+/** The spending account's XLM in stroops, which has seven decimals like USDC. None when it is not on the network yet. */
 async function readXlm(horizonUrl: string, account: string): Promise<bigint | null> {
-  const loaded = await new Horizon.Server(horizonUrl).loadAccount(account)
+  const loaded = await new Horizon.Server(horizonUrl).loadAccount(account).catch((err: unknown) => {
+    if (isHorizonNotFound(err)) return null
+    throw err
+  })
+  if (!loaded) return 0n
   const native = loaded.balances.find((b) => b.asset_type === 'native')
   return native ? parseUsdc(native.balance) : null
 }

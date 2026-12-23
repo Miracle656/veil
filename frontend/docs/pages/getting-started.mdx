@@ -15,36 +15,39 @@ Veil is **live on Stellar mainnet** — the factory `CCZ3JLRESNLDADGXWNEH4YQ4NXU
 
 ## Prerequisites
 
-- [Rust](https://rustup.rs/) with `wasm32-unknown-unknown` target
+- [Rust](https://rustup.rs/), installed with `rustup`. The contracts pin Rust 1.85.0 in `contracts/rust-toolchain.toml`; the `wasm32-unknown-unknown` target is added in the steps below
 - [Stellar CLI](https://developers.stellar.org/docs/tools/developer-tools/stellar-cli)
-- Node.js 18+ and npm
+- Node.js 20 or newer and npm
 - A browser with WebAuthn support (Chrome 67+, Firefox 60+, Safari 14+)
 
 ## Installation
 
 <Steps>
 
-### Install Rust WASM target
-
-```bash
-rustup target add wasm32-unknown-unknown
-```
-
 ### Clone the repository
 
 ```bash
 git clone https://github.com/Miracle656/veil.git
-cd invisible_wallet
+cd veil
 ```
+
+### Install Rust WASM target
+
+```bash
+cd contracts
+rustup target add wasm32-unknown-unknown
+```
+
+Run this inside `contracts`, after the clone. `contracts/rust-toolchain.toml` pins Rust 1.85.0, and `rustup` uses that version in this folder, so the target is added to the Rust that builds the contracts. Outside the folder the target goes to your default Rust, and the build then fails because the pinned Rust has no WASM target.
 
 ### Build the contract
 
 ```bash
-cd contracts/invisible_wallet
+cd invisible_wallet
 cargo build --target wasm32-unknown-unknown --release
 ```
 
-Output: `target/wasm32-unknown-unknown/release/invisible_wallet.wasm`
+Output: `contracts/target/wasm32-unknown-unknown/release/invisible_wallet.wasm`. The contracts are one Rust workspace, so `target` is in `contracts`, not in `contracts/invisible_wallet`.
 
 ### Install the SDK
 
@@ -57,19 +60,17 @@ npm run build
 ### Run contract unit tests
 
 ```bash
-cd contracts/invisible_wallet
+cd ../contracts/invisible_wallet
 cargo test
 ```
 
-Expected output — 6 passing tests:
+The run has passed when every test line ends in `... ok` and the summary line starts with `test result: ok.` and reports `0 failed`:
 
 ```
-test test_init_registers_signer ... ok
-test test_init_twice_fails ... ok
-test test_verify_webauthn_valid ... ok
-test test_verify_webauthn_wrong_key_fails ... ok
-test test_verify_webauthn_wrong_challenge_fails ... ok
-test test_verify_webauthn_tampered_authdata_fails ... ok
+test test::test_init_registers_signer ... ok
+test test::test_init_twice_fails ... ok
+...
+test result: ok. <count> passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
 </Steps>
@@ -83,7 +84,11 @@ import { useInvisibleWallet } from 'invisible-wallet-sdk'
 
 export default function WalletDemo() {
   const { address, isPending, error, register, signAuthEntry, login } =
-    useInvisibleWallet('FACTORY_CONTRACT_ADDRESS')
+    useInvisibleWallet({
+      factoryAddress: 'FACTORY_CONTRACT_ADDRESS',
+      rpcUrl: 'https://soroban-testnet.stellar.org',
+      networkPassphrase: 'Test SDF Network ; September 2015',
+    })
 
   return (
     <div>

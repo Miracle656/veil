@@ -12,6 +12,9 @@ import { AgentPanel, Assistant } from '../agentLimits/AgentPanel'
 import { AllowForm, AllowPanel } from '../agentLimits/AllowPanel'
 import { SHOP_NAMES, type Shop } from '../../lib/v2/agentLimits'
 
+const mockDear = jest.fn(async () => false)
+jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: () => mockDear() }))
+
 const shops: Shop[] = SHOP_NAMES.map((name) => ({ name, address: Keypair.random().publicKey() }))
 const [cafe, bookshop, market] = shops
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
@@ -144,7 +147,7 @@ describe('AgentPanel', () => {
     const onSelfAdd = jest.fn()
     const { unmount } = render(
       <AgentPanel
-        shops={shops} list={[cafe.address]} received={{}} unread={false} keyRemoved={false} log={[]} busy={null} step={null}
+        shops={shops} list={[cafe.address]} received={{}} unread={false} keyRemoved={false} log={[]} busy={null} step={null} x402
         onTry={onTry} onSelfAdd={onSelfAdd} {...props}
       >
         {null}
@@ -162,6 +165,25 @@ describe('AgentPanel', () => {
     fireEvent.click(button('Pays directly'))
     fireEvent.click(button('Pay 1 XLM to Market'))
     expect(onTry.mock.calls).toEqual([[market, 'x402'], [market, 'direct']])
+  })
+
+  // Breaks: a visitor's first press on a server without Veil's facilitator is an error.
+  it("opens on paying directly without Veil's facilitator, and says so instead of failing at a press", () => {
+    const { onTry } = open({ x402: false })
+    expect(button('Pays directly').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(button('Pay 1 XLM to Cafe'))
+    expect(onTry).toHaveBeenCalledWith(cafe, 'direct')
+    fireEvent.click(button('Buys over x402'))
+    screen.getByText(/^Buying over x402 is not set up on this server/)
+    for (const shop of shops) expect(button(`Buy for 1 XLM from ${shop.name}`).disabled).toBe(true)
+    fireEvent.click(button('Pays directly'))
+    expect(button('Pay 1 XLM to Cafe').disabled).toBe(false)
+  })
+
+  it('opens on x402 with it', () => {
+    open()
+    expect(button('Buys over x402').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByText(/not set up/)).toBeNull()
   })
 
   it('says nothing about the list before it is read, or when it could not be', () => {
@@ -209,7 +231,7 @@ describe('Assistant', () => {
 
   it('keeps the question when it could not finish', async () => {
     const onAsk = jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-    render(<Assistant ready busy={null} step={null} answer={null} onAsk={onAsk} />)
+    render(<Assistant x402 ready busy={null} step={null} answer={null} onAsk={onAsk} />)
     fireEvent.click(button('Buy some fresh fruit'))
     await act(async () => void fireEvent.click(button('Ask')))
     expect(onAsk).toHaveBeenCalledWith('Buy some fresh fruit')
@@ -218,8 +240,14 @@ describe('Assistant', () => {
     expect(ask().value).toBe('')
   })
 
+  it('says it cannot buy where x402 is not set up', () => {
+    render(<Assistant x402={false} ready busy={null} step={null} answer={null} onAsk={jest.fn()} />)
+    screen.getByText('The assistant buys over x402, which is not set up on this server.')
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
   it('offers no question on a server without the assistant', () => {
-    render(<Assistant ready={false} busy={null} step={null} answer={null} onAsk={jest.fn()} />)
+    render(<Assistant x402 ready={false} busy={null} step={null} answer={null} onAsk={jest.fn()} />)
     screen.getByText('The assistant is not set up on this server.')
     expect(screen.queryByRole('button')).toBeNull()
   })
@@ -227,6 +255,21 @@ describe('Assistant', () => {
 
 describe('AgentBar and ActivityLog', () => {
   const figure = (label: string) => screen.getByText(label).nextElementSibling!
+
+  it('says that high fees are test money once, only while storage on testnet is dear', async () => {
+    const paid = (id: number): Entry => ({
+      id, who: 'You', text: 'Gave the agent a key.', tone: 'done', proof: { hash: 'ab'.repeat(32), feeXlm: 95.1127, byVeil: true },
+    })
+    const { unmount } = render(<ActivityLog log={[paid(1), paid(2)]} />)
+    await act(async () => undefined)
+    expect(screen.queryByTestId('test-fees-note')).toBeNull()
+    unmount()
+    mockDear.mockResolvedValueOnce(true)
+    render(<ActivityLog log={[paid(1), paid(2)]} />)
+    expect((await screen.findAllByTestId('test-fees-note')).map((note) => note.textContent)).toEqual([
+      'These fees are test money. Storing data on the test network costs far more than usual at the moment.',
+    ])
+  })
 
   it('claims no figure it has not read', () => {
     const bar = { wallet: 'C'.padEnd(56, 'A'), agentKey: null, spent: 0, veilPays: true }

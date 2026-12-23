@@ -1,6 +1,17 @@
 /* ── Earn (app/earn/page.tsx) ─────────────────────────────────────────────── */
 .vw-earn-lede { margin-top: 0.5rem; max-width: 640px; font-size: 0.9375rem; line-height: 1.6; color: var(--muted); }
-.vw-earn-lede + .vw-split { margin-top: 26px; }
+/* Laid out by the room the page has, not the window's: the menu takes a quarter
+   of it. Two columns where both fit, else one, the side column first. */
+.vw-earn { container-type: inline-size; margin-top: 26px; }
+.vw-earn > .vw-split { flex-direction: column; align-items: stretch; gap: 28px; margin-top: 0; }
+.vw-earn .vw-split__side { width: 100%; }
+@container (min-width: 840px) {
+  .vw-earn > .vw-split { flex-direction: row-reverse; align-items: flex-start; gap: 40px; }
+  .vw-earn .vw-split__side { width: 320px; }
+}
+.vw-earn-again { align-self: flex-start; margin-top: 14px; }
+/* Why no deposit can be made now. */
+.vw-earn-refusal { padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; font-size: 0.9375rem; line-height: 1.5; color: var(--fg); }
 .vw-earn-card { padding: 22px 26px; }
 .vw-earn-card__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
 .vw-earn-row { display: flex; align-items: center; gap: 16px; padding: 14px 0; }
@@ -34,7 +45,7 @@
 .vw-earn-row__rate--inline { display: none; }
 /* A phone: the rate moves under the asset name and the pool total drops out,
    as in the mobile app, and a deposit's Withdraw button takes its own line. */
-@media (max-width: 560px) {
+@container (max-width: 520px) {
   .vw-earn-card, .vw-earn-best, .vw-earn-disclosure { padding: 20px 18px; }
   .vw-earn-row { gap: 12px; }
   .vw-earn-row--reserve .vw-earn-row__figure,
