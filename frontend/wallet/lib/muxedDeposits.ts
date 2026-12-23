@@ -9,15 +9,13 @@
  *
  * Anybody can pay any number any amount. A deposit is a label on money that
  * came in, not proof of who sent it or why.
- *
- * Asked as plain JSON and not through the Stellar SDK, whose RPC client cannot
- * be told to stop and gives no error codes.
  */
 import { Address, scValToNative, xdr } from '@stellar/stellar-sdk'
 
 import { DEPOSIT_ASSETS, depositAssets, type AskedFor, type DepositAddress, type DepositAsset, type KnownAsset } from './depositAddresses'
 import { keep, putAside, readKept } from './depositsKept'
 import { NETWORKS, getNetworkName, type VeilNetworkName } from './network'
+import { RpcAnswered, ask, askOnce, wait } from './rpcAsk'
 
 export interface MuxedDeposit {
   /** The event's id: a payment is counted once by it, however often it is read. */
@@ -37,70 +35,10 @@ export interface MuxedDeposit {
 
 // ── The RPC ────────────────────────────────────────────────────────────────
 
-const ANSWER_LIMIT_MS = 15_000
-/** Tried this often before the RPC counts as down, with a wait in between that doubles. */
-const TRIES = 3
-const FIRST_WAIT_MS = 500
 /** The RPC's own code for "that is too many ledgers to look through in one go". */
 const TOO_MUCH = -32001
 /** Its code for ledgers it does not have, too old or not there yet, among other things. */
 const NOT_THAT = -32600
-
-class RpcAnswered extends Error {
-  constructor(readonly code: number, message: string) {
-    super(message)
-  }
-}
-
-/** Resolves after `ms`, or at once when told to stop. */
-function wait(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', done)
-      resolve()
-    }
-    const timer = setTimeout(done, ms)
-    if (signal?.aborted) done()
-    else signal?.addEventListener('abort', done)
-  })
-}
-
-async function askOnce(url: string, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
-  // One of its own for each request: AbortSignal.any is missing in older browsers.
-  const stop = new AbortController()
-  const end = () => stop.abort()
-  const timer = setTimeout(end, ANSWER_LIMIT_MS)
-  signal?.addEventListener('abort', end)
-  if (signal?.aborted) end()
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: stop.signal,
-    })
-    if (!response.ok) throw new Error(`The RPC answered ${response.status}.`)
-    const { result, error } = (await response.json()) as { result?: unknown; error?: { code?: unknown; message?: unknown } }
-    if (error) throw new RpcAnswered(Number(error.code), String(error.message))
-    return result
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', end)
-  }
-}
-
-/** An answer, tried again when none came. What the RPC refuses is not tried again: it would say the same. */
-async function ask(url: string, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
-  for (let tries = 1; ; tries++) {
-    try {
-      return await askOnce(url, method, params, signal)
-    } catch (error) {
-      if (error instanceof RpcAnswered || tries >= TRIES || signal?.aborted) throw error
-      await wait(FIRST_WAIT_MS * 2 ** (tries - 1), signal)
-    }
-  }
-}
 
 /** The network's last ledger, to note when an address is made. Null when it cannot be read: the address works without it. */
 export async function latestLedger(network: VeilNetworkName = getNetworkName(), signal?: AbortSignal): Promise<number | null> {
