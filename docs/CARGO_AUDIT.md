@@ -4,8 +4,8 @@ This file is the written justification for every advisory that the
 `Security Audit — cargo audit` job in `.github/workflows/ci.yml` ignores. It
 also triages the informational warnings that the job reports but does not fail on.
 
-The rule: **an advisory id must never go into the `ignore:` list without an
-entry here.** An ignore with no reasoning is how a real advisory gets waved
+The rule: **an advisory id must never go into the job's `--ignore` flags without
+an entry here.** An ignore with no reasoning is how a real advisory gets waved
 through later. When you touch the list, re-run the commands below and update
 the entry.
 
@@ -85,5 +85,5 @@ reached from a deployed contract.
 | `chrono` 0.4.44 | RUSTSEC-2026-0543 | unmaintained | in `Cargo.lock` only as an optional dependency of `serde_with`; not compiled (`cargo tree -i chrono -e all` is empty) | Accept. Not built at all, no known vulnerability. New since the issue was filed; listed so it is not a surprise. |
 | `pin-project-lite` 0.2.17, `spin` 0.9.8 | — | yanked | host tooling | Accept for now. Yanked, but no advisory. Pick them up in the next routine `cargo update`. |
 
-None of the warnings fail `rustsec/audit-check`. They are recorded here so the
+None of the warnings fail the job. They are recorded here so the
 report stays readable and the next person knows they were looked at.
