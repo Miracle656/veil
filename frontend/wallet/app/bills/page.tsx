@@ -1,11 +1,11 @@
 'use client'
 
 /**
- * Bills & airtime — buy airtime, data, and pay bills from crypto.
+ * Bills & airtime — buy airtime from crypto.
  *
  * This is the web wallet's bills surface, using the same `/ngn/bills` routes
- * the mobile app uses. The naira conversion leg shipped on Linq, and POST
- * `/ngn/bills` is implemented in wraith.
+ * the mobile app uses. The naira conversion leg shipped, and POST `/ngn/bills`
+ * is implemented in wraith.
  *
  * Flow matches frontend/mobile/app/airtime.tsx:
  * 1. Reserve first, spend second: Reserving locks the rate and gets the deposit
