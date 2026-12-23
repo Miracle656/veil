@@ -28,7 +28,7 @@ Object.defineProperty(globalThis, 'crypto', {
 })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
-jest.mock('@sentry/nextjs', () => ({ captureMessage: jest.fn() }), { virtual: true })
+jest.mock('@sentry/nextjs', () => ({ captureMessage: jest.fn() }))
 
 // Submission is tested for what happens after the fee bump is built; building
 // and signing it is `feeBump.test.ts`'s job.
