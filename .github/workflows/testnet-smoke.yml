@@ -325,6 +325,7 @@ jobs:
         if: failure()
         run: |
           set -uo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/smoke-test.log") 2>&1
           probe() {
             name="$1"; shift
             out="$RUNNER_TEMP/service-probe.out"
