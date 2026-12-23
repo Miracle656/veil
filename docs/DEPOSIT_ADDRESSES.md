@@ -200,7 +200,7 @@ They were signed with a key that never held anything, and never sent.
 ### When a provider does not answer
 
 - The site's proxy (`/api/rpc/mainnet`) leaves a provider that does not answer after 6
-  seconds, or 12 for events, and asks the next. The browser waits 15 for all of it.
+  seconds, or 12 for events and for what is sent, and asks the next. The browser waits 15 for all of it.
 - **A lost answer is not a refusal.** When a try to send got no answer and the next one is
   refused, the first may have been taken. The proxy says so in a header when it happened
   behind it. The payment is then looked up until its time is over by the network's own clock,
