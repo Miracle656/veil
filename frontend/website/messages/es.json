@@ -16,7 +16,8 @@
       "products": "Productos",
       "docs": "Docs",
       "menu": "Menú",
-      "close": "Cerrar menú"
+      "close": "Cerrar menú",
+      "main": "Principal"
     },
     "action": "Crear una billetera",
     "android": "Descargar para Android",
@@ -194,7 +195,8 @@
       "wrapped": "Stellar Wrapped",
       "privacy": "Política de privacidad",
       "terms": "Términos del servicio",
-      "legal": "Veil es un producto de Divinity Labs Limited."
+      "legal": "Veil es un producto de Divinity Labs Limited.",
+      "legalMenu": "Legal"
     }
   }
 }
