@@ -46,6 +46,8 @@ beforeEach(() => {
   resetFeePayer() // clears the module-level cache + storage
   localStorage.clear()
   sessionStorage.clear()
+  // Stellar knows none of the accounts, unless a test says otherwise.
+  global.fetch = jest.fn(async () => ({ ok: false, status: 404 })) as unknown as typeof fetch
 })
 
 describe('fresh wallet with PRF (secure path)', () => {
@@ -438,6 +440,55 @@ describe('a page load never gives a new wallet a random key', () => {
     localStorage.setItem(KEY_ID, CRED)
     expect(await ensureFeePayer(blocked)).not.toBeNull()
     expect(getFeePayerMode()).toBe('random')
+  })
+})
+
+// Breaks: a wallet that comes back while Stellar is down is given an empty account and stays on it, and its money looks gone.
+describe('a wallet that comes back while Stellar cannot be asked which account it had', () => {
+  const COULD_NOT = 'Veil could not reach Stellar. Check your connection and try again.'
+  /** Stellar as it answers for each account in turn: its status, or no answer at all. */
+  const stellar = (answer: (account: string) => number | 'nothing') => {
+    global.fetch = jest.fn(async (url: string) => {
+      const status = answer(String(url).split('/').pop()!)
+      if (status === 'nothing') throw new TypeError('Failed to fetch')
+      return { ok: status === 200, status }
+    }) as unknown as typeof fetch
+  }
+  const nothingKept = () => {
+    expect(getFeePayerMode()).toBeNull()
+    expect(peekFeePayerSecret()).toBeNull()
+    expect(localStorage.getItem(SECRET)).toBeNull()
+  }
+  beforeEach(() => localStorage.setItem(KEY_ID, CRED))
+
+  it.each([['does not answer', 'nothing'], ['is asked too often', 429], ['has a fault', 503]] as const)('is given no key when Stellar %s, and its own once Stellar answers', async (_how, answer) => {
+    const own = await deriveFeePayerKeypair(CRED)
+    for (const prf of [withPrf, noPrf]) {
+      stellar(() => answer)
+      await expect(ensureFeePayer(prf)).rejects.toThrow(COULD_NOT)
+      nothingKept()
+      expect(await ensureFeePayer(prf, { passive: true })).toBeNull()
+      nothingKept()
+    }
+    stellar((account) => (account === own.publicKey() ? 200 : 404))
+    expect((await ensureFeePayer(withPrf))!.publicKey()).toBe(own.publicKey())
+    expect(getFeePayerMode()).toBe('legacy')
+  })
+
+  it('is not put on a later account when an earlier one could not be checked', async () => {
+    const own = await deriveFeePayerKeypair(CRED)
+    const first = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7))
+    stellar((account) => (account === first.publicKey() ? 503 : account === own.publicKey() ? 200 : 404))
+    await expect(ensureFeePayer(withPrf)).rejects.toThrow(COULD_NOT)
+    nothingKept()
+    stellar(() => 200)
+    expect((await ensureFeePayer(withPrf))!.publicKey()).toBe(first.publicKey())
+  })
+
+  it('has its key at once when it is being made now, as it cannot have had another', async () => {
+    stellar(() => 'nothing')
+    expect((await ensureFeePayer(withPrf, { newHere: true }))!.publicKey()).toBe(Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).publicKey())
+    expect(getFeePayerMode()).toBe('prf-raw')
   })
 })
 

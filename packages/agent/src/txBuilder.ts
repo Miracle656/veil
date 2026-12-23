@@ -233,7 +233,7 @@ export async function getBalances(
     if (balance.asset_type === 'native') {
       feePayerXlm = parseFloat(balance.balance)
       result['XLM_feepayer'] = balance.balance
-    } else {
+    } else if (balance.asset_type !== 'liquidity_pool_shares') { // Shares of a pool have no code and no issuer.
       const code = (balance as any).asset_code
       const issuer = (balance as any).asset_issuer
       const key = `${code}:${issuer}`

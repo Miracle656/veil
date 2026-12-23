@@ -474,6 +474,14 @@ export async function ensureFeePayer(
     probed = true
     const picked = await pickFundedCandidate(candidates)
     probeResults = picked.results
+    if (!options.newHere && probeResults.some((r) => r.status === 'network-error')) {
+      // Stellar did not say whether one of the accounts this passkey may have
+      // is there. Another one would be empty, and pinning it would keep the
+      // wallet on it, so its money would look gone. No key is better, until
+      // Stellar answers. A wallet that is being made now cannot have had one.
+      if (options.passive) return null
+      throw new Error('Veil could not reach Stellar. Check your connection and try again.')
+    }
     if (picked.chosen) {
       // An existing funded account was found on-chain (e.g. legacy or PRF variant).
       // Honour the existing account so no user funds or trustlines are stranded.
@@ -772,7 +780,8 @@ async function pickFundedCandidate(
         results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: 'exists' })
         chosen = candidate
       } else {
-        results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: 'not-found' })
+        // Only a 404 says that the account is not there. Asked too often (429) or a fault says nothing about it.
+        results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: res.status === 404 ? 'not-found' : 'network-error' })
       }
     } catch {
       // Network trouble — try the next rather than claiming this one is absent.
