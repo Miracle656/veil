@@ -28,7 +28,9 @@ import { decodeMuxedContract, encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets } from '../depositAddresses'
 import { NETWORKS } from '../network'
-import { payWithTestMoney, signedForTestnet, testMoneyFor, withMuxedRecipient, type TestPayStep } from '../payWithTestMoney'
+import { signedForTestnet, withMuxedRecipient } from '../muxedPayment'
+import { accountEntry, json, muxedIn, plainIn, readSent, simulateTransfer, times, toPlain } from './fixtures/testnetPayment'
+import { payWithTestMoney, testMoneyFor, type TestPayStep } from '../payWithTestMoney'
 import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError } from '../txUnconfirmed'
 
 /**
@@ -49,18 +51,6 @@ const CLI_RECIPIENT = encodeMuxedContract('CA5ZG7FQ7S2VW4FWZAROG6UKUPIUIV274DART
 const WALLET = StrKey.encodeContract(Buffer.alloc(32, 1))
 const W = encodeMuxedContract(WALLET, 2n ** 64n - 1n)
 const [XLM, USDC] = depositAssets('testnet')
-
-/** An address inside a contract call: SCV_ADDRESS, then the kind and what it holds. */
-const plainIn = (address: string) => Buffer.concat([Buffer.from([0, 0, 0, 18, 0, 0, 0, 1]), new Contract(decodeMuxedContract(address)!.contract).address().toBuffer()])
-function muxedIn(address: string): Buffer {
-  const id = Buffer.alloc(8)
-  id.writeBigUInt64BE(decodeMuxedContract(address)!.id)
-  return Buffer.concat([Buffer.from([0, 0, 0, 18, 0, 0, 0, 5]), id, new Contract(decodeMuxedContract(address)!.contract).address().toBuffer()])
-}
-const times = (bytes: Buffer, part: Buffer) => bytes.toString('hex').split(part.toString('hex')).length - 1
-/** `bytes` with the plain contract back in the W address's place, which the Stellar SDK can read. */
-const toPlain = (bytes: Buffer, address: string) =>
-  Buffer.from(bytes.toString('hex').replaceAll(muxedIn(address).toString('hex'), plainIn(address).toString('hex')), 'hex')
 
 describe('the bytes of a payment to a W address', () => {
   it('are the stellar CLI’s, byte for byte', () => {
@@ -117,35 +107,6 @@ const net = {
   transactions: [] as Buffer[],
 }
 
-const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body })
-
-/** What the RPC found out about a transfer: what it reads and writes, and that the payer must agree to it. */
-function simulate(transaction: string) {
-  const tx = new Transaction(transaction, Networks.TESTNET)
-  const call = (tx.operations[0] as unknown as { func: xdr.HostFunction }).func.invokeContract()
-  const balance = xdr.LedgerKey.contractData(
-    new xdr.LedgerKeyContractData({
-      contract: call.contractAddress(),
-      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Balance'), call.args()[1]]),
-      durability: xdr.ContractDataDurability.persistent(),
-    }),
-  )
-  const auth = new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
-    rootInvocation: new xdr.SorobanAuthorizedInvocation({
-      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(call),
-      subInvocations: [],
-    }),
-  })
-  return {
-    transactionData: new SorobanDataBuilder().setReadWrite([balance]).setResources(200_000, 144, 368).setResourceFee(15_000).build().toXDR('base64'),
-    minResourceFee: '15000',
-    results: [{ auth: [auth.toXDR('base64')], xdr: xdr.ScVal.scvVoid().toXDR('base64') }],
-    events: [],
-    latestLedger: 100,
-  }
-}
-
 async function network(url: string, init: { body?: string; signal?: AbortSignal } = {}) {
   if (init.signal?.aborted) throw new DOMException('stopped', 'AbortError')
   const at = new URL(url)
@@ -163,24 +124,11 @@ async function network(url: string, init: { body?: string; signal?: AbortSignal 
   if (method === 'getNetwork') return json({ result: { passphrase: net.passphrase } })
   if (method === 'getLedgerEntries') {
     if (net.notYet-- > 0) return json({ result: { entries: [] } })
-    const { accountId } = { accountId: xdr.LedgerKey.fromXDR(params.keys[0], 'base64').account().accountId() }
-    const account = new xdr.AccountEntry({
-      accountId,
-      balance: xdr.Int64.fromString('100000000000'),
-      seqNum: xdr.Int64.fromString('41') as never,
-      numSubEntries: 0,
-      inflationDest: null,
-      flags: 0,
-      homeDomain: '',
-      thresholds: Buffer.from([1, 0, 0, 0]),
-      signers: [],
-      ext: new xdr.AccountEntryExt(0),
-    })
-    return json({ result: { entries: [{ xdr: xdr.LedgerEntryData.account(account).toXDR('base64') }] } })
+    return json({ result: { entries: [{ xdr: accountEntry(params.keys[0]) }] } })
   }
   if (method === 'simulateTransaction') {
     const error = net.simulations.shift()
-    return json({ result: error ? { error, latestLedger: 100, events: [] } : simulate(params.transaction) })
+    return json({ result: error ? { error, latestLedger: 100, events: [] } : simulateTransfer(params.transaction) })
   }
   if (method === 'sendTransaction') {
     net.transactions.push(Buffer.from(params.transaction, 'base64'))
@@ -245,16 +193,6 @@ describe('paying with test money', () => {
   const pay = (options = {}, money: { asset: 'XLM' | 'USDC' | 'EURC'; amount: bigint } = { asset: 'XLM', amount: 123_456_789n }) =>
     payWithTestMoney(Networks.TESTNET, W, money, options)
 
-  /** What was sent, as the Stellar SDK reads it with the plain contract back in. */
-  function sent(bytes: Buffer, from: string) {
-    // The signature is over the bytes with the W address in them.
-    const unsigned = bytes.subarray(4, -76)
-    expect(bytes.subarray(-76, -72).toString('hex')).toBe('00000001')
-    const digest = hash(Buffer.concat([hash(Buffer.from(Networks.TESTNET)), Buffer.from([0, 0, 0, 2]), unsigned]))
-    expect(Keypair.fromPublicKey(from).verify(digest, bytes.subarray(-64))).toBe(true)
-    return { digest: digest.toString('hex'), tx: new Transaction(toPlain(bytes, W).toString('base64'), Networks.TESTNET) }
-  }
-
   it('sends one token transfer to the W address, from a new account, with room in its fee', async () => {
     net.notYet = 2
     const steps: TestPayStep[] = []
@@ -266,7 +204,7 @@ describe('paying with test money', () => {
     const [bytes] = net.transactions
     expect(times(bytes, muxedIn(W))).toBe(2)
     expect(times(bytes, plainIn(W))).toBe(1)
-    const { digest, tx } = sent(bytes, paid.from)
+    const { digest, tx } = readSent(bytes, W, paid.from)
     expect(paid).toEqual({ asset: 'XLM', amount: 123_456_789n, hash: digest, from: paid.from })
     expect(tx).toMatchObject({ source: paid.from, sequence: '42' })
     const call = (tx.operations[0] as unknown as { func: xdr.HostFunction }).func.invokeContract()
@@ -297,7 +235,7 @@ describe('paying with test money', () => {
       { type: 'changeTrust', line: usdc },
       { type: 'pathPaymentStrictReceive', destAsset: usdc, destAmount: '12.5000000', sendMax: '4.4000000', destination: paid.from, path: [] },
     ])
-    const { tx } = sent(net.transactions[1], paid.from)
+    const { tx } = readSent(net.transactions[1], W, paid.from)
     expect(tx.sequence).toBe('43')
     const call = (tx.operations[0] as unknown as { func: xdr.HostFunction }).func.invokeContract()
     expect(Address.fromScAddress(call.contractAddress()).toString()).toBe(USDC.contract)
@@ -359,7 +297,7 @@ describe('paying with test money', () => {
   })
 
   it('never says that nothing was paid when that is not known', async () => {
-    net.sent = ['lost']
+    Object.assign(net, { sent: ['lost'], looked: ['NOT_FOUND'] })
     await expect(pay()).rejects.toBeInstanceOf(UnconfirmedTransactionError)
     Object.assign(net, { sent: ['PENDING'], looked: ['NOT_FOUND'] })
     const failure = await pay().catch((error) => error)
@@ -368,7 +306,7 @@ describe('paying with test money', () => {
   })
 
   it('never gives the hash of the purchase for the payment’s', async () => {
-    net.sent = ['lost']
+    Object.assign(net, { sent: ['lost'], looked: ['NOT_FOUND'] })
     const failure = await pay({}, { asset: 'USDC', amount: 50_000_000n }).catch((error) => error)
     expect(net.transactions.length).toBeGreaterThan(0)
     expect(failure).not.toBeInstanceOf(UnconfirmedTransactionError)

@@ -463,10 +463,14 @@ amount, so it can be paid again and again.
    passkey. You come back to the same page. If you have a test wallet already, from
    Perps for example, or you run Veil yourself, there is no such button: unlock or
    create the wallet, and open the page again.
-2. Write a name, "Ada", press **XLM**, write 5, and press **Make address**.
+2. Write a name, "Kemi", press **XLM**, write 5, and press **Make address**.
 3. Press **Pay page**. It is public: open its link in another browser if you like, no
    wallet is needed. Press **Pay with test money**. After about 15 seconds it says
    Paid, and so does the wallet, by itself.
+
+Or pay it from a Veil wallet: **Pay with Veil** on the pay page opens Send with it all
+filled in, and makes you a test wallet first if you have none. Send takes a pasted pay
+link too.
 
 Or pay it with your own key: the pay page has the Stellar CLI command filled in.
 
@@ -480,6 +484,10 @@ Or pay it with your own key: the pay page has the Stellar CLI command filled in.
   [`89a5a9342f0544e9c7d07e32ac07288c76364affa4641b63204084b2bda009ec`](https://stellar.expert/explorer/testnet/tx/89a5a9342f0544e9c7d07e32ac07288c76364affa4641b63204084b2bda009ec)
 - 3 XLM to a number on nobody's list. It is in the wallet, and has no name:
   [`a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc`](https://stellar.expert/explorer/testnet/tx/a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc)
+- From Veil's own Send, to another new wallet: 5 XLM to "Kemi", from the pay link and
+  a wallet made on the way, [`b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7`](https://stellar.expert/explorer/testnet/tx/b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7),
+  and 2.5 USDC to "Bola", from the pasted link,
+  [`6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07`](https://stellar.expert/explorer/testnet/tx/6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07)
 
 Horizon names the address that was paid, with no part of Veil in between:
 
@@ -489,15 +497,17 @@ curl -s https://horizon-testnet.stellar.org/transactions/7cb86638a23a1a4fb62b6fc
 
 **Code.** [`sdk/src/muxedContract.ts`](sdk/src/muxedContract.ts),
 [`lib/muxedDeposits.ts`](frontend/wallet/lib/muxedDeposits.ts),
+[`lib/muxedPayment.ts`](frontend/wallet/lib/muxedPayment.ts),
 [`app/receive/addresses`](frontend/wallet/app/receive/addresses/page.tsx) and
 [`app/pay`](frontend/wallet/app/pay/[address]/page.tsx). The whole run, and who can pay
 such an address today: [docs/DEPOSIT_ADDRESSES.md](docs/DEPOSIT_ADDRESSES.md). Why it
 is built this way: [ADR 0014](docs/adr/0014-deposit-addresses.md).
 
-**Pull request.** [#1715](https://github.com/Miracle656/veil/pull/1715).
+**Pull requests.** [#1715](https://github.com/Miracle656/veil/pull/1715), and
+[#1726](https://github.com/Miracle656/veil/pull/1726) for paying one from Veil's own Send.
 
-**Not done.** Mainnet. Few wallets can pay a W address yet, and Veil's own Send is not
-one of them. A match is a label: anybody can pay any address any amount. To spend what
+**Not done.** Mainnet. Few wallets can pay a W address yet. Veil's own Send does, on the
+test network. A match is a label: anybody can pay any address any amount. To spend what
 came in, the owner first moves it to the spending account on Home, with the passkey.
 Veil reads which address was paid from Stellar's RPC, which keeps it for about 7 days,
 so the wallet has to be opened once a week. The names are kept in one browser, and can

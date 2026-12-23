@@ -84,6 +84,16 @@ export function visitPage(path: string, query: string): void {
   else keepForUnlock()
 }
 
+/** The page unlocking would go back to. Reading it here does not use it up. */
+export function peekUnlockReturn(): string | null {
+  try {
+    const page = window.sessionStorage.getItem(UNLOCK_RETURN_KEY)
+    return page !== null && isReturnable(page) ? page : null
+  } catch {
+    return null
+  }
+}
+
 /** The page to go back to, once, or null for Home. Checked again as it is read. */
 export function takeUnlockReturn(): string | null {
   try {

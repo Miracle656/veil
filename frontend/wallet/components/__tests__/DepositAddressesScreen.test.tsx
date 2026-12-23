@@ -80,7 +80,7 @@ const open = async () => {
   return view
 }
 const has = (wanted: Partial<NewAddress> = {}) => {
-  const result = makeDepositAddress(WALLET, { name: 'Ada', fromLedger: 90, ...wanted })
+  const result = makeDepositAddress(WALLET, { name: 'Kemi', fromLedger: 90, ...wanted })
   if (!result.ok) throw new Error(result.reason)
   return result.made
 }
@@ -92,10 +92,36 @@ const press = async (name: string | RegExp) => {
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const text = () => (document.body.textContent ?? '').replace(/ /g, ' ')
 
+const LEAD = 'Your own address, with a name tag on it. Give one to each customer or invoice, and see who paid.'
+const example = () => screen.queryByRole('region', { name: 'Example' })
+/** The before and after, as a screen reader meets it: two headings, each with its list, then what they have in common. */
+function expectTheExample() {
+  const shown = example()!
+  const said = Array.from(shown.querySelectorAll('h2, li, p'), (each) => each.textContent)
+  expect(said).toEqual([
+    'Example',
+    'You gave everybody your address',
+    '+5 XLM from GBTH…7QKD',
+    '+5 XLM from GDEB…X3RJ',
+    'Who still owes you? No idea.',
+    'You gave each one a deposit address',
+    'Kemi +5 XLM Paid',
+    'Bola +5 XLM Paid',
+    'Chidi Waiting',
+    'The money goes to the same wallet both times. A deposit address is just your address with a name tag on it.',
+  ])
+  expect(within(shown).getAllByRole('heading')).toHaveLength(2)
+  expect(within(shown).getAllByRole('list')).toHaveLength(2)
+  // Nobody's data: there is nothing to press, open or copy.
+  expect(shown.querySelector('a, button, input, [tabindex], [role="button"]')).toBeNull()
+  return shown
+}
+
 describe('with no address yet', () => {
   it('says what this is, and has the form for the first one open', async () => {
     await open()
-    expect(text()).toContain('Give each customer or invoice its own address: all of them pay your wallet, and you see which one was paid.')
+    expect(text()).toContain(LEAD)
+    expect(screen.getByPlaceholderText('Kemi, or Invoice 104')).toBe(screen.getByLabelText('Who or what is it for?'))
     expect(screen.getByRole('form', { name: 'Make your first address' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
     expect(chain.looks).toBe(0)
@@ -103,19 +129,19 @@ describe('with no address yet', () => {
 
   it('makes one from the wallet’s own address, opens it, and gives a link without the private name', async () => {
     await open()
-    type('Who or what is it for?', 'Ada, who still owes me')
+    type('Who or what is it for?', 'Kemi, who still owes me')
     await press('USDC')
     type('How much USDC?', '12.5')
     type('A few words to the payer', 'Three cakes')
     await press('Make address')
 
     const [made] = depositAddresses(WALLET)
-    expect(made).toMatchObject({ name: 'Ada, who still owes me', asset: 'USDC', amount: 125000000n, note: 'Three cakes', fromLedger: 100 })
+    expect(made).toMatchObject({ name: 'Kemi, who still owes me', asset: 'USDC', amount: 125000000n, note: 'Three cakes', fromLedger: 100 })
     expect(decodeMuxedContract(made.address)).toEqual({ contract: WALLET, id: BigInt(made.id) })
-    expect(row(/^Ada, who still owes me/).getAttribute('aria-expanded')).toBe('true')
-    expect(document.activeElement).toBe(row(/^Ada, who still owes me/))
+    expect(row(/^Kemi, who still owes me/).getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(row(/^Kemi, who still owes me/))
 
-    const one = screen.getByRole('region', { name: 'Ada, who still owes me' })
+    const one = screen.getByRole('region', { name: 'Kemi, who still owes me' })
     expect(one.querySelector('.veil-address')?.textContent).toBe(made.address)
     expect(one.querySelector('[data-qr]')?.getAttribute('data-qr')).toBe(made.address)
     expect(one.textContent).toContain('For the test network only')
@@ -134,12 +160,25 @@ describe('with no address yet', () => {
     expect(screen.getByRole('link', { name: 'Pay page' }).getAttribute('href')).toBe(link.href)
   })
 
+  it('shows before the form what they are for, until there is one', async () => {
+    await open()
+    const form = screen.getByRole('form', { name: 'Make your first address' })
+    expect(expectTheExample().compareDocumentPosition(form)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    type('Who or what is it for?', 'Kemi')
+    await press('Make address')
+    expect(row(/^Kemi/)).toBeTruthy()
+    expect(example()).toBeNull()
+    await press('New address')
+    expect(screen.getByRole('form', { name: 'New address' })).toBeTruthy()
+    expect(example()).toBeNull()
+  })
+
   it('makes one while the network is down', async () => {
     chain.down = true
     await open()
-    type('Who or what is it for?', 'Ada')
+    type('Who or what is it for?', 'Kemi')
     await press('Make address')
-    expect(depositAddresses(WALLET)).toMatchObject([{ name: 'Ada', fromLedger: null }])
+    expect(depositAddresses(WALLET)).toMatchObject([{ name: 'Kemi', fromLedger: null }])
   })
 
   it('says what is wrong with what was typed, and keeps it', async () => {
@@ -147,7 +186,7 @@ describe('with no address yet', () => {
     await press('Make address')
     expect(screen.getByRole('alert').textContent).toBe('Give it a name, so that you know who paid.')
     expect(document.activeElement).toBe(screen.getByLabelText('Who or what is it for?'))
-    type('Who or what is it for?', 'Ada')
+    type('Who or what is it for?', 'Kemi')
     await press('XLM')
     type('How much XLM?', '1,000')
     await press('Make address')
@@ -167,6 +206,14 @@ describe('with no address yet', () => {
 })
 
 describe('the list', () => {
+  it('has no example beside it', async () => {
+    has()
+    await open()
+    expect(row(/^Kemi/)).toBeTruthy()
+    expect(text()).toContain(LEAD)
+    expect(example()).toBeNull()
+  })
+
   it('shows each with how it stands, and one QR at a time', async () => {
     const waiting = has({ name: 'Waiting one', asset: 'XLM', amount: '3' })
     const part = has({ name: 'Part one', asset: 'USDC', amount: '25' })
@@ -201,7 +248,7 @@ describe('the list', () => {
     pay(made.id, '5')
     pay(made.id, '1', 'XLM')
     await open()
-    await press(/^Ada/)
+    await press(/^Kemi/)
     const came = screen.getByRole('region', { name: 'What came in' })
     expect(within(came).getAllByRole('listitem')).toHaveLength(1)
     expect(within(came).getByRole('link', { name: 'Transaction' }).getAttribute('href')).toBe(
@@ -209,14 +256,14 @@ describe('the list', () => {
     )
     expect(within(came).getAllByRole('link')[0].getAttribute('href')).toBe(`https://stellar.expert/explorer/testnet/account/${PAYER}`)
     expect(screen.getByRole('region', { name: 'Came in, but not in USDC' }).textContent).toContain('1 XLM')
-    expect(row(/^Ada/).textContent).toContain('Paid')
+    expect(row(/^Kemi/).textContent).toContain('Paid')
   })
 
   it('puts what came in first once all of it did, and stops asking to send the link', async () => {
     const made = has({ asset: 'USDC', amount: '5' })
     await open()
-    await press(/^Ada/)
-    const order = () => screen.getByRole('region', { name: 'Ada' }).textContent!.replace(/\u00A0/g, ' ')
+    await press(/^Kemi/)
+    const order = () => screen.getByRole('region', { name: 'Kemi' }).textContent!.replace(/\u00A0/g, ' ')
     expect(order()).toContain('so send the pay link')
     pay(made.id, '5')
     await later(6_000)
@@ -229,7 +276,7 @@ describe('the list', () => {
   it('gives an address another name', async () => {
     const made = has()
     await open()
-    await press(/^Ada/)
+    await press(/^Kemi/)
     await press('Rename')
     type('Its name', ' ')
     await press('Save')
@@ -246,7 +293,7 @@ describe('the list', () => {
     has({ name: 'Bola' })
     pay(made.id, '5')
     await open()
-    await press(/^Ada/)
+    await press(/^Kemi/)
     await press('Take off the list')
     expect(text()).toContain('The address can still be paid, and the money still comes to your wallet.')
     await press('Keep it')
@@ -254,7 +301,7 @@ describe('the list', () => {
     await press('Take off the list')
     await press('Take it off')
     expect(depositAddresses(WALLET)).toMatchObject([{ name: 'Bola' }])
-    expect(screen.queryByRole('button', { name: /^Ada/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Kemi/ })).toBeNull()
     expect(screen.getByRole('region', { name: 'Paid to an address that is not on this list' }).textContent).toContain('5 USDC')
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your addresses' }))
   })
@@ -264,11 +311,11 @@ describe('looking for payments', () => {
   it('sees one come in by itself, and says so', async () => {
     const made = has({ asset: 'USDC', amount: '5' })
     await open()
-    expect(row(/^Ada/).textContent).toContain('Waiting')
+    expect(row(/^Kemi/).textContent).toContain('Waiting')
     pay(made.id, '5')
     await later(6_000)
-    expect(row(/^Ada/).textContent).toContain('Paid')
-    expect(screen.getByRole('status').textContent).toBe('5 USDC came in for Ada.')
+    expect(row(/^Kemi/).textContent).toContain('Paid')
+    expect(screen.getByRole('status').textContent).toBe('5 USDC came in for Kemi.')
     // All is paid: nothing more to wait for.
     const before = chain.looks
     await later(60_000)
@@ -318,7 +365,7 @@ describe('looking for payments', () => {
     await open()
     await later(5_000)
     expect(screen.getByRole('alert').textContent).toContain('The network did not answer just now.')
-    expect(row(/^Ada/).textContent).toContain('Part paid')
+    expect(row(/^Kemi/).textContent).toContain('Part paid')
     // Three tries for each look, and longer and longer between looks: far from 20 looks in two minutes.
     await later(120_000)
     expect(chain.looks).toBeLessThanOrEqual(15)
@@ -358,8 +405,8 @@ describe('keeping the list', () => {
     expect(screen.getByRole('region', { name: 'Paid to an address that is not on this list' })).toBeTruthy()
     await read(saved)
     await later(10)
-    expect(row(/^Ada/).textContent).toContain('Came in')
-    expect(text()).not.toContain('came in for Ada')
+    expect(row(/^Kemi/).textContent).toContain('Came in')
+    expect(text()).not.toContain('came in for Kemi')
     // What comes after that is said, for any of them.
     await later(6_000)
     pay(bola.id, '2')
@@ -391,7 +438,7 @@ describe('keeping the list', () => {
     await read(content)
     expect(text()).toContain('Added 1 address.')
     expect(depositAddresses(WALLET)).toEqual([made])
-    expect(row(/^Ada/)).toBeTruthy()
+    expect(row(/^Kemi/)).toBeTruthy()
     await read(content)
     expect(text()).toContain('Nothing to add. 1 was here already.')
     await read('{"a":1}')
@@ -403,9 +450,9 @@ describe('keeping the list', () => {
     jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError')
     })
-    type('Who or what is it for?', 'Ada')
+    type('Who or what is it for?', 'Kemi')
     await press('Make address')
-    expect(row(/^Ada/)).toBeTruthy()
+    expect(row(/^Kemi/)).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('This browser did not store your list.')
   })
 
@@ -418,7 +465,7 @@ describe('keeping the list', () => {
     })
     pay(made.id, '5')
     await open()
-    expect(row(/^Ada/).textContent).toContain('Came in')
+    expect(row(/^Kemi/).textContent).toContain('Came in')
     expect(text()).toContain('Veil cannot keep every payment on this device.')
     expect(text()).not.toContain('did not store your list')
   })
@@ -434,8 +481,10 @@ describe('who may use it', () => {
   it('works on the test network only for now, and says so on mainnet', async () => {
     chosenNetwork.name = 'mainnet'
     await open()
-    expect(text()).toMatch(/Give each customer or invoice its own address.*It works on the test network for now/)
-    expect(screen.getByRole('button', { name: 'Try it with test money' })).toBeTruthy()
+    expect(text()).toContain(LEAD)
+    expect(text()).toContain('It works on the test network for now')
+    const tryIt = screen.getByRole('button', { name: 'Try it with test money' })
+    expect(expectTheExample().compareDocumentPosition(tryIt)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.queryByRole('form')).toBeNull()
     expect(router.replace).not.toHaveBeenCalled()
   })

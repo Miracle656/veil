@@ -43,7 +43,8 @@ export async function resolveReverseName(
   options?: ResolveReverseOptions,
 ): Promise<string | null> {
   const trimmed = (address || '').trim()
-  if (!trimmed) return null
+  // Names go with accounts and wallets. A deposit address (W…) has none.
+  if (!trimmed || trimmed.startsWith('W')) return null
 
   const ttlMs = options?.ttlMs ?? DEFAULT_REVERSE_TTL_MS
   const skipCache = options?.skipCache ?? false

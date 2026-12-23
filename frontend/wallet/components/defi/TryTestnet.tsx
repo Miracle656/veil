@@ -12,9 +12,11 @@ import { useState } from 'react'
 
 import { NETWORK_NOT_KEPT_MESSAGE, setActiveNetwork } from '@/lib/network'
 
-export function TryTestnet({ beside = false }: {
+export function TryTestnet({ beside = false, page }: {
   /** Beside a button that does the page's own work, which stays the solid one. */
   beside?: boolean
+  /** The page to load in place of this one, a path of this app: a payment that is to be made there. */
+  page?: string
 }) {
   const [state, setState] = useState<'ready' | 'switching' | 'failed'>('ready')
   return (
@@ -26,7 +28,7 @@ export function TryTestnet({ beside = false }: {
         onClick={() => {
           setState('switching')
           // Loads the page again when it worked; nothing after this runs then.
-          if (!setActiveNetwork('testnet')) setState('failed')
+          if (!setActiveNetwork('testnet', page)) setState('failed')
         }}
       >
         {state === 'switching' ? 'Switching…' : 'Try it with test money'}
