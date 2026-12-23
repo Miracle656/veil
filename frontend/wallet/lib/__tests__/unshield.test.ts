@@ -27,13 +27,14 @@ describe('mainnet lockout', () => {
 })
 
 describe('the pools that actually exist', () => {
-  it('pins three testnet pools, all of them XLM', () => {
+  it('pins four testnet pools (three native XLM pools and one classic EURC pool)', () => {
     const config = getSppConfig('testnet')
     expect(config).not.toBeNull()
-    // Upstream's 2026-10-19 deployment added a view-only GVK pool next to the
-    // plain and traceable ones.
-    expect(config!.pools).toHaveLength(3)
-    for (const pool of config!.pools) expect(pool.assetKind).toBe('native')
+    // Upstream's 2026-12-01 deployment carries three native XLM pools (plain,
+    // traceable, and view-only GVK) plus a classic EURC pool.
+    expect(config!.pools).toHaveLength(4)
+    expect(config!.pools.filter((pool) => pool.assetKind === 'native')).toHaveLength(3)
+    expect(config!.pools.filter((pool) => pool.assetKind === 'classic')).toHaveLength(1)
   })
 
   it('offers XLM and nothing else to withdraw', () => {

@@ -175,8 +175,8 @@ export type SppPool = {
   tokenContractId: string
   /** `policyFlags` — the compliance policy the pool was deployed with. */
   policyFlags: readonly string[]
-  /** `asset.kind` — whether the pool's base asset is native XLM. */
-  assetKind: 'native' | 'soroban'
+  /** `asset.kind` — whether the pool's base asset is native XLM, a classic SAC, or a Soroban token. */
+  assetKind: 'native' | 'classic' | 'soroban'
   /**
    * `gvkMode`, present only when the pool carries a global view key:
    * 'traceable' (authority can trace) or 'viewOnly' (authority can view).
@@ -228,14 +228,14 @@ export function getSppBootnodeUrl(configuredUrl?: string): string {
 /**
  * SPP contract addresses, copied from SPP's
  * `deployments/testnet/deployments.json` at upstream commit
- * `0c7a5647500b72036ef3c7acc1295526f60e37a3`
- * (NethermindEth/stellar-private-payments, 2026-10-19 — "Add a view only GVK
- * pool to testnet and fix its note status in the admin panel").
+ * `920cb0a9c3b37266713b8dc2488520ce9a2f6b2a`
+ * (NethermindEth/stellar-private-payments, 2026-12-01 — "Use the trusted
+ * ceremony keys on testnet (#857)").
  * Copy the testnet entry again — and bump the commit hash above with it —
  * whenever SPP redeploys.
  *
  * Every address here changes on an SPP redeploy, and that happens often: this
- * is the fourth testnet redeploy since August. A redeploy regenerates the
+ * is the fifth testnet redeploy since August. A redeploy regenerates the
  * circuit keys, which invalidates every note in the old pools, so there is
  * nothing to migrate and no reason to keep the previous ids around.
  *
@@ -245,32 +245,31 @@ export function getSppBootnodeUrl(configuredUrl?: string): string {
  */
 export const SPP_NETWORKS: Partial<Record<VeilNetworkName, SppNetworkConfig>> = {
   testnet: {
-    // Upstream now publishes one account as both deployer and admin.
-    deployer: 'GCBTXCQFE3SUEOEF63MLUEWYBY4SO2PWR7KQUVCRPGM54P5W33DKALEW',
-    admin: 'GCBTXCQFE3SUEOEF63MLUEWYBY4SO2PWR7KQUVCRPGM54P5W33DKALEW',
-    aspMembership: 'CBIIM5NROBSQDS2NAZ32R3FUYZVALTSV5ZZSAQ46RPQWRM5RFBBWBC4O',
-    aspNonMembership: 'CARVREMY7J5M2LELIK6GDN24XUBGIBGLD5FL3NKXB7PIGAFKHY67JRUC',
+    deployer: 'GDX6X7DZQGIAGP6MWUK24BRQFDNQCP6E4FCJ4M6K3OCTNQM3EMWLQGPH',
+    admin: 'GDF4BXPQY5N4BEO24UIHM4NVB62MW7HDWH7SVHKLVZAMLP5IIHCFQORC',
+    aspMembership: 'CC26UWXBC4R4BY6ZYVR4AEMO7B3GFFNACTP4INEFBYY6VBLHC6C5Z2IB',
+    aspNonMembership: 'CBXH44FMBAFG2BDW45PPGNSHDROBB3TBXHIP76VJRM6EOS5RMGPCBERJ',
     verifiers: {
       // Upstream calls these `B` and `B_gvk_T`. (It also publishes a
       // `B_gvk_V` view-only verifier now; nothing here consumes it yet.)
-      standard: 'CA66PGQD3OUO5R64CMOWL3FIRAQTWORLX36ZERALPPYOJ4ORETGFO3P5',
-      traceable: 'CDKKM5WNIV57OXOWZ2CDRV4Y7B2C2EPPI4YKKXQLLQWXBIM6HE3L34SH',
+      standard: 'CAVJXXERGEV7NB2YHCY4JOGMS4XRLTCHMTS4AZ2FRKYGYRDFMPDDK3QN',
+      traceable: 'CAD62LCTZTK7ASWO3EIP6QPWUDOMZ257UCHCJUTILGWJGEIUW4PJPGVA',
     },
-    publicKeyRegistry: 'CARLOV7O2W2O4NR6Y4FTEQC4SWZZATH2B6KZV3AEKSB36P54IGSZGLED',
+    publicKeyRegistry: 'CCBS7EWK4FVHAZ6FFYDHCPCWCWQCXANQFCACVI4R5357KY6NQNWR4EXS',
     bootnodeUrl: getSppBootnodeUrl(process.env.NEXT_PUBLIC_SPP_BOOTNODE_URL),
     pools: [
       {
         // XLM pool with a block-list policy.
-        id: 'CA73PEBSX2GXZSMMVL46PTCXY424AIMPXKI7WWUMYJXV22AVY2DXC6DQ',
-        deploymentLedger: 5190086,
+        id: 'CCVQ542UHTVJ7IMRH4A4X5IPPY5FTOHONQLFXBKRAOTSQBIIBW7RR3ZI',
+        deploymentLedger: 6008353,
         tokenContractId: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
         policyFlags: ['blocklist'],
         assetKind: 'native',
       },
       {
         // XLM pool with a block-list policy and a global view key (traceable).
-        id: 'CCIVQDB36TYWZ5ZN4P33OJ3BMHTMNFCT7KSSBBEVSLC2BCV36LAHGWFL',
-        deploymentLedger: 5190087,
+        id: 'CAVKVIEFOC4B3AZA5MSU4MJH2V7ULR2BDUJSVKHK7V34YSAOTWH7TOOE',
+        deploymentLedger: 6008354,
         tokenContractId: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
         policyFlags: ['blocklist'],
         assetKind: 'native',
@@ -278,12 +277,20 @@ export const SPP_NETWORKS: Partial<Record<VeilNetworkName, SppNetworkConfig>> = 
       },
       {
         // XLM pool with a block-list policy and a view-only global view key.
-        id: 'CCMYN7CJI3W5OYNLMY4RURZ2AIQCMIAE33ACDJTOBK5T2VP4YNKMFMIG',
-        deploymentLedger: 5224754,
+        id: 'CA4S52TVEJPR22FQ7YOMFJGPSHDZA45CI5A6RFODWZZFGQM7MXATP6VP',
+        deploymentLedger: 6008355,
         tokenContractId: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
         policyFlags: ['blocklist'],
         assetKind: 'native',
         gvkMode: 'viewOnly',
+      },
+      {
+        // Classic EURC SAC pool with a block-list policy.
+        id: 'CC3ON5MXB3BC6GIOUG55XKGZWOI6J7D62FROSO7ELUNPP6R2AQMJHLXZ',
+        deploymentLedger: 6008356,
+        tokenContractId: 'CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ',
+        policyFlags: ['blocklist'],
+        assetKind: 'classic',
       },
     ],
   },
