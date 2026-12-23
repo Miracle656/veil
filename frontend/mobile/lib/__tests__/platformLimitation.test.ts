@@ -50,10 +50,11 @@ describe('platformLimitation (mobile)', () => {
       expect(WRONG_PLATFORM_ERROR_MESSAGE).toMatch(/website/i);
     });
 
-    it('states the platform binding on sign-in without blocking viewing', () => {
+    it('says on sign-in where a wallet from the website works, and does not promise that it opens here', () => {
       expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/first spent on the website/i);
-      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/can be viewed here/i);
       expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/only sign transactions on the website/i);
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/open it in your browser/i);
+      expect(SIGN_IN_LIMITATION_MESSAGE).not.toMatch(/viewed here/i);
       expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/first spent here is likewise tied to this mobile app/i);
     });
   });

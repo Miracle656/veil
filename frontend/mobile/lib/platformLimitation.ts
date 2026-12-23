@@ -29,11 +29,12 @@ export const WALLET_CREATION_LIMITATION_MESSAGE =
   'This wallet will work in this mobile app only. Passkeys created here cannot sign transactions on the website.';
 
 /**
- * Shown on sign-in screens while the single-origin limit still stands.
- * Signing in/viewing is not blocked; only contract signing is platform-bound.
+ * Shown on the sign-in screen while the single-origin limit still stands.
+ * Passkey and address sign-in refuse a wallet whose contract is bound to the
+ * website (lib/passkeyLogin.ts), so this must not promise that it opens here.
  */
 export const SIGN_IN_LIMITATION_MESSAGE =
-  'Before you spend: a wallet first spent on the website can be viewed here, but it can only sign transactions on the website. A wallet first spent here is likewise tied to this mobile app.';
+  'A wallet first spent on the website can only sign transactions on the website, so open it in your browser instead. A wallet first spent here is likewise tied to this mobile app.';
 
 /**
  * Shown on the review/confirm screen before the wallet's first spend,
