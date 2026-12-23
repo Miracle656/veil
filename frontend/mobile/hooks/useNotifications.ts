@@ -79,12 +79,12 @@ export function processNotificationSnapshot(records: TxRecord[], seen: Set<strin
       void fireTransferNotification({
         type: 'received',
         eventId: tx.id,
-      });
+      }).catch(() => undefined);
     } else if (tx.type === 'sent') {
       void fireTransferNotification({
         type: 'sent',
         eventId: tx.id,
-      });
+      }).catch(() => undefined);
     }
     // 'swapped' records are intentionally not notified — they are
     // internal wallet operations, not external transfers.

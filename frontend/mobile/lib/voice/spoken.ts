@@ -4,8 +4,8 @@
  * Voice is the loudest surface the wallet has. A balance read aloud in a shared
  * room tells everyone nearby, and unlike the screen the user cannot take it
  * back. So every value-bearing utterance is assembled here, and every one of
- * them honours the same "hide amounts" preference the screens and notifications
- * already honour (`lib/hiddenAmounts.ts`).
+ * them honours the same "hide amounts" preference the screens honour
+ * (`lib/hiddenAmounts.ts`).
  *
  * The rule, which is the whole point of this module:
  *
@@ -70,9 +70,8 @@ export function spokenIntentById(id: string): SpokenIntent | undefined {
  * Build the utterance for one read-only value.
  *
  * The hidden-amounts preference is read here — the same live store the screens
- * and notifications read — rather than passed in, so a caller cannot cache an
- * answer to "are amounts hidden?" and speak a number after the user has turned
- * hiding on.
+ * read — rather than passed in, so a caller cannot cache an answer to "are
+ * amounts hidden?" and speak a number after the user has turned hiding on.
  */
 export function spokenResponse(intent: SpokenIntent, value: string): string {
   if (getHiddenAmounts()) return HIDDEN_AMOUNT_SPEECH;

@@ -84,11 +84,15 @@ export async function checkForNewActivity(): Promise<number> {
     if (tx.type !== 'received' && tx.type !== 'sent') continue;
     if (isDustRecord(tx)) continue;
 
-    await fireTransferNotification({
-      type: tx.type,
-      eventId: tx.id,
-    });
-    posted++;
+    try {
+      await fireTransferNotification({
+        type: tx.type,
+        eventId: tx.id,
+      });
+      posted++;
+    } catch {
+      // This one is skipped; the others still go out and the set is still saved.
+    }
   }
 
   await saveNotifiedMovements();

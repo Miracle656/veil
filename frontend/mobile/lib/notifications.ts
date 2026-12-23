@@ -2,8 +2,12 @@
  * Local notification service for Veil mobile.
  *
  * Fires local notifications when the activity feed detects a new incoming
- * transfer (or, optionally, a completed outgoing transaction). Notification
- * content is generic; transaction details stay on-device in the activity feed.
+ * transfer (or, optionally, a completed outgoing transaction).
+ *
+ * A notification never shows an amount, an asset, an address or a name. That
+ * holds for everybody, on a locked and on an unlocked phone, and no setting
+ * changes it. It says what kind of event happened; the details are in the app,
+ * where tapping the notification leads.
  *
  * The Veil drape mark is configured as the notification icon in app.config.ts
  * (expo-notifications plugin). There is no remote-push sender in this app;
@@ -127,40 +131,37 @@ function buildBody(type: 'received' | 'sent' | 'confirmed'): string {
   }
 }
 
-/** Middle-truncate an address so both ends stay checkable. */
-export function shortenAddress(address: string): string {
-  return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-6)}` : address;
-}
-
 // ── Notification scheduling ──────────────────────────────────────────────────
 
 /**
- * Fire a generic local notification for a new transfer. Private details are
- * looked up from the on-device activity feed after the user opens the app.
- *
- * No-op when the relevant preference is disabled.
+ * Whether an activity record id may travel in a notification: a short plain
+ * id, and not an address, a transaction hash or an 11-digit number.
  */
-function assertSafeEventId(eventId: string): string {
-  const safeShape = /^(?:w-)?[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(eventId);
-  const privateShape =
-    /^G[A-Z2-7]{55}$/.test(eventId) ||
-    /^C[A-Z2-7]{55}$/.test(eventId) ||
-    /^[0-9a-f]{64}$/i.test(eventId) ||
-    /^\d{11}$/.test(eventId);
-
-  if (!safeShape || privateShape) {
-    throw new Error('Refusing to send a notification without a safe activity event id.');
-  }
-
-  return eventId;
+function isSafeEventId(eventId: unknown): eventId is string {
+  return (
+    typeof eventId === 'string' &&
+    /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(eventId) &&
+    !/^[GC][A-Z2-7]{55}$/.test(eventId) &&
+    !/^[0-9a-f]{64}$/i.test(eventId) &&
+    !/^\d{11}$/.test(eventId)
+  );
 }
 
+/**
+ * Fire a generic local notification for a new transfer. The details are looked
+ * up on the phone after the user opens the app.
+ *
+ * No-op when the relevant preference is disabled. Rejects when the id is not
+ * one a notification may carry, so callers handle the rejection.
+ */
 export async function fireTransferNotification(params: {
   type: 'received' | 'sent' | 'confirmed';
   /** Local activity record id, used to look up details after the app opens. */
   eventId: string;
 }): Promise<void> {
-  assertSafeEventId(params.eventId);
+  if (!isSafeEventId(params.eventId)) {
+    throw new Error('Refusing to send a notification without a safe activity event id.');
+  }
 
   await hydrateNotifPrefs();
 
@@ -183,6 +184,8 @@ export async function fireTransferNotification(params: {
       // The Veil drape mark is configured as the Android small icon in
       // app.config.ts; iOS uses the app icon automatically.
       sound: false,
+      // Carried so that a tap opens the transaction. Only the kind of event and
+      // the record's id: never the amount, the address or the hash.
       data: {
         route: NOTIFICATION_ROUTE,
         eventType: params.type,
@@ -224,21 +227,14 @@ export function routeForNotificationResponse(response: unknown): string | null {
   if (typeof route !== 'string' || !route.startsWith('/')) return null;
   if (route !== NOTIFICATION_ROUTE) return route;
 
-  if (payload.eventId === undefined && payload.eventType === undefined) return route;
-
+  // Without a usable id there is no single transaction to open, so the tap
+  // leads to the list.
   if (
-    typeof payload.eventId !== 'string' ||
-    !/^(?:w-)?[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/.test(payload.eventId) ||
-    /^G[A-Z2-7]{55}$/.test(payload.eventId) ||
-    /^C[A-Z2-7]{55}$/.test(payload.eventId) ||
-    /^[0-9a-f]{64}$/i.test(payload.eventId) ||
-    /^\d{11}$/.test(payload.eventId) ||
+    !isSafeEventId(payload.eventId) ||
     !['received', 'sent', 'confirmed'].includes(String(payload.eventType))
   ) {
-    return null;
+    return route;
   }
 
-  return `${route}?eventId=${encodeURIComponent(payload.eventId)}&eventType=${encodeURIComponent(
-    String(payload.eventType)
-  )}`;
+  return `${route}?eventId=${encodeURIComponent(payload.eventId)}&eventType=${String(payload.eventType)}`;
 }

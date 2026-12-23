@@ -62,6 +62,27 @@ mouse/keyboard stream. And backgrounding is not treated as activity: JS timers
 do not run reliably while the app is away, so the watcher records when it left
 the foreground and locks on return if the idle period already elapsed.
 
+## Notifications
+
+A notification never shows an amount, an asset, an address, a name or a bank
+detail. This holds for everybody, on a locked and on an unlocked phone. It says
+what kind of event happened, for example "A payment arrived.", and a tap opens
+the transaction inside the app.
+
+| Event | Title | Text |
+| --- | --- | --- |
+| Payment received | Payment received | A payment arrived. |
+| Payment sent | Payment sent | A payment was sent. |
+| Transaction confirmed | Transaction confirmed | A transaction was confirmed. |
+| Christmas Day | Merry Christmas from Veil | Wishing you and everyone you love a joyful day. |
+| New Year's Day | Happy New Year from Veil | Here is to a good (year). Thank you for being with us. |
+
+`lib/notifications.ts` posts the first three and `lib/seasonalGreetings.ts` the
+greetings. The data of a transfer notification holds a route, the event type and
+the activity record id. `__tests__/notificationTexts.test.ts` goes over every
+text and lists the files that may post one, so a new notification is added there
+too.
+
 ## Encrypted backups
 
 `/settings/backup` exports the wallet's non-secret state — address, signer public

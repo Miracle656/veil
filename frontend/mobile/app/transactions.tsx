@@ -48,6 +48,8 @@ export default function TransactionsScreen() {
   const addressRef = useRef<string | null>(null);
   const cursorRef = useRef<string | null>(null);
   const detailSheetRef = useRef<BottomSheetModal>(null);
+  // The event whose sheet was already opened, so a refresh does not reopen it.
+  const openedEvent = useRef<string | null>(null);
 
   const handleSelectTx = useCallback((tx: TxRecord) => {
     setSelectedTx(tx);
@@ -71,11 +73,13 @@ export default function TransactionsScreen() {
         cursorRef.current = page.nextCursor;
         setHasOlder(!!page.nextCursor);
         setOlder('idle');
+        // Opened from a notification: show the transaction it was about.
         const notificationRecord =
           typeof eventId === 'string' && typeof eventType === 'string'
             ? page.records.find((record) => record.id === eventId && record.type === eventType)
             : undefined;
-        if (notificationRecord) {
+        if (notificationRecord && openedEvent.current !== eventId) {
+          openedEvent.current = eventId ?? null;
           setSelectedTx(notificationRecord);
           detailSheetRef.current?.present();
         }

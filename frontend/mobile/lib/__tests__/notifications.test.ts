@@ -2,7 +2,6 @@ import {
   assertSafePushBody,
   fireTransferNotification,
   routeForNotificationResponse,
-  shortenAddress,
 } from '../notifications';
 import * as Notifications from 'expo-notifications';
 import { Keypair } from '@stellar/stellar-sdk';
@@ -20,21 +19,6 @@ jest.mock('../notificationPrefs', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
-});
-
-describe('shortenAddress', () => {
-  it('keeps both ends so the address stays checkable', () => {
-    const address = 'GB3JS2ABCDEFGHIJKLMNOPQRSTUVWXYZ234567WCKUZW';
-    const short = shortenAddress(address);
-
-    expect(short.startsWith(address.slice(0, 6))).toBe(true);
-    expect(short.endsWith(address.slice(-6))).toBe(true);
-    expect(short.length).toBeLessThan(address.length);
-  });
-
-  it('leaves a short value alone rather than mangling it', () => {
-    expect(shortenAddress('GABC')).toBe('GABC');
-  });
 });
 
 describe('assertSafePushBody', () => {
@@ -101,9 +85,13 @@ describe('fireTransferNotification', () => {
   });
 
   it('refuses an unsafe event id before scheduling a notification', async () => {
-    await expect(
-      fireTransferNotification({ type: 'received', eventId: 'a'.repeat(64) })
-    ).rejects.toThrow(/safe activity event id/);
+    const elevenDigits = Array.from({ length: 11 }, (_, i) => String(i % 10)).join('');
+    const refused = ['', 'a b', 'a'.repeat(64), Keypair.random().publicKey(), elevenDigits];
+    for (const eventId of refused) {
+      await expect(fireTransferNotification({ type: 'received', eventId })).rejects.toThrow(
+        /safe activity event id/
+      );
+    }
     expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
   });
 });
@@ -125,6 +113,27 @@ describe('routeForNotificationResponse', () => {
         withData({ route: '/transactions', eventType: 'received', eventId: 'w-42' })
       )
     ).toBe('/transactions?eventId=w-42&eventType=received');
+  });
+
+  it('carries the id of a contract event', () => {
+    const eventId = '0263471823746322432-0000000001';
+    expect(
+      routeForNotificationResponse(
+        withData({ route: '/transactions', eventType: 'sent', eventId })
+      )
+    ).toBe(`/transactions?eventId=${eventId}&eventType=sent`);
+  });
+
+  it('opens the list when the id or the type is not one it knows', () => {
+    const route = '/transactions';
+    for (const extra of [
+      { eventType: 'received' },
+      { eventType: 'received', eventId: 'a b' },
+      { eventType: 'received', eventId: Keypair.random().publicKey() },
+      { eventType: 'other', eventId: 'w-42' },
+    ]) {
+      expect(routeForNotificationResponse(withData({ route, ...extra }))).toBe(route);
+    }
   });
 
   it('returns null when there is no data, so a tap is a no-op not a crash', () => {

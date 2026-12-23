@@ -83,13 +83,22 @@ it('fires foreground notification for a real payment of 0.0001 or more', () => {
   );
 
   expect(mockFire).toHaveBeenCalledTimes(1);
-  expect(mockFire).toHaveBeenCalledWith(
-    expect.objectContaining({
-      type: 'received',
-      amount: '0.0001',
-      asset: 'USDC',
-      hash: 'real-1',
-    }),
-  );
+  // The kind of event and the record id, and nothing about the payment itself.
+  expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-real' });
   expect(seen.has('real-1')).toBe(true);
 });
+
+it.each(['received', 'sent'] as const)(
+  'handles a refused %s notification and still saves the snapshot',
+  (type) => {
+    const refused = Promise.reject(new Error('odd id'));
+    const handled = jest.spyOn(refused, 'catch');
+    mockFire.mockReturnValueOnce(refused);
+
+    processNotificationSnapshot([tx({ type })], new Set<string>());
+
+    expect(mockFire).toHaveBeenCalledWith({ type, eventId: 'op-1' });
+    expect(handled).toHaveBeenCalledTimes(1);
+    expect(mockSave).toHaveBeenCalledTimes(1);
+  },
+);
