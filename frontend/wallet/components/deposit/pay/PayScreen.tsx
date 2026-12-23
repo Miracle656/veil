@@ -1,0 +1,83 @@
+'use client'
+
+/**
+ * The page behind a pay link: what is asked for, on which network, to which
+ * address, and whether it was paid. Then the ways to pay it: with test money and
+ * no wallet at all, from a wallet, or from the command line.
+ *
+ * readPayLink decides what of the link is used. What it refuses is not shown,
+ * and there is then nothing to pay.
+ */
+import { useMemo, type CSSProperties, type ReactNode } from 'react'
+
+import { Shout, type ShoutThing } from '@/components/defi/Shout'
+import { Front } from '@/components/ui/Front'
+import { Job } from '@/components/ui/Job'
+import { readPayLink, type PayRequest } from '@/lib/depositAddresses'
+
+import { PayState } from './PayState'
+import { usePayments } from './usePayments'
+import { useTestPayment } from './useTestPayment'
+import { WaysToPay } from './WaysToPay'
+import { NETWORK_WORDS, sum } from './words'
+
+/** `lines` set the size of the title: a long amount has to fit as well. */
+function Page({ network, lines, children }: { network?: string; lines: readonly string[]; children: ReactNode }) {
+  const longest = Math.max(...lines.map((line) => line.replace(' *', '').length))
+  return (
+    <div className="veil-paylink" style={{ '--chars': longest } as CSSProperties}>
+      <Front action={network && <p className="veil-state">{network}</p>}>{children}</Front>
+    </div>
+  )
+}
+
+export function PayScreen({ address, query }: { address: string; query: string }) {
+  const link = useMemo(() => readPayLink(address, query), [address, query])
+  if (link.ok) return <Pay request={link} />
+
+  const lines = ['Nothing to', 'pay here']
+  return (
+    <Page lines={lines}>
+      <div className="veil-open" data-short>
+        <Shout lines={lines} />
+        <p className="veil-lead" role="alert">{link.reason}</p>
+        <p className="veil-small">Money sent to a wrong address does not come back, so this page shows no address.</p>
+      </div>
+    </Page>
+  )
+}
+
+/** The page's opening words: what to do, or that it is done. */
+function titleOf({ asset, amount }: PayRequest, paid: boolean): { lines: [string, string]; thing: ShoutThing } {
+  const thing = asset === 'XLM' || asset === 'USDC' ? asset : 'card'
+  if (asset && amount !== null) return { lines: [paid ? 'Paid' : 'Pay', `${sum(amount, asset)} *`], thing }
+  if (paid) return { lines: ['It is', 'paid *'], thing }
+  return { lines: asset ? ['Pay in', `${asset} *`] : ['Pay any', 'amount *'], thing }
+}
+
+function Pay({ request }: { request: PayRequest }) {
+  const payments = usePayments(request)
+  const test = useTestPayment(request, payments)
+  const { state } = payments.cameIn
+  const paid = state === 'paid' || state === 'over'
+  const { lines, thing } = titleOf(request, paid)
+  const network = NETWORK_WORDS[request.network]
+
+  return (
+    <Page network={network.name} lines={lines}>
+      <Job
+        // One step for all of it: it can be paid while somebody reads, and that must not move them. PayState moves who pressed.
+        step="pay"
+        title={<Shout lines={lines} thing={thing} />}
+        lead={
+          paid
+            ? `The payment came in to the wallet of the person who asked for it, on ${network.on}. ${network.money}`
+            : `Somebody asks you for this payment. It goes straight to their own wallet on ${network.on}. ${network.money}`
+        }
+        side={<WaysToPay request={request} missing={test.missing} done={paid && request.amount !== null} />}
+      >
+        <PayState request={request} payments={payments} test={test} />
+      </Job>
+    </Page>
+  )
+}
