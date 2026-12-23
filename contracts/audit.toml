@@ -1,6 +1,38 @@
-# Approved security advisories
-# Format: [[advisories]]
-#         id = "RUSTSEC-YYYY-XXXX"
-#         reason = "<justification>"
-#
-# Leave empty if no advisories are currently accepted
+# Approved security advisories for the contracts workspace.
+# Keep in sync with the `ignore` input of the security-audit job in
+# .github/workflows/ci.yml.
+[advisories]
+ignore = [
+  # RUSTSEC-2026-0009: time <0.3.47 is host/dev-only and not in the wasm32 tree;
+  # the fix raises the MSRV above the pinned 1.85 reproducible build toolchain.
+  "RUSTSEC-2026-0009",
+  # RUSTSEC-2026-0387: crypto-bigint 0.5.5 via factory's p256 only validates a
+  # public key at deploy time (no secret scalar operations). Upgrading crosses
+  # the major pinned by p256/soroban-sdk 22 and changes deployed wasm hashes.
+  "RUSTSEC-2026-0387",
+  # RUSTSEC-2026-0620: curve25519-dalek 4.1.3 is host/test-only (not wasm32),
+  # and the affected AVX-512 backend requires nightly rather than pinned 1.85.
+  "RUSTSEC-2026-0620",
+  # RUSTSEC-2026-0649: serde_json 1.0.108 is host/proc-macro-only (not compiled
+  # into wasm); RawValue from Map skips validation. Updating requires serde
+  # >=1.0.220, which changes deployed contract wasm hashes; contracts never
+  # deserialize RawValue from a Map.
+  "RUSTSEC-2026-0649",
+  # RUSTSEC-2026-0650: serde_json 1.0.108 is host/proc-macro-only (not
+  # compiled into wasm). Updating requires serde >=1.0.220, which changes
+  # deployed contract wasm hashes; the overflow path runs only on
+  # compile-time repository input.
+  "RUSTSEC-2026-0650",
+  # RUSTSEC-2026-0659: same host-only serde_json 1.0.108; the UB needs a
+  # bool-keyed map deserialized from untrusted JSON, which contracts never do.
+  "RUSTSEC-2026-0659",
+  # RUSTSEC-2026-0543: chrono is unmaintained; it is a lockfile-only optional
+  # dependency of serde_with 3.12 and is not in the dependency graph.
+  "RUSTSEC-2026-0543",
+  # RUSTSEC-2024-0388: derivative is unmaintained; host/test-only through the
+  # ark/soroban-env-host 22 test stack, with no fixed release.
+  "RUSTSEC-2024-0388",
+  # RUSTSEC-2024-0436: paste is unmaintained; host/test-only through the
+  # ark/soroban-env-host 22 test stack, with no fixed release.
+  "RUSTSEC-2024-0436",
+]

@@ -321,6 +321,24 @@ jobs:
             });
           "
 
+      - name: Probe testnet services after failure
+        if: failure()
+        run: |
+          set -uo pipefail
+          probe() {
+            name="$1"; shift
+            out="$RUNNER_TEMP/service-probe.out"
+            code=$(curl -sS -o "$out" -w '%{http_code}' --max-time 30 "$@" || true)
+            body=$(head -c 300 "$out" 2>/dev/null | tr '\n' ' ' || true)
+            echo "$name: HTTP $code $body"
+          }
+          probe "Friendbot (https://friendbot.stellar.org)" "https://friendbot.stellar.org"
+          probe "Horizon testnet (https://horizon-testnet.stellar.org)" "https://horizon-testnet.stellar.org/"
+          probe "Soroban RPC testnet (https://soroban-testnet.stellar.org)" \
+            -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' \
+            "https://soroban-testnet.stellar.org"
+
       # Capture the failing step's output while it exists. The run log archive
       # is not served until the run completes, so the report job reads this
       # artifact instead of trying to download the current run's logs.
