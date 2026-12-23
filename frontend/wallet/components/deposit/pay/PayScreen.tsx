@@ -11,11 +11,15 @@
  */
 import { useEffect, useMemo, type CSSProperties, type ReactNode } from 'react'
 
+import { useWalletNetwork } from '@/components/defi/OnNetwork'
 import { Shout, type ShoutThing } from '@/components/defi/Shout'
 import { Front } from '@/components/ui/Front'
-import { Job } from '@/components/ui/Job'
+import { Job, Stage } from '@/components/ui/Job'
+import { useDepositPayee } from '@/hooks/useDepositPayee'
+import { useDepositsOpen } from '@/hooks/useDepositsOpen'
 import { useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { readPayLink, type PayRequest } from '@/lib/depositAddresses'
+import { CANNOT_PAY } from '@/lib/depositPayee'
 import { settlePaid } from '@/lib/depositsPaid'
 
 import { figure } from '../words'
@@ -36,18 +40,62 @@ function Page({ network, lines, children }: { network?: string; lines: readonly 
 }
 
 export function PayScreen({ address, query }: { address: string; query: string }) {
-  const link = useMemo(() => readPayLink(address, query), [address, query])
+  const forMainnet = useMemo(() => new URLSearchParams(query).get('n') === 'mainnet', [query])
+  const open = useDepositsOpen(forMainnet ? 'mainnet' : 'testnet')
+  // `open` is part of what the link comes to: it can change in another tab.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const link = useMemo(() => readPayLink(address, query), [address, query, open])
+  // Whether mainnet is open is for the browser to say. Until it has, this says neither that there is something to pay nor that there is not.
+  if (open === null) {
+    return (
+      <Page lines={OPENING}>
+        <div className="veil-open" data-short>
+          <Shout lines={OPENING} />
+          <p className="veil-lead">Opening it…</p>
+        </div>
+      </Page>
+    )
+  }
   // Another link is another page: nothing that came in for one is shown on the next.
-  if (link.ok) return <Pay key={`${address}?${query}`} request={link} />
+  if (link.ok) return <PayIfReady key={`${address}?${query}`} request={link} />
+  return <Nothing reason={link.reason} />
+}
 
-  const lines = ['Nothing to', 'pay here']
+const OPENING = ['A payment', 'request']
+const NOTHING = ['Nothing to', 'pay here']
+
+function Nothing({ reason }: { reason: string }) {
   return (
-    <Page lines={lines}>
+    <Page lines={NOTHING}>
       <div className="veil-open" data-short>
-        <Shout lines={lines} />
-        <p className="veil-lead" role="alert">{link.reason}</p>
+        <Shout lines={NOTHING} />
+        <p className="veil-lead" role="alert">{reason}</p>
         <p className="veil-small">Money sent to a wrong address does not come back, so this page shows no address.</p>
       </div>
+    </Page>
+  )
+}
+
+/** On mainnet the wallet behind the address is looked up first. Until it is known to be on Stellar there is no address here, and nothing to press but to ask again. */
+function PayIfReady({ request }: { request: PayRequest }) {
+  const { is, again } = useDepositPayee(request.network, request.contract)
+  if (is === 'ready') return <Pay request={request} />
+  if (is === 'not-there' || is === 'not-veil') return <Nothing reason={CANNOT_PAY[is]} />
+  const { lines, thing } = titleOf(request, false)
+  const network = NETWORK_WORDS[request.network]
+  return (
+    <Page network={network.name} lines={lines}>
+      <Job step={is} title={<Shout lines={lines} thing={thing} />} lead={`Somebody asks you for this payment on ${network.on}. ${network.money}`}>
+        {is === 'reading' ? (
+          <Stage is="wait" title="Looking up the wallet that is paid">
+            <p className="veil-text">Veil shows the address once it knows that the wallet is on Stellar.</p>
+          </Stage>
+        ) : (
+          <Stage is="check" title="Not ready to pay" go={<button type="button" className="veil-btn" onClick={again}>Try again</button>}>
+            <p className="veil-text" role="alert">{CANNOT_PAY[is]}</p>
+          </Stage>
+        )}
+      </Job>
     </Page>
   )
 }

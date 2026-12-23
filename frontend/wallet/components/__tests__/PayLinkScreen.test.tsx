@@ -25,7 +25,7 @@ jest.mock('../../lib/rpcAsk', () => ({ ...jest.requireActual('../../lib/rpcAsk')
 
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
-import PayPage, { metadata } from '../../app/pay/[address]/page'
+import PayPage, { generateMetadata } from '../../app/pay/[address]/page'
 import { PayScreen } from '../deposit/pay/PayScreen'
 import { SLOW_MS } from '../deposit/pay/PayState'
 import { readHandOver } from '../../lib/depositToPay'
@@ -192,9 +192,15 @@ describe('a link that was changed or damaged', () => {
     expect(screen.getByText(/note in this link is not shown/)).toBeTruthy()
   })
 
-  it('has a title that takes nothing from the link, and stays out of search engines', () => {
-    expect(metadata.robots).toEqual({ index: false, follow: false })
-    expect(metadata.title).toMatch(/payment request on Stellar’s test network/)
+  it('has a title that takes nothing from the link, and stays out of search engines', async () => {
+    const said = (query: Record<string, string>) => generateMetadata({ searchParams: Promise.resolve(query) })
+    const test = await said({ ...INVOICE, n: 'testnet' })
+    expect(test.robots).toEqual({ index: false, follow: false })
+    expect(test.title).toBe('A payment request on Stellar’s test network | Veil')
+    // Breaks: a chat shows "test network" above a request for real money.
+    const real = await said({ ...INVOICE, n: 'mainnet' })
+    expect(JSON.stringify(real)).not.toMatch(/test network|Invoice/)
+    expect(real.title).toBe('A payment request on Stellar | Veil')
   })
 })
 

@@ -9,6 +9,7 @@ import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import { useWalletNetwork } from '@/components/defi/OnNetwork'
 import { WholeAddress } from '@/components/ui/Job'
 import { depositAssets, type PayRequest } from '@/lib/depositAddresses'
+import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { sendPath } from '@/lib/depositToPay'
 import { NETWORK_NOT_KEPT_MESSAGE, setActiveNetwork } from '@/lib/network'
 import { hasWalletHere } from '@/lib/walletStorage'
@@ -54,6 +55,7 @@ function PayWithVeil({ request, missing, known, busy, doubt }: { request: PayReq
     window.addEventListener('pageshow', again)
     return () => window.removeEventListener('pageshow', again)
   }, [])
+  const { mostAtOnce } = DEPOSIT_NETWORKS[request.network]
   const partly = request.amount !== null && missing !== null && missing > 0n && missing < request.amount
   const send = sendPath(partly ? { ...request, rest: missing } : request)
   return (
@@ -65,6 +67,15 @@ function PayWithVeil({ request, missing, known, busy, doubt }: { request: PayReq
       </p>
       {moves && request.network === 'testnet' && (
         <p className="veil-small">Your Veil is on mainnet now. This moves it to the test network, and your mainnet wallet stays as it is.</p>
+      )}
+      {moves && request.network === 'mainnet' && (
+        <p className="veil-small">Your Veil is on the test network now. This moves it to mainnet, where the money is real.</p>
+      )}
+      {mostAtOnce !== null && (
+        <p className="veil-small">
+          This is new with real money, so Veil pays at most {mostAtOnce} XLM, {mostAtOnce} USDC or {mostAtOnce} EURC at a time. A new wallet is empty: it needs
+          money first, and a little XLM for the fee.
+        </p>
       )}
       {known && !busy ? (
         <Link
@@ -180,6 +191,7 @@ export function WaysToPay({ request, missing, known, busy, doubt, done }: {
         <h2 className="veil-h2">Pay from the command line</h2>
         <p className="veil-text">
           {!known && 'This page does not know yet whether it was paid, so wait for that first. '}
+          {NETWORK_WORDS[network].command}
           This sends {sends}. The command counts in the smallest unit, with 7 decimals, so the number in it is longer. It needs the Stellar command line, version
           30.0.1 or newer. Write the name of your own key in place of YOUR_KEY, in both places.
         </p>

@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
 import type { PayRequest } from '@/lib/depositAddresses'
+import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { cameInFor, watchDeposits, type CameIn, type MuxedDeposit } from '@/lib/muxedDeposits'
 
 /** How long it looks before it waits to be asked. */
@@ -48,7 +49,7 @@ export function usePayments(request: PayRequest): Payments {
     if (!looking) return
     const stop = new AbortController()
     let found = 0
-    void watchDeposits({ network, contract, firstLedger: fromLedger, signal: stop.signal }, (now) => {
+    void watchDeposits({ network, contract, firstLedger: fromLedger, signal: stop.signal, everyMs: DEPOSIT_NETWORKS[network].payerLooksMs }, (now) => {
       // It also tells of what it found on the way, and that is not trouble.
       const more = now.deposits.length > found
       found = now.deposits.length

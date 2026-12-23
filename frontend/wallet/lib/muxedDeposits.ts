@@ -168,6 +168,8 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
   let first = cursor === null ? (firstLedger ?? null) : null
   /** How many ledgers to ask for at a time. Null: as many as the RPC likes. */
   let narrow: number | null = null
+  /** The most to ask for at a time: half of what was refused. On mainnet each refusal costs the RPC 10 seconds of work, so the same one is not asked for twice. */
+  let widest = WIDEST
   const result = (end: DepositsRead['end']): DepositsRead => ({ deposits, readTo: cursor, end, forgotten })
 
   try {
@@ -202,6 +204,7 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
       } catch (error) {
         if (!(error instanceof RpcAnswered)) throw error
         if (error.code === TOO_MUCH && (narrow === null || narrow > NARROWEST)) {
+          widest = Math.max(NARROWEST, Math.floor((narrow ?? WIDEST) / 2))
           narrow = narrow === null ? NARROW : Math.max(NARROWEST, Math.floor(narrow / 4))
           continue
         }
@@ -240,7 +243,7 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
       first = null
       // A full page can end inside a ledger, and only a cursor goes on from there.
       if (page.events.length >= PAGE) narrow = null
-      else if (narrow !== null) narrow = Math.min(WIDEST, narrow * 2)
+      else if (narrow !== null) narrow = Math.min(widest, narrow * 2)
       if (page.events.length < PAGE && reached >= latest) return result('all')
       // The same place again, with more to read: it will not get further by asking.
       if (!further) return result('failed')
@@ -251,8 +254,6 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
   }
 }
 
-/** How often a page that waits for a payment looks. A ledger closes about every 5 seconds. */
-export const LOOK_EVERY_MS = 3_000
 const LONGEST_WAIT_MS = 30_000
 
 export interface DepositsWatched {
@@ -267,13 +268,13 @@ export interface DepositsWatched {
 /**
  * Reads the deposits, then looks again and again until told to stop, and calls
  * `onChange` each time that something changed. For a page that waits for a
- * payment. Keeps nothing on the device.
+ * payment. Keeps nothing on the device. How often is in lib/depositNetworks.ts.
  */
 export async function watchDeposits(
-  options: Omit<ReadOptions, 'signal' | 'onFound'> & { signal: AbortSignal; everyMs?: number },
+  options: Omit<ReadOptions, 'signal' | 'onFound'> & { signal: AbortSignal; everyMs: number },
   onChange: (now: DepositsWatched) => void,
 ): Promise<void> {
-  const { signal, everyMs = LOOK_EVERY_MS, ...where } = options
+  const { signal, everyMs, ...where } = options
   let now: DepositsWatched = { deposits: [], upToDate: false, forgotten: null }
   let { after = null } = where
   let failures = 0

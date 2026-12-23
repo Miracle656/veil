@@ -28,7 +28,7 @@ import { decodeMuxedContract, encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets } from '../depositAddresses'
 import { NETWORKS } from '../network'
-import { signedForTestnet, withMuxedRecipient } from '../muxedPayment'
+import { signedFor, withMuxedRecipient } from '../muxedPayment'
 import { accountEntry, json, muxedIn, plainIn, readSent, simulateTransfer, times, toPlain } from './fixtures/testnetPayment'
 import { payWithTestMoney, testMoneyFor, type TestPayStep } from '../payWithTestMoney'
 import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError } from '../txUnconfirmed'
@@ -85,9 +85,9 @@ describe('the bytes of a payment to a W address', () => {
       .addOperation(new Contract(XLM.contract).call('decimals'))
       .setTimeout(60)
       .build()
-    const mine = signedForTestnet(new Uint8Array(tx.toEnvelope().v1().tx().toXDR()), key)
+    const mine = signedFor('testnet', new Uint8Array(tx.toEnvelope().v1().tx().toXDR()), key)
     tx.sign(key)
-    expect(mine).toEqual({ hash: tx.hash().toString('hex'), envelope: tx.toXDR() })
+    expect(mine).toEqual({ network: 'testnet', hash: tx.hash().toString('hex'), envelope: tx.toXDR() })
   })
 })
 

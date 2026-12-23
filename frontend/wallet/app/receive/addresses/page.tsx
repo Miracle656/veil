@@ -8,9 +8,10 @@
  * new one, and never both.
  *
  * Making an address asks no passkey, as nothing is signed or sent. It works on
- * the test network for now: lib/depositsOpen.ts decides.
+ * the test network, and on mainnet where lib/depositsOpen.ts says so, for a wallet
+ * that is on Stellar (hooks/useContractAddress.ts).
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { TryTestnet } from '@/components/defi/TryTestnet'
@@ -20,13 +21,16 @@ import { BeforeAfter } from '@/components/deposit/BeforeAfter'
 import { CameInList } from '@/components/deposit/CameInList'
 import { KeepList } from '@/components/deposit/KeepList'
 import { NewAddress } from '@/components/deposit/NewAddress'
+import { RealMoneyFacts, Trial, XlmToMoveIt } from '@/components/deposit/RealMoney'
 import { money } from '@/components/deposit/words'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 import { useContractAddress } from '@/hooks/useContractAddress'
+import { useDepositsOpen } from '@/hooks/useDepositsOpen'
 import { useDeposits, type Deposits } from '@/hooks/useDeposits'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
-import { depositsAreOpen } from '@/lib/depositAddresses'
+import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
+import { readDepositsTry } from '@/lib/depositsOpen'
 import type { VeilNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
 
@@ -57,13 +61,15 @@ function useArrivals(deposits: Deposits | null, say: (text: string) => void) {
 }
 
 /** What to know before giving one away. */
-function GoodToKnow() {
+function GoodToKnow({ network }: { network: VeilNetworkName }) {
+  const { realMoney } = DEPOSIT_NETWORKS[network]
   return (
     <section aria-labelledby="deposit-know" className="veil-depo-side">
       <h2 id="deposit-know" className="veil-h3">Good to know</h2>
       <ul>
+        {realMoney && <li>This is new with real money. Begin with a small amount.</li>}
         <li>Each address is your own wallet with a number added. The money goes straight to you, and nobody holds it in between.</li>
-        <li>To send or swap what came in, first move it to your spending wallet on Home, with your passkey.</li>
+        <li>To send or swap what came in, first move it to your spending wallet on Home, with your passkey{realMoney && ' and a little XLM in your spending account'}.</li>
         <li>Anybody can read your wallet’s address from a deposit address, and see on Stellar what came in.</li>
         <li>Anybody can pay any amount to any of them. Veil shows what came in, not why.</li>
         <li>Open this page or Home at least once a week. After about 7 days Veil can no longer read which address was paid. The money is yours either way.</li>
@@ -72,7 +78,12 @@ function GoodToKnow() {
   )
 }
 
-function Addresses({ wallet, network }: { wallet: string; network: VeilNetworkName }) {
+function Addresses({ wallet, network, before }: {
+  wallet: string
+  network: VeilNetworkName
+  /** What to know before the first address is made. */
+  before: ReactNode
+}) {
   const deposits = useDeposits(wallet)
   const [open, setOpen] = useState<Open>(null)
   const [made, setMade] = useState<string | null>(null)
@@ -108,6 +119,7 @@ function Addresses({ wallet, network }: { wallet: string; network: VeilNetworkNa
           </p>
         )}
         {none && <BeforeAfter />}
+        {none && before}
         {making && (
           <NewAddress
             wallet={wallet}
@@ -188,7 +200,7 @@ function Addresses({ wallet, network }: { wallet: string; network: VeilNetworkNa
         )}
       </div>
       <div data-area="side" className="veil-depo__side">
-        <GoodToKnow />
+        <GoodToKnow network={network} />
         <KeepList wallet={wallet} any={!none} onChanged={changed} />
       </div>
       {said && <div role="status" className="veil-toast">{said}</div>}
@@ -199,11 +211,19 @@ function Addresses({ wallet, network }: { wallet: string; network: VeilNetworkNa
 export default function DepositAddressesPage() {
   const router = useRouter()
   useInactivityLock()
-  /** Null until the browser says which network it is on: the server cannot know. */
-  const network = useWalletNetwork()
-  const open = network !== null && depositsAreOpen(network)
+  const [linkRead, setLinkRead] = useState(false)
+  const walletNetwork = useWalletNetwork()
+  /** Null until the browser says which network it is on, and what its address asked for was read: the server cannot know. */
+  const network = linkRead ? walletNetwork : null
+  const open = useDepositsOpen(network) === true
   const wallet = useSessionWallet()
   const contract = useContractAddress(wallet)
+
+  useEffect(() => {
+    // It is done once, and stays out of the address: that is copied, and a reload must not begin the trial again.
+    if (readDepositsTry(window.location.search)) window.history.replaceState(null, '', window.location.pathname)
+    setLinkRead(true)
+  }, [])
 
   useEffect(() => {
     // Where it is closed there is only the way to testnet here, which needs no wallet.
@@ -233,13 +253,15 @@ export default function DepositAddressesPage() {
           <li>Test money, no value</li>
         </ul>
       )}
+      {network === 'mainnet' && <RealMoneyFacts />}
       {network === null || !wallet ? (
         <Pending className="w-full" label="Loading" />
       ) : contract.show ? (
-        <Addresses wallet={wallet} network={network} />
+        <Addresses wallet={wallet} network={network} before={network === 'mainnet' && <XlmToMoveIt />} />
       ) : (
         <p role="status" className="veil-text">{contract.line}</p>
       )}
+      {network === 'mainnet' && <Trial />}
     </div>
   )
 }

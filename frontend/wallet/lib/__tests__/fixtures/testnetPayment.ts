@@ -1,4 +1,4 @@
-/** A stand-in for testnet's RPC when a W address is paid, and what reads the bytes that were sent to it. */
+/** A stand-in for a network's RPC when a W address is paid, and what reads the bytes that were sent to it. Testnet's, unless another passphrase is given. */
 import { Contract, Keypair, Networks, SorobanDataBuilder, Transaction, hash, xdr } from '@stellar/stellar-sdk'
 import { decodeMuxedContract } from '@veil/muxed-contract'
 
@@ -61,10 +61,10 @@ export const accountEntry = (ledgerKey: string, stroops = '100000000000') =>
   ).toXDR('base64')
 
 /** What was sent to `address` by `from`, as the Stellar SDK reads it with the plain contract back in. Its signature is checked over the bytes with the W address in them. */
-export function readSent(bytes: Buffer, address: string, from: string) {
+export function readSent(bytes: Buffer, address: string, from: string, passphrase: string = Networks.TESTNET) {
   const unsigned = bytes.subarray(4, -76)
   expect(bytes.subarray(-76, -72).toString('hex')).toBe('00000001')
-  const digest = hash(Buffer.concat([hash(Buffer.from(Networks.TESTNET)), Buffer.from([0, 0, 0, 2]), unsigned]))
+  const digest = hash(Buffer.concat([hash(Buffer.from(passphrase)), Buffer.from([0, 0, 0, 2]), unsigned]))
   expect(Keypair.fromPublicKey(from).verify(digest, bytes.subarray(-64))).toBe(true)
-  return { digest: digest.toString('hex'), tx: new Transaction(toPlain(bytes, address).toString('base64'), Networks.TESTNET) }
+  return { digest: digest.toString('hex'), tx: new Transaction(toPlain(bytes, address).toString('base64'), passphrase) }
 }

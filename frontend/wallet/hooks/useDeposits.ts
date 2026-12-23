@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { depositAddresses, type ChangedList, type DepositAddress } from '@/lib/depositAddresses'
 import {
   depositsSeen,
@@ -10,9 +11,8 @@ import {
   type DepositsSeen,
   type SortedDeposits,
 } from '@/lib/muxedDeposits'
+import { getNetworkName } from '@/lib/network'
 
-/** The least time between two looks at the network, whatever asks for one but the person. */
-export const LOOK_AGAIN_MS = 6_000
 /** An RPC in trouble is asked less and less often, down to this. */
 const LONGEST_WAIT_MS = 60_000
 
@@ -68,6 +68,8 @@ export function useDeposits(wallet: string | null): Deposits | null {
     if (!wallet || !list || list.length === 0) return
     const stop = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
+    /** The least time between two looks at the network, whatever asks for one but the person. */
+    const every = DEPOSIT_NETWORKS[getNetworkName()].ownerLooksMs
     let failures = 0
     let looking = false
 
@@ -88,15 +90,15 @@ export function useDeposits(wallet: string | null): Deposits | null {
       setLook(failures > 0 ? 'failed' : 'good')
       if (failures === 0) setLookedAt(Date.now())
       if (failures > 0 || sortDeposits(list, next.deposits).addresses.some(mayBePaid)) {
-        lookAfter(Math.min(LOOK_AGAIN_MS * 2 ** failures, LONGEST_WAIT_MS))
+        lookAfter(Math.min(every * 2 ** failures, LONGEST_WAIT_MS))
       }
     }
     // Hidden, it stops: a timer that ends then asks nothing and sets no other.
     const onVisible = () => {
-      if (!document.hidden) lookAfter(LOOK_AGAIN_MS)
+      if (!document.hidden) lookAfter(every)
     }
 
-    lookAfter(LOOK_AGAIN_MS)
+    lookAfter(every)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       stop.abort()

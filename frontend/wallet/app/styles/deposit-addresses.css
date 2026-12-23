@@ -127,3 +127,6 @@
 .veil-depo-side__go { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (prefers-reduced-motion: reduce) { .veil-depo-row > svg { transition: none; } }
+
+/* ── The trial on mainnet ─────────────────────────────────────────────── */
+.veil-depo-trial { display: grid; justify-items: start; gap: 10px; max-width: 64ch; margin-top: 40px; padding-top: 22px; border-top: 1px solid var(--line); }

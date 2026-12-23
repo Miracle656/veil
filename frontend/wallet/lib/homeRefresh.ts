@@ -13,7 +13,7 @@ import { activityRows, appendActivityFeed, hydrateActivityFeed, initActivityFeed
 import { loadBlendPositions } from './blend'
 import { readContractAssetBalances, readContractXlm } from './contractAssets'
 import { depositRows, withDeposits } from './depositActivity'
-import { depositAddresses } from './depositAddresses'
+import { depositAddresses, depositsAreOpen } from './depositAddresses'
 import { fetchPrices } from './fetchPrice'
 import { assetKey, assetOfContract, assetsToPrice, type AssetId } from './homePortfolio'
 import { homeOf, updateHome, type Home } from './homeSnapshot'
@@ -276,7 +276,8 @@ export async function refreshActivity(wallet: string, known: string | null): Pro
   const run = ++historyRuns
   // What this device has seen is shown at once, by the names as they are now.
   showDeposits(wallet)
-  const fromAddresses = updateDeposits(wallet, depositAddresses(wallet), AbortSignal.timeout(ANSWER_LIMIT_MS)).then(() => {
+  // Where they are closed the network is not asked, and what this device saw before keeps its names.
+  const fromAddresses = updateDeposits(wallet, depositsAreOpen() ? depositAddresses(wallet) : [], AbortSignal.timeout(ANSWER_LIMIT_MS)).then(() => {
     if (run === historyRuns) showDeposits(wallet)
   })
   const fromHorizon = answered(readHorizonHistory(wallet, spending))

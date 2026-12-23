@@ -89,7 +89,7 @@ async function newTestAccount(signal?: AbortSignal): Promise<{ key: Keypair; acc
   stopWhenTold(signal)
   if (!response?.ok) throw new Error(nothing)
   for (let looks = 0; looks < LOOKS; looks++) {
-    const account = await accountOf(key, signal).catch(() => null)
+    const account = await accountOf('testnet', key, signal).catch(() => null)
     stopWhenTold(signal)
     if (account) return { key, account }
     await wait(LOOK_AGAIN_MS, signal)
@@ -119,17 +119,17 @@ async function buyTestUsdc(key: Keypair, account: Account, amount: bigint, signa
     .setTimeout(TX_VALID_SECONDS)
     .build()
   tx.sign(key)
-  await sendSigned({ hash: tx.hash().toString('hex'), envelope: tx.toXDR() }, () => new Error(none), signal)
+  await sendSigned({ network: 'testnet', hash: tx.hash().toString('hex'), envelope: tx.toXDR() }, () => new Error(none), signal)
 }
 
 /** The payment, signed and ready to send: a SAC transfer of `money` from `account` to `address`. */
 async function payment(key: Keypair, account: Account, address: string, money: TestMoney, signal?: AbortSignal): Promise<Signed> {
-  const raw = plainPayment(account, address, money)
+  const raw = plainPayment('testnet', account, address, money)
   for (let looks = 1; ; looks++) {
-    const answer = (await question('simulateTransaction', { transaction: raw.toXDR() }, signal).catch(() => null)) as rpc.Api.RawSimulateTransactionResponse | null
+    const answer = (await question('testnet', 'simulateTransaction', { transaction: raw.toXDR() }, signal).catch(() => null)) as rpc.Api.RawSimulateTransactionResponse | null
     stopWhenTold(signal)
     const sim = answer && rpc.parseRawSimulation(answer)
-    if (sim && rpc.Api.isSimulationSuccess(sim)) return signPayment(raw, sim, address, key)
+    if (sim && rpc.Api.isSimulationSuccess(sim)) return signPayment('testnet', raw, sim, { ...money, address, key, sequence: account.sequenceNumber() })
     // A node that is a moment behind does not know the money yet.
     if (looks >= 5) throw new Error('The test network did not take this payment. Nothing was paid. Try again in a moment.')
     await wait(LOOK_AGAIN_MS, signal)
@@ -165,7 +165,7 @@ export async function payWithTestMoney(
   if (money.amount <= 0n || !(money.asset in SMALL)) throw new Error('A test account cannot pay this. Nothing was paid.')
   stopWhenTold(signal)
   // And the RPC itself says so: its address can be set to another one when the site is built.
-  const { passphrase } = (await question('getNetwork', {}, signal).catch(() => {
+  const { passphrase } = (await question('testnet', 'getNetwork', {}, signal).catch(() => {
     stopWhenTold(signal)
     throw new Error('The test network did not answer. Nothing was paid. Try again in a moment.')
   })) as { passphrase?: unknown }

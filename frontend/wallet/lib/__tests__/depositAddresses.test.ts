@@ -12,6 +12,7 @@ let mockNetwork: 'testnet' | 'mainnet' = 'testnet'
 let mockOnMainnet = false
 jest.mock('../network', () => ({ ...jest.requireActual('../network'), getNetworkName: () => mockNetwork }))
 jest.mock('../depositsOpen', () => ({
+  depositsTriedHere: () => false,
   get DEPOSITS_ON_MAINNET() {
     return mockOnMainnet
   },

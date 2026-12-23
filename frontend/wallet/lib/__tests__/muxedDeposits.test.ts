@@ -228,6 +228,15 @@ describe('reading the ledgers', () => {
     expect(amounts(result.deposits)).toEqual([10n, 499n, 500n, 501n, 4_000n, 8_999n])
   })
 
+  // Breaks: on mainnet, where a refusal costs the RPC 10 seconds of work, the same stretch is refused again and again.
+  it('asks for a stretch that was refused only once', async () => {
+    Object.assign(chain, { latest: 60_000, most: 6_000 })
+    chain.events = [transfer(59_000, 7n, 1n)]
+    expect((await read()).deposits).toHaveLength(1)
+    const tooWide = eventsAsked().filter(({ params }) => (params.endLedger ?? Infinity) - params.startLedger! > chain.most)
+    expect(tooWide).toHaveLength(1)
+  })
+
   it('gives up on an RPC that finds everything too much', async () => {
     chain.latest = 9_000
     chain.most = -1
@@ -329,7 +338,7 @@ describe('waiting for a payment', () => {
   it('says when it came, says when the network cannot be read, and stops when told', async () => {
     const stop = new AbortController()
     const told: DepositsWatched[] = []
-    await watchDeposits({ network: 'testnet', contract: WALLET, firstLedger: 1, signal: stop.signal }, (now) => {
+    await watchDeposits({ network: 'testnet', contract: WALLET, firstLedger: 1, signal: stop.signal, everyMs: 3_000 }, (now) => {
       told.push(now)
       if (told.length === 1) chain.trouble = ['down', 'down', 'down']
       if (told.length === 3) {

@@ -6,6 +6,7 @@
 import { Address, nativeToScVal, xdr } from '@stellar/stellar-sdk'
 
 import { depositAssets, type DepositAsset } from '../../depositAddresses'
+import type { VeilNetworkName } from '../../network'
 
 const base64 = (value: xdr.ScVal) => value.toXDR('base64')
 const entry = (key: string, val: xdr.ScVal) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(key), val })
@@ -20,14 +21,15 @@ export interface Payment {
   amount: bigint
   ledger: number
   hash?: string
+  network?: VeilNetworkName
 }
 
 /** 5 seconds a ledger, so that a later one is later. */
 export const closedAt = (ledger: number) => new Date(1_797_000_000_000 + ledger * 5_000).toISOString()
 
 let index = 0
-export function paymentEvent({ to, from, id, asset, amount, ledger, hash = String(ledger).padStart(64, '0') }: Payment) {
-  const { contract, event } = depositAssets('testnet').find(({ code }) => code === asset)!
+export function paymentEvent({ to, from, id, asset, amount, ledger, hash = String(ledger).padStart(64, '0'), network = 'testnet' }: Payment) {
+  const { contract, event } = depositAssets(network).find(({ code }) => code === asset)!
   return {
     type: 'contract',
     ledger,

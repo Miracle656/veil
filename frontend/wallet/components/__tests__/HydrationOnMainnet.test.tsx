@@ -53,6 +53,9 @@ import DefiFeaturePage from '../../app/defi/[feature]/page'
 import DepositAddressesPage from '../../app/receive/addresses/page'
 import OtherChainPage from '../../app/receive/other-chain/page'
 import ReceivePage from '../../app/receive/page'
+import { PayScreen } from '../deposit/pay/PayScreen'
+import { readDepositsTry } from '../../lib/depositsOpen'
+import { encodeMuxedContract } from '@veil/muxed-contract'
 import { walletSession } from '../../lib/walletStorage'
 
 const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
@@ -142,4 +145,26 @@ it('Bring in USDC: the server names no network, no chain and no limit', async ()
   const { written } = await openDirectly(<OtherChainPage />)
   expect(written).toMatch(/Bring in USDC/)
   expect(written).not.toMatch(/Base|Sepolia|Test|Real|mainnet|\d/i)
+})
+
+// The trial of deposit addresses on mainnet is kept in the browser, so the server can say neither yes nor no.
+describe.each([['in the trial', true], ['in any other browser', false]])('Deposit addresses on mainnet, %s', (_, tried) => {
+  beforeEach(() => { if (tried) readDepositsTry('?try=mainnet') })
+
+  // Breaks: the page says "do not pay it" and then asks for the payment, or React throws the page away.
+  it('a pay link: the server says neither, and the browser says one thing', async () => {
+    const { written, complaints } = await openDirectly(<PayScreen address={encodeMuxedContract(WALLET, 104n)} query="n=mainnet&asset=XLM&amount=5" />)
+    expect(written).toContain('Opening it')
+    expect(written).not.toMatch(/Do not pay|test network|5 XLM|W[A-Z2-7]{20}/)
+    await waitFor(() => expect(document.body.textContent).toMatch(tried ? /Veil could not look up|Looking up the wallet/ : /this link is for mainnet\. Do not pay it\./))
+    expect(complaints).toEqual([])
+    expect({ ...document.documentElement.dataset }).toEqual(KEPT)
+  })
+
+  it('the owner’s page', async () => {
+    const { written, complaints } = await openDirectly(<DepositAddressesPage />)
+    expect(written).not.toMatch(/mainnet|test network|trying|Real money/)
+    await waitFor(() => expect(document.body.textContent).toContain(tried ? 'Real money' : 'It works on the test network for now'))
+    expect(complaints).toEqual([])
+  })
 })

@@ -13,7 +13,7 @@ import { MAX_MUXED_ID, decodeMuxedContract, encodeMuxedContract } from '@veil/mu
 
 import { EURC_TESTNET_ISSUER, getAssetIssuer } from './assets'
 import { keep, putAside, readKept } from './depositsKept'
-import { DEPOSITS_ON_MAINNET } from './depositsOpen'
+import { DEPOSITS_ON_MAINNET, depositsTriedHere } from './depositsOpen'
 import { NETWORKS, getNetworkName, type VeilNetworkName } from './network'
 import { formatUnits, parseUnits } from './yield/units'
 
@@ -49,9 +49,9 @@ export function depositAssets(network: VeilNetworkName): readonly KnownAsset[] {
 const isDepositAsset = (code: unknown, network: VeilNetworkName): code is DepositAsset =>
   depositAssets(network).some((asset) => asset.code === code)
 
-/** Whether deposit addresses are made and paid on `network`. */
+/** Whether deposit addresses are made and paid on `network`, in this browser. The one answer for the owner's page, the pay page and Send. */
 export const depositsAreOpen = (network: VeilNetworkName = getNetworkName(), onMainnet: boolean = DEPOSITS_ON_MAINNET): boolean =>
-  network !== 'mainnet' || onMainnet
+  network !== 'mainnet' || onMainnet || depositsTriedHere()
 
 // ── One address ────────────────────────────────────────────────────────────
 

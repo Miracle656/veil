@@ -1,15 +1,17 @@
 'use client'
 
 /** What Send says of a deposit address (W…): whose wallet it pays, and what was asked for in the link it came with. */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { TryTestnet } from '@/components/defi/TryTestnet'
 import { shortAddress } from '@/lib/about'
 import { depositAddresses } from '@/lib/depositAddresses'
 import { payPath, sendPath, toPay, type DepositRequest } from '@/lib/depositToPay'
+import { CANNOT_PAY, type Payee } from '@/lib/depositPayee'
 import type { PaidDeposit } from '@/lib/depositsPaid'
 import type { CameIn } from '@/lib/muxedDeposits'
 import type { Money } from '@/lib/muxedPayment'
+import { NETWORK_NOT_KEPT_MESSAGE, setActiveNetwork } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 
 import { TxLink } from '@/components/ui/Job'
@@ -132,19 +134,61 @@ export function DepositTo({ to, asked, already, doubt, contact, pays }: {
   )
 }
 
-/** On mainnet, for a link that is for the test network: nothing is filled in, and one press goes there with the same payment. */
+/** Why the wallet behind an address cannot be paid, or that it is still being looked up. */
+export function PayeeNote({ is, again }: { is: Exclude<Payee, 'ready'> | 'reading'; again: () => void }) {
+  if (is === 'reading') return <p className="veil-hint">Looking up the wallet behind this address on Stellar…</p>
+  return (
+    <p className="veil-error mt-2">
+      {CANNOT_PAY[is]}{' '}
+      {is === 'unknown' && <button type="button" className="veil-link" onClick={again}>Try again</button>}
+    </p>
+  )
+}
+
+/** To mainnet with the same payment: the other way round from TryTestnet, and it says that the money is real. */
+function GoToMainnet({ page }: { page: string }) {
+  const [state, setState] = useState<'ready' | 'switching' | 'failed'>('ready')
+  return (
+    <>
+      <button
+        type="button"
+        className="veil-btn"
+        disabled={state === 'switching'}
+        onClick={() => {
+          setState('switching')
+          if (!setActiveNetwork('mainnet', page)) setState('failed')
+        }}
+      >
+        {state === 'switching' ? 'Switching…' : 'Go to mainnet'}
+      </button>
+      {state === 'failed' && <p role="alert" className="veil-error">{NETWORK_NOT_KEPT_MESSAGE}</p>}
+    </>
+  )
+}
+
+/** For a link that is for the other network than the wallet is on: nothing is filled in, and one press goes there with the same payment. */
 export function DepositElsewhere({ request }: { request: DepositRequest }) {
   // It stands at the top of the form, and the link was pasted into a field further down.
   const note = useRef<HTMLDivElement>(null)
   // In braces: a new browser gives back a promise, which React takes for something to clean up.
   useEffect(() => { note.current?.scrollIntoView?.({ block: 'center' }) }, [request])
+  const payment = `This payment${request.asset && request.amount !== null ? ` of ${money(toPay(request)!, request.asset)}` : ''}`
   return (
     <div ref={note} className="veil-note grid justify-items-start gap-3" role="status">
-      <p>
-        This payment{request.asset && request.amount !== null ? ` of ${money(toPay(request)!, request.asset)}` : ''} is for the test network, and your wallet is on
-        mainnet. So nothing is filled in here. You can go there and pay it with test money.
-      </p>
-      <TryTestnet page={sendPath(request)} />
+      {request.network === 'mainnet' ? (
+        <>
+          <p>{payment} is for mainnet, in real money, and your wallet is on the test network. So nothing is filled in here.</p>
+          <GoToMainnet page={sendPath(request)} />
+        </>
+      ) : (
+        <>
+          <p>
+            {payment} is for the test network, and your wallet is on
+            mainnet. So nothing is filled in here. You can go there and pay it with test money.
+          </p>
+          <TryTestnet page={sendPath(request)} />
+        </>
+      )}
     </div>
   )
 }
