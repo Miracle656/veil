@@ -10,6 +10,7 @@ import { Front } from '@/components/ui/Front'
 import { Job, Stage, WholeAddress } from '@/components/ui/Job'
 import { isIOSInAppBrowser } from '@/lib/iosBrowser'
 import { derToRawSignature, bufferToHex, hexToUint8Array } from '@veil/utils'
+import { FEE_PAYER_PRF_SALT, evaluateFeePayerPrf } from '@veil/prf'
 import { PHRASE_KEY_ID, adoptPhraseFeePayer, ensureFeePayer, makeWayFor } from '@/lib/feePayer'
 import { getNetwork } from '@/lib/network'
 import {
@@ -139,6 +140,8 @@ export default function RecoverPage() {
           challenge,
           allowCredentials: [],
           userVerification: 'required',
+          // What the spending account is made from, so that it needs no prompt of its own below.
+          extensions: { prf: { eval: { first: new Uint8Array(FEE_PAYER_PRF_SALT).buffer } } } as AuthenticationExtensionsClientInputs,
         },
       }) as PublicKeyCredential | null
 
@@ -217,7 +220,15 @@ export default function RecoverPage() {
       // credential reconstructs the same key: a PRF-capable credential yields the
       // PRF-derived fee-payer, a legacy one the credential-ID derivation —
       // matching whichever mode the wallet was created with (ADR 0003).
-      await ensureFeePayer()
+      //
+      // The passkey has just answered, and a browser may refuse a second prompt
+      // this long after the tap, as iOS Safari does. So what it gave above is
+      // used. One that gave nothing is asked as before, and a refusal then says
+      // no more than its first answer: it makes no key.
+      const made = (assertion.getClientExtensionResults?.() as { prf?: { results?: { first?: ArrayBuffer | ArrayBufferView } } } | undefined)?.prf?.results?.first
+      await ensureFeePayer(made
+        ? async () => (ArrayBuffer.isView(made) ? new Uint8Array(made.buffer, made.byteOffset, made.byteLength) : new Uint8Array(made))
+        : () => evaluateFeePayerPrf(assertion.id).catch(() => null))
 
       setKept(kept)
       setStep('done')

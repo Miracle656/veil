@@ -22,6 +22,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { Card, PageHeader, Pending, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
@@ -99,6 +100,8 @@ function BuyWithNairaPage() {
   const [mismatch, setMismatch] = useState(false)
   const [customerRef, setCustomerRef] = useState<string | null>(null)
   const [deliveryAddress, setDeliveryAddress] = useState<string | null>(null)
+  /** The spending account could not be opened, so there is nowhere for the crypto to go. */
+  const [noAccount, setNoAccount] = useState(false)
 
   const [want, setWant] = useState<BuyWant>('usdc')
   const coin: NairaCoin = DELIVERED_COIN
@@ -184,8 +187,11 @@ function BuyWithNairaPage() {
     // idempotent and already runs on the dashboard, so this is usually a
     // cache read rather than a fresh ceremony.
     void ensureFeePayer(undefined, { passive: true })
-      .then((kp) => setDeliveryAddress(kp?.publicKey() ?? null))
-      .catch(() => setDeliveryAddress(null))
+      .catch(() => null)
+      .then((kp) => {
+        setDeliveryAddress(kp?.publicKey() ?? null)
+        setNoAccount(!kp)
+      })
   }, [])
 
   // The rate is indicative until the order locks it, and it is per coin.
@@ -429,7 +435,14 @@ function BuyWithNairaPage() {
             )}
             {!deliveryAddress && (
               <p className="text-[12px] text-muted mt-2">
-                Setting up the account that receives your crypto…
+                {noAccount ? (
+                  <>
+                    Veil could not open your spending account, which receives your crypto. Go to{' '}
+                    <Link href="/dashboard" className="veil-inline text-fg">Home</Link> and tap “Set up fee-payer”, then come back.
+                  </>
+                ) : (
+                  'Setting up the account that receives your crypto…'
+                )}
               </p>
             )}
             {error && <p className="text-[13px] text-[rgba(220,38,38,0.9)] mt-3">{error}</p>}

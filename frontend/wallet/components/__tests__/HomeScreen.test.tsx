@@ -33,12 +33,16 @@ jest.mock('@/lib/homeRefresh', () => ({
 }))
 
 let mockSpending: string | null = 'GSPENDING'
+/** The key of that account, when it is open here. */
+let mockOpen = true
 /** What Home finds out about the key: made without PRF, and whether its only copy is here. */
 let mockKey = { downgraded: false, onlyHere: false }
 jest.mock('@/lib/feePayer', () => ({
   ensureFeePayer: async (_key: undefined, how?: { passive: boolean }) =>
     how?.passive && !mockSpending ? null : { publicKey: () => 'GSPENDING' },
   peekFeePayerAddress: () => mockSpending,
+  peekFeePayerSecret: () => (mockSpending && mockOpen ? 'S' : null),
+  getFeePayerMode: () => 'prf-raw',
   isFeePayerPrfDowngrade: () => mockKey.downgraded,
   spendingKeyOnlyHere: () => mockKey.onlyHere,
   KEY_ONLY_HERE: jest.requireActual('@/lib/feePayer').KEY_ONLY_HERE,
@@ -96,6 +100,7 @@ beforeEach(() => {
   localStorage.setItem('invisible_wallet_address', wallet)
   sessionStorage.setItem('invisible_wallet_address', wallet)
   mockSpending = 'GSPENDING'
+  mockOpen = true
   mockKey = { downgraded: false, onlyHere: false }
   mockNetwork = 'testnet'
   mockLine.open = false
@@ -215,6 +220,17 @@ describe('Home', () => {
     await press(/^Move 20.* USDC to spending wallet$/)
     expect(total()).toBe('$120.10')
     expect(screen.queryByRole('button', { name: /to spending wallet/ })).toBeNull()
+  })
+
+  // Breaks: the other screens send somebody to a button on Home that is not there.
+  it('offers to open the spending account when only its address is known here', async () => {
+    mockOpen = false
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200 })) as unknown as typeof fetch
+    await open(Home)
+    expect(screen.getByText('Your spending account is not open yet')).toBeTruthy()
+    mockOpen = true
+    await press('Set up fee-payer')
+    expect(screen.queryByText('Your spending account is not open yet')).toBeNull()
   })
 
   it('keeps the way to set up the spending account, and says why, when the faucet fails', async () => {

@@ -339,9 +339,10 @@ export function formatFeePayerDiagnostics(diagnostics: FeePayerDiagnostics): str
  * session. Call this at session entry points (wallet create, recover, unlock,
  * dashboard mount) so later synchronous {@link peekFeePayerSecret} reads succeed.
  *
- * On any PRF failure (unsupported authenticator, cancelled ceremony, error) it
- * falls back to the legacy credential-ID derivation, so it never leaves the
- * caller without a key on a device that worked before.
+ * A wallet that is being made now always gets a key. For any other, there is
+ * none, rather than the wrong one, when the passkey was not used or Stellar
+ * cannot say which account it had: null for a passive call, and an error that
+ * says why after a tap.
  *
  * @param evaluator injectable PRF ceremony, for tests / non-browser platforms.
  */
@@ -447,6 +448,7 @@ export async function ensureFeePayer(
   let chosen: { mode: FeePayerMode; kp: Keypair }
   let probed = false
   let probeResults: FeePayerCandidateResult[] | null = null
+  let unsure = false
 
   if (effectiveMode) {
     if (effectiveMode === 'random' && existing) {
@@ -474,7 +476,22 @@ export async function ensureFeePayer(
     probed = true
     const picked = await pickFundedCandidate(candidates)
     probeResults = picked.results
-    if (picked.chosen) {
+    unsure = !options.newHere && probeResults.some((r) => r.status === 'network-error')
+    if (unsure) {
+      // Stellar did not say whether one of the accounts this passkey may have
+      // is there. Another one would be empty, and pinning it would keep the
+      // wallet on it, so its money would look gone. No key is better, until
+      // Stellar answers, than any but the one of the address that is kept here.
+      // A wallet that is being made now cannot have had one.
+      const kept = candidates.find((c) => c.kp.publicKey() === walletLocal.getItem(PUBKEY))
+      if (kept) {
+        chosen = kept
+      } else if (options.passive) {
+        return null
+      } else {
+        throw new Error('Veil could not reach Stellar. Check your connection and try again.')
+      }
+    } else if (picked.chosen) {
       // An existing funded account was found on-chain (e.g. legacy or PRF variant).
       // Honour the existing account so no user funds or trustlines are stranded.
       chosen = picked.chosen
@@ -493,6 +510,12 @@ export async function ensureFeePayer(
         // the wallet a random key that lives only in this browser's storage.
         // Leave it unset; the "Set up fee-payer" tap asks again properly.
         return null
+      } else if (prfOutcome === 'error' && !options.newHere) {
+        // The same after a tap: the prompt was closed, or it failed. This wallet
+        // may well have the account that its passkey makes, and a random key in
+        // its place would show an empty one. A passkey that cannot make one
+        // answers without it, which is no error.
+        throw new Error('Your passkey was not used, so your spending account is not open yet. Try again and approve it.')
       } else {
         chosen = { mode: 'random', kp: Keypair.random() }
       }
@@ -505,7 +528,8 @@ export async function ensureFeePayer(
 
   cached = chosen.kp
   // One pin serves both networks. When they differ it is mainnet's: testnet's key is found without it.
-  if (!aboutOther || getNetwork().name === 'mainnet') localStorage.setItem(MODE, chosen.mode)
+  // None is set while Stellar cannot say which account it is, so the next time asks again.
+  if (!unsure && (!aboutOther || getNetwork().name === 'mainnet')) localStorage.setItem(MODE, chosen.mode)
   keepKey(walletSession, chosen.kp, chosen.mode)
   // Only the legacy and random variants cannot be re-derived purely from the passkey,
   // so they are persisted in localStorage; PRF seeds stay session-scoped (ADR 0003, C3).
@@ -772,7 +796,8 @@ async function pickFundedCandidate(
         results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: 'exists' })
         chosen = candidate
       } else {
-        results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: 'not-found' })
+        // Only a 404 says that the account is not there. Asked too often (429) or a fault says nothing about it.
+        results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: res.status === 404 ? 'not-found' : 'network-error' })
       }
     } catch {
       // Network trouble — try the next rather than claiming this one is absent.

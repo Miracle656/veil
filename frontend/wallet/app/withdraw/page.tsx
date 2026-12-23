@@ -100,7 +100,7 @@ export default function WithdrawPage() {
     }
     if (!publicKey) publicKey = walletLocal.getItem('veil_signer_public_key')
     if (!publicKey || !publicKey.startsWith('G')) {
-      setError('Spending wallet not set up yet. Tap "Fund wallet" on the dashboard first.')
+      setError('Your spending account is not set up yet. Go to Home and tap “Set up fee-payer” first.')
       setStep('error')
       return
     }
@@ -249,7 +249,7 @@ export default function WithdrawPage() {
     const signerSecret = walletSession.getItem('veil_signer_secret')
       || walletLocal.getItem('veil_signer_secret')
     if (!signerSecret) {
-      setError('Signing key not found. Return to dashboard and tap "Fund wallet" to set up a fee-payer.')
+      setError('Your spending account is not open in this browser. Go to Home and tap “Set up fee-payer”.')
       setStep('error')
       return
     }

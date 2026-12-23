@@ -590,7 +590,7 @@ function SendPage() {
       const signerSecret = walletSession.getItem('veil_signer_secret')
         || walletLocal.getItem('veil_signer_secret')
       if (!signerSecret) {
-        setErrorMsg('Signing key not found. Return to dashboard and tap "Fund wallet" to set up a fee-payer.')
+        setErrorMsg('Your spending account is not open in this browser. Go to Home and tap “Set up fee-payer”.')
         setStep('error')
         return
       }
