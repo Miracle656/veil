@@ -1,0 +1,212 @@
+# Deposit addresses: one wallet, an address for each customer
+
+Status: on testnet, in the web wallet at `/receive/addresses` and `/pay/<address>`.
+Closed on mainnet for now: see [Limits](#limits).
+Built: 23 December 2026, for Stellar Hacks: Full Orbit (idea 14, "One contract, a
+million deposit addresses").
+Why it is built this way: [ADR 0014](adr/0014-deposit-addresses.md).
+
+Somebody who is paid by many people needs to know which payment is whose. With a
+Veil wallet they give each customer or invoice an address of its own. Every one
+of them pays the same wallet, straight away, and the wallet says which one was
+paid. Nothing is deployed for it, and nobody holds the money in between.
+
+It is for a person or a small shop that sends invoices, sells to people it does
+not meet, or wants to tell tips from rent. It is not a service that takes
+deposits for other people.
+
+## What an address is
+
+A **muxed contract address** starts with W and has 69 characters. It holds two
+things: the wallet's own contract address (C…), and a number of 64 bits. It came
+with Stellar's Protocol 30 ([CAP-84](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md);
+the text form is [SEP-23](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0023.md)).
+
+When a Stellar Asset Contract's `transfer` pays one:
+
+- the balance goes to the plain contract, whatever the number is;
+- the number is written in the payment's event, as `to_muxed_id`;
+- the wallet's contract is not called. It need not even be on chain yet: every
+  payment in [the run below](#the-run) came in before the wallet's contract was
+  there.
+
+So the number is a label on a payment. The balance does not know it.
+
+## What a person sees
+
+**The owner**, at Receive, then **Deposit addresses** (`/receive/addresses`):
+
+1. A name that only the owner sees ("Ada", "Invoice 104"). If they like, an asset
+   (XLM, USDC or EURC), an amount, and a few words to the payer. It asks for no
+   passkey, as nothing is signed or sent.
+2. The address, its QR, and a pay link to copy or share.
+3. The list. Each address is Waiting, Part paid, Paid, or Paid more than asked.
+   One that asks for no amount says "Came in", because more can always come. Each
+   payment shows its payer and links its transaction. The page looks again about
+   every 6 seconds while it is seen.
+4. Home and Activity show the payment under its name.
+
+**The payer** opens the pay link. They need no wallet and no passkey. The page
+says what is asked for, on which network, and to which address. It turns to Paid
+by itself, and says so to whoever opens the link later. On testnet it has a
+button, **Pay with test money**: the page makes a throwaway account with
+Friendbot and pays from it. The rest of the page is for real wallets: the QR, the
+whole address, and the Stellar CLI command filled in.
+
+The link is `/pay/<W address>?n=testnet&asset=XLM&amount=5&for=<words>&from=<ledger>`.
+The owner's private name is never in it. What the page reads from a link is
+checked first (`readPayLink`): a damaged link shows no address and nothing to pay.
+
+## How it works
+
+| Part | Where |
+|---|---|
+| Making and reading a W address, with no imports. A text that does not encode back to itself is refused | `sdk/src/muxedContract.ts` (`@veil/muxed-contract` in the web wallet) |
+| The list, the pay link, the file | `frontend/wallet/lib/depositAddresses.ts` |
+| Reading what came in | `lib/muxedDeposits.ts` |
+| Paying with test money | `lib/payWithTestMoney.ts` |
+| The one line that decides mainnet | `lib/depositsOpen.ts` |
+| The owner's screen | `app/receive/addresses`, `components/deposit/`, `hooks/useDeposits.ts` |
+| The pay page | `app/pay/[address]`, `components/deposit/pay/` |
+| Names in Home and Activity | `lib/depositActivity.ts` |
+
+**The number** is random, 64 bits, never 0 and never counted up. So one address
+says nothing about how many there are, or what another one is.
+
+**Reading.** Stellar's RPC cannot search for a number. Veil asks `getEvents` for
+every `transfer` of XLM, USDC and EURC, by their own contracts on that network, to
+the wallet. It then keeps the events whose `to_muxed_id` is a number. Another
+token, or a number that is text or bytes, is ignored. Each event counts once, by
+its id, and amounts are added as whole numbers of the smallest unit.
+
+**Sending.** The Stellar SDK that Veil uses (14.6.1) cannot build, read or sign a
+transaction that holds a W address. So the payment is built and simulated to the
+plain contract, and then the W address is written over it in the finished bytes. A
+test holds the bytes that the Stellar CLI makes for the same payment, and Veil's
+are equal to them.
+
+## Check it yourself
+
+You need the [Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli),
+30.0.1 or later. What an address holds:
+
+```bash
+stellar strkey decode WCIUJN53FOEYBGZTSEPD3NT2Y26C6IG7SGR3GSU6FJRE5P2XYNIF2O7YYSYLDVLDDVA2I
+```
+
+It prints the contract's id and the number, `4321420105638830877`.
+
+Pay one of your own. The pay page gives the command filled in; this is its form,
+with test XLM. The amount is in the smallest unit, 7 decimals, so this is 5 XLM:
+
+```bash
+stellar keys generate payer --network testnet --fund
+stellar contract invoke --network testnet --source-account payer \
+  --id CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC -- transfer \
+  --from payer --to <the W address> --amount 50000000
+```
+
+Horizon names the address that was paid, by itself and without Veil:
+
+```bash
+curl -s https://horizon-testnet.stellar.org/transactions/7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c/effects \
+  | grep contract_muxed
+```
+
+It prints `contract_muxed`, the W address above, and `contract_muxed_id`, the
+number. Veil itself does not read Horizon for this.
+
+## Who can pay one, and who cannot yet
+
+| Payer | |
+|---|---|
+| Stellar CLI from 30.0.1 | Yes. Used in the run below |
+| The pay page's own button | Yes, on testnet, in XLM and USDC. Not EURC: a new test account cannot get any by itself |
+| Stellar Lab | Its code takes a W address in a token's `transfer` ([laboratory#2254](https://github.com/stellar/laboratory/pull/2254)). We have not tried it |
+| Freighter from 5.52.0 | By its [release notes](https://github.com/stellar/freighter/releases/tag/5.52.0). We have not tried it |
+| xBull, Albedo | Not yet: their public code takes G, M and C addresses only (read on 18 December 2026) |
+| Exchanges, anchors, SEP-7 payment links | Not yet. We found no exchange that sends to one. SEP-6, SEP-24 and SEP-7 do not name this kind of address |
+| Veil's own Send | Not yet |
+
+So today a W address is for a payer with one of the first four. That is why the
+owner's screen says to send the pay link, which says how to pay, and not the
+address alone.
+
+## The run
+
+On testnet, 23 December 2026, on the wallet's production build in Chromium, with
+a virtual passkey and a new wallet,
+[`CCIUJN53FOEYBGZTSEPD3NT2Y26C6IG7SGR3GSU6FJRE5P2XYNIF3YLU`](https://stellar.expert/explorer/testnet/contract/CCIUJN53FOEYBGZTSEPD3NT2Y26C6IG7SGR3GSU6FJRE5P2XYNIF3YLU):
+
+| What | Came in | Transaction |
+|---|---|---|
+| "Ada" asks for 5 XLM. The pay link, opened in a second browser with no wallet, and **Pay with test money** | 5 XLM: Paid on both screens, 13.4 s after the press for the payer and 15.4 s for the owner | [`7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c`](https://stellar.expert/explorer/testnet/tx/7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c) |
+| "Invoice 104" asks for any amount. The same button | 10 XLM: Came in | [`2e1db2882103430a3d98cbd176513fdb3b6e4cac7fda1d72136613180efc3837`](https://stellar.expert/explorer/testnet/tx/2e1db2882103430a3d98cbd176513fdb3b6e4cac7fda1d72136613180efc3837) |
+| "Bola" asks for 2.5 USDC. The pay page's command, in the Stellar CLI | 2.5 USDC: Paid | [`8456fc85428b8665a3d64694d5a504d2e973e5a7f314b18dd7884ecaba6da60b`](https://stellar.expert/explorer/testnet/tx/8456fc85428b8665a3d64694d5a504d2e973e5a7f314b18dd7884ecaba6da60b) |
+| "Chidi" asks for 20 XLM. The same way, 8 of it | 8 XLM: Part paid, 12 XLM still to come | [`89a5a9342f0544e9c7d07e32ac07288c76364affa4641b63204084b2bda009ec`](https://stellar.expert/explorer/testnet/tx/89a5a9342f0544e9c7d07e32ac07288c76364affa4641b63204084b2bda009ec) |
+| The number 424242, which is on nobody's list | 3 XLM: shown with no name, under "Paid to an address that is not on this list" | [`a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc`](https://stellar.expert/explorer/testnet/tx/a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc) |
+| "Bola" once more | 0.5 USDC: Paid more than asked | [`dad436bf987d7b0247c03412e647d3565aa1630bbb3d88a5c3e69cbe08ed2d9d`](https://stellar.expert/explorer/testnet/tx/dad436bf987d7b0247c03412e647d3565aa1630bbb3d88a5c3e69cbe08ed2d9d) |
+
+Afterwards the wallet's contract held 26 XLM and 3 USDC, read with the token
+contracts' own `balance`: all of it, the 3 XLM with no name too. Activity named Ada,
+Invoice 104, Bola and Chidi, and showed the 3 XLM as "Received". The wallet's
+contract went on chain only then, in [`eeb5e3eeb2d56c7c2f8cb5f86a253b694165fb2b532a311fbae125a5be431f0c`](https://stellar.expert/explorer/testnet/tx/eeb5e3eeb2d56c7c2f8cb5f86a253b694165fb2b532a311fbae125a5be431f0c).
+
+Then: the wallet locked by itself after 5 minutes, and unlocking with the passkey
+went back to the list. A reload kept it. The list was saved to a file, the
+browser's storage cleared, the wallet brought back with its passkey, and the file
+read: the four names were back, and what came in was read from the network again.
+
+The same day, with other new wallets:
+
+- three more payments of XLM with the button were Paid on the payer's page after
+  10.4, 13.5 and 13.9 s. One of USDC, which the test account first buys on the
+  testnet exchange: [`1d9e9373e8c7d73aabd93b0bf167691ec43c3090e72cd62a917499c294214dd2`](https://stellar.expert/explorer/testnet/tx/1d9e9373e8c7d73aabd93b0bf167691ec43c3090e72cd62a917499c294214dd2).
+- from the page on mainnet, through **Try it with test money**, a new wallet and
+  a first address, to Paid on both sides: 27.5 s, with nobody reading or typing.
+- the largest number there is, 18446744073709551615, at a contract that is not on
+  chain: [`177cae051baab0f7919efddd932ba86194fae7f331c414d022bbcd839f7e8323`](https://stellar.expert/explorer/testnet/tx/177cae051baab0f7919efddd932ba86194fae7f331c414d022bbcd839f7e8323).
+
+## What it does not do
+
+**There is no shared Veil contract.** "One contract, a million deposit addresses"
+can also be read as one contract that takes everybody's deposits and keeps count
+of whose is whose. Then Veil, or its contract, would hold other people's money,
+and somebody would have to move it on. Here the one contract is the person's own
+wallet, which they have already. The money is theirs from the moment it lands.
+
+**A match is a label, not a proof.** Anybody can pay any number any amount, and
+can make up a number. The screens say what came in, and never that a debt is
+settled.
+
+**It is not private.** Anybody can read the wallet's address from a W address,
+and see on Stellar what came in to every number. The screens say so.
+
+**It does not spend.** The money lands in the wallet's contract, as any payment to
+its C address does. To send it on, Home moves it to the spending account, with the
+passkey.
+
+## Limits
+
+- **Testnet only.** `DEPOSITS_ON_MAINNET` in `lib/depositsOpen.ts` is false. On
+  mainnet Receive has no such row, `/receive/addresses` offers the test network,
+  and a pay link for mainnet is refused. Protocol 30 is live on mainnet too; it is
+  closed because few wallets can pay such an address yet, and it has not been tried
+  with real money.
+- **About 7 days.** The network's RPC forgets events after about a week. Veil
+  keeps what it has seen on the device, so opening Home or the list once a week is
+  enough. What came in while nobody looked for longer is in the wallet, without its
+  name, and the page says that once.
+- **The names are on one device.** The list is in the browser's storage and
+  nowhere else. It can be saved to a file and read back. The file holds the list,
+  not the payments.
+- **Three assets**: XLM, USDC and EURC, by their contracts on that network.
+- **Not from an asset's own issuer.** Stellar records that payment as a `mint`, not
+  a `transfer`, and Veil reads transfers. Checked on testnet with an asset of our
+  own: [`23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b`](https://stellar.expert/explorer/testnet/tx/23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b). The money is in the wallet, without a name.
+- **5,000 payments** a wallet are kept on the device.
+- **The pay page forgets a payment of its own when it is loaded again.** Until the
+  network shows that payment, a few seconds, it offers to pay once more. It never
+  pays by itself.
+- **The test network starts again now and then**, and then the links above go
+  nowhere.
