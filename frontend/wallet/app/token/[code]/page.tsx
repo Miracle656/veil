@@ -35,7 +35,7 @@ interface Movement {
 
 type HorizonOp = {
   id: string; type: string
-  from?: string; to?: string; funder?: string
+  from?: string; to?: string; to_muxed?: string; funder?: string
   amount?: string; starting_balance?: string
   asset_type?: string; asset_code?: string; asset_issuer?: string
   source_amount?: string; source_asset_type?: string; source_asset_code?: string; source_asset_issuer?: string
@@ -170,7 +170,7 @@ export default function TokenPage() {
           moves.push({
             tx: {
               id: p.id, type: sent ? 'sent' : 'received', amount, asset: codeOf(p.asset_type, p.asset_code),
-              counterparty: sent ? (p.to ?? '') : (p.from ?? ''), timestamp: when(p.created_at), hash: p.transaction_hash,
+              counterparty: sent ? (p.to_muxed ?? p.to ?? '') : (p.from ?? ''), timestamp: when(p.created_at), hash: p.transaction_hash,
             },
             dir: sent ? 'out' : 'in',
             amount,

@@ -1,31 +1,41 @@
 'use client'
 
-/** What Send says of a deposit address (W…): whose wallet it pays, and what was asked for in the link it came with. */
+/** What Send says of an address with a number in it (W… or M…): whom it pays, and what was asked for in the link it came with. */
 import { useEffect, useRef, useState } from 'react'
 
 import { TryTestnet } from '@/components/defi/TryTestnet'
 import { shortAddress } from '@/lib/about'
 import { depositAddresses } from '@/lib/depositAddresses'
 import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
-import { payPath, sendPath, toPay, type DepositRequest } from '@/lib/depositToPay'
+import { asDepositAsset, behindAddress, payPath, sendPath, toPay, type DepositRequest, type PaidBehind } from '@/lib/depositToPay'
 import { CANNOT_PAY, type Payee } from '@/lib/depositPayee'
 import type { PaidDeposit } from '@/lib/depositsPaid'
 import type { CameIn } from '@/lib/muxedDeposits'
-import type { Money } from '@/lib/muxedPayment'
 import { NETWORK_NOT_KEPT_MESSAGE, getNetworkName, setActiveNetwork } from '@/lib/network'
-import { walletSession } from '@/lib/walletStorage'
+import type { PaidAsset } from '@/lib/spendingPayment'
+import { walletLocal, walletSession } from '@/lib/walletStorage'
 
-import { TxLink } from '@/components/ui/Job'
+import { TxLink, WholeAddress } from '@/components/ui/Job'
 
 import { asksFor, money, moneyOf } from './words'
 
-const isOwn = ({ contract }: DepositRequest) => contract === walletSession.getItem('invisible_wallet_address')
+/** What the form would pay, or what was put before the person. */
+interface Pays {
+  asset: PaidAsset
+  /** In smallest units. */
+  amount: bigint
+}
+
+function isOwn({ address }: DepositRequest): boolean {
+  const to = behindAddress(address)
+  return to !== null && to.is === (to.kind === 'contract' ? walletSession.getItem('invisible_wallet_address') : walletLocal.getItem('veil_signer_public_key'))
+}
 
 const askedFor = ({ asset, amount }: DepositRequest) => (asset && amount !== null ? money(amount, asset) : asksFor({ asset, amount }))
 
 /** Whether the payment is another one than the link asked for. */
-const differs = (asked: DepositRequest, pays: Money) =>
-  (asked.asset !== null && asked.asset !== pays.asset) || (toPay(asked) !== null && toPay(asked) !== pays.amount)
+const differs = (asked: DepositRequest, pays: Pays) =>
+  (asked.asset !== null && asked.asset !== asDepositAsset(pays.asset, asked.network)) || (toPay(asked) !== null && toPay(asked) !== pays.amount)
 
 /** The link's own rows. A note is anybody's words, so it stands in quotation marks and says whose it is. */
 export function AskedRows({ to, asked }: { to: DepositRequest; asked: DepositRequest | null }) {
@@ -67,12 +77,12 @@ export function WhoseWallet({ to, contact }: { to: DepositRequest; contact?: str
 }
 
 /** On the form, where paying one is new: how much at a time, and what the fee needs. */
-export function NewWithRealMoney() {
+export function NewWithRealMoney({ fee }: { fee: boolean }) {
   const { mostAtOnce, room } = DEPOSIT_NETWORKS[getNetworkName()]
   if (mostAtOnce === null) return null
   return (
     <p className="veil-hint m-0!">
-      New with real money: Veil pays at most {mostAtOnce} at a time. Keep about {room} XLM free in your spending account for the fee.
+      New with real money: Veil pays at most {mostAtOnce} at a time.{fee && ` Keep about ${room} XLM free in your spending account for the fee.`}
     </p>
   )
 }
@@ -88,7 +98,7 @@ export function JustPaid({ paid }: { paid: PaidDeposit | null }) {
 }
 
 /** What stands out, on the form and once more on the check: that a link was paid already, or that another payment is made than it asked for. */
-export function Careful({ asked, already, pays }: { asked: DepositRequest | null; already: CameIn | 'unknown' | null; pays: Money | null }) {
+export function Careful({ asked, already, pays }: { asked: DepositRequest | null; already: CameIn | 'unknown' | null; pays: Pays | null }) {
   if (!asked) return null
   const paid = already !== null && already !== 'unknown' && (already.state === 'paid' || already.state === 'over') ? already : null
   const strong = 'text-[0.9375rem] font-semibold leading-normal'
@@ -103,7 +113,7 @@ export function Careful({ asked, already, pays }: { asked: DepositRequest | null
       {already === 'unknown' && <p className="veil-hint m-0!">Veil could not check just now whether this was paid already.</p>}
       {pays && differs(asked, pays) && (
         <p className={strong}>
-          You were asked for {toPay(asked) === null ? asked.asset : money(toPay(asked)!, asked.asset!)}. This pays {money(pays.amount, pays.asset)}.
+          You were asked for {toPay(asked) === null ? asked.asset : money(toPay(asked)!, asked.asset!)}. This pays {money(pays.amount, pays.asset.code)}.
         </p>
       )}
     </>
@@ -124,20 +134,21 @@ export function DepositTo({ to, asked, already, doubt, paid, contact, pays }: {
   /** What the person calls the wallet behind it, from their contacts. */
   contact?: string
   /** What the form would pay now, or null while that is not known. */
-  pays: Money | null
+  pays: Pays | null
 }) {
+  const behind = behindAddress(to.address)
   const own = isOwn(to)
-  const name = own ? depositAddresses(to.contract).find(({ id }) => id === to.id)?.name : undefined
+  const name = own && behind?.kind === 'contract' ? depositAddresses(to.contract).find(({ id }) => id === to.id)?.name : undefined
   return (
     <div className="mt-2 grid gap-2">
-      <p className="veil-hint m-0!">
+      {behind?.kind === 'contract' && <p className="veil-hint m-0!">
         {own
           ? `This is a deposit address of your own${name ? `, “${name}”` : ''}. The money goes from your spending account to your wallet, `
           : 'This is a deposit address: a wallet’s address with a number in it, so that they know who paid. It pays the wallet '}
         <span className="veil-mono text-fg">{shortAddress(to.contract)}</span>
         {contact && !own && `, ${contact} in your contacts`}.
-      </p>
-      <NewWithRealMoney />
+      </p>}
+      {(behind?.kind === 'contract' || asked) && <NewWithRealMoney fee={behind?.kind === 'contract'} />}
       {asked && (asked.asset || asked.note) && (
         <dl className="veil-rows">
           <AskedRows to={to} asked={asked} />
@@ -160,6 +171,50 @@ export function DepositTo({ to, asked, already, doubt, paid, contact, pays }: {
       )}
     </div>
   )
+}
+
+/** Under the field, once it holds a whole M… address: whom it pays. An exchange gives such addresses too, so only one from a pay link is called Veil's. */
+export function NumberedTo({ to, contact, deposit }: { to: PaidBehind; contact?: string; deposit: boolean }) {
+  return (
+    <p className="veil-hint">
+      {deposit ? 'This is a deposit address: an account’s address with a number in it, so that they know who paid.' : 'This address has a number in it, so that they know who paid.'}{' '}
+      It pays the account <span className="veil-mono text-fg">{shortAddress(to.is)}</span>
+      {contact && `, ${contact} in your contacts`}. You need no memo.
+    </p>
+  )
+}
+
+/** The same on the check, in full: the account in the address, and its number. */
+export function WhoseAccount({ to, contact }: { to: PaidBehind; contact?: string }) {
+  return (
+    <>
+      <div>
+        <dt>The account in it</dt>
+        <dd>
+          {contact && <p className="mb-1">{contact}</p>}
+          <WholeAddress value={to.is} />
+        </dd>
+      </div>
+      <div>
+        <dt>The number in it</dt>
+        <dd className="veil-mono">{to.id}</dd>
+      </div>
+    </>
+  )
+}
+
+/** Why the account in an address cannot be paid this, or that it is still being looked up. */
+export function AccountNote({ reading, unknown, why, again }: { reading: boolean; unknown: boolean; why: string | null; again: () => void }) {
+  if (reading) return <p className="veil-hint">Looking up the account in this address…</p>
+  if (unknown) {
+    return (
+      <p className="veil-hint">
+        Veil could not look up the account in this address just now. It looks again before you pay.{' '}
+        <button type="button" className="veil-link" onClick={again}>Try again</button>
+      </p>
+    )
+  }
+  return why ? <p className="veil-error mt-2">{why}</p> : null
 }
 
 /** Why the wallet behind an address cannot be paid, or that it is still being looked up. */

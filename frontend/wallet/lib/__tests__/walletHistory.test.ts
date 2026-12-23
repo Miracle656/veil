@@ -1,9 +1,10 @@
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { TextDecoder, TextEncoder })
 
-import { StrKey } from '@stellar/stellar-sdk'
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
+import { encodeSpendingAddress } from '../spendingAddress'
 import { mapOperations, type HorizonOperation } from '../walletHistory'
 
 // Placeholders, not addresses: the mapper only compares strings, and no real
@@ -55,6 +56,19 @@ describe('the web history shows what the wallet contract did', () => {
     expect(paid(BANK, '7').counterparty).toBe(BANK)
     // To the person's own address, it is no more spending than any move to their own wallet.
     expect(mapOperations([op({ type: 'invoke_host_function', asset_balance_changes: [{ asset_type: 'native', from: SPENDING, to: WALLET, amount: '5', destination_muxed_id: '7' }] })], MINE)).toEqual([])
+  })
+
+  // Breaks: "People you have paid" pays an exchange again without the number that says for whom it is.
+  it('names the address with a number (M) that was paid, by a payment or by a contract, and not the account behind it', () => {
+    const shop = Keypair.random().publicKey()
+    const M = encodeSpendingAddress(shop, '104')
+    const paid = (fields: Partial<HorizonOperation>) => mapOperations([op(fields)], MINE)[0]
+    expect(paid({ from: SPENDING, to: shop, to_muxed: M, amount: '5', asset_type: 'native' })).toMatchObject({ type: 'sent', counterparty: M })
+    expect(paid({ from: SPENDING, to: shop, to_muxed: M.slice(1), amount: '5', asset_type: 'native' }).counterparty).toBe(shop)
+    expect(paid({ from: SPENDING, to: shop, amount: '5', asset_type: 'native' }).counterparty).toBe(shop)
+    expect(paid({ type: 'invoke_host_function', asset_balance_changes: [{ asset_type: 'native', type: 'transfer', from: WALLET, to: shop, amount: '5', destination_muxed_id: '104' }] }).counterparty).toBe(M)
+    // To this wallet, it is whoever paid that is named.
+    expect(paid({ from: shop, to: SPENDING, to_muxed: M, amount: '5', asset_type: 'native' })).toMatchObject({ type: 'received', counterparty: shop })
   })
 
   it('shows money arriving from another contract as received', () => {

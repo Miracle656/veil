@@ -1,6 +1,11 @@
 /**
- * A deposit address as Send is given one: typed, pasted or scanned, bare (W…) or
- * in its whole pay link, or handed over in Send's own address by another page.
+ * An address with a number in it, as Send is given one: typed, pasted or scanned,
+ * bare or in its whole pay link, or handed over in Send's own address by another
+ * page. W… is a number on a wallet's contract and M… one on an ordinary account.
+ *
+ * A bare M… can be anybody's, an exchange's too, and is paid like any address, on
+ * both networks. A bare W… and every pay link are Veil's deposit addresses, and
+ * work where those are open (depositsAreOpen).
  *
  * All of it is anybody's to write. Where the money goes, how much and of what is
  * read by readPayLink (lib/depositAddresses.ts), which refuses what is not exactly
@@ -10,12 +15,27 @@ import { decodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets, depositsAreOpen, payQuery, readAmount, readPayLink, type DepositAsset, type PayRequest, type Refused } from './depositAddresses'
 import { getNetworkName, type VeilNetworkName } from './network'
+import { decodeSpendingAddress, looksLikeSpendingAddress } from './spendingAddress'
 import { formatUnits } from './yield/units'
 
 /** Said wherever somebody would pay a deposit address from mainnet. */
 export const DEPOSITS_CLOSED = 'Deposit addresses work on the test network for now, so this one cannot be paid from mainnet.'
 
 const NOT_WHOLE = 'This deposit address is not right. Copy the whole of it again, or ask for its link.'
+const NOT_WHOLE_M = 'This address is not right. Copy the whole of it again.'
+
+/** Whom an address with a number in it pays, read from the address itself and from nothing beside it. */
+export type PaidBehind =
+  | { kind: 'contract'; /** The wallet's contract, C…. */ is: string; id: string }
+  | { kind: 'account'; /** The account, G…. */ is: string; id: string }
+
+/** Null for an address that is not right, or that has no number in it. */
+export function behindAddress(address: string): PaidBehind | null {
+  const account = decodeSpendingAddress(address)
+  if (account) return { kind: 'account', is: account.account, id: account.id }
+  const wallet = decodeMuxedContract(address)
+  return wallet && { kind: 'contract', is: wallet.contract, id: wallet.id.toString() }
+}
 
 /** What was asked for. `network` can be another one than the wallet is on: then it is not to be filled in. */
 export interface DepositRequest extends PayRequest {
@@ -29,16 +49,20 @@ const refuse = (reason: string): Refused => ({ ok: false, reason })
 
 /** A bare address says nothing of a network, an asset or an amount: it is taken for the wallet's own network. */
 export function readDepositAddress(text: string, network: VeilNetworkName = getNetworkName()): DepositRequest | Refused | null {
+  if (looksLikeSpendingAddress(text)) {
+    const to = decodeSpendingAddress(text)
+    return to ? bare(text, network, to.account, to.id) : refuse(NOT_WHOLE_M)
+  }
   // Its first letter and its length tell it from every other address, and one that is still being typed is not refused.
   if (!/^W[A-Z2-7]*$/.test(text) || text.length < 69) return null
   const muxed = decodeMuxedContract(text)
   if (!muxed || muxed.id === 0n) return refuse(NOT_WHOLE)
   if (!depositsAreOpen(network)) return refuse(DEPOSITS_CLOSED)
-  return {
-    ok: true, network, address: text, contract: muxed.contract, id: muxed.id.toString(),
-    asset: null, amount: null, note: '', noteDropped: false, fromLedger: null,
-  }
+  return bare(text, network, muxed.contract, muxed.id.toString())
 }
+
+const bare = (address: string, network: VeilNetworkName, contract: string, id: string): DepositRequest =>
+  ({ ok: true, network, address, contract, id, asset: null, amount: null, note: '', noteDropped: false, fromLedger: null })
 
 /** The pay link in `text`, which can have other words around it, as a chat sends it. Null when there is none. */
 export function readDepositLink(text: string): DepositRequest | Refused | null {
@@ -72,10 +96,14 @@ export function sendPath(request: DepositRequest): string {
 /** The page that shows whether `request` was paid. */
 export const payPath = (request: DepositRequest): string => `/pay/${request.address}?${payQuery(request)}`
 
-/** What Send was opened with, when that pays a W address. Null when it does not. */
+/**
+ * What Send was opened with, when that is a deposit address. Null when it is not: an
+ * M… address that comes without a network is not from a pay link, and is filled in
+ * as any other address is.
+ */
 export function readHandOver(query: URLSearchParams, network: VeilNetworkName = getNetworkName()): DepositRequest | Refused | null {
   const to = query.get('to')
-  if (!to?.startsWith('W')) return null
+  if (!to?.startsWith('W') && !(to?.startsWith('M') && query.has('n'))) return null
   if (['to', 'issuer', 'rest', 'lock'].some((name) => query.getAll(name).length > 1)) return refuse('This link says the same thing twice. Ask for it again.')
   const params = new URLSearchParams(query)
   if (!params.has('n')) {

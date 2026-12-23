@@ -1,14 +1,18 @@
 import { useMemo } from 'react'
 
+import { decodeSpendingAddress } from '@/lib/spendingAddress'
 import { IDENTICON_GRID, hasIdenticon, identiconFor } from '@/lib/stellarIdenticon'
 
 /**
  * The pixel picture for a Stellar address. Draws nothing for a value that is
  * not an address (a name, "Stellar DEX", "unknown"), keeping the space so
- * rows stay lined up.
+ * rows stay lined up. An address with a number in it (M…) has the picture of its account.
  */
 export function StellarIdenticon({ address, size = 36 }: { address: string; size?: number }) {
-  const icon = useMemo(() => (hasIdenticon(address) ? identiconFor(address) : null), [address])
+  const icon = useMemo(() => {
+    const drawn = decodeSpendingAddress(address)?.account ?? address
+    return hasIdenticon(drawn) ? identiconFor(drawn) : null
+  }, [address])
   return (
     <svg
       width={size}

@@ -37,7 +37,7 @@ passkey.
 
   payButton.onclick = async () => {
     const { hash, reference } = await veil.pay({
-      to: depositAddress,   // full Stellar address, G… or C…
+      to: depositAddress,   // full Stellar address, G…, M… or C…
       amount: '20',         // a string, at most 7 decimals
       asset: 'USDC',        // 'USDC' (default) or 'XLM'
       reference: 'order-123',
@@ -71,6 +71,9 @@ credit anything:
    **right amount**, **to your address**.
    - If your address is a `G…` account, look for a `payment` operation and
      check its `to`, `asset_code`, `asset_issuer` and `amount`.
+   - If you gave an `M…` address (your account with a number in it), look for a
+     `payment` operation and check its `to_muxed`. The number, `to_muxed_id`, says
+     whose payment it is.
    - If your address is a `C…` contract, look for an `invoke_host_function`
      operation and check its `asset_balance_changes` list.
    - **Do not require the sender to be the address `connect()` gave you.**
@@ -93,6 +96,8 @@ credit anything:
    - Stellar takes no memo on a payment to a `C…` contract, so that payment
      never has one and `memo` is `null`. Its hash does not say which order it
      is for. Use a `G…` address if your server has to know that from the chain.
+   - A payment to an `M…` address has no memo either: give each order a number of
+     its own, and find the payment by that.
 5. Accept each hash **once**. Store it with the reference and refuse a repeat.
 6. Check `network` is `mainnet`.
 

@@ -1,6 +1,6 @@
 /** What the owner's screen (app/receive/addresses) and the payer's page (app/pay) say of an address and of what came in for it. */
 import { formatTxAmount } from '@/lib/formatTxAmount'
-import { DEPOSIT_ASSETS, type AskedFor, type DepositAsset } from '@/lib/depositAddresses'
+import { DEPOSIT_ASSETS, type AskedFor } from '@/lib/depositAddresses'
 import type { CameIn } from '@/lib/muxedDeposits'
 import { formatUnits } from '@/lib/yield/units'
 
@@ -10,7 +10,7 @@ export const figure = (units: bigint): string => formatTxAmount(formatUnits(unit
 /** As long as this, a figure and its asset may not fit on one line of a phone. */
 const LONG = 12
 /** "1,250.5 USDC", never broken between the two. A long one may be, or it would break inside its digits. */
-export function money(amount: bigint, asset: DepositAsset): string {
+export function money(amount: bigint, asset: string): string {
   const digits = figure(amount)
   return `${digits}${digits.length > LONG ? ' ' : '\u00A0'}${asset}`
 }

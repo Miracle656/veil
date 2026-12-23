@@ -1,24 +1,25 @@
 /**
- * The payments to deposit addresses (W…) that this browser's Send made a moment
- * ago, until it is known what became of them.
+ * The payments to deposit addresses (W…) and to addresses with a number on an
+ * account (M…) that this browser's Send made a moment ago, until it is known what
+ * became of them.
  *
  * A payment whose answer got lost may still go through until its time is over.
  * Send and the pay page forget it when somebody goes from one to the other, so
  * without this both would offer the same payment again, and it would be paid
- * twice. lib/muxedPayment.ts writes here just before it sends, whatever happens
- * to the page after that. What became of it stays for an hour: the page that
+ * twice. lib/muxedPayment.ts and lib/spendingPayment.ts write here just before they send,
+ * whatever happens to the page after that. What became of it stays for an hour: the page that
  * shows what came in can be some seconds behind.
  */
-import type { DepositAsset } from './depositAddresses'
 import { NETWORKS, getNetworkName, type VeilNetworkName } from './network'
 import { ask } from './rpcAsk'
 
 export interface PaidDeposit {
   network: VeilNetworkName
-  /** The address that was paid, W…. */
+  /** The address that was paid, W… or M…. */
   address: string
   hash: string
-  asset: DepositAsset
+  /** Its code. A W… address takes three of them, and an M… address any that its account can hold. */
+  asset: string
   /** In smallest units. */
   amount: bigint
   /** The last moment it can go through, in Unix seconds. */
@@ -50,9 +51,9 @@ export function depositsPaidText(): string {
 function onePaid(raw: unknown): PaidDeposit[] {
   const { network, address, hash, asset, amount, until, is } = (raw ?? {}) as Record<string, unknown>
   if ((network !== 'testnet' && network !== 'mainnet') || typeof address !== 'string' || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return []
-  if (typeof asset !== 'string' || !/^(XLM|USDC|EURC)$/.test(asset) || typeof amount !== 'string' || !/^[1-9]\d{0,18}$/.test(amount) || !Number.isFinite(until)) return []
+  if (typeof asset !== 'string' || !/^[A-Za-z0-9]{1,12}$/.test(asset) || typeof amount !== 'string' || !/^[1-9]\d{0,18}$/.test(amount) || !Number.isFinite(until)) return []
   if (is !== 'sent' && is !== 'landed' && is !== 'gone') return []
-  return [{ network, address, hash, asset: asset as DepositAsset, amount: BigInt(amount), until: Number(until), is }]
+  return [{ network, address, hash, asset, amount: BigInt(amount), until: Number(until), is }]
 }
 
 export function depositsPaidIn(text: string): PaidDeposit[] {
