@@ -563,10 +563,23 @@ export interface DataBundle {
  * always return an empty array on testnet unless the backend strips that gate.
  */
 export async function fetchDataBundles(operator: string): Promise<DataBundle[]> {
-  const { bundles } = await call<{ bundles: DataBundle[] }>(
-    `/ngn/bills/data/bundles?operator=${encodeURIComponent(operator)}`,
-  );
-  return Array.isArray(bundles) ? bundles : [];
+  // The backend names two fields differently: `code` for the id and `megabytes`.
+  const { bundles } = await call<{
+    bundles: {
+      code: string;
+      label: string;
+      megabytes: number;
+      validityDays: number;
+      amountNgn: number;
+    }[];
+  }>(`/ngn/bills/data-bundles?provider=${encodeURIComponent(operator)}`);
+  return (Array.isArray(bundles) ? bundles : []).map((b) => ({
+    id: b.code,
+    label: b.label,
+    sizeMb: b.megabytes,
+    validityDays: b.validityDays,
+    amountNgn: b.amountNgn,
+  }));
 }
 
 export interface BillOrder {

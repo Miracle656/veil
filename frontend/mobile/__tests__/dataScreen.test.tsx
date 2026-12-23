@@ -1,14 +1,14 @@
 /**
  * Tests for the data bundle purchase screen (#1133).
  *
- * All onramp calls are mocked — never against the live Linq provider.
+ * All onramp calls are mocked — never against the live provider.
  *
  * Covers the issue acceptance criteria:
  *   1. Bundles listed per operator with size and validity
  *   2. Empty bundle list reported gracefully (not as a failure)
  *   3. Fee shown before the passkey prompt (confirm step)
  *   4. End-to-end purchase flow against a mocked provider
- *   5. Dashboard tile flipped from 'soon' → 'live' (PayForGrid)
+ *   5. Dashboard tile stays 'soon' until the backend accepts a bundle (PayForGrid)
  */
 
 import React from 'react';

@@ -24,7 +24,7 @@
 process.env['EXPO_PUBLIC_WRAITH_URL'] = 'https://wraith.test';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { isBillCategoryAvailable, lookupBetting, lookupCableTv } = require('../onramp');
+const { fetchDataBundles, isBillCategoryAvailable, lookupBetting, lookupCableTv } = require('../onramp');
 
 const originalFetch = global.fetch;
 
@@ -88,6 +88,26 @@ describe('cable TV lookup', () => {
     await expect(
       lookupCableTv({ provider: 'dstv', smartcardNumber: '0000000000' }),
     ).rejects.toBeDefined();
+  });
+});
+
+describe('data bundle list', () => {
+  it('asks the route the backend serves and maps its field names', async () => {
+    const spy = mockFetch({
+      bundles: [
+        { provider: 'MTN', code: 'mtn-1gb-30d', label: '1 GB / 30 days', megabytes: 1024, validityDays: 30, amountNgn: 500 },
+      ],
+    });
+
+    await expect(fetchDataBundles('MTN')).resolves.toEqual([
+      { id: 'mtn-1gb-30d', label: '1 GB / 30 days', sizeMb: 1024, validityDays: 30, amountNgn: 500 },
+    ]);
+    expect(String(spy.mock.calls[0][0])).toContain('/ngn/bills/data-bundles?provider=MTN');
+  });
+
+  it('answers with an empty list when the backend sends none', async () => {
+    mockFetch({});
+    await expect(fetchDataBundles('GLO')).resolves.toEqual([]);
   });
 });
 

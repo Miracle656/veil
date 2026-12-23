@@ -28,7 +28,7 @@
  *
  * ## Test boundary
  *
- * Linq has no sandbox. Everything is tested against mocks — never against the
+ * The provider has no sandbox. Everything is tested against mocks — never against the
  * live provider. See `__tests__/dataScreen.test.tsx`.
  */
 
@@ -57,6 +57,7 @@ import { fontFamily } from '../theme/typography';
 import { errorMessage } from '../lib/errorMessage';
 import { getAssetIssuer } from '../lib/assets';
 import { getFeePayerAddress } from '../lib/activity';
+import { classifyBillPollStatus } from '../lib/billFlow';
 import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
 import type { PlatformFee } from '../lib/platformFee';
 import {
@@ -215,8 +216,9 @@ export default function DataScreen() {
     const check = async () => {
       try {
         const s = await getBillStatus(customerRef, orderId);
-        if (/complete|success|delivered/i.test(s.status)) setStep('done');
-        if (/fail|refund|revers/i.test(s.status)) setStep('failed');
+        const outcome = classifyBillPollStatus(s.status);
+        if (outcome === 'done') setStep('done');
+        if (outcome === 'failed') setStep('failed');
       } catch (err) {
         // Silent to the user: a failed poll is not actionable, and the payment
         // has already left — an error here reads as if it had not, which risks
@@ -286,7 +288,8 @@ export default function DataScreen() {
         billCategory: 'data',
         provider: operator,
         // customerId is the subscriber, not the product. The bundle id travels
-        // alongside it in `bundleId` so Linq still knows which phone to credit.
+        // alongside it in `bundleId` so the provider still knows which phone
+        // to credit.
         customerId: phoneDigits,
         // Never elide or abbreviate the provider's product id.
         bundleId: selectedBundle.id,
@@ -303,7 +306,7 @@ export default function DataScreen() {
       const issuer = coin === 'usdc' ? getAssetIssuer('USDC', 'mainnet') : null;
       const hash = await spendAsset({
         to: order.wallet,
-        // From the order, not from the screen: Linq settles at whatever
+        // From the order, not from the screen: the provider settles at whatever
         // arrives, so an amount that drifted would quietly buy less data.
         amount: String(amountStableCoin),
         ...(issuer ? { asset: { code: 'USDC', issuer } } : {}),
