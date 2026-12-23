@@ -81,7 +81,11 @@ jobs:
           # so the parsing path is unreachable in the deployed contract. Patching
           # forward pulls time-macros, which raises the MSRV to Rust 1.88 and
           # breaks the pinned 1.85 reproducible build.
-          cargo audit --ignore RUSTSEC-2026-0009
+          # RUSTSEC-2026-0387 (crypto-bigint timing variability): low exposure,
+          # public-key-only use, cannot upgrade at pinned 1.85 toolchain; see
+          # issue #1272 for reasoning. The code path only validates public keys;
+          # no secret-dependent arithmetic flows through this crate in production.
+          cargo audit --ignore RUSTSEC-2026-0009 --ignore RUSTSEC-2026-0387
 
   contracts:
     name: Rust contracts — build & test
