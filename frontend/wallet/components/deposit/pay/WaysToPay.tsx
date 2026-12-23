@@ -83,8 +83,7 @@ export function WaysToPay({ request, missing, done }: {
       <section className="veil-point">
         <h2 className="veil-h2">Pay from a wallet</h2>
         <p className="veil-text">
-          Stellar Lab can pay an address like this today, and so can Freighter from version 5.52.0, by its own release notes. Exchanges, xBull, Albedo and Veil’s own
-          Send cannot yet.
+          Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull, Albedo and Veil’s own Send cannot yet.
         </p>
         <div className="veil-paylink__address">
           <div className="veil-paylink__qr">

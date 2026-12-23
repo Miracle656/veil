@@ -316,7 +316,7 @@ export interface TestPaid extends TestMoney {
 
 /**
  * Pays `address` (W…) from a new test account, with what testMoneyFor said.
- * About ten seconds, and a few more for USDC. Throws a sentence a person can read;
+ * About 12 seconds, and a few more for USDC. Throws a sentence a person can read;
  * an UnconfirmedTransactionError when it may still go through; and an AbortError
  * when told to stop, which does not take back what was sent.
  */

@@ -11,7 +11,7 @@ import { money } from './words'
 /** Anybody can send crumbs, so there can be many. */
 const MOST = 5
 
-export function CameInList({ deposits, network, all, own }: {
+export function CameInList({ deposits, network, all, own, summed }: {
   deposits: readonly MuxedDeposit[]
   /** Theirs, which on a pay page need not be the visitor's own. */
   network: VeilNetworkName
@@ -19,6 +19,8 @@ export function CameInList({ deposits, network, all, own }: {
   all?: boolean
   /** Transactions that this page sent itself. */
   own?: ReadonlySet<string>
+  /** Their sum stands above, so one alone need not say it again. */
+  summed?: boolean
 }) {
   const shown = [...deposits].reverse().slice(0, all ? undefined : MOST)
   const before = deposits.length - shown.length
@@ -28,7 +30,7 @@ export function CameInList({ deposits, network, all, own }: {
         {shown.map(({ eventId, amount, asset, from, at, txHash }) => (
           <li key={eventId}>
             <span className="veil-words">
-              <strong>{money(amount, asset)}</strong>
+              {!(summed && deposits.length === 1) && <strong>{money(amount, asset)}</strong>}
               <small>
                 {own?.has(txHash) ? 'From the test account this page made' : (
                   <>

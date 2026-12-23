@@ -167,7 +167,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
                 <p><TxLink hash={test.hash} network={request.network} /></p>
               </>
             ) : (
-              <p className="veil-small">This takes about ten seconds. Keep this page open.</p>
+              <p className="veil-small">This takes about 15 seconds. Keep this page open.</p>
             )}
           </Stage>
         ),
@@ -201,7 +201,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
         part: (
           <Stage is="done" title={open ? 'Came in' : 'Paid'} amount={one && figure(one[1])} unit={one?.[0]}>
             {more > 0n && <p className="veil-text">That is {money(more, request.asset!)} more than was asked for.</p>}
-            <CameInList deposits={deposits} network={request.network} own={own.current} />
+            <CameInList deposits={deposits} network={request.network} own={own.current} summed />
             <Asked request={request} />
             {small}
           </Stage>
@@ -229,7 +229,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
         part: (
           <Stage is="check" title="Part paid" amount={figure(came)} unit={request.asset!} go={pay}>
             <p className="veil-text">{rest} of {money(request.amount!, request.asset!)} is still to come.</p>
-            <CameInList deposits={deposits} network={request.network} own={own.current} />
+            <CameInList deposits={deposits} network={request.network} own={own.current} summed />
             <Asked request={request} />
             {small}
             {old}
