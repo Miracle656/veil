@@ -15,7 +15,9 @@ import { fillTestAccount } from '@/lib/testMoney'
 import { adoptPasskeyFromOtherNetwork, hasWalletHere, hasWalletOnOther, openingMakesWallet, walletLocal, walletSession } from '@/lib/walletStorage'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
-import { takeUnlockReturn } from '@/lib/unlockReturn'
+import { peekUnlockReturn, takeUnlockReturn } from '@/lib/unlockReturn'
+import { money } from '@/components/deposit/words'
+import { readHandOver, toPay } from '@/lib/depositToPay'
 
 /**
  * The wallet address for a stored passkey public key, or null: the active network's, unless another is asked for.
@@ -78,6 +80,18 @@ function whichWallet({ wallet, makes, other }: Here): string {
   return 'Use your passkey to open it. Veil also locks itself after a while with no activity.'
 }
 
+/** Said to somebody who was sent here in the middle of a payment, which waits for them. */
+function whatWaits(): string | null {
+  const page = peekUnlockReturn()
+  if (!page?.startsWith('/send?')) return null
+  const query = new URLSearchParams(page.slice('/send?'.length))
+  if (!query.get('to')) return null
+  const request = readHandOver(query)
+  if (request && !request.ok) return null
+  const asks = request && toPay(request)
+  return `Then you come back to your payment${asks ? ` of ${money(asks, request.asset!)}` : ''}.`
+}
+
 // ── Lock screen ───────────────────────────────────────────────────────────────
 export default function LockPage() {
   const router = useRouter()
@@ -91,7 +105,10 @@ export default function LockPage() {
   /** Null until this browser's storage was read. */
   const [here, setHere] = useState<Here | null>(null)
   useEffect(() => setHere({ wallet: hasWalletHere(), makes: openingMakesWallet(), other: hasWalletOnOther() }), [])
+  const [waits, setWaits] = useState<string | null>(null)
+  useEffect(() => setWaits(whatWaits()), [])
   const makes = here?.makes === true
+  const back = waits && <span className="mt-3 block font-semibold">{waits}</span>
 
   const handleUnlock = useCallback(async () => {
     setError(null)
@@ -250,7 +267,7 @@ export default function LockPage() {
   if (!here?.wallet) {
     return (
       <Front action={<NetworkSwitcher className="w-[212px]" />}>
-        {here && <CreateWallet short title={<Shout lines={['Make your', 'wallet *']} thing="card" />} lead={whichWallet(here)} />}
+        {here && <CreateWallet short title={<Shout lines={['Make your', 'wallet *']} thing="card" />} lead={<>{whichWallet(here)}{back}</>} />}
       </Front>
     )
   }
@@ -262,7 +279,7 @@ export default function LockPage() {
         {/* This screen is both the way back in after the inactivity lock and the
             first one for anyone returning with a wallet, so it does not claim
             either reason. */}
-        <p className="veil-lead">{whichWallet(here)}</p>
+        <p className="veil-lead">{whichWallet(here)}{back}</p>
         <button type="button" onClick={handleUnlock} disabled={busy} className="veil-btn">
           {busy ? (makes ? 'Making it…' : 'Verifying…') : makes ? 'Make it with my passkey' : 'Unlock with passkey'}
         </button>

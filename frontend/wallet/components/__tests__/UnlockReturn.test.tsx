@@ -196,6 +196,13 @@ describe('a page that changes its query in place, as Perps does with its market'
 })
 
 describe('a payment request in a link', () => {
+  // Breaks: somebody who pressed "pay" is asked for a wallet, with no word of the payment.
+  it('is spoken of on the lock page, which it waits behind', async () => {
+    load(REQUEST)
+    await lockScreen()
+    expect(await screen.findByText('Then you come back to your payment.')).toBeTruthy()
+  })
+
   // Breaks: the request is lost, or paid without being read.
   it('is filled in to be read after unlocking, and nothing is sent', async () => {
     load(REQUEST)

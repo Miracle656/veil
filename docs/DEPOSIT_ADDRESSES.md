@@ -36,7 +36,7 @@ So the number is a label on a payment. The balance does not know it.
 
 **The owner**, at Receive, then **Deposit addresses** (`/receive/addresses`):
 
-1. A name that only the owner sees ("Ada", "Invoice 104"). If they like, an asset
+1. A name that only the owner sees ("Kemi", "Invoice 104"). If they like, an asset
    (XLM, USDC or EURC), an amount, and a few words to the payer. It asks for no
    passkey, as nothing is signed or sent.
 2. The address, its QR, and a pay link to copy or share.
@@ -48,14 +48,21 @@ So the number is a label on a payment. The balance does not know it.
    payment first, and no longer asks to send the link.
 4. Home and Activity show the payment under its name.
 
+Before the first address, an example says what they are for: two payments to one
+address for everybody, beside the same two to an address each
+(`components/deposit/BeforeAfter.tsx`). It stands above the form, and on mainnet
+above the way to the test network. It is gone once there is a list.
+
 **The payer** opens the pay link. They need no wallet and no passkey. The page
 says what is asked for, on which network, and to which address. It turns to Paid
 by itself, and says so to whoever opens the link later. One that asks for no amount
 never does: it shows what came in so far and can be paid again, so that nobody takes
 another person's payment for their own. On testnet it has a
 button, **Pay with test money**: the page makes a throwaway account with
-Friendbot and pays from it. The rest of the page is for real wallets: the QR, the
-whole address, and the Stellar CLI command filled in.
+Friendbot and pays from it. **Pay with Veil** opens Send with everything filled in, on
+the link's network. Whoever has no wallet there makes one on the way, and comes back to
+the payment. The rest of the page is for other wallets: the QR, the whole address, and
+the Stellar CLI command filled in.
 
 The link is `/pay/<W address>?n=testnet&asset=XLM&amount=5&for=<words>&from=<ledger>`.
 The owner's private name is never in it. What the page reads from a link is
@@ -68,7 +75,9 @@ checked first (`readPayLink`): a damaged link shows no address and nothing to pa
 | Making and reading a W address, with no imports. A text that does not encode back to itself is refused | `sdk/src/muxedContract.ts` (`@veil/muxed-contract` in the web wallet) |
 | The list, the pay link, the file | `frontend/wallet/lib/depositAddresses.ts` |
 | Reading what came in | `lib/muxedDeposits.ts` |
+| Making, signing and sending a payment to a W address | `lib/muxedPayment.ts`, for Send and for the pay page |
 | Paying with test money | `lib/payWithTestMoney.ts` |
+| What Send makes of a W address or a pay link | `lib/depositToPay.ts`, `app/send`, `components/deposit/SendTo.tsx` |
 | The one line that decides mainnet | `lib/depositsOpen.ts` |
 | The owner's screen | `app/receive/addresses`, `components/deposit/`, `hooks/useDeposits.ts` |
 | The pay page | `app/pay/[address]`, `components/deposit/pay/` |
@@ -88,6 +97,44 @@ transaction that holds a W address. So the payment is built and simulated to the
 plain contract, and then the W address is written over it in the finished bytes. A
 test holds the bytes that the Stellar CLI makes for the same payment, and Veil's
 are equal to them.
+
+A payment bids 0.1 test XLM at most for its place in a ledger, and pays what the others
+in that ledger make it cost. With the smallest bid, 0.00001 XLM, one of ours was taken by
+the network and never reached a ledger: see [the run from Send](#the-run-from-veils-own-send).
+
+## Send
+
+Veil's own Send takes a W address, or its whole pay link, in the field where any other
+address goes: typed, pasted, scanned, or from a photo of a QR. A link fills in the
+address, the asset and the amount, and shows its note as the sender's words. A link
+that is wrong in any part fills in nothing. Under the field stands whose wallet the
+address pays, or that it is an address of one's own. Another amount or asset can be
+paid than was asked for, and Send then says what was asked for.
+
+What stands on the review is what is signed. The payment goes from the spending
+account, through `lib/muxedPayment.ts`, after the passkey. A payment whose number was
+lost on the way would come in without a name, so it is not signed unless the number is
+in its two places. There is no memo, and no Veil fee.
+
+**Never the same payment twice without a word.** `lib/depositsPaid.ts` writes a payment
+down in this browser just before it is sent. While nobody knows what became of it, Send
+and the pay page say so, link to it, and do not offer to pay that address again. They look
+it up until it is in a ledger, or until its 90 seconds are over by the network's own
+clock. When a link asks for an amount, Send also looks once whether it came in already.
+It says "This was paid already", or fills in the rest alone.
+
+**The fee.** A payment costs the payer 0.0007 to 0.0163 XLM in the runs below. But what is
+signed allows about 10.1 XLM. What a contract stores on testnet can cost more by the time
+the payment reaches a ledger, and one that allows too little fails. The whole of it must
+be in the account as the payment is made, and what is not used comes back in the same
+ledger. So Send keeps about 11 XLM out of what can be sent to a W or a C address there, and says so.
+
+**Test network only.** On mainnet Send says that a deposit address cannot be paid. A
+link for the test network offers to go there, and comes back to the same payment.
+`lib/muxedPayment.ts` signs over testnet's passphrase alone, whatever the rest of the
+wallet says.
+
+The payer's history names the W address, from the number that Horizon gives.
 
 ## Check it yourself
 
@@ -124,15 +171,16 @@ number. Veil itself does not read Horizon for this.
 
 | Payer | |
 |---|---|
-| Stellar CLI from 30.0.1 | Yes. Used in the run below |
+| Stellar CLI from 30.0.1 | Yes, from an account (G…). Used in the run below |
 | The pay page's own button | Yes, on testnet, in XLM and USDC. Not EURC: a new test account cannot get any by itself |
 | Stellar Lab | Its code takes a W address in a token's `transfer` ([laboratory#2254](https://github.com/stellar/laboratory/pull/2254)). We have not tried it |
 | Freighter from 5.52.0 | By its [release notes](https://github.com/stellar/freighter/releases/tag/5.52.0). We have not tried it |
 | xBull, Albedo | Not yet: their public code takes G, M and C addresses only (read on 18 December 2026) |
 | Exchanges, anchors, SEP-7 payment links | Not yet. We found no exchange that sends to one. SEP-6, SEP-24 and SEP-7 do not name this kind of address |
-| Veil's own Send | Not yet |
+| Veil's own Send | Yes, on the test network, from the spending account (G…). [Tried](#the-run-from-veils-own-send) in XLM and USDC. EURC goes the same way, and only our tests have paid in it |
+| A contract (C…), such as a Veil wallet's own | We have only asked the test network with a dry run of the CLI, which signs and sends nothing. It accepted XLM from a Veil wallet's contract to a W address, and the event had the number. Veil has no button for it |
 
-So today a W address is for a payer with one of the first four. That is why the
+So today a W address is for a payer with one of the first four, or with Veil. That is why the
 owner's screen says to send the pay link, which says how to pay, and not the
 address alone.
 
@@ -199,6 +247,48 @@ The same day, with other new wallets:
 - the largest number there is, 18446744073709551615, at a contract that is not on
   chain: [`177cae051baab0f7919efddd932ba86194fae7f331c414d022bbcd839f7e8323`](https://stellar.expert/explorer/testnet/tx/177cae051baab0f7919efddd932ba86194fae7f331c414d022bbcd839f7e8323).
 
+## The run from Veil's own Send
+
+On testnet, 23 December 2026, on the wallet's production build in Chromium, with two
+virtual passkeys. Wallet 1, which was paid, was new:
+[`CCQ77H6I55N23M7SR2JLQK6LI2NDEPUBORXXYPS6EYTOC4IPGXJSMGBV`](https://stellar.expert/explorer/testnet/contract/CCQ77H6I55N23M7SR2JLQK6LI2NDEPUBORXXYPS6EYTOC4IPGXJSMGBV).
+
+| What | Came in | Transaction |
+|---|---|---|
+| "Kemi" asks for 5 XLM. A browser with no wallet opens the pay link, presses **Pay with Veil**, makes wallet 2, and comes back to Send with everything filled in | 5 XLM: Paid in wallet 1 10.3 s after the press, and on the pay page | [`b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7`](https://stellar.expert/explorer/testnet/tx/b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7) |
+| "Bola" asks for 2.5 USDC. Wallet 2 pastes the pay link into Send. Its test USDC came from Veil's own Swap, in [`a8af1f435a99c0ac570849d9abe5701ac19bc647d695e75ab6e1c912f0f9910c`](https://stellar.expert/explorer/testnet/tx/a8af1f435a99c0ac570849d9abe5701ac19bc647d695e75ab6e1c912f0f9910c) | 2.5 USDC: Paid in wallet 1 after 7.3 s | [`6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07`](https://stellar.expert/explorer/testnet/tx/6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07) |
+| Wallet 1 pays 3 XLM to an address of its own, "Chidi" | 3 XLM, from its spending account to its wallet | [`654e28d2b444f5305cbc6e11f6a6b50e30a969f06a8b91cc16fa243c1954a858`](https://stellar.expert/explorer/testnet/tx/654e28d2b444f5305cbc6e11f6a6b50e30a969f06a8b91cc16fa243c1954a858) |
+
+Horizon names each W address, as `contract_muxed`. Wallet 2's Home and Activity show both
+payments with the W address, and the details of the first show it whole, with the wallet it
+pays.
+
+On mainnet, with an account made up for it, Send refused the bare W address in words, with
+the button to go on switched off. The same amount to a plain address switched it on. The
+test link filled in nothing. No payment was sent.
+
+**One that did not arrive.** In a run just before, with the smallest bid, 2.5 USDC to "Bola"
+was taken by the network and never reached a ledger. When its time was over Send said "Sent,
+not confirmed yet", with the transaction to look at, and did not pay again. No money had
+moved. That is why a payment bids more now. The pay page's own button, which had the same small
+bid, was tried again with the new one: Paid after 10.3 s, [`8f45a23579da3aa0ce85d060924d129c6eef077f10a2039babbb4a7b90e981be`](https://stellar.expert/explorer/testnet/tx/8f45a23579da3aa0ce85d060924d129c6eef077f10a2039babbb4a7b90e981be).
+
+**What two readers found, and how it is now.** They could make Send pay twice: when the
+answers to sending were lost, the pay page offered the same payment again at once. These
+were run after the corrections, on the same build as the table above:
+
+| What | What came of it | Transaction |
+|---|---|---|
+| 5 XLM is sent, and the test keeps it back from the network, as a dropped connection would | The pay page and a second Send both say that it is not confirmed yet, with nothing to press. Sent on about 17 seconds later, both windows find it by themselves. Horizon has one payment. Pasted once more, the link says "This was paid already" | [`3c95ff0eb9ccfc53795f9443b8e8e63d713edd613d4429e2606a6435db80d4f4`](https://stellar.expert/explorer/testnet/tx/3c95ff0eb9ccfc53795f9443b8e8e63d713edd613d4429e2606a6435db80d4f4) |
+| Every answer to sending 4 XLM is lost, but the network has it | Sent, after 5.8 s | [`a7db1d287d40fbc816d3cb1a0a27a3d144a69e25b4ac5694e8ccbf97ec1ee266`](https://stellar.expert/explorer/testnet/tx/a7db1d287d40fbc816d3cb1a0a27a3d144a69e25b4ac5694e8ccbf97ec1ee266) |
+| 2 XLM for a link that asks for 5 | "You were asked for 5 XLM. This pays 2 XLM.", on the form and on the check | [`a5dc73a80410b458f146fbd7983da83a28105debb4118ba4dbae02e36e8e90b0`](https://stellar.expert/explorer/testnet/tx/a5dc73a80410b458f146fbd7983da83a28105debb4118ba4dbae02e36e8e90b0) |
+| The same link pasted again | The 3 XLM still to come are filled in. The pay page says Paid | [`b4c2794d4506929e4eb3ea7ae2a0b34e05f971d367f67006a36adc0d48218675`](https://stellar.expert/explorer/testnet/tx/b4c2794d4506929e4eb3ea7ae2a0b34e05f971d367f67006a36adc0d48218675) |
+| **Max**, from an account with 30 XLM | 17.99998 XLM. It failed every time before | [`2ac1c63f6504c67f4a8c10be56dbd795a51fa6a5dc65251db719ee3370e40fc2`](https://stellar.expert/explorer/testnet/tx/2ac1c63f6504c67f4a8c10be56dbd795a51fa6a5dc65251db719ee3370e40fc2) |
+| **Max** to a plain C address, the same | 17.99998 XLM | [`dd63d915b80632ba8650e6bcf10db74b113ce82baedfaffb10feac3865733279`](https://stellar.expert/explorer/testnet/tx/dd63d915b80632ba8650e6bcf10db74b113ce82baedfaffb10feac3865733279) |
+| "1,5" typed as the amount | 1.5 XLM. It was 15 before | [`039f75f6d7a51259a2ef5ae0afa110fb8a1dd5d85f49d290eccee231031de31e`](https://stellar.expert/explorer/testnet/tx/039f75f6d7a51259a2ef5ae0afa110fb8a1dd5d85f49d290eccee231031de31e) |
+
+Not tried from Send with a real payment: EURC, and a scanned QR.
+
 ## What it does not do
 
 **There is no shared Veil contract.** "One contract, a million deposit addresses"
@@ -221,10 +311,10 @@ passkey.
 ## Limits
 
 - **Testnet only.** `DEPOSITS_ON_MAINNET` in `lib/depositsOpen.ts` is false. On
-  mainnet Receive has no such row, `/receive/addresses` offers the test network,
-  and a pay link for mainnet is refused. Protocol 30 is live on mainnet too; it is
-  closed because few wallets can pay such an address yet, and it has not been tried
-  with real money.
+  mainnet Receive has no such row, `/receive/addresses` shows the example and
+  offers the test network, and a pay link for mainnet is refused. Protocol 30 is
+  live on mainnet too; it is closed because few wallets can pay such an address
+  yet, and it has not been tried with real money.
 - **About 7 days.** The network's RPC forgets events after about a week. Veil
   keeps what it has seen on the device, so opening Home or the list once a week is
   enough. What came in while nobody looked for longer is in the wallet, without its
@@ -239,7 +329,7 @@ passkey.
   own: [`23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b`](https://stellar.expert/explorer/testnet/tx/23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b). The money is in the wallet, without a name.
 - **5,000 payments** a wallet are kept on the device. Anybody can send crumbs, so when
   there are more, the smallest ones to numbers that are not on the list go first.
-- **The pay page forgets a payment of its own when it is loaded again.** Until the
+- **The pay page forgets a payment with test money when it is loaded again.** Until the
   network shows that payment, a few seconds, it offers to pay once more. It never
   pays by itself.
 - **The test network starts again now and then**, and then the links above go

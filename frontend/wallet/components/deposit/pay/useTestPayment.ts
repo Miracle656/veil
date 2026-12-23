@@ -8,9 +8,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { PayRequest } from '@/lib/depositAddresses'
+import { outcomeOf } from '@/lib/depositsPaid'
 import { NETWORKS } from '@/lib/network'
 import { payWithTestMoney, testMoneyFor, type TestMoney, type TestPayStep } from '@/lib/payWithTestMoney'
-import { ask, wait } from '@/lib/rpcAsk'
+import { wait } from '@/lib/rpcAsk'
 import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 
 import type { Payments } from './usePayments'
@@ -31,20 +32,6 @@ export type TestPayment =
   /** Known not to have gone through. */
   | { is: 'failed'; why: string }
 
-/** What became of a transaction that nobody confirmed. Null while that cannot be said. */
-async function outcomeOf(url: string, hash: string, until: number, signal: AbortSignal): Promise<'paid' | 'refused' | 'too late' | null> {
-  try {
-    // Its envelope is left alone: it holds the W address, which the Stellar SDK cannot read.
-    const { status, latestLedgerCloseTime } = (await ask(url, 'getTransaction', { hash }, signal)) as { status?: unknown; latestLedgerCloseTime?: unknown }
-    if (status === 'SUCCESS') return 'paid'
-    if (status === 'FAILED') return 'refused'
-    // By the network's own clock, not this device's, which can be wrong.
-    return status === 'NOT_FOUND' && Number(latestLedgerCloseTime) > until ? 'too late' : null
-  } catch {
-    return null
-  }
-}
-
 export interface TestPay {
   now: TestPayment
   /** What the button would pay. Undefined while that is asked, null when there is no button. */
@@ -58,7 +45,7 @@ export interface TestPay {
 
 export function useTestPayment(request: PayRequest, { cameIn, look }: Pick<Payments, 'cameIn' | 'look'>): TestPay {
   const { address, network, asset, amount } = request
-  const { networkPassphrase, rpcUrl } = NETWORKS[network]
+  const { networkPassphrase } = NETWORKS[network]
   const already = asset ? (cameIn.totals[asset] ?? 0n) : 0n
   const missing = amount === null ? null : amount > already ? amount - already : 0n
 
@@ -138,7 +125,7 @@ export function useTestPayment(request: PayRequest, { cameIn, look }: Pick<Payme
     const stop = new AbortController()
     void (async () => {
       while (!stop.signal.aborted) {
-        const outcome = await outcomeOf(rpcUrl, now.hash, now.until, stop.signal)
+        const outcome = await outcomeOf(network, now.hash, now.until, stop.signal)
         if (stop.signal.aborted) return
         if (outcome === 'paid') return setNow({ is: 'arriving', money: now.money, hash: now.hash, late: false })
         if (outcome) {
@@ -149,7 +136,7 @@ export function useTestPayment(request: PayRequest, { cameIn, look }: Pick<Payme
       }
     })()
     return () => stop.abort()
-  }, [now, rpcUrl])
+  }, [now, network])
 
   return { now: arrived ? { is: 'ready' } : now, money, missing, own: own.current, pay: () => void pay() }
 }

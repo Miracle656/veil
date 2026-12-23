@@ -254,12 +254,17 @@ export function takeOffDepositAddress(wallet: string, id: string): ChangedList {
  * name for it is not in it.
  */
 export function payLink(entry: DepositAddress, origin: string): string {
-  const query = new URLSearchParams({ n: getNetworkName() })
-  if (entry.asset) query.set('asset', entry.asset)
-  if (entry.amount !== null) query.set('amount', formatUnits(entry.amount))
-  if (entry.note) query.set('for', entry.note)
-  if (entry.fromLedger !== null) query.set('from', String(entry.fromLedger))
-  return `${origin}/pay/${entry.address}?${query}`
+  return `${origin}/pay/${entry.address}?${payQuery({ ...entry, network: getNetworkName() })}`
+}
+
+/** What readPayLink reads, written: for a pay link, and for Send (lib/depositToPay.ts). */
+export function payQuery({ network, asset, amount, note, fromLedger }: Pick<PayRequest, 'network' | 'asset' | 'amount' | 'note' | 'fromLedger'>): URLSearchParams {
+  const query = new URLSearchParams({ n: network })
+  if (asset) query.set('asset', asset)
+  if (amount !== null) query.set('amount', formatUnits(amount))
+  if (note) query.set('for', note)
+  if (fromLedger !== null) query.set('from', String(fromLedger))
+  return query
 }
 
 export interface PayRequest extends AskedFor {
@@ -276,6 +281,9 @@ export interface PayRequest extends AskedFor {
   fromLedger: number | null
 }
 
+/** All that a pay link says, by name. */
+const LINK_NAMES = ['n', 'asset', 'amount', 'for', 'from']
+
 /**
  * Reads a pay link's address and query, which anybody can write. What decides
  * where the money goes or how much is refused when it is not exactly right:
@@ -289,8 +297,12 @@ export function readPayLink(address: string, query: URLSearchParams | string): P
   const muxed = decodeMuxedContract(address)
   if (!muxed || muxed.id === 0n) return refuse('The address in this link is not right. Ask for the link again.')
 
+  // A name that was damaged on the way ("&amp;amount=5", "Amount=5") would be left out, and the payer not told what was asked for.
+  if ([...params.keys()].some((name) => !LINK_NAMES.includes(name) && LINK_NAMES.includes(name.toLowerCase().replace(/^(amp;)+/, '')))) {
+    return refuse('This link is not right. Ask for it again.')
+  }
   // Said twice, a thing could be read one way here and another way elsewhere.
-  if (['n', 'asset', 'amount', 'for', 'from'].some((name) => params.getAll(name).length > 1)) {
+  if (LINK_NAMES.some((name) => params.getAll(name).length > 1)) {
     return refuse('This link says the same thing twice. Ask for it again.')
   }
 

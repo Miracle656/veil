@@ -23,7 +23,9 @@ before you assess or change any of that work.
   link to, `app/pay/[address]`, are testnet only: `lib/depositsOpen.ts` is the one
   line that decides (`docs/DEPOSIT_ADDRESSES.md`). Never give a W address, or a
   transaction that holds one, to the Stellar SDK: version 14 throws on it. Use
-  `@veil/muxed-contract` and plain RPC questions (`lib/rpcAsk.ts`).
+  `@veil/muxed-contract` and plain RPC questions (`lib/rpcAsk.ts`). Paying one, from
+  Send or from the pay page, is `lib/muxedPayment.ts`, which signs for testnet alone.
+  `lib/depositsPaid.ts` keeps one from being paid twice while it is not confirmed.
 - `frontend/wallet/lib/defiTour.ts`: the words of the DeFi tour, which starts
   the first time somebody switches to DeFi, and from "Show me around". Its stops
   point at `data-tour` attributes: keep them when you change those screens. A

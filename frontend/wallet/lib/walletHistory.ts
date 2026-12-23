@@ -13,6 +13,7 @@
  * phone read operations.
  */
 import type { TxRecord } from '@/components/TxDetailSheet'
+import { encodeMuxedContract } from '@veil/muxed-contract'
 
 /** How many operations to ask Horizon for per page. Many yield no row. */
 export const HISTORY_PAGE_SIZE = 100
@@ -25,6 +26,8 @@ export interface BalanceChange {
   from?: string
   to?: string
   amount?: string
+  /** The number of the deposit address (W…) that was paid. `to` is then its plain contract. */
+  destination_muxed_id?: string
 }
 
 /** The fields of a Horizon operation record this file reads. */
@@ -58,6 +61,17 @@ function assetOf(type: string | undefined, code: string | undefined): string {
 function seconds(createdAt: string): number {
   const ms = new Date(createdAt).getTime()
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
+}
+
+/** Who a payment went to: the deposit address it was sent to, where Horizon names its number, and not the wallet behind it. */
+function paidTo({ to, destination_muxed_id: id }: BalanceChange): string | undefined {
+  if (!to || !id || !/^[1-9]\d*$/.test(id)) return to
+  try {
+    return encodeMuxedContract(to, BigInt(id))
+  } catch {
+    // An account, whose payments carry such a number as well.
+    return to
+  }
 }
 
 type Base = Pick<TxRecord, 'id' | 'timestamp' | 'hash'>
@@ -94,7 +108,7 @@ function invocationToRecord(changes: BalanceChange[], mine: Set<string>, base: B
       type: 'sent',
       amount: c.amount ?? '0',
       asset: assetOf(c.asset_type, c.asset_code),
-      counterparty: c.to ?? 'unknown',
+      counterparty: paidTo(c) ?? 'unknown',
     }
   }
   if (received.length > 0) {

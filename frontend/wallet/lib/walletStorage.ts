@@ -1,5 +1,6 @@
 import { forgetBlendDeposits } from './blendDeposits'
 import { forgetDeposits } from './depositsKept'
+import { forgetDepositsPaid } from './depositsPaid'
 import { forgetHome } from './homeSnapshot'
 import { WALLET_KEYS, getNetworkName, namespaceKey, namespacedStorageAdapter } from './network'
 import { forgetAllUnfinished } from './unfinishedTransfers'
@@ -100,6 +101,7 @@ export function clearActiveNetworkWallet(): void {
   forgetHome()
   forgetBlendDeposits()
   forgetDeposits()
+  forgetDepositsPaid()
   forgetAllUnfinished()
   for (const key of WALLET_KEYS) {
     walletLocal.removeItem(key)

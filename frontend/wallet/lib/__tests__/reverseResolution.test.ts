@@ -93,6 +93,12 @@ describe('Reverse Federation Resolution (Issue #1076)', () => {
     expect(name).toBeNull()
   })
 
+  it('does not ask for the name of a deposit address, which has none', async () => {
+    const ask = jest.fn()
+    expect(await resolveReverseName(`W${'A'.repeat(68)}`, { fetchImpl: ask as unknown as typeof fetch })).toBeNull()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
   it('reflects name changes on token transfer after cache expiry or invalidation', async () => {
     let currentName = 'jack*useveilapp.xyz'
     const mockFetch = jest.fn(async () => {

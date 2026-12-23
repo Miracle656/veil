@@ -22,6 +22,7 @@ import { peekFeePayerAddress } from '@/lib/feePayer'
 import { walletSession } from '@/lib/walletStorage'
 import { refreshActivity } from '@/lib/homeRefresh'
 import { homeOf } from '@/lib/homeSnapshot'
+import { decodeMuxedContract } from '@veil/muxed-contract'
 import { StellarIdenticon } from '@/components/StellarIdenticon'
 import { useReverseName } from '@/hooks/useReverseName'
 import { formatTxAmount } from '@/lib/formatTxAmount'
@@ -65,7 +66,8 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
       onClick={onSelect}
     >
       <span style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-        <StellarIdenticon address={tx.counterparty} />
+        {/* A deposit address (W…) has the picture of the wallet it pays. */}
+        <StellarIdenticon address={decodeMuxedContract(tx.counterparty)?.contract ?? tx.counterparty} />
         <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
           <span style={{ fontSize: '14px', fontWeight: 500, overflowWrap: 'anywhere' }}>{tx.deposit ?? label(tx)}</span>
           <span className="vw-meta">{tx.deposit && 'From '}{displayParty}</span>

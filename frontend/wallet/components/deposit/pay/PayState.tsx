@@ -6,6 +6,7 @@ import { Check } from 'lucide-react'
 
 import { Stage, TxLink } from '@/components/ui/Job'
 import type { PayRequest } from '@/lib/depositAddresses'
+import type { PaidDeposit } from '@/lib/depositsPaid'
 import type { MuxedDeposit } from '@/lib/muxedDeposits'
 import type { TestPayStep } from '@/lib/payWithTestMoney'
 
@@ -13,6 +14,7 @@ import type { Payments } from './usePayments'
 import type { TestPay, TestPayment } from './useTestPayment'
 import { CameInList } from '../CameInList'
 import { asksFor, figure, money, moneyOf } from '../words'
+import { VEIL } from './WaysToPay'
 import { NETWORK_WORDS } from './words'
 
 /** What is asked for, in the page's first figures. */
@@ -115,7 +117,13 @@ interface View {
   part: ReactNode
 }
 
-export function PayState({ request, payments, test }: { request: PayRequest; payments: Payments; test: TestPay }) {
+export function PayState({ request, payments, test, sent }: {
+  request: PayRequest
+  payments: Payments
+  test: TestPay
+  /** A payment from the visitor's own Send that this page has not seen come in. Nothing else is offered until it has, or until it cannot any more. */
+  sent: PaidDeposit | null
+}) {
   const { cameIn, checked, trouble, forgotten, resting, look } = payments
   const { money: offer, missing, now, own } = test
 
@@ -128,8 +136,13 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
     what()
   }
 
+  // The button itself is further down, below a phone's first screen.
+  const withVeil = <p><a href={`#${VEIL}`} className="veil-link">Have a Veil wallet? Pay with it</a></p>
   const pay = offer === null ? (
-    noButton(request) && <p className="veil-small">{noButton(request)}</p>
+    <>
+      {noButton(request) && <p className="veil-small">{noButton(request)}</p>}
+      {withVeil}
+    </>
   ) : (
     <>
       <button type="button" className="veil-btn" onClick={press(test.pay)} disabled={!offer}>
@@ -140,6 +153,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
           ? `This page makes a new test account, and it pays ${money(offer.amount, offer.asset)}. You need no wallet, and it costs nothing.`
           : 'Asking the test network what a test account can pay…'}
       </p>
+      {withVeil}
     </>
   )
 
@@ -215,6 +229,24 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
 
     const { state, totals, deposits } = cameIn
     const open = request.amount === null
+    if (sent && (open || (state !== 'paid' && state !== 'over'))) {
+      return {
+        name: sent.is === 'landed' ? 'went through' : 'in doubt',
+        said: sent.is === 'landed' ? 'Your payment went through.' : 'Your payment is not confirmed yet.',
+        part: (
+          <Stage is="wait" title={sent.is === 'landed' ? 'Your payment went through' : 'Your payment is not confirmed yet'} amount={figure(sent.amount)} unit={sent.asset}>
+            <p className="veil-text">
+              You sent {money(sent.amount, sent.asset)} to this address a moment ago.{' '}
+              {sent.is === 'landed'
+                ? 'It went through, and this page has not seen it come in yet. It keeps looking. You need not pay again.'
+                : 'The network has not said yet what became of it. This page is finding out, which can take two minutes. Until then, do not pay again.'}
+            </p>
+            <p><TxLink hash={sent.hash} network={request.network} /></p>
+            <Asked request={request} />
+          </Stage>
+        ),
+      }
+    }
     // Where more can always come, a payment of this page that failed is still said.
     if ((state === 'paid' || state === 'over') && !(open && test.is === 'failed')) {
       const came = Object.entries(totals) as [MuxedDeposit['asset'], bigint][]

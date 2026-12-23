@@ -2,15 +2,18 @@
 
 import { openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
 import { recentlyPaid } from '@/lib/recentlyPaid'
-import { inclusionFee } from '@/lib/fees'
+import { freeForCall, inclusionFee } from '@/lib/fees'
 import { maxSendable as libMaxSendable } from '@/lib/sendable'
 import { Pending, TokenIcon } from '@/components/ui/primitives'
 import { Job, Stage, TxLink, WholeAddress } from '@/components/ui/Job'
 import { Shout } from '@/components/defi/Shout'
 import { AssetMenu } from '@/components/AssetMenu'
 import { useContacts } from '@/components/useContacts'
-import { ChevronDown } from 'lucide-react'
-import { useState, useEffect, useRef } from 'react'
+import { useAlreadyPaid, useDepositsPaid } from '@/hooks/useDepositsPaid'
+import { AskedRows, Careful, DepositElsewhere, DepositTo, WhoseWallet } from '@/components/deposit/SendTo'
+import { figure } from '@/components/deposit/words'
+import { ArrowUpRight, ChevronDown } from 'lucide-react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { resolveFederation } from '@/lib/federation'
@@ -43,6 +46,10 @@ import { spendableNativeXlm } from '@/lib/reserves'
 import { CONTRACT_MEMO_MESSAGE, validateMemoText } from '@/lib/memo'
 
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
+import { depositsAreOpen, readAmount, type DepositAsset, type Refused } from '@/lib/depositAddresses'
+import { asDepositAsset, issuerOf, payPath, readDeposit, readDepositAddress, readDepositLink, readHandOver, toPay, type DepositRequest } from '@/lib/depositToPay'
+import { payDepositAddress, type Money } from '@/lib/muxedPayment'
+import { formatUnits } from '@/lib/yield/units'
 import { beginTx, endTx } from '@/lib/txState'
 import { takeLinkOut } from '@/lib/linkInAddress'
 import { assembleCall, signCall } from '@veil/testnet-fees'
@@ -94,13 +101,43 @@ function assetKey(a: WalletAsset): string {
   return a.issuer ? `${a.code}:${a.issuer}` : a.code
 }
 
-/** The page's assets carry the reserve-adjusted figure; the arithmetic lives in lib. */
-function maxSendable(asset: WalletAsset): number {
-  return libMaxSendable(asset, inclusionFee())
+/** An amount as it is typed (".5", "5."), in smallest units and exactly. Null when it is not one that can be paid. */
+const unitsOf = (typed: string) => readAmount(typed.trim().replace(/^\./, '0.').replace(/\.$/, ''))
+
+/**
+ * What is typed as an amount, with a comma for the decimals as many people write
+ * them. "1,000" pasted in one piece can be a thousand or one, so it stays as it
+ * is, and the form asks for it in numbers. Nothing else is changed or left out.
+ */
+const typedAmount = (text: string) => {
+  const typed = text.trim()
+  return /^\d*,\d*$/.test(typed) && !/,\d{3}$/.test(typed) ? typed.replace(',', '.') : typed
 }
 
+/** A payment to a deposit address, as it was put before the person. This, and not the form, is what is signed. */
+interface Reviewed extends Money {
+  to: DepositRequest
+  asked: DepositRequest | null
+}
+
+/** The page's assets carry the reserve-adjusted figure; the arithmetic lives in lib. */
+function maxSendable(asset: WalletAsset, setAside: number): number {
+  return Math.max(0, libMaxSendable(asset, inclusionFee()) - (asset.issuer ? 0 : setAside))
+}
+
+/** For the scanner: also one that is refused, so that the form can say why. */
+const depositScan = { is: (value: string) => readDeposit(value) !== null, name: 'a deposit address (W...), its pay link' }
+
 /** What it draws depends on the network, which the server cannot know. */
-export default onceOnNetwork(SendPage, <h1 className="sr-only">Send</h1>)
+export default onceOnNetwork(
+  SendPage,
+  // On a slow phone this is what somebody looks at for some seconds after "Pay with Veil".
+  <Job title={<Shout lines={['Send', 'money *']} thing="card" />} step="opening">
+    <Stage is="wait" title="Opening Send">
+      <p className="veil-text">One moment, please.</p>
+    </Stage>
+  </Job>,
+)
 
 function SendPage() {
   const router = useRouter()
@@ -125,6 +162,8 @@ function SendPage() {
     }
 
     let active = true
+    // Not the address of the name that was here before, while this one is looked up.
+    setResolvedAddress(null)
     setIsResolvingName(true)
     setNameResolutionError(null)
 
@@ -161,8 +200,17 @@ function SendPage() {
    * the same figure in XLM, twice.
    */
   const [assetLocked, setAssetLocked]       = useState(false)
+  /** The last pay link of a deposit address that was filled in. It counts while its address is the one to pay. */
+  const [depositAsked, setDepositAsked]     = useState<DepositRequest | null>(null)
+  /** The asset it asks for, until the person picks one themselves. Nothing can be paid while another one is chosen. */
+  const [depositIn, setDepositIn]           = useState<DepositAsset | null>(null)
+  /** A pay link for the test network, opened on mainnet. */
+  const [elsewhere, setElsewhere]           = useState<DepositRequest | null>(null)
+  const [linkError, setLinkError]           = useState<string | null>(null)
+  const [reviewed, setReviewed]             = useState<Reviewed | null>(null)
   /** Why the last payment request was refused, in words (#791). */
   const [requestError, setRequestError]     = useState<string | null>(null)
+  const formHeading = useRef<HTMLHeadingElement>(null)
   /**
    * SEP-7 `memo_type` for the memo above. A memo of the wrong type is credited
    * by nobody, so the type travels with the value rather than being assumed
@@ -176,8 +224,6 @@ function SendPage() {
    */
   const memoIsText = !memoType || String(memoType).toUpperCase().replace(/^MEMO_/, '') === 'TEXT'
   const memoLengthError = memoIsText ? validateMemoText(memo) : null
-  /** What the memo field shows: the first reason the memo cannot be sent, if any. */
-  const memoFieldError = memo ? memoProblem() : null
 
   /**
    * Prefill from the query string, so another screen can hand off a payment it
@@ -195,6 +241,13 @@ function SendPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const q = new URLSearchParams(window.location.search)
+    // To a deposit address (W…): all of it is read at once, or none of it is used.
+    const handedOver = readHandOver(q)
+    if (handedOver) {
+      if (fillInDeposit(handedOver, setRequestError)) formHeading.current?.focus({ preventScroll: true })
+      setMemo(q.get('memo') ?? '')
+      return
+    }
     const code = q.get('asset') ?? undefined
     const issuer = q.get('issuer') ?? undefined
     if (code || issuer) {
@@ -211,10 +264,15 @@ function SendPage() {
     const mt = ['text', 'id', 'hash', 'return'].includes(normalizedMt)
       ? normalizedMt
       : null
-    if (to) setRecipient(to)
+    if (to) {
+      setRecipient(to)
+      // They came from another page, and the menu stands between them and the payment.
+      formHeading.current?.focus({ preventScroll: true })
+    }
     if (amt) setAmount(amt)
     if (m) setMemo(m)
     if (m && mt) setMemoType(mt)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // TODO(#1003): remove platform limitation check when multi-origin contract ships
   useEffect(() => {
@@ -396,6 +454,40 @@ function SendPage() {
     }
   }, [router, balancesNonce])
 
+  const destination = resolvedAddress ?? recipient
+  /** The deposit address (W…) that is to be paid, why it cannot be, or null for any other address. */
+  const deposit = useMemo(() => readDepositAddress(destination), [destination])
+  const depositRequest = depositAsked?.address === destination ? depositAsked : null
+  /** What this browser sent to it a moment ago, and what had come in for the link before. */
+  const paidBefore = useDepositsPaid(deposit?.ok && step !== 'signing' ? deposit.address : null, getNetworkName())
+  const doubt = paidBefore.find(({ is }) => is === 'sent') ?? null
+  const already = useAlreadyPaid(depositRequest)
+  /** Set aside while a contract is paid. Nothing is while the address is not known. */
+  const setAside = deposit?.ok || destination.startsWith('C') ? freeForCall() : 0
+  const sendingNow = useRef(false)
+
+  // Some of it came in already: the rest is filled in, unless another amount was typed.
+  useEffect(() => {
+    if (!depositAsked || !already || already === 'unknown' || already.state !== 'part') return
+    const rest = depositAsked.amount! - already.totals[depositAsked.asset!]!
+    const before = formatUnits(toPay(depositAsked)!)
+    if (rest === depositAsked.rest) return
+    setDepositAsked({ ...depositAsked, rest })
+    setAmount((typed) => (typed === before ? formatUnits(rest) : typed))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [already])
+
+  // The one that was in doubt is found, or can no longer go through.
+  useEffect(() => {
+    if (step !== 'unconfirmed' || !reviewed || !txHash) return
+    const it = paidBefore.find(({ hash }) => hash === txHash)
+    if (it?.is === 'landed') setStep('done')
+    if (it?.is === 'gone') {
+      setErrorMsg('The test network did not take this payment, and it can no longer go through. Nothing was paid.')
+      setStep('error')
+    }
+  }, [step, reviewed, txHash, paidBefore])
+
   const walletOffer = walletBalanceToOffer(selectedAsset, walletHeld, amount)
 
   async function handleMoveFromWallet(asset: IssuedWalletAsset) {
@@ -455,12 +547,76 @@ function SendPage() {
     setAssets(prev => [...prev, unheld])
   }, [assets, requestedAsset])
 
+  // The same for the asset a pay link asks for, which can be XLM. A list that is read again keeps to it.
+  useEffect(() => {
+    if (!depositIn || assets.length === 0) return
+    const issuer = issuerOf(depositIn)
+    const match = assets.find((a) => a.code === depositIn && a.issuer === issuer)
+    if (match) { setSelectedAsset(match); return }
+    setAssets((prev) => [...prev, {
+      code: depositIn,
+      issuer,
+      contractId: new Asset(depositIn, issuer!).contractId(network.networkPassphrase),
+      balance: '0',
+    }])
+  }, [assets, depositIn])
+
+  /** The link that was filled in is not what is paid now: its amount goes with it, and one that was typed stays. */
+  function leaveLink() {
+    const asks = depositAsked && toPay(depositAsked)
+    if (asks !== null) setAmount((typed) => (typed === formatUnits(asks) ? '' : typed))
+    setDepositAsked(null)
+    if (!assetLocked) setDepositIn(null)
+  }
+
+  /** Another recipient, from a list or typed. */
+  function payTo(address: string) {
+    if (address !== recipient) leaveLink()
+    setRecipient(address)
+    setRequestError(null)
+    setLinkError(null)
+    setElsewhere(null)
+  }
+
+  /**
+   * Fill in a deposit address, with what its link asks for. One that is refused,
+   * or for the other network, fills in nothing. True when it was filled in.
+   */
+  function fillInDeposit(read: DepositRequest | Refused, refusedBecause: (reason: string) => void): boolean {
+    setElsewhere(null)
+    setLinkError(null)
+    setRequestError(null)
+    if (!read.ok) { leaveLink(); refusedBecause(read.reason); return false }
+    if (read.network !== getNetworkName()) { leaveLink(); setElsewhere(read); return false }
+    const asks = toPay(read)
+    const before = depositAsked && toPay(depositAsked)
+    setRecipient(read.address)
+    // An amount that was typed stays when the link asks for none. One that an earlier link asked for does not.
+    setAmount((typed) => (asks !== null ? formatUnits(asks) : before && typed === formatUnits(before) ? '' : typed))
+    setDepositAsked(read)
+    // A cash-out keeps to its own asset, whatever is asked for here.
+    if (!assetLocked) {
+      setRequestedAsset(null)
+      setDepositIn(read.asset)
+    }
+    if (read.locked) {
+      const issuer = issuerOf(read.asset!)
+      setAssetLocked(true)
+      setRequestedAsset(issuer ? { code: read.asset!, issuer } : null)
+    }
+    return true
+  }
+
   /**
    * Apply a scanned or uploaded QR value: a bare address, or a SEP-7 request
    * whose asset must resolve to an exact `code:issuer`. A refused request fills
    * in nothing — not even the address — and says why.
    */
   function applyPaymentRequest(value: string): boolean {
+    const toDeposit = readDeposit(value)
+    if (toDeposit) return fillInDeposit(toDeposit, setRequestError)
+    setElsewhere(null)
+    setLinkError(null)
     const read = readPaymentRequest(value, getNetworkName(), assets)
     if (!read.ok) {
       setRequestError(read.reason)
@@ -468,6 +624,7 @@ function SendPage() {
     }
     setRequestError(null)
     const { prefill } = read
+    leaveLink()
     setRecipient(prefill.destination)
     if (prefill.amount) setAmount(prefill.amount)
     if (prefill.memo) {
@@ -534,16 +691,35 @@ function SendPage() {
 
   function memoProblem(): string | null {
     if (!memo.trim()) return null
-    return (resolvedAddress ?? recipient).startsWith('C') ? CONTRACT_MEMO_MESSAGE : validateMemo(memo, memoType)
+    const to = resolvedAddress ?? recipient
+    if (to.startsWith('W') && connectMemoLocked) {
+      return `${connectAppName ?? 'The app'} asked for another payment, and finds it by this memo. A deposit address (W…) cannot carry one. Pay the address that was asked for, or open Send by itself to pay this one.`
+    }
+    if (to.startsWith('W')) return 'A payment to a deposit address (W…) cannot carry a memo. The address itself says who paid. Take the memo out to pay it.'
+    return to.startsWith('C') ? CONTRACT_MEMO_MESSAGE : validateMemo(memo, memoType)
+  }
+
+  /** What the form pays a deposit address, or null while it cannot. The asset and the amount are exact, and nothing is made up for one that is missing. */
+  function depositToReview(): Reviewed | null {
+    const asset = selectedAsset && asDepositAsset(selectedAsset)
+    const units = unitsOf(amount)
+    if (!deposit?.ok || !depositsAreOpen() || !asset || units === null) return null
+    // Paid again now, it could be paid twice.
+    if (doubt) return null
+    if (depositIn && depositIn !== asset) return null
+    // What was read last time may be old. The network then says whether there is enough.
+    if (unread === null && Number(amount) > maxSendable(selectedAsset, setAside)) return null
+    return { to: deposit, asked: depositRequest, asset, amount: units }
   }
 
   function validateForm(): boolean {
+    if (deposit) return depositToReview() !== null && !lockedAssetMismatch() && memoProblem() === null
     const isFederated = recipient.trim().includes('*')
     const validAddress = isFederated
       ? Boolean(resolvedAddress)
       : (recipient.startsWith('G') || recipient.startsWith('C')) && recipient.length === 56
     if (!validAddress) return false
-    if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) return false
+    if (unitsOf(amount) === null) return false
     if (!selectedAsset) return false
     if (lockedAssetMismatch()) return false
     if (memoProblem() !== null) return false
@@ -563,6 +739,9 @@ function SendPage() {
   }
 
   async function handleSend() {
+    // Two presses can come before the first is drawn.
+    if (sendingNow.current) return
+    sendingNow.current = true
     beginTx()
     const link = takeLinkOut()
     const asked = connectTold ? null : connectPay
@@ -616,9 +795,16 @@ function SendPage() {
       }
 
       const horizonServer = new Server(network.horizonUrl)
-      const destination = resolvedAddress ?? recipient
 
-      if (destination.startsWith('G') && destination.length === 56) {
+      if (reviewed) {
+        const hash = await payDepositAddress({
+          network: getNetworkName(), address: reviewed.to.address, asset: reviewed.asset, amount: reviewed.amount,
+          key: feePayerKp, onSending: sending,
+        })
+        setPaidFrom(feePayerKp.publicKey())
+        setTxHash(hash)
+        // The spending account paid. The wallet's own contract signed nothing, so nothing was linked to this website.
+      } else if (destination.startsWith('G') && destination.length === 56) {
         const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
         const builder = new TransactionBuilder(account, {
           fee: inclusionFee(),
@@ -746,26 +932,34 @@ function SendPage() {
       setErrorMsg(horizonErrorMessage(err) ?? passkeyErrorMessage(err))
       setStep('error')
     } finally {
+      sendingNow.current = false
       endTx()
       link.release()
     }
   }
 
-  const amtNum = parseFloat(amount)
+  /** What the memo field shows: the first reason the memo cannot be sent, if any. */
+  const memoFieldError = memo ? memoProblem() : null
+  /** NaN for what is not an amount: "1 000" is not 1. */
+  const amtNum = unitsOf(amount) === null ? NaN : Number(amount)
   const unitUsd = selectedAsset ? (prices[assetKey(selectedAsset)] ?? null) : null
   const worth =
     unitUsd != null && Number.isFinite(amtNum) && amtNum > 0
       ? `≈ ${formatFiat(amtNum * unitUsd, currencyCode, fxRate)}`
       : ''
-  const feeXlm = formatTxAmount((Number(inclusionFee()) / 10_000_000).toFixed(7))
+  const bid = formatTxAmount((Number(inclusionFee()) / 10_000_000).toFixed(7))
 
-  const code = selectedAsset?.code ?? ''
+  /** From the check on, what was put before the person. The form behind it can still change: its balances are read again. */
+  const paying = step === 'form' ? null : reviewed
+  // What a contract is paid is mostly for what it stores, which Stellar works out as it is sent. What it took on testnet on 23 December 2026: 0.0007 to 0.0163 XLM.
+  const feeSaid = setAside > 0 ? 'Usually less than 0.02 XLM' : `${bid} XLM`
+  const code = paying?.asset ?? selectedAsset?.code ?? ''
+  const said = paying ? figure(paying.amount) : formatTxAmount(amount)
   const held = selectedAsset ? parseFloat(selectedAsset.balance) : 0
-  const most = selectedAsset ? maxSendable(selectedAsset) : 0
-  const issuer = selectedAsset?.issuer ?? null
+  const most = selectedAsset ? maxSendable(selectedAsset, setAside) : 0
+  const issuer = paying ? issuerOf(paying.asset) : selectedAsset?.issuer ?? null
   const issuerName = issuer ? getRegisteredAsset(code, issuer)?.issuerName ?? null : null
   const canPickAsset = !assetLocked && assets.length > 1
-  const destination = resolvedAddress ?? recipient
   /** Who is being paid, where there is more to call them than their address. */
   const payee = recipient.includes('*') ? recipient : contacts.find((c) => c.address === destination)?.name ?? null
 
@@ -774,6 +968,10 @@ function SendPage() {
   function sendShare(part: number) {
     if (selectedAsset) setAmount((Math.floor(most * part * 1e7) / 1e7).toFixed(7).replace(/\.?0+$/, ''))
   }
+
+  /** What the person calls the wallet behind a deposit address. */
+  const behind = deposit?.ok ? contacts.find((c) => c.address === deposit.contract)?.name : undefined
+  const notInThis = deposit?.ok && selectedAsset && !asDepositAsset(selectedAsset)
 
   const paysIn = selectedAsset ? (
     <>
@@ -797,16 +995,20 @@ function SendPage() {
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
-        if (validateForm()) setStep('confirm')
+        if (!validateForm()) return
+        setReviewed(deposit ? depositToReview() : null)
+        setStep('confirm')
       }}
     >
-      <h2 className="sr-only">Your payment</h2>
+      <h2 ref={formHeading} tabIndex={-1} className="sr-only">Your payment</h2>
       {askedFor}
       {requestError && (
         <p role="alert" className="veil-error">
           Payment request refused. {requestError}
         </p>
       )}
+
+      {elsewhere && <DepositElsewhere request={elsewhere} />}
 
       {walletOffer && (
         <div className="veil-note grid justify-items-start gap-3">
@@ -855,7 +1057,10 @@ function SendPage() {
                 selectedKey={selectedAsset ? assetKey(selectedAsset) : null}
                 onSelect={(option) => {
                   const picked = assets.find((a) => assetKey(a) === option.key)
-                  if (picked) setSelectedAsset(picked)
+                  if (picked) {
+                    setSelectedAsset(picked)
+                    setDepositIn(null)
+                  }
                 }}
                 onClose={() => setShowAssets(false)}
               />
@@ -866,13 +1071,12 @@ function SendPage() {
           <input
             id="send-amount"
             className="veil-amount"
-            type="number"
+            type="text"
+            autoComplete="off"
             inputMode="decimal"
             placeholder="0"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            min="0"
-            step="0.0000001"
+            onChange={(e) => setAmount(typedAmount(e.target.value))}
             aria-label={`Amount in ${code || 'asset'}`}
           />
         </div>
@@ -900,14 +1104,25 @@ function SendPage() {
             </button>
           ))}
         </div>
-        {most > 0 && amtNum > most && (
+        {selectedAsset && (most > 0 || ((deposit || setAside > 0) && unread === null)) && amtNum > most && (
           <p role="alert" className="veil-error mt-3">
-            That is more than you can send.
+            {most > 0 || held > 0 ? 'That is more than you can send.' : `You have no ${code} to send. Choose another asset, or get some ${code} first.`}
+          </p>
+        )}
+        {amount !== '' && Number(amount) !== 0 && !/^[0.]*$/.test(amount) && unitsOf(amount) === null && (
+          <p role="alert" className="veil-error mt-3">
+            Write the amount in numbers, like 12.5, with at most 7 decimals.
+          </p>
+        )}
+        {notInThis && (
+          <p role="alert" className="veil-error mt-3">
+            A deposit address is paid in XLM, USDC or EURC. Choose one of them.
           </p>
         )}
         {held - most > 0.00001 && (
           <p className="veil-hint">
             {formatTxAmount((held - most).toFixed(2))} {code} stays behind for the network&apos;s reserve and fee.
+            {setAside > 0 && ' What the fee does not use comes back.'}
           </p>
         )}
       </div>
@@ -920,12 +1135,18 @@ function SendPage() {
           id="send-recipient"
           className="input-field mono"
           type="text"
-          placeholder="G…, C… or name*domain"
+          placeholder={depositsAreOpen() ? 'Address, link or name*domain' : 'G…, C… or name*domain'}
           value={recipient}
           onChange={(e) => {
-            setRecipient(e.target.value.trim())
+            const text = e.target.value.trim()
+            const payLink = readDepositLink(text)
             setImgError(null)
-            setRequestError(null)
+            // The link itself never stays in the field: its address does, or nothing when it is refused.
+            if (payLink) {
+              if (!fillInDeposit(payLink, setLinkError)) setRecipient('')
+              return
+            }
+            payTo(text)
           }}
           autoCapitalize="none"
           autoComplete="off"
@@ -965,10 +1186,27 @@ function SendPage() {
           )}
           {nameResolutionError && <p className="veil-error mt-2">{nameResolutionError}</p>}
           {imgError && <p className="veil-error mt-2">{imgError}</p>}
+          {linkError && <p className="veil-error mt-2">{linkError}</p>}
+          {deposit && !deposit.ok && <p className="veil-error mt-2">{deposit.reason}</p>}
+          {deposit?.ok && (
+            <DepositTo
+              to={deposit}
+              asked={depositRequest}
+              already={already}
+              doubt={doubt}
+              contact={behind}
+              pays={(() => {
+                const asset = selectedAsset && asDepositAsset(selectedAsset)
+                const units = unitsOf(amount)
+                return asset && units !== null ? { asset, amount: units } : null
+              })()}
+            />
+          )}
         </div>
       </div>
 
-      <div>
+      {/* A deposit address takes no memo, so it is offered none. One that is there already is shown, to be taken out. */}
+      {(!deposit || memo) && <div>
         <label htmlFor="send-memo" className="veil-label">
           Memo (optional)
         </label>
@@ -990,7 +1228,7 @@ function SendPage() {
             {memoFieldError}
           </p>
         )}
-      </div>
+      </div>}
 
       <dl className="veil-rows">
         <div>
@@ -1007,7 +1245,7 @@ function SendPage() {
         )}
         <div>
           <dt>Network fee</dt>
-          <dd>{feeXlm} XLM</dd>
+          <dd>{feeSaid}</dd>
         </div>
       </dl>
 
@@ -1028,7 +1266,7 @@ function SendPage() {
     <Stage
       is="check"
       title="Check it, then sign"
-      amount={formatTxAmount(amount)}
+      amount={said}
       unit={code}
       go={
         <>
@@ -1047,9 +1285,18 @@ function SendPage() {
           <dt>To</dt>
           <dd>
             {payee && <p className="mb-1">{payee}</p>}
-            <WholeAddress value={destination} />
+            <WholeAddress value={paying?.to.address ?? destination} />
           </dd>
         </div>
+        {paying && (
+          <>
+            <div>
+              <dt>The wallet it pays</dt>
+              <dd><WhoseWallet to={paying.to} contact={behind} /></dd>
+            </div>
+            <AskedRows to={paying.to} asked={paying.asked} />
+          </>
+        )}
         {issuer && (
           <div>
             <dt>Issued by</dt>
@@ -1068,7 +1315,7 @@ function SendPage() {
         </div>
         <div>
           <dt>Network fee</dt>
-          <dd>{feeXlm} XLM</dd>
+          <dd>{feeSaid}</dd>
         </div>
         {veilFee !== null && (
           <div>
@@ -1077,8 +1324,14 @@ function SendPage() {
           </div>
         )}
       </dl>
+      {paying && <Careful asked={paying.asked} already={already} pays={paying} />}
+      {paying && setAside > 0 && (
+        <p className="veil-hint">
+          Stellar sets aside about {setAside} XLM for the fee while you pay. What is not used comes back at once.
+        </p>
+      )}
       {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
-      {isFirstSpendNotice && (
+      {isFirstSpendNotice && !paying && (
         <p id="first-spend-limitation-notice" role="note" className="veil-note">
           {FIRST_SPEND_LIMITATION_MESSAGE}
         </p>
@@ -1087,21 +1340,30 @@ function SendPage() {
   )
 
   const wait = txHash ? (
-    <Stage is="wait" title="Sending" amount={formatTxAmount(amount)} unit={code}>
+    <Stage is="wait" title="Sending" amount={said} unit={code}>
       <p className="veil-text">Your payment is on its way. Waiting for Stellar to confirm it.</p>
       <p><TxLink hash={txHash} /></p>
     </Stage>
   ) : (
-    <Stage is="wait" title="Waiting for your passkey" amount={formatTxAmount(amount)} unit={code}>
+    <Stage is="wait" title="Waiting for your passkey" amount={said} unit={code}>
       <p className="veil-text">Approve it, and Veil sends the payment.</p>
     </Stage>
+  )
+
+  // Where the payer and the person who asked both see it come in.
+  const payPageLink = paying && (
+    <p>
+      <a href={payPath(paying.asked ?? paying.to)} target="_blank" rel="noopener" className="veil-link">
+        See it on the pay page <ArrowUpRight size={18} aria-hidden="true" />
+      </a>
+    </p>
   )
 
   const done = (
     <Stage
       is="done"
       title="Sent"
-      amount={formatTxAmount(amount)}
+      amount={said}
       unit={code}
       go={
         connectAppName ? (
@@ -1120,7 +1382,9 @@ function SendPage() {
       }
     >
       <p className="veil-text">To {payee ?? <span className="veil-mono">{shortAddress(destination)}</span>}</p>
+      {paying?.asked?.note && <p className="veil-text">For <q dir="auto">{paying.asked.note}</q></p>}
       {txHash && <p><TxLink hash={txHash} /></p>}
+      {payPageLink}
     </Stage>
   )
 
@@ -1128,7 +1392,7 @@ function SendPage() {
     <Stage
       is="check"
       title="Sent, not confirmed yet"
-      amount={formatTxAmount(amount)}
+      amount={said}
       unit={code}
       go={
         <button
@@ -1150,8 +1414,11 @@ function SendPage() {
       }
     >
       <p className="veil-text">To {payee ?? <span className="veil-mono">{shortAddress(destination)}</span>}</p>
-      <p role="status" className="veil-text">{UNCONFIRMED_MESSAGE}</p>
+      <p role="status" className="veil-text">
+        {paying ? 'The test network has not said yet whether it went through. Veil goes on looking, and says it here. Until then, do not pay it again.' : UNCONFIRMED_MESSAGE}
+      </p>
       {txHash && <p><TxLink hash={txHash} /></p>}
+      {payPageLink}
     </Stage>
   )
 
@@ -1181,9 +1448,10 @@ function SendPage() {
               const name = contacts.find((c) => c.address === address)?.name
               return (
                 <li key={address}>
-                  <button type="button" className="veil-row cursor-pointer" onClick={() => setRecipient(address)}>
+                  <button type="button" className="veil-row cursor-pointer" onClick={() => payTo(address)}>
                     {name && <span className="font-semibold">{name}</span>}
-                    <span className={`veil-mono ${name ? 'text-muted' : ''}`}>{shortAddress(address)}</span>
+                    {address.startsWith('W') && <span className="font-semibold">Deposit address</span>}
+                    <span className={`veil-mono ${name || address.startsWith('W') ? 'text-muted' : ''}`}>{shortAddress(address)}</span>
                   </button>
                 </li>
               )
@@ -1219,13 +1487,14 @@ function SendPage() {
 
       {showPicker && (
         <ContactPicker
-          onSelect={(contact) => { setRecipient(contact.address); setShowPicker(false) }}
+          onSelect={(contact) => { payTo(contact.address); setShowPicker(false) }}
           onClose={() => setShowPicker(false)}
         />
       )}
 
       {showScanner && (
         <QrScanner
+          also={depositScan}
           onScan={(value) => {
             // Close on refusal too: the reason is shown on the form, and a
             // scanner left open would keep re-reading the same bad code.

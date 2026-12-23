@@ -11,7 +11,9 @@ import * as React from 'react'
 
 Object.assign(globalThis, { React })
 
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { StrKey } from '@stellar/stellar-sdk'
+import { encodeMuxedContract } from '@veil/muxed-contract'
 
 // One router for every render, as Next's own is.
 jest.mock('next/navigation', () => {
@@ -93,6 +95,9 @@ import { depositLimits } from '../../lib/yield/open'
 const router = jest.requireMock('next/navigation').useRouter()
 const USDC = { code: 'USDC', issuer: 'GISSUER', balance: '20.0000000' }
 const priced = { quotes: { XLM: { price: 0.1, at: Date.now() }, 'USDC:GISSUER': { price: 1, at: Date.now() } } }
+
+// The payment's own sheet is a <dialog>, which jsdom does not open.
+HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
 
 let visit = 0
 let wallet = ''
@@ -363,6 +368,20 @@ it.each([['Home', Home], ['Activity', ActivityPage]])('%s shows money to a depos
     expect.stringMatching(/^Invoice 104From GAAAAA…AAAAAZ/),
     expect.stringMatching(/^ReceivedGAAAAA…AAAAAZ/),
   ])
+})
+
+// Breaks: the payer's own screens throw at an address the Stellar SDK does not know, or hide who was paid.
+it.each([['Home', Home], ['Activity', ActivityPage]])('%s shows a payment to a deposit address, and all of it when it is opened', async (_page, Page) => {
+  const shop = StrKey.encodeContract(Buffer.alloc(32, 3))
+  const to = encodeMuxedContract(shop, 104n)
+  answer = { parts: { activity: [{ id: 'op-1', type: 'sent', amount: '5.0000000', asset: 'XLM', counterparty: to, timestamp: 1_797_000_000, hash: 'ab'.repeat(32) }] }, complete: true }
+  homeOf(wallet)
+  updateHome(wallet, answer.parts)
+  await open(Page)
+  fireEvent.click(screen.getByRole('button', { name: /^Sent.*5 XLM/ }))
+  const sheet = within(await screen.findByRole('dialog'))
+  expect(sheet.getByText('To').nextElementSibling!.textContent).toBe(to)
+  expect(sheet.getByText('The wallet it pays').nextElementSibling!.textContent).toBe(`${shop.slice(0, 8)}…${shop.slice(-6)}`)
 })
 
 describe('Activity', () => {
