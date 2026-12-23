@@ -36,7 +36,7 @@ import { depositAssets, type AskedFor, type DepositAsset } from './depositAddres
 import { NETWORKS } from './network'
 import { ask, wait } from './rpcAsk'
 import { TX_VALID_SECONDS } from './txValidity'
-import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from './txUnconfirmed'
+import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from './txUnconfirmed'
 import { formatUnits, parseUnits } from './yield/units'
 
 const TESTNET = NETWORKS.testnet
@@ -219,7 +219,7 @@ async function sendAndWait({ hash, envelope }: { hash: string; envelope: string 
     }
     // An answer that got lost on the way is asked for again, and then the first
     // try may be what used the account's number. So its hash is looked up.
-    left = 3
+    left = SEQUENCE_USED_POLLS
     break
   }
   while (Date.now() / 1000 < until + 5) {
@@ -342,7 +342,12 @@ export async function payWithTestMoney(
   const { key, account } = await newTestAccount(signal)
   if (money.asset === 'USDC') {
     onStep?.('buying')
-    await buyTestUsdc(key, account, money.amount, signal)
+    await buyTestUsdc(key, account, money.amount, signal).catch((error) => {
+      // Only the purchase was sent. Its hash must not be taken for the payment's.
+      stopWhenTold(signal)
+      if (!(error instanceof UnconfirmedTransactionError)) throw error
+      throw new Error('The test network did not say whether the test account got its USDC. Nothing was paid. Try again in a moment.')
+    })
   }
   onStep?.('paying')
   const signed = await payment(key, account, address, money, signal)

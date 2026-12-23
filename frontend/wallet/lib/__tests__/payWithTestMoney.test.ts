@@ -29,7 +29,7 @@ import { decodeMuxedContract, encodeMuxedContract } from '@veil/muxed-contract'
 import { depositAssets } from '../depositAddresses'
 import { NETWORKS } from '../network'
 import { payWithTestMoney, signedForTestnet, testMoneyFor, withMuxedRecipient, type TestPayStep } from '../payWithTestMoney'
-import { UnconfirmedTransactionError } from '../txUnconfirmed'
+import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError } from '../txUnconfirmed'
 
 /**
  * What stellar CLI 30.0.1 made on 23 December 2026 of `contract invoke
@@ -353,6 +353,11 @@ describe('paying with test money', () => {
     expect(await pay()).toMatchObject({ asset: 'XLM' })
   })
 
+  it('looks as long for it as the rest of the wallet does', async () => {
+    Object.assign(net, { sent: ['ERROR'], looked: [...Array(SEQUENCE_USED_POLLS - 1).fill('NOT_FOUND'), 'SUCCESS'] })
+    expect(await pay()).toMatchObject({ asset: 'XLM' })
+  })
+
   it('never says that nothing was paid when that is not known', async () => {
     net.sent = ['lost']
     await expect(pay()).rejects.toBeInstanceOf(UnconfirmedTransactionError)
@@ -360,6 +365,24 @@ describe('paying with test money', () => {
     const failure = await pay().catch((error) => error)
     expect(failure).toBeInstanceOf(UnconfirmedTransactionError)
     expect(failure.hash).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('never gives the hash of the purchase for the payment’s', async () => {
+    net.sent = ['lost']
+    const failure = await pay({}, { asset: 'USDC', amount: 50_000_000n }).catch((error) => error)
+    expect(net.transactions.length).toBeGreaterThan(0)
+    expect(failure).not.toBeInstanceOf(UnconfirmedTransactionError)
+    expect(failure).toMatchObject({ name: 'Error', message: expect.stringMatching(/did not say.*Nothing was paid/) })
+  })
+
+  it('is stopped, and not in doubt, when it is told to stop while it buys', async () => {
+    const stop = new AbortController()
+    const real = global.fetch
+    global.fetch = (async (url: string, init: { body?: string }) => {
+      if (init?.body?.includes('sendTransaction')) stop.abort()
+      return real(url, init as never)
+    }) as unknown as typeof fetch
+    await expect(pay({ signal: stop.signal }, { asset: 'USDC', amount: 50_000_000n })).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('sends nothing once it is told to stop', async () => {
