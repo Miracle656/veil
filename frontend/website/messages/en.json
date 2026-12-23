@@ -16,7 +16,8 @@
       "products": "Products",
       "docs": "Docs",
       "menu": "Menu",
-      "close": "Close menu"
+      "close": "Close menu",
+      "main": "Main"
     },
     "action": "Create a wallet",
     "android": "Download for Android",
@@ -194,7 +195,8 @@
       "wrapped": "Stellar Wrapped",
       "privacy": "Privacy Policy",
       "terms": "Terms of Service",
-      "legal": "Veil is a product of Divinity Labs Limited."
+      "legal": "Veil is a product of Divinity Labs Limited.",
+      "legalMenu": "Legal"
     }
   }
 }

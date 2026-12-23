@@ -25,7 +25,7 @@ import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { useTestMoney } from '@/hooks/useTestMoney'
 import { useWalletSetup } from '@/hooks/useWalletSetup'
-import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, getFeePayerMode, keyOnlyHereText, peekFeePayerAddress, peekFeePayerSecret, spendingKeyOnlyHere } from '@/lib/feePayer'
+import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, hasNoPasskeyHere, isFeePayerPrfDowngrade, getFeePayerDiagnostics, getFeePayerMode, keyOnlyHereText, peekFeePayerAddress, peekFeePayerSecret, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
 import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
 import { forgetMoved, updateHome } from '@/lib/homeSnapshot'
@@ -41,7 +41,8 @@ import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { PortfolioSummary } from '@/components/PortfolioSummary'
 import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { listed } from '@/lib/perpsMarkets'
-import { moveAssetToSpending } from '@/lib/moveToSpending'
+import { howItIsApproved, needsWordsAgain } from '@/lib/phraseSigner'
+import { loadSpendingAccount, moveAssetToSpending } from '@/lib/moveToSpending'
 import { timeLabel } from '@/lib/timeLabel'
 import { yieldIsOpen } from '@/lib/yield/open'
 
@@ -166,7 +167,11 @@ function DashboardPageContent() {
   ]
   const setup = useWalletSetup(inWallet.length > 0 ? walletAddress : null)
   const elsewhere = setup === 'android-app' || setup === 'another-passkey' || setup === 'other-settings' ? setup : null
-  const canMove = setup !== 'reading' && !elsewhere
+  // A wallet that came back with its 12 words signs with them, and this tab forgets them when it locks.
+  const [wordsGone, setWordsGone] = useState(false)
+  useEffect(() => setWordsGone(needsWordsAgain()), [])
+  const [wordsPutOff, setWordsPutOff] = useState(false)
+  const canMove = setup !== 'reading' && !elsewhere && !wordsGone
   // Put away until the amounts change: there is nothing to do about it here, so it is said once.
   const [putAway, setPutAway] = useState<string | null>(null)
   const elsewhereKey = `veil_money_elsewhere_${walletAddress}`
@@ -326,6 +331,8 @@ function DashboardPageContent() {
     try {
       const feePayerKp = getFeePayerKeypair()
       const localSignAuthEntry = buildSignAuthEntry()
+      // It is new, and may be empty, in a wallet that came back with its 12 words.
+      if (hasNoPasskeyHere()) await loadSpendingAccount()
 
       // Moving the contract's own balance is a call `__check_auth` answers, so
       // the contract must exist. Wallets are deployed on first use; funds can
@@ -458,7 +465,24 @@ function DashboardPageContent() {
               )
             })}
           >
-            Send, Swap and Pay use your spending wallet. Move this there to use it. You will be asked for your passkey.
+            Send, Swap and Pay use your spending wallet. Move this there to use it. {howItIsApproved()}
+          </Prompt>
+        )}
+
+        {/* Nothing here can sign for the wallet until its words are typed again. */}
+        {wordsGone && !elsewhere && !wordsPutOff && (
+          <Prompt
+            title={inWallet.length > 0 ? 'Money that needs your 12 words' : 'Your 12 words are needed again'}
+            onDismiss={inWallet.length > 0 ? undefined : () => setWordsPutOff(true)}
+            action={
+              <button className="veil-btn veil-btn--sm" onClick={() => router.push('/recover')}>
+                Type my 12 words
+              </button>
+            }
+          >
+            {inWallet.length > 0 && <>{listed(inWallet)} {inWallet.length > 1 ? 'are' : 'is'} in your wallet&apos;s own address (C…). </>}
+            This wallet has no passkey here, so your 12 words approve what leaves {inWallet.length > 0 ? 'that address' : <>its own address (C…)</>}. Veil forgets them when it
+            locks and when the tab is closed.
           </Prompt>
         )}
 
@@ -592,10 +616,11 @@ function DashboardPageContent() {
             ) : recent.map((tx) => (
               <Row key={tx.id} onClick={() => setSelectedTx(tx)}>
                 <span className="grid gap-0.5 min-w-0">
-                  <span className="font-semibold">
-                    {tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swapped' : 'Received'}
+                  <span className="font-semibold [overflow-wrap:anywhere]">
+                    {tx.deposit ?? (tx.type === 'sent' ? 'Sent' : tx.type === 'swapped' ? 'Swapped' : 'Received')}
                   </span>
                   <span className="vw-meta">
+                    {tx.deposit && 'From '}
                     {tx.counterparty.length > 12
                       ? tx.counterparty.slice(0, 6) + '…' + tx.counterparty.slice(-6)
                       : tx.counterparty}

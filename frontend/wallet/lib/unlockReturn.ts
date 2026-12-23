@@ -28,8 +28,8 @@ export const UNLOCK_RETURN_KEY = 'veil_unlock_return'
 const PAGES: ReadonlySet<string> = new Set([
   '/activity', '/agent', '/assets', '/assets/usdy', '/bulk-payout', '/buy', '/cashout', '/dashboard', '/earn',
   '/invest', '/names', '/nfts', '/pay-per-use', '/perps', '/pools', '/privacy/send', '/privacy/unshield', '/receive',
-  '/receive/other-chain', '/send', '/settings', '/settings/agent', '/settings/allowances', '/settings/danger',
-  '/settings/fee-payer', '/settings/passkeys', '/settings/profile', '/settings/security', '/swap', '/vault',
+  '/receive/addresses', '/receive/other-chain', '/send', '/settings', '/settings/agent', '/settings/allowances',
+  '/settings/danger', '/settings/fee-payer', '/settings/passkeys', '/settings/profile', '/settings/security', '/swap', '/vault',
   '/veil-ians', '/withdraw', '/yield',
 ])
 /** A token's page is named by its asset code. */
@@ -82,6 +82,16 @@ export function visitPage(path: string, query: string): void {
   visit = { path, query, begun: txBegun(), fromApp: readPending() !== null }
   if (walletSession.getItem('invisible_wallet_address')) forget()
   else keepForUnlock()
+}
+
+/** The page unlocking would go back to. Reading it here does not use it up. */
+export function peekUnlockReturn(): string | null {
+  try {
+    const page = window.sessionStorage.getItem(UNLOCK_RETURN_KEY)
+    return page !== null && isReturnable(page) ? page : null
+  } catch {
+    return null
+  }
 }
 
 /** The page to go back to, once, or null for Home. Checked again as it is read. */

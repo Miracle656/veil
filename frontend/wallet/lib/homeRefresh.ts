@@ -12,11 +12,14 @@ import type { TxRecord } from '@/components/TxDetailSheet'
 import { activityRows, appendActivityFeed, hydrateActivityFeed, initActivityFeed } from './activityFeed'
 import { loadBlendPositions } from './blend'
 import { readContractAssetBalances, readContractXlm } from './contractAssets'
+import { depositRows, withDeposits } from './depositActivity'
+import { depositAddresses } from './depositAddresses'
 import { fetchPrices } from './fetchPrice'
 import { assetKey, assetOfContract, assetsToPrice, type AssetId } from './homePortfolio'
 import { homeOf, updateHome, type Home } from './homeSnapshot'
 import { isHorizonNotFound } from './horizonError'
 import { fetchHorizonLiquidityPool, filterPlainAssetBalances, parseLpShares, type HorizonBalanceEntry } from './lpPositions'
+import { updateDeposits } from './muxedDeposits'
 import { getNetwork, getNetworkName, type VeilNetworkName } from './network'
 import { calculateAccountReserve, type HorizonAccountLike } from './reserves'
 import { within } from './timeLimit'
@@ -258,11 +261,24 @@ function tellAgent(rows: TxRecord[]): void {
   }
 }
 
+/** Put what came in to the wallet's deposit addresses in the feed, under their names. */
+function showDeposits(wallet: string): void {
+  const deposits = depositRows(wallet)
+  if (deposits.length === 0) return
+  hydrateActivityFeed(withDeposits(activityRows(), deposits).slice(0, HISTORY_MAX_ROWS))
+  rememberActivity(wallet)
+}
+
 let historyRuns = 0
 
 export async function refreshActivity(wallet: string, known: string | null): Promise<void> {
   const spending = accountOf(wallet, known)
   const run = ++historyRuns
+  // What this device has seen is shown at once, by the names as they are now.
+  showDeposits(wallet)
+  const fromAddresses = updateDeposits(wallet, depositAddresses(wallet), AbortSignal.timeout(ANSWER_LIMIT_MS)).then(() => {
+    if (run === historyRuns) showDeposits(wallet)
+  })
   const fromHorizon = answered(readHorizonHistory(wallet, spending))
   const fromIndexer = readIndexerHistory(wallet, spending)
 
@@ -271,6 +287,7 @@ export async function refreshActivity(wallet: string, known: string | null): Pro
   if (run !== historyRuns) return
   if (operations && operations.length > 0) {
     appendActivityFeed(operations)
+    showDeposits(wallet)
     rememberActivity(wallet)
   }
 
@@ -278,10 +295,13 @@ export async function refreshActivity(wallet: string, known: string | null): Pro
   if (run !== historyRuns) return
   if (operations && transfers) hydrateActivityFeed(mergeHistory(operations, transfers).slice(0, HISTORY_MAX_ROWS))
   else if (transfers) appendActivityFeed(transfers)
+  // Again, since the rows above hold the same payments without their names.
+  showDeposits(wallet)
 
   if (operations || activityRows().length > 0) rememberActivity(wallet)
   tellAgent(activityRows())
   if (spending) initActivityFeed(spending)
+  await fromAddresses
 }
 
 // ── All of it ────────────────────────────────────────────────────────────────

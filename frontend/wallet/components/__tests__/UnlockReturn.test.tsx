@@ -196,6 +196,13 @@ describe('a page that changes its query in place, as Perps does with its market'
 })
 
 describe('a payment request in a link', () => {
+  // Breaks: somebody who pressed "pay" is asked for a wallet, with no word of the payment.
+  it('is spoken of on the lock page, which it waits behind', async () => {
+    load(REQUEST)
+    await lockScreen()
+    expect(await screen.findByText('Then you come back to your payment.')).toBeTruthy()
+  })
+
   // Breaks: the request is lost, or paid without being read.
   it('is filled in to be read after unlocking, and nothing is sent', async () => {
     load(REQUEST)
@@ -332,6 +339,9 @@ describe('an unlock that does not open the wallet', () => {
 
   it('leads to creating a wallet when this network has none', async () => {
     walletLocal.removeItem('invisible_wallet_address')
+    // The other network's passkey. Words would not do: they are saved on one wallet, on one network.
+    for (const slot of ['invisible_wallet_key_id', 'invisible_wallet_key_id_mainnet']) localStorage.setItem(slot, 'QUJDRA')
+    Object.defineProperty(navigator, 'credentials', { value: { get: async () => null }, configurable: true })
     mockLogin.mockResolvedValue(null)
     load('/send')
     await arrive('/lock')

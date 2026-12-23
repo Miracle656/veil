@@ -7,6 +7,8 @@ import { parseQrValue } from '@/lib/sep7'
 
 interface QrScannerProps {
   onScan: (address: string) => void
+  /** What else than an address or a request this screen can read, and what to call it. */
+  also?: { is: (value: string) => boolean; name: string }
   onClose: () => void
 }
 
@@ -30,7 +32,9 @@ export function isRecognizedQrValue(raw: string): boolean {
   return isValidStellarAddress(trimmed) || parseQrValue(trimmed) !== null
 }
 
-export function QrScanner({ onScan, onClose }: QrScannerProps) {
+export function QrScanner({ onScan, onClose, also }: QrScannerProps) {
+  const takes = useRef((value: string) => isRecognizedQrValue(value))
+  takes.current = (value) => isRecognizedQrValue(value) || also?.is(value) === true
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -74,7 +78,7 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
             const codes = await detector.detect(video)
             for (const code of codes) {
               const val = code.rawValue.trim()
-              if (isRecognizedQrValue(val)) {
+              if (takes.current(val)) {
                 setAnnouncement('QR code recognized.')
                 stop()
                 onScan(val)
@@ -101,8 +105,8 @@ export function QrScanner({ onScan, onClose }: QrScannerProps) {
   function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault()
     const val = manualAddress.trim()
-    if (!isRecognizedQrValue(val)) {
-      setManualError('Enter a valid Stellar address (G... or C..., 56 characters) or SEP-7 URI.')
+    if (!takes.current(val)) {
+      setManualError(`Enter a valid Stellar address (G... or C..., 56 characters)${also ? `, ${also.name}` : ''} or SEP-7 URI.`)
       return
     }
     setManualError(null)

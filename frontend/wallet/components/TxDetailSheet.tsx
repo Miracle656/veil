@@ -3,9 +3,12 @@
 /** One payment or swap from the activity list, in full. */
 import type { ReactNode } from 'react'
 
-import { TxLink } from '@/components/ui/Job'
+import { decodeMuxedContract } from '@veil/muxed-contract'
+
+import { TxLink, WholeAddress } from '@/components/ui/Job'
 import { Sheet } from '@/components/ui/Sheet'
 import { useReverseName } from '@/hooks/useReverseName'
+import { shortAddress } from '@/lib/about'
 import { formatTxAmount } from '@/lib/formatTxAmount'
 
 export interface TxRecord {
@@ -17,6 +20,8 @@ export interface TxRecord {
   timestamp: number
   hash?: string
   memo?: string
+  /** What the owner calls the deposit address it was paid to (lib/depositActivity.ts). */
+  deposit?: string
   // swap-specific
   destAmount?: string
   destAsset?: string
@@ -27,7 +32,9 @@ const WITH = { sent: 'To', received: 'From', swapped: 'Through' } as const
 
 export function TxDetailSheet({ tx, onClose }: { tx: TxRecord; onClose: () => void }) {
   const { name } = useReverseName(tx.counterparty)
-  const other =
+  // Paid to a deposit address: the wallet that has the money is said as well.
+  const muxed = tx.type === 'sent' ? decodeMuxedContract(tx.counterparty) : null
+  const other = muxed ? <WholeAddress value={tx.counterparty} /> :
     name ??
     // An address is in mono and in full, to be read or copied; "Stellar DEX" is words.
     (tx.counterparty.length > 16 ? <span className="veil-mono">{tx.counterparty}</span> : tx.counterparty)
@@ -39,7 +46,9 @@ export function TxDetailSheet({ tx, onClose }: { tx: TxRecord; onClose: () => vo
       </p>
       <dl className="veil-rows">
         {tx.type === 'swapped' && <Line name="For">{`${tx.destAmount ?? '?'} ${tx.destAsset ?? ''}`}</Line>}
+        {tx.deposit && <Line name="Deposit address">{tx.deposit}</Line>}
         <Line name={WITH[tx.type]}>{other}</Line>
+        {muxed && <Line name="The wallet it pays"><span className="veil-mono">{shortAddress(muxed.contract)}</span></Line>}
         <Line name="When">{new Date(tx.timestamp * 1000).toLocaleString()}</Line>
         {tx.memo && <Line name="Memo">{tx.memo}</Line>}
       </dl>

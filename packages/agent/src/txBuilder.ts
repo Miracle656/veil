@@ -236,7 +236,7 @@ export async function getBalances(
     } else if (balance.asset_type === 'liquidity_pool_shares') {
       // Shares of a pool have no code and no issuer. The answer says that there are some, so that it does not look complete.
       if (parseFloat(balance.balance) > 0) {
-        result['LIQUIDITY_POOLS'] = 'Some money is in liquidity pools and is not in these figures. The Pools screen shows it.'
+        result['LIQUIDITY_POOLS'] = 'Some money is in liquidity pools and is not in these figures. Pools in the web wallet shows it.'
       }
     } else {
       const code = (balance as any).asset_code

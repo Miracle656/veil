@@ -21,6 +21,8 @@ jest.mock('@veil/testnet-fees', () => ({
   assembleCall: (tx: unknown, sim: unknown) => jest.requireMock('@stellar/stellar-sdk').rpc.assembleTransaction(tx, sim).build(),
   signCall: (tx: { sign: (key: unknown) => void }, key: unknown) => (tx.sign(key), tx),
   tooDearMessage: () => null,
+  isTestnet: () => true,
+  roomFor: () => 100_000_000,
 }))
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')

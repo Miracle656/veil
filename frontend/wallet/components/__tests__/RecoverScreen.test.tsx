@@ -21,7 +21,8 @@ jest.mock('../NetworkSwitcher', () => ({ NetworkSwitcher: () => null }))
 import RecoverPage from '../../app/recover/page'
 import { clearFeePayer, ensureFeePayer, keepableSpendingAccount, peekFeePayerAddress, resetFeePayer, spendingKeyOnlyHere } from '../../lib/feePayer'
 import { deriveP256KeyPair } from '../../lib/recovery'
-import { walletLocal } from '../../lib/walletStorage'
+import { buildSignAuthEntry } from '../../lib/passkeySigner'
+import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 // The published BIP-39 test vectors.
 const PHRASES = [
@@ -410,4 +411,79 @@ describe('with the passkey', () => {
       expect(walletLocal.getItem('veil_signer_secret')).toBeNull()
     }
   })
+})
+
+describe('what the 12 words can sign for', () => {
+  const recoverHere = () => {
+    render(<RecoverPage />)
+    press('Paper Backup')
+    type('Wallet address', WALLET)
+    type('Your 12 words', PHRASES[0])
+    press('Recover with phrase')
+  }
+
+  // Breaks: the wallet opens, and then nothing can move what is in its contract.
+  it('signs for the contract as soon as the wallet is back', async () => {
+    answers(PHRASES[0])
+    recoverHere()
+    await screen.findByRole('heading', { name: 'Wallet recovered' })
+    const { publicKey } = (await buildSignAuthEntry()(new Uint8Array(32)))!
+    expect(Buffer.from(publicKey).equals(Buffer.from(deriveP256KeyPair(PHRASES[0]).publicKey))).toBe(true)
+  })
+
+  // Breaks: words that the contract does not list leave a key behind, or the person is told only to check the spelling.
+  it('says so when the words were never saved on the wallet, and keeps nothing', async () => {
+    answers(PHRASES[1])
+    recoverHere()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/never saved on the wallet/)
+    expect(localStorage.length + sessionStorage.length).toBe(0)
+  })
+
+  // Breaks: a wallet that is not on Stellar has no words, and the person goes on trying them.
+  it('says so when the wallet was never set up on Stellar', async () => {
+    jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue({ error: 'HostError: Error(Storage, MissingValue)' } as never)
+    recoverHere()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/never set up on Stellar.*browser where you made it/)
+  })
+
+  it('has the address ready when the words are typed again, without the warning about another wallet', () => {
+    walletLocal.setItem('invisible_wallet_address', WALLET)
+    walletLocal.setItem('invisible_wallet_key_id', 'recovery')
+    walletSession.setItem('invisible_wallet_address', WALLET)
+    render(<RecoverPage />)
+    expect((screen.getByLabelText('Wallet address') as HTMLInputElement).value).toBe(WALLET)
+    expect(screen.getByLabelText('Your 12 words')).toBeTruthy()
+    expect(screen.queryByText(/already has a wallet/)).toBeNull()
+    type('Wallet address', StrKey.encodeContract(Buffer.alloc(32, 6)))
+    expect(screen.getByText(/already has a wallet/)).toBeTruthy()
+  })
+
+  // Breaks: the money moved with the words is gone from Home once the new passkey opens the wallet, and nothing said so.
+  it('says on the Passkey tab which spending account the passkey leaves behind', () => {
+    const account = Keypair.random().publicKey()
+    walletLocal.setItem('invisible_wallet_address', WALLET)
+    walletLocal.setItem('invisible_wallet_key_id', 'recovery')
+    walletLocal.setItem('veil_signer_public_key', account)
+    render(<RecoverPage />)
+    expect(screen.queryByText(new RegExp(account))).toBeNull()
+    press('Passkey')
+    expect(screen.getByText(new RegExp(account)).textContent).toMatch(/opens another spending account.*keep your 12 words/)
+  })
+
+  // Breaks: whoever lost their only phone is sent to another device, and never told that the words need the address too.
+  it('says that the address is needed with the words, and where else it can be', () => {
+    render(<RecoverPage />)
+    press('Paper Backup')
+    expect(screen.getByText(/You need it as well as the words/)).toBeTruthy()
+    expect(screen.getByText(/No other device\?.*beside your 12 words.*in their payment/)).toBeTruthy()
+  })
+})
+
+// Breaks: a passkey that is the right one is told only to change network, and the wallet waits in the browser where it was made.
+it('says so when the wallet of the passkey was never set up on Stellar', async () => {
+  jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue({ error: 'HostError: Error(Storage, MissingValue)' } as never)
+  render(<RecoverPage />)
+  type('Wallet address', WALLET)
+  press('Verify with passkey')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/never set up on Stellar.*only in the browser where you made it/)
 })

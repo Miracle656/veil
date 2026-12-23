@@ -586,7 +586,7 @@ describe('no signing path completes without the passkey', () => {
     await wc.handleSignXdrRequest(request('stellar_signXDR', dappTxXdr()))
     expect(lastResponse().error).toEqual({
       code: 5000,
-      message: 'No passkey found. Please register the wallet first.',
+      message: 'No passkey found on this device. Sign in to the wallet first.',
     })
     expect(passkey).not.toHaveBeenCalled()
     expectNothingSigned()

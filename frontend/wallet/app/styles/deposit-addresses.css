@@ -1,0 +1,129 @@
+/* Deposit addresses (app/receive/addresses/page.tsx, components/deposit). The
+   list on the page itself, and one block of colour: the address that is open
+   in it, or the form for a new one. Widths are the page's own and in rem, as on
+   Receive. */
+
+/* As large as its longer word has room for. */
+.veil-depo .veil-title { font-size: min(clamp(3rem, 6.2vw, 5.75rem), 17cqi); }
+.veil-depo > .veil-facts { margin-top: 18px; }
+
+.veil-depo__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; margin-top: 28px; }
+.veil-depo__main { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 36px; min-width: 0; }
+.veil-depo__side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 28px; min-width: 0; }
+.veil-depo h2:focus { outline: none; }
+@container (min-width: 64rem) {
+  .veil-depo__grid { grid-template-columns: minmax(0, 1fr) 20rem; gap: 56px; margin-top: 36px; }
+}
+
+/* What the keyboard is taken to stops short of the bar at the top, with its label. */
+.veil-depo :is(.veil-depo-row, h2) { scroll-margin-top: 100px; }
+.veil-depo-new .input-field { scroll-margin-top: 130px; }
+
+/* ── What it is for, as an example ────────────────────────────────────── */
+/* A picture made of the app's rows. Each reads as a sentence from the left, and
+   how it ends stands on the right: "No idea." beside "Paid" and "Waiting". */
+.veil-depo-eg { container: deposit-eg / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; user-select: none; }
+.veil-depo > .veil-depo-eg { margin-top: 28px; }
+.veil-depo > .veil-depo-eg + .veil-text { margin-top: 24px; }
+.veil-depo-eg__tag { font-size: 0.875rem; color: var(--muted); }
+.veil-depo-eg__halves { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.veil-depo-eg ul { margin-top: 10px; border-top: 1px solid var(--line); list-style: none; }
+.veil-depo-eg li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 45px; border-bottom: 1px solid var(--line); font-size: 1rem; }
+.veil-depo-eg li > strong { font-family: var(--font-anton), Anton, Impact, sans-serif; font-size: 1.375rem; font-weight: 400; line-height: 1.1; letter-spacing: 0.005em; white-space: nowrap; }
+.veil-depo-eg li > b { font-weight: 600; }
+.veil-depo-eg__from { color: var(--muted); }
+/* As wide as the longest name, so that the amounts stand under each other. */
+.veil-depo-eg__name { min-width: 3.25rem; }
+.veil-depo-eg__end { margin-left: auto; }
+.veil-depo-eg__end.veil-state { min-width: 4.375rem; }
+@container deposit-eg (min-width: 40rem) {
+  .veil-depo-eg__halves { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; }
+  .veil-depo-eg li { min-height: 49px; }
+}
+
+/* ── A new one ────────────────────────────────────────────────────────── */
+.veil-depo-new { container: deposit-new / inline-size; }
+.veil-depo-new__asks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.veil-depo-new__assets { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: 7px; min-width: 0; border: 0; }
+/* The four of them fit on one line of a phone. */
+.veil-depo-new__assets > .veil-chip { padding-inline: 14px; }
+.veil-depo-new__go { display: flex; flex-wrap: wrap; gap: 10px; }
+.veil-depo-new__go > .veil-btn { flex: 1 1 9rem; padding-inline: 16px; white-space: nowrap; }
+
+@container deposit-new (min-width: 34rem) {
+  .veil-depo-new__asks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ── The list ─────────────────────────────────────────────────────────── */
+.veil-depo__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-bottom: 18px; }
+.veil-depo-list { border-top: 1px solid var(--line); list-style: none; }
+.veil-depo-list > li { border-bottom: 1px solid var(--line); }
+.veil-depo-row { display: flex; align-items: center; gap: 16px; width: 100%; padding: 18px 0; text-align: left; cursor: pointer; }
+/* A long name keeps a readable width: how it stands goes under it then. */
+.veil-depo-row__in { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; }
+.veil-depo-row__in > .veil-words { flex: 1 1 8.5rem; }
+.veil-depo-row > svg { flex-shrink: 0; transition: transform 200ms var(--ease); }
+.veil-depo-row[aria-expanded='true'] > svg { transform: rotate(180deg); }
+.veil-depo-row:hover .veil-words > strong { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.veil-depo-row__end { display: grid; justify-items: end; gap: 4px; max-width: 100%; margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.veil-depo-row__end > strong { font-family: var(--font-anton), Anton, Impact, sans-serif; font-size: clamp(1.375rem, 3.4cqi, 1.75rem); font-weight: 400; line-height: 1.1; letter-spacing: 0.005em; overflow-wrap: anywhere; }
+.veil-depo__look { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 18px; }
+.veil-depo__look > p { flex: 1 1 16rem; }
+.veil-depo__forgotten { display: grid; justify-items: start; gap: 14px; margin-bottom: 18px; padding: 18px 0; border-top: 1px solid var(--line); font-size: 1rem; line-height: 1.55; }
+.veil-depo__forgotten > p { max-width: 64ch; }
+.veil-depo__unknown { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+
+/* ── The one that is open ─────────────────────────────────────────────── */
+.veil-depo-open { container: deposit-open / inline-size; margin-bottom: 22px; border-radius: 28px; }
+.veil-depo-open__give { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 22px; }
+.veil-depo-open__qr { display: grid; place-items: center; align-self: start; padding: 16px; border-radius: 18px; background: #FFFFFF; }
+.veil-depo-open__qr canvas { display: block; width: 100% !important; max-width: 240px; height: auto !important; }
+/* On a phone the words and the buttons come first. The QR takes no keyboard, so their order stays right. */
+.veil-depo-open__words { order: -1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; min-width: 0; overflow-wrap: anywhere; }
+.veil-depo-open__words .veil-address { margin-bottom: 8px; font-size: 1.125rem; font-weight: 600; }
+.veil-depo-open__go { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.veil-depo-open__go > :first-child { grid-column: 1 / -1; }
+.veil-depo-open__go > .btn-ghost { gap: 8px; padding-inline: 6px; }
+.veil-depo-open__part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0 22px; padding: 20px 0; border-top: 1px solid var(--line); }
+.veil-depo-open__part:first-child { padding-top: 22px; border-top: 0; }
+.veil-depo-open__part > .veil-h2 { margin-bottom: 14px; overflow-wrap: anywhere; }
+.veil-depo-open__give[data-after] { margin-inline: 22px; padding-inline: 0; border-top: 1px solid var(--line); }
+.veil-depo-open__more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.veil-depo-open__more > p { margin-right: auto; }
+.veil-depo-open__rename > div, .veil-depo-open__sure > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.veil-depo-open__rename .input-field { flex: 1 1 14rem; width: auto; min-width: 0; }
+.veil-depo-open__rename > .veil-error { margin-top: 10px; }
+.veil-depo-open__sure { display: grid; gap: 16px; font-size: 1rem; line-height: 1.55; overflow-wrap: anywhere; }
+.veil-depo-open__sure > p { max-width: 60ch; }
+
+/* Payments, each with its transaction at the end of the line. */
+.veil-depo-in { list-style: none; }
+.veil-depo-in > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.veil-depo-in > li:last-child { padding-bottom: 0; border-bottom: 0; }
+.veil-depo-in .veil-words { flex: 1 1 13rem; font-variant-numeric: tabular-nums; }
+.veil-depo-in .veil-link { font-size: 0.9375rem; }
+
+@container deposit-open (max-width: 26rem) { .veil-depo-open__more > p { flex-basis: 100%; } }
+/* The narrowest phones: the words on one line, without their marks. */
+@container deposit-open (max-width: 19rem) {
+  .veil-depo-open__go { gap: 8px; }
+  .veil-depo-open__go > .btn-ghost { padding-inline: 0; }
+  .veil-depo-open__go > .btn-ghost svg { display: none; }
+}
+/* Text set large. */
+@container deposit-open (max-width: 15rem) { .veil-depo-open__go { grid-template-columns: minmax(0, 1fr); } }
+@container deposit-open (min-width: 38rem) {
+  .veil-depo-open__give { grid-template-columns: auto minmax(0, 1fr); gap: 32px; padding: 32px; }
+  .veil-depo-open__words { order: 0; }
+  .veil-depo-open__qr canvas { width: 240px !important; }
+  .veil-depo-open__part, .veil-depo-open__give[data-after] { margin-inline: 32px; }
+  .veil-depo-open__give[data-after] { padding-inline: 0; }
+  .veil-depo-open__part:first-child { padding-top: 32px; }
+}
+
+/* ── Beside it ────────────────────────────────────────────────────────── */
+.veil-depo-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 20px; border-top: 1px solid var(--line); }
+.veil-depo-side > ul { display: grid; gap: 12px; list-style: none; font-size: 0.9375rem; line-height: 1.55; color: var(--muted); text-wrap: pretty; }
+.veil-depo-side__go { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (prefers-reduced-motion: reduce) { .veil-depo-row > svg { transition: none; } }

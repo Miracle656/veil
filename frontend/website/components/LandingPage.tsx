@@ -65,7 +65,7 @@ export function Header({ t, locale, home = true }: { t: Home; locale: Locale; ho
             <Mark />
             Veil
           </a>
-          <nav className="vh-nav__links" aria-label="Main">
+          <nav className="vh-nav__links" aria-label={t.nav.main}>
             {links.map((l) => (
               <a key={l.href} href={l.href}>
                 {l.label}
@@ -84,7 +84,7 @@ export function Header({ t, locale, home = true }: { t: Home; locale: Locale; ho
           </button>
         </div>
         {open && (
-          <nav className="vh-nav__sheet" aria-label="Main">
+          <nav className="vh-nav__sheet" aria-label={t.nav.main}>
             {links.map((l) => (
               <a key={l.href} href={l.href} onClick={() => setOpen(false)}>
                 {l.label}
@@ -443,7 +443,7 @@ export function Close({ t, locale, close }: { t: Home; locale: Locale; close?: {
             <Link href="/wrapped">{t.footer.wrapped}</Link>
             <a href="https://stellar.org">{t.footer.stellar}</a>
           </nav>
-          <nav aria-label="Legal">
+          <nav aria-label={t.footer.legalMenu}>
             <Link href="/privacy">{t.footer.privacy}</Link>
             <Link href="/terms">{t.footer.terms}</Link>
           </nav>
