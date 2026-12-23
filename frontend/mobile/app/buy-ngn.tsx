@@ -349,6 +349,7 @@ export default function BuyWithNairaScreen() {
     finalCheckStartedForOrderRef.current = order.orderId;
 
     let cancelled = false;
+    let finished = false;
     void (async () => {
       let latestStatus: string | null = null;
       try {
@@ -356,13 +357,17 @@ export default function BuyWithNairaScreen() {
         if (cancelled) return;
         latestStatus = s.status;
         setStatus(s.status);
+        void updateNairaOrder('buy', order.orderId, { status: s.status });
       } catch {
         if (cancelled) return;
       }
+      finished = true;
       const next = resolveFinalStatusCheck(latestStatus);
       if (next.forgetOrder) {
         void forgetOnrampOrder();
-      } else if (next.step === 'failed' || next.step === 'unconfirmed') {
+      } else if (next.step === 'failed' || (next.step === 'unconfirmed' && latestStatus !== null)) {
+        // A status that could not be read is not saved as the final answer, so
+        // the next opening of the screen asks again.
         const updated: OnrampOrder = {
           ...order,
           status: latestStatus ?? order.status,
@@ -380,6 +385,9 @@ export default function BuyWithNairaScreen() {
 
     return () => {
       cancelled = true;
+      // Cut off before it had an answer (the customer reference arrived, say):
+      // let the next run of this effect start the check again.
+      if (!finished) finalCheckStartedForOrderRef.current = null;
     };
   }, [checkingFinal, order, customerRef]);
 
