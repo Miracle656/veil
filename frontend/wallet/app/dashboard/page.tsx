@@ -25,7 +25,7 @@ import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { useTestMoney } from '@/hooks/useTestMoney'
 import { useWalletSetup } from '@/hooks/useWalletSetup'
-import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, keyOnlyHereText, peekFeePayerAddress, spendingKeyOnlyHere } from '@/lib/feePayer'
+import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, getFeePayerMode, keyOnlyHereText, peekFeePayerAddress, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
 import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
 import { forgetMoved, updateHome } from '@/lib/homeSnapshot'
@@ -274,7 +274,9 @@ function DashboardPageContent() {
         throw new Error(
           walletLocal.getItem('invisible_wallet_key_id') === PHRASE_KEY_ID
             ? 'This wallet has no spending key here. Recover it again with your 12-word phrase to bring the key back.'
-            : 'No passkey found. Please register again.',
+            : getFeePayerMode()?.startsWith('prf')
+              ? 'Your passkey was not used. Tap again and approve it.'
+              : 'No passkey found. Please register again.',
         )
       }
       const signerPublicKey = feePayer.publicKey()
@@ -381,7 +383,7 @@ function DashboardPageContent() {
         <EmptyTestWallet money={testMoney} />
         {spending === null && (
           <Prompt
-            title="Signing key not found"
+            title="Your spending account is not open yet"
             error={fundingError}
             action={
               <button className="veil-btn veil-btn--sm" onClick={handleFund} disabled={isFunding}>
@@ -389,7 +391,7 @@ function DashboardPageContent() {
               </button>
             }
           >
-            Your browser storage was cleared. Set up a new fee-payer account to send, swap and use the agent again.
+            Veil could not open it in this browser. Set it up to send, swap and use the agent.
           </Prompt>
         )}
 

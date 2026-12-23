@@ -312,14 +312,16 @@ describe('with the passkey', () => {
     }
   })
 
-  /** Recovers WALLET with a passkey that makes `itsKey`, whose account is on Stellar. */
-  async function recovered() {
+  /** Its passkey, and the wallet it opens. `itsKey`'s account is on Stellar. `prompt` answers each time the passkey is asked for. */
+  const passkeyThere = (prompt: (nth: number) => 'with PRF' | 'without' | 'refused' = () => 'with PRF') => {
     jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue({
       transactionData: {},
       result: { retval: xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: xdr.ScVal.scvU32(0), val: xdr.ScVal.scvBytes(Buffer.from(p256.getPublicKey(signer.secretKey, false))) })]) },
     } as never)
     Object.assign(globalThis, { PublicKeyCredential: class {}, fetch: async (url: string) => (url.endsWith(itsKey.publicKey()) ? { ok: true, status: 200 } : { ok: false, status: 404 }) })
-    const get = async () => {
+    const get = jest.fn(async (_options: CredentialRequestOptions) => {
+      const how = prompt(get.mock.calls.length)
+      if (how === 'refused') throw Object.assign(new Error('The request is not allowed'), { name: 'NotAllowedError' })
       const authenticatorData = new Uint8Array(37)
       const clientDataJSON = new TextEncoder().encode('{}')
       const signed = new Uint8Array([...authenticatorData, ...sha256(clientDataJSON)])
@@ -328,10 +330,16 @@ describe('with the passkey', () => {
       return {
         id: 'QUJDRA',
         response: { authenticatorData: own(authenticatorData), clientDataJSON: own(clientDataJSON), signature: own(signature) },
-        getClientExtensionResults: () => ({ prf: { results: { first: own(made) } } }),
+        getClientExtensionResults: () => (how === 'with PRF' ? { prf: { results: { first: own(made) } } } : {}),
       }
-    }
+    })
     Object.defineProperty(navigator, 'credentials', { value: { get }, configurable: true })
+    return get
+  }
+
+  /** Recovers WALLET with a passkey that makes `itsKey`, whose account is on Stellar. */
+  async function recovered(prompt?: Parameters<typeof passkeyThere>[0]) {
+    passkeyThere(prompt)
     render(<RecoverPage />)
     type('Wallet address', WALLET)
     press('Verify with passkey')
@@ -340,6 +348,40 @@ describe('with the passkey', () => {
     cleanup()
     return said
   }
+
+  // Breaks: iPhones refuse a second prompt this long after the tap, and the wallet comes back with an empty account.
+  it('asks for the passkey once, and opens the account it makes', async () => {
+    expect(await recovered((nth) => (nth === 1 ? 'with PRF' : 'refused'))).toBe(false)
+    expect(peekFeePayerAddress()).toBe(itsKey.publicKey())
+    expect(localStorage.getItem('veil_feepayer_mode')).toBe('prf-raw')
+    const asked = (navigator.credentials.get as jest.Mock).mock.calls
+    expect(asked).toHaveLength(1)
+    const salt = (asked[0][0].publicKey.extensions as { prf: { eval: { first: ArrayBuffer } } }).prf.eval.first
+    expect(Buffer.from(new Uint8Array(salt)).toString()).toBe('invisible-wallet/prf/feepayer/v1')
+  })
+
+  it('still brings a wallet back whose passkey makes no key', async () => {
+    await recovered((nth) => (nth === 1 ? 'without' : 'refused'))
+    expect(localStorage.getItem('veil_feepayer_mode')).toBe('random')
+    expect(peekFeePayerAddress()).not.toBeNull()
+  })
+
+  // Breaks: a wallet that comes back while Stellar is down is put on an empty account for good.
+  it('gives it no key while Stellar is down, says so, and opens its own at the next try', async () => {
+    passkeyThere()
+    const works = globalThis.fetch
+    Object.assign(globalThis, { fetch: async () => ({ ok: false, status: 503 }) })
+    render(<RecoverPage />)
+    type('Wallet address', WALLET)
+    press('Verify with passkey')
+    expect((await screen.findByRole('alert')).textContent).toBe('Veil could not reach Stellar. Check your connection and try again.')
+    expect(peekFeePayerAddress()).toBeNull()
+    expect(localStorage.getItem('veil_feepayer_mode')).toBeNull()
+    Object.assign(globalThis, { fetch: works })
+    press('Verify with passkey')
+    await screen.findByRole('heading', { name: 'Wallet recovered' })
+    expect(peekFeePayerAddress()).toBe(itsKey.publicKey())
+  })
 
   // Breaks: recovering the wallet that is already open here takes its random spending key, which has no other copy.
   it.each([['pinned', 'random'], ['with another mode pinned', 'prf-raw'], ['with none pinned', null]])('keeps this wallet’s random spending key (%s)', async (_how, mode) => {

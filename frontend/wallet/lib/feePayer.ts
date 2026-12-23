@@ -339,9 +339,10 @@ export function formatFeePayerDiagnostics(diagnostics: FeePayerDiagnostics): str
  * session. Call this at session entry points (wallet create, recover, unlock,
  * dashboard mount) so later synchronous {@link peekFeePayerSecret} reads succeed.
  *
- * On any PRF failure (unsupported authenticator, cancelled ceremony, error) it
- * falls back to the legacy credential-ID derivation, so it never leaves the
- * caller without a key on a device that worked before.
+ * A wallet that is being made now always gets a key. For any other, there is
+ * none, rather than the wrong one, when the passkey was not used or Stellar
+ * cannot say which account it had: null for a passive call, and an error that
+ * says why after a tap.
  *
  * @param evaluator injectable PRF ceremony, for tests / non-browser platforms.
  */
@@ -412,6 +413,7 @@ export async function ensureFeePayer(
   let prfAttempted = false
   let prfOutcome: FeePayerDiagnostics['prfOutcome'] = null
   let prfError: string | undefined
+  let prfRefused = false
 
   if (effectiveMode !== 'legacy' && effectiveMode !== 'random') {
     prfAttempted = true
@@ -435,6 +437,7 @@ export async function ensureFeePayer(
       // existing funded legacy account exists on-chain.
       prfOutcome = 'error'
       prfError = err instanceof Error ? err.message : String(err)
+      prfRefused = err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'AbortError')
     }
   }
 
@@ -501,6 +504,11 @@ export async function ensureFeePayer(
         // the wallet a random key that lives only in this browser's storage.
         // Leave it unset; the "Set up fee-payer" tap asks again properly.
         return null
+      } else if (prfRefused && !options.newHere) {
+        // The same after a tap: the prompt was closed, or the browser refused
+        // it. This wallet may well have the account that its passkey makes, and
+        // a random key in its place would show an empty one.
+        throw new Error('Your passkey was not used, so your spending account is not open yet. Try again and approve it.')
       } else {
         chosen = { mode: 'random', kp: Keypair.random() }
       }

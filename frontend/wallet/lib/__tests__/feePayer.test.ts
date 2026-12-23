@@ -436,10 +436,19 @@ describe('a page load never gives a new wallet a random key', () => {
     }
   })
 
-  it('keeps the old behaviour for a tap-driven call: a failed prompt falls back to a random key', async () => {
+  it('gives a wallet that is being made now a random key when the prompt of a tap fails', async () => {
     localStorage.setItem(KEY_ID, CRED)
-    expect(await ensureFeePayer(blocked)).not.toBeNull()
+    expect(await ensureFeePayer(blocked, { newHere: true })).not.toBeNull()
     expect(getFeePayerMode()).toBe('random')
+  })
+
+  // Breaks: somebody who closes the prompt once is given an empty account in place of the one the passkey makes.
+  it('gives no other wallet one, and opens its own account at the next tap', async () => {
+    localStorage.setItem(KEY_ID, CRED)
+    await expect(ensureFeePayer(blocked)).rejects.toThrow('Your passkey was not used, so your spending account is not open yet. Try again and approve it.')
+    expect(getFeePayerMode()).toBeNull()
+    expect(peekFeePayerSecret()).toBeNull()
+    expect((await ensureFeePayer(withPrf))!.publicKey()).toBe(Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).publicKey())
   })
 })
 

@@ -164,6 +164,12 @@ export default function LockPage() {
       // the factory, the network and the passkey's public key, and the
       // assertion above already proved this person holds that passkey — so the
       // derived address is theirs whether or not the contract exists yet.
+      //
+      // One that is stored comes first, always. login() gives null too when
+      // Stellar did not answer, and the address of a wallet that came back with
+      // its 12 words, or with a second passkey, is not the one its key here
+      // gives: working it out again put another wallet in its place.
+      if (!sessionAddress) sessionAddress = walletLocal.getItem('invisible_wallet_address')
       if (!sessionAddress) {
         const derived = deriveAddressForActiveNetwork(
           walletLocal.getItem('invisible_wallet_public_key'),
@@ -172,8 +178,6 @@ export default function LockPage() {
           const onChain = await wallet.login({ walletAddress: derived })
           sessionAddress = onChain?.walletAddress ?? derived
           walletLocal.setItem('invisible_wallet_address', sessionAddress)
-        } else {
-          sessionAddress = walletLocal.getItem('invisible_wallet_address')
         }
       }
 

@@ -477,7 +477,7 @@ export default function AgentPage() {
         {
           role: 'agent',
           content:
-            'Your signing key is missing — this usually happens after clearing browser storage.\n\nGo to the **Dashboard** and tap **Set up fee-payer** to restore it, then come back and try again.',
+            'Veil could not open your spending account in this browser yet.\n\nGo to **Home** and tap **Set up fee-payer**, then come back and try again.',
         },
       ])
       return

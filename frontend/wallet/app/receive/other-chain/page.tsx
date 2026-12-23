@@ -212,7 +212,7 @@ const spentInstead = (code?: string): SpentIn | null =>
 /** Said before the passkey is asked for, and while it is. */
 const PASSKEY_FIRST = 'asks for your passkey first, to know which spending account is yours.'
 /** Why the spending account is not known here, and could not be looked for or told from somebody else's. */
-const notKnown = () => (needsPasskeyForSpending() ? 'as your passkey was not used' : 'as this browser does not have its key')
+const notKnown = () => (needsPasskeyForSpending() ? 'as your passkey was not used or Stellar did not answer' : 'as this browser does not have its key')
 /** The error for an address whose money could not be moved again. */
 const doNotSendTo = (address: string, why: string) =>
   new Error(`${why} Do not send money to ${shortStellar(address)}, from here or from anywhere else.`)
