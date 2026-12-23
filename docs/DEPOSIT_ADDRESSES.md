@@ -98,6 +98,10 @@ plain contract, and then the W address is written over it in the finished bytes.
 test holds the bytes that the Stellar CLI makes for the same payment, and Veil's
 are equal to them.
 
+A payment bids 0.1 test XLM at most for its place in a ledger, and pays what the others
+in that ledger make it cost. With the smallest bid, 0.00001 XLM, one of ours was taken by
+the network and never reached a ledger: see [the run from Send](#the-run-from-veils-own-send).
+
 ## Send
 
 Veil's own Send takes a W address, or its whole pay link, in the field where any other
@@ -154,13 +158,14 @@ number. Veil itself does not read Horizon for this.
 
 | Payer | |
 |---|---|
-| Stellar CLI from 30.0.1 | Yes. Used in the run below |
+| Stellar CLI from 30.0.1 | Yes, from an account (G…). Used in the run below |
 | The pay page's own button | Yes, on testnet, in XLM and USDC. Not EURC: a new test account cannot get any by itself |
 | Stellar Lab | Its code takes a W address in a token's `transfer` ([laboratory#2254](https://github.com/stellar/laboratory/pull/2254)). We have not tried it |
 | Freighter from 5.52.0 | By its [release notes](https://github.com/stellar/freighter/releases/tag/5.52.0). We have not tried it |
 | xBull, Albedo | Not yet: their public code takes G, M and C addresses only (read on 18 December 2026) |
 | Exchanges, anchors, SEP-7 payment links | Not yet. We found no exchange that sends to one. SEP-6, SEP-24 and SEP-7 do not name this kind of address |
-| Veil's own Send | Yes, on the test network, in XLM, USDC and EURC: see [Send](#send) |
+| Veil's own Send | Yes, on the test network, from the spending account (G…). [Tried](#the-run-from-veils-own-send) in XLM and USDC. EURC goes the same way, and only our tests have paid in it |
+| A contract (C…), such as a Veil wallet's own | We have only asked the test network with a dry run of the CLI, which signs and sends nothing. It accepted XLM from a Veil wallet's contract to a W address, and the event had the number. Veil has no button for it |
 
 So today a W address is for a payer with one of the first four, or with Veil. That is why the
 owner's screen says to send the pay link, which says how to pay, and not the
@@ -228,6 +233,34 @@ The same day, with other new wallets:
   nobody reading or typing.
 - the largest number there is, 18446744073709551615, at a contract that is not on
   chain: [`177cae051baab0f7919efddd932ba86194fae7f331c414d022bbcd839f7e8323`](https://stellar.expert/explorer/testnet/tx/177cae051baab0f7919efddd932ba86194fae7f331c414d022bbcd839f7e8323).
+
+## The run from Veil's own Send
+
+On testnet, 23 December 2026, on the wallet's production build in Chromium, with two
+virtual passkeys. Wallet 1, which was paid, was new:
+[`CCHLFNXHNC7WF4LDRVICYOU4G3UYLSHVZU5W4FPACBIK4EFPYS5MP3GM`](https://stellar.expert/explorer/testnet/contract/CCHLFNXHNC7WF4LDRVICYOU4G3UYLSHVZU5W4FPACBIK4EFPYS5MP3GM).
+
+| What | Came in | Transaction |
+|---|---|---|
+| "Kemi" asks for 5 XLM. A browser with no wallet opens the pay link, presses **Pay with Veil**, makes wallet 2, and comes back to Send with everything filled in | 5 XLM: Paid in wallet 1 5.8 s after the press, and on the pay page | [`ce720453e0759df16b12bdf3dd2d500eb08166aee6a2dad6c41a5366f9570131`](https://stellar.expert/explorer/testnet/tx/ce720453e0759df16b12bdf3dd2d500eb08166aee6a2dad6c41a5366f9570131) |
+| "Bola" asks for 2.5 USDC. Wallet 2 pastes the pay link into Send. Its test USDC came from Veil's own Swap, in [`51161a864a994148640682570ec727077bb3cc9cd3fe6c6d24952198e892763a`](https://stellar.expert/explorer/testnet/tx/51161a864a994148640682570ec727077bb3cc9cd3fe6c6d24952198e892763a) | 2.5 USDC: Paid in wallet 1 after 7.3 s | [`a47e4de884a52982a00a2e362d7c48308dce66afe9610d6d152d1f3861ef5a43`](https://stellar.expert/explorer/testnet/tx/a47e4de884a52982a00a2e362d7c48308dce66afe9610d6d152d1f3861ef5a43) |
+| Wallet 1 pays 3 XLM to an address of its own, "Chidi" | 3 XLM, from its spending account to its wallet | [`92ce1af314ace3335a08f9862e632034e24a75ef64ccbc81dead914400b1b7f9`](https://stellar.expert/explorer/testnet/tx/92ce1af314ace3335a08f9862e632034e24a75ef64ccbc81dead914400b1b7f9) |
+
+Horizon names each W address, as `contract_muxed`. Wallet 2's Home and Activity show both
+payments with the W address, and the details of the first show it whole, with the wallet it
+pays.
+
+On mainnet, with an account made up for it, Send refused the bare W address in words, with
+the button to go on switched off. The same amount to a plain address switched it on. The
+test link filled in nothing. No payment was sent.
+
+**One that did not arrive.** In a run just before, with the smallest bid, 2.5 USDC to "Bola"
+was taken by the network and never reached a ledger. When its time was over Send said "Sent,
+not confirmed yet", with the transaction to look at, and did not pay again. No money had
+moved. That is why a payment bids more now. The pay page's own button, which had the same small
+bid, was tried again with the new one: Paid after 13.3 s, [`b652a765e25aa2c3a4ab0cbacec1ac9995405279fc1e118ccbcf4cad364dce56`](https://stellar.expert/explorer/testnet/tx/b652a765e25aa2c3a4ab0cbacec1ac9995405279fc1e118ccbcf4cad364dce56).
+
+Not tried from Send with a real payment: EURC, a scanned QR, and the rest of a part-paid link.
 
 ## What it does not do
 

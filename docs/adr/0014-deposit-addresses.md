@@ -69,6 +69,8 @@ Five choices shape it:
 - Few wallets can pay a W address yet. An address alone would leave most people with
   a text that their wallet refuses. The pay link says what is asked for, who can pay
   it and how, and shows when it was paid.
+- "Pay with Veil" hands the payment to Send, for somebody who has a Veil wallet or makes
+  one on the way. It is the same code that pays, and a passkey signs it.
 - "Pay with test money" is for somebody who wants to see it work, with no wallet. It
   checks that the network is testnet before anything else, and signs for testnet
   alone. Its key is made on the page and never stored.
@@ -89,6 +91,6 @@ Five choices shape it:
 
 Set `DEPOSITS_ON_MAINNET` in `frontend/wallet/lib/depositsOpen.ts` to true. Send still
 refuses then, until `lib/muxedPayment.ts`, which signs for testnet alone, has mainnet's
-fees and passphrase too. Before that: try it there with real money, see how many days of events the wallet's
-mainnet RPC keeps, and read the pay page's words again for real money, where the test button
-is not there. The owner decides it.
+fees and passphrase too. Before that: try it there with real money, see how many days of
+events the wallet's mainnet RPC keeps, and read the pay page's words again for real money,
+where the test button is not there. The owner decides it.
