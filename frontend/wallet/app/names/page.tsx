@@ -18,11 +18,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useInvisibleWallet } from '@veil/sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { walletConfig } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { isNairaVerified } from '@/lib/ngn'
 import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
 import {
   type ChainAvailability,
@@ -54,6 +56,7 @@ import {
   totalUsdc,
   validateName,
 } from '@/lib/names'
+import { rememberPendingName, takePendingName } from '@/lib/pendingName'
 
 /** Decoration for the hero. Three depth layers, furthest first. */
 const CLOUD: { name: string; top: string; left: string; layer: 0 | 1 | 2 }[] = [
@@ -110,6 +113,7 @@ function NamePill({ name, layer }: { name: string; layer: 0 | 1 | 2 }) {
 export default function NamesPage() {
   useInactivityLock()
   const { deploy } = useInvisibleWallet(walletConfig)
+  const router = useRouter()
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [checkedWallet, setCheckedWallet] = useState(false)
@@ -134,6 +138,9 @@ export default function NamesPage() {
     setWalletAddress(addr)
     setCheckedWallet(true)
     if (addr) void foreignPlatformOrigin(addr).then(setLockedOrigin)
+    // Back from `/verify` (#1079): put back the name they had typed.
+    const pending = takePendingName()
+    if (pending) setQuery(pending)
   }, [])
 
   const name = useMemo(() => normalizeName(query), [query])
@@ -218,6 +225,14 @@ export default function NamesPage() {
 
   const handleBuy = async () => {
     if (!walletAddress) return
+    // One name per verified person (#1079). An unverified buyer goes through
+    // the one-time NIN check first, before anything is signed or charged, and
+    // the name rides along so they do not type it again.
+    if (!isNairaVerified()) {
+      rememberPendingName(name)
+      router.push('/verify?returnTo=/names')
+      return
+    }
     setIsBuying(true)
     setBuyError(null)
     try {
