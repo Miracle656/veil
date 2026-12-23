@@ -12,21 +12,24 @@ import {
 } from 'react-native';
 import {
   cancelVaultWithdrawal,
-  deployAndInitializeVault,
+  configuredVaultContractId,
+  deployVault,
   depositToVault,
   executeVaultWithdrawal,
+  expireVaultWithdrawal,
   fetchVaultDetails,
   formatCountdown,
   formatDelay,
   formatTimestamp,
+  isVaultDeployConfigured,
+  isWithdrawalExpirable,
+  isWithdrawalExpired,
   isWithdrawalPending,
   isWithdrawalReady,
   parseDelaySeconds,
   queueVaultWithdrawal,
   withdrawalStatus,
   type VaultDetails,
-  type VaultFetch,
-  type VaultSubmit,
   type VaultTxResult,
   type VaultWithdrawal,
 } from '../lib/vault';
@@ -40,41 +43,10 @@ import { fontFamily } from '../theme/typography';
 
 type DelayUnit = 'hours' | 'days';
 
-/**
- * Stub submitter — mobile does not yet have the passkey/session signing
- * infrastructure the web wallet uses (see frontend/wallet/lib/passkeyAuth).
- * Replace this with a real signer once device-key or session-based signing
- * lands on mobile. It returns a fake hash so the UI flow can be exercised.
- */
-const stubSubmitVaultTx: VaultSubmit = async (call) => {
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  return { hash: `stub-${call.method}-${Date.now().toString(36)}` } satisfies VaultTxResult;
-};
-
-/**
- * Stub reader — replace with a Soroban RPC-backed implementation (mirroring
- * frontend/wallet/lib/vault.ts fetchVaultDetails) once mobile has network
- * config wired up. Returns a deterministic empty vault so the screen renders.
- */
-const stubFetchVaultDetails: VaultFetch = async (contractId) => {
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  return {
-    contractId,
-    config: { owner: '', token: '', delaySeconds: 86_400 },
-    balanceStroops: 0n,
-    balanceXlm: '0',
-    reservedStroops: 0n,
-    reservedXlm: '0',
-    availableStroops: 0n,
-    availableXlm: '0',
-    withdrawals: [],
-  } satisfies VaultDetails;
-};
-
 export default function VaultScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [contractId, setContractId] = useState<string | null>(null);
+  const [contractId, setContractId] = useState<string | null>(() => configuredVaultContractId());
   const [details, setDetails] = useState<VaultDetails | null>(null);
   const [loading, setLoading] = useState(false);
   const [action, setAction] = useState<string | null>(null);
@@ -101,7 +73,7 @@ export default function VaultScreen() {
     setLoading(true);
     setError(null);
     try {
-      const next = await fetchVaultDetails(target, stubFetchVaultDetails);
+      const next = await fetchVaultDetails(target);
       setDetails(next);
     } catch (cause: unknown) {
       setError(errorMessage(cause));
@@ -115,10 +87,9 @@ export default function VaultScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contractId]);
 
-  const pendingWithdrawals = useMemo(
-    () => details?.withdrawals ?? [],
-    [details],
-  );
+  // Every withdrawal, newest first: terminal ones (executed, cancelled,
+  // expired) stay listed with their status rather than vanishing.
+  const withdrawals = useMemo(() => details?.withdrawals ?? [], [details]);
 
   async function runAction(name: string, operation: () => Promise<VaultTxResult | string>): Promise<boolean> {
     setAction(name);
@@ -149,13 +120,9 @@ export default function VaultScreen() {
     }
 
     await runAction('deploy', async () => {
-      const hash = await deployAndInitializeVault({ delaySeconds: parsedDelay }, stubSubmitVaultTx);
-      // The stub does not return a real contract id; in production this would
-      // come back from the deploy transaction result the same way the web
-      // wallet extracts it in frontend/wallet/lib/vault.ts (extractContractId).
-      const address = `C-stub-${Date.now().toString(36)}`;
-      setContractId(address);
-      return hash;
+      const result = await deployVault({ delaySeconds: parsedDelay });
+      setContractId(result.contractId);
+      return result;
     });
   }
 
@@ -163,7 +130,7 @@ export default function VaultScreen() {
     setAction('attach');
     setError(null);
     try {
-      const next = await fetchVaultDetails(existingContract, stubFetchVaultDetails);
+      const next = await fetchVaultDetails(existingContract);
       setDetails(next);
       setContractId(next.contractId);
       setExistingContract('');
@@ -178,7 +145,6 @@ export default function VaultScreen() {
     if (!contractId) return;
     const succeeded = await runAction('deposit', () => depositToVault(
       { contractId, amountXlm: depositAmount },
-      stubSubmitVaultTx,
     ));
     if (succeeded) setDepositAmount('');
   }
@@ -187,7 +153,6 @@ export default function VaultScreen() {
     if (!contractId) return;
     const succeeded = await runAction('queue', () => queueVaultWithdrawal(
       { contractId, to: recipient, amountXlm: withdrawalAmount },
-      stubSubmitVaultTx,
     ));
     if (succeeded) {
       setRecipient('');
@@ -199,7 +164,6 @@ export default function VaultScreen() {
     if (!contractId) return;
     void runAction(`cancel-${withdrawal.id}`, () => cancelVaultWithdrawal(
       { contractId, withdrawalId: withdrawal.id },
-      stubSubmitVaultTx,
     ));
   }
 
@@ -207,7 +171,13 @@ export default function VaultScreen() {
     if (!contractId) return;
     void runAction(`execute-${withdrawal.id}`, () => executeVaultWithdrawal(
       { contractId, withdrawalId: withdrawal.id },
-      stubSubmitVaultTx,
+    ));
+  }
+
+  function handleExpire(withdrawal: VaultWithdrawal): void {
+    if (!contractId) return;
+    void runAction(`expire-${withdrawal.id}`, () => expireVaultWithdrawal(
+      { contractId, withdrawalId: withdrawal.id },
     ));
   }
 
@@ -245,9 +215,15 @@ export default function VaultScreen() {
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Create a vault</Text>
             <Text style={styles.sectionCopy}>
-              The active account becomes the owner. The delay is fixed for this vault
+              Your wallet becomes the owner. The delay is fixed for this vault
               after deployment.
             </Text>
+            {!isVaultDeployConfigured() && (
+              <Text style={[styles.sectionCopy, { marginTop: 8 }]}>
+                Deployment is not configured in this build yet. You can still attach
+                an existing vault below.
+              </Text>
+            )}
 
             <View style={styles.row}>
               <View style={styles.inputFlex}>
@@ -357,7 +333,7 @@ export default function VaultScreen() {
 
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Deposit XLM</Text>
-            <Text style={styles.sectionCopy}>Move XLM from the active account into this vault.</Text>
+            <Text style={styles.sectionCopy}>Move XLM from the vault owner account into this vault.</Text>
             <Text style={styles.label}>AMOUNT</Text>
             <TextInput
               style={styles.input}
@@ -436,22 +412,26 @@ export default function VaultScreen() {
               </Pressable>
             </View>
 
-            {pendingWithdrawals.length === 0 ? (
+            {withdrawals.length === 0 ? (
               <View style={styles.card}>
                 <Text style={styles.sectionCopy}>No withdrawals have been queued.</Text>
               </View>
             ) : (
-              pendingWithdrawals.map((withdrawal) => {
+              withdrawals.map((withdrawal) => {
                 const pending = isWithdrawalPending(withdrawal);
                 const ready = isWithdrawalReady(withdrawal, now);
+                const expired = isWithdrawalExpired(withdrawal, now);
+                const expirable = isWithdrawalExpirable(withdrawal, now);
                 const status = withdrawalStatus(withdrawal, now);
-                const busy = action === `cancel-${withdrawal.id}` || action === `execute-${withdrawal.id}`;
+                const busy = action === `cancel-${withdrawal.id}`
+                  || action === `execute-${withdrawal.id}`
+                  || action === `expire-${withdrawal.id}`;
 
                 return (
                   <View key={withdrawal.id} style={[styles.card, styles.withdrawalCard]}>
                     <View style={styles.row}>
                       <Text style={styles.idBadge}>Withdrawal #{withdrawal.id}</Text>
-                      <Text style={[styles.statusBadge, statusColor(withdrawal, ready, colors)]}>{status}</Text>
+                      <Text style={[styles.statusBadge, statusColor(withdrawal, ready, expired, colors)]}>{status}</Text>
                     </View>
 
                     <InfoRow label="Amount" value={`${withdrawal.amountXlm} XLM`} />
@@ -459,10 +439,11 @@ export default function VaultScreen() {
                     <InfoRow label="Queued" value={formatTimestamp(withdrawal.queuedAt)} />
                     <InfoRow
                       label="Unlocks"
-                      value={pending
+                      value={pending && !expired
                         ? `${formatTimestamp(withdrawal.unlockAt)} (${formatCountdown(withdrawal.unlockAt, now)})`
                         : formatTimestamp(withdrawal.unlockAt)}
                     />
+                    <InfoRow label="Expires" value={formatTimestamp(withdrawal.expiresAt)} />
 
                     {pending && (
                       <View style={styles.row}>
@@ -486,6 +467,17 @@ export default function VaultScreen() {
                             </Text>
                           </Pressable>
                         )}
+                        {expirable && (
+                          <Pressable
+                            style={[styles.btn, styles.btnSecondary, styles.withdrawalBtn, action !== null && styles.btnDisabled]}
+                            disabled={action !== null}
+                            onPress={() => handleExpire(withdrawal)}
+                          >
+                            <Text style={styles.btnSecondaryText}>
+                              {action === `expire-${withdrawal.id}` ? 'Expiring...' : 'Expire'}
+                            </Text>
+                          </Pressable>
+                        )}
                       </View>
                     )}
 
@@ -503,15 +495,20 @@ export default function VaultScreen() {
 }
 
 /**
- * The queue's four states, in palette roles rather than four loose hexes.
+ * The queue's states, in palette roles rather than loose hexes.
  *
  * Executed is the positive token the rest of the app uses for money arriving;
- * cancelled is muted because it is over and nothing is owed; ready is the
- * accent, since it is the only one of the four asking to be acted on.
+ * cancelled and expired are muted because they are over and nothing is owed;
+ * ready is the accent, since it is the only one asking to be acted on.
  */
-function statusColor(withdrawal: VaultWithdrawal, ready: boolean, colors: ThemeColors) {
+function statusColor(
+  withdrawal: VaultWithdrawal,
+  ready: boolean,
+  expired: boolean,
+  colors: ThemeColors,
+) {
   if (withdrawal.executed) return { color: colors.positive };
-  if (withdrawal.cancelled) return { color: colors.textMuted };
+  if (withdrawal.cancelled || expired) return { color: colors.textMuted };
   if (ready) return { color: colors.accentText };
   return { color: colors.textPrimary };
 }
