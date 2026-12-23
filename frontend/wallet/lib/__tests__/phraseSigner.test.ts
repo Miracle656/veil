@@ -17,16 +17,17 @@ Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import { p256 } from '@noble/curves/nist'
 import { sha256 } from '@noble/hashes/sha256'
-import { StrKey } from '@stellar/stellar-sdk'
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { renderHook } from '@testing-library/react'
 import { act } from 'react'
 import { useInvisibleWallet } from '@veil/sdk'
 import { bufferToHex } from '@veil/utils'
 
 import { PHRASE_KEY_ID, makeWayFor } from '../feePayer'
-import { namespaceKey, walletConfig } from '../network'
+import { setIdleTimeout } from '../idle-lock'
+import { namespaceKey, setActiveNetwork, walletConfig } from '../network'
 import { buildSignAuthEntry } from '../passkeySigner'
-import { howItIsApproved, keepPhraseKey, needsWordsAgain, phraseSigner } from '../phraseSigner'
+import { dropPhraseKey, howItIsApproved, keepPhraseKey, needsWordsAgain, notePhraseKeyUsed, passkeyOpensAnother, phraseSigner } from '../phraseSigner'
 import { deriveP256KeyPair } from '../recovery'
 import { clearActiveNetworkWallet, walletLocal, walletSession } from '../walletStorage'
 
@@ -145,6 +146,45 @@ describe.each(paths)('%s', (_name, sign) => {
     expect(await refusal(sign)).toMatch(/needs your 12 words again/)
   })
 
+  // Breaks: a page that does not lock, or a computer that slept through its timer, leaves the money open to whoever comes next.
+  it('refuses once nobody has used the wallet for the time set in Settings, on whatever page', async () => {
+    const now = jest.spyOn(Date, 'now')
+    const start = Date.parse('2026-12-23T12:00:00Z')
+    try {
+      now.mockReturnValue(start)
+      cameBack()
+      now.mockReturnValue(start + 4 * 60_000)
+      await sign(payload())
+      notePhraseKeyUsed()
+      now.mockReturnValue(start + 8 * 60_000)
+      await sign(payload())
+      now.mockReturnValue(start + 9 * 60_000)
+      expect(needsWordsAgain()).toBe(true)
+      expect(await refusal(sign)).toMatch(/needs your 12 words again/)
+      setIdleTimeout('never')
+      await sign(payload())
+    } finally { now.mockRestore() }
+  })
+
+  // Breaks: a second tab, which began with a copy of the key, still signs after the first one locked, even once the words are typed again there.
+  it('refuses in a tab whose copy is older than the last lock', async () => {
+    const now = jest.spyOn(Date, 'now')
+    try {
+      now.mockReturnValue(1_000_000)
+      cameBack()
+      const copy = { ...sessionStorage }
+      now.mockReturnValue(1_001_000)
+      dropPhraseKey({ everywhere: true })
+      now.mockReturnValue(1_002_000)
+      cameBack()
+      await sign(payload())
+      sessionStorage.clear()
+      for (const [k, v] of Object.entries(copy)) sessionStorage.setItem(k, v)
+      expect(walletSession.getItem(KEY_SLOT)).not.toBeNull()
+      expect(await refusal(sign)).toMatch(/needs your 12 words again/)
+    } finally { now.mockRestore() }
+  })
+
   it('refuses a key that is none, and an approval that is not 32 bytes', async () => {
     for (const none of ['00', 'ff']) {
       cameBack()
@@ -171,6 +211,22 @@ it('goes when another way into a wallet is stored, and when the wallet is reset'
   cameBack()
   clearActiveNetworkWallet()
   expect(walletSession.getItem(KEY_SLOT)).toBeNull()
+})
+
+// Breaks: after a look at the other network, the wallet signs again and nobody typed the words.
+it('goes when the network is changed', () => {
+  cameBack()
+  setActiveNetwork('mainnet') // jsdom loads nothing: this page stays on testnet
+  expect(walletSession.getItem(KEY_SLOT)).toBeNull()
+})
+
+it('tells a wallet that is open with its words which account a passkey leaves behind, and no other wallet', () => {
+  const account = Keypair.random()
+  walletLocal.setItem('veil_signer_public_key', account.publicKey())
+  walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+  expect(passkeyOpensAnother()).toBeNull()
+  cameBack()
+  expect(passkeyOpensAnother()).toContain(account.publicKey())
 })
 
 it('says what approves the move', () => {

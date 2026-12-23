@@ -9,14 +9,22 @@
  *
  * The key is in sessionStorage only, unlike the spending key. The inactivity
  * lock and closing the tab take it, and typing the 12 words brings it back.
+ *
+ * No prompt stands between this key and the money, so the lock must hold on
+ * every page (components/PhraseKeyLock.tsx) and in every tab: a tab opened from
+ * this one starts with a copy. So the last time the wallet was used, in any tab,
+ * and the last lock are kept in localStorage, and the key signs only while the
+ * first is recent and the second is older than the key. A tab that slept through
+ * its own timer, or one that the browser brought back, is refused by that too.
  */
 import { p256 } from '@noble/curves/nist'
 import { sha256 } from '@noble/hashes/sha256'
 import type { WebAuthnSignature } from '@veil/sdk'
 import { bufferToHex, hexToUint8Array } from '@veil/utils'
 
-import { hasNoPasskeyHere } from './feePayer'
-import { walletConfig } from './network'
+import { hasNoPasskeyHere, peekFeePayerAddress } from './feePayer'
+import { getIdleTimeout, idleTimeoutToMs } from './idle-lock'
+import { namespaceKey, walletConfig } from './network'
 import { walletLocal, walletSession } from './walletStorage'
 
 const ADDRESS = 'invisible_wallet_address'
@@ -26,6 +34,18 @@ const PRIVATE_KEY = 'invisible_wallet_recovery_private_key'
 /** Said when the words' key is not in this tab any more, and on Home beside the button that brings it back. */
 export const WORDS_NEEDED =
   'Veil needs your 12 words again before it can do this. It forgets them when it locks and when the tab is closed. Go to Home and choose "Type my 12 words". Nothing was sent.'
+
+/** When the key was typed, in this tab beside it, and when any tab was last used or locked. Per network, like the key. */
+const SINCE = () => `${namespaceKey(PRIVATE_KEY)}_since`
+const LAST_USED = () => `${namespaceKey('veil_words')}_used_at`
+export const LAST_LOCKED = () => `${namespaceKey('veil_words')}_locked_at`
+
+const timeIn = (store: Storage, slot: string): number => {
+  try { return Number(store.getItem(slot)) || 0 } catch { return 0 }
+}
+const writeNow = (store: Storage, slot: string) => {
+  try { store.setItem(slot, String(Date.now())) } catch { /* blocked: the key is then refused, and the words are asked for */ }
+}
 
 /** What the 12 words can save, and what they cannot. Said where they are made and where they are typed. */
 export const WORDS_BRING_BACK =
@@ -44,12 +64,43 @@ export class PhraseKeyError extends Error {
 
 /** Keep the key of the words that were just typed, for this tab until it locks. Only once its contract has listed it as a signer. */
 export function keepPhraseKey(privateKey: Uint8Array): void {
+  writeNow(sessionStorage, SINCE())
+  writeNow(localStorage, LAST_USED())
   walletSession.setItem(PRIVATE_KEY, bufferToHex(privateKey))
+}
+
+/** Whether a key is in this tab, still good or not. */
+export const holdsPhraseKey = (): boolean => walletSession.getItem(PRIVATE_KEY) !== null
+
+/** Whether the key in this tab may not sign any more: nobody used the wallet for as long as Settings allows, or a tab locked. */
+export function phraseKeyIsOver(): boolean {
+  const since = timeIn(sessionStorage, SINCE())
+  const longest = idleTimeoutToMs(getIdleTimeout())
+  // A clock that was set back counts as over too.
+  const idle = Date.now() - timeIn(localStorage, LAST_USED())
+  return since <= timeIn(localStorage, LAST_LOCKED()) || (longest !== null && (idle < 0 || idle >= longest))
+}
+
+/** Somebody is using the wallet in this tab, so it stays open in all of them. */
+export const notePhraseKeyUsed = (): void => writeNow(localStorage, LAST_USED())
+
+/** Take the key out of this tab. `everywhere`: the other tabs do the same when they see it. */
+export function dropPhraseKey({ everywhere = false } = {}): void {
+  walletSession.removeItem(PRIVATE_KEY)
+  try { sessionStorage.removeItem(SINCE()) } catch { /* blocked: there is no key either */ }
+  if (everywhere) writeNow(localStorage, LAST_LOCKED())
 }
 
 /** Whether this wallet has no passkey here and its words are needed again before its contract can be asked for anything. */
 export function needsWordsAgain(): boolean {
-  return hasNoPasskeyHere() && !walletSession.getItem(PRIVATE_KEY)
+  return hasNoPasskeyHere() && (!holdsPhraseKey() || phraseKeyIsOver())
+}
+
+/** Said to somebody whose wallet is open with its words, wherever a passkey is about to open it instead. Null for any other. */
+export function passkeyOpensAnother(): string | null {
+  const account = hasNoPasskeyHere() ? peekFeePayerAddress() : null
+  return account &&
+    `A passkey opens another spending account than your 12 words do. What is in this one (${account}) will not be on Home then. First send it to your wallet’s own address, which starts with C. Or keep your 12 words: they open this account again.`
 }
 
 /** What approves a move out of the wallet's contract, said beside the button. */
@@ -70,7 +121,7 @@ function signWithWords(payload: Uint8Array): WebAuthnSignature {
   if (!hasNoPasskeyHere()) throw new PhraseKeyError(NOT_THIS_WALLET)
   if (payload.length !== 32) throw new PhraseKeyError('Only a 32-byte approval can be signed. Nothing was sent.')
   const kept = walletSession.getItem(PRIVATE_KEY)
-  if (!kept) throw new PhraseKeyError(WORDS_NEEDED)
+  if (!kept || phraseKeyIsOver()) throw new PhraseKeyError(WORDS_NEEDED)
 
   // The wallet open in this tab is the one this browser keeps, and the key
   // makes the signer that its contract listed when the words were typed.

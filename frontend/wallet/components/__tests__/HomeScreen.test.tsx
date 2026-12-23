@@ -86,6 +86,7 @@ jest.mock('@/lib/yield/openToAll', () => ({
 
 import ActivityPage from '../../app/activity/page'
 import Home from '../../app/dashboard/page'
+import { keepPhraseKey } from '../../lib/phraseSigner'
 import { forgetHome, homeOf, updateHome } from '../../lib/homeSnapshot'
 import { depositLimits } from '../../lib/yield/open'
 
@@ -124,7 +125,6 @@ const press = async (name: string | RegExp) => {
 }
 
 describe('Home of a wallet that came back with its 12 words', () => {
-  const KEY = 'invisible_wallet_recovery_private_key'
   beforeEach(() => {
     mockWords = true
     answer = { parts: { contractXlm: 3, contractAssets: [USDC], spendingXlm: 5, spendingAssets: [], ...priced }, complete: true }
@@ -132,7 +132,7 @@ describe('Home of a wallet that came back with its 12 words', () => {
 
   // Breaks: it promises a passkey prompt to somebody who has no passkey here.
   it('says that the words approve the move', async () => {
-    sessionStorage.setItem(KEY, 'k')
+    keepPhraseKey(new Uint8Array(32).fill(1))
     await open(Home)
     expect(screen.getByText(/Your 12 words approve it/)).toBeTruthy()
     expect(screen.queryByText(/You will be asked for your passkey/)).toBeNull()

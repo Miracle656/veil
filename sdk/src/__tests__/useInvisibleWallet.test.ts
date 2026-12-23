@@ -866,7 +866,7 @@ describe('useInvisibleWallet', () => {
       const { result } = renderHook(() => useInvisibleWallet(CONFIG))
 
       const sendTransaction = jest.fn()
-      ;(SorobanRpc.Server as jest.Mock).mockImplementationOnce(() => ({
+      ;(SorobanRpc.Server as jest.Mock).mockImplementation(() => ({
         getAccount:      jest.fn().mockResolvedValue({ accountId: () => 'G', sequenceNumber: () => '0', incrementSequenceNumber: jest.fn() }),
         simulateTransaction: jest.fn().mockResolvedValue({ result: { retval: {} }, minResourceFee: '0', transactionData: {}, events: [], latestLedger: 1 }),
         sendTransaction,

@@ -457,4 +457,33 @@ describe('what the 12 words can sign for', () => {
     type('Wallet address', StrKey.encodeContract(Buffer.alloc(32, 6)))
     expect(screen.getByText(/already has a wallet/)).toBeTruthy()
   })
+
+  // Breaks: the money moved with the words is gone from Home once the new passkey opens the wallet, and nothing said so.
+  it('says on the Passkey tab which spending account the passkey leaves behind', () => {
+    const account = Keypair.random().publicKey()
+    walletLocal.setItem('invisible_wallet_address', WALLET)
+    walletLocal.setItem('invisible_wallet_key_id', 'recovery')
+    walletLocal.setItem('veil_signer_public_key', account)
+    render(<RecoverPage />)
+    expect(screen.queryByText(new RegExp(account))).toBeNull()
+    press('Passkey')
+    expect(screen.getByText(new RegExp(account)).textContent).toMatch(/opens another spending account.*keep your 12 words/)
+  })
+
+  // Breaks: whoever lost their only phone is sent to another device, and never told that the words need the address too.
+  it('says that the address is needed with the words, and where else it can be', () => {
+    render(<RecoverPage />)
+    press('Paper Backup')
+    expect(screen.getByText(/You need it as well as the words/)).toBeTruthy()
+    expect(screen.getByText(/No other device\?.*beside your 12 words.*in their payment/)).toBeTruthy()
+  })
+})
+
+// Breaks: a passkey that is the right one is told only to change network, and the wallet waits in the browser where it was made.
+it('says so when the wallet of the passkey was never set up on Stellar', async () => {
+  jest.spyOn(SorobanRpc.Server.prototype, 'simulateTransaction').mockResolvedValue({ error: 'HostError: Error(Storage, MissingValue)' } as never)
+  render(<RecoverPage />)
+  type('Wallet address', WALLET)
+  press('Verify with passkey')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/never set up on Stellar.*only in the browser where you made it/)
 })

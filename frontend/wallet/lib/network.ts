@@ -191,6 +191,9 @@ export function setActiveNetwork(name: VeilNetworkName, page?: string): boolean 
     // Drop the CURRENT network's session address (activeNetworkName is still the
     // network we're leaving here), so its slot isn't misread after the reload.
     window.sessionStorage.removeItem(namespaceKey('invisible_wallet_address'))
+    // And the key of its 12 words, which signs without asking (lib/phraseSigner.ts):
+    // unlocking on the way back asks such a wallet for nothing.
+    window.sessionStorage.removeItem(namespaceKey('invisible_wallet_recovery_private_key'))
   } catch {
     // Session storage unavailable; the reload below still applies the switch.
   }

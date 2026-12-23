@@ -131,7 +131,12 @@ const DB_VERSION = 1;
 const STORE_NAME = 'backup';
 const BACKUP_KEY = 'encryptedMnemonic';
 
-export function storeEncryptedMnemonic(encrypted: string): Promise<void> {
+/**
+ * Keeps an encrypted phrase in this browser. Without `slot` it is the one place
+ * all wallets shared until 23 December 2026, which cannot say whose words it
+ * holds: use {@link saveWordsOf} for a wallet's own.
+ */
+export function storeEncryptedMnemonic(encrypted: string, slot = BACKUP_KEY): Promise<void> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       return resolve(); // SSR fallback
@@ -144,7 +149,7 @@ export function storeEncryptedMnemonic(encrypted: string): Promise<void> {
       const db = request.result;
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const putReq = store.put(encrypted, BACKUP_KEY);
+      const putReq = store.put(encrypted, slot);
       putReq.onsuccess = () => resolve();
       putReq.onerror = () => reject(putReq.error);
       tx.oncomplete = () => db.close();
@@ -153,7 +158,7 @@ export function storeEncryptedMnemonic(encrypted: string): Promise<void> {
   });
 }
 
-export function getEncryptedMnemonic(): Promise<string | null> {
+export function getEncryptedMnemonic(slot = BACKUP_KEY): Promise<string | null> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       return resolve(null); // SSR fallback
@@ -166,13 +171,36 @@ export function getEncryptedMnemonic(): Promise<string | null> {
       const db = request.result;
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
-      const getReq = store.get(BACKUP_KEY);
+      const getReq = store.get(slot);
       getReq.onsuccess = () => resolve(getReq.result || null);
       getReq.onerror = () => reject(getReq.error);
       tx.oncomplete = () => db.close();
     };
     request.onerror = () => reject(request.error);
   });
+}
+
+/** The words kept in this browser: encrypted, and the public key they make, or null when it is not known. */
+export interface KeptWords {
+  encrypted: string;
+  publicKey: string | null;
+}
+
+/** Keep the words of one wallet, by its address, which is another one on each network. Null takes them away. */
+export function saveWordsOf(wallet: string, words: (KeptWords & { publicKey: string }) | null): Promise<void> {
+  return storeEncryptedMnemonic(words ? JSON.stringify(words) : '', wallet);
+}
+
+/**
+ * The words kept here for `wallet`. Failing that, the ones kept before there
+ * was a place per wallet, with no public key: they may be another wallet's, so
+ * nothing may be said of them until they have been compared with its signers.
+ */
+export async function readWordsOf(wallet: string): Promise<KeptWords | null> {
+  const own = await getEncryptedMnemonic(wallet);
+  if (own) return JSON.parse(own) as KeptWords;
+  const old = await getEncryptedMnemonic();
+  return old ? { encrypted: old, publicKey: null } : null;
 }
 
 // ── SEP-30 server-assisted recovery ─────────────────────────────────────────────

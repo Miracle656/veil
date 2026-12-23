@@ -258,12 +258,37 @@ export type AddSignerResult = {
     signerIndex: number;
 };
 
+/**
+ * The wallet's contract would write a new signer over one that is there.
+ *
+ * The contract that is live on mainnet gives a new signer the number of signers
+ * as its index. Once one that was not the last is removed, that index can be in
+ * use, and `add_signer` then replaces that key without a word. Such a wallet
+ * takes a new key only in the place of another (`replaces`).
+ */
+export class SignerSlotTakenError extends Error {
+    constructor() {
+        super(
+            'This wallet has no free place for one more key: a new one would take the place of a key that opens it now. ' +
+                'If it has a key you no longer need, replace that one instead. Nothing was sent.',
+        );
+        this.name = 'SignerSlotTakenError';
+    }
+}
+
 /** Optional knobs for registerAdditionalSigner(). */
 export type RegisterAdditionalSignerOptions = {
     /** Display name for the new credential in the passkey manager. */
     username?: string;
     /** Ask for a roaming key (`cross-platform`) or this device (`platform`). */
     authenticatorAttachment?: AuthenticatorAttachment;
+    /**
+     * Public key (hex) of a signer the new passkey takes the place of, such as a
+     * lost phone's. The contract swaps the two in one transaction, so the key
+     * lands in the old one's slot and every other signer stays. Not the key this
+     * device signs with: rotateSigner() is for that one.
+     */
+    replaces?: string;
 };
 
 /** Result returned by registerAdditionalSigner(). */
@@ -430,6 +455,9 @@ export type InvisibleWalletActions = {
      * Follows the simulate → build → sign → submit → poll pattern.
      *
      * @param signer    A TransactionSigner for the account that pays the fee (a Keypair is deprecated).
+     * Throws {@link SignerSlotTakenError}, before anything is signed, when the
+     * wallet's contract would write the new key over one it already has.
+     *
      * @param newPublicKeyBytes The uncompressed P-256 public key (65 bytes) to add.
      * @returns The index of the newly added signer.
      */
@@ -1620,6 +1648,7 @@ export class InvisibleWalletCore {
             'add_signer',
             nativeToScVal(newPublicKeyBytes, { type: 'bytes' })
         );
+        await this.assertFreeSignerSlot(address, operation);
         const txResult = await this.submitSelfAuthorizedCall(signer, operation, onSubmitted);
 
         let signerIndex = 0;
@@ -1631,6 +1660,52 @@ export class InvisibleWalletCore {
             }
         }
         return { signerIndex };
+    }
+
+    /**
+     * Asks the contract, without sending anything, which index `add_signer`
+     * would give, and throws when a signer is there already. It answers for
+     * itself, as the wallets on chain do not all number their signers one way.
+     */
+    private async assertFreeSignerSlot(address: string, addSigner: xdr.Operation): Promise<void> {
+        const taken = await this.readSignerList(address);
+        const sim = await this.tryOut(addSigner);
+        if (SorobanRpc.Api.isSimulationError(sim)) {
+            throw new Error(`Simulation failed: ${sim.error}`);
+        }
+        const retval = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result?.retval;
+        const index = retval ? scValToNative(retval) : undefined;
+        if (typeof index !== 'number' && typeof index !== 'bigint') {
+            throw new Error('Could not tell where the wallet would put the new key. Nothing was sent.');
+        }
+        if (taken.some((s) => s.index === Number(index))) throw new SignerSlotTakenError();
+    }
+
+    /** What the network says a call would do. Nothing is signed or sent. */
+    private async tryOut(operation: xdr.Operation): Promise<SorobanRpc.Api.SimulateTransactionResponse> {
+        const tx = new TransactionBuilder(new Account(Keypair.random().publicKey(), '0'), {
+            fee: BASE_FEE,
+            networkPassphrase: this.config.networkPassphrase,
+        })
+            .addOperation(operation)
+            .setTimeout(30)
+            .build();
+        return new SorobanRpc.Server(this.config.rpcUrl).simulateTransaction(tx);
+    }
+
+    /** `rotate_signer(old, new)` for a key other than this device's, authorised by this device's. */
+    private async submitReplaceSigner(
+        signer: SignerInput,
+        oldPublicKeyBytes: Uint8Array,
+        newPublicKeyBytes: Uint8Array,
+        onSubmitted?: () => void,
+    ): Promise<void> {
+        const operation = new Contract(this.requireAddress()).call(
+            'rotate_signer',
+            nativeToScVal(oldPublicKeyBytes, { type: 'bytes' }),
+            nativeToScVal(newPublicKeyBytes, { type: 'bytes' }),
+        );
+        await this.submitSelfAuthorizedCall(signer, operation, onSubmitted);
     }
 
     // ── registerAdditionalSigner ──────────────────────────────────────────────
@@ -1653,6 +1728,33 @@ export class InvisibleWalletCore {
                 throw new Error(
                     'This device has no primary passkey for the wallet, so it cannot authorise a new signer.'
                 );
+            }
+
+            // Before a passkey is made, so that a refusal leaves none behind.
+            const replaces = options?.replaces?.toLowerCase();
+            const probe = new Uint8Array(65).fill(1);
+            probe[0] = 4;
+            const probeKey = nativeToScVal(probe, { type: 'bytes' });
+            if (replaces !== undefined) {
+                if (replaces === primaryBefore.publicKey.toLowerCase()) {
+                    throw new Error('This is the key this device signs with. Use rotateSigner() to replace it.');
+                }
+                if (!(await this.readSignerList(walletAddress)).some((s) => s.publicKey.toLowerCase() === replaces)) {
+                    throw new Error('The key to replace is not on this wallet any more. Nothing was sent.');
+                }
+                const sim = await this.tryOut(
+                    new Contract(walletAddress).call('rotate_signer', nativeToScVal(hexToUint8Array(replaces), { type: 'bytes' }), probeKey),
+                );
+                if (SorobanRpc.Api.isSimulationError(sim)) {
+                    // The first wallets on testnet were made before their contract had this call.
+                    throw new Error(
+                        /MissingValue/.test(sim.error)
+                            ? 'This wallet cannot swap one key for another. Add the new passkey first, and then remove the old one. Nothing was sent.'
+                            : `Simulation failed: ${sim.error}`,
+                    );
+                }
+            } else {
+                await this.assertFreeSignerSlot(walletAddress, new Contract(walletAddress).call('add_signer', probeKey));
             }
 
             // Exclude every credential this wallet already knows, so an
@@ -1706,13 +1808,13 @@ export class InvisibleWalletCore {
             await saveAdditionalSigner(store, pending, primaryBefore);
 
             let submitted = false;
-            let signerIndex: number;
             try {
-                ({ signerIndex } = await this.submitAddSigner(
-                    signer,
-                    created.publicKeyBytes,
-                    () => { submitted = true; },
-                ));
+                const onSubmitted = () => { submitted = true; };
+                if (replaces !== undefined) {
+                    await this.submitReplaceSigner(signer, hexToUint8Array(replaces), created.publicKeyBytes, onSubmitted);
+                } else {
+                    await this.submitAddSigner(signer, created.publicKeyBytes, onSubmitted);
+                }
             } catch (err) {
                 // Never reached the network: it definitely did not happen, so the
                 // record would only describe a key that is not a signer.
@@ -1727,7 +1829,9 @@ export class InvisibleWalletCore {
             if (!match) {
                 return { walletAddress, credentialId: created.credentialId, publicKeyBytes: created.publicKeyBytes, status: 'pending' };
             }
-            signerIndex = match.index;
+            const signerIndex = match.index;
+            const replaced = saved.find((s) => s.publicKey === replaces);
+            if (replaced) await forgetAdditionalSigner(store, replaced.credentialId);
             await saveAdditionalSigner(store, { ...pending, status: 'active', signerIndex }, primaryBefore);
 
             return {

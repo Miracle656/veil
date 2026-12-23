@@ -53,6 +53,8 @@ import {
   decryptMnemonic,
   storeEncryptedMnemonic,
   getEncryptedMnemonic,
+  readWordsOf,
+  saveWordsOf,
   buildRecoveryClients,
   rememberRecoveryServers,
   getRememberedRecoveryServers,
@@ -465,6 +467,17 @@ describe('storeEncryptedMnemonic / getEncryptedMnemonic', () => {
     await storeEncryptedMnemonic('something')
     await storeEncryptedMnemonic('')
     await expect(getEncryptedMnemonic()).resolves.toBeNull()
+  })
+
+  it('keeps the words of each wallet apart, and hands on the old shared copy without saying whose it is', async () => {
+    // Breaks: the words of the testnet wallet called a backup of the mainnet one.
+    installFakeIndexedDB()
+    await storeEncryptedMnemonic('old')
+    await saveWordsOf('CWALLET', { encrypted: 'mine', publicKey: '04aa' })
+    await expect(readWordsOf('CWALLET')).resolves.toEqual({ encrypted: 'mine', publicKey: '04aa' })
+    await expect(readWordsOf('COTHER')).resolves.toEqual({ encrypted: 'old', publicKey: null })
+    await saveWordsOf('CWALLET', null)
+    await expect(getEncryptedMnemonic()).resolves.toBe('old')
   })
 
   it('rejects when the database cannot be opened, instead of reporting success', async () => {
