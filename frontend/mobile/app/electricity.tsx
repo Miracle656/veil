@@ -211,6 +211,10 @@ export default function ElectricityScreen() {
   const cleanMeterDigits = meterNumber.replace(/\D/g, '');
   const isMeterFormatValid = cleanMeterDigits.length >= 10 && cleanMeterDigits.length <= 13;
 
+  // Each check gets a number, and any change to the meter moves it on, so a
+  // late answer for one meter can never verify another.
+  const verifyRun = useRef(0);
+
   // Meter Verification action
   const handleVerifyMeter = useCallback(async () => {
     if (!isMeterFormatValid) {
@@ -219,6 +223,7 @@ export default function ElectricityScreen() {
       return;
     }
 
+    const run = ++verifyRun.current;
     setVerificationState('verifying');
     setVerificationError(null);
     setVerifiedCustomer(null);
@@ -231,6 +236,7 @@ export default function ElectricityScreen() {
         meterType,
         customerRef: customerRef ?? undefined,
       });
+      if (verifyRun.current !== run) return;
 
       if (res && res.valid && (res.customerName || res.accountHolderName)) {
         setVerifiedCustomer(res);
@@ -244,6 +250,7 @@ export default function ElectricityScreen() {
         );
       }
     } catch (err) {
+      if (verifyRun.current !== run) return;
       setVerificationState('failed');
       setVerificationError(
         errorMessage(err) ||
@@ -254,6 +261,7 @@ export default function ElectricityScreen() {
 
   // Reset verification when meter number, disco, or meter type changes
   const onMeterNumberChange = (text: string) => {
+    verifyRun.current += 1;
     setMeterNumber(text.replace(/[^\d]/g, '').slice(0, 13));
     setVerificationState('idle');
     setVerifiedCustomer(null);
@@ -262,6 +270,7 @@ export default function ElectricityScreen() {
   };
 
   const onProviderChange = (discoId: string) => {
+    verifyRun.current += 1;
     setProvider(discoId);
     setVerificationState('idle');
     setVerifiedCustomer(null);
@@ -270,6 +279,7 @@ export default function ElectricityScreen() {
   };
 
   const onMeterTypeChange = (type: MeterType) => {
+    verifyRun.current += 1;
     setMeterType(type);
     setVerificationState('idle');
     setVerifiedCustomer(null);
@@ -491,6 +501,7 @@ export default function ElectricityScreen() {
           provider,
           meterType,
         }).catch(() => undefined);
+        setSaveForNextTime(false);
       }
     } catch (err) {
       setWaitingForPasskey(false);

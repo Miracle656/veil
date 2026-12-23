@@ -29,16 +29,16 @@ export function SavedRecipients({
         <View key={choice.key} style={styles.row}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Use saved ${choice.label}`}
+            accessibilityLabel={`Use saved ${choice.label} ending ${choice.detail.slice(-4)}`}
             onPress={() => onPick(choice.key)}
             style={styles.pick}
           >
             <Text style={styles.label}>{choice.label}</Text>
-            <Text style={styles.detail}>{choice.detail}</Text>
+            <Text style={styles.detail}>{`··${choice.detail.slice(-4)}`}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Delete saved ${choice.label}`}
+            accessibilityLabel={`Delete saved ${choice.label} ending ${choice.detail.slice(-4)}`}
             onPress={() => onRemove(choice.key)}
             style={styles.remove}
           >

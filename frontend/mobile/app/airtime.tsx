@@ -414,6 +414,7 @@ export default function AirtimeScreen() {
         void savePhoneRecipient({ kind: 'phone', phoneNumber: phoneDigits, network: provider }).catch(
           () => undefined
         );
+        setSaveForNextTime(false);
       }
     } catch (err) {
       setWaitingForPasskey(false);

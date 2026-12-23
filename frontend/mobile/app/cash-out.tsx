@@ -161,6 +161,9 @@ export default function CashOutScreen() {
   const [verified, setVerified] = useState<VerifiedBank | null>(null);
   const [saveForNextTime, setSaveForNextTime] = useState(false);
   const savedBanks = useSavedRecipients('bank');
+  // Bumped when a saved account is tapped, so tapping the one already in the
+  // form asks the bank again instead of leaving Continue disabled.
+  const [lookup, setLookup] = useState(0);
 
   const [order, setOrder] = useState<OfframpOrder | null>(null);
   // Linq expires an order 10 minutes after creation if no deposit arrives.
@@ -449,7 +452,7 @@ export default function CashOutScreen() {
     return () => {
       cancelled = true;
     };
-  }, [step, bankCode, accountNumber]);
+  }, [step, bankCode, accountNumber, lookup]);
 
   /** Any edit to the pair invalidates the name the bank gave us for it. */
   const clearVerification = () => {
@@ -490,6 +493,7 @@ export default function CashOutScreen() {
           accountNumber: verified.accountNumber,
           accountName: verified.accountName,
         }).catch(() => undefined);
+        setSaveForNextTime(false);
       }
       setOrder(created);
       setStatus(created.status);
@@ -789,6 +793,7 @@ export default function CashOutScreen() {
                 clearVerification();
                 setBankCode(item.bankCode);
                 setAccountNumber(item.accountNumber);
+                setLookup((n) => n + 1);
               }}
               onRemove={(key) => {
                 const item = savedBanks.recipients.find(
