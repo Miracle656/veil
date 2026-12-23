@@ -282,21 +282,68 @@ export function getOrderStatus(orderId: string): Promise<OfframpStatus> {
 /** AsyncStorage key holding the in-flight cash-out order. Wallet-derived: cleared on reset. */
 export const OFFRAMP_ACTIVE_ORDER_KEY = 'veil_offramp_active_order';
 
-export async function rememberActiveOrder(orderId: string): Promise<void> {
+/** The pointer to an order in flight: its id, and the deposit hash once paid. */
+export interface ActiveOrder {
+  id: string;
+  /**
+   * The hash of the deposit transaction once the user has paid from this
+   * wallet. Its presence means the deposit was sent, so the screen must not
+   * offer Pay again, and must not call the cash-out failed.
+   */
+  payHash?: string;
+}
+
+/**
+ * Remember the order, and the deposit hash once the user has paid it.
+ *
+ * The hash is what tells a returning screen that the money has already left:
+ * it disabled Pay on a live screen, but that was component state alone, so
+ * leaving the screen offered the same payment a second time.
+ */
+export async function rememberActiveOrder(orderId: string, payHash?: string): Promise<void> {
   try {
-    await AsyncStorage.setItem(OFFRAMP_ACTIVE_ORDER_KEY, orderId);
+    const record: ActiveOrder = { id: orderId, ...(payHash ? { payHash } : {}) };
+    await AsyncStorage.setItem(OFFRAMP_ACTIVE_ORDER_KEY, JSON.stringify(record));
   } catch {
     // Losing the pointer is survivable — the order still settles server-side —
     // so this must never take the creation flow down with it.
   }
 }
 
-export async function activeOrderId(): Promise<string | null> {
+/**
+ * The order in flight, or null.
+ *
+ * Reads both stored shapes: the bare id string written before this record held
+ * a deposit hash, and the JSON record written since. A stored value that is
+ * valid JSON but not our record is still treated as an id, because a bare
+ * numeric id is what the very first version wrote.
+ */
+export async function activeOrder(): Promise<ActiveOrder | null> {
   try {
-    return await AsyncStorage.getItem(OFFRAMP_ACTIVE_ORDER_KEY);
+    const raw = await AsyncStorage.getItem(OFFRAMP_ACTIVE_ORDER_KEY);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && typeof (parsed as ActiveOrder).id === 'string') {
+        const { id, payHash } = parsed as ActiveOrder;
+        return {
+          id,
+          ...(typeof payHash === 'string' && payHash ? { payHash } : {}),
+        };
+      }
+      return { id: raw };
+    } catch {
+      return { id: raw };
+    }
   } catch {
     return null;
   }
+}
+
+/** The id of the order in flight, for callers that need nothing else. */
+export async function activeOrderId(): Promise<string | null> {
+  const order = await activeOrder();
+  return order ? order.id : null;
 }
 
 export async function forgetActiveOrder(): Promise<void> {
