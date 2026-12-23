@@ -36,7 +36,7 @@ So the number is a label on a payment. The balance does not know it.
 
 **The owner**, at Receive, then **Deposit addresses** (`/receive/addresses`):
 
-1. A name that only the owner sees ("Ada", "Invoice 104"). If they like, an asset
+1. A name that only the owner sees ("Kemi", "Invoice 104"). If they like, an asset
    (XLM, USDC or EURC), an amount, and a few words to the payer. It asks for no
    passkey, as nothing is signed or sent.
 2. The address, its QR, and a pay link to copy or share.
@@ -47,6 +47,11 @@ So the number is a label on a payment. The balance does not know it.
    every 6 seconds while it is seen. An address that has all it asked for shows its
    payment first, and no longer asks to send the link.
 4. Home and Activity show the payment under its name.
+
+Before the first address, an example says what they are for: two payments to one
+address for everybody, beside the same two to an address each
+(`components/deposit/BeforeAfter.tsx`). It stands above the form, and on mainnet
+above the way to the test network. It is gone once there is a list.
 
 **The payer** opens the pay link. They need no wallet and no passkey. The page
 says what is asked for, on which network, and to which address. It turns to Paid
@@ -221,10 +226,10 @@ passkey.
 ## Limits
 
 - **Testnet only.** `DEPOSITS_ON_MAINNET` in `lib/depositsOpen.ts` is false. On
-  mainnet Receive has no such row, `/receive/addresses` offers the test network,
-  and a pay link for mainnet is refused. Protocol 30 is live on mainnet too; it is
-  closed because few wallets can pay such an address yet, and it has not been tried
-  with real money.
+  mainnet Receive has no such row, `/receive/addresses` shows the example and
+  offers the test network, and a pay link for mainnet is refused. Protocol 30 is
+  live on mainnet too; it is closed because few wallets can pay such an address
+  yet, and it has not been tried with real money.
 - **About 7 days.** The network's RPC forgets events after about a week. Veil
   keeps what it has seen on the device, so opening Home or the list once a week is
   enough. What came in while nobody looked for longer is in the wallet, without its
