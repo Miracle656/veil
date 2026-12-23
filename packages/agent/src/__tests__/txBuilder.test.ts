@@ -416,7 +416,7 @@ describe('getBalances', () => {
       USDC: '5.0000000',
       XLM_feepayer: '40.0000000',
       XLM: '40.0000000',
-      LIQUIDITY_POOLS: 'Some money is in liquidity pools and is not in these figures. The Pools screen shows it.',
+      LIQUIDITY_POOLS: 'Some money is in liquidity pools and is not in these figures. Pools in the web wallet shows it.',
     })
   })
 })

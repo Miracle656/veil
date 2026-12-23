@@ -109,6 +109,44 @@ describe.each<[Network, Network]>([['testnet', 'mainnet'], ['mainnet', 'testnet'
   })
 })
 
+// Breaks: a mainnet wallet made here cannot send any more once a test wallet of another kind has moved the one pin.
+describe.each([['random', 'T1RIRVI'], ['phrase', PHRASE]])('a mainnet wallet that its passkey opens, when the pin is about a test wallet (%s)', (pin, keyId) => {
+  const made = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7))
+  const test = Keypair.random()
+  beforeEach(() => {
+    localStorage.setItem(slot('invisible_wallet_key_id', 'mainnet'), PASSKEY)
+    localStorage.setItem(slot('veil_signer_public_key', 'mainnet'), made.publicKey())
+    store('testnet', { key: test, keyId })
+    localStorage.setItem(MODE, pin)
+  })
+
+  it('is opened by it, and the test wallet keeps its own key', async () => {
+    expect((await on('mainnet').ensureFeePayer(withPrf))!.publicKey()).toBe(made.publicKey())
+    expect(keptOn('mainnet')).toBeNull()
+    expect((await on('testnet').ensureFeePayer(noPrf, { passive: true }))!.secret()).toBe(test.secret())
+    expect(keptOn('testnet')).toBe(test.secret())
+  })
+
+  // Breaks: the account of a key that is really gone is replaced by an empty one, and nobody is told.
+  it('is not given the passkey\u2019s key when its address is not one that the passkey makes', async () => {
+    const gone = Keypair.random().publicKey()
+    localStorage.setItem(slot('veil_signer_public_key', 'mainnet'), gone)
+    expect(await on('mainnet').ensureFeePayer(withPrf)).toBeNull()
+    expect(keptOn('mainnet')).toBeNull()
+    expect(localStorage.getItem(slot('veil_signer_public_key', 'mainnet'))).toBe(gone)
+    expect(localStorage.getItem(MODE)).toBe(pin)
+  })
+
+  it('is given no other key when the passkey does not make it this time', async () => {
+    for (const prf of [noPrf, refused]) {
+      expect(await on('mainnet').ensureFeePayer(prf, { passive: true })).toBeNull()
+      await expect(on('mainnet').ensureFeePayer(prf)).rejects.toThrow(/^Your passkey/)
+      expect(keptOn('mainnet')).toBeNull()
+      expect(localStorage.getItem(slot('veil_signer_public_key', 'mainnet'))).toBe(made.publicKey())
+    }
+  })
+})
+
 // Breaks: each tab makes a random key, the second is saved over the first, and money sent to the first cannot be reached.
 it('two tabs that both set a wallet up end with one key', async () => {
   localStorage.setItem('invisible_wallet_key_id', PASSKEY)
