@@ -11,7 +11,7 @@ Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 // lib/network reads this as it loads: the visitor has a Veil wallet of their own, and it is on mainnet. The links are for testnet.
 localStorage.setItem('veil_network', 'mainnet')
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { Keypair, StrKey } from '@stellar/stellar-sdk'
 
 jest.mock('qrcode.react', () => ({
@@ -24,6 +24,8 @@ jest.mock('../../lib/rpcAsk', () => ({ ...jest.requireActual('../../lib/rpcAsk')
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import PayPage, { metadata } from '../../app/pay/[address]/page'
+import { PayScreen } from '../deposit/pay/PayScreen'
+import { SLOW_MS } from '../deposit/pay/PayState'
 import { depositAssets, type AskedFor, type DepositAsset } from '../../lib/depositAddresses'
 import { watchDeposits, type DepositsWatched, type MuxedDeposit } from '../../lib/muxedDeposits'
 import { payWithTestMoney, testMoneyFor, type TestMoney, type TestPayStep } from '../../lib/payWithTestMoney'
@@ -229,15 +231,58 @@ describe('what came in', () => {
     expect(screen.getByText(/does not count here/)).toBeTruthy()
   })
 
-  it('keeps the address of a link with no amount open after a payment', async () => {
+  it('never tells somebody that they paid an open address when it was another', async () => {
     const { container } = await open()
-    expect(heading()).toBe('Pay any amount')
     await read([came(1, XLM), came(2, 2n * XLM, 'USDC')])
-    expect(heading()).toBe('It came in')
-    expect(screen.getByRole('status').textContent!.replace(/\u00A0/g, ' ')).toBe('1 XLM and 2 USDC came in.')
-    expect(screen.getByRole('heading', { name: 'Came in' })).toBeTruthy()
+    expect(heading()).toBe('Pay any amount')
+    expect(container.textContent).toContain('Somebody asks you for this payment.')
+    expect(screen.getByRole('status').textContent!.replace(/\u00A0/g, ' ')).toBe('1 XLM and 2 USDC came in so far.')
+    expect(screen.getByRole('heading', { name: 'Came in so far' })).toBeTruthy()
+    expect(screen.getByText('This address can be paid again.')).toBeTruthy()
+    expect(container.querySelector('.on-teal')).toBeNull()
     expect(container.querySelector('[data-qr]')).toBeTruthy()
-    expect(button(/test money/)).toBeNull()
+    expect(button('Pay with test money')).toBeTruthy()
+  })
+
+  it('shows the visitor their own payment to an open address, and lets another go on beside it', async () => {
+    const { container } = await open()
+    await read([came(1, XLM)])
+    await press('Pay with test money')
+    await read([came(1, XLM), came(2, XLM)])
+    expect(payment().signal.aborted).toBe(false)
+    await payment().step('paying')
+    await payment().done(hashOf(3))
+    await read([came(1, XLM), came(2, XLM), came(3, 10n * XLM)])
+    expect(container.querySelector('.on-teal')).toBeTruthy()
+    expect(screen.getByText(/From the test account this page made/)).toBeTruthy()
+    expect(button('Pay with test money')).toBeTruthy()
+  })
+
+  it('says that a payment to an open address failed, though others paid it', async () => {
+    await open()
+    await read([came(1, XLM)])
+    await press('Pay with test money')
+    await payment().fails(new Error('The test network gave no test money just now.'))
+    expect(screen.getByRole('heading', { name: 'The test payment failed' })).toBeTruthy()
+    expect(button('Try again')).toBeTruthy()
+  })
+
+  it('keeps a long amount from breaking in its digits, and a short one on one line', async () => {
+    await open({ asset: 'USDC', amount: '1234567.1234567' })
+    expect(screen.getByText('Asked for').nextElementSibling!.textContent).toBe('1,234,567.1234567 USDC')
+    cleanup()
+    await open(INVOICE)
+    expect(screen.getByText('Asked for').nextElementSibling!.textContent).toBe('12.5\u00A0XLM')
+  })
+
+  it('does not take what came in for one link to the next', async () => {
+    const at = (query: string) => <PayScreen address={ADDRESS} query={`n=testnet&asset=XLM&amount=12.5${query}`} />
+    let view!: ReturnType<typeof render>
+    await act(async () => { view = render(at('')) })
+    await read([came(1, 125_000_000n)])
+    expect(heading()).toBe('Paid 12.5 XLM')
+    await act(async () => { view.rerender(at('&from=6396400')) })
+    expect(screen.getByRole('heading', { name: 'Looking for the payment' })).toBeTruthy()
   })
 
   it('does not move somebody who is reading when the news comes', async () => {
@@ -325,6 +370,28 @@ describe('paying with test money', () => {
     expect(heading()).toBe('Paid 12.5 XLM')
     expect(document.activeElement!.textContent).toBe('Paid')
     expect(screen.getByText(/From the test account this page made/)).toBeTruthy()
+  })
+
+  it('tells a screen reader what the page is doing, and not what to do', async () => {
+    await start()
+    await press('Pay with test money')
+    expect(screen.getByRole('status').textContent).toBe('Making a test account.')
+    await payment().step('paying')
+    expect(screen.getByRole('status').textContent).toBe('Sending the payment.')
+    await payment().done(hashOf(5))
+    expect(screen.getByRole('status').textContent).toBe('Sent. Waiting to see it come in.')
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['it takes long', () => act(async () => { jest.advanceTimersByTime(SLOW_MS) })],
+    ['the network does not answer', async () => { await read([], { upToDate: false }); await act(async () => { jest.advanceTimersByTime(1) }) }],
+  ])('asks not to load the page again when %s', async (_, happens) => {
+    await start()
+    await press('Pay with test money')
+    expect(screen.getByText(/about 15 seconds/)).toBeTruthy()
+    await happens()
+    expect(screen.getByText(/do not load it again/).getAttribute('aria-live')).toBe('polite')
+    expect(screen.queryByText(/about 15 seconds/)).toBeNull()
   })
 
   it('has a step more for USDC', async () => {

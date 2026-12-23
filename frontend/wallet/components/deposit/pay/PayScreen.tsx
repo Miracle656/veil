@@ -34,7 +34,8 @@ function Page({ network, lines, children }: { network?: string; lines: readonly 
 
 export function PayScreen({ address, query }: { address: string; query: string }) {
   const link = useMemo(() => readPayLink(address, query), [address, query])
-  if (link.ok) return <Pay request={link} />
+  // Another link is another page: nothing that came in for one is shown on the next.
+  if (link.ok) return <Pay key={`${address}?${query}`} request={link} />
 
   const lines = ['Nothing to', 'pay here']
   return (
@@ -52,8 +53,6 @@ export function PayScreen({ address, query }: { address: string; query: string }
 function titleOf({ asset, amount }: PayRequest, paid: boolean): { lines: [string, string]; thing: ShoutThing } {
   const thing = asset === 'XLM' || asset === 'USDC' ? asset : 'card'
   if (asset && amount !== null) return { lines: [paid ? 'Paid' : 'Pay', `${figure(amount)} ${asset} *`], thing }
-  // Never "paid" where no amount was asked for, as the owner's list has it too: more can always come.
-  if (paid) return { lines: ['It came', 'in *'], thing }
   return { lines: asset ? ['Pay in', `${asset} *`] : ['Pay any', 'amount *'], thing }
 }
 
@@ -61,7 +60,9 @@ function Pay({ request }: { request: PayRequest }) {
   const payments = usePayments(request)
   const test = useTestPayment(request, payments)
   const { state } = payments.cameIn
-  const paid = state === 'paid' || state === 'over'
+  // Where no amount was asked for it is never done, as the owner's list has it too:
+  // somebody else's payment must not tell the next payer that they have paid.
+  const paid = request.amount !== null && (state === 'paid' || state === 'over')
   const { lines, thing } = titleOf(request, paid)
   const network = NETWORK_WORDS[request.network]
 
@@ -76,7 +77,7 @@ function Pay({ request }: { request: PayRequest }) {
             ? `The payment came in to the wallet of the person who asked for it, on ${network.on}. ${network.money}`
             : `Somebody asks you for this payment. It goes straight to their own wallet on ${network.on}. ${network.money}`
         }
-        side={<WaysToPay request={request} missing={test.missing} done={paid && request.amount !== null} />}
+        side={<WaysToPay request={request} missing={test.missing} known={payments.checked && test.now.is !== 'unsure'} done={paid} />}
       >
         <PayState request={request} payments={payments} test={test} />
       </Job>

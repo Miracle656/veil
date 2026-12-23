@@ -1,7 +1,7 @@
 'use client'
 
 /** The block of colour on a pay page: how the payment stands, and the button that pays it with test money. */
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check } from 'lucide-react'
 
 import { Stage, TxLink } from '@/components/ui/Job'
@@ -52,6 +52,33 @@ const STEPS: Record<TestPayStep | 'arriving', string> = {
   buying: 'Buy test USDC with its test XLM',
   paying: 'Send the payment',
   arriving: 'See it come in',
+}
+
+/** The same for a screen reader, which hears one of them alone: what is being done, and not something to do. */
+const DOING: typeof STEPS = {
+  account: 'Making a test account.',
+  buying: 'Buying test USDC.',
+  paying: 'Sending the payment.',
+  arriving: 'Sent. Waiting to see it come in.',
+}
+
+/** After this long from the press, the page no longer says how long it takes. */
+export const SLOW_MS = 25_000
+
+/** How long a payment takes, until it takes longer. A page that is loaded again forgets its payment, so it says not to. */
+function HowLong({ trouble }: { trouble: boolean }) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), trouble ? 0 : SLOW_MS)
+    return () => clearTimeout(timer)
+  }, [trouble])
+  return (
+    <p className="veil-small" aria-live="polite">
+      {slow
+        ? 'This takes longer than usual. Keep this page open and do not load it again: it goes on by itself.'
+        : 'This takes about 15 seconds. Keep this page open.'}
+    </p>
+  )
 }
 
 function Steps({ at, usdc }: { at: TestPayStep | 'arriving'; usdc: boolean }) {
@@ -137,9 +164,9 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
       )}
     </>
   )
-  // The network keeps payments for a week. After that nobody can read which address they were for.
+  // The RPC that this page asks keeps payments for about a week.
   const old = (forgotten || request.fromLedger === null) && (
-    <p className="veil-small">The network shows payments of about the last 7 days. One made before that is not seen here.</p>
+    <p className="veil-small">This page can see payments of about the last 7 days. One made before that is not shown here.</p>
   )
 
   const view = viewOf(now)
@@ -157,7 +184,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
       const late = test.is === 'arriving' && test.late
       return {
         name: 'paying',
-        said: late ? 'The payment went through.' : STEPS[at],
+        said: late ? 'The payment went through.' : DOING[at],
         part: (
           <Stage is="check" title="Paying with test money" amount={figure(test.money.amount)} unit={test.money.asset}>
             <Steps at={at} usdc={test.money.asset === 'USDC'} />
@@ -167,7 +194,7 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
                 <p><TxLink hash={test.hash} network={request.network} /></p>
               </>
             ) : (
-              <p className="veil-small">This takes about 15 seconds. Keep this page open.</p>
+              <HowLong trouble={trouble} />
             )}
           </Stage>
         ),
@@ -190,20 +217,25 @@ export function PayState({ request, payments, test }: { request: PayRequest; pay
     }
 
     const { state, totals, deposits } = cameIn
-    if (state === 'paid' || state === 'over') {
+    const open = request.amount === null
+    // Where more can always come, a payment of this page that failed is still said.
+    if ((state === 'paid' || state === 'over') && !(open && test.is === 'failed')) {
       const came = Object.entries(totals) as [MuxedDeposit['asset'], bigint][]
-      const open = request.amount === null
+      // Done for whoever pays a set amount, and for the visitor whose own payment came in. Not for one who opens a link that others paid.
+      const done = !open || deposits.some((deposit) => own.current.has(deposit.txHash))
       const more = state === 'over' && request.asset && request.amount !== null ? totals[request.asset]! - request.amount : 0n
       const [one] = came.length === 1 ? came : []
       return {
         name: 'paid',
-        said: `${open ? '' : 'Paid. '}${moneyOf(totals)} came in.`,
+        said: open ? `${moneyOf(totals)} came in so far.` : `Paid. ${moneyOf(totals)} came in.`,
         part: (
-          <Stage is="done" title={open ? 'Came in' : 'Paid'} amount={one && figure(one[1])} unit={one?.[0]}>
+          <Stage is={done ? 'done' : 'check'} title={open ? 'Came in so far' : 'Paid'} amount={one && figure(one[1])} unit={one?.[0]} go={open && pay}>
             {more > 0n && <p className="veil-text">That is {money(more, request.asset!)} more than was asked for.</p>}
+            {open && <p className="veil-text">This address can be paid again.</p>}
             <CameInList deposits={deposits} network={request.network} own={own.current} summed />
             <Asked request={request} />
             {small}
+            {open && old}
           </Stage>
         ),
       }

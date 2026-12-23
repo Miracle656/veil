@@ -44,9 +44,11 @@ function commandFor({ network, address, asset }: PayRequest, missing: bigint | n
   return { command, sends: money(amount, code) }
 }
 
-export function WaysToPay({ request, missing, done }: {
+export function WaysToPay({ request, missing, known, done }: {
   request: PayRequest
   missing: bigint | null
+  /** The page knows what came in so far. */
+  known: boolean
   /** All that was asked for came in: nothing invites anybody to pay it again. */
   done: boolean
 }) {
@@ -55,8 +57,8 @@ export function WaysToPay({ request, missing, done }: {
     <section className="veil-point">
       <h2 className="veil-h3">What is this page?</h2>
       <p className="veil-small">
-        Veil is a wallet on Stellar that opens with a passkey. Its owner made this address for one payer or one invoice. Anybody can see on Stellar which wallet
-        an address like this belongs to, and what came in.
+        Veil is a wallet on Stellar that opens with a passkey. The person who asks you for this payment made this address in their own Veil wallet. Anybody can
+        see on Stellar which wallet an address like this belongs to, and what came in.
       </p>
       <p>
         <a href="https://www.useveilapp.xyz" target="_blank" rel="noopener noreferrer" className="veil-link">
@@ -108,7 +110,9 @@ export function WaysToPay({ request, missing, done }: {
       <section className="veil-point">
         <h2 className="veil-h2">Pay from the command line</h2>
         <p className="veil-text">
-          This sends {sends}. It needs the Stellar command line, version 30.0.1 or newer. Write the name of your own key in place of YOUR_KEY, in both places.
+          {!known && 'This page does not know yet whether it was paid, so wait for that first. '}
+          This sends {sends}. The command counts in the smallest unit, with 7 decimals, so the number in it is longer. It needs the Stellar command line, version
+          30.0.1 or newer. Write the name of your own key in place of YOUR_KEY, in both places.
         </p>
         <pre className="veil-paylink__command"><code>{command}</code></pre>
         <CopyButton value={command}>Copy command</CopyButton>

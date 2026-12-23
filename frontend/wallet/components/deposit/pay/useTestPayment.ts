@@ -116,11 +116,12 @@ export function useTestPayment(request: PayRequest, { cameIn, look }: Pick<Payme
     }
   }, [address, money, networkPassphrase, look])
 
-  // Another payment came in while the test account was being made: this one would pay too much.
+  // Another payment came in while the test account was being made: this one would
+  // pay too much. Where any amount will do, another's payment is no reason to stop.
   const paidByOthers = cameIn.deposits.length
   useEffect(() => {
-    if (paidByOthers > 0 && making.current && !making.current.sending) making.current.stop.abort()
-  }, [paidByOthers])
+    if (amount !== null && paidByOthers > 0 && making.current && !making.current.sending) making.current.stop.abort()
+  }, [amount, paidByOthers])
 
   // The reader says when it is paid. Until it has seen this one, the page waits for it.
   const hash = now.is === 'arriving' || now.is === 'unsure' ? now.hash : null
