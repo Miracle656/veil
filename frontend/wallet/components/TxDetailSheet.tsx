@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 
 import { decodeMuxedContract } from '@veil/muxed-contract'
 
-import { TxLink } from '@/components/ui/Job'
+import { TxLink, WholeAddress } from '@/components/ui/Job'
 import { Sheet } from '@/components/ui/Sheet'
 import { useReverseName } from '@/hooks/useReverseName'
 import { shortAddress } from '@/lib/about'
@@ -34,7 +34,7 @@ export function TxDetailSheet({ tx, onClose }: { tx: TxRecord; onClose: () => vo
   const { name } = useReverseName(tx.counterparty)
   // Paid to a deposit address: the wallet that has the money is said as well.
   const muxed = tx.type === 'sent' ? decodeMuxedContract(tx.counterparty) : null
-  const other =
+  const other = muxed ? <WholeAddress value={tx.counterparty} /> :
     name ??
     // An address is in mono and in full, to be read or copied; "Stellar DEX" is words.
     (tx.counterparty.length > 16 ? <span className="veil-mono">{tx.counterparty}</span> : tx.counterparty)

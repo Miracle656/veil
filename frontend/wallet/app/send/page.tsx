@@ -867,10 +867,12 @@ function SendPage() {
     unitUsd != null && Number.isFinite(amtNum) && amtNum > 0
       ? `≈ ${formatFiat(amtNum * unitUsd, currencyCode, fxRate)}`
       : ''
-  const feeXlm = formatTxAmount((Number(inclusionFee()) / 10_000_000).toFixed(7))
+  const bid = formatTxAmount((Number(inclusionFee()) / 10_000_000).toFixed(7))
 
   /** From the check on, what was put before the person. The form behind it can still change: its balances are read again. */
   const paying = step === 'form' ? null : reviewed
+  // The fee of a deposit address's payment is mostly for what it stores, which Stellar works out as it is sent.
+  const feeSaid = deposit?.ok ? 'Stellar sets it as you pay' : `${bid} XLM`
   const code = paying?.asset ?? selectedAsset?.code ?? ''
   const said = paying ? figure(paying.amount) : formatTxAmount(amount)
   const held = selectedAsset ? parseFloat(selectedAsset.balance) : 0
@@ -1053,7 +1055,7 @@ function SendPage() {
           id="send-recipient"
           className="input-field mono"
           type="text"
-          placeholder={depositsAreOpen() ? 'An address, a pay link or name*domain' : 'G…, C… or name*domain'}
+          placeholder={depositsAreOpen() ? 'Address, link or name*domain' : 'G…, C… or name*domain'}
           value={recipient}
           onChange={(e) => {
             const text = e.target.value.trim()
@@ -1164,7 +1166,7 @@ function SendPage() {
         )}
         <div>
           <dt>Network fee</dt>
-          <dd>{feeXlm} XLM</dd>
+          <dd>{feeSaid}</dd>
         </div>
       </dl>
 
@@ -1234,7 +1236,7 @@ function SendPage() {
         </div>
         <div>
           <dt>Network fee</dt>
-          <dd>{feeXlm} XLM</dd>
+          <dd>{feeSaid}</dd>
         </div>
         {veilFee !== null && (
           <div>

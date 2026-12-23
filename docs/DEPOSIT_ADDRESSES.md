@@ -54,8 +54,10 @@ by itself, and says so to whoever opens the link later. One that asks for no amo
 never does: it shows what came in so far and can be paid again, so that nobody takes
 another person's payment for their own. On testnet it has a
 button, **Pay with test money**: the page makes a throwaway account with
-Friendbot and pays from it. The rest of the page is for real wallets: the QR, the
-whole address, and the Stellar CLI command filled in.
+Friendbot and pays from it. **Pay with Veil** opens Send with everything filled in, on
+the link's network. Whoever has no wallet there makes one on the way, and comes back to
+the payment. The rest of the page is for other wallets: the QR, the whole address, and
+the Stellar CLI command filled in.
 
 The link is `/pay/<W address>?n=testnet&asset=XLM&amount=5&for=<words>&from=<ledger>`.
 The owner's private name is never in it. What the page reads from a link is
@@ -68,7 +70,9 @@ checked first (`readPayLink`): a damaged link shows no address and nothing to pa
 | Making and reading a W address, with no imports. A text that does not encode back to itself is refused | `sdk/src/muxedContract.ts` (`@veil/muxed-contract` in the web wallet) |
 | The list, the pay link, the file | `frontend/wallet/lib/depositAddresses.ts` |
 | Reading what came in | `lib/muxedDeposits.ts` |
+| Making, signing and sending a payment to a W address | `lib/muxedPayment.ts`, for Send and for the pay page |
 | Paying with test money | `lib/payWithTestMoney.ts` |
+| What Send makes of a W address or a pay link | `lib/depositToPay.ts`, `app/send`, `components/deposit/SendTo.tsx` |
 | The one line that decides mainnet | `lib/depositsOpen.ts` |
 | The owner's screen | `app/receive/addresses`, `components/deposit/`, `hooks/useDeposits.ts` |
 | The pay page | `app/pay/[address]`, `components/deposit/pay/` |
@@ -88,6 +92,27 @@ transaction that holds a W address. So the payment is built and simulated to the
 plain contract, and then the W address is written over it in the finished bytes. A
 test holds the bytes that the Stellar CLI makes for the same payment, and Veil's
 are equal to them.
+
+## Send
+
+Veil's own Send takes a W address, or its whole pay link, in the field where any other
+address goes: typed, pasted, scanned, or from a photo of a QR. A link fills in the
+address, the asset and the amount, and shows its note as the sender's words. A link
+that is wrong in any part fills in nothing. Under the field stands whose wallet the
+address pays, or that it is an address of one's own. Another amount or asset can be
+paid than was asked for, and Send then says what was asked for.
+
+What stands on the review is what is signed. The payment goes from the spending
+account, through `lib/muxedPayment.ts`, after the passkey. A payment whose number was
+lost on the way would come in without a name, so it is not signed unless the number is
+in its two places. There is no memo, and no Veil fee.
+
+**Test network only.** On mainnet Send says that a deposit address cannot be paid. A
+link for the test network offers to go there, and comes back to the same payment.
+`lib/muxedPayment.ts` signs over testnet's passphrase alone, whatever the rest of the
+wallet says.
+
+The payer's history names the W address, from the number that Horizon gives.
 
 ## Check it yourself
 
@@ -130,9 +155,9 @@ number. Veil itself does not read Horizon for this.
 | Freighter from 5.52.0 | By its [release notes](https://github.com/stellar/freighter/releases/tag/5.52.0). We have not tried it |
 | xBull, Albedo | Not yet: their public code takes G, M and C addresses only (read on 18 December 2026) |
 | Exchanges, anchors, SEP-7 payment links | Not yet. We found no exchange that sends to one. SEP-6, SEP-24 and SEP-7 do not name this kind of address |
-| Veil's own Send | Not yet |
+| Veil's own Send | Yes, on the test network, in XLM, USDC and EURC: see [Send](#send) |
 
-So today a W address is for a payer with one of the first four. That is why the
+So today a W address is for a payer with one of the first four, or with Veil. That is why the
 owner's screen says to send the pay link, which says how to pay, and not the
 address alone.
 

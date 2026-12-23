@@ -72,7 +72,14 @@ const holds = (...balances: object[]) =>
   horizon.loadAccount.mockImplementation(async () => ({ balances, subentry_count: 1, num_sponsoring: 0, num_sponsored: 0 }))
 const passkey = jest.fn()
 
+// As a new browser has it: it gives back a promise.
+const intoView = jest.fn(async () => {})
+HTMLElement.prototype.scrollIntoView = intoView as never
+const complaints = jest.spyOn(console, 'error')
+
 beforeEach(() => {
+  intoView.mockClear()
+  complaints.mockClear()
   localStorage.clear()
   sessionStorage.clear()
   mockOn.name = 'testnet'
@@ -337,6 +344,9 @@ describe('on mainnet', () => {
     if (how === 'pasted') await type(to(), LINK)
     expect([to().value, amount().value]).toEqual(['', ''])
     expect(text()).toContain('This payment of 5 XLM is for the test network, and your wallet is on mainnet.')
+    // Breaks: the words are above the field, off a phone's screen.
+    expect(intoView).toHaveBeenCalled()
+    expect(complaints.mock.calls.map(String).filter((said) => said.includes('useEffect must not return'))).toEqual([])
     fireEvent.click(button('Try it with test money'))
     const [network, page] = mockSwitch.mock.calls[0]
     expect(network).toBe('testnet')

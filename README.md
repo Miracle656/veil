@@ -496,8 +496,8 @@ is built this way: [ADR 0014](docs/adr/0014-deposit-addresses.md).
 
 **Pull request.** [#1715](https://github.com/Miracle656/veil/pull/1715).
 
-**Not done.** Mainnet. Few wallets can pay a W address yet, and Veil's own Send is not
-one of them. A match is a label: anybody can pay any address any amount. To spend what
+**Not done.** Mainnet. Few wallets can pay a W address yet. Veil's own Send does, on the
+test network. A match is a label: anybody can pay any address any amount. To spend what
 came in, the owner first moves it to the spending account on Home, with the passkey.
 Veil reads which address was paid from Stellar's RPC, which keeps it for about 7 days,
 so the wallet has to be opened once a week. The names are kept in one browser, and can

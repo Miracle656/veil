@@ -62,7 +62,7 @@ Five choices shape it:
 - The form is small and fixed by SEP-23, and its two published examples are in the
   tests, as are the bytes the Stellar CLI makes for a payment to one.
 - When the SDK is moved up, `sdk/src/muxedContract.ts` and the last step of
-  `lib/payWithTestMoney.ts` can go.
+  `lib/muxedPayment.ts` can go.
 
 ### A public page that can pay
 
@@ -81,12 +81,14 @@ Five choices shape it:
 - **Prove who paid, or why.** Anybody can pay any number.
 - **Hide anything.** See [ADR 0006](0006-stealth-payments-veil-wallet.md) for
   payments that do.
-- **Send to a W address.** Veil's own Send does not take one yet.
+- **Send to a W address with real money.** Veil's own Send takes one on the test network
+  alone.
 - **Match a payment from an asset's own issuer**, which Stellar records as a mint.
 
 ## To open it on mainnet
 
-Set `DEPOSITS_ON_MAINNET` in `frontend/wallet/lib/depositsOpen.ts` to true. Before
-that: try it there with real money, see how many days of events the wallet's
+Set `DEPOSITS_ON_MAINNET` in `frontend/wallet/lib/depositsOpen.ts` to true. Send still
+refuses then, until `lib/muxedPayment.ts`, which signs for testnet alone, has mainnet's
+fees and passphrase too. Before that: try it there with real money, see how many days of events the wallet's
 mainnet RPC keeps, and read the pay page's words again for real money, where the test button
 is not there. The owner decides it.

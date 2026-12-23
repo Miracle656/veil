@@ -1,6 +1,8 @@
 'use client'
 
 /** What Send says of a deposit address (W…): whose wallet it pays, and what was asked for in the link it came with. */
+import { useEffect, useRef } from 'react'
+
 import { TryTestnet } from '@/components/defi/TryTestnet'
 import { shortAddress } from '@/lib/about'
 import { depositAddresses } from '@/lib/depositAddresses'
@@ -73,9 +75,9 @@ export function DepositTo({ to, asked, contact, pays }: {
     <div className="mt-2 grid gap-2">
       <p className="veil-hint m-0!">
         {own
-          ? `This is a deposit address of your own${name ? `, “${name}”` : ''}. The money goes from your spending account to your wallet. `
-          : 'This is a deposit address: a wallet’s address with a number in it, so that they know who paid. '}
-        It pays the wallet <span className="veil-mono text-fg">{shortAddress(to.contract)}</span>
+          ? `This is a deposit address of your own${name ? `, “${name}”` : ''}. The money goes from your spending account to your wallet, `
+          : 'This is a deposit address: a wallet’s address with a number in it, so that they know who paid. It pays the wallet '}
+        <span className="veil-mono text-fg">{shortAddress(to.contract)}</span>
         {contact && !own && `, ${contact} in your contacts`}.
       </p>
       {asked && (asked.asset || asked.note) && (
@@ -95,8 +97,12 @@ export function DepositTo({ to, asked, contact, pays }: {
 
 /** On mainnet, for a link that is for the test network: nothing is filled in, and one press goes there with the same payment. */
 export function DepositElsewhere({ request }: { request: DepositRequest }) {
+  // It stands at the top of the form, and the link was pasted into a field further down.
+  const note = useRef<HTMLDivElement>(null)
+  // In braces: a new browser gives back a promise, which React takes for something to clean up.
+  useEffect(() => { note.current?.scrollIntoView?.({ block: 'center' }) }, [request])
   return (
-    <div className="veil-note grid justify-items-start gap-3" role="status">
+    <div ref={note} className="veil-note grid justify-items-start gap-3" role="status">
       <p>
         This payment{request.asset && request.amount !== null ? ` of ${money(toPay(request)!, request.asset)}` : ''} is for the test network, and your wallet is on
         mainnet. So nothing is filled in here. You can go there and pay it with test money.
