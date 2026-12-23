@@ -1,12 +1,15 @@
 'use client'
 
-/** How else to pay it: the address for a wallet, as text and as a QR, and the command for a terminal. */
+/** How else to pay it: with Veil's own Send, the address for a wallet, as text and as a QR, and the command for a terminal. */
 import { useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import { QRCodeSVG } from 'qrcode.react'
 import { ArrowUpRight, Check, Copy } from 'lucide-react'
 
 import { WholeAddress } from '@/components/ui/Job'
 import { depositAssets, type PayRequest } from '@/lib/depositAddresses'
+import { sendPath } from '@/lib/depositToPay'
+import { NETWORK_NOT_KEPT_MESSAGE, getNetworkName, setActiveNetwork } from '@/lib/network'
 
 import { money } from '../words'
 import { NETWORK_WORDS, SOME } from './words'
@@ -30,6 +33,47 @@ function CopyButton({ value, children }: { value: string; children: ReactNode })
   )
 }
 
+/**
+ * To Send in the visitor's own Veil, with everything filled in, on the link's
+ * network. Whoever has to unlock a wallet there, or to make one, comes back to
+ * the same payment (lib/unlockReturn.ts). Nothing is paid before they sign it.
+ */
+function PayWithVeil({ request, missing, known, busy }: { request: PayRequest; missing: bigint | null; known: boolean; busy: boolean }) {
+  const [failed, setFailed] = useState(false)
+  const partly = request.amount !== null && missing !== null && missing > 0n && missing < request.amount
+  const send = sendPath(partly ? { ...request, rest: missing } : request)
+  return (
+    <section className="veil-point">
+      <h2 className="veil-h2">Pay with your Veil wallet</h2>
+      <p className="veil-text">
+        This opens Send with {partly ? 'the rest of the payment' : 'the payment'} filled in. You check it and sign it with your passkey. If you have no wallet
+        {request.network === 'testnet' ? ' on the test network' : ''} yet, you make one on the way, and then come back to this payment.
+      </p>
+      {known && !busy ? (
+        <Link
+          href={send}
+          prefetch={false}
+          className="veil-btn"
+          onClick={(e) => {
+            // In a new tab, Send itself says that it is for the other network.
+            if (e.metaKey || e.ctrlKey || e.shiftKey || getNetworkName() === request.network) return
+            e.preventDefault()
+            setFailed(!setActiveNetwork(request.network, send))
+          }}
+        >
+          Pay with Veil
+        </Link>
+      ) : (
+        <>
+          <button type="button" className="veil-btn" disabled>Pay with Veil</button>
+          <p className="veil-hint m-0!">{busy ? 'The payment with test money comes first.' : 'This page is finding out whether it was paid already.'}</p>
+        </>
+      )}
+      {failed && <p role="alert" className="veil-error">{NETWORK_NOT_KEPT_MESSAGE}</p>}
+    </section>
+  )
+}
+
 /** Every part of it is a known contract, the address that was checked, or digits, so nothing in it can be another command. */
 function commandFor({ network, address, asset }: PayRequest, missing: bigint | null): { command: string; sends: string } {
   const code = asset ?? 'XLM'
@@ -44,11 +88,13 @@ function commandFor({ network, address, asset }: PayRequest, missing: bigint | n
   return { command, sends: money(amount, code) }
 }
 
-export function WaysToPay({ request, missing, known, done }: {
+export function WaysToPay({ request, missing, known, busy, done }: {
   request: PayRequest
   missing: bigint | null
   /** The page knows what came in so far. */
   known: boolean
+  /** The page is making a payment itself. */
+  busy: boolean
   /** All that was asked for came in: nothing invites anybody to pay it again. */
   done: boolean
 }) {
@@ -82,10 +128,11 @@ export function WaysToPay({ request, missing, known, done }: {
   const { command, sends } = commandFor(request, missing)
   return (
     <>
+      <PayWithVeil request={request} missing={missing} known={known} busy={busy} />
       <section className="veil-point">
-        <h2 className="veil-h2">Pay from a wallet</h2>
+        <h2 className="veil-h2">Pay from another wallet</h2>
         <p className="veil-text">
-          Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull, Albedo and Veil’s own Send cannot yet.
+          Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull and Albedo cannot yet.
         </p>
         <div className="veil-paylink__address">
           <div className="veil-paylink__qr">

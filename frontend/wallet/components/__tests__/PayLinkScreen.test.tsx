@@ -19,6 +19,8 @@ jest.mock('qrcode.react', () => ({
 }))
 jest.mock('../../lib/muxedDeposits', () => ({ ...jest.requireActual('../../lib/muxedDeposits'), watchDeposits: jest.fn() }))
 jest.mock('../../lib/payWithTestMoney', () => ({ payWithTestMoney: jest.fn(), testMoneyFor: jest.fn() }))
+const mockSwitch = jest.fn((_to: string, _page?: string) => true)
+jest.mock('../../lib/network', () => ({ ...jest.requireActual('../../lib/network'), setActiveNetwork: (to: string, page?: string) => mockSwitch(to, page) }))
 jest.mock('../../lib/rpcAsk', () => ({ ...jest.requireActual('../../lib/rpcAsk'), ask: jest.fn() }))
 
 import { encodeMuxedContract } from '@veil/muxed-contract'
@@ -26,6 +28,7 @@ import { encodeMuxedContract } from '@veil/muxed-contract'
 import PayPage, { metadata } from '../../app/pay/[address]/page'
 import { PayScreen } from '../deposit/pay/PayScreen'
 import { SLOW_MS } from '../deposit/pay/PayState'
+import { readHandOver } from '../../lib/depositToPay'
 import { depositAssets, type AskedFor, type DepositAsset } from '../../lib/depositAddresses'
 import { watchDeposits, type DepositsWatched, type MuxedDeposit } from '../../lib/muxedDeposits'
 import { payWithTestMoney, testMoneyFor, type TestMoney, type TestPayStep } from '../../lib/payWithTestMoney'
@@ -350,6 +353,58 @@ describe('looking', () => {
     unmount()
     expect(watching()).toHaveLength(0)
     expect(payment().signal.aborted).toBe(true)
+  })
+})
+
+describe('paying with Veil’s own Send', () => {
+  const link = () => screen.queryByRole('link', { name: 'Pay with Veil' }) as HTMLAnchorElement | null
+  const handedOver = () => readHandOver(new URL(link()!.href).searchParams)
+
+  it('hands all of the link over, once it knows that nothing came in', async () => {
+    await open(INVOICE)
+    // Breaks: somebody pays an invoice that was paid already.
+    expect(link()).toBeNull()
+    expect((button('Pay with Veil') as HTMLButtonElement).disabled).toBe(true)
+    await read()
+    expect(new URL(link()!.href).pathname).toBe('/send')
+    expect(handedOver()).toMatchObject({ ok: true, address: ADDRESS, network: 'testnet', asset: 'XLM', amount: 125_000_000n, note: 'Invoice 104', fromLedger: 6396400 })
+  })
+
+  it('hands over the rest alone when some of it came in, and nothing when all of it did', async () => {
+    await open(INVOICE)
+    await read([came(1, 5n * XLM)])
+    expect(handedOver()).toMatchObject({ amount: 125_000_000n, rest: 75_000_000n })
+    await read([came(1, 5n * XLM), came(2, 75_000_000n)])
+    expect(link()).toBeNull()
+    expect(button('Pay with Veil')).toBeNull()
+  })
+
+  // Breaks: a wallet that is on mainnet opens Send there, for an address on the test network.
+  it('goes to the link’s own network first, and says so when the browser does not let it', async () => {
+    await open(INVOICE)
+    await read()
+    mockSwitch.mockReturnValueOnce(false)
+    await act(async () => { fireEvent.click(link()!) })
+    const { pathname, search } = new URL(link()!.href)
+    expect(mockSwitch.mock.calls).toEqual([['testnet', pathname + search]])
+    expect(screen.getByRole('alert').textContent).toMatch(/did not let Veil keep the change/)
+  })
+
+  // Breaks: the test account pays it and the wallet pays it once more.
+  it('waits while the page pays with test money', async () => {
+    await open(INVOICE)
+    await read()
+    await press('Pay with test money')
+    expect(link()).toBeNull()
+    await payment().done(hashOf(5))
+    expect(link()).toBeNull()
+    expect((button('Pay with Veil') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('no longer says that Veil cannot', async () => {
+    const { container } = await open(INVOICE)
+    expect(container.textContent).not.toMatch(/Veil’s own Send/)
+    expect(container.textContent).toMatch(/Exchanges, xBull and Albedo cannot yet/)
   })
 })
 

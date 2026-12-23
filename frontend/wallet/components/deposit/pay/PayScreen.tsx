@@ -3,7 +3,8 @@
 /**
  * The page behind a pay link: what is asked for, on which network, to which
  * address, and whether it was paid. Then the ways to pay it: with test money and
- * no wallet at all, from a wallet, or from the command line.
+ * no wallet at all, with the visitor's own Veil, from another wallet, or from the
+ * command line.
  *
  * readPayLink decides what of the link is used. What it refuses is not shown,
  * and there is then nothing to pay.
@@ -77,7 +78,7 @@ function Pay({ request }: { request: PayRequest }) {
             ? `The payment came in to the wallet of the person who asked for it, on ${network.on}. ${network.money}`
             : `Somebody asks you for this payment. It goes straight to their own wallet on ${network.on}. ${network.money}`
         }
-        side={<WaysToPay request={request} missing={test.missing} known={payments.checked && test.now.is !== 'unsure'} done={paid} />}
+        side={<WaysToPay request={request} missing={test.missing} known={payments.checked && test.now.is !== 'unsure'} busy={test.now.is === 'paying' || test.now.is === 'arriving'} done={paid} />}
       >
         <PayState request={request} payments={payments} test={test} />
       </Job>
