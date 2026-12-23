@@ -413,7 +413,6 @@ export async function ensureFeePayer(
   let prfAttempted = false
   let prfOutcome: FeePayerDiagnostics['prfOutcome'] = null
   let prfError: string | undefined
-  let prfRefused = false
 
   if (effectiveMode !== 'legacy' && effectiveMode !== 'random') {
     prfAttempted = true
@@ -437,7 +436,6 @@ export async function ensureFeePayer(
       // existing funded legacy account exists on-chain.
       prfOutcome = 'error'
       prfError = err instanceof Error ? err.message : String(err)
-      prfRefused = err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'AbortError')
     }
   }
 
@@ -450,6 +448,7 @@ export async function ensureFeePayer(
   let chosen: { mode: FeePayerMode; kp: Keypair }
   let probed = false
   let probeResults: FeePayerCandidateResult[] | null = null
+  let unsure = false
 
   if (effectiveMode) {
     if (effectiveMode === 'random' && existing) {
@@ -477,15 +476,22 @@ export async function ensureFeePayer(
     probed = true
     const picked = await pickFundedCandidate(candidates)
     probeResults = picked.results
-    if (!options.newHere && probeResults.some((r) => r.status === 'network-error')) {
+    unsure = !options.newHere && probeResults.some((r) => r.status === 'network-error')
+    if (unsure) {
       // Stellar did not say whether one of the accounts this passkey may have
       // is there. Another one would be empty, and pinning it would keep the
       // wallet on it, so its money would look gone. No key is better, until
-      // Stellar answers. A wallet that is being made now cannot have had one.
-      if (options.passive) return null
-      throw new Error('Veil could not reach Stellar. Check your connection and try again.')
-    }
-    if (picked.chosen) {
+      // Stellar answers, than any but the one of the address that is kept here.
+      // A wallet that is being made now cannot have had one.
+      const kept = candidates.find((c) => c.kp.publicKey() === walletLocal.getItem(PUBKEY))
+      if (kept) {
+        chosen = kept
+      } else if (options.passive) {
+        return null
+      } else {
+        throw new Error('Veil could not reach Stellar. Check your connection and try again.')
+      }
+    } else if (picked.chosen) {
       // An existing funded account was found on-chain (e.g. legacy or PRF variant).
       // Honour the existing account so no user funds or trustlines are stranded.
       chosen = picked.chosen
@@ -504,10 +510,11 @@ export async function ensureFeePayer(
         // the wallet a random key that lives only in this browser's storage.
         // Leave it unset; the "Set up fee-payer" tap asks again properly.
         return null
-      } else if (prfRefused && !options.newHere) {
-        // The same after a tap: the prompt was closed, or the browser refused
-        // it. This wallet may well have the account that its passkey makes, and
-        // a random key in its place would show an empty one.
+      } else if (prfOutcome === 'error' && !options.newHere) {
+        // The same after a tap: the prompt was closed, or it failed. This wallet
+        // may well have the account that its passkey makes, and a random key in
+        // its place would show an empty one. A passkey that cannot make one
+        // answers without it, which is no error.
         throw new Error('Your passkey was not used, so your spending account is not open yet. Try again and approve it.')
       } else {
         chosen = { mode: 'random', kp: Keypair.random() }
@@ -521,7 +528,8 @@ export async function ensureFeePayer(
 
   cached = chosen.kp
   // One pin serves both networks. When they differ it is mainnet's: testnet's key is found without it.
-  if (!aboutOther || getNetwork().name === 'mainnet') localStorage.setItem(MODE, chosen.mode)
+  // None is set while Stellar cannot say which account it is, so the next time asks again.
+  if (!unsure && (!aboutOther || getNetwork().name === 'mainnet')) localStorage.setItem(MODE, chosen.mode)
   keepKey(walletSession, chosen.kp, chosen.mode)
   // Only the legacy and random variants cannot be re-derived purely from the passkey,
   // so they are persisted in localStorage; PRF seeds stay session-scoped (ADR 0003, C3).

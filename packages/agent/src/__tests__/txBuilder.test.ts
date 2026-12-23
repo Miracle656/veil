@@ -405,7 +405,7 @@ describe('buildSwap', () => {
 
 describe('getBalances', () => {
   // Breaks: somebody who added money to a liquidity pool cannot ask the assistant for a balance any more.
-  it('reads the rest of an account that also holds shares of a liquidity pool', async () => {
+  it('reads the rest of an account that also holds shares of a liquidity pool, and says that there are some', async () => {
     mockLoadAccount.mockResolvedValueOnce(makeAccount([
       { asset_type: 'liquidity_pool_shares', liquidity_pool_id: 'a'.repeat(64), balance: '12.0000000' },
       { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_TESTNET_ISSUER, balance: '5.0000000' },
@@ -416,6 +416,7 @@ describe('getBalances', () => {
       USDC: '5.0000000',
       XLM_feepayer: '40.0000000',
       XLM: '40.0000000',
+      LIQUIDITY_POOLS: 'Some money is in liquidity pools and is not in these figures. The Pools screen shows it.',
     })
   })
 })

@@ -25,7 +25,7 @@ import { usePrivacyRecoveryNotice } from '@/hooks/usePrivacyRecoveryNotice'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { useTestMoney } from '@/hooks/useTestMoney'
 import { useWalletSetup } from '@/hooks/useWalletSetup'
-import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, getFeePayerMode, keyOnlyHereText, peekFeePayerAddress, spendingKeyOnlyHere } from '@/lib/feePayer'
+import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, isFeePayerPrfDowngrade, getFeePayerDiagnostics, getFeePayerMode, keyOnlyHereText, peekFeePayerAddress, peekFeePayerSecret, spendingKeyOnlyHere } from '@/lib/feePayer'
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
 import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
 import { forgetMoved, updateHome } from '@/lib/homeSnapshot'
@@ -89,6 +89,8 @@ function DashboardPageContent() {
   const walletAddress = useSessionWallet()
   // The G… spending account. Undefined until it is known, null when there is none.
   const [spending, setSpending] = useState<string | null>()
+  /** Its key is not open here, though the address may be known. */
+  const [noKey, setNoKey] = useState(false)
   const { home, portfolio, pending, waiting, failed, refresh } = useHome(walletAddress, spending)
   const [selectedTx, setSelectedTx]       = useState<TxRecord | null>(null)
   const [isFunding, setIsFunding]         = useState(false)
@@ -222,6 +224,7 @@ function DashboardPageContent() {
     void ensureFeePayer(undefined, { passive: true }).catch(() => null).then(() => {
       noticeSeen()
       setSpending(peekFeePayerAddress())
+      setNoKey(!peekFeePayerSecret())
       // After the fee-payer is established, check whether a silent PRF→legacy
       // downgrade occurred (issue #629). Show a banner if so.
       setShowPrfDowngrade(isFeePayerPrfDowngrade(getFeePayerDiagnostics()))
@@ -274,11 +277,14 @@ function DashboardPageContent() {
         throw new Error(
           walletLocal.getItem('invisible_wallet_key_id') === PHRASE_KEY_ID
             ? 'This wallet has no spending key here. Recover it again with your 12-word phrase to bring the key back.'
-            : getFeePayerMode()?.startsWith('prf')
-              ? 'Your passkey was not used. Tap again and approve it.'
-              : 'No passkey found. Please register again.',
+            : !walletLocal.getItem('invisible_wallet_key_id')
+              ? 'No passkey found. Please register again.'
+              : getFeePayerMode()?.startsWith('prf')
+                ? 'Your passkey did not give the key of your spending account. Tap again and approve it. If that does not help, open Veil in the browser where you made this wallet.'
+                : 'The key of your spending account is not in this browser. Recover your wallet to look for it again.',
         )
       }
+      setNoKey(false)
       const signerPublicKey = feePayer.publicKey()
 
       if (getNetwork().name !== 'testnet') {
@@ -381,7 +387,7 @@ function DashboardPageContent() {
 
         {/* ── Things to settle first ── */}
         <EmptyTestWallet money={testMoney} />
-        {spending === null && (
+        {(spending === null || noKey) && (
           <Prompt
             title="Your spending account is not open yet"
             error={fundingError}

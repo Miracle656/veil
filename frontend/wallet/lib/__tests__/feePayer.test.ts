@@ -443,9 +443,9 @@ describe('a page load never gives a new wallet a random key', () => {
   })
 
   // Breaks: somebody who closes the prompt once is given an empty account in place of the one the passkey makes.
-  it('gives no other wallet one, and opens its own account at the next tap', async () => {
+  it.each(['NotAllowedError', 'AbortError', 'UnknownError', 'OperationError', 'Error'])('gives no other wallet one, and opens its own account at the next tap (%s)', async (name) => {
     localStorage.setItem(KEY_ID, CRED)
-    await expect(ensureFeePayer(blocked)).rejects.toThrow('Your passkey was not used, so your spending account is not open yet. Try again and approve it.')
+    await expect(ensureFeePayer(async () => { throw Object.assign(new Error('failed'), { name }) })).rejects.toThrow('Your passkey was not used, so your spending account is not open yet. Try again and approve it.')
     expect(getFeePayerMode()).toBeNull()
     expect(peekFeePayerSecret()).toBeNull()
     expect((await ensureFeePayer(withPrf))!.publicKey()).toBe(Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).publicKey())
@@ -492,6 +492,19 @@ describe('a wallet that comes back while Stellar cannot be asked which account i
     nothingKept()
     stellar(() => 200)
     expect((await ensureFeePayer(withPrf))!.publicKey()).toBe(first.publicKey())
+  })
+
+  // Breaks: a wallet that was made in this browser cannot send while Stellar is down, though its address is kept here.
+  it('has the key of the address that is kept here, and settles on none until Stellar answers', async () => {
+    const own = await deriveFeePayerKeypair(CRED)
+    const kept = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).publicKey()
+    localStorage.setItem('veil_signer_public_key', kept)
+    stellar(() => 503)
+    expect((await ensureFeePayer(withPrf, { passive: true }))!.publicKey()).toBe(kept)
+    expect(getFeePayerMode()).toBeNull()
+    clearFeePayer()
+    stellar((account) => (account === own.publicKey() ? 200 : 404))
+    expect((await ensureFeePayer(withPrf))!.publicKey()).toBe(own.publicKey())
   })
 
   it('has its key at once when it is being made now, as it cannot have had another', async () => {

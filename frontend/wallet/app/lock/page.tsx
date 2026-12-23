@@ -10,7 +10,7 @@ import { Front } from '@/components/ui/Front'
 import { computeWalletAddress, useInvisibleWallet } from '@veil/sdk'
 import { ensureFeePayer } from '@/lib/feePayer'
 import { FEE_PAYER_PRF_SALT, type PrfEvaluator } from '@veil/prf'
-import { getNetwork, getNetworkName, walletConfig } from '@/lib/network'
+import { NETWORKS, getNetwork, getNetworkName, walletConfig } from '@/lib/network'
 import { fillTestAccount } from '@/lib/testMoney'
 import { adoptPasskeyFromOtherNetwork, hasWalletHere, hasWalletOnOther, openingMakesWallet, walletLocal, walletSession } from '@/lib/walletStorage'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
@@ -18,13 +18,13 @@ import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { takeUnlockReturn } from '@/lib/unlockReturn'
 
 /**
- * The active network's wallet address for a stored passkey public key, or null.
+ * The wallet address for a stored passkey public key, or null: the active network's, unless another is asked for.
  *
  * Accepts the 65-byte uncompressed key as hex or base64, since both encodings
  * have been written to this slot over time; anything else is treated as absent
  * rather than guessed at.
  */
-function deriveAddressForActiveNetwork(stored: string | null): string | null {
+function deriveAddress(stored: string | null, net = getNetwork()): string | null {
   if (!stored) return null
   let bytes: Uint8Array | null = null
   const trimmed = stored.trim()
@@ -39,7 +39,6 @@ function deriveAddressForActiveNetwork(stored: string | null): string | null {
     }
   }
   if (!bytes || bytes.length !== 65 || bytes[0] !== 0x04) return null
-  const net = getNetwork()
   if (!net.factoryContractId) return null
   try {
     return computeWalletAddress(net.factoryContractId, bytes, net.networkPassphrase)
@@ -146,10 +145,9 @@ export default function LockPage() {
           }
         )?.prf?.results?.first
         if (prfFirst) {
-          const bytes =
-            prfFirst instanceof ArrayBuffer
-              ? new Uint8Array(prfFirst)
-              : new Uint8Array((prfFirst as ArrayBufferView).buffer)
+          const bytes = ArrayBuffer.isView(prfFirst)
+            ? new Uint8Array(prfFirst.buffer, prfFirst.byteOffset, prfFirst.byteLength)
+            : new Uint8Array(prfFirst)
           prfEvaluator = async () => bytes
         }
       }
@@ -169,11 +167,16 @@ export default function LockPage() {
       // Stellar did not answer, and the address of a wallet that came back with
       // its 12 words, or with a second passkey, is not the one its key here
       // gives: working it out again put another wallet in its place.
-      if (!sessionAddress) sessionAddress = walletLocal.getItem('invisible_wallet_address')
+      const publicKey = walletLocal.getItem('invisible_wallet_public_key')
       if (!sessionAddress) {
-        const derived = deriveAddressForActiveNetwork(
-          walletLocal.getItem('invisible_wallet_public_key'),
-        )
+        const kept = walletLocal.getItem('invisible_wallet_address')
+        // Except one that cannot be on this network: the other's, which the
+        // one-time move to storage per network could leave here.
+        const other = NETWORKS[getNetworkName() === 'mainnet' ? 'testnet' : 'mainnet']
+        if (kept !== deriveAddress(publicKey, other)) sessionAddress = kept
+      }
+      if (!sessionAddress) {
+        const derived = deriveAddress(publicKey)
         if (derived) {
           const onChain = await wallet.login({ walletAddress: derived })
           sessionAddress = onChain?.walletAddress ?? derived

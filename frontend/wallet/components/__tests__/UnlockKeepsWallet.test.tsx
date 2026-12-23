@@ -13,8 +13,10 @@ jest.mock('next/navigation', () => ({ useRouter: () => ({ push: mockGo, replace:
 jest.mock('../NetworkSwitcher', () => ({ NetworkSwitcher: () => null }))
 jest.mock('../../lib/testMoney', () => ({ fillTestAccount: async () => {} }))
 
+import { computeWalletAddress } from '@veil/sdk'
 import LockPage from '../../app/lock/page'
 import { resetFeePayer } from '../../lib/feePayer'
+import { NETWORKS } from '../../lib/network'
 import { deriveP256KeyPair } from '../../lib/recovery'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
@@ -55,6 +57,20 @@ it.each([
   await unlock()
   expect(walletLocal.getItem(ADDRESS)).toBe(WALLET)
   expect(walletSession.getItem(ADDRESS)).toBe(WALLET)
+})
+
+// Breaks: a wallet whose storage was moved while the browser was on the other network opens at an address that cannot be here.
+it('works the address out again when the one that is stored is the other network\u2019s', async () => {
+  asked().mockRejectedValue(new Error('Contract data not found'))
+  backFromItsWords()
+  const { factoryContractId, networkPassphrase } = NETWORKS.mainnet
+  const there = computeWalletAddress(factoryContractId, deriveP256KeyPair(PHRASE).publicKey, networkPassphrase)
+  walletLocal.setItem(ADDRESS, there)
+  await unlock()
+  const here = walletLocal.getItem(ADDRESS)
+  expect(here).not.toBe(there)
+  expect(here && StrKey.isValidContract(here)).toBe(true)
+  expect(walletSession.getItem(ADDRESS)).toBe(here)
 })
 
 it('still works the address out when none is stored', async () => {

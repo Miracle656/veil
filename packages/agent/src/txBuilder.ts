@@ -233,7 +233,12 @@ export async function getBalances(
     if (balance.asset_type === 'native') {
       feePayerXlm = parseFloat(balance.balance)
       result['XLM_feepayer'] = balance.balance
-    } else if (balance.asset_type !== 'liquidity_pool_shares') { // Shares of a pool have no code and no issuer.
+    } else if (balance.asset_type === 'liquidity_pool_shares') {
+      // Shares of a pool have no code and no issuer. The answer says that there are some, so that it does not look complete.
+      if (parseFloat(balance.balance) > 0) {
+        result['LIQUIDITY_POOLS'] = 'Some money is in liquidity pools and is not in these figures. The Pools screen shows it.'
+      }
+    } else {
       const code = (balance as any).asset_code
       const issuer = (balance as any).asset_issuer
       const key = `${code}:${issuer}`
