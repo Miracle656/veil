@@ -40,15 +40,19 @@ So the number is a label on a payment. The balance does not know it.
    (XLM, USDC or EURC), an amount, and a few words to the payer. It asks for no
    passkey, as nothing is signed or sent.
 2. The address, its QR, and a pay link to copy or share.
+   On a phone the buttons come before the QR, because the link is what to send.
 3. The list. Each address is Waiting, Part paid, Paid, or Paid more than asked.
    One that asks for no amount says "Came in", because more can always come. Each
    payment shows its payer and links its transaction. The page looks again about
-   every 6 seconds while it is seen.
+   every 6 seconds while it is seen. An address that has all it asked for shows its
+   payment first, and no longer asks to send the link.
 4. Home and Activity show the payment under its name.
 
 **The payer** opens the pay link. They need no wallet and no passkey. The page
 says what is asked for, on which network, and to which address. It turns to Paid
-by itself, and says so to whoever opens the link later. On testnet it has a
+by itself, and says so to whoever opens the link later. One that asks for no amount
+never does: it shows what came in so far and can be paid again, so that nobody takes
+another person's payment for their own. On testnet it has a
 button, **Pay with test money**: the page makes a throwaway account with
 Friendbot and pays from it. The rest of the page is for real wallets: the QR, the
 whole address, and the Stellar CLI command filled in.
@@ -157,13 +161,41 @@ went back to the list. A reload kept it. The list was saved to a file, the
 browser's storage cleared, the wallet brought back with its passkey, and the file
 read: the four names were back, and what came in was read from the network again.
 
+**Once more, after the corrections.** Two readers had tried to break it. When their
+faults were corrected, the whole story was run again the same day, with a new wallet,
+[`CBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62MIT`](https://stellar.expert/explorer/testnet/contract/CBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62MIT):
+
+- "Ada", 5 XLM with the button. Paid after 13.9 s for the payer and 16.9 s for the
+  owner: [`cb6b9b60bef543cbed6640e4321e59675d4be85e1c4c969c27f2f8c099b6276e`](https://stellar.expert/explorer/testnet/tx/cb6b9b60bef543cbed6640e4321e59675d4be85e1c4c969c27f2f8c099b6276e)
+- "Invoice 104", any amount, 10 XLM with the button, after 10.8 s:
+  [`a3d4eef09195a2d5d906a9ad336e008c42ae68d8ca71a7b75c9095aa295544a8`](https://stellar.expert/explorer/testnet/tx/a3d4eef09195a2d5d906a9ad336e008c42ae68d8ca71a7b75c9095aa295544a8).
+  A browser that opened the link afterwards was still offered to pay. This run showed
+  one more fault: the page did not always know its own payment. It was corrected, and
+  another open address paid: [`c5a890d16f37a11845a5d521ed13b267644d3b78536030e2ae96355590bf4c76`](https://stellar.expert/explorer/testnet/tx/c5a890d16f37a11845a5d521ed13b267644d3b78536030e2ae96355590bf4c76)
+- From the CLI: 2.5 USDC to "Bola", [`da3f8c3200c176e6490d38aeb059a1df4e030ce3182787616f6be82a2ff5cace`](https://stellar.expert/explorer/testnet/tx/da3f8c3200c176e6490d38aeb059a1df4e030ce3182787616f6be82a2ff5cace);
+  8 of 20 XLM to "Chidi", [`215cb6b54b01238b7079623d9af151097cd1e4be74b4d5a1c01e69e790da705d`](https://stellar.expert/explorer/testnet/tx/215cb6b54b01238b7079623d9af151097cd1e4be74b4d5a1c01e69e790da705d);
+  3 XLM to number 424242, [`c083b2e5b3efde912459457f2b5f6479fe00706208d6fe9a67c1bab928b6d1d8`](https://stellar.expert/explorer/testnet/tx/c083b2e5b3efde912459457f2b5f6479fe00706208d6fe9a67c1bab928b6d1d8);
+  0.5 USDC more to "Bola", [`115fa368aa0231f5cb15f24a667d1678e26f2506fb340d44f356e6422e2ccc56`](https://stellar.expert/explorer/testnet/tx/115fa368aa0231f5cb15f24a667d1678e26f2506fb340d44f356e6422e2ccc56).
+- The list was saved, the browser's list cleared, and the file read back: the four
+  names and all five payments to them were there, and none was announced as new.
+- **Move to spending wallet**, on Home, with the passkey. The wallet's contract went on
+  chain, [`fe1b28ed6d80d9563fe4598f032922d773c3a71be87e1239ee1f16445f836584`](https://stellar.expert/explorer/testnet/tx/fe1b28ed6d80d9563fe4598f032922d773c3a71be87e1239ee1f16445f836584),
+  and sent all 26 XLM to the spending account,
+  [`1b254f2891d2345ec19a2de9a939930ecb95a64620d4cdebf5b304ff02ca2a65`](https://stellar.expert/explorer/testnet/tx/1b254f2891d2345ec19a2de9a939930ecb95a64620d4cdebf5b304ff02ca2a65).
+- The answers of the RPC to the purchase of test USDC were cut off
+  ([`92b41518b22cb948745a8937356452710c91f4750e4a84593c398ec9561fa3a2`](https://stellar.expert/explorer/testnet/tx/92b41518b22cb948745a8937356452710c91f4750e4a84593c398ec9561fa3a2)): the pay
+  page said that nothing was paid, and offered to try again. With the network cut for
+  half a minute after a payment was sent, it asked not to be loaded again, went on by
+  itself, and paid once.
+
 The same day, with other new wallets:
 
 - three more payments of XLM with the button were Paid on the payer's page after
   10.4, 13.5 and 13.9 s. One of USDC, which the test account first buys on the
   testnet exchange: [`1d9e9373e8c7d73aabd93b0bf167691ec43c3090e72cd62a917499c294214dd2`](https://stellar.expert/explorer/testnet/tx/1d9e9373e8c7d73aabd93b0bf167691ec43c3090e72cd62a917499c294214dd2).
 - from the page on mainnet, through **Try it with test money**, a new wallet and
-  a first address, to Paid on both sides: 27.5 s, with nobody reading or typing.
+  a first address, to Paid on both sides: 27.5 s, and 27.8 s after the corrections, with
+  nobody reading or typing.
 - the largest number there is, 18446744073709551615, at a contract that is not on
   chain: [`177cae051baab0f7919efddd932ba86194fae7f331c414d022bbcd839f7e8323`](https://stellar.expert/explorer/testnet/tx/177cae051baab0f7919efddd932ba86194fae7f331c414d022bbcd839f7e8323).
 
@@ -199,12 +231,14 @@ passkey.
   name, and the page says that once.
 - **The names are on one device.** The list is in the browser's storage and
   nowhere else. It can be saved to a file and read back. The file holds the list,
-  not the payments.
+  not the payments. Error reports, which are off until somebody switches them on,
+  leave out what was pressed, because a label can hold a name.
 - **Three assets**: XLM, USDC and EURC, by their contracts on that network.
 - **Not from an asset's own issuer.** Stellar records that payment as a `mint`, not
   a `transfer`, and Veil reads transfers. Checked on testnet with an asset of our
   own: [`23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b`](https://stellar.expert/explorer/testnet/tx/23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b). The money is in the wallet, without a name.
-- **5,000 payments** a wallet are kept on the device.
+- **5,000 payments** a wallet are kept on the device. Anybody can send crumbs, so when
+  there are more, the smallest ones to numbers that are not on the list go first.
 - **The pay page forgets a payment of its own when it is loaded again.** Until the
   network shows that payment, a few seconds, it offers to pay once more. It never
   pays by itself.

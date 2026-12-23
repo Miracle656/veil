@@ -452,11 +452,17 @@ wallet is a contract. So the "one contract" here is **the person's own wallet**:
 money lands in it, and nothing is deployed. One shared Veil contract would make
 Veil hold other people's money, so we did not build that.
 
-**Try it in a minute.** Open
+**No wallet?** Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6397499)
+and press **Pay with test money**. It takes about 15 seconds. It asks for no set
+amount, so it can be paid again and again.
+
+**Try it all in a minute.** Open
 [app.useveilapp.xyz/receive/addresses](https://app.useveilapp.xyz/receive/addresses).
 
 1. Press **Try it with test money**, then **Create wallet**, and approve it with your
-   passkey. You come back to the same page.
+   passkey. You come back to the same page. If you have a test wallet already, from
+   Perps for example, or you run Veil yourself, there is no such button: unlock or
+   create the wallet, and open the page again.
 2. Write a name, "Ada", press **XLM**, write 5, and press **Make address**.
 3. Press **Pay page**. It is public: open its link in another browser if you like, no
    wallet is needed. Press **Pay with test money**. After about 15 seconds it says
@@ -489,9 +495,11 @@ such an address today: [docs/DEPOSIT_ADDRESSES.md](docs/DEPOSIT_ADDRESSES.md). W
 is built this way: [ADR 0014](docs/adr/0014-deposit-addresses.md).
 
 **Not done.** Mainnet. Few wallets can pay a W address yet, and Veil's own Send is not
-one of them. A match is a label: anybody can pay any address any amount. The network
-forgets which address was paid after about 7 days, so the wallet has to be opened once
-a week. The names are kept in one browser, and can be saved to a file.
+one of them. A match is a label: anybody can pay any address any amount. To spend what
+came in, the owner first moves it to the spending account on Home, with the passkey.
+Veil reads which address was paid from Stellar's RPC, which keeps it for about 7 days,
+so the wallet has to be opened once a week. The names are kept in one browser, and can
+be saved to a file.
 
 ### A market Stellar lacks: perps
 
