@@ -75,6 +75,8 @@ export function depositIn(event: RawEvent, contract: string, assets: readonly Kn
     if (!asset || event.type !== 'contract' || !Array.isArray(event.topic) || event.topic.length !== 4) return null
     const [name, from, to, token] = event.topic.map((topic: string) => scValToNative(xdr.ScVal.fromXDR(topic, 'base64')) as unknown)
     if (name !== 'transfer' || to !== contract || token !== asset.event || typeof from !== 'string') return null
+    // To itself, nothing came in.
+    if (from === contract) return null
 
     const data = xdr.ScVal.fromXDR(String(event.value), 'base64')
     if (data.switch() !== xdr.ScValType.scvMap()) return null
@@ -303,6 +305,8 @@ export async function watchDeposits(
 const VERSION = 1
 /** The most deposits kept for one wallet: anybody can send a crumb, and storage is small. */
 export const MOST_KEPT = 5_000
+/** About as long as the RPC keeps events. */
+const A_WEEK_MS = 7 * 86_400_000
 
 export interface DepositsSeen {
   deposits: MuxedDeposit[]
@@ -355,11 +359,38 @@ export function dismissForgotten(wallet: string): void {
   keepSeen(wallet, { ...depositsSeen(wallet), forgotten: null })
 }
 
+/**
+ * Whether what the network has forgotten can matter, when an address with no
+ * known ledger made the read start before all of it. Not for an address of this
+ * week, and not for one that this device looked at all along.
+ */
+function missed(forgotten: DepositsRead['forgotten'], before: DepositsSeen, list: readonly DepositAddress[]): boolean {
+  if (!forgotten) return false
+  const lookedTo = before.readTo === null ? 0 : (ledgerOf(before.readTo) ?? 0)
+  return list.some(({ madeAt, fromLedger }) => {
+    const looked = fromLedger !== null && before.from !== null && before.from <= fromLedger && lookedTo >= forgotten.to
+    return madeAt < Date.now() - A_WEEK_MS && !looked
+  })
+}
+
 export interface DepositsUpdated extends DepositsSeen {
   /** As in DepositsRead: with 'failed', what is here is what was seen before. */
   end: DepositsRead['end']
-  /** False when the browser did not let what was seen be written down. */
+  /** False when the browser did not let what was seen be written down, or when there is no more room for all of it. */
   kept: boolean
+}
+
+/**
+ * As many of `deposits` as are kept. When that is not all, the smallest go first,
+ * those to numbers that nobody named before any other: a crowd of crumbs must not
+ * push out a payment that somebody waits for.
+ */
+function worthKeeping(deposits: MuxedDeposit[], list: readonly DepositAddress[]): MuxedDeposit[] {
+  if (deposits.length <= MOST_KEPT) return deposits
+  const named = new Set(list.map((entry) => entry.id))
+  const order = (a: MuxedDeposit, b: MuxedDeposit) =>
+    Number(named.has(b.id)) - Number(named.has(a.id)) || (a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0)
+  return together([], [...deposits].sort(order).slice(0, MOST_KEPT))
 }
 
 /**
@@ -377,21 +408,20 @@ export async function updateDeposits(wallet: string, list: readonly DepositAddre
   const read = await readDeposits({
     network: getNetworkName(),
     contract: wallet,
-    ...(goOn ? { after: before.readTo } : { firstLedger: oldest || null }),
+    // From ledger 1, so that the answer says what the network has forgotten.
+    ...(goOn ? { after: before.readTo } : { firstLedger: oldest || 1 }),
     signal,
   })
   // Read again here: another tab may have written while this one was asking.
   const now = depositsSeen(wallet)
   const deposits = together(now.deposits, read.deposits)
-  const room = deposits.length <= MOST_KEPT
-  const whole = read.readTo !== null && room
   const next: DepositsSeen = {
-    deposits: room ? deposits : together(now.deposits, []),
-    from: whole ? (goOn ? before.from : oldest) : now.from,
-    readTo: whole ? read.readTo : now.readTo,
-    forgotten: read.forgotten ?? now.forgotten,
+    deposits: worthKeeping(deposits, list),
+    from: read.readTo !== null ? (goOn ? before.from : oldest) : now.from,
+    readTo: read.readTo ?? now.readTo,
+    forgotten: (oldest > 0 || goOn || missed(read.forgotten, before, list) ? read.forgotten : null) ?? now.forgotten,
   }
-  const kept = keepSeen(wallet, next) && room
+  const kept = keepSeen(wallet, next) && next.deposits.length < MOST_KEPT
   return { ...next, deposits, end: read.end, kept }
 }
 

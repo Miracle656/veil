@@ -18,6 +18,7 @@ import {
   depositIn,
   depositsSeen,
   dismissForgotten,
+  MOST_KEPT,
   latestLedger,
   readDeposits,
   sortDeposits,
@@ -143,6 +144,7 @@ describe('one event', () => {
     ['a number that is bytes', transfer(5, xdr.ScVal.scvBytes(Buffer.alloc(8, 7)), 5n)],
     ['a number of another size', transfer(5, i128(7n), 5n)],
     ['a payment to somebody else', transfer(5, 7n, 5n, { to: PAYER })],
+    ['a payment to itself', transfer(5, 7n, 5n, { from: WALLET })],
     ['another event', transfer(5, 7n, 5n, { name: 'approve' })],
     ['an amount of nothing', transfer(5, 7n, 0n)],
     ['an amount below nothing', transfer(5, 7n, -5n)],
@@ -411,6 +413,78 @@ describe('what was seen', () => {
     expect(await updateDeposits(WALLET, [ada])).toMatchObject({ kept: false, deposits: [{ amount: 5n }] })
     expect(depositsSeen(WALLET).deposits).toHaveLength(1)
     set.mockRestore()
+  })
+
+  it('keeps a real payment to a named address, however many crumbs were sent', async () => {
+    const ada = make('Ada', 50)
+    chain.events = Array.from({ length: MOST_KEPT }, (_, i) => transfer(60 + Math.floor(i / 500), 999n, 1n))
+    await updateDeposits(WALLET, [ada])
+    const before = depositsSeen(WALLET).readTo!
+    chain.latest = 110
+    chain.events.push(paid(ada, 105, 50_000_000n))
+    const now = await updateDeposits(WALLET, [ada])
+    expect(cameInFor(ada, now.deposits).state).toBe('paid')
+    expect(now.kept).toBe(false)
+    expect(now.readTo! > before).toBe(true)
+
+    // The network forgets it, and this device does not.
+    Object.assign(chain, { oldest: 200_000, latest: 320_000, events: [] })
+    const later = await updateDeposits(WALLET, [ada])
+    expect(cameInFor(ada, later.deposits).state).toBe('paid')
+    expect(depositsSeen(WALLET).deposits).toHaveLength(MOST_KEPT)
+    // Said for as long as there is no more room.
+    expect(later.kept).toBe(false)
+  })
+
+  it('drops the smallest payments to numbers that nobody named first', async () => {
+    const ada = make('Ada', 50)
+    chain.events = [
+      paid(ada, 60, 1n),
+      transfer(61, 998n, 9n),
+      ...Array.from({ length: MOST_KEPT }, () => transfer(62, 999n, 1n)),
+    ]
+    await updateDeposits(WALLET, [ada])
+    const { deposits } = depositsSeen(WALLET)
+    expect(deposits).toHaveLength(MOST_KEPT)
+    expect(cameInFor(ada, deposits).state).toBe('paid')
+    expect(deposits.some(({ id }) => id === '998')).toBe(true)
+  })
+
+  describe('with an address whose ledger is not known', () => {
+    const DAY = 86_400_000
+    const daysAgo = (address: DepositAddress, days: number) => ({ ...address, madeAt: Date.now() - days * DAY })
+
+    it('says what the network has forgotten, for a list that was read back from a file', async () => {
+      Object.assign(chain, { oldest: 200_000, latest: 320_000 })
+      const list = [daysAgo(make('Ada', 1_000), 20), daysAgo(make('Bola', null), 20)]
+      chain.events = [paid(list[1], 250_000, 1n)]
+      const now = await updateDeposits(WALLET, list)
+      expect(now.forgotten).not.toBeNull()
+      expect(amounts(now.deposits)).toEqual([1n])
+    })
+
+    it('gives no false alarm for one that was made just now', async () => {
+      Object.assign(chain, { oldest: 200_000, latest: 320_000 })
+      const ada = make('Ada', null)
+      expect((await updateDeposits(WALLET, [ada])).forgotten).toBeNull()
+      expect((await updateDeposits(WALLET, [ada])).forgotten).toBeNull()
+    })
+
+    it('nor when an old one beside it was looked at all the time', async () => {
+      Object.assign(chain, { oldest: 200_000, latest: 320_000 })
+      const ada = daysAgo(make('Ada', 210_000), 20)
+      await updateDeposits(WALLET, [ada])
+      Object.assign(chain, { oldest: 300_000, latest: 420_000 })
+      expect((await updateDeposits(WALLET, [ada, make('Bola', null)])).forgotten).toBeNull()
+    })
+
+    it('and says so when nobody looked at the old one for too long', async () => {
+      Object.assign(chain, { oldest: 200_000, latest: 320_000 })
+      const ada = daysAgo(make('Ada', 210_000), 20)
+      await updateDeposits(WALLET, [ada])
+      Object.assign(chain, { oldest: 330_000, latest: 450_000 })
+      expect((await updateDeposits(WALLET, [ada, make('Bola', null)])).forgotten).not.toBeNull()
+    })
   })
 
   it.each(['{', '{"version":2}', '{"version":1,"deposits":[{"amount":"x"},null],"readTo":"x","from":5}'])('reads all of it again when %s is what was kept', async (text) => {
