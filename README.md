@@ -503,7 +503,8 @@ curl -s https://horizon-testnet.stellar.org/transactions/7cb86638a23a1a4fb62b6fc
 such an address today: [docs/DEPOSIT_ADDRESSES.md](docs/DEPOSIT_ADDRESSES.md). Why it
 is built this way: [ADR 0014](docs/adr/0014-deposit-addresses.md).
 
-**Pull request.** [#1715](https://github.com/Miracle656/veil/pull/1715).
+**Pull requests.** [#1715](https://github.com/Miracle656/veil/pull/1715), and
+[#1726](https://github.com/Miracle656/veil/pull/1726) for paying one from Veil's own Send.
 
 **Not done.** Mainnet. Few wallets can pay a W address yet. Veil's own Send does, on the
 test network. A match is a label: anybody can pay any address any amount. To spend what
