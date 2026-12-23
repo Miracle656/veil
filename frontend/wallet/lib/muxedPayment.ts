@@ -41,6 +41,13 @@ import { SEQUENCE_USED_POLLS, UNCONFIRMED_MESSAGE, UnconfirmedTransactionError }
 
 const TESTNET = NETWORKS.testnet
 export const LOOK_AGAIN_MS = 1_000
+/**
+ * The bid for a place in a ledger, in stroops: 0.1 test XLM at most, and what the
+ * others in the ledger make it cost. At the smallest bid, 100, a payment of ours was
+ * taken on 23 December 2026 and never reached a ledger before its time was over: half
+ * of the calls on testnet bid 200 or more then, and one in ten 100,000.
+ */
+const BID = '1000000'
 /** The most a token's balance, and so one payment, can be. */
 const MOST = 2n ** 63n - 1n
 
@@ -140,14 +147,14 @@ function withRoom(tx: Transaction): Transaction {
 // ── The payment ────────────────────────────────────────────────────────────
 
 /** The payment as the Stellar SDK can hold it, to simulate: to the plain contract in `address`. */
-export function plainPayment(account: Account, address: string, { asset, amount }: Money, fee: string): Transaction {
+export function plainPayment(account: Account, address: string, { asset, amount }: Money): Transaction {
   const muxed = decodeMuxedContract(address)
   const token = depositAssets('testnet').find((one) => one.code === asset)?.contract
   // Number 0 is never given out, and no list has it.
   if (!muxed || muxed.id === 0n) throw new Error('This address is not right. Nothing was paid.')
   if (!token) throw new Error('A deposit address cannot be paid in this asset. Nothing was paid.')
   if (amount <= 0n || amount > MOST) throw new Error('This amount cannot be paid. Nothing was paid.')
-  return new TransactionBuilder(account, { fee, networkPassphrase: Networks.TESTNET })
+  return new TransactionBuilder(account, { fee: BID, networkPassphrase: Networks.TESTNET })
     .addOperation(
       new Contract(token).call(
         'transfer',
@@ -247,8 +254,6 @@ export interface DepositPayment extends Money {
   address: string
   /** The account that pays, and signs. The passkey was asked for before this. */
   key: Keypair
-  /** The bid for a place in a ledger, in stroops. */
-  fee: string
   /** Told the hash just before it is sent: from then on it may go through. */
   onSending: (hash: string) => void
 }
@@ -258,7 +263,7 @@ export interface DepositPayment extends Money {
  * when it is in a ledger. Throws an UnconfirmedTransactionError when it may still
  * go through, and otherwise what a person can read, when nothing was paid.
  */
-export async function payDepositAddress({ network, address, key, asset, amount, fee, onSending }: DepositPayment): Promise<string> {
+export async function payDepositAddress({ network, address, key, asset, amount, onSending }: DepositPayment): Promise<string> {
   if (network !== 'testnet' || !depositsAreOpen(network) || TESTNET.networkPassphrase !== Networks.TESTNET) throw new Error(DEPOSITS_CLOSED)
 
   // And the RPC itself says so: its address can be set to another one when the site is built.
@@ -268,7 +273,7 @@ export async function payDepositAddress({ network, address, key, asset, amount, 
   if (passphrase !== Networks.TESTNET) throw new Error(DEPOSITS_CLOSED)
   if (!account) throw new Error(EMPTY_TEST_WALLET_MESSAGE)
 
-  const raw = plainPayment(account, address, { asset, amount }, fee)
+  const raw = plainPayment(account, address, { asset, amount })
   const sim = rpc.parseRawSimulation(
     (await question('simulateTransaction', { transaction: raw.toXDR() }).catch(() => {
       throw new Error('The test network did not answer. Nothing was paid. Try again in a moment.')

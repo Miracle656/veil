@@ -82,7 +82,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks())
 
 const pay = (how: Partial<DepositPayment> = {}) =>
-  payDepositAddress({ network: 'testnet', address: W, key, asset: 'XLM', amount: 123_456_789n, fee: '100', onSending, ...how })
+  payDepositAddress({ network: 'testnet', address: W, key, asset: 'XLM', amount: 123_456_789n, onSending, ...how })
 
 /** What was sent, in the token's own words. */
 function sent(address = W) {
@@ -104,6 +104,14 @@ describe('a payment to a deposit address', () => {
     expect(times(net.transactions[0], plainIn(W))).toBe(1)
     expect(hash).toBe(digest)
     expect(onSending.mock.calls).toEqual([[digest]])
+  })
+
+  // Breaks: at the smallest bid a busy network takes the payment, and then leaves it out of every ledger until its time is over.
+  it('bids more for its place in a ledger than most do', async () => {
+    await pay()
+    const { tx } = sent()
+    const forStorage = tx.toEnvelope().v1().tx().ext().sorobanData().resourceFee().toString()
+    expect(Number(tx.fee) - Number(forStorage)).toBe(1_000_000)
   })
 
   it.each([1n, 9_007_199_254_740_993n, 2n ** 63n - 1n])('keeps every digit of %s', async (amount) => {

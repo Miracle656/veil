@@ -7,7 +7,7 @@
  * mainnet. The account's key is made here, held in memory and never stored.
  * How a W address is paid is in lib/muxedPayment.ts, which Send uses too.
  */
-import { Account, Asset, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, rpc } from '@stellar/stellar-sdk'
+import { Account, Asset, Keypair, Networks, Operation, TransactionBuilder, rpc } from '@stellar/stellar-sdk'
 import { decodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets, type AskedFor, type DepositAsset } from './depositAddresses'
@@ -124,7 +124,7 @@ async function buyTestUsdc(key: Keypair, account: Account, amount: bigint, signa
 
 /** The payment, signed and ready to send: a SAC transfer of `money` from `account` to `address`. */
 async function payment(key: Keypair, account: Account, address: string, money: TestMoney, signal?: AbortSignal): Promise<Signed> {
-  const raw = plainPayment(account, address, money, BASE_FEE)
+  const raw = plainPayment(account, address, money)
   for (let looks = 1; ; looks++) {
     const answer = (await question('simulateTransaction', { transaction: raw.toXDR() }, signal).catch(() => null)) as rpc.Api.RawSimulateTransactionResponse | null
     stopWhenTold(signal)

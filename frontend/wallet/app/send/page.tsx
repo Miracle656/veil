@@ -721,7 +721,7 @@ function SendPage() {
       if (reviewed) {
         const hash = await payDepositAddress({
           network: getNetworkName(), address: reviewed.to.address, asset: reviewed.asset, amount: reviewed.amount,
-          key: feePayerKp, fee: inclusionFee(), onSending: sending,
+          key: feePayerKp, onSending: sending,
         })
         setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
