@@ -38,6 +38,7 @@ const config = {
     '^@veil/v2$':       '<rootDir>/../../sdk/src/v2/index',
     '^@veil/events$':   '<rootDir>/../../sdk/src/events',
     '^@veil/testnet-fees$': '<rootDir>/../../sdk/src/testnetFees',
+    '^@veil/muxed-contract$': '<rootDir>/../../sdk/src/muxedContract',
     '^@veil/recovery$': '<rootDir>/../../sdk/src/recovery/sep30',
     '^@veil/backup$':   '<rootDir>/../../sdk/src/backup',
     '^@veil/sep7$':     '<rootDir>/../../sdk/src/sep7',

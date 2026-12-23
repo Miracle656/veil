@@ -63,6 +63,9 @@
       "@veil/testnet-fees": [
         "../../sdk/src/testnetFees"
       ],
+      "@veil/muxed-contract": [
+        "../../sdk/src/muxedContract"
+      ],
       "@veil/recovery": [
         "../../sdk/src/recovery/sep30"
       ],
