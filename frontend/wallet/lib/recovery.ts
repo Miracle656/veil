@@ -3,7 +3,6 @@ import { wordlist } from '@scure/bip39/wordlists/english';
 import { p256 } from '@noble/curves/nist';
 import { sha256 } from '@noble/hashes/sha256';
 import { Keypair } from '@stellar/stellar-sdk';
-import { bufferToHex, hexToUint8Array } from '@veil/utils';
 import {
   Sep30Client,
   collectRecoverySignatures,
@@ -12,7 +11,6 @@ import {
   type RecoveryServer,
   type CollectedSignature,
 } from '@veil/recovery';
-import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 export function generateMnemonicPhrase(): string {
   return bip39.generateMnemonic(wordlist);
@@ -49,11 +47,6 @@ export async function phraseSpendingKey(typed: string, horizonUrl: string): Prom
   const res = await fetch(`${horizonUrl.replace(/\/$/, '')}/accounts/${before.publicKey()}`);
   if (!res.ok && res.status !== 404) throw new Error(`Stellar answered with status code ${res.status}.`);
   return res.ok ? { key: before, asTyped: true } : { key, asTyped: false };
-}
-
-export function signWithP256(payload: Uint8Array, privateKey: Uint8Array): Uint8Array {
-  const sig = p256.sign(payload, privateKey);
-  return sig.toCompactRawBytes();
 }
 
 // Custom base64 helpers for browser compatibility without Buffer
@@ -180,161 +173,6 @@ export function getEncryptedMnemonic(): Promise<string | null> {
     };
     request.onerror = () => reject(request.error);
   });
-}
-
-// Helper to base64url encode a Uint8Array
-export function base64url(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=/g, '');
-}
-
-// Convert ASN.1 DER-encoded P-256 signature back to raw compact format
-export function rawToDerSignature(rawSig: Uint8Array): Uint8Array {
-  const r = rawSig.slice(0, 32);
-  const s = rawSig.slice(32, 64);
-
-  const formatInteger = (bytes: Uint8Array) => {
-    let start = 0;
-    while (start < bytes.length && bytes[start] === 0) start++;
-    let trimmed = bytes.slice(start);
-    if (trimmed.length === 0) {
-      trimmed = new Uint8Array([0]);
-    }
-    if ((trimmed[0] & 0x80) !== 0) {
-      const prepended = new Uint8Array(trimmed.length + 1);
-      prepended.set(trimmed, 1);
-      return prepended;
-    }
-    return trimmed;
-  };
-
-  const rDer = formatInteger(r);
-  const sDer = formatInteger(s);
-
-  const totalLen = rDer.length + sDer.length + 4;
-  const der = new Uint8Array(totalLen + 2);
-  der[0] = 0x30;
-  der[1] = totalLen;
-  der[2] = 0x02;
-  der[3] = rDer.length;
-  der.set(rDer, 4);
-  const sOffset = 4 + rDer.length;
-  der[sOffset] = 0x02;
-  der[sOffset + 1] = sDer.length;
-  der.set(sDer, sOffset + 2);
-
-  return der;
-}
-
-// Emulate a standard 5-element WebAuthn signature using P-256 recovery key
-export function generateRecoveryWebAuthnSignature(
-  challenge: Uint8Array,
-  privateKey: Uint8Array,
-  publicKey: Uint8Array,
-  rpId: string = typeof window !== 'undefined' ? window.location.hostname : 'localhost',
-  origin: string = typeof window !== 'undefined' ? window.location.origin : `https://${rpId}`
-): { publicKey: Uint8Array; authData: Uint8Array; clientDataJSON: Uint8Array; signature: Uint8Array } {
-  const rpIdHash = sha256(new TextEncoder().encode(rpId));
-  const authData = new Uint8Array(37);
-  authData.set(rpIdHash, 0);
-  authData[32] = 0x05; // UP | UV flags
-
-  const challengeB64 = base64url(challenge);
-  const clientDataObj = {
-    type: 'webauthn.get',
-    challenge: challengeB64,
-    origin,
-    crossOrigin: false,
-  };
-  const clientDataJSON = new TextEncoder().encode(JSON.stringify(clientDataObj));
-  const clientDataHash = sha256(clientDataJSON);
-
-  const message = new Uint8Array(authData.length + clientDataHash.length);
-  message.set(authData, 0);
-  message.set(clientDataHash, authData.length);
-  const messageHash = sha256(message);
-
-  const sig = p256.sign(messageHash, privateKey);
-  const signature = sig.toCompactRawBytes();
-
-  return {
-    publicKey,
-    authData,
-    clientDataJSON,
-    signature,
-  };
-}
-
-// Patch navigator.credentials.get globally to intercept calls when wallet is in recovery mode
-export function initRecoveryInterceptor() {
-  if (typeof window === 'undefined' || !navigator.credentials) return;
-  if ((navigator.credentials.get as any).__patched) return;
-
-  const originalGet = navigator.credentials.get.bind(navigator.credentials);
-  
-  const patchedGet = async function (options: any) {
-    const keyId = walletLocal.getItem('invisible_wallet_key_id');
-    if (keyId === 'recovery') {
-      const privateKeyHex = walletSession.getItem('invisible_wallet_recovery_private_key')
-        || walletLocal.getItem('invisible_wallet_recovery_private_key');
-      const publicKeyHex = walletLocal.getItem('invisible_wallet_public_key');
-      if (!publicKeyHex) throw new Error('Recovery public key not found in storage. Please log in again.');
-      if (!privateKeyHex) throw new Error('Recovery private key not found in session storage. Please log in again.');
-
-      const privateKey = hexToUint8Array(privateKeyHex);
-      const publicKey = hexToUint8Array(publicKeyHex);
-      // The stored public key is the signer the wallet contract knows. A private
-      // key that does not produce it (a stale key from another wallet, or a
-      // half-overwritten recovery) would sign for the wrong wallet, so refuse
-      // here. The error never carries the key: it is caught and rethrown bare.
-      let derivedHex: string | null = null;
-      try {
-        derivedHex = bufferToHex(p256.getPublicKey(privateKey, false));
-      } catch {
-        // Not a valid P-256 scalar; falls through to the refusal below.
-      }
-      if (derivedHex !== bufferToHex(publicKey)) {
-        throw new Error('Recovery key does not match this wallet\'s signer. Please recover again.');
-      }
-
-      let challenge: Uint8Array;
-      if (options?.publicKey?.challenge) {
-        challenge = new Uint8Array(options.publicKey.challenge);
-      } else {
-        throw new Error('challenge is required for WebAuthn authentication');
-      }
-
-      const rpId = options?.publicKey?.rpId || window.location.hostname;
-      const origin = window.location.origin;
-      const emulated = generateRecoveryWebAuthnSignature(challenge, privateKey, publicKey, rpId, origin);
-      const derSig = rawToDerSignature(emulated.signature);
-
-      return {
-        id: 'recovery',
-        rawId: new Uint8Array(options.publicKey.allowCredentials?.[0]?.id || []),
-        type: 'public-key',
-        response: {
-          authenticatorData: emulated.authData.buffer,
-          clientDataJSON: emulated.clientDataJSON.buffer,
-          signature: derSig.buffer,
-          userHandle: new Uint8Array([1]).buffer,
-        },
-        // A recovery key is not an authenticator, so it has no PRF output. Say
-        // so the way a real credential does, rather than leave a PRF caller to
-        // crash on a missing method and treat the crash as a PRF error.
-        getClientExtensionResults: () => ({}),
-      } as any;
-    }
-    return originalGet(options);
-  };
-  (patchedGet as any).__patched = true;
-  navigator.credentials.get = patchedGet;
 }
 
 // ── SEP-30 server-assisted recovery ─────────────────────────────────────────────

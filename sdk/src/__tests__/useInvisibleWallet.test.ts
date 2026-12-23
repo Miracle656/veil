@@ -742,6 +742,29 @@ describe('useInvisibleWallet', () => {
         act(async () => { await result.current.signAuthEntry(payload) })
       ).rejects.toThrow(/No key ID/)
     })
+
+    it('leaves the passkey alone when the application signs without one, and only then', async () => {
+      const own = { publicKey: new Uint8Array(65), authData: new Uint8Array(37), clientDataJSON: new Uint8Array(1), signature: new Uint8Array(64) }
+      const withoutPasskey = jest.fn(async () => own)
+      const config = { ...CONFIG, signerWithoutPasskey: jest.fn((): typeof withoutPasskey | null => withoutPasskey) }
+      const { result } = renderHook(() => useInvisibleWallet(config))
+      const payload = new Uint8Array(32).fill(9)
+      const { webAuthnProvider } = require('../webauthn')
+      const asked = webAuthnProvider.authenticate as jest.Mock
+      asked.mockReset()
+      asked.mockResolvedValueOnce({ authData: new Uint8Array(37), clientDataJSON: new Uint8Array(1), signature: new Uint8Array(64), publicKeyBytes: null })
+
+      let sig!: Awaited<ReturnType<typeof result.current.signAuthEntry>>
+      await act(async () => { sig = await result.current.signAuthEntry(payload) })
+      expect(sig).toBe(own)
+      expect(withoutPasskey).toHaveBeenCalledWith(payload)
+      expect(asked).not.toHaveBeenCalled()
+
+      config.signerWithoutPasskey.mockReturnValue(null)
+      await act(async () => { sig = await result.current.signAuthEntry(payload) })
+      expect(sig).not.toBe(own)
+      expect(asked).toHaveBeenCalledTimes(1)
+    })
   })
 
   // ── rotateSigner() ───────────────────────────────────────────────────────────

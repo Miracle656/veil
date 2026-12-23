@@ -21,6 +21,7 @@ import {
   storeEncryptedMnemonic,
   getEncryptedMnemonic,
 } from '@/lib/recovery'
+import { WORDS_BRING_BACK } from '@/lib/phraseSigner'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { isFeePayerPrfDowngrade, getFeePayerDiagnostics } from '@/lib/feePayer'
 import {
@@ -1097,6 +1098,9 @@ export default function SettingsPage() {
               Configure a paper backup using a standard BIP-39 12-word recovery phrase.
               This provides a secondary signer to recover your wallet if you lose your device.
             </p>
+            <p style={{ fontSize: '0.875rem', color: 'var(--fg)', marginTop: '-1rem', marginBottom: '2rem', lineHeight: 1.6 }}>
+              {WORDS_BRING_BACK}
+            </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {status && (
@@ -1136,7 +1140,8 @@ export default function SettingsPage() {
                       </p>
                     </div>
                     <p style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 35%, transparent)', marginTop: '0.5rem' }}>
-                      Write down these 12 words in order and keep them offline.
+                      Write down these 12 words in order and keep them offline. They do not work yet: they start to work
+                      when you press the button below and this page says Backup Configured.
                     </p>
                   </div>
 

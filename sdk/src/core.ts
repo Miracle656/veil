@@ -143,6 +143,13 @@ export type WalletConfig = {
      * stays wherever the application keeps it (typically a backend).
      */
     sponsorSigner?: TransactionSigner;
+    /**
+     * Optional: what signs authorization entries for a wallet that has no
+     * passkey on this device, such as one recovered from a phrase whose key the
+     * contract lists as a signer. Asked before every signature. Return null,
+     * without waiting, for a wallet that has a passkey: it is then prompted.
+     */
+    signerWithoutPasskey?: () => ((signaturePayload: Uint8Array) => Promise<WebAuthnSignature>) | null;
     /** Base fee used by the outer fee-bump transaction. Defaults to BASE_FEE. */
     feeBumpBaseFee?: string;
 };
@@ -1305,6 +1312,9 @@ export class InvisibleWalletCore {
             if (signaturePayload.length !== 32) {
                 throw new Error('signaturePayload must be exactly 32 bytes');
             }
+
+            const withoutPasskey = this.config.signerWithoutPasskey?.();
+            if (withoutPasskey) return await withoutPasskey(signaturePayload);
 
             const challenge = signaturePayload.buffer.slice(
                 signaturePayload.byteOffset,

@@ -45,11 +45,11 @@ frontend/wallet/
 │   ├── TxDetailSheet.tsx      # Bottom sheet — transaction detail overlay
 │   ├── ContactPicker.tsx      # Address book selector modal
 │   ├── QrScanner.tsx          # Camera-based QR code scanner
-│   ├── OnboardingTutorial.tsx # First-run walkthrough overlay
-│   └── WalletProvider.tsx     # React context — wallet address + signer key
+│   └── OnboardingTutorial.tsx # First-run walkthrough overlay
 ├── hooks/
 │   └── useInactivityLock.ts   # 5-minute inactivity timer — redirects to /lock
 ├── lib/
+│   ├── passkeySigner.ts       # Signs for the wallet's contract: the passkey, or the 12 words of a wallet recovered with them (phraseSigner.ts)
 │   ├── passkeyAuth.ts         # Shared WebAuthn biometric gate (used before every tx)
 │   └── txState.ts             # Mid-transaction lock guard (beginTx / endTx)
 └── public/

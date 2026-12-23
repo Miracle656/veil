@@ -208,6 +208,17 @@ export const walletConfig: WalletConfig = {
   // Namespace the SDK's own credential reads/writes per network, so switching or
   // resetting one network cannot touch the other's wallet — see walletStorage.ts.
   storage: namespacedStorageAdapter,
+  // For a wallet that came back with its 12 words and has no passkey here
+  // (PHRASE_KEY_ID in lib/feePayer.ts). lib/phraseSigner.ts reads this file, so
+  // it is loaded when it is needed. Any other wallet gets null at once.
+  signerWithoutPasskey: () =>
+    namespacedStorageAdapter.getItem('invisible_wallet_key_id') === 'recovery'
+      ? async (payload) => {
+          const sign = (await import('./phraseSigner')).phraseSigner()
+          if (!sign) throw new Error('Another wallet was opened in this browser. Reload this page and try again.')
+          return sign(payload)
+        }
+      : null,
   // Explicit rpId and origin allow native (Expo / React Native) builds to
   // provide the relying-party id and origin via environment variables.
   // When unset, the SDK falls back to window.location.hostname / origin.
