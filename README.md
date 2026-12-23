@@ -485,9 +485,9 @@ Or pay it with your own key: the pay page has the Stellar CLI command filled in.
 - 3 XLM to a number on nobody's list. It is in the wallet, and has no name:
   [`a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc`](https://stellar.expert/explorer/testnet/tx/a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc)
 - From Veil's own Send, to another new wallet: 5 XLM to "Kemi", from the pay link and
-  a wallet made on the way, [`ce720453e0759df16b12bdf3dd2d500eb08166aee6a2dad6c41a5366f9570131`](https://stellar.expert/explorer/testnet/tx/ce720453e0759df16b12bdf3dd2d500eb08166aee6a2dad6c41a5366f9570131),
+  a wallet made on the way, [`b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7`](https://stellar.expert/explorer/testnet/tx/b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7),
   and 2.5 USDC to "Bola", from the pasted link,
-  [`a47e4de884a52982a00a2e362d7c48308dce66afe9610d6d152d1f3861ef5a43`](https://stellar.expert/explorer/testnet/tx/a47e4de884a52982a00a2e362d7c48308dce66afe9610d6d152d1f3861ef5a43)
+  [`6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07`](https://stellar.expert/explorer/testnet/tx/6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07)
 
 Horizon names the address that was paid, with no part of Veil in between:
 

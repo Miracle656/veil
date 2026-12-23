@@ -116,6 +116,19 @@ account, through `lib/muxedPayment.ts`, after the passkey. A payment whose numbe
 lost on the way would come in without a name, so it is not signed unless the number is
 in its two places. There is no memo, and no Veil fee.
 
+**Never the same payment twice without a word.** `lib/depositsPaid.ts` writes a payment
+down in this browser just before it is sent. While nobody knows what became of it, Send
+and the pay page say so, link to it, and do not offer to pay that address again. They look
+it up until it is in a ledger, or until its 90 seconds are over by the network's own
+clock. When a link asks for an amount, Send also looks once whether it came in already.
+It says "This was paid already", or fills in the rest alone.
+
+**The fee.** A payment costs the payer 0.0007 to 0.0163 XLM in the runs below. But what is
+signed allows about 10.1 XLM. What a contract stores on testnet can cost more by the time
+the payment reaches a ledger, and one that allows too little fails. The whole of it must
+be in the account as the payment is made, and what is not used comes back in the same
+ledger. So Send keeps about 11 XLM out of what can be sent to a W or a C address there, and says so.
+
 **Test network only.** On mainnet Send says that a deposit address cannot be paid. A
 link for the test network offers to go there, and comes back to the same payment.
 `lib/muxedPayment.ts` signs over testnet's passphrase alone, whatever the rest of the
@@ -238,13 +251,13 @@ The same day, with other new wallets:
 
 On testnet, 23 December 2026, on the wallet's production build in Chromium, with two
 virtual passkeys. Wallet 1, which was paid, was new:
-[`CCHLFNXHNC7WF4LDRVICYOU4G3UYLSHVZU5W4FPACBIK4EFPYS5MP3GM`](https://stellar.expert/explorer/testnet/contract/CCHLFNXHNC7WF4LDRVICYOU4G3UYLSHVZU5W4FPACBIK4EFPYS5MP3GM).
+[`CCQ77H6I55N23M7SR2JLQK6LI2NDEPUBORXXYPS6EYTOC4IPGXJSMGBV`](https://stellar.expert/explorer/testnet/contract/CCQ77H6I55N23M7SR2JLQK6LI2NDEPUBORXXYPS6EYTOC4IPGXJSMGBV).
 
 | What | Came in | Transaction |
 |---|---|---|
-| "Kemi" asks for 5 XLM. A browser with no wallet opens the pay link, presses **Pay with Veil**, makes wallet 2, and comes back to Send with everything filled in | 5 XLM: Paid in wallet 1 5.8 s after the press, and on the pay page | [`ce720453e0759df16b12bdf3dd2d500eb08166aee6a2dad6c41a5366f9570131`](https://stellar.expert/explorer/testnet/tx/ce720453e0759df16b12bdf3dd2d500eb08166aee6a2dad6c41a5366f9570131) |
-| "Bola" asks for 2.5 USDC. Wallet 2 pastes the pay link into Send. Its test USDC came from Veil's own Swap, in [`51161a864a994148640682570ec727077bb3cc9cd3fe6c6d24952198e892763a`](https://stellar.expert/explorer/testnet/tx/51161a864a994148640682570ec727077bb3cc9cd3fe6c6d24952198e892763a) | 2.5 USDC: Paid in wallet 1 after 7.3 s | [`a47e4de884a52982a00a2e362d7c48308dce66afe9610d6d152d1f3861ef5a43`](https://stellar.expert/explorer/testnet/tx/a47e4de884a52982a00a2e362d7c48308dce66afe9610d6d152d1f3861ef5a43) |
-| Wallet 1 pays 3 XLM to an address of its own, "Chidi" | 3 XLM, from its spending account to its wallet | [`92ce1af314ace3335a08f9862e632034e24a75ef64ccbc81dead914400b1b7f9`](https://stellar.expert/explorer/testnet/tx/92ce1af314ace3335a08f9862e632034e24a75ef64ccbc81dead914400b1b7f9) |
+| "Kemi" asks for 5 XLM. A browser with no wallet opens the pay link, presses **Pay with Veil**, makes wallet 2, and comes back to Send with everything filled in | 5 XLM: Paid in wallet 1 10.3 s after the press, and on the pay page | [`b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7`](https://stellar.expert/explorer/testnet/tx/b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7) |
+| "Bola" asks for 2.5 USDC. Wallet 2 pastes the pay link into Send. Its test USDC came from Veil's own Swap, in [`a8af1f435a99c0ac570849d9abe5701ac19bc647d695e75ab6e1c912f0f9910c`](https://stellar.expert/explorer/testnet/tx/a8af1f435a99c0ac570849d9abe5701ac19bc647d695e75ab6e1c912f0f9910c) | 2.5 USDC: Paid in wallet 1 after 7.3 s | [`6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07`](https://stellar.expert/explorer/testnet/tx/6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07) |
+| Wallet 1 pays 3 XLM to an address of its own, "Chidi" | 3 XLM, from its spending account to its wallet | [`654e28d2b444f5305cbc6e11f6a6b50e30a969f06a8b91cc16fa243c1954a858`](https://stellar.expert/explorer/testnet/tx/654e28d2b444f5305cbc6e11f6a6b50e30a969f06a8b91cc16fa243c1954a858) |
 
 Horizon names each W address, as `contract_muxed`. Wallet 2's Home and Activity show both
 payments with the W address, and the details of the first show it whole, with the wallet it
@@ -258,9 +271,23 @@ test link filled in nothing. No payment was sent.
 was taken by the network and never reached a ledger. When its time was over Send said "Sent,
 not confirmed yet", with the transaction to look at, and did not pay again. No money had
 moved. That is why a payment bids more now. The pay page's own button, which had the same small
-bid, was tried again with the new one: Paid after 13.3 s, [`b652a765e25aa2c3a4ab0cbacec1ac9995405279fc1e118ccbcf4cad364dce56`](https://stellar.expert/explorer/testnet/tx/b652a765e25aa2c3a4ab0cbacec1ac9995405279fc1e118ccbcf4cad364dce56).
+bid, was tried again with the new one: Paid after 10.3 s, [`8f45a23579da3aa0ce85d060924d129c6eef077f10a2039babbb4a7b90e981be`](https://stellar.expert/explorer/testnet/tx/8f45a23579da3aa0ce85d060924d129c6eef077f10a2039babbb4a7b90e981be).
 
-Not tried from Send with a real payment: EURC, a scanned QR, and the rest of a part-paid link.
+**What two readers found, and how it is now.** They could make Send pay twice: when the
+answers to sending were lost, the pay page offered the same payment again at once. These
+were run after the corrections, on the same build as the table above:
+
+| What | What came of it | Transaction |
+|---|---|---|
+| 5 XLM is sent, and the test keeps it back from the network, as a dropped connection would | The pay page and a second Send both say that it is not confirmed yet, with nothing to press. Sent on about 17 seconds later, both windows find it by themselves. Horizon has one payment. Pasted once more, the link says "This was paid already" | [`3c95ff0eb9ccfc53795f9443b8e8e63d713edd613d4429e2606a6435db80d4f4`](https://stellar.expert/explorer/testnet/tx/3c95ff0eb9ccfc53795f9443b8e8e63d713edd613d4429e2606a6435db80d4f4) |
+| Every answer to sending 4 XLM is lost, but the network has it | Sent, after 5.8 s | [`a7db1d287d40fbc816d3cb1a0a27a3d144a69e25b4ac5694e8ccbf97ec1ee266`](https://stellar.expert/explorer/testnet/tx/a7db1d287d40fbc816d3cb1a0a27a3d144a69e25b4ac5694e8ccbf97ec1ee266) |
+| 2 XLM for a link that asks for 5 | "You were asked for 5 XLM. This pays 2 XLM.", on the form and on the check | [`a5dc73a80410b458f146fbd7983da83a28105debb4118ba4dbae02e36e8e90b0`](https://stellar.expert/explorer/testnet/tx/a5dc73a80410b458f146fbd7983da83a28105debb4118ba4dbae02e36e8e90b0) |
+| The same link pasted again | The 3 XLM still to come are filled in. The pay page says Paid | [`b4c2794d4506929e4eb3ea7ae2a0b34e05f971d367f67006a36adc0d48218675`](https://stellar.expert/explorer/testnet/tx/b4c2794d4506929e4eb3ea7ae2a0b34e05f971d367f67006a36adc0d48218675) |
+| **Max**, from an account with 30 XLM | 17.99998 XLM. It failed every time before | [`2ac1c63f6504c67f4a8c10be56dbd795a51fa6a5dc65251db719ee3370e40fc2`](https://stellar.expert/explorer/testnet/tx/2ac1c63f6504c67f4a8c10be56dbd795a51fa6a5dc65251db719ee3370e40fc2) |
+| **Max** to a plain C address, the same | 17.99998 XLM | [`dd63d915b80632ba8650e6bcf10db74b113ce82baedfaffb10feac3865733279`](https://stellar.expert/explorer/testnet/tx/dd63d915b80632ba8650e6bcf10db74b113ce82baedfaffb10feac3865733279) |
+| "1,5" typed as the amount | 1.5 XLM. It was 15 before | [`039f75f6d7a51259a2ef5ae0afa110fb8a1dd5d85f49d290eccee231031de31e`](https://stellar.expert/explorer/testnet/tx/039f75f6d7a51259a2ef5ae0afa110fb8a1dd5d85f49d290eccee231031de31e) |
+
+Not tried from Send with a real payment: EURC, and a scanned QR.
 
 ## What it does not do
 
@@ -302,7 +329,7 @@ passkey.
   own: [`23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b`](https://stellar.expert/explorer/testnet/tx/23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b). The money is in the wallet, without a name.
 - **5,000 payments** a wallet are kept on the device. Anybody can send crumbs, so when
   there are more, the smallest ones to numbers that are not on the list go first.
-- **The pay page forgets a payment of its own when it is loaded again.** Until the
+- **The pay page forgets a payment with test money when it is loaded again.** Until the
   network shows that payment, a few seconds, it offers to pay once more. It never
   pays by itself.
 - **The test network starts again now and then**, and then the links above go
