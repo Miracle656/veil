@@ -109,6 +109,11 @@ export type FeePayerDiagnostics = {
 let cached: Keypair | null = null
 let cachedDiagnostics: FeePayerDiagnostics | null = null
 
+const PASSKEY_NOT_USED =
+  'Your passkey was not used, so your spending account is not open yet. Try again and approve it.'
+const PASSKEY_GAVE_NONE =
+  'Your passkey did not give the key of your spending account this time. Try again and approve it. If it still does not, recover your wallet.'
+
 function hasWindow(): boolean {
   return typeof window !== 'undefined'
 }
@@ -126,14 +131,14 @@ export function getFeePayerMode(): FeePayerMode | null {
  * Whether the pinned mode only describes the other network's wallet. A random
  * key and a phrase's are always stored, so when this network has none and the
  * other has, the pin says nothing about this one: its wallet gets a key of its
- * own. On mainnet only for a wallet being made (`newHere`): one that is there
- * may have had such a key, with money on it, and another in its place would
- * hide that it is gone.
+ * own. On mainnet only for a wallet being made (`newHere`), or one whose address
+ * is kept here without its key: another that is there may have had such a key,
+ * with money on it, and another in its place would hide that it is gone.
  */
 function pinIsAboutOther(newHere: boolean): boolean {
   const mode = getFeePayerMode()
   const onTestnet = getNetwork().name === 'testnet'
-  return (onTestnet || newHere) && (mode === 'random' || mode === 'phrase')
+  return (onTestnet || newHere || madeByPasskey()) && (mode === 'random' || mode === 'phrase')
     && localStorage.getItem(namespaceKey(SECRET, onTestnet ? 'mainnet' : 'testnet')) !== null
 }
 
@@ -150,6 +155,13 @@ export function peekFeePayerSecret(): string | null {
 }
 
 const storedKey = () => walletSession.getItem(SECRET) || walletLocal.getItem(SECRET)
+
+/**
+ * This network's address is kept here without its key. A random, legacy or
+ * phrase key is always kept with its address, so this one is made by the
+ * passkey, whatever the pin says.
+ */
+const madeByPasskey = () => !storedKey() && walletLocal.getItem(PUBKEY) !== null
 
 /** Convenience: the established fee-payer Keypair, or null. Sync, no prompt. */
 export function peekFeePayerKeypair(): Keypair | null {
@@ -472,6 +484,19 @@ export async function ensureFeePayer(
       }
       chosen = pinnedCandidate
     }
+  } else if (aboutOther && !options.newHere && getNetwork().name === 'mainnet') {
+    // Only the address that is kept here spoke against the pin, so only its own
+    // key will do, whichever of the passkey's accounts Stellar has.
+    const own = candidates.find((c) => c.kp.publicKey() === walletLocal.getItem(PUBKEY))
+    if (own) {
+      chosen = own
+    } else if (options.passive || prfOutcome === 'success') {
+      // Not asked properly yet, or this passkey does not make that one. Then
+      // its key was another, and it is gone, as the pin says.
+      return null
+    } else {
+      throw new Error(prfOutcome === 'error' ? PASSKEY_NOT_USED : PASSKEY_GAVE_NONE)
+    }
   } else {
     probed = true
     const picked = await pickFundedCandidate(candidates)
@@ -483,7 +508,8 @@ export async function ensureFeePayer(
       // wallet on it, so its money would look gone. No key is better, until
       // Stellar answers, than any but the one of the address that is kept here.
       // A wallet that is being made now cannot have had one.
-      const kept = candidates.find((c) => c.kp.publicKey() === walletLocal.getItem(PUBKEY))
+      // Not the legacy one: its key is stored for good, which would settle it.
+      const kept = candidates.find((c) => c.mode !== 'legacy' && c.kp.publicKey() === walletLocal.getItem(PUBKEY))
       if (kept) {
         chosen = kept
       } else if (options.passive) {
@@ -503,19 +529,19 @@ export async function ensureFeePayer(
       const prfCandidate = candidates.find((c) => c.mode === 'prf-raw' || c.mode === 'prf-hkdf')
       if (prfCandidate) {
         chosen = prfCandidate
-      } else if (prfOutcome === 'error' && options.passive) {
+      } else if (options.passive && (prfOutcome === 'error' || madeByPasskey())) {
         // The passkey was asked while the page was loading and the browser
         // refused, as iOS Safari always does without a tap. That says nothing
         // about whether this passkey can do PRF, so it is not a reason to give
         // the wallet a random key that lives only in this browser's storage.
         // Leave it unset; the "Set up fee-payer" tap asks again properly.
         return null
-      } else if (prfOutcome === 'error' && !options.newHere) {
+      } else if (!options.newHere && (prfOutcome === 'error' || madeByPasskey())) {
         // The same after a tap: the prompt was closed, or it failed. This wallet
         // may well have the account that its passkey makes, and a random key in
         // its place would show an empty one. A passkey that cannot make one
-        // answers without it, which is no error.
-        throw new Error('Your passkey was not used, so your spending account is not open yet. Try again and approve it.')
+        // answers without it, which is no error, unless it made one before.
+        throw new Error(prfOutcome === 'error' ? PASSKEY_NOT_USED : PASSKEY_GAVE_NONE)
       } else {
         chosen = { mode: 'random', kp: Keypair.random() }
       }
