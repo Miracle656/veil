@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { depositAddresses, type ChangedList, type DepositAddress } from '@/lib/depositAddresses'
+import {
+  depositsSeen,
+  dismissForgotten,
+  sortDeposits,
+  updateDeposits,
+  type CameIn,
+  type DepositsSeen,
+  type SortedDeposits,
+} from '@/lib/muxedDeposits'
+
+/** The least time between two looks at the network, whatever asks for one but the person. */
+export const LOOK_AGAIN_MS = 6_000
+/** An RPC in trouble is asked less and less often, down to this. */
+const LONGEST_WAIT_MS = 60_000
+
+/** Whether more money is expected: an address that asks for no amount can always be paid again. */
+const mayBePaid = ({ address, cameIn }: { address: DepositAddress; cameIn: CameIn }) =>
+  address.amount === null || cameIn.state === 'waiting' || cameIn.state === 'part'
+
+export interface Deposits extends SortedDeposits {
+  list: DepositAddress[]
+  forgotten: DepositsSeen['forgotten']
+  /** 'first': nothing has been read on this visit yet. 'failed': what is shown is what was seen before. */
+  look: 'first' | 'good' | 'failed'
+  /** When the network last answered, in Unix milliseconds. */
+  lookedAt: number | null
+  /** Whether it looks again by itself: not when every address has all it asked for. */
+  waiting: boolean
+  /** False when this browser did not store the list, or what came in. */
+  kept: boolean
+  /** Shows a list that was just changed. */
+  changed: (next: ChangedList) => void
+  lookNow: () => void
+  /** Puts away the notice about payments that the network has forgotten. */
+  dismiss: () => void
+}
+
+/**
+ * A wallet's deposit addresses and what came in to each. Shows what this device
+ * knows at once, then asks the network, and again every few seconds while the
+ * page is seen and more money may come. Null until the wallet is known.
+ */
+export function useDeposits(wallet: string | null): Deposits | null {
+  const [list, setList] = useState<DepositAddress[] | null>(null)
+  const [seen, setSeen] = useState<DepositsSeen | null>(null)
+  const [look, setLook] = useState<Deposits['look']>('first')
+  const [lookedAt, setLookedAt] = useState<number | null>(null)
+  const [listKept, setListKept] = useState(true)
+  const [seenKept, setSeenKept] = useState(true)
+  const [byHand, setByHand] = useState(0)
+  /** When the network was last asked, so that a change to the list or a tab shown again does not ask it too soon. */
+  const asked = useRef(-Infinity)
+
+  useEffect(() => {
+    if (!wallet) return
+    setList(depositAddresses(wallet))
+    setSeen(depositsSeen(wallet))
+  }, [wallet])
+
+  useEffect(() => {
+    if (!wallet || !list || list.length === 0) return
+    const stop = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let failures = 0
+    let looking = false
+
+    const lookAfter = (ms: number) => {
+      clearTimeout(timer)
+      timer = setTimeout(() => void lookNow(), Math.max(0, asked.current + ms - Date.now()))
+    }
+    const lookNow = async () => {
+      if (looking || document.hidden) return
+      looking = true
+      asked.current = Date.now()
+      const next = await updateDeposits(wallet, list, stop.signal)
+      looking = false
+      if (stop.signal.aborted) return
+      failures = next.end === 'failed' ? failures + 1 : 0
+      setSeen(next)
+      setSeenKept(next.kept)
+      setLook(failures > 0 ? 'failed' : 'good')
+      if (failures === 0) setLookedAt(Date.now())
+      if (failures > 0 || sortDeposits(list, next.deposits).addresses.some(mayBePaid)) {
+        lookAfter(Math.min(LOOK_AGAIN_MS * 2 ** failures, LONGEST_WAIT_MS))
+      }
+    }
+    // Hidden, it stops: a timer that ends then asks nothing and sets no other.
+    const onVisible = () => {
+      if (!document.hidden) lookAfter(LOOK_AGAIN_MS)
+    }
+
+    lookAfter(LOOK_AGAIN_MS)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      stop.abort()
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [wallet, list, byHand])
+
+  const changed = useCallback((next: ChangedList) => {
+    setList(next.list)
+    setListKept(next.kept)
+  }, [])
+  const lookNow = useCallback(() => {
+    asked.current = -Infinity
+    setByHand((n) => n + 1)
+  }, [])
+  const dismiss = useCallback(() => {
+    if (!wallet) return
+    dismissForgotten(wallet)
+    setSeen((now) => now && { ...now, forgotten: null })
+  }, [wallet])
+
+  const sorted = useMemo(() => (list && seen ? sortDeposits(list, seen.deposits) : null), [list, seen])
+  if (!list || !seen || !sorted) return null
+  return {
+    ...sorted,
+    list,
+    forgotten: seen.forgotten,
+    look,
+    lookedAt,
+    waiting: sorted.addresses.some(mayBePaid),
+    kept: listKept && seenKept,
+    changed,
+    lookNow,
+    dismiss,
+  }
+}
