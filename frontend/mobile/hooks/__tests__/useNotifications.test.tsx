@@ -32,6 +32,7 @@ jest.mock('../../lib/activityFeed', () => ({
 
 import { processNotificationSnapshot } from '../useNotifications';
 import type { TxRecord } from '../../lib/activityFeed';
+import { movementOfEvent } from '../../lib/notifiedEvents';
 
 const tx = (overrides: Partial<TxRecord> = {}): TxRecord => ({
   id: 'op-1',
@@ -86,6 +87,8 @@ it('fires foreground notification for a real payment of 0.0001 or more', () => {
   // The kind of event and the record id, and nothing about the payment itself.
   expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-real' });
   expect(seen.has('real-1')).toBe(true);
+  // Kept on the phone, so a tap finds the payment under a later id too.
+  expect(movementOfEvent('op-real')).toBe('real-1');
 });
 
 it.each(['received', 'sent'] as const)(

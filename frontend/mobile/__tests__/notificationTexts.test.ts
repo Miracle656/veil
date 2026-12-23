@@ -50,7 +50,23 @@ type Content = {
 };
 
 const APP_ROOT = join(__dirname, '..');
-const POSTS_A_NOTIFICATION = /\b(?:scheduleNotificationAsync|presentNotificationAsync)\b/;
+/** The folders with code that ships in the app. index.js is read as well. */
+const SOURCE_FOLDERS = [
+  'app',
+  'components',
+  'hooks',
+  'lib',
+  'modules',
+  'plugins',
+  'shims',
+  'store',
+  'theme',
+];
+/** Dependencies and build output, which a native module can have inside it. */
+const NOT_SOURCE = /^(?:__tests__|node_modules|build|target|\..*)$/;
+/** Through expo-notifications, or straight from Android or iOS code. */
+const POSTS_A_NOTIFICATION =
+  /\b(?:scheduleNotificationAsync|presentNotificationAsync|NotificationCompat|NotificationManager(?:Compat)?|UNMutableNotificationContent)\b/;
 
 /** What a notification may not contain, with a name for the failure message. */
 const NOT_ALLOWED: [string, RegExp][] = [
@@ -64,8 +80,8 @@ const NOT_ALLOWED: [string, RegExp][] = [
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sourceFiles(path);
-    return /\.(?:ts|tsx|js)$/.test(entry.name) ? [path] : [];
+    if (entry.isDirectory()) return NOT_SOURCE.test(entry.name) ? [] : sourceFiles(path);
+    return /\.(?:ts|tsx|js|kt|java|swift|m|mm)$/.test(entry.name) ? [path] : [];
   });
 }
 
@@ -85,8 +101,10 @@ beforeEach(() => {
 });
 
 it('knows every file that posts a notification', () => {
-  const senders = ['app', 'components', 'hooks', 'lib', 'store']
-    .flatMap((dir) => sourceFiles(join(APP_ROOT, dir)))
+  const senders = [
+    join(APP_ROOT, 'index.js'),
+    ...SOURCE_FOLDERS.flatMap((dir) => sourceFiles(join(APP_ROOT, dir))),
+  ]
     .filter((file) => POSTS_A_NOTIFICATION.test(readFileSync(file, 'utf8')))
     .map((file) => relative(APP_ROOT, file).split(sep).join('/'))
     .sort();

@@ -23,6 +23,7 @@ import { isDustRecord } from './dust';
 import { loadHorizonActivity } from './horizonActivity';
 import { hydrateNetwork } from './network';
 import { fireTransferNotification } from './notifications';
+import { rememberNotifiedEvent } from './notifiedEvents';
 import { loadNotifiedMovements, notifiedMovements, saveNotifiedMovements } from './notifiedMovements';
 import { getWalletAddress } from './walletStore';
 
@@ -84,6 +85,7 @@ export async function checkForNewActivity(): Promise<number> {
     if (tx.type !== 'received' && tx.type !== 'sent') continue;
     if (isDustRecord(tx)) continue;
 
+    rememberNotifiedEvent(tx.id, key);
     try {
       await fireTransferNotification({
         type: tx.type,

@@ -1,4 +1,11 @@
-import { clearLockReturn, rememberLockReturn, takeLockReturn } from '../lockReturn';
+import {
+  clearLockReturn,
+  isLockDue,
+  noteLockDue,
+  noteLockShown,
+  rememberLockReturn,
+  takeLockReturn,
+} from '../lockReturn';
 
 describe('lockReturn', () => {
   beforeEach(() => clearLockReturn());
@@ -57,4 +64,12 @@ describe('lockReturn', () => {
     clearLockReturn();
     expect(takeLockReturn()).toBeNull();
   });
+});
+
+it('says that a lock is due until the lock screen is up', () => {
+  expect(isLockDue()).toBe(false);
+  noteLockDue();
+  expect(isLockDue()).toBe(true);
+  noteLockShown();
+  expect(isLockDue()).toBe(false);
 });

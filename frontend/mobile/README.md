@@ -66,8 +66,10 @@ the foreground and locks on return if the idle period already elapsed.
 
 A notification never shows an amount, an asset, an address, a name or a bank
 detail. This holds for everybody, on a locked and on an unlocked phone. It says
-what kind of event happened, for example "A payment arrived.", and a tap opens
-the transaction inside the app.
+what kind of event happened, for example "A payment arrived.". A tap opens the
+transaction inside the app, or the list when the transaction is not among the
+rows that screen loads. While the wallet is locked, that happens after the
+unlock.
 
 | Event | Title | Text |
 | --- | --- | --- |

@@ -7,7 +7,8 @@
  * A notification never shows an amount, an asset, an address or a name. That
  * holds for everybody, on a locked and on an unlocked phone, and no setting
  * changes it. It says what kind of event happened; the details are in the app,
- * where tapping the notification leads.
+ * where tapping the notification leads: to the transaction, or to the list when
+ * the transaction is not among the rows the history screen loads.
  *
  * The Veil drape mark is configured as the notification icon in app.config.ts
  * (expo-notifications plugin). There is no remote-push sender in this app;
@@ -184,8 +185,9 @@ export async function fireTransferNotification(params: {
       // The Veil drape mark is configured as the Android small icon in
       // app.config.ts; iOS uses the app icon automatically.
       sound: false,
-      // Carried so that a tap opens the transaction. Only the kind of event and
-      // the record's id: never the amount, the address or the hash.
+      // Carried so that a tap can open the transaction, when the history screen
+      // finds it. Only the kind of event and the record's id: never the amount,
+      // the address or the hash.
       data: {
         route: NOTIFICATION_ROUTE,
         eventType: params.type,

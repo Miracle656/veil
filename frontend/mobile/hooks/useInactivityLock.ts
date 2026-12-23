@@ -6,7 +6,7 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as LocalAuthentication from 'expo-local-authentication';
 
 import { createIdleWatcher } from '../lib/appLock';
-import { rememberLockReturn } from '../lib/lockReturn';
+import { noteLockDue, noteLockShown, rememberLockReturn } from '../lib/lockReturn';
 import { getWalletAddress } from '../lib/walletStore';
 
 /** True in Expo Go, where native passkeys don't exist. */
@@ -47,7 +47,10 @@ export function useInactivityLock(): void {
 
   useEffect(() => {
     // Already locked — don't re-arm on top of the lock screen.
-    if (onLockRoute) return;
+    if (onLockRoute) {
+      noteLockShown();
+      return;
+    }
 
     let cancelled = false;
     let cleanup: (() => void) | undefined;
@@ -76,6 +79,8 @@ export function useInactivityLock(): void {
       // come back to it instead of dumping the user on the dashboard.
       const lock = () => {
         rememberLockReturn(pathRef.current);
+        // A tapped notification waits from here until the wallet is unlocked.
+        noteLockDue();
         router.replace('/lock');
       };
       const watcher = createIdleWatcher({ onLock: lock });

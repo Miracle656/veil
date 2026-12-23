@@ -5,6 +5,7 @@
 import { Keypair } from '@stellar/stellar-sdk';
 
 import TransactionsScreen from '../app/transactions';
+import { rememberNotifiedEvent } from '../lib/notifiedEvents';
 
 const mockAddress = Keypair.random().publicKey();
 const mockPresent = jest.fn();
@@ -36,7 +37,10 @@ jest.mock('../components/TxDetailSheet', () => {
 jest.mock('../hooks/useTheme', () => ({
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
-jest.mock('../lib/activityFeed', () => ({ hydrateActivityFeed: jest.fn() }));
+jest.mock('../lib/activityFeed', () => ({
+  hydrateActivityFeed: jest.fn(),
+  movementKey: (r: { id: string }) => `movement of ${r.id}`,
+}));
 jest.mock('../lib/horizonActivity', () => ({
   loadHorizonActivityPage: (...args: unknown[]) => mockLoadPage(...args),
 }));
@@ -101,6 +105,24 @@ it('opens the sheet of the transaction the notification was about', async () => 
 
   expect(mockPresent).toHaveBeenCalledTimes(1);
   expect(shownId(tree)).toBe('op-1');
+  tree.unmount();
+});
+
+it('finds the payment when it now has another id', async () => {
+  rememberNotifiedEvent('w-42', 'movement of op-1');
+  const tree = await open({ eventId: 'w-42', eventType: 'received' });
+
+  expect(mockPresent).toHaveBeenCalledTimes(1);
+  expect(shownId(tree)).toBe('op-1');
+  tree.unmount();
+});
+
+it('shows only the list when the payment behind the id is not loaded', async () => {
+  rememberNotifiedEvent('w-43', 'movement of op-9');
+  const tree = await open({ eventId: 'w-43', eventType: 'received' });
+
+  expect(mockLoadPage).toHaveBeenCalledTimes(1);
+  expect(mockPresent).not.toHaveBeenCalled();
   tree.unmount();
 });
 

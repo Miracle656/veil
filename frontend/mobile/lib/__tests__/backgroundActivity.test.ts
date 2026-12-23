@@ -32,6 +32,7 @@ jest.mock('../notifications', () => ({ fireTransferNotification: (...a: unknown[
 jest.mock('../walletStore', () => ({ getWalletAddress: () => mockGetWalletAddress() }));
 
 import { checkForNewActivity } from '../backgroundActivity';
+import { movementOfEvent } from '../notifiedEvents';
 import { __resetNotifiedMovementsForTest } from '../notifiedMovements';
 
 const received = (hash: string) => ({
@@ -61,6 +62,7 @@ it('notifies about a payment that arrived while the app was closed, without the 
 
   expect(mockFire).toHaveBeenCalledTimes(1);
   expect(mockFire).toHaveBeenCalledWith({ type: 'received', eventId: 'op-new' });
+  expect(movementOfEvent('op-new')).toBe('new');
   expect(JSON.parse(mockStorage.get('veil_notified_movements')!)).toEqual(['old', 'new']);
 });
 

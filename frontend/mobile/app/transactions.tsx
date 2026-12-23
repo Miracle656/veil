@@ -11,10 +11,11 @@ import { FlowHeader } from '../components/FlowHeader';
 import ActivityFeed, { type ActivityFilter } from '../components/ActivityFeed';
 import { NairaOrderHistory } from '../components/NairaOrderHistory';
 import { TxDetailSheet } from '../components/TxDetailSheet';
-import { hydrateActivityFeed, type TxRecord } from '../lib/activityFeed';
+import { hydrateActivityFeed, movementKey, type TxRecord } from '../lib/activityFeed';
 import { loadHorizonActivityPage } from '../lib/horizonActivity';
 import { getWalletAddress } from '../lib/walletStore';
 import { getNetwork } from '../lib/network';
+import { movementOfEvent } from '../lib/notifiedEvents';
 
 /**
  * Full transaction history — the "See all" destination from the dashboard's
@@ -73,11 +74,16 @@ export default function TransactionsScreen() {
         cursorRef.current = page.nextCursor;
         setHasOlder(!!page.nextCursor);
         setOlder('idle');
-        // Opened from a notification: show the transaction it was about.
+        // Opened from a notification: show the transaction it was about. The
+        // same payment can have another id here than when it was announced, so
+        // the movement is compared when no row has the id.
+        const movement = typeof eventId === 'string' ? movementOfEvent(eventId) : undefined;
+        const ofEventType = page.records.filter((record) => record.type === eventType);
         const notificationRecord =
-          typeof eventId === 'string' && typeof eventType === 'string'
-            ? page.records.find((record) => record.id === eventId && record.type === eventType)
-            : undefined;
+          ofEventType.find((record) => record.id === eventId) ??
+          (movement
+            ? ofEventType.find((record) => movementKey(record) === movement)
+            : undefined);
         if (notificationRecord && openedEvent.current !== eventId) {
           openedEvent.current = eventId ?? null;
           setSelectedTx(notificationRecord);

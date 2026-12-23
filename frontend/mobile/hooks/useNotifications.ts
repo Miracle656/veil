@@ -10,17 +10,19 @@
  * Mount once at the app root alongside the other gate components.
  */
 
-import { useEffect, useRef } from 'react';
-import { Platform } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
 
 import { movementKey, subscribeActivityFeed, type TxRecord } from '../lib/activityFeed';
 import { isDustRecord } from '../lib/dust';
 import * as Notifications from 'expo-notifications';
 import { useRouter, useSegments } from 'expo-router';
 
+import { isLockDue } from '../lib/lockReturn';
 import { fireTransferNotification, routeForNotificationResponse } from '../lib/notifications';
+import { rememberNotifiedEvent } from '../lib/notifiedEvents';
 import { loadNotifiedMovements, notifiedMovements, saveNotifiedMovements } from '../lib/notifiedMovements';
-import { consumePendingRoute, setPendingRoute } from '../lib/pendingRoute';
+import { consumePendingRoute, hasPendingRoute, setPendingRoute } from '../lib/pendingRoute';
 
 /**
  * Movements already accounted for. On each new snapshot, anything not in this
@@ -43,6 +45,13 @@ const seenIds = notifiedMovements();
  * poll updates should.
  */
 let initialised = false;
+
+/**
+ * The notification whose tap was handled last. On a cold start one tap can be
+ * reported twice, by getLastNotificationResponseAsync() and by the listener,
+ * and the first keeps reporting it for as long as the app runs.
+ */
+let handledNotification: string | null = null;
 
 /**
  * Push notifications are native-only.
@@ -75,6 +84,8 @@ export function processNotificationSnapshot(records: TxRecord[], seen: Set<strin
     // but they must not trigger a notification.
     if (isDustRecord(tx)) continue;
 
+    if (tx.type === 'received' || tx.type === 'sent') rememberNotifiedEvent(tx.id, key);
+
     if (tx.type === 'received') {
       void fireTransferNotification({
         type: 'received',
@@ -100,6 +111,8 @@ export function useNotifications(): void {
   const segments = useSegments();
   const seenRef = useRef(seenIds);
   const initRef = useRef(initialised);
+  // Counts the moments at which a waiting tap may be able to travel.
+  const [travelCheck, setTravelCheck] = useState(0);
 
   // Tapping a notification should open the transaction list. Two paths, and
   // missing either one makes the tap appear to do nothing:
@@ -115,36 +128,62 @@ export function useNotifications(): void {
   // replace, or survives only until the unlock sends the user to /dashboard.
   // Both listeners therefore record the destination and let the effect below
   // travel to it once the app is somewhere it can.
+  //
+  // A tap does not change the route by itself, so it also asks that effect to
+  // look again: at once when the app is in front, otherwise when it is back in
+  // front. The timer lets every listener for that return run first, the
+  // auto-lock's included, so its decision is known by then.
   useEffect(() => {
     if (!NOTIFICATIONS_SUPPORTED) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const checkSoon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setTravelCheck((n) => n + 1), 0);
+    };
+
+    const handleTap = (response: Notifications.NotificationResponse) => {
+      const id = response.notification.request.identifier;
+      if (id === handledNotification) return;
+      const route = routeForNotificationResponse(response);
+      if (!route) return;
+      handledNotification = id;
+      setPendingRoute(route);
+      if (AppState.currentState === 'active') checkSoon();
+    };
 
     void Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (cancelled || !response) return;
-      const route = routeForNotificationResponse(response);
-      if (route) setPendingRoute(route);
+      if (!cancelled && response) handleTap(response);
     });
 
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-      const route = routeForNotificationResponse(response);
-      if (route) setPendingRoute(route);
+    const subscription = Notifications.addNotificationResponseReceivedListener(handleTap);
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && hasPendingRoute()) checkSoon();
     });
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
       subscription.remove();
+      appState.remove();
     };
   }, []);
 
-  // Travel to a recorded destination as soon as the app is not on the lock
-  // screen. Keyed on `segments`, so this runs when the router first mounts
-  // (covering a cold start, where a push during mount silently does nothing)
-  // and again the moment the user unlocks.
+  // Travel to a recorded destination as soon as the app can. Keyed on
+  // `segments`, so this runs when the first screen is reached and again the
+  // moment the user unlocks, and on `travelCheck` for a tap that changes no
+  // route. The destination keeps waiting
+  //
+  //   - on the splash (no segments), which replaces itself with the first screen;
+  //   - on the lock screen, and while the app is on its way there;
+  //   - on the offline screen, which leaves by itself and may cover the lock.
   useEffect(() => {
-    if (segments[0] === 'lock') return;
+    const screen: string | undefined = segments[0];
+    if (!screen || screen === 'lock' || screen === 'offline' || isLockDue()) return;
     const route = consumePendingRoute();
     if (route) router.push(route as never);
-  }, [router, segments]);
+  }, [router, segments, travelCheck]);
 
   useEffect(() => {
     let cancelled = false;
