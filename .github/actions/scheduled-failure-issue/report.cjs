@@ -24,19 +24,35 @@ function extractError(logText) {
   return tail.length > LOG_LIMIT ? `[...truncated...]\n${tail.slice(-LOG_LIMIT)}` : tail;
 }
 
-async function listOpenIssues(github, owner, repo) {
+async function listOpenIssues(github, owner, repo, labelNames = [LABEL]) {
+  const seen = new Set();
   const issues = [];
-  for (let page = 1; ; page += 1) {
-    const { data } = await github.rest.issues.listForRepo({
-      owner,
-      repo,
-      state: 'open',
-      labels: LABEL,
-      per_page: 100,
-      page,
-    });
-    issues.push(...data);
-    if (data.length < 100) break;
+  for (const label of labelNames) {
+    if (!label) continue;
+    try {
+      for (let page = 1; ; page += 1) {
+        const { data } = await github.rest.issues.listForRepo({
+          owner,
+          repo,
+          state: 'open',
+          labels: label,
+          per_page: 100,
+          page,
+        });
+        for (const issue of data) {
+          if (!seen.has(issue.number)) {
+            seen.add(issue.number);
+            issues.push(issue);
+          }
+        }
+        if (data.length < 100) break;
+      }
+    } catch (error) {
+      // A label that does not exist on the repo yields 404/422; skip it
+      // instead of failing the whole report step.
+      if (error.status === 404 || error.status === 422) continue;
+      throw error;
+    }
   }
   return issues;
 }
@@ -97,32 +113,54 @@ async function reportScheduledFailure(options) {
 
   const { owner, repo } = context.repo;
   const marker = markerFor(key);
-  const existing = (await listOpenIssues(github, owner, repo))
-    .find((issue) => issue.body?.includes(marker));
+  const extraLabelNames = extraLabels
+    .split(',')
+    .map((label) => label.trim())
+    .filter(Boolean);
   const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
 
   if (status === 'success') {
-    if (!existing) {
+    // On success, close every open issue that belongs to this workflow.
+    // Marker-bearing issues are the modern ones; legacy issues created before
+    // the marker system (e.g. #1090, #1232, #1252, #1263) carry only the
+    // workflow's extra label(s) and a title prefixed with `titlePrefix`, so
+    // match on either signal. Query the extra labels too because those legacy
+    // issues lack the `ci-failure` label.
+    const candidates = await listOpenIssues(github, owner, repo, [LABEL, ...extraLabelNames]);
+    const toClose = candidates.filter((issue) => {
+      if (issue.body?.includes(marker)) return true;
+      if (titlePrefix && issue.title?.startsWith(titlePrefix)) return true;
+      return false;
+    });
+
+    if (toClose.length === 0) {
       core.info(`No open scheduled failure issue for "${key}".`);
       return;
     }
-    await github.rest.issues.createComment({
-      owner,
-      repo,
-      issue_number: existing.number,
-      body: `Passed in run ${runUrl}`,
-    });
-    await github.rest.issues.update({
-      owner,
-      repo,
-      issue_number: existing.number,
-      state: 'closed',
-      state_reason: 'completed',
-    });
-    core.info(`Closed scheduled failure issue #${existing.number}.`);
+
+    for (const issue of toClose) {
+      await github.rest.issues.createComment({
+        owner,
+        repo,
+        issue_number: issue.number,
+        body: `Passed in run ${runUrl}`,
+      });
+      await github.rest.issues.update({
+        owner,
+        repo,
+        issue_number: issue.number,
+        state: 'closed',
+        state_reason: 'completed',
+      });
+      core.info(`Closed scheduled failure issue #${issue.number}.`);
+    }
     return;
   }
 
+  // Failure path: only the marker-bearing issue is updated, so look it up
+  // using the `ci-failure` label alone (no extra-label fan-out needed).
+  const existing = (await listOpenIssues(github, owner, repo, [LABEL]))
+    .find((issue) => issue.body?.includes(marker));
   await ensureLabel(github, owner, repo);
   const details = failureDetails({ context, jobName, stepName, errorLog, whatToCheck });
   const body = [
