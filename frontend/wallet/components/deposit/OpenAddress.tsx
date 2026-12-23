@@ -106,8 +106,10 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
   return (
     <div className="veil-depo-open on-sand">
       <div className="veil-depo-open__give">
-        <div ref={qr} className="veil-depo-open__qr" role="img" aria-label={`QR code of the deposit address for ${address.name}`}>
+        <div ref={qr} className="veil-depo-open__qr">
           <QRCodeCanvas
+            // On the canvas itself, which is already an image to a screen reader.
+            aria-label={`QR code of the deposit address for ${address.name}`}
             value={address.address}
             size={240}
             bgColor="#ffffff"

@@ -15,6 +15,10 @@
   .veil-depo__grid { grid-template-columns: minmax(0, 1fr) 20rem; gap: 56px; margin-top: 36px; }
 }
 
+/* What the keyboard is taken to stops short of the bar at the top, with its label. */
+.veil-depo :is(.veil-depo-row, h2) { scroll-margin-top: 100px; }
+.veil-depo-new .input-field { scroll-margin-top: 130px; }
+
 /* ── A new one ────────────────────────────────────────────────────────── */
 .veil-depo-new { container: deposit-new / inline-size; }
 .veil-depo-new__asks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }

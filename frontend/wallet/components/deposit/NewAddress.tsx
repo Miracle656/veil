@@ -34,7 +34,8 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
     if (making) return
     setMaking(true)
     setRefused(null)
-    const fromLedger = await latestLedger(network, AbortSignal.timeout(LEDGER_WAIT_MS))
+    // Without a name it is refused at once: nothing is asked of the network for it.
+    const fromLedger = name.trim() ? await latestLedger(network, AbortSignal.timeout(LEDGER_WAIT_MS)) : null
     const result = makeDepositAddress(wallet, { name, asset, amount: asset ? amount : '', note, fromLedger })
     setMaking(false)
     if (result.ok) onMade(result.made, result)
