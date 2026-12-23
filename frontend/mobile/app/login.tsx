@@ -12,6 +12,8 @@ import { FlowHeader } from '../components/FlowHeader';
 import { RestoreBackupPanel } from '../components/RestoreBackupPanel';
 import { HexagonIcon } from '../components/icons';
 import { loginWithAddress, loginWithPasskey } from '../lib/passkeyLogin';
+// TODO(#1003): remove platform limitation warning when multi-origin wallets are live
+import { SIGN_IN_LIMITATION_MESSAGE } from '../lib/platformLimitation';
 
 const IN_EXPO_GO = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
@@ -73,6 +75,9 @@ export default function LoginScreen() {
           Your passkey is your account. If it&apos;s on this phone — or synced to it — one tap brings your
           wallet back, even on a fresh install.
         </Text>
+        <View testID="platform-limitation-notice" style={styles.platformNotice}>
+          <Text style={styles.platformNoticeText}>{SIGN_IN_LIMITATION_MESSAGE}</Text>
+        </View>
 
         <View style={styles.spacer} />
 
@@ -222,4 +227,20 @@ const createStyles = (colors: ThemeColors) =>
     linkBtn: { alignItems: 'center', paddingVertical: 13 },
     link: { color: colors.accent, fontFamily: fontFamily.bodyMedium, fontSize: 14 },
     linkMuted: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13 },
+    platformNotice: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      marginTop: 14,
+    },
+    platformNoticeText: {
+      color: colors.textSecondary,
+      fontFamily: fontFamily.body,
+      fontSize: 12,
+      lineHeight: 17,
+      textAlign: 'center',
+    },
   });

@@ -7,9 +7,12 @@
  * the mobile app is permanently bound to this app, and one created or first spent on
  * the web is permanently bound to the website.
  *
- * Contract issue #1003 tracks multi-origin support.
+ * Contract issue #1003 tracks multi-origin support. Draft PR #1532 implements
+ * the contract side, but deployed wallets and factories still use one origin,
+ * so this warning remains truthful until that work ships with a new factory
+ * and updated clients.
  *
- * REMOVE when contract issue #1003 ships.
+ * REMOVE when multi-origin wallets are live for new deployments.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -24,6 +27,14 @@ export const OTHER_PLATFORM_NAME = 'the Veil website';
  */
 export const WALLET_CREATION_LIMITATION_MESSAGE =
   'This wallet will work in this mobile app only. Passkeys created here cannot sign transactions on the website.';
+
+/**
+ * Shown on the sign-in screen while the single-origin limit still stands.
+ * Passkey and address sign-in refuse a wallet whose contract is bound to the
+ * website (lib/passkeyLogin.ts), so this must not promise that it opens here.
+ */
+export const SIGN_IN_LIMITATION_MESSAGE =
+  'A wallet first spent on the website can only sign transactions on the website, so open it in your browser instead. A wallet first spent here is likewise tied to this mobile app.';
 
 /**
  * Shown on the review/confirm screen before the wallet's first spend,

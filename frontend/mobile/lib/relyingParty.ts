@@ -25,9 +25,13 @@ export function getRelyingPartyId(): string {
  * override via EXPO_PUBLIC_PASSKEY_ORIGIN or its wallets will hit
  * OriginMismatch (#9) on every contract spend.
  *
- * KNOWN LIMIT: the contract accepts a single origin, so a wallet deployed from
- * the native app cannot be signed from the web and vice versa. Multi-origin
- * __check_auth is the contract-side roadmap fix.
+ * KNOWN LIMIT (still live for deployed wallets): the contract accepts a
+ * single origin, so a wallet deployed/first spent from the native app cannot
+ * be signed from the web and vice versa. Draft PR #1532 implements
+ * multi-origin __check_auth on the contract side, but it has not shipped:
+ * deployed factories still take one origin, and clients must move together
+ * with a new factory. Until then the create, sign-in and first-spend screens
+ * state the platform-binding consequence (lib/platformLimitation.ts).
  */
 export function getWebAuthnOrigin(): string {
   return (

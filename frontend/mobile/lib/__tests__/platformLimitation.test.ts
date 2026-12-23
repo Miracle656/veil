@@ -3,6 +3,7 @@ import {
   PLATFORM_NAME,
   OTHER_PLATFORM_NAME,
   WALLET_CREATION_LIMITATION_MESSAGE,
+  SIGN_IN_LIMITATION_MESSAGE,
   FIRST_SPEND_LIMITATION_MESSAGE,
   WRONG_PLATFORM_ERROR_MESSAGE,
   isNativeOrigin,
@@ -28,6 +29,7 @@ describe('platformLimitation (mobile)', () => {
     it('uses plain language without contract/protocol jargon', () => {
       const allCopy = [
         WALLET_CREATION_LIMITATION_MESSAGE,
+        SIGN_IN_LIMITATION_MESSAGE,
         FIRST_SPEND_LIMITATION_MESSAGE,
         WRONG_PLATFORM_ERROR_MESSAGE,
       ].join(' ');
@@ -46,6 +48,14 @@ describe('platformLimitation (mobile)', () => {
       expect(WALLET_CREATION_LIMITATION_MESSAGE).toMatch(/this mobile app only/i);
       expect(FIRST_SPEND_LIMITATION_MESSAGE).toMatch(/this mobile app/i);
       expect(WRONG_PLATFORM_ERROR_MESSAGE).toMatch(/website/i);
+    });
+
+    it('says on sign-in where a wallet from the website works, and does not promise that it opens here', () => {
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/first spent on the website/i);
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/only sign transactions on the website/i);
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/open it in your browser/i);
+      expect(SIGN_IN_LIMITATION_MESSAGE).not.toMatch(/viewed here/i);
+      expect(SIGN_IN_LIMITATION_MESSAGE).toMatch(/first spent here is likewise tied to this mobile app/i);
     });
   });
 
