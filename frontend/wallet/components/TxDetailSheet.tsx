@@ -17,6 +17,8 @@ export interface TxRecord {
   timestamp: number
   hash?: string
   memo?: string
+  /** What the owner calls the deposit address it was paid to (lib/depositActivity.ts). */
+  deposit?: string
   // swap-specific
   destAmount?: string
   destAsset?: string
@@ -39,6 +41,7 @@ export function TxDetailSheet({ tx, onClose }: { tx: TxRecord; onClose: () => vo
       </p>
       <dl className="veil-rows">
         {tx.type === 'swapped' && <Line name="For">{`${tx.destAmount ?? '?'} ${tx.destAsset ?? ''}`}</Line>}
+        {tx.deposit && <Line name="Deposit address">{tx.deposit}</Line>}
         <Line name={WITH[tx.type]}>{other}</Line>
         <Line name="When">{new Date(tx.timestamp * 1000).toLocaleString()}</Line>
         {tx.memo && <Line name="Memo">{tx.memo}</Line>}

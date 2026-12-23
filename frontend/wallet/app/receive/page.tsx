@@ -18,6 +18,7 @@ import { fetchPrice } from '@/lib/fetchPrice'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
 import { getAssetIssuer } from '@/lib/assets'
 import { offeredChains } from '@/lib/cctpDeposit'
+import { depositsAreOpen } from '@/lib/depositAddresses'
 import { yieldIsOpen } from '@/lib/yield/open'
 import { WholeAddress } from '@/components/ui/Job'
 import { PageHeader, Pending, RowLink } from '@/components/ui/primitives'
@@ -366,6 +367,13 @@ export default function ReceivePage() {
               </span>
             </div>
           ))}
+          {contractAddress && networkName && depositsAreOpen(networkName) && (
+            <RowLink
+              href="/receive/addresses"
+              name="Deposit addresses"
+              text="An address for each customer or invoice, all paying this wallet, so you see which one was paid."
+            />
+          )}
           {contractAddress && comesFrom && (
             <RowLink
               href="/receive/other-chain"

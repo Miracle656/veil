@@ -5,6 +5,8 @@
  * that could not be read keeps what was known, and Home is told.
  */
 
+import { StrKey } from '@stellar/stellar-sdk'
+
 import type { TxRecord } from '../../components/TxDetailSheet'
 
 const mockLoadAccount = jest.fn()
@@ -36,7 +38,9 @@ jest.mock('../fetchPrice', () => ({ fetchPrices: (...args: unknown[]) => mockPri
 jest.mock('../wraithBase', () => ({ wraithReady: async () => {}, wraithBase: () => 'https://indexer.test' }))
 jest.mock('@veil/events', () => ({ createActivityFeed: () => ({ start: () => {}, stop: () => {} }) }))
 
-import { hydrateActivityFeed } from '../activityFeed'
+import { activityRows, hydrateActivityFeed } from '../activityFeed'
+import { depositAssets, makeDepositAddress, renameDepositAddress, takeOffDepositAddress } from '../depositAddresses'
+import { forgetDeposits } from '../depositsKept'
 import {
   QUOTE_KEPT_MS,
   lendingReads,
@@ -50,6 +54,7 @@ import { homeOf, updateHome } from '../homeSnapshot'
 import { getNativeAssetContractId, getUsdcIssuer } from '../network'
 import { BLEND_FIXED_V2, BLEND_FIXED_V21 } from '../yield/mainnet'
 import { BLEND_LENDING_POOLS_TESTNET, BLEND_TEST_USDC } from '../yield/testnet'
+import { closedAt, paymentEvent, rpcAnswer, type Payment, type PaymentEvent } from './fixtures/depositEvents'
 
 const xlm = { code: 'XLM', issuer: null }
 const holding = (balance: string) => ({
@@ -250,6 +255,105 @@ describe('history', () => {
     global.fetch = jest.fn().mockRejectedValue(new Error('network'))
     await refreshActivity(wallet, 'spending-1')
     expect(homeOf(wallet).activity).toBeNull()
+  })
+})
+
+describe('what came in to deposit addresses', () => {
+  const PAYER = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 3))
+  const HASH = 'ab'.repeat(32)
+  let nth = 0
+  /** A wallet with one deposit address, and what each source tells of it. */
+  function shop(name = 'Invoice 104') {
+    // A real contract's address: only such a wallet has deposit addresses.
+    const wallet = StrKey.encodeContract(Buffer.alloc(32, ++nth))
+    homeOf(wallet)
+    hydrateActivityFeed([])
+    const result = makeDepositAddress(wallet, { name, asset: 'USDC', amount: '5', fromLedger: 90 })
+    if (!result.ok) throw new Error(result.reason)
+    const sources = { events: [] as PaymentEvent[], transfers: [] as object[] | null, rpc: true }
+    global.fetch = jest.fn(async (url: string, init?: { body?: string }) => {
+      if (init?.body) {
+        if (!sources.rpc) throw new TypeError('Failed to fetch')
+        return rpcAnswer(init.body, sources.events, 100)
+      }
+      if (!sources.transfers) throw new TypeError('Failed to fetch')
+      return { ok: true, json: async () => ({ transfers: url.includes('/incoming/') ? sources.transfers : [] }) }
+    }) as unknown as typeof fetch
+    const pay = (more: Partial<Payment> = {}) =>
+      paymentEvent({ to: wallet, from: PAYER, id: result.made.id, asset: 'USDC', amount: 5_0000000n, ledger: 95, hash: HASH, ...more })
+    return { wallet, id: result.made.id, sources, pay }
+  }
+  /** The same payment as the indexer tells of it, which does not say which address was paid. */
+  const seenByIndexer = (id: number, amount: string, contractId = depositAssets('testnet')[1].contract) => ({
+    id, fromAddress: PAYER, toAddress: 'me', amount, ledgerClosedAt: closedAt(95), txHash: HASH, contractId,
+  })
+  const shown = (wallet: string) => homeOf(wallet).activity?.map((row) => [row.deposit, row.amount, row.asset])
+
+  beforeEach(() => forgetDeposits())
+
+  it('is shown under its name, once, though the indexer tells of the same payment', async () => {
+    const { wallet, sources, pay } = shop()
+    sources.events = [pay()]
+    sources.transfers = [seenByIndexer(1, '50000000')]
+    await refreshActivity(wallet, 'spending-1')
+    expect(shown(wallet)).toEqual([['Invoice 104', '5', 'USDC']])
+    expect(homeOf(wallet).activity?.[0]).toMatchObject({ type: 'received', counterparty: PAYER, hash: HASH, timestamp: Date.parse(closedAt(95)) / 1000 })
+    // And the next time, from what is remembered.
+    await refreshActivity(wallet, 'spending-1')
+    expect(shown(wallet)).toEqual([['Invoice 104', '5', 'USDC']])
+  })
+
+  it('is shown while Horizon or the indexer is down', async () => {
+    const { wallet, sources, pay } = shop()
+    sources.events = [pay()]
+    sources.transfers = null
+    mockOperations.mockRejectedValue(new Error('network'))
+    await refreshActivity(wallet, 'spending-1')
+    expect(shown(wallet)).toEqual([['Invoice 104', '5', 'USDC']])
+    // The indexer comes back and Horizon does not.
+    sources.transfers = [seenByIndexer(1, '50000000')]
+    await refreshActivity(wallet, 'spending-1')
+    expect(shown(wallet)).toEqual([['Invoice 104', '5', 'USDC']])
+  })
+
+  it('takes the place of one payment, not of every one in its transaction', async () => {
+    const { wallet, sources, pay } = shop()
+    sources.events = [pay()]
+    sources.transfers = [seenByIndexer(1, '50000000'), seenByIndexer(2, '50000000'), seenByIndexer(3, '70000000')]
+    await refreshActivity(wallet, 'spending-1')
+    expect(shown(wallet)?.sort()).toEqual([['Invoice 104', '5', 'USDC'], [undefined, '5.0000000', 'USDC'], [undefined, '7.0000000', 'USDC']].sort())
+  })
+
+  it('is one payment also in a token that the indexer’s rows do not name', async () => {
+    const { wallet, sources, pay } = shop()
+    sources.events = [pay({ asset: 'EURC' })]
+    sources.transfers = [seenByIndexer(1, '50000000', depositAssets('testnet')[2].contract)]
+    await refreshActivity(wallet, 'spending-1')
+    expect(shown(wallet)).toEqual([['Invoice 104', '5', 'EURC']])
+  })
+
+  it('goes by the name as it is now, before the network has answered', async () => {
+    const { wallet, id, sources, pay } = shop()
+    sources.events = [pay()]
+    await refreshActivity(wallet, 'spending-1')
+    renameDepositAddress(wallet, id, 'Ada')
+    Object.assign(sources, { rpc: false, transfers: null })
+    mockOperations.mockRejectedValue(new Error('network'))
+    const stopped = jest.spyOn(global, 'setTimeout').mockImplementation(((run: () => void) => (void Promise.resolve().then(run), 0)) as never)
+    const done = refreshActivity(wallet, 'spending-1')
+    expect(shown(wallet)).toEqual([['Ada', '5', 'USDC']])
+    await done
+    stopped.mockRestore()
+  })
+
+  it('stays as a payment without a name once its address is off the list', async () => {
+    const { wallet, id, sources, pay } = shop()
+    sources.events = [pay()]
+    await refreshActivity(wallet, 'spending-1')
+    takeOffDepositAddress(wallet, id)
+    await refreshActivity(wallet, 'spending-1')
+    expect(shown(wallet)).toEqual([[undefined, '5', 'USDC']])
+    expect(activityRows()).toHaveLength(1)
   })
 })
 
