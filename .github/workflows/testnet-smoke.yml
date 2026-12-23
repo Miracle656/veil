@@ -360,6 +360,7 @@ jobs:
           probe() {
             name="$1"; shift
             out="$RUNNER_TEMP/service-probe.out"
+            rm -f "$out" # a service that does not answer must not show the last one's answer
             code=$(curl -sS -o "$out" -w '%{http_code}' --max-time 30 "$@" || true)
             body=$(head -c 300 "$out" 2>/dev/null | tr '\n' ' ' || true)
             echo "$name: HTTP $code $body"

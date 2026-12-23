@@ -11,9 +11,9 @@ This document describes the threat boundary, attacker model, trust assumptions, 
 It is intended for security reviewers, auditors, and operators evaluating Veil for production use as part of the SCF tranche-2 security deliverable.
 
 <Callout type="warning">
-  Veil has **not** undergone a formal third-party security audit. The mitigations below represent
-  the design intent and current implementation; some are marked *planned* and are not yet
-  enforced on-chain.
+  An external security audit of Veil was delivered on 2026-09-17, and remediation of its findings
+  is in progress. The mitigations below represent the design intent and current implementation;
+  some are marked *planned* and are not yet enforced on-chain.
 </Callout>
 
 ---
@@ -117,7 +117,7 @@ It is intended for security reviewers, auditors, and operators evaluating Veil f
 
 | Risk | Likelihood | Impact | Accepted Until |
 |---|---|---|---|
-| No formal security audit | Medium | High | Pre-mainnet audit scheduled |
+| Findings of the external audit (delivered 2026-09-17) that are not remediated yet | Medium | High | Remediation in progress, see [Security](/security) |
 | `localStorage` credential ID (same-origin XSS readable) | Low | Low | Production SDK hardening (PRF seed is already session-only) |
 | No RP ID / origin verification in contract (Phase 4 planned) | Low | High | Phase 4 — store `rpIdHash` at `init()` |
 | No per-signer nonce (sequence replay across forks) | Very Low | Medium | Phase 5 — on-chain nonce |
