@@ -157,7 +157,8 @@ export function wraithTransferToTxRecord(
     timestamp,
     hash: t.txHash,
     ...(t.contractId ? { contractId: t.contractId } : {}),
-    isDust: isDustAmount(safeAmount),
+    // An amount that cannot be read is not dust: it falls back to 0 above.
+    isDust: t.amount != null && Number.isFinite(numericAmount) && isDustAmount(safeAmount),
   };
 }
 
