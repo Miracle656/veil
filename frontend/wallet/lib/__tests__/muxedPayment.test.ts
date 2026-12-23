@@ -88,7 +88,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks())
 
 const pay = (how: Partial<DepositPayment> = {}) =>
-  payDepositAddress({ network: 'testnet', address: W, key, asset: 'XLM', amount: 123_456_789n, onSending, ...how })
+  payDepositAddress({ network: 'testnet', address: W, key, asset: 'XLM', amount: 123_456_789n, known: [], onSending, ...how })
 
 /** What was sent, in the token's own words. */
 function sent(address = W) {

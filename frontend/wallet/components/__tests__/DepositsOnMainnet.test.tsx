@@ -463,6 +463,50 @@ describe('Send', () => {
     expect(text()).toContain('You paid 5 USDC to this address a moment ago, and it went through. This is one more payment.')
   })
 
+  /** A payment of the same browser to the same address, from another tab. */
+  const elsewhere = () => rememberPaid({ network: 'mainnet', address: W, asset: 'USDC', amount: 50_000_000n, hash: 'ab'.repeat(32), until: Date.now() / 1000 + 60 })
+  const toCheck = async () => {
+    await open()
+    await type(/^To$/, LINK)
+    await waitFor(() => expect(review().disabled).toBe(false))
+    await press(/^Review/)
+    await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+  }
+
+  // Breaks: the check says nothing of a payment that is still on its way from another tab, and offers to pay once more.
+  it('says on the check that a payment from another tab is on its way, and waits for it', async () => {
+    net.looked = { status: 'NOT_FOUND' }
+    await toCheck()
+    act(elsewhere)
+    expect(text()).toContain('You sent 5 USDC to this address a moment ago, and it is not confirmed yet.')
+    expect(button('Confirm & sign').disabled).toBe(true)
+    act(() => settlePaid('ab'.repeat(32), 'landed'))
+    expect(text()).toContain('This is one more payment.')
+    expect(button('Confirm & sign').disabled).toBe(false)
+    // What the check said is known, and it was approved all the same.
+    net.looked = { status: 'SUCCESS' }
+    await press('Confirm & sign')
+    await heading('Sent')
+    expect(net.transactions).toHaveLength(1)
+  })
+
+  // Breaks: both tabs are approved, the first payment lands while the second waits for the passkey, and it is paid twice.
+  it('does not pay when one from another tab went through while the passkey was asked for', async () => {
+    let approve = (_: object) => {}
+    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get: () => new Promise((resolve) => { approve = resolve }) } })
+    await toCheck()
+    await press('Confirm & sign')
+    await heading('Waiting for your passkey')
+    act(() => {
+      elsewhere()
+      settlePaid('ab'.repeat(32), 'landed')
+    })
+    await act(async () => approve({}))
+    await heading('The payment failed')
+    expect(net.transactions).toEqual([])
+    expect(text()).toContain('A payment to this address went through while you approved this one. Nothing more was paid. Look at that one before you pay again.Try again')
+  })
+
   // Breaks: "The payment failed", and nobody says whether the money went.
   it('says that nothing was paid when the spending account is not open here', async () => {
     await open()

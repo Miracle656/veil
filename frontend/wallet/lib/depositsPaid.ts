@@ -30,6 +30,9 @@ export interface PaidDeposit {
 /** Said when one is in doubt and somebody would pay the same address again. */
 export const ONE_IN_DOUBT = 'You sent a payment to this address a moment ago, and it is not confirmed yet. Nothing more was paid. Wait until Veil knows what became of the first one.'
 
+/** Said when another one went through between the person's approval and the sending of theirs. */
+export const ONE_MEANWHILE = 'A payment to this address went through while you approved this one. Nothing more was paid. Look at that one before you pay again.'
+
 const KEY = 'veil_deposits_paid'
 /** How long one that is settled is kept after its time, in seconds. */
 const KEPT = 3_600
@@ -90,6 +93,10 @@ export function settlePaid(hash: string, is: 'landed' | 'gone'): void {
 /** The payment to `address` that may still go through, as far as this browser knows. */
 export const inDoubt = (address: string, network: VeilNetworkName, text = depositsPaidText()): PaidDeposit | null =>
   depositsPaidIn(text).find((one) => one.address === address && one.network === network && one.is === 'sent') ?? null
+
+/** Whether another payment to `address` went through that is not among `known`, the hashes of those that the person knew of. */
+export const paidMeanwhile = (address: string, network: VeilNetworkName, known: readonly string[]): boolean =>
+  depositsPaidIn(depositsPaidText()).some((one) => one.address === address && one.network === network && one.is === 'landed' && !known.includes(one.hash))
 
 /** Calls `changed` when the list does, here or in another tab. */
 export function onDepositsPaid(changed: () => void): () => void {

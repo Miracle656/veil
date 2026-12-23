@@ -15,7 +15,7 @@ import { depositAssets } from '../depositAddresses'
 import { DEPOSIT_NETWORKS } from '../depositNetworks'
 import { CANNOT_PAY } from '../depositPayee'
 import { readDepositsTry, stopDepositsTry } from '../depositsOpen'
-import { forgetDepositsPaid, inDoubt } from '../depositsPaid'
+import { forgetDepositsPaid, inDoubt, rememberPaid, settlePaid } from '../depositsPaid'
 import { DEPOSITS_CLOSED } from '../depositToPay'
 import { checkBytes, payDepositAddress, plainPayment, signPayment, type DepositPayment } from '../muxedPayment'
 import { NETWORKS } from '../network'
@@ -58,7 +58,7 @@ afterEach(() => {
 })
 
 const pay = (how: Partial<DepositPayment> = {}) =>
-  payDepositAddress({ network: 'mainnet', address: W, key, asset: 'USDC', amount: 12_345_678n, onSending, ...how })
+  payDepositAddress({ network: 'mainnet', address: W, key, asset: 'USDC', amount: 12_345_678n, known: [], onSending, ...how })
 /** Refused with words, and nothing was signed for sending, sent or noted as sent. */
 async function refuses(how: Partial<DepositPayment>, why: RegExp | string) {
   await expect(pay(how)).rejects.toThrow(why)
@@ -390,6 +390,30 @@ describe('never twice', () => {
     await expect(pay()).rejects.toThrow(/not confirmed yet. Nothing more was paid/)
     expect(net.transactions).toHaveLength(before)
     forgetDepositsPaid()
+  })
+
+  // Breaks: the same payment stands on the review in two tabs. The second is approved while the first is on its way, that one lands, and both are paid.
+  it.each(['sent', 'landed'] as const)('is not sent when another tab’s payment to the address was %s since it was approved', async (is) => {
+    const hash = 'ab'.repeat(32)
+    const real = global.fetch
+    global.fetch = (async (url: string, init: { body: string }) => {
+      if (init.body.includes('simulateTransaction')) {
+        rememberPaid({ network: 'mainnet', address: W, asset: 'USDC', amount: 12_345_678n, hash, until: now / 1000 + 60 })
+        if (is === 'landed') settlePaid(hash, is)
+      }
+      return real(url, init as never)
+    }) as unknown as typeof fetch
+    await expect(pay()).rejects.toThrow(is === 'sent' ? /not confirmed yet. Nothing more was paid/ : /went through while you approved this one. Nothing more was paid/)
+    expect(net.transactions).toEqual([])
+    expect(onSending).not.toHaveBeenCalled()
+  })
+
+  it('is sent once more when the person knew of the one before, or that one never went through', async () => {
+    const [knew, gone] = ['ab', 'cd'].map((byte) => byte.repeat(32))
+    for (const hash of [knew, gone]) rememberPaid({ network: 'mainnet', address: W, asset: 'USDC', amount: 12_345_678n, hash, until: now / 1000 + 60 })
+    settlePaid(knew, 'landed')
+    settlePaid(gone, 'gone')
+    await expect(pay({ known: [knew] })).resolves.toBeTruthy()
   })
 
   it('says so by mainnet’s name when its time ran out', async () => {

@@ -11,7 +11,7 @@ import { AssetMenu } from '@/components/AssetMenu'
 import { useContacts } from '@/components/useContacts'
 import { useAlreadyPaid, useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { useDepositPayee } from '@/hooks/useDepositPayee'
-import { AskedRows, Careful, DepositElsewhere, DepositTo, JustPaid, PayeeNote, WhoseWallet } from '@/components/deposit/SendTo'
+import { AskedRows, Careful, DepositElsewhere, DepositTo, JustPaid, OnItsWay, PayeeNote, WhoseWallet } from '@/components/deposit/SendTo'
 import { figure } from '@/components/deposit/words'
 import { ArrowUpRight, ChevronDown } from 'lucide-react'
 import { useState, useEffect, useMemo, useRef } from 'react'
@@ -818,7 +818,7 @@ function SendPage() {
       if (reviewed) {
         const hash = await payDepositAddress({
           network: reviewed.to.network, address: reviewed.to.address, asset: reviewed.asset, amount: reviewed.amount,
-          key: feePayerKp, onSending: sending,
+          key: feePayerKp, known: paidBefore.filter(({ is }) => is === 'landed').map(({ hash }) => hash), onSending: sending,
         })
         setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
@@ -950,7 +950,7 @@ function SendPage() {
       // failed with status code 400". The reason is in the response body.
       const why = horizonErrorMessage(err) ?? passkeyErrorMessage(err)
       // With a deposit address nothing was sent before this, or the payment's own words say what became of it.
-      setErrorMsg(reviewed && !/nothing (was|moved)/i.test(why) ? `${why} Nothing was paid.` : why)
+      setErrorMsg(reviewed && !/nothing (more )?(was|moved)/i.test(why) ? `${why} Nothing was paid.` : why)
       setStep('error')
     } finally {
       sendingNow.current = false
@@ -1303,7 +1303,7 @@ function SendPage() {
       unit={code}
       go={
         <>
-          <button type="button" className="btn-gold" onClick={handleSend} disabled={veilFee === undefined}>
+          <button type="button" className="btn-gold" onClick={handleSend} disabled={veilFee === undefined || (paying !== null && doubt !== null)}>
             Confirm &amp; sign
           </button>
           <button type="button" className="btn-ghost" onClick={() => setStep('form')}>
@@ -1357,7 +1357,7 @@ function SendPage() {
           </div>
         )}
       </dl>
-      {paying && <JustPaid paid={justPaid} />}
+      {paying && (doubt ? <OnItsWay doubt={doubt} /> : <JustPaid paid={justPaid} />)}
       {paying && <Careful asked={paying.asked} already={already} pays={paying} />}
       {paying && setAside > 0 && (
         <p className="veil-hint">
