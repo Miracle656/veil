@@ -70,7 +70,7 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
           className="input-field"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Ada, or Invoice 104"
+          placeholder="Kemi, or Invoice 104"
           autoComplete="off"
           {...describes('name')}
         />

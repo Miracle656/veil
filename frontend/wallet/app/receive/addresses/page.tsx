@@ -3,8 +3,9 @@
 /**
  * Deposit addresses: one for each customer or invoice, all paying this wallet
  * (lib/depositAddresses.ts), and what came in to each (hooks/useDeposits.ts).
- * With none yet, making the first is the page's one block of colour. After
- * that it is the address that is open, or a new one, and never both.
+ * With none yet, an example shows what they are for, and making the first is the
+ * page's one block of colour. After that it is the address that is open, or a
+ * new one, and never both.
  *
  * Making an address asks no passkey, as nothing is signed or sent. It works on
  * the test network for now: lib/depositsOpen.ts decides.
@@ -15,6 +16,7 @@ import { useRouter } from 'next/navigation'
 import { TryTestnet } from '@/components/defi/TryTestnet'
 import { useWalletNetwork } from '@/components/defi/OnNetwork'
 import { AddressList } from '@/components/deposit/AddressList'
+import { BeforeAfter } from '@/components/deposit/BeforeAfter'
 import { CameInList } from '@/components/deposit/CameInList'
 import { KeepList } from '@/components/deposit/KeepList'
 import { NewAddress } from '@/components/deposit/NewAddress'
@@ -29,7 +31,7 @@ import type { VeilNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
 
 const TITLE = 'Deposit addresses'
-const WHAT = 'Give each customer or invoice its own address: all of them pay your wallet, and you see which one was paid.'
+const WHAT = 'Your own address, with a name tag on it. Give one to each customer or invoice, and see who paid.'
 const BACK = { href: '/receive', name: 'Receive' }
 /** What is open: the form, or the address with this number. */
 type Open = 'new' | { id: string } | null
@@ -105,6 +107,7 @@ function Addresses({ wallet, network }: { wallet: string; network: VeilNetworkNa
             Veil cannot keep every payment on this device. After about 7 days, some may be missing from this list. The money is in your wallet either way.
           </p>
         )}
+        {none && <BeforeAfter />}
         {making && (
           <NewAddress
             wallet={wallet}
@@ -210,7 +213,9 @@ export default function DepositAddressesPage() {
   if (network !== null && !open) {
     return (
       <div className="veil-page veil-depo">
-        <PageHeader back={BACK} title={TITLE} lead={`${WHAT} It works on the test network for now, a copy of Stellar for trying things out.`} />
+        <PageHeader back={BACK} title={TITLE} lead={WHAT} />
+        <BeforeAfter />
+        <p className="veil-text">It works on the test network for now, a copy of Stellar for trying things out.</p>
         <TryTestnet />
       </div>
     )
