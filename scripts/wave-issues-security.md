@@ -354,5 +354,5 @@ The reproducible-build workflow references its container by tag rather than dige
 These are repository and account settings. They need an admin, take minutes, and should not wait for a wave.
 
 1. **Populate the `veilruleset` target refs.** The ruleset is `enforcement: active` with deletion, non-fast-forward and PR rules, but `conditions.ref_name.include` and `.exclude` are both empty, so it applies to no branch. `main` reports `protected: false`. Toggling enforcement will look like a fix and will not be one.
-2. **Replace the `SECURITY.md` contact.** Move to an address on a domain we own (`security@useveilapp.xyz`) and enable GitHub private vulnerability reporting.
+2. **Replace the `SECURITY.md` contact.** `security@invisible-wallet.dev` is NXDOMAIN — the domain is unregistered, so anyone may register it and start receiving our vulnerability reports. Move to an address on a domain we own and enable GitHub private vulnerability reporting.
 3. **Publish a disclosure runbook** in `SECURITY.md`: who is contacted, expected response time, and what happens on key compromise. The version table is also stale (npm ships 0.2.0).
