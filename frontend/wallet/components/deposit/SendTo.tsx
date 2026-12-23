@@ -6,12 +6,13 @@ import { useEffect, useRef, useState } from 'react'
 import { TryTestnet } from '@/components/defi/TryTestnet'
 import { shortAddress } from '@/lib/about'
 import { depositAddresses } from '@/lib/depositAddresses'
+import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { payPath, sendPath, toPay, type DepositRequest } from '@/lib/depositToPay'
 import { CANNOT_PAY, type Payee } from '@/lib/depositPayee'
 import type { PaidDeposit } from '@/lib/depositsPaid'
 import type { CameIn } from '@/lib/muxedDeposits'
 import type { Money } from '@/lib/muxedPayment'
-import { NETWORK_NOT_KEPT_MESSAGE, setActiveNetwork } from '@/lib/network'
+import { NETWORK_NOT_KEPT_MESSAGE, getNetworkName, setActiveNetwork } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
 
 import { TxLink } from '@/components/ui/Job'
@@ -65,6 +66,27 @@ export function WhoseWallet({ to, contact }: { to: DepositRequest; contact?: str
   )
 }
 
+/** On the form, where paying one is new: how much at a time, and what the fee needs. */
+export function NewWithRealMoney() {
+  const { mostAtOnce, room } = DEPOSIT_NETWORKS[getNetworkName()]
+  if (mostAtOnce === null) return null
+  return (
+    <p className="veil-hint m-0!">
+      New with real money: Veil pays at most {mostAtOnce} at a time. Keep about {room} XLM free in your spending account for the fee.
+    </p>
+  )
+}
+
+/** A payment of this browser to the same address that went through a moment ago. It can be paid again, but not by mistake. */
+export function JustPaid({ paid }: { paid: PaidDeposit | null }) {
+  if (!paid) return null
+  return (
+    <p className="text-[0.9375rem] font-semibold leading-normal" role="status">
+      You paid {money(paid.amount, paid.asset)} to this address a moment ago, and it went through. This is one more payment.
+    </p>
+  )
+}
+
 /** What stands out, on the form and once more on the check: that a link was paid already, or that another payment is made than it asked for. */
 export function Careful({ asked, already, pays }: { asked: DepositRequest | null; already: CameIn | 'unknown' | null; pays: Money | null }) {
   if (!asked) return null
@@ -89,7 +111,7 @@ export function Careful({ asked, already, pays }: { asked: DepositRequest | null
 }
 
 /** Under the field, once it holds a whole deposit address. */
-export function DepositTo({ to, asked, already, doubt, contact, pays }: {
+export function DepositTo({ to, asked, already, doubt, paid, contact, pays }: {
   to: DepositRequest
   /** The link it came with, if it came with one. */
   asked: DepositRequest | null
@@ -97,6 +119,8 @@ export function DepositTo({ to, asked, already, doubt, contact, pays }: {
   already: CameIn | 'unknown' | null
   /** A payment of this browser to the same address that may still go through. It is not paid again until that is known. */
   doubt: PaidDeposit | null
+  /** One that went through a moment ago. */
+  paid: PaidDeposit | null
   /** What the person calls the wallet behind it, from their contacts. */
   contact?: string
   /** What the form would pay now, or null while that is not known. */
@@ -113,6 +137,7 @@ export function DepositTo({ to, asked, already, doubt, contact, pays }: {
         <span className="veil-mono text-fg">{shortAddress(to.contract)}</span>
         {contact && !own && `, ${contact} in your contacts`}.
       </p>
+      <NewWithRealMoney />
       {asked && (asked.asset || asked.note) && (
         <dl className="veil-rows">
           <AskedRows to={to} asked={asked} />
@@ -128,7 +153,10 @@ export function DepositTo({ to, asked, already, doubt, contact, pays }: {
           <p className="mt-2"><TxLink hash={doubt.hash} network={doubt.network} /></p>
         </div>
       ) : (
-        <Careful asked={asked} already={already} pays={pays} />
+        <>
+          <JustPaid paid={paid} />
+          <Careful asked={asked} already={already} pays={pays} />
+        </>
       )}
     </div>
   )
@@ -146,7 +174,7 @@ export function PayeeNote({ is, again }: { is: Exclude<Payee, 'ready'> | 'readin
 }
 
 /** To mainnet with the same payment: the other way round from TryTestnet, and it says that the money is real. */
-function GoToMainnet({ page }: { page: string }) {
+export function GoToMainnet({ page }: { page: string }) {
   const [state, setState] = useState<'ready' | 'switching' | 'failed'>('ready')
   return (
     <>

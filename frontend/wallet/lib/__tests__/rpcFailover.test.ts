@@ -3,11 +3,13 @@
 import {
   PUBLIC_MAINNET_RPCS,
   forwardWithFailover,
+  answerLimitMs,
   isProviderRefusal,
   mainnetUpstreams,
 } from '../rpcFailover'
 import { ALLOWED_METHODS, SPP_REQUIRED_METHODS, disallowedMethod } from '@/lib/rpcAllowlist'
-import { GET } from '@/app/api/rpc/mainnet/route'
+import { GET, POST } from '@/app/api/rpc/mainnet/route'
+import { EARLIER_TRY_LOST, ANSWER_LIMIT_MS } from '../rpcAsk'
 
 function reply(status: number, body: unknown) {
   return new Response(typeof body === 'string' ? body : JSON.stringify(body), {
@@ -94,6 +96,40 @@ describe('forwardWithFailover', () => {
   it('returns null when nothing can be reached', async () => {
     const fetchImpl = jest.fn().mockRejectedValue(new Error('offline'))
     await expect(forwardWithFailover(['a', 'b'], '{}', fetchImpl)).resolves.toBeNull()
+  })
+})
+
+describe('a provider that hangs', () => {
+  // Breaks: the browser gives up on the proxy before the proxy has asked the second provider, so the others are of no use.
+  it.each(['getLedgerEntries', 'simulateTransaction', 'sendTransaction', 'getEvents'])('is left in time for the next one to answer %s', (method) => {
+    expect(ANSWER_LIMIT_MS - answerLimitMs({ method })).toBeGreaterThanOrEqual(3_000)
+  })
+
+  // Breaks: a search through many ledgers, which a provider works on for up to 10 seconds, is broken off half way.
+  it('has the time that events take, also among others', () => {
+    expect(answerLimitMs({ method: 'getEvents' })).toBeGreaterThan(10_000)
+    expect(answerLimitMs([{ method: 'getLatestLedger' }, { method: 'getEvents' }])).toBeGreaterThan(10_000)
+    expect(answerLimitMs(null)).toBe(answerLimitMs({ method: 'getHealth' }))
+  })
+
+  it.each([
+    ['gave no answer', () => { throw new Error('timed out') }, true],
+    ['broke down', () => reply(502, 'bad gateway'), true],
+    ['would not take it', () => reply(429, 'slow down'), false],
+  ])('may have taken what was sent when it %s', async (_, first, lost) => {
+    const real = global.fetch
+    const env = { ...process.env }
+    Object.assign(process.env, { MAINNET_RPC_URL: 'https://first.example', MAINNET_RPC_URLS: 'https://second.example', MAINNET_RPC_PUBLIC_FALLBACK: 'off' })
+    jest.spyOn(console, 'warn').mockImplementation(() => {})
+    global.fetch = jest.fn().mockImplementationOnce(async () => first()).mockImplementation(async () => reply(200, { result: { status: 'ERROR' } }))
+    try {
+      const answer = await POST(new Request('https://veil.test', { method: 'POST', body: JSON.stringify({ method: 'sendTransaction' }) }))
+      expect(await answer.json()).toEqual({ result: { status: 'ERROR' } })
+      expect(answer.headers.get(EARLIER_TRY_LOST)).toBe(lost ? '1' : null)
+    } finally {
+      global.fetch = real
+      process.env = env
+    }
   })
 })
 

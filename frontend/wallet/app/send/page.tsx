@@ -11,7 +11,7 @@ import { AssetMenu } from '@/components/AssetMenu'
 import { useContacts } from '@/components/useContacts'
 import { useAlreadyPaid, useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { useDepositPayee } from '@/hooks/useDepositPayee'
-import { AskedRows, Careful, DepositElsewhere, DepositTo, PayeeNote, WhoseWallet } from '@/components/deposit/SendTo'
+import { AskedRows, Careful, DepositElsewhere, DepositTo, JustPaid, PayeeNote, WhoseWallet } from '@/components/deposit/SendTo'
 import { figure } from '@/components/deposit/words'
 import { ArrowUpRight, ChevronDown } from 'lucide-react'
 import { useState, useEffect, useMemo, useRef } from 'react'
@@ -91,7 +91,7 @@ interface WalletAsset {
   balance: string
   /**
    * What the network will actually let go of: the balance less the reserve it
-   * locks. Only XLM has one, so for issued assets this equals the balance. Held
+   * locks, which only XLM has, and less what open offers hold. Held
    * separately from `balance` because both are true and the screen needs each —
    * the balance is what the account holds, this is what it can send.
    */
@@ -100,6 +100,10 @@ interface WalletAsset {
 
 /** How long to wait before the balances are read again by themselves, after one failed read and after two. */
 const READ_AGAIN_MS = [3_000, 8_000]
+
+/** An issued asset's balance without what its owner's open offers would sell. */
+const withoutOffers = (selling: string | undefined, balance: string) =>
+  Number(selling ?? 0) > 0 ? Math.max(0, Number(balance) - Number(selling)).toFixed(7) : balance
 
 function assetKey(a: WalletAsset): string {
   return a.issuer ? `${a.code}:${a.issuer}` : a.code
@@ -416,13 +420,15 @@ function SendPage() {
             spendable: spendableNativeXlm(account),
           }
         }
-        const issued = b as { asset_code: string; asset_issuer: string; balance: string }
+        const issued = b as { asset_code: string; asset_issuer: string; balance: string; selling_liabilities?: string }
         const asset  = new Asset(issued.asset_code, issued.asset_issuer)
         return {
           code: issued.asset_code,
           issuer: issued.asset_issuer,
           contractId: asset.contractId(network.networkPassphrase),
           balance: issued.balance,
+          // What an open offer holds cannot be sent.
+          spendable: withoutOffers(issued.selling_liabilities, issued.balance),
         }
       })
       setUnread(null)
@@ -465,6 +471,8 @@ function SendPage() {
   /** What this browser sent to it a moment ago, and what had come in for the link before. */
   const paidBefore = useDepositsPaid(deposit?.ok && step !== 'signing' ? deposit.address : null, getNetworkName())
   const doubt = paidBefore.find(({ is }) => is === 'sent') ?? null
+  /** One that went through, where money is real: perhaps in another tab, while this one stood open. */
+  const justPaid = (onDeposits().realMoney && paidBefore.find(({ is }) => is === 'landed')) || null
   const already = useAlreadyPaid(depositRequest)
   /** Whether the wallet behind it is on Stellar, before any of it can be signed. */
   const paidWallet = useDepositPayee(getNetworkName(), deposit?.ok ? deposit.contract : null)
@@ -781,7 +789,7 @@ function SendPage() {
       const signerSecret = walletSession.getItem('veil_signer_secret')
         || walletLocal.getItem('veil_signer_secret')
       if (!signerSecret) {
-        setErrorMsg('Your spending account is not open in this browser. Go to Home and tap “Set up fee-payer”.')
+        setErrorMsg(`Your spending account is not open in this browser. ${reviewed ? 'Nothing was paid. ' : ''}Go to Home and tap “Set up fee-payer”.`)
         setStep('error')
         return
       }
@@ -940,7 +948,9 @@ function SendPage() {
       // Horizon first: it rejects every failed transaction with a 400, so the
       // only thing `passkeyErrorMessage` could say about one was "Request
       // failed with status code 400". The reason is in the response body.
-      setErrorMsg(horizonErrorMessage(err) ?? passkeyErrorMessage(err))
+      const why = horizonErrorMessage(err) ?? passkeyErrorMessage(err)
+      // With a deposit address nothing was sent before this, or the payment's own words say what became of it.
+      setErrorMsg(reviewed && !/nothing (was|moved)/i.test(why) ? `${why} Nothing was paid.` : why)
       setStep('error')
     } finally {
       sendingNow.current = false
@@ -1142,8 +1152,8 @@ function SendPage() {
         )}
         {held - most > 0.00001 && (
           <p className="veil-hint">
-            {formatTxAmount((held - most).toFixed(2))} {code} stays behind for the network&apos;s reserve and fee.
-            {setAside > 0 && ' What the fee does not use comes back.'}
+            {formatTxAmount((held - most).toFixed(2))} {code} {selectedAsset?.issuer ? 'is held by your open offers' : <>stays behind for the network&apos;s reserve and fee</>}.
+            {setAside > 0 && !selectedAsset?.issuer && ' What the fee does not use comes back.'}
           </p>
         )}
       </div>
@@ -1216,6 +1226,7 @@ function SendPage() {
               asked={depositRequest}
               already={already}
               doubt={doubt}
+              paid={justPaid}
               contact={behind}
               pays={(() => {
                 const asset = selectedAsset && asDepositAsset(selectedAsset)
@@ -1346,6 +1357,7 @@ function SendPage() {
           </div>
         )}
       </dl>
+      {paying && <JustPaid paid={justPaid} />}
       {paying && <Careful asked={paying.asked} already={already} pays={paying} />}
       {paying && setAside > 0 && (
         <p className="veil-hint">

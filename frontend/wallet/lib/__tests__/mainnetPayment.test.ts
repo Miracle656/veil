@@ -106,7 +106,14 @@ describe('a payment on mainnet', () => {
     const forStorage = Number(tx.toEnvelope().v1().tx().ext().sorobanData().resourceFee().toString())
     expect(forStorage).toBe(443_084 + 110_771 + 100_000)
     expect(Number(tx.fee) - forStorage).toBe(100_000)
-    // What Send keeps free covers it.
+  })
+
+  // Breaks: the form is content, asks for the passkey, and then the payment is refused for a little XLM.
+  it('signs for no more than Send keeps free, also for a first payment while the ledgers are full', async () => {
+    net.p99 = '500000'
+    await pay()
+    const { tx } = readSent(net.transactions[0], W, key.publicKey(), Networks.PUBLIC)
+    expect(Number(tx.fee)).toBeGreaterThan(1_600_000)
     expect(Number(tx.fee)).toBeLessThan(DEPOSIT_NETWORKS.mainnet.room * 10_000_000)
   })
 
@@ -318,7 +325,62 @@ describe('what is signed, when anything on the way was changed', () => {
   })
 })
 
+describe('an answer that is not one', () => {
+  it.each<[string, Record<string, unknown>]>([
+    ['which network it is', { getNetwork: null }],
+    ['what the account has', { getLedgerEntries: null }],
+    ['the simulation, with nothing', { simulateTransaction: null }],
+    ['the simulation, with no result in it', { simulateTransaction: { latestLedger: 100 } }],
+    ['the simulation, with something else', { simulateTransaction: { minResourceFee: '1', transactionData: 'AAAA', results: 'no' } }],
+  ])('to %s counts as none, in words', async (_, broken) => {
+    net.broken = broken
+    await refuses({}, /Stellar did not answer. Nothing was paid. Try again in a moment.|could not look up the wallet/)
+  })
+
+  it('with more work than a transaction can hold is too dear, in words', async () => {
+    net.spoil = (found) => {
+      const data = xdr.SorobanTransactionData.fromXDR(found.transactionData, 'base64')
+      data.resources().instructions(4_294_967_295)
+      return { ...found, transactionData: data.toXDR('base64') }
+    }
+    await refuses({}, /far more than usual. Nothing was paid/)
+  })
+})
+
 describe('never twice', () => {
+  const UNHEARD: [string, Mainnet['firstSends']][] = [
+    ['the browser heard nothing of a first try', ['lost', 'refused']],
+    ['the site’s proxy heard nothing of one', ['lost before']],
+  ]
+  // Breaks: the first try was taken and its answer lost, the second is refused, Veil says that nothing was sent, and it is paid again.
+  it.each(UNHEARD)('is waited for when a try was refused and %s', async (_, firstSends) => {
+    Object.assign(net, { firstSends: [...firstSends], lateBy: 20 })
+    const hash = await pay()
+    expect(onSending.mock.calls).toEqual([[hash]])
+    expect(inDoubt(W, 'mainnet')).toBeNull()
+  })
+
+  it.each(UNHEARD)('is in doubt when a try was refused, %s, and no ledger says what became of it', async (_, firstSends) => {
+    Object.assign(net, { firstSends: [...firstSends], looked: { status: 'NOT_FOUND' } })
+    await expect(pay()).rejects.toBeInstanceOf(UnconfirmedTransactionError)
+    expect(inDoubt(W, 'mainnet')).not.toBeNull()
+  })
+
+  // Breaks: an answer with nothing in it is taken for a refusal, though the payment may be on its way.
+  it('is in doubt when the answer to sending it is empty', async () => {
+    Object.assign(net, { broken: { sendTransaction: null }, looked: { status: 'NOT_FOUND' } })
+    await expect(pay()).rejects.toBeInstanceOf(UnconfirmedTransactionError)
+    expect(inDoubt(W, 'mainnet')).not.toBeNull()
+  })
+
+  it('is known not to be there within seconds when the only try was refused', async () => {
+    Object.assign(net, { firstSends: ['refused'], looked: { status: 'NOT_FOUND' } })
+    const before = now
+    await expect(pay()).rejects.toThrow(/Nothing was sent/)
+    expect(now - before).toBeLessThan(15_000)
+    expect(inDoubt(W, 'mainnet')).toBeNull()
+  })
+
   it('is in doubt when the answer is lost, and stands in the way of the next', async () => {
     Object.assign(net, { sent: 'lost', looked: { status: 'NOT_FOUND' } })
     await expect(pay()).rejects.toBeInstanceOf(UnconfirmedTransactionError)

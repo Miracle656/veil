@@ -47,6 +47,8 @@ export interface DepositNetwork {
   /** How often the owner's page looks for payments, and how often a pay page does. */
   ownerLooksMs: number
   payerLooksMs: number
+  /** After this long without an answer to whether a link was paid already, it can be paid all the same, with a word about it. Null: it waits for the answer. */
+  waitToKnowMs: number | null
 }
 
 const XLM = 10_000_000
@@ -81,6 +83,7 @@ export const DEPOSIT_NETWORKS: Readonly<Record<VeilNetworkName, DepositNetwork>>
     comeBack: 'Open this page or Home at least once a week.',
     ownerLooksMs: 6_000,
     payerLooksMs: 3_000,
+    waitToKnowMs: null,
   },
   mainnet: {
     passphrase: Networks.PUBLIC,
@@ -90,10 +93,12 @@ export const DEPOSIT_NETWORKS: Readonly<Record<VeilNetworkName, DepositNetwork>>
     // A quarter for the room withRoom gives, and 0.01 XLM for storage that is renewed on the way.
     margin: (asked) => Math.ceil(asked / 4) + XLM / 100,
     // The dearest ordinary payment, a wallet's first in an asset, signs for about 0.075
-    // XLM and pays about 0.044. Half an XLM is six times that: enough for a day on which
-    // storage or a place in a ledger costs more, and still a small loss if it all went.
+    // XLM, or 0.165 while others bid so much that the bid is at its limit, and pays about
+    // 0.044. Half an XLM is three times the most of these: enough for a day on which storage
+    // costs more, and still a small loss if it all went.
     mostFee: XLM / 2,
-    room: 0.1,
+    // More than the 0.165 above, so that what the form lets through is not refused after the passkey.
+    room: 0.2,
     feeSaid: 'Usually less than 0.05\u00A0XLM, never more than 0.5\u00A0XLM',
     mostAtOnce: 10,
     realMoney: true,
@@ -104,6 +109,8 @@ export const DEPOSIT_NETWORKS: Readonly<Record<VeilNetworkName, DepositNetwork>>
     // One key is shared by everybody's wallet there, so it is asked less often.
     ownerLooksMs: 15_000,
     payerLooksMs: 15_000,
+    // A link that is some days old takes minutes to look through there.
+    waitToKnowMs: 10_000,
   },
 }
 

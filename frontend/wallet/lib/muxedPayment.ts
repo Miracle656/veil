@@ -157,6 +157,14 @@ function withRoom(tx: Transaction, margin: (asked: number) => number): Transacti
   return new Transaction(envelope, tx.networkPassphrase)
 }
 
+const roomIn = (tx: Transaction, margin: (asked: number) => number): Transaction | null => {
+  try {
+    return withRoom(tx, margin)
+  } catch {
+    return null
+  }
+}
+
 // ── The payment ────────────────────────────────────────────────────────────
 
 const tokenOf = (network: VeilNetworkName, asset: DepositAsset) => depositAssets(network).find((one) => one.code === asset)?.contract
@@ -240,7 +248,9 @@ export function signPayment(network: VeilNetworkName, raw: Transaction, sim: rpc
   const assembled = assembleCall(raw, sim)
   // A fee above what its own field holds takes a fee bump, which the SDK would have to read this transaction for.
   if (mostItCosts(assembled) !== Number(assembled.fee)) throw tooDear()
-  const plain = withRoom(assembled, margin)
+  const plain = roomIn(assembled, margin)
+  // More work than the transaction's own fields can hold.
+  if (!plain) throw tooDear()
   const fee = Number(plain.fee)
   if (mostFee !== null && fee > mostFee) throw tooDear()
   const bytes = withMuxedRecipient(plain, asked.address)
@@ -289,27 +299,32 @@ export async function sendSigned({ network, hash, envelope }: Signed, why: (said
   const until = Math.floor(Date.now() / 1000) + TX_VALID_SECONDS
   let left = Infinity
   let onSending: string | undefined
+  /** One of the tries got no answer, and may have been taken whatever the next one says. */
+  let unheard = false
   const notKnown = () => new UnconfirmedTransactionError(UNCONFIRMED_MESSAGE, hash, until)
   // From here on it may go through whatever is heard, so `signal` stops the waiting alone.
   for (let tries = 1; ; tries++) {
     let answer: { status?: unknown; errorResultXdr?: string }
     try {
       // Sent twice, it still counts once: it has one hash.
-      answer = (await question(network, 'sendTransaction', { transaction: envelope }, signal)) as typeof answer
+      answer = (await ask(NETWORKS[network].rpcUrl, 'sendTransaction', { transaction: envelope }, signal, () => { unheard = true })) as typeof answer
     } catch {
       if (signal?.aborted) throw notKnown()
       // The answer got lost, and the payment perhaps did not: it is looked up until its time is over.
       break
     }
+    // An answer with nothing in it says no more than one that got lost.
+    if (!answer?.status) break
     if (answer.status === 'PENDING' || answer.status === 'DUPLICATE') break
     if (answer.status === 'TRY_AGAIN_LATER' && tries < 5) {
       await wait(LOOK_AGAIN_MS, signal)
       continue
     }
     // An answer that got lost on the way is asked for again, and then the first
-    // try may be what used the account's number. So its hash is looked up.
+    // try may be what used the account's number. So its hash is looked up, and when a
+    // try is known to be lost, until its time is over: "nothing was sent" would be a guess.
     onSending = answer.errorResultXdr
-    left = SEQUENCE_USED_POLLS
+    if (!unheard) left = SEQUENCE_USED_POLLS
     break
   }
   // Some seconds more, for the ledger that closes after its time.
@@ -377,20 +392,22 @@ export async function payDepositAddress({ network, address, key, asset, amount, 
     muxed ? payeeOn(network, muxed.contract) : null,
     // Without them it bids what the wallet always does.
     asksFees ? (question(network, 'getFeeStats', {}).catch(() => null) as Promise<FeeStats | null>) : null,
-  ]).catch(() => { throw noAnswer() })
+  ]).then((answers) => { if (!answers[0]) throw noAnswer(); return answers }).catch(() => { throw noAnswer() })
   if (passphrase !== expected) throw new Error(realMoney ? ANOTHER_NETWORK : DEPOSITS_CLOSED)
   if (payee !== null && payee !== 'ready') throw new Error(`${CANNOT_PAY[payee]} Nothing was paid.`)
   if (!entry) throw new Error(realMoney ? 'Your spending account has no XLM yet, and it needs a little for the fee. Nothing was paid. Add some XLM to it first.' : EMPTY_TEST_WALLET_MESSAGE)
 
   const account = new Account(key.publicKey(), entry.seqNum().toString())
   const raw = plainPayment(network, account, address, { asset, amount }, stats)
-  const sim = rpc.parseRawSimulation(
-    (await question(network, 'simulateTransaction', { transaction: raw.toXDR() }).catch(() => { throw noAnswer() })) as rpc.Api.RawSimulateTransactionResponse,
-  )
+  const sim = await question(network, 'simulateTransaction', { transaction: raw.toXDR() })
+    .then((answer) => rpc.parseRawSimulation(answer as rpc.Api.RawSimulateTransactionResponse))
+    // One that cannot be read is no answer either.
+    .catch(() => { throw noAnswer() })
   if (!rpc.Api.isSimulationSuccess(sim)) {
     const said = rpc.Api.isSimulationError(sim) ? sim.error : 'no result'
     throw NOT_ENOUGH.test(said) ? new Error(`Your spending account does not have that much ${asset} to send. Nothing was paid.`) : notSent(said)
   }
+  if (!sim.result?.auth) throw noAnswer()
   const signed = signPayment(network, raw, sim, { address, key, asset, amount, sequence: (BigInt(entry.seqNum().toString()) + 1n).toString() })
   // The whole fee must be in the account as the payment is made, though most of it comes back.
   // Without it the payment fails in a ledger, each time it is tried, and costs a fee each time.

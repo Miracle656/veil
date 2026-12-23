@@ -101,9 +101,15 @@ async function openDirectly(page: React.ReactElement) {
     </html>
   )
   chosenNetwork.name = 'testnet'
+  // The server has no storage, so it knows of no trial.
+  const tried = localStorage.getItem('veil_deposits_try')
+  localStorage.removeItem('veil_deposits_try')
   const written = renderToString(whole)
+  if (tried) localStorage.setItem('veil_deposits_try', tried)
 
   const received = new DOMParser().parseFromString(written, 'text/html')
+  const withoutScripts = Array.from(received.querySelectorAll('noscript'), (each) => each.textContent).join(' ')
+  received.querySelectorAll('noscript').forEach((each) => each.replaceChildren())
   const words = received.body.textContent ?? ''
   document.documentElement?.remove()
   document.append(document.adoptNode(received.documentElement))
@@ -114,7 +120,7 @@ async function openDirectly(page: React.ReactElement) {
   await act(async () => {
     root = hydrateRoot(document, whole, { onRecoverableError: (error) => complaints.push(String(error)) })
   })
-  return { written: words, complaints }
+  return { written: words, withoutScripts, complaints }
 }
 
 const pages: [string, () => Promise<React.ReactElement>, string][] = [
@@ -153,9 +159,11 @@ describe.each([['in the trial', true], ['in any other browser', false]])('Deposi
 
   // Breaks: the page says "do not pay it" and then asks for the payment, or React throws the page away.
   it('a pay link: the server says neither, and the browser says one thing', async () => {
-    const { written, complaints } = await openDirectly(<PayScreen address={encodeMuxedContract(WALLET, 104n)} query="n=mainnet&asset=XLM&amount=5" />)
-    expect(written).toContain('Opening it')
-    expect(written).not.toMatch(/Do not pay|test network|5 XLM|W[A-Z2-7]{20}/)
+    const { written, withoutScripts, complaints } = await openDirectly(<PayScreen address={encodeMuxedContract(WALLET, 104n)} query="n=mainnet&asset=XLM&amount=5" />)
+    expect(written).toContain('Opening it… Do not pay anything yet.')
+    // Breaks: somebody whose browser runs no scripts reads an invitation to pay, and never the warning.
+    expect(withoutScripts).toBe('Deposit addresses work on the test network for now, and this link is for mainnet. Do not pay it.')
+    expect(written).not.toMatch(/Do not pay it|test network|5 XLM|W[A-Z2-7]{20}/)
     await waitFor(() => expect(document.body.textContent).toMatch(tried ? /Veil could not look up|Looking up the wallet/ : /this link is for mainnet\. Do not pay it\./))
     expect(complaints).toEqual([])
     expect({ ...document.documentElement.dataset }).toEqual(KEPT)

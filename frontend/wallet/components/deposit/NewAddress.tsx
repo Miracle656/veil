@@ -3,7 +3,7 @@
  * to ask the payer for and a few words to them. It needs no passkey and sends
  * nothing: an address is only written down.
  */
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
 import {
   MAX_NAME,
@@ -15,11 +15,14 @@ import {
   type DepositAsset,
   type RefusedField,
 } from '@/lib/depositAddresses'
+import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { latestLedger } from '@/lib/muxedDeposits'
 import type { VeilNetworkName } from '@/lib/network'
 
-/** The address works without the ledger it was made in, so a slow network does not hold it up. */
+/** How long making an address waits for the network's last ledger, which says from where to look for payments. */
 const LEDGER_WAIT_MS = 4_000
+/** The same where an address is not made without it, and none was read as the form opened. */
+const LEDGER_LONGEST_WAIT_MS = 15_000
 
 export function NewAddress({ wallet, network, first, onMade, onCancel }: {
   wallet: string
@@ -35,6 +38,16 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
   const [making, setMaking] = useState(false)
+  // On mainnet, looking through a week of ledgers takes minutes, for the owner's page and for whoever pays.
+  const needsLedger = DEPOSIT_NETWORKS[network].realMoney
+  /** The last ledger as the form opened: a little early, which costs nothing, when a later one does not come in time. */
+  const early = useRef<number | null>(null)
+  useEffect(() => {
+    if (!needsLedger) return
+    const stop = new AbortController()
+    void latestLedger(network, stop.signal).then((ledger) => { early.current ??= ledger })
+    return () => stop.abort()
+  }, [needsLedger, network])
   const [refused, setRefused] = useState<{ reason: string; field?: RefusedField } | null>(null)
   /** What a field is described by: why it was refused, then its hint. */
   const describes = (field: RefusedField) =>
@@ -48,7 +61,16 @@ export function NewAddress({ wallet, network, first, onMade, onCancel }: {
     setMaking(true)
     setRefused(null)
     // Without a name it is refused at once: nothing is asked of the network for it.
-    const fromLedger = name.trim() ? await latestLedger(network, AbortSignal.timeout(LEDGER_WAIT_MS)) : null
+    let fromLedger: number | null = null
+    if (name.trim()) {
+      const longer = needsLedger && early.current === null
+      fromLedger = (await latestLedger(network, AbortSignal.timeout(longer ? LEDGER_LONGEST_WAIT_MS : LEDGER_WAIT_MS))) ?? early.current
+      if (needsLedger && fromLedger === null) {
+        setMaking(false)
+        setRefused({ reason: 'Stellar did not answer just now, so the address was not made. Try again in a moment.' })
+        return
+      }
+    }
     const result = makeDepositAddress(wallet, { name, asset, amount: asset ? amount : '', note, fromLedger })
     setMaking(false)
     if (result.ok) onMade(result.made, result)

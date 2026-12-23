@@ -36,6 +36,23 @@ function CopyButton({ value, children }: { value: string; children: ReactNode })
   )
 }
 
+interface Ways {
+  request: PayRequest
+  missing: bigint | null
+  /** The page knows what came in so far. */
+  known: boolean
+  /** It has looked for a while and does not know yet: it can be paid all the same, with a word about it. */
+  late: boolean
+  /** A payment from here was sent, and it is not known what became of it. */
+  unsure: boolean
+  /** The page is making a payment itself. */
+  busy: boolean
+  /** This browser's own Send paid the address a moment ago, and the page has not seen it come in. */
+  doubt: boolean
+  /** All that was asked for came in: nothing invites anybody to pay it again. */
+  done: boolean
+}
+
 /** The place on the page, for the link under the first button. */
 export const VEIL = 'pay-with-veil'
 
@@ -44,7 +61,7 @@ export const VEIL = 'pay-with-veil'
  * network. Whoever has to unlock a wallet there, or to make one, comes back to
  * the same payment (lib/unlockReturn.ts). Nothing is paid before they sign it.
  */
-function PayWithVeil({ request, missing, known, busy, doubt }: { request: PayRequest; missing: bigint | null; known: boolean; busy: boolean; doubt: boolean }) {
+function PayWithVeil({ request, missing, known, late, unsure, busy, doubt }: Omit<Ways, 'done'>) {
   const [state, setState] = useState<'ready' | 'opening' | 'failed'>('ready')
   // Null until the browser says it: the server cannot know.
   const mine = useWalletNetwork()
@@ -77,7 +94,13 @@ function PayWithVeil({ request, missing, known, busy, doubt }: { request: PayReq
           money first, and a little XLM for the fee.
         </p>
       )}
-      {known && !busy ? (
+      {!known && late && !unsure && !busy && (
+        <p className="veil-small">
+          <strong>Veil could not check yet whether this was paid already.</strong> For a link that is some days old that can take a few minutes. If you paid it
+          before, do not pay it again.
+        </p>
+      )}
+      {(known || late) && !unsure && !busy ? (
         <Link
           href={send}
           prefetch={false}
@@ -119,18 +142,8 @@ function commandFor({ network, address, asset }: PayRequest, missing: bigint | n
   return { command, sends: money(amount, code) }
 }
 
-export function WaysToPay({ request, missing, known, busy, doubt, done }: {
-  request: PayRequest
-  missing: bigint | null
-  /** The page knows what came in so far. */
-  known: boolean
-  /** The page is making a payment itself. */
-  busy: boolean
-  /** This browser's own Send paid the address a moment ago, and the page has not seen it come in. */
-  doubt: boolean
-  /** All that was asked for came in: nothing invites anybody to pay it again. */
-  done: boolean
-}) {
+export function WaysToPay({ done, ...ways }: Ways) {
+  const { request, missing, known, unsure } = ways
   const { address, network } = request
   const what = (
     <section className="veil-point">
@@ -161,7 +174,7 @@ export function WaysToPay({ request, missing, known, busy, doubt, done }: {
   const { command, sends } = commandFor(request, missing)
   return (
     <>
-      <PayWithVeil request={request} missing={missing} known={known} busy={busy} doubt={doubt} />
+      <PayWithVeil {...ways} />
       <section className="veil-point">
         <h2 className="veil-h2">Pay from another wallet</h2>
         <p className="veil-text">
@@ -190,7 +203,7 @@ export function WaysToPay({ request, missing, known, busy, doubt, done }: {
       <section className="veil-point">
         <h2 className="veil-h2">Pay from the command line</h2>
         <p className="veil-text">
-          {!known && 'This page does not know yet whether it was paid, so wait for that first. '}
+          {(!known || unsure) && 'This page does not know yet whether it was paid, so wait for that first. '}
           {NETWORK_WORDS[network].command}
           This sends {sends}. The command counts in the smallest unit, with 7 decimals, so the number in it is longer. It needs the Stellar command line, version
           30.0.1 or newer. Write the name of your own key in place of YOUR_KEY, in both places.

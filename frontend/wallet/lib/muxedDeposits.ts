@@ -41,10 +41,12 @@ const TOO_MUCH = -32001
 /** Its code for ledgers it does not have, too old or not there yet, among other things. */
 const NOT_THAT = -32600
 
-/** The network's last ledger, to note when an address is made. Null when it cannot be read: the address works without it. */
+/** The network's last ledger, to note when an address is made. Null when it cannot be read before `signal` ends. */
 export async function latestLedger(network: VeilNetworkName = getNetworkName(), signal?: AbortSignal): Promise<number | null> {
+  // On mainnet an address is not made without it, so there it is asked for more than once.
+  const asks = DEPOSIT_NETWORKS[network].realMoney ? ask : askOnce
   try {
-    const { sequence } = (await askOnce(NETWORKS[network].rpcUrl, 'getLatestLedger', {}, signal)) as { sequence?: unknown }
+    const { sequence } = (await asks(NETWORKS[network].rpcUrl, 'getLatestLedger', {}, signal)) as { sequence?: unknown }
     return Number.isInteger(sequence) && Number(sequence) > 0 ? Number(sequence) : null
   } catch {
     return null

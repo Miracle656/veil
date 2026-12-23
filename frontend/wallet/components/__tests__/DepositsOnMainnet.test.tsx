@@ -51,6 +51,7 @@ import { NOT_SHOWN } from '../../hooks/useContractAddress'
 import { depositAddresses, depositAssets, makeDepositAddress } from '../../lib/depositAddresses'
 import { CANNOT_PAY } from '../../lib/depositPayee'
 import { depositsTriedHere, readDepositsTry, stopDepositsTry } from '../../lib/depositsOpen'
+import { rememberPaid, settlePaid } from '../../lib/depositsPaid'
 import { issuerOf } from '../../lib/depositToPay'
 import { NETWORKS } from '../../lib/network'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
@@ -72,10 +73,16 @@ const holds = (...balances: object[]) =>
 let net: Mainnet
 let cameIn: PaymentEvent[]
 let looks: number
+/** Methods that nobody answers, until they are taken out of it. */
+let silent: Set<string>
+/** The network’s last ledger. */
+let latest: number
 beforeEach(() => {
   net = mainnetAsItIs()
   cameIn = []
   looks = 0
+  silent = new Set()
+  latest = 100
   mockOn.name = 'mainnet'
   mockSetup.is = 'this-website'
   mockSwitch.mockClear()
@@ -83,11 +90,12 @@ beforeEach(() => {
   sessionStorage.clear()
   readDepositsTry('?try=mainnet')
   window.history.replaceState(null, '', '/')
-  global.fetch = (async (url: string, { body }: { body: string }) => {
+  global.fetch = (async (url: string, { body, signal }: { body: string; signal: AbortSignal }) => {
     // Breaks: a page about real money asks the test network, or the other way round.
     expect(url).toBe(NETWORKS.mainnet.rpcUrl)
     if (body.includes('getEvents')) looks += 1
-    if (/getEvents|getLatestLedger/.test(body)) return rpcAnswer(body, cameIn, 100)
+    if (silent.has(JSON.parse(body).method)) return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))
+    if (/getEvents|getLatestLedger/.test(body)) return rpcAnswer(body, cameIn, latest)
     return mainnetAnswer(net, url, body, SHOP)
   }) as unknown as typeof fetch
   walletSession.setItem('invisible_wallet_address', OWN)
@@ -129,7 +137,8 @@ describe('the owner’s page', () => {
     expect(text()).toContain('On mainnet')
     expect(text()).toContain('Real money')
     expect(text()).toContain('New, so begin with a small amount')
-    expect(text()).toContain('with your passkey and a little XLM in your spending account.')
+    expect(text()).toContain('with your passkey and a little XLM in your spending account, usually less than 0.05 XLM.')
+    expect(text()).toContain('A trial, in this browser only')
     expect(text()).toContain('Open this page at least once a week, and leave it open until it shows its last look.')
     expect(text()).not.toMatch(/test network|test money|no value|audited|guaranteed/i)
     expect(text()).not.toContain('Your spending account has less than')
@@ -139,7 +148,7 @@ describe('the owner’s page', () => {
     'says before the first address that the spending account needs XLM, when it %s', async (_, how) => {
       how()
       await open()
-      expect(await screen.findByText(/Your spending account has less than 0\.1 XLM to spend\. .*you need your passkey and a little XLM there/)).toBeTruthy()
+      expect(await screen.findByText(/Your spending account has less than 0\.2 XLM to spend\. .*you need your passkey and a little XLM there/)).toBeTruthy()
     })
 
   it('makes an address, whose pay link says mainnet and nothing of the trial', async () => {
@@ -156,6 +165,66 @@ describe('the owner’s page', () => {
     // On the list of this network alone.
     mockOn.name = 'testnet'
     expect(depositAddresses(OWN)).toEqual([])
+  })
+
+  describe('without the network’s last ledger', () => {
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['performance'] }))
+    afterEach(() => jest.useRealTimers())
+    const later = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)))
+    const make = async () => {
+      await later(20)
+      fireEvent.change(screen.getByLabelText(/Who or what/), { target: { value: 'Kemi' } })
+      fireEvent.click(button('Make address'))
+    }
+
+    // Breaks: a slow moment as an address is made, and whoever pays it waits many minutes for a week of ledgers to be read.
+    it('goes by the one it read as the form opened, when it does not come in time', async () => {
+      await open()
+      await later(20)
+      silent.add('getLatestLedger')
+      latest = 200
+      await make()
+      await later(4_100)
+      expect(depositAddresses(OWN)).toMatchObject([{ name: 'Kemi', fromLedger: 100 }])
+      expect(screen.getByRole('link', { name: 'Pay page' }).getAttribute('href')).toContain('&from=100')
+    })
+
+    it('waits for it longer when there is none yet', async () => {
+      silent.add('getLatestLedger')
+      await open()
+      await make()
+      await later(9_000)
+      expect(depositAddresses(OWN)).toEqual([])
+      silent.clear()
+      // The first try is given up after 15 seconds, and the form's own by then as well.
+      await later(7_000)
+      expect(text()).toContain('Stellar did not answer just now, so the address was not made. Try again in a moment.')
+      expect(depositAddresses(OWN)).toEqual([])
+      fireEvent.click(button('Make address'))
+      await later(20)
+      expect(depositAddresses(OWN)).toMatchObject([{ name: 'Kemi', fromLedger: 100 }])
+    })
+  })
+
+  it('says how a wallet gets on Stellar, what it costs and where, when it is not there', async () => {
+    mockSetup.is = 'not-set-up'
+    await open()
+    await screen.findByText(NOT_SHOWN['not-set-up'])
+    expect(text()).toContain('Adding a second passkey in Settings does it now, and usually costs less than 0.2 XLM from your spending account.')
+    expect(screen.getByRole('link', { name: 'Go to Passkeys' }).getAttribute('href')).toBe('/settings/passkeys')
+  })
+
+  // Breaks: the owner makes an address on testnet, and thinks that they try real money.
+  it('says on the test network that the trial is on, and leads to mainnet', async () => {
+    mockOn.name = 'testnet'
+    await open('?try=mainnet')
+    expect(text()).toContain('The trial with real money is on, but your wallet is on the test network.')
+    await press('Go to mainnet')
+    expect(mockSwitch.mock.calls).toEqual([['mainnet', '/receive/addresses']])
+    cleanup()
+    stopDepositsTry()
+    await open()
+    expect(text()).not.toMatch(/trial|mainnet/i)
   })
 
   // Breaks: real money goes to a wallet that is not on Stellar.
@@ -221,6 +290,34 @@ describe('the pay page of a mainnet link', () => {
     expect(text()).not.toMatch(/test (network|money|account)/i)
   })
 
+  // Breaks: "Pay with Veil" stays off for minutes, or for ever, on a link that is some days old.
+  it('lets it be paid after 10 seconds without knowing whether it was, and says so', async () => {
+    silent.add('getEvents')
+    jest.useFakeTimers()
+    try {
+      const later = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)))
+      await open()
+      await later(9_500)
+      expect(screen.getByRole('heading', { name: 'Looking for the payment' })).toBeTruthy()
+      expect(button('Pay with Veil').disabled).toBe(true)
+      await later(600)
+      expect(text()).toContain('This page does not know yet whether it was paid. For a link that is some days old, looking can take a few minutes.')
+      expect(text()).toContain('Veil could not check yet whether this was paid already.')
+      expect(screen.getByRole('link', { name: 'Pay with Veil' }).getAttribute('href')).toContain('/send?')
+      expect(screen.getByRole('link', { name: 'Have a Veil wallet? Pay with it' })).toBeTruthy()
+      // Also when nobody answers at all.
+      await later(40_000)
+      expect(screen.getByRole('heading', { name: 'The network does not answer' })).toBeTruthy()
+      expect(screen.getByRole('link', { name: 'Pay with Veil' })).toBeTruthy()
+      silent.clear()
+      await later(60_000)
+      expect(screen.getByRole('heading', { name: 'Waiting for the payment' })).toBeTruthy()
+      expect(text()).not.toContain('could not check yet')
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
   it.each([['nothing', 'not-there'], ['other code', 'not-veil']] as const)('shows no address when %s is behind it', async (payee, why) => {
     net.payee = payee
     await open()
@@ -268,7 +365,7 @@ describe('Send', () => {
     await heading('Check it, then sign')
     expect(screen.getByText('Network').nextElementSibling!.textContent).toBe('Stellar Mainnet')
     expect(screen.getByText('Network fee').nextElementSibling!.textContent!.replace(/\u00A0/g, ' ')).toBe('Usually less than 0.05 XLM, never more than 0.5 XLM')
-    expect(text()).toContain('Stellar sets aside about 0.1 XLM for the fee while you pay.')
+    expect(text()).toContain('Stellar sets aside about 0.2 XLM for the fee while you pay.')
     expect(text()).not.toMatch(/test network|test money/i)
     expect(net.transactions).toEqual([])
     await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
@@ -309,9 +406,87 @@ describe('Send', () => {
     holds(usdc, { ...xlm, balance: '1.5400000' })
     await open()
     await type(/^To$/, LINK)
-    expect(text()).toContain('This payment needs about 0.1 XLM free for its fee, and what is not used comes back. Your spending account has 0.04 XLM free.')
+    expect(text()).toContain('This payment needs about 0.2 XLM free for its fee, and what is not used comes back. Your spending account has 0.04 XLM free.')
     await act(async () => { await new Promise((done) => setTimeout(done, 20)) })
     expect(review().disabled).toBe(true)
+  })
+
+  it('says on the form that this is new, how much at a time, and what to keep for the fee', async () => {
+    await open()
+    await type(/^To$/, LINK)
+    expect(text()).toContain('New with real money: Veil pays at most 10 at a time. Keep about 0.2 XLM free in your spending account for the fee.')
+  })
+
+  // Breaks: Send looks through days of ledgers for minutes, and says nothing of it while it can be paid.
+  it('says after 10 seconds that it does not know yet whether the link was paid', async () => {
+    silent.add('getEvents')
+    await open()
+    jest.useFakeTimers()
+    try {
+      const later = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)))
+      fireEvent.change(screen.getByLabelText(/^To$/), { target: { value: LINK } })
+      await later(9_000)
+      expect(text()).not.toContain('Veil could not check')
+      await later(1_500)
+      expect(text()).toContain('Veil could not check just now whether this was paid already.')
+      expect(review().disabled).toBe(false)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  // Breaks: what an open offer holds counts as money to send, and the payment is refused after the passkey.
+  it('leaves out what the account’s open offers hold', async () => {
+    holds({ ...usdc, selling_liabilities: '96.0000000' }, xlm)
+    await open()
+    await type(/^To$/, LINK)
+    expect(text()).toContain('4 USDC available')
+    expect(text()).toContain('96 USDC is held by your open offers.')
+    expect(text()).toContain('That is more than you can send.')
+    expect(review().disabled).toBe(true)
+    await press('Max')
+    expect((screen.getByLabelText(/^Amount in/) as HTMLInputElement).value).toBe('4')
+  })
+
+  // Breaks: a check that stood open in a second tab pays again without a word.
+  it('says on the check that the address was paid in another tab meanwhile', async () => {
+    await open()
+    await type(/^To$/, LINK)
+    await waitFor(() => expect(review().disabled).toBe(false))
+    await press(/^Review/)
+    await heading('Check it, then sign')
+    expect(text()).not.toContain('a moment ago')
+    act(() => {
+      rememberPaid({ network: 'mainnet', address: W, asset: 'USDC', amount: 50_000_000n, hash: 'ab'.repeat(32), until: Date.now() / 1000 + 60 })
+      settlePaid('ab'.repeat(32), 'landed')
+    })
+    expect(text()).toContain('You paid 5 USDC to this address a moment ago, and it went through. This is one more payment.')
+  })
+
+  // Breaks: "The payment failed", and nobody says whether the money went.
+  it('says that nothing was paid when the spending account is not open here', async () => {
+    await open()
+    await type(/^To$/, LINK)
+    await waitFor(() => expect(review().disabled).toBe(false))
+    await press(/^Review/)
+    walletSession.removeItem('veil_signer_secret')
+    walletLocal.removeItem('veil_signer_secret')
+    await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+    await press('Confirm & sign')
+    await heading('The payment failed')
+    expect(text()).toContain('Your spending account is not open in this browser. Nothing was paid.')
+    cleanup()
+
+    walletSession.setItem('veil_signer_secret', spending.secret())
+    walletLocal.removeItem('invisible_wallet_key_id')
+    await open()
+    await type(/^To$/, LINK)
+    await waitFor(() => expect(review().disabled).toBe(false))
+    await press(/^Review/)
+    await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+    await press('Confirm & sign')
+    await heading('The payment failed')
+    expect(text()).toMatch(/No passkey for this wallet .* Nothing was paid\./)
   })
 
   it('does not take testnet’s USDC for the one that is asked for', async () => {

@@ -31,6 +31,8 @@ interface Known {
 
 export interface Payments extends Omit<Known, 'deposits'> {
   cameIn: CameIn
+  /** It has looked for a while without knowing whether it was paid, where that can take minutes (waitToKnowMs in lib/depositNetworks.ts). */
+  late: boolean
   /** It stopped looking, and `look` starts it again. */
   resting: boolean
   /** Looks now, and goes on for a while. */
@@ -41,6 +43,7 @@ export function usePayments(request: PayRequest): Payments {
   const { network, contract, fromLedger, id, asset, amount } = request
   const [known, setKnown] = useState<Known>({ deposits: [], checked: false, trouble: false, forgotten: false })
   const [resting, setResting] = useState(false)
+  const [waited, setWaited] = useState(false)
   const [asked, setAsked] = useState(0)
   const seen = useSyncExternalStore(onVisibility, () => document.visibilityState !== 'hidden', () => false)
   const looking = seen && !resting
@@ -71,11 +74,18 @@ export function usePayments(request: PayRequest): Payments {
     }
   }, [looking, asked, network, contract, fromLedger])
 
+  const { waitToKnowMs } = DEPOSIT_NETWORKS[network]
+  useEffect(() => {
+    if (waitToKnowMs === null) return
+    const timer = setTimeout(() => setWaited(true), waitToKnowMs)
+    return () => clearTimeout(timer)
+  }, [waitToKnowMs])
+
   const look = useCallback(() => {
     setResting(false)
     setAsked((times) => times + 1)
   }, [])
 
   const { deposits, ...rest } = known
-  return { ...rest, cameIn: cameInFor({ id, asset, amount }, deposits), resting, look }
+  return { ...rest, cameIn: cameInFor({ id, asset, amount }, deposits), late: waited && !known.checked, resting, look }
 }

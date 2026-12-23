@@ -63,12 +63,25 @@ export function isProviderRefusal(status: number, body: string): boolean {
   }
 }
 
+/**
+ * How long one provider has to answer before the next is asked. The browser
+ * waits 15 seconds for all of it (ANSWER_LIMIT_MS in lib/rpcAsk.ts), so one that
+ * hangs must be left well before that. A provider works on a search through events
+ * for up to 10 seconds, and then says that it was too much.
+ */
+export function answerLimitMs(payload: unknown): number {
+  const calls = Array.isArray(payload) ? payload : [payload]
+  return calls.some((call) => (call as { method?: unknown } | null)?.method === 'getEvents') ? 12_000 : 6_000
+}
+
 export type ForwardResult = {
   status: number
   body: string
   contentType: string
   /** Which upstream answered, by position, for logs. Never the URL: keyed URLs carry the key. */
   upstreamIndex: number
+  /** An earlier upstream gave no answer, or broke down over it, and may have taken what was sent. */
+  earlierLost: boolean
 }
 
 /**
@@ -86,6 +99,7 @@ export async function forwardWithFailover(
   timeoutMs = 20_000,
 ): Promise<ForwardResult | null> {
   let lastRefusal: ForwardResult | null = null
+  let earlierLost = false
 
   for (let i = 0; i < upstreams.length; i++) {
     let response: Response
@@ -98,6 +112,7 @@ export async function forwardWithFailover(
         signal: AbortSignal.timeout(timeoutMs),
       })
     } catch {
+      earlierLost = true
       continue // unreachable or timed out
     }
 
@@ -105,6 +120,7 @@ export async function forwardWithFailover(
     try {
       text = await response.text()
     } catch {
+      earlierLost = true
       continue // the connection dropped mid-body
     }
     const result: ForwardResult = {
@@ -112,9 +128,11 @@ export async function forwardWithFailover(
       body: text,
       contentType: response.headers.get('content-type') ?? 'application/json',
       upstreamIndex: i,
+      earlierLost,
     }
     if (!isProviderRefusal(response.status, text)) return result
     lastRefusal = result
+    if (response.status >= 500) earlierLost = true
   }
 
   // Every provider refused: pass on the last refusal (a 429 says more than a

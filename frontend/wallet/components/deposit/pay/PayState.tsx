@@ -124,7 +124,7 @@ export function PayState({ request, payments, test, sent }: {
   /** A payment from the visitor's own Send that this page has not seen come in. Nothing else is offered until it has, or until it cannot any more. */
   sent: PaidDeposit | null
 }) {
-  const { cameIn, checked, trouble, forgotten, resting, look } = payments
+  const { cameIn, checked, trouble, late, forgotten, resting, look } = payments
   const { money: offer, missing, now, own } = test
 
   // The button that was pressed goes with its part. Whoever pressed it is taken
@@ -308,6 +308,7 @@ export function PayState({ request, payments, test, sent }: {
               <Stage is="wait" title="The network does not answer">
                 <p className="veil-text">So this page cannot say whether it was paid. It keeps asking.</p>
                 <Asked request={request} />
+                {late && withVeil}
               </Stage>
             ),
           }
@@ -316,7 +317,9 @@ export function PayState({ request, payments, test, sent }: {
             said: 'Looking for the payment.',
             part: (
               <Stage is="wait" title="Looking for the payment">
+                {late && <p className="veil-text">This page does not know yet whether it was paid. For a link that is some days old, looking can take a few minutes.</p>}
                 <Asked request={request} />
+                {late && withVeil}
               </Stage>
             ),
           }

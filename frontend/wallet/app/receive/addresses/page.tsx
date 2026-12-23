@@ -21,16 +21,16 @@ import { BeforeAfter } from '@/components/deposit/BeforeAfter'
 import { CameInList } from '@/components/deposit/CameInList'
 import { KeepList } from '@/components/deposit/KeepList'
 import { NewAddress } from '@/components/deposit/NewAddress'
-import { RealMoneyFacts, Trial, XlmToMoveIt } from '@/components/deposit/RealMoney'
+import { HowToSetUp, RealMoneyFacts, Trial, TrialIsOnMainnet, XlmToMoveIt, whatMovingTakes } from '@/components/deposit/RealMoney'
 import { money } from '@/components/deposit/words'
 import { PageHeader, Pending } from '@/components/ui/primitives'
-import { useContractAddress } from '@/hooks/useContractAddress'
+import { NOT_SHOWN, useContractAddress } from '@/hooks/useContractAddress'
 import { useDepositsOpen } from '@/hooks/useDepositsOpen'
 import { useDeposits, type Deposits } from '@/hooks/useDeposits'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
-import { readDepositsTry } from '@/lib/depositsOpen'
+import { DEPOSITS_ON_MAINNET, depositsTriedHere, readDepositsTry } from '@/lib/depositsOpen'
 import type { VeilNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
 
@@ -68,7 +68,7 @@ function GoodToKnow({ network }: { network: VeilNetworkName }) {
       <h2 id="deposit-know" className="veil-h3">Good to know</h2>
       <ul>
         <li>Each address is your own wallet with a number added. The money goes straight to you, and nobody holds it in between.</li>
-        <li>To send or swap what came in, first move it to your spending wallet on Home, with your passkey{realMoney && ' and a little XLM in your spending account'}.</li>
+        <li>To send or swap what came in, first move it to your spending wallet on Home, with {realMoney ? whatMovingTakes() : 'your passkey'}.</li>
         <li>Anybody can read your wallet’s address from a deposit address, and see on Stellar what came in.</li>
         <li>Anybody can pay any amount to any of them. Veil shows what came in, not why.</li>
         <li>{comeBack} After about 7 days Veil can no longer read which address was paid. The money is yours either way.</li>
@@ -252,13 +252,17 @@ export default function DepositAddressesPage() {
           <li>Test money, no value</li>
         </ul>
       )}
+      {network === 'testnet' && !DEPOSITS_ON_MAINNET && depositsTriedHere() && <TrialIsOnMainnet />}
       {network === 'mainnet' && <RealMoneyFacts />}
       {network === null || !wallet ? (
         <Pending className="w-full" label="Loading" />
       ) : contract.show ? (
         <Addresses wallet={wallet} network={network} before={network === 'mainnet' && <XlmToMoveIt />} />
       ) : (
-        <p role="status" className="veil-text">{contract.line}</p>
+        <>
+          <p role="status" className="veil-text">{contract.line}</p>
+          {contract.line === NOT_SHOWN['not-set-up'] && <HowToSetUp />}
+        </>
       )}
       {network === 'mainnet' && <Trial />}
     </div>

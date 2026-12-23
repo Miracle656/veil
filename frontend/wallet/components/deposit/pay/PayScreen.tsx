@@ -51,7 +51,9 @@ export function PayScreen({ address, query }: { address: string; query: string }
       <Page lines={OPENING}>
         <div className="veil-open" data-short>
           <Shout lines={OPENING} />
-          <p className="veil-lead">Opening it…</p>
+          <p className="veil-lead">Opening it… Do not pay anything yet.</p>
+          {/* Without scripts this is all there will be, and what the server says of the link is then the answer. The browser leaves alone what is in it. */}
+          <noscript>{!link.ok && <p className="veil-small">{link.reason}</p>}</noscript>
         </div>
       </Page>
     )
@@ -134,7 +136,7 @@ function Pay({ request }: { request: PayRequest }) {
             ? `The payment came in to the wallet of the person who asked for it, on ${network.on}. ${network.money}`
             : `Somebody asks you for this payment. It goes straight to their own wallet on ${network.on}. ${network.money}`
         }
-        side={<WaysToPay request={request} missing={test.missing} known={payments.checked && test.now.is !== 'unsure' && !own} doubt={own !== null} busy={test.now.is === 'paying' || test.now.is === 'arriving'} done={paid} />}
+        side={<WaysToPay request={request} missing={test.missing} known={payments.checked} late={payments.late} unsure={test.now.is === 'unsure' || own !== null} doubt={own !== null} busy={test.now.is === 'paying' || test.now.is === 'arriving'} done={paid} />}
       >
         <PayState request={request} payments={payments} test={test} sent={own} />
       </Job>

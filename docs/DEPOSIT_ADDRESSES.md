@@ -179,17 +179,34 @@ all three assets to a wallet that is on Stellar:
 
 - The simulated event has the number, as `to_muxed_id`, for all three assets.
 - The bid for a place in a ledger was 200 stroops (0.00002 XLM) for 99 of 100 contract
-  calls in one reading and 5,000 in another, minutes later. Veil bids 0.01 XLM, as it does
-  for everything on mainnet, or twice what 99 of 100 bid when that is more, and never more
-  than 0.1 XLM. The others in the ledger decide how much of it is paid.
-- Veil signs for what was simulated, a quarter more, and 0.01 XLM: 0.021 or 0.075 XLM in
-  all, with the bid. What is not used is not paid. So Send keeps 0.1 XLM free.
-- **Never more than 0.5 XLM.** That is over six times the dearest ordinary payment. Above
-  it Veil refuses, and says so.
+  calls in one reading, 5,000 in another, minutes later, and 500,000 for some minutes the
+  same day, while 95 of 100 still bid 200. Veil bids 0.01 XLM, as it does for everything on
+  mainnet, or twice what 99 of 100 bid when that is more, and never more than 0.1 XLM. The
+  others in the ledger decide how much of it is paid.
+- Veil signs for what was simulated, a quarter more, and 0.01 XLM. With the usual bid that
+  is 0.021 or 0.075 XLM in all, and with the highest 0.111 or 0.165. What is not used is not
+  paid. All of it must be in the account, so Send keeps 0.2 XLM free, and says so before the
+  passkey.
+- **Never more than 0.5 XLM.** That is three times the most of these. Above it Veil refuses,
+  and says so.
+- Moving what came in to the spending account took 0.012 to 0.023 XLM in dry runs, without
+  the check of the passkey, which they leave out. Putting a wallet on Stellar took 0.079 XLM.
+  The screens say "usually less than" 0.05 and 0.2 XLM.
 
 The bytes that Veil signs were compared with the Stellar CLI's (30.0.1) for the same
 payments, in all three assets: the same transaction, the same hash and the same signature.
 They were signed with a key that never held anything, and never sent.
+
+### When a provider does not answer
+
+- The site's proxy (`/api/rpc/mainnet`) leaves a provider that does not answer after 6
+  seconds, or 12 for events, and asks the next. The browser waits 15 for all of it.
+- **A lost answer is not a refusal.** When a try to send got no answer and the next one is
+  refused, the first may have been taken. The proxy says so in a header when it happened
+  behind it. The payment is then looked up until its time is over by the network's own clock,
+  and until that is known Veil does not pay the address again.
+- An address is not made on mainnet without the network's last ledger, which its link carries
+  as `from`. Without it, whoever pays would wait for a week of ledgers to be read.
 
 ### Reading events on mainnet
 
@@ -203,8 +220,8 @@ They were signed with a key that never held anything, and never sent.
   of work, so Veil asks mainnet for 2,000 at a time. In our tries it read the last hour in
   one request and under a second, a day in 9 requests and 12 to 15 seconds, and three days
   in one to two minutes. So the owner's page says to stay until it shows its last look, and
-  the page of a link that is some days old takes that long to say whether it was paid. What
-  was read is kept, and the next look goes on from there. Home alone, which looks for 20
+  the page of a link that is some days old takes that long to say whether it was paid. After
+  10 seconds it says so, and can be paid all the same (`waitToKnowMs`). What was read is kept, and the next look goes on from there. Home alone, which looks for 20
   seconds, is not enough after some days away.
 
 ## Check it yourself
