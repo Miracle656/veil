@@ -161,7 +161,7 @@ export function AgentLimits() {
   async function run(
     id: string,
     { who, failed, about }: { who: Entry['who']; failed: string; about?: string },
-    action: (s: Session) => Promise<void>,
+    action: (s: Session) => Promise<unknown>,
   ): Promise<boolean> {
     const s = sessionRef.current
     if (!s || busy) return false
