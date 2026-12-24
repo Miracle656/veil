@@ -144,12 +144,12 @@ describe('a burn, as Circle logs it', () => {
     expect(readBurn(REAL, BASE_MAINNET, 'mainnet')).toEqual({
       amount: 1_000_000n,
       depositor: ACCOUNT,
-      recipient: 'CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK',
+      recipient: 'CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK',
     })
   })
 
   it('is written here as the real one is', () => {
-    const recipient = 'CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK'
+    const recipient = 'CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK'
     const made = burnLog({ recipient, block: 0x1000000, index: 4, hash: REAL.transactionHash })
     expect(made).toEqual(REAL)
   })
@@ -308,7 +308,7 @@ describe('looking for transfers', () => {
     const mine = burnLog({ block: HEAD - 9, recipient: SPENDING, amount: 2_500_000n })
     const { provider } = evm({
       logs: [
-        burnLog({ block: HEAD - 1, recipient: 'CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK' }),
+        burnLog({ block: HEAD - 1, recipient: 'CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK' }),
         burnLog({ block: HEAD - 2, domain: 0 }),
         burnLog({ block: HEAD - 3, mintRecipient: `0x${word(OTHER_ACCOUNT)}` }),
         burnLog({ block: HEAD - 4, depositor: OTHER_ACCOUNT }),

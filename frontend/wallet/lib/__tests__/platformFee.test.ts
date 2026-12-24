@@ -122,7 +122,7 @@ describe('fetchPlatformFee', () => {
     ['a negative amount', { amount: '-1', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: TREASURY }],
     ['a non-XLM asset with no issuer', { amount: '0.1', assetCode: 'USDC', assetIssuer: null, destination: TREASURY }],
     ['an issuer that is not an account', { amount: '0.1', assetCode: 'USDC', assetIssuer: 'not-an-address', destination: TREASURY }],
-    ['a contract as the destination', { amount: '0.1', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: 'CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK' }],
+    ['a contract as the destination', { amount: '0.1', assetCode: 'USDC', assetIssuer: USDC_ISSUER, destination: 'CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK' }],
     ['no destination at all', { amount: '0.1', assetCode: 'USDC', assetIssuer: USDC_ISSUER }],
   ])('refuses %s', async (_label, entry) => {
     respondWith({ enabled: true, fees: { USDC: entry } })

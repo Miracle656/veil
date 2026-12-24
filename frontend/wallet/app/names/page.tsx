@@ -651,7 +651,7 @@ export default function NamesPage() {
                     demoMode === 'address' ? 'opacity-100 blur-0' : 'opacity-0 blur-[6px]'
                   }`}
                 >
-                  CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK
+                  CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK
                 </p>
                 <div
                   aria-hidden={demoMode !== 'name'}
@@ -683,7 +683,7 @@ export default function NamesPage() {
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <path d="M20 6 9 17l-5-5" />
                   </svg>
-                  <span className="font-mono text-[14px]">CDUS5S…4MXQHK</span>
+                  <span className="font-mono text-[14px]">CBINQW…KFZWWK</span>
                 </span>
               </div>
             </div>
