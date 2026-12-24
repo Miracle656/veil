@@ -148,10 +148,11 @@ function commandFor({ kind, network, address, asset }: PayRequest, missing: bigi
 }
 
 export function WaysToPay({ done, ...ways }: Ways) {
-  const { request, missing, known, late, unsure } = ways
+  const { request, missing, known, late, unsure, busy } = ways
   const { address, network } = request
+  // Its key keeps it the same part when others come and go above it: whoever is on its link stays there.
   const what = (
-    <section className="veil-point">
+    <section key="what" className="veil-point">
       <h2 className="veil-h3">What is this page?</h2>
       <p className="veil-small">
         Veil is a wallet on Stellar that opens with a passkey. The person who asks you for this payment made this address in their own Veil wallet. Anybody can
@@ -165,15 +166,16 @@ export function WaysToPay({ done, ...ways }: Ways) {
     </section>
   )
   // Not even the whole address: somebody could pay it again. How it ends stands beside the payment.
-  if (done) return what
+  if (done) return <>{what}</>
   // Whoever opens the link again after they paid would find the QR here while the page still looks for the payment.
-  if ((!known && !late) || unsure) {
+  // Nor is it here while a payment is on its way.
+  if ((!known && !late) || unsure || busy) {
     return (
       <>
         <PayWithVeil {...ways} />
         <section className="veil-point">
           <h2 className="veil-h2">Pay from another wallet</h2>
-          <p className="veil-text">The address and its QR come here once this page knows that it was not paid already.</p>
+          <p className="veil-text">The address and its QR come here once this page knows {request.amount === null ? 'what came in so far' : 'that it was not paid already'}.</p>
         </section>
         {what}
       </>
@@ -191,6 +193,7 @@ export function WaysToPay({ done, ...ways }: Ways) {
             ? `By their own code, Stellar Lab, xBull and Albedo can pay an address like this${network === 'mainnet' && request.asset !== 'USDC' && request.asset !== 'EURC' ? ', and Kraken says that it sends XLM to one' : ''}. Another wallet or an exchange may refuse it.`
             : 'Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull and Albedo cannot yet.'}
         </p>
+        {!known && <p className="veil-text"><strong>If you paid it before, do not pay it again.</strong> This page does not know yet whether it was paid.</p>}
         <p className="veil-text">
           {known && missing !== null && missing > 0n && request.asset && <><strong>Send exactly {money(missing, request.asset)}.</strong>{' '}</>}
           Leave the memo empty. If your wallet refuses the address, pay with Veil above, or ask for another way to pay.

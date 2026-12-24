@@ -107,11 +107,12 @@ is closed above the way to the test network. It is gone once there is a list.
 
 **The payer** opens the pay link. They need no wallet and no passkey. The page
 says what is asked for, on which network, and to which address. It turns to Paid
-by itself, and says so to whoever opens the link later. Until it knows that it was not
-paid already, and once it was, it shows no QR, no whole address and no command. Only
-on mainnet, after 10 seconds without an answer, do they come with a warning. One that asks for no amount
-never does: it shows what came in so far and can be paid again, so that nobody takes
-another person's payment for their own. On testnet it has a
+by itself, and says so to whoever opens the link later. Until it knows what came in,
+while a payment from here is on its way, and once it is paid, it shows no QR, no whole
+address and no command. Only on mainnet, after 10 seconds without an answer, do they
+come, with a warning. An address that asks for no amount never turns to Paid: it shows
+what came in so far and can be paid again, so that nobody takes another person's
+payment for their own. On testnet it has a
 button, **Pay with test money**: the page makes a throwaway account with
 Friendbot and pays from it. **Pay with Veil** opens Send with everything filled in, on
 the link's network. Whoever has no wallet there makes one on the way, and comes back to

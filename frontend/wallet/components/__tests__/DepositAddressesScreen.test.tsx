@@ -327,6 +327,8 @@ describe('the list', () => {
       await press(/^Kemi/)
       expectNoWayToPay(made)
       expect(receipt().querySelector('.veil-form__said')!.textContent).toBe('7.5 USDC')
+      // The figure goes by its length, so that a long one is not cut in two between its digits.
+      expect(receipt().style.getPropertyValue('--chars')).toBe('3')
       expect(said(receipt())).toContain('That is 2.5 USDC more than you asked for.')
       expect(within(receipt()).getAllByRole('listitem')).toHaveLength(2)
       expect(said(receipt())).toContain('4.5 USDC')

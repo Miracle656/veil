@@ -100,7 +100,8 @@
 /* One that is paid: a receipt. What it could be paid with again opens under it. */
 .veil-depo-paid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 22px; overflow-wrap: anywhere; }
 .veil-depo-paid > h3:focus { outline: none; }
-.veil-depo-paid[data-long] > .veil-form__said { font-size: 2.5rem; }
+/* As large as a long amount leaves room for: cut in two between its digits it reads as another one. */
+.veil-depo-paid > .veil-form__said { font-size: min(3.5rem, calc((100cqi - 44px) / (var(--chars) * 0.47))); }
 .veil-depo-paid > .veil-depo-in { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .veil-depo-paid > .veil-depo-in > li:last-child { padding-bottom: 12px; }
 .veil-depo-paid__again { justify-self: start; min-height: 44px; margin: -6px 0 -18px; font-size: 0.9375rem; font-weight: 400; color: var(--muted); }

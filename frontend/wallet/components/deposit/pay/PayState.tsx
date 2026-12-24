@@ -288,8 +288,9 @@ export function PayState({ request, payments, test, sent }: {
         name: 'part',
         said: `Part paid. ${rest} is still to come.`,
         part: (
-          <Stage is="check" title="Part paid" amount={figure(came)} unit={request.asset!} go={pay}>
+          <Stage is="check" title="Part paid" amount={figure(came)} unit={request.asset!} go={checked && pay}>
             <p className="veil-text">{rest} of {money(request.amount!, request.asset!)} is still to come.</p>
+            {!checked && <p className="veil-text">This page is still looking, so more may have come in.</p>}
             <CameInList deposits={deposits} network={request.network} own={own} summed />
             <Asked request={request} />
             {small}

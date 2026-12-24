@@ -3,7 +3,7 @@
  * when, and the transaction. Nothing on it can be paid with: whoever sees a QR
  * or a link here could pay twice. `children` is what the owner may do about it.
  */
-import { useId, type ReactNode } from 'react'
+import { useId, type CSSProperties, type ReactNode } from 'react'
 import Link from 'next/link'
 
 import { shortAddress } from '@/components/defi/screen'
@@ -59,7 +59,7 @@ export function Receipt({ address, cameIn, spending, setup, children }: {
   const came = cameIn.totals[address.asset] ?? 0n
   const said = figure(came)
   return (
-    <section aria-labelledby={id} className="veil-depo-paid" data-long={said.length > 10 || undefined}>
+    <section aria-labelledby={id} className="veil-depo-paid" style={{ '--chars': said.length } as CSSProperties}>
       {/* The keyboard is taken here when the button it was on goes (OpenAddress). */}
       <h3 id={id} className="veil-h2" tabIndex={-1}>Paid</h3>
       <p className="veil-form__said">

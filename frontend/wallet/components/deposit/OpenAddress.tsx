@@ -221,7 +221,7 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
         <section aria-labelledby={`${id}-others`} className="veil-depo-open__part">
           <h3 id={`${id}-others`} className="veil-h3">Came in, but not in {address.asset}</h3>
           <p className="veil-small">This came in too. It does not count toward what you asked for.</p>
-          <CameInList deposits={cameIn.others} network={network} all />
+          <CameInList deposits={cameIn.others} network={network} all dated={finished} />
           {cameIn.deposits.length === 0 && toUse}
         </section>
       )}

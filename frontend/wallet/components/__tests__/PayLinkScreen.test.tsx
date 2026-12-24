@@ -146,6 +146,26 @@ describe('what it says first', () => {
     nothingToPayWith()
   })
 
+  // Breaks: somebody who paid it all in two parts pays the second again, because the page has found only the first so far.
+  it('offers to pay the rest only once it has looked to the end', async () => {
+    await open(INVOICE)
+    await read([came(1, 5n * XLM)], { upToDate: false })
+    expect(screen.getByRole('heading', { name: 'Part paid' })).toBeTruthy()
+    expect(screen.getByText(/still looking, so more may have come in/)).toBeTruthy()
+    expect(button(/test money/)).toBeNull()
+    await read([came(1, 5n * XLM)])
+    expect(screen.queryByText(/still looking/)).toBeNull()
+    expect(button('Pay the rest with test money')).toBeTruthy()
+  })
+
+  it('does not say of an address that is made to be paid again that it must not have been paid', async () => {
+    const { container } = await open({ asset: 'XLM' })
+    expect(container.querySelector('[data-qr]')).toBeNull()
+    expect(screen.getByText('The address and its QR come here once this page knows what came in so far.')).toBeTruthy()
+    await read([came(1, 5n * XLM)])
+    expect(container.querySelector('[data-qr]')).toBeTruthy()
+  })
+
   it('goes by the network in the link, whatever the visitor’s own wallet is on', async () => {
     expect(getNetworkName()).toBe('mainnet')
     await open(INVOICE)
@@ -334,12 +354,12 @@ describe('what came in', () => {
     expect(document.activeElement).toBe(document.body)
     // Not even somebody who pressed the button and went on reading elsewhere.
     await press('Pay with test money')
-    const copy = screen.getByRole('button', { name: 'Copy address' })
-    copy.focus()
+    const about = screen.getByRole('link', { name: 'About Veil' })
+    about.focus()
     await payment().done(hashOf(1))
     await read([came(1, 5n * XLM)])
     expect(screen.getByRole('heading', { name: 'Part paid' })).toBeTruthy()
-    expect(document.activeElement).toBe(copy)
+    expect(document.activeElement).toBe(about)
   })
 
   it('says that payments of more than a week ago are not seen', async () => {
@@ -420,12 +440,15 @@ describe('paying with Veil’s own Send', () => {
 
   // Breaks: the test account pays it and the wallet pays it once more.
   it('waits while the page pays with test money', async () => {
-    await open(INVOICE)
+    const { container } = await open(INVOICE)
     await read()
+    expect(container.querySelector('[data-qr]')).toBeTruthy()
     await press('Pay with test money')
     expect(link()).toBeNull()
+    expect(container.querySelector('[data-qr], .veil-address, code')).toBeNull()
     await payment().done(hashOf(5))
     expect(link()).toBeNull()
+    expect(container.querySelector('[data-qr], .veil-address, code')).toBeNull()
     expect((button('Pay with Veil') as HTMLButtonElement).disabled).toBe(true)
   })
 
