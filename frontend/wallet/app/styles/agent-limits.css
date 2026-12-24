@@ -54,7 +54,7 @@
 .veil-assistant h2 { outline: none; }
 .veil-assistant form { display: flex; gap: 8px; }
 .veil-assistant form .input-field { min-width: 0; }
-.veil-assistant__said { display: grid; gap: 12px; font-size: 1rem; line-height: 1.55; }
+.veil-assistant__said { scroll-margin-bottom: 24px; display: grid; gap: 12px; font-size: 1rem; line-height: 1.55; }
 .veil-assistant__said p > span { font-weight: 600; }
 
 /* What you allow. */

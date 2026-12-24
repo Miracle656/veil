@@ -1054,6 +1054,10 @@ function BringIn() {
           })}
         </ol>
       )}
+      {/* Before the EVM wallet is asked anything, both sides are read. */}
+      {underWay && phase === 'idle' && !asking && !unlocking && (
+        <p className="veil-small">Checking your wallet and {(moving?.chain ?? chain).name} first…</p>
+      )}
       {asking && (
         <EvmWait key={asking.ask.what} wallet={asking.wallet} ask={asking.ask} onStop={() => stopAsking.current?.abort()} />
       )}
@@ -1244,15 +1248,15 @@ function BringIn() {
         ) : (
           <>
             <p>
-              Sending starts in an EVM wallet, such as MetaMask, and this browser has none. See one that Veil brought in
-              here on 24 December 2026:
+              Sending starts in an EVM wallet, such as MetaMask, and this browser has none. Here is a transfer that Veil
+              brought in within 10 seconds, on 24 December 2026:
             </p>
             <p className="veil-progress__links">
               <a href={`${BASE_SEPOLIA.explorer}/tx/${EXAMPLE.left}`} target="_blank" rel="noreferrer" className="veil-link">
                 1 USDC leaves Base Sepolia <ArrowUpRight size={18} aria-hidden="true" />
               </a>
               <a href={`https://stellar.expert/explorer/testnet/tx/${EXAMPLE.arrived}`} target="_blank" rel="noreferrer" className="veil-link">
-                0.99987 USDC arrives on Stellar, 10 seconds later <ArrowUpRight size={18} aria-hidden="true" />
+                0.99987 USDC arrives on Stellar <ArrowUpRight size={18} aria-hidden="true" />
               </a>
             </p>
             <p>To send one yourself, open this page in a browser with MetaMask.</p>

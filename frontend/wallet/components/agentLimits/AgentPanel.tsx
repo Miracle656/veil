@@ -5,7 +5,7 @@
  * and comes first where this server runs it, the shops the agent can try to
  * pay, and the list it can try to change. The wallet answers every try.
  */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { Pending } from '@/components/ui/primitives'
 import { AGENT_PAYMENT_XLM, ASSISTANT_QUESTION_CHARS, type AssistantStep, type Shop } from '@/lib/v2/agentLimits'
@@ -212,6 +212,12 @@ export function Assistant({
   const asked = question.trim()
   const usable = ready !== false && x402
 
+  // An answer is read as soon as it comes, so it is brought into the window whole.
+  const said = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (answer?.reply || answer?.error) said.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [answer])
+
   return (
     <div data-testid="assistant" className={`veil-assistant ${usable ? 'is-first' : ''}`}>
       {usable ? <h2 className="veil-h2">Ask Veil&apos;s assistant to shop</h2> : <h3 className="veil-h3">Veil&apos;s assistant</h3>}
@@ -257,7 +263,7 @@ export function Assistant({
       )}
 
       {answer && (
-        <div className="veil-assistant__said" data-testid="assistant-answer">
+        <div ref={said} className="veil-assistant__said" data-testid="assistant-answer">
           <p>
             <span>You: </span>
             {answer.question}
