@@ -1,0 +1,15 @@
+[package]
+name = "veil-account-v2"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "=28.0.0"
+stellar-accounts = { workspace = true }
+stellar-contract-utils = { workspace = true }

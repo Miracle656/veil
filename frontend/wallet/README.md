@@ -17,6 +17,8 @@ Veil uses a **two-account model** on Stellar:
 
 Horizon only works with classic `G...` accounts — Soroban contract addresses (`C...`) cannot be loaded via `loadAccount`. All sends, swaps, and fee payments go through the fee-payer account. The wallet contract is queried separately via Soroban RPC.
 
+The wallet contract is set up the first time something needs it, not at creation. On mainnet, Receive and "Wallet created" show its address, and the Names and Veil-ians top-ups move USDC to it, only once `lib/walletSetup.ts` has read it on Stellar with Veil's own settings for this website. Until then those two screens give the spending address (`G...`) to receive with.
+
 ---
 
 ## Project structure
@@ -43,11 +45,11 @@ frontend/wallet/
 │   ├── TxDetailSheet.tsx      # Bottom sheet — transaction detail overlay
 │   ├── ContactPicker.tsx      # Address book selector modal
 │   ├── QrScanner.tsx          # Camera-based QR code scanner
-│   ├── OnboardingTutorial.tsx # First-run walkthrough overlay
-│   └── WalletProvider.tsx     # React context — wallet address + signer key
+│   └── OnboardingTutorial.tsx # First-run walkthrough overlay
 ├── hooks/
 │   └── useInactivityLock.ts   # 5-minute inactivity timer — redirects to /lock
 ├── lib/
+│   ├── passkeySigner.ts       # Signs for the wallet's contract: the passkey, or the 12 words of a wallet recovered with them (phraseSigner.ts)
 │   ├── passkeyAuth.ts         # Shared WebAuthn biometric gate (used before every tx)
 │   └── txState.ts             # Mid-transaction lock guard (beginTx / endTx)
 └── public/
@@ -111,7 +113,7 @@ Individual asset page. Shows:
 Address book. Save, edit, and delete named Stellar addresses. Used by the Send page's "Choose from contacts" picker.
 
 ### `/lock` — Lock Screen
-Shown after 5 minutes of inactivity. Re-authenticates with the stored passkey credential before restoring the session. Reads `veil_signer_secret` from `localStorage` back into `sessionStorage`.
+Shown after 5 minutes of inactivity. Re-authenticates with the stored passkey credential before restoring the session. Reads `veil_signer_secret` from `localStorage` back into `sessionStorage`. Then it goes back to the page that was opened, with its query, or Home (`lib/unlockReturn.ts`).
 
 ### `/recover` — Recovery
 Guardian recovery flow. Initiates or completes a time-locked key recovery using a designated guardian address.
@@ -131,6 +133,7 @@ App preferences and wallet management.
 | `invisible_wallet_key_id` | `localStorage` | WebAuthn credential ID (base64url) |
 | `veil_signer_secret` | `localStorage` + `sessionStorage` | Fee-payer Ed25519 secret key |
 | `veil_signer_public_key` | `localStorage` | Fee-payer public key |
+| `veil_unlock_return` | `sessionStorage` | The page to go back to after unlocking, used once. The only key the idle lock keeps |
 
 `sessionStorage` is cleared on lock/tab close. `localStorage` persists across sessions. The lock screen restores `veil_signer_secret` from `localStorage` → `sessionStorage` on re-auth.
 
@@ -181,7 +184,7 @@ Set these in Vercel (or `.env.local` for local dev):
 | `NEXT_PUBLIC_SOROBAN_RPC_URL` | Optional testnet Soroban RPC override |
 | `NEXT_PUBLIC_MAINNET_RPC_URL` | Mainnet Soroban RPC provider URL |
 | `NEXT_PUBLIC_WRAITH_URL` | Wraith indexer URL (transfer history) |
-| `NEXT_PUBLIC_AGENT_WS_URL` | Veil Agent WebSocket URL |
+| `NEXT_PUBLIC_AGENT_WS_URL` | Deprecated. The wallet agent uses its own `/api/agent` route; no WebSocket URL is configured. |
 
 ---
 

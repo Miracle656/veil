@@ -99,7 +99,7 @@ describe('PortfolioSummary', () => {
   it('renders a lending bucket priced through the verified SAC key', () => {
     const blendPos: BlendPosition = {
       poolId: 'CPOOL', asset: USDC_MAINNET_SAC,
-      deposited: '100000000', bTokenBalance: '100000000', accruedInterest: '0',
+      deposited: '100000000', bTokenBalance: '100000000',
     }
     const prices = { ['USDC:' + USDC_ISSUER]: 1.0 }
     const portfolio = buildPortfolio([], [blendPos], prices, NOW, { network: 'mainnet' })

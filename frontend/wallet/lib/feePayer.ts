@@ -1,9 +1,11 @@
+import { hkdf } from '@noble/hashes/hkdf.js'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { Keypair } from '@stellar/stellar-sdk'
 import { deriveFeePayerSeedFromPrf, evaluateFeePayerPrf, type PrfEvaluator } from '@veil/prf'
 
 import { deriveFeePayerKeypair } from './deriveFeePayer'
-import { getNetwork } from './network'
-import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { getNetwork, namespaceKey } from './network'
+import { spendingKeyKindSlot, walletLocal, walletSession } from '@/lib/walletStorage'
 
 /**
  * Single accessor for the fee-payer (sponsor) key — the one place the rest of
@@ -25,13 +27,26 @@ import { walletLocal, walletSession } from '@/lib/walletStorage'
  * `veil_feepayer_mode` so a wallet's fee-payer address never changes mid-life:
  * a wallet with an already-persisted secret stays legacy; a brand-new wallet
  * tries PRF and pins whichever mode actually worked.
+ *
+ * That pin is one for both networks, so it can be about the other one's wallet,
+ * or gone after an account was merged there. A key that is stored is therefore
+ * used as it is, whatever is pinned, and never replaced in {@link ensureFeePayer}.
  */
 
+const ADDRESS = 'invisible_wallet_address'
 const KEY_ID = 'invisible_wallet_key_id'
 const SECRET = 'veil_signer_secret'
 const PUBKEY = 'veil_signer_public_key'
 const MODE = 'veil_feepayer_mode'
 const DIAGNOSTICS = 'veil_feepayer_diagnostics'
+
+/**
+ * What app/recover stores as the passkey id of a wallet recovered from its
+ * paper phrase, which has no passkey. Never derive a key from it: the word is
+ * the same for every such wallet, so the key would be too, and anyone could
+ * work it out.
+ */
+export const PHRASE_KEY_ID = 'recovery'
 
 /**
  * How the fee-payer seed is produced.
@@ -48,8 +63,11 @@ const DIAGNOSTICS = 'veil_feepayer_diagnostics'
  *  - **random**    Secure random keypair (Keypair.random()), used for new wallets
  *                  when the authenticator gives no PRF output. The key is never
  *                  derived from public data, matching mobile's fallback.
+ *  - **phrase**    Made from the 12-word recovery phrase by app/recover, for a
+ *                  wallet that has no passkey here. Read back from storage,
+ *                  never derived in this file.
  */
-export type FeePayerMode = 'prf-raw' | 'prf-hkdf' | 'legacy' | 'random'
+export type FeePayerMode = 'prf-raw' | 'prf-hkdf' | 'legacy' | 'random' | 'phrase'
 
 /** Outcome of one candidate's on-chain existence probe (see {@link pickFundedCandidate}). */
 export type FeePayerProbeStatus = 'exists' | 'not-found' | 'network-error' | 'not-probed'
@@ -91,6 +109,11 @@ export type FeePayerDiagnostics = {
 let cached: Keypair | null = null
 let cachedDiagnostics: FeePayerDiagnostics | null = null
 
+const PASSKEY_NOT_USED =
+  'Your passkey was not used, so your spending account is not open yet. Try again and approve it.'
+const PASSKEY_GAVE_NONE =
+  'Your passkey did not give the key of your spending account this time. Try again and approve it. If it still does not, recover your wallet.'
+
 function hasWindow(): boolean {
   return typeof window !== 'undefined'
 }
@@ -101,7 +124,22 @@ export function getFeePayerMode(): FeePayerMode | null {
   const m = localStorage.getItem(MODE)
   // 'prf' is what older builds wrote, and it meant the HKDF variant.
   if (m === 'prf') return 'prf-hkdf'
-  return m === 'prf-raw' || m === 'prf-hkdf' || m === 'legacy' || m === 'random' ? m : null
+  return m === 'prf-raw' || m === 'prf-hkdf' || m === 'legacy' || m === 'random' || m === 'phrase' ? m : null
+}
+
+/**
+ * Whether the pinned mode only describes the other network's wallet. A random
+ * key and a phrase's are always stored, so when this network has none and the
+ * other has, the pin says nothing about this one: its wallet gets a key of its
+ * own. On mainnet only for a wallet being made (`newHere`), or one whose address
+ * is kept here without its key: another that is there may have had such a key,
+ * with money on it, and another in its place would hide that it is gone.
+ */
+function pinIsAboutOther(newHere: boolean): boolean {
+  const mode = getFeePayerMode()
+  const onTestnet = getNetwork().name === 'testnet'
+  return (onTestnet || newHere || madeByPasskey()) && (mode === 'random' || mode === 'phrase')
+    && localStorage.getItem(namespaceKey(SECRET, onTestnet ? 'mainnet' : 'testnet')) !== null
 }
 
 /**
@@ -113,8 +151,17 @@ export function getFeePayerMode(): FeePayerMode | null {
 export function peekFeePayerSecret(): string | null {
   if (cached) return cached.secret()
   if (!hasWindow()) return null
-  return walletSession.getItem(SECRET) || walletLocal.getItem(SECRET)
+  return storedKey()
 }
+
+const storedKey = () => walletSession.getItem(SECRET) || walletLocal.getItem(SECRET)
+
+/**
+ * This network's address is kept here without its key. A random, legacy or
+ * phrase key is always kept with its address, so this one is made by the
+ * passkey, whatever the pin says.
+ */
+const madeByPasskey = () => !storedKey() && walletLocal.getItem(PUBKEY) !== null
 
 /** Convenience: the established fee-payer Keypair, or null. Sync, no prompt. */
 export function peekFeePayerKeypair(): Keypair | null {
@@ -125,6 +172,133 @@ export function peekFeePayerKeypair(): Keypair | null {
   } catch {
     return null
   }
+}
+
+/**
+ * The fee-payer's G… address, as far as this device knows it: the key itself
+ * may still have to be established for the session. Null when there is none.
+ */
+export function peekFeePayerAddress(): string | null {
+  return peekFeePayerKeypair()?.publicKey() ?? (hasWindow() ? walletLocal.getItem(PUBKEY) : null)
+}
+
+/**
+ * How a kept key was made. `phrase-as-typed`: from a recovery phrase before
+ * its spaces were evened out (lib/recovery.ts), so the same words typed plainly
+ * make another.
+ */
+type KeyKind = FeePayerMode | 'phrase-as-typed'
+
+/**
+ * Keep `key` in `store`, and next to it how it was made and which key that is
+ * about. The pinned mode cannot say: it is one for both networks, and another
+ * tab may change it.
+ */
+function keepKey(store: typeof walletSession | typeof walletLocal, key: Keypair, kind: KeyKind): void {
+  store.setItem(SECRET, key.secret())
+  store.setItem(PUBKEY, key.publicKey())
+  store.setItem(spendingKeyKindSlot(), `${kind} ${key.publicKey()}`)
+}
+
+function dropKey(store: typeof walletSession | typeof walletLocal): void {
+  store.removeItem(SECRET)
+  store.removeItem(PUBKEY)
+  store.removeItem(spendingKeyKindSlot())
+}
+
+/**
+ * The spending account that USDC from another chain may be sent to
+ * (docs/CCTP_DEPOSIT.md): one this browser can sign for now, with a key that
+ * can be had again. Null when there is none. By how its key was made:
+ *
+ *  - **prf-raw**   yes, once the key is here: the passkey makes it again, here
+ *                  and in the phone app.
+ *  - **phrase**    yes: the recovery phrase makes it again.
+ *  - **prf-hkdf**  no: the passkey makes it too, but a browser that has no mode
+ *                  pinned looks for the prf-raw account first and stops there.
+ *  - **random**    no: its only copy is in this browser.
+ *  - **legacy**    no: its key is not bound to the passkey, so it is for fees.
+ *
+ * How it was made is read next to the key itself, in this network's slot. A key
+ * without that, or with that of another key, is not used.
+ */
+export function keepableSpendingAccount(): string | null {
+  if (!hasWindow()) return null
+  const keyId = walletLocal.getItem(KEY_ID)
+  const store = walletSession.getItem(SECRET) ? walletSession : walletLocal
+  const secret = store.getItem(SECRET)
+  if (!keyId || !secret) return null
+  const kind: KeyKind = keyId === PHRASE_KEY_ID ? 'phrase' : 'prf-raw'
+  try {
+    const account = Keypair.fromSecret(secret).publicKey()
+    return store.getItem(spendingKeyKindSlot()) === `${kind} ${account}` ? account : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the key in `store` is random, so that neither the passkey nor the 12
+ * words make it again. Null when that cannot be told. The note beside the key
+ * says it. A key kept before there were notes is compared: the passkey's id
+ * makes the legacy one, and what the passkey makes is never in localStorage.
+ */
+function isRandom(store: typeof walletSession | typeof walletLocal): boolean | null {
+  const secret = store.getItem(SECRET)
+  if (!secret) return false
+  try {
+    const account = Keypair.fromSecret(secret).publicKey()
+    const [kind, about] = store.getItem(spendingKeyKindSlot())?.split(' ') ?? []
+    if (about === account) return kind === 'random'
+    const keyId = walletLocal.getItem(KEY_ID)
+    if (!keyId) return null
+    return keyId !== PHRASE_KEY_ID && walletLocal.getItem(SECRET) === secret && account !== legacyAddress(keyId)
+  } catch {
+    return false
+  }
+}
+
+/** The address {@link deriveFeePayerKeypair} gives for a passkey id, without waiting, so a screen can ask while it draws. */
+function legacyAddress(keyId: string): string {
+  const id = new Uint8Array(Buffer.from(keyId.replace(/-/g, '+').replace(/_/g, '/'), 'base64'))
+  const utf8 = (text: string) => new Uint8Array(Buffer.from(text, 'utf8'))
+  return Keypair.fromRawEd25519Seed(Buffer.from(hkdf(sha256, id, utf8('veil:feepayer:salt:v1'), utf8('veil:feepayer:ed25519:v1'), 32))).publicKey()
+}
+
+/** Said of a random key wherever {@link spendingKeyOnlyHere} matters: on Home, and before money is lent on mainnet. */
+export const KEY_ONLY_HERE =
+  'The key to your spending account is kept only in this browser. If its data is cleared, what is in that account, and what you have lent, cannot be reached.'
+
+/** The same of a tab that still holds a key after the browser has lost the rest of the wallet. */
+const KEY_ONLY_IN_TAB =
+  'This browser has lost part of your wallet, and the key to your spending account may now be only in this tab. Move what is in that account to another one before you close this tab or Veil locks.'
+
+/** Whether the only copy of the spending key is, or may be, the one in this browser. It goes by the key itself, whatever mode is pinned. */
+export function spendingKeyOnlyHere(): boolean {
+  return hasWindow() && isRandom(walletSession.getItem(SECRET) ? walletSession : walletLocal) !== false
+}
+
+/** What to say when {@link spendingKeyOnlyHere}. */
+export const keyOnlyHereText = () => (walletLocal.getItem(SECRET) === storedKey() ? KEY_ONLY_HERE : KEY_ONLY_IN_TAB)
+
+/** Whether this wallet was recovered from its 12 words, and so has no passkey here to approve with. */
+export function hasNoPasskeyHere(): boolean {
+  return hasWindow() && walletLocal.getItem(KEY_ID) === PHRASE_KEY_ID
+}
+
+/** Said of such a wallet before the buttons that put money in or take it out, as each asks for the passkey. */
+export const NO_PASSKEY_HERE =
+  'This wallet was recovered from its 12 words and has no passkey here, so it cannot put money in or take it out yet.'
+
+/**
+ * Whether the spending account is not known here until the passkey has been
+ * used: this browser has the wallet's passkey, and neither the key nor its
+ * address. False when a passkey would not bring the key back either.
+ */
+export function needsPasskeyForSpending(): boolean {
+  if (!hasWindow() || storedKey() || walletLocal.getItem(PUBKEY)) return false
+  const keyId = walletLocal.getItem(KEY_ID)
+  return !!keyId && keyId !== PHRASE_KEY_ID && !['random', 'phrase'].includes(getFeePayerMode() ?? '')
 }
 
 /**
@@ -177,9 +351,10 @@ export function formatFeePayerDiagnostics(diagnostics: FeePayerDiagnostics): str
  * session. Call this at session entry points (wallet create, recover, unlock,
  * dashboard mount) so later synchronous {@link peekFeePayerSecret} reads succeed.
  *
- * On any PRF failure (unsupported authenticator, cancelled ceremony, error) it
- * falls back to the legacy credential-ID derivation, so it never leaves the
- * caller without a key on a device that worked before.
+ * A wallet that is being made now always gets a key. For any other, there is
+ * none, rather than the wrong one, when the passkey was not used or Stellar
+ * cannot say which account it had: null for a passive call, and an error that
+ * says why after a tap.
  *
  * @param evaluator injectable PRF ceremony, for tests / non-browser platforms.
  */
@@ -194,13 +369,19 @@ export async function ensureFeePayer(
      * "Set up fee-payer" to ask properly.
      */
     passive?: boolean
+    /** True when this network's wallet is being made now, so it cannot have had a key before. */
+    newHere?: boolean
   } = {},
 ): Promise<Keypair | null> {
-  if (cached) return cached
-  if (!hasWindow()) return null
+  if (!hasWindow()) return cached
+  // The idle lock empties the session and not this memory, and another tab may have opened another wallet meanwhile.
+  // Only the key that is stored now is the wallet's. Any other is dropped, and the key is made or read again.
+  if (cached && storedKey() === cached.secret()) return cached
+  cached = null
 
-  const pinned = getFeePayerMode()
   const existing = peekFeePayerSecret()
+  const aboutOther = !existing && pinIsAboutOther(options.newHere === true)
+  const pinned = aboutOther ? null : getFeePayerMode()
 
   // Fast path: the session already holds a secret under a pinned mode → reuse it
   // with no prompt. Still records a diagnostics entry (unless one from a fuller
@@ -223,15 +404,20 @@ export async function ensureFeePayer(
   }
 
   const credentialId = walletLocal.getItem(KEY_ID)
-  if (!credentialId) {
-    // No passkey registered yet — best-effort from any persisted secret.
-    cached = existing ? Keypair.fromSecret(existing) : null
+  const stored = existing ? Keypair.fromSecret(existing) : null
+  if (!credentialId || credentialId === PHRASE_KEY_ID || (stored && stored.publicKey() !== legacyAddress(credentialId))) {
+    // No passkey to derive a key from: none is registered yet, or the wallet
+    // came back from its phrase. The persisted secret is the only right one,
+    // and without it the answer is no key, not another. The same for a stored
+    // key that is not the legacy one: its mode went with the other network's
+    // wallet, and it may be the only copy.
+    cached = stored
     return cached
   }
 
-  // A persisted secret with no pinned mode is a wallet from before modes
-  // existed: it is legacy by definition, and its G-address may be funded. Treat
-  // it as pinned so no PRF ceremony runs and the address cannot move.
+  // The legacy key with no pinned mode is a wallet from before modes existed,
+  // and its G-address may be funded. Treat it as pinned so no PRF ceremony runs
+  // and the address cannot move.
   const effectiveMode: FeePayerMode | null = pinned ?? (existing ? 'legacy' : null)
 
   const candidates: Array<{ mode: FeePayerMode; kp: Keypair }> = []
@@ -274,6 +460,7 @@ export async function ensureFeePayer(
   let chosen: { mode: FeePayerMode; kp: Keypair }
   let probed = false
   let probeResults: FeePayerCandidateResult[] | null = null
+  let unsure = false
 
   if (effectiveMode) {
     if (effectiveMode === 'random' && existing) {
@@ -297,11 +484,40 @@ export async function ensureFeePayer(
       }
       chosen = pinnedCandidate
     }
+  } else if (aboutOther && !options.newHere && getNetwork().name === 'mainnet') {
+    // Only the address that is kept here spoke against the pin, so only its own
+    // key will do, whichever of the passkey's accounts Stellar has.
+    const own = candidates.find((c) => c.kp.publicKey() === walletLocal.getItem(PUBKEY))
+    if (own) {
+      chosen = own
+    } else if (options.passive || prfOutcome === 'success') {
+      // Not asked properly yet, or this passkey does not make that one. Then
+      // its key was another, and it is gone, as the pin says.
+      return null
+    } else {
+      throw new Error(prfOutcome === 'error' ? PASSKEY_NOT_USED : PASSKEY_GAVE_NONE)
+    }
   } else {
     probed = true
     const picked = await pickFundedCandidate(candidates)
     probeResults = picked.results
-    if (picked.chosen) {
+    unsure = !options.newHere && probeResults.some((r) => r.status === 'network-error')
+    if (unsure) {
+      // Stellar did not say whether one of the accounts this passkey may have
+      // is there. Another one would be empty, and pinning it would keep the
+      // wallet on it, so its money would look gone. No key is better, until
+      // Stellar answers, than any but the one of the address that is kept here.
+      // A wallet that is being made now cannot have had one.
+      // Not the legacy one: its key is stored for good, which would settle it.
+      const kept = candidates.find((c) => c.mode !== 'legacy' && c.kp.publicKey() === walletLocal.getItem(PUBKEY))
+      if (kept) {
+        chosen = kept
+      } else if (options.passive) {
+        return null
+      } else {
+        throw new Error('Veil could not reach Stellar. Check your connection and try again.')
+      }
+    } else if (picked.chosen) {
       // An existing funded account was found on-chain (e.g. legacy or PRF variant).
       // Honour the existing account so no user funds or trustlines are stranded.
       chosen = picked.chosen
@@ -313,28 +529,38 @@ export async function ensureFeePayer(
       const prfCandidate = candidates.find((c) => c.mode === 'prf-raw' || c.mode === 'prf-hkdf')
       if (prfCandidate) {
         chosen = prfCandidate
-      } else if (prfOutcome === 'error' && options.passive) {
+      } else if (options.passive && (prfOutcome === 'error' || madeByPasskey())) {
         // The passkey was asked while the page was loading and the browser
         // refused, as iOS Safari always does without a tap. That says nothing
         // about whether this passkey can do PRF, so it is not a reason to give
         // the wallet a random key that lives only in this browser's storage.
         // Leave it unset; the "Set up fee-payer" tap asks again properly.
         return null
+      } else if (!options.newHere && (prfOutcome === 'error' || madeByPasskey())) {
+        // The same after a tap: the prompt was closed, or it failed. This wallet
+        // may well have the account that its passkey makes, and a random key in
+        // its place would show an empty one. A passkey that cannot make one
+        // answers without it, which is no error, unless it made one before.
+        throw new Error(prfOutcome === 'error' ? PASSKEY_NOT_USED : PASSKEY_GAVE_NONE)
       } else {
         chosen = { mode: 'random', kp: Keypair.random() }
       }
     }
   }
 
+  // The passkey and the network took a while, and another tab may have stored a key meanwhile.
+  const now = storedKey()
+  if (now && now !== existing) return ensureFeePayer(evaluator, options)
+
   cached = chosen.kp
-  localStorage.setItem(MODE, chosen.mode)
-  walletSession.setItem(SECRET, chosen.kp.secret())
-  walletSession.setItem(PUBKEY, chosen.kp.publicKey())
+  // One pin serves both networks. When they differ it is mainnet's: testnet's key is found without it.
+  // None is set while Stellar cannot say which account it is, so the next time asks again.
+  if (!unsure && (!aboutOther || getNetwork().name === 'mainnet')) localStorage.setItem(MODE, chosen.mode)
+  keepKey(walletSession, chosen.kp, chosen.mode)
   // Only the legacy and random variants cannot be re-derived purely from the passkey,
   // so they are persisted in localStorage; PRF seeds stay session-scoped (ADR 0003, C3).
   if (chosen.mode === 'legacy' || chosen.mode === 'random') {
-    walletLocal.setItem(SECRET, chosen.kp.secret())
-    walletLocal.setItem(PUBKEY, chosen.kp.publicKey())
+    keepKey(walletLocal, chosen.kp, chosen.mode)
   }
 
   const finalCandidates: FeePayerCandidateResult[] = probeResults
@@ -355,6 +581,38 @@ export async function ensureFeePayer(
   })
 
   return chosen.kp
+}
+
+/**
+ * Make way for the wallet being recovered. Call it before that one is stored.
+ * What another wallet left goes. When `address` is the wallet that is already
+ * here, a random key stays, as it has no other copy, and so does the pinned
+ * mode, which the other network goes by too. Returns whether the key stayed.
+ */
+export function makeWayFor(address: string): boolean {
+  // So does the key of another wallet's 12 words, wherever a copy of it is (lib/phraseSigner.ts).
+  for (const s of [walletSession, walletLocal]) s.removeItem('invisible_wallet_recovery_private_key')
+  const store = [walletLocal, walletSession].find((s) => s.getItem(ADDRESS) === address && isRandom(s))
+  if (!store) {
+    resetFeePayer()
+    return false
+  }
+  cached = Keypair.fromSecret(store.getItem(SECRET)!)
+  for (const s of [walletSession, walletLocal]) keepKey(s, cached, 'random')
+  return true
+}
+
+/**
+ * Take the spending key made from a wallet's recovery phrase, in place of
+ * whatever another wallet left on this device. Kept in localStorage, as there
+ * is no passkey to derive it from again. `asTyped`: it is the one the phrase
+ * gave before its spaces were evened out (phraseSpendingKey in lib/recovery.ts).
+ */
+export function adoptPhraseFeePayer(key: Keypair, { asTyped = false } = {}): void {
+  resetFeePayer()
+  cached = key
+  localStorage.setItem(MODE, 'phrase' satisfies FeePayerMode)
+  for (const store of [walletSession, walletLocal]) keepKey(store, key, asTyped ? 'phrase-as-typed' : 'phrase')
 }
 
 /** What a retry did, or why it could not. */
@@ -398,7 +656,7 @@ export async function retryPrfFeePayer(evaluator?: PrfEvaluator): Promise<PrfRet
   }
 
   const credentialId = walletLocal.getItem(KEY_ID)
-  if (!credentialId) {
+  if (!credentialId || credentialId === PHRASE_KEY_ID) {
     return { ok: false, reason: 'no-passkey', message: 'No passkey is registered in this browser.' }
   }
 
@@ -443,6 +701,7 @@ export async function retryPrfFeePayer(evaluator?: PrfEvaluator): Promise<PrfRet
     if (key.publicKey() === current.publicKey()) {
       // Nothing to move; just record the mode so the ceremony is not repeated.
       localStorage.setItem(MODE, mode)
+      keepKey(walletSession, key, mode)
       return { ok: true, mode, publicKey: key.publicKey(), previousPublicKey: current.publicKey() }
     }
   }
@@ -495,12 +754,10 @@ export async function retryPrfFeePayer(evaluator?: PrfEvaluator): Promise<PrfRet
 
   cached = derived
   localStorage.setItem(MODE, adoptedMode)
-  walletSession.setItem(SECRET, derived.secret())
-  walletSession.setItem(PUBKEY, derived.publicKey())
+  keepKey(walletSession, derived, adoptedMode)
   // A PRF seed is re-derivable from the passkey, so it must not be left in
   // localStorage the way the random key it replaces was (ADR 0003, C3).
-  walletLocal.removeItem(SECRET)
-  walletLocal.removeItem(PUBKEY)
+  dropKey(walletLocal)
 
   setDiagnostics({
     at: new Date().toISOString(),
@@ -567,7 +824,8 @@ async function pickFundedCandidate(
         results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: 'exists' })
         chosen = candidate
       } else {
-        results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: 'not-found' })
+        // Only a 404 says that the account is not there. Asked too often (429) or a fault says nothing about it.
+        results.push({ mode: candidate.mode, publicKey: candidate.kp.publicKey(), status: res.status === 404 ? 'not-found' : 'network-error' })
       }
     } catch {
       // Network trouble — try the next rather than claiming this one is absent.
@@ -587,8 +845,7 @@ async function pickFundedCandidate(
 export function clearFeePayer(): void {
   cached = null
   if (!hasWindow()) return
-  walletSession.removeItem(SECRET)
-  walletSession.removeItem(PUBKEY)
+  dropKey(walletSession)
 }
 
 /**
@@ -599,10 +856,8 @@ export function resetFeePayer(): void {
   cached = null
   cachedDiagnostics = null
   if (!hasWindow()) return
-  walletSession.removeItem(SECRET)
-  walletSession.removeItem(PUBKEY)
+  dropKey(walletSession)
   walletSession.removeItem(DIAGNOSTICS)
-  walletLocal.removeItem(SECRET)
-  walletLocal.removeItem(PUBKEY)
+  dropKey(walletLocal)
   localStorage.removeItem(MODE)
 }

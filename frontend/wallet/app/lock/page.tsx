@@ -1,24 +1,32 @@
 'use client'
 
 import { NetworkSwitcher } from '@/components/NetworkSwitcher'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { LockKeyhole, Fingerprint, AlertCircle } from 'lucide-react'
+import { CreateWallet } from '@/components/CreateWallet'
+import { Shout } from '@/components/defi/Shout'
+import { Front } from '@/components/ui/Front'
 import { computeWalletAddress, useInvisibleWallet } from '@veil/sdk'
 import { ensureFeePayer } from '@/lib/feePayer'
 import { FEE_PAYER_PRF_SALT, type PrfEvaluator } from '@veil/prf'
-import { getNetwork, getNetworkName, walletConfig } from '@/lib/network'
-import { adoptPasskeyFromOtherNetwork, walletLocal, walletSession } from '@/lib/walletStorage'
+import { NETWORKS, getNetwork, getNetworkName, walletConfig } from '@/lib/network'
+import { fillTestAccount } from '@/lib/testMoney'
+import { adoptPasskeyFromOtherNetwork, hasWalletHere, hasWalletOnOther, openingMakesWallet, walletLocal, walletSession } from '@/lib/walletStorage'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { peekUnlockReturn, takeUnlockReturn } from '@/lib/unlockReturn'
+import { money } from '@/components/deposit/words'
+import { readHandOver, toPay } from '@/lib/depositToPay'
 
 /**
- * The active network's wallet address for a stored passkey public key, or null.
+ * The wallet address for a stored passkey public key, or null: the active network's, unless another is asked for.
  *
  * Accepts the 65-byte uncompressed key as hex or base64, since both encodings
  * have been written to this slot over time; anything else is treated as absent
  * rather than guessed at.
  */
-function deriveAddressForActiveNetwork(stored: string | null): string | null {
+function deriveAddress(stored: string | null, net = getNetwork()): string | null {
   if (!stored) return null
   let bytes: Uint8Array | null = null
   const trimmed = stored.trim()
@@ -33,13 +41,55 @@ function deriveAddressForActiveNetwork(stored: string | null): string | null {
     }
   }
   if (!bytes || bytes.length !== 65 || bytes[0] !== 0x04) return null
-  const net = getNetwork()
   if (!net.factoryContractId) return null
   try {
     return computeWalletAddress(net.factoryContractId, bytes, net.networkPassphrase)
   } catch {
     return null
   }
+}
+
+/** What this browser's storage has, read once: opening or making a wallet here changes it. */
+interface Here {
+  /** There is a wallet to unlock. */
+  wallet: boolean
+  /** Unlocking makes it, with the other network's passkey. */
+  makes: boolean
+  /** The other network has a wallet here too, which stays as it is. */
+  other: boolean
+}
+
+/**
+ * Which wallet the button opens, and which money is in it. The two networks'
+ * wallets open with one passkey, so a person who came by "Try it with test
+ * money", or back from it, is told which one this is.
+ */
+function whichWallet({ wallet, makes, other }: Here): string {
+  if (getNetworkName() === 'testnet') {
+    const mainnetStays = 'Your mainnet wallet stays as it is.'
+    if (!wallet) {
+      return other
+        ? `There is no test wallet in this browser yet. It takes a passkey and a few seconds, and Veil fills it with test money, which has no value. ${mainnetStays}`
+        : 'There is no wallet in this browser yet. It takes a passkey and a few seconds. This one is on testnet: Veil fills it with test money, which has no value.'
+    }
+    if (makes) return `This makes a test wallet with the passkey you already have. Veil fills it with test money, which has no value. ${mainnetStays}`
+    return `This opens your test wallet. Test money has no value.${other ? ` ${mainnetStays}` : ''}`
+  }
+  if (!wallet) return 'There is no wallet in this browser yet. It takes a passkey and a few seconds. There is no seed phrase to write down.'
+  if (makes) return 'You have no mainnet wallet in this browser yet. This makes one with the passkey you already have. It is for real money. Your test wallet stays as it is.'
+  return 'Use your passkey to open it. Veil also locks itself after a while with no activity.'
+}
+
+/** Said to somebody who was sent here in the middle of a payment, which waits for them. */
+function whatWaits(): string | null {
+  const page = peekUnlockReturn()
+  if (!page?.startsWith('/send?')) return null
+  const query = new URLSearchParams(page.slice('/send?'.length))
+  if (!query.get('to')) return null
+  const request = readHandOver(query)
+  if (request && !request.ok) return null
+  const asks = request && toPay(request)
+  return `Then you come back to your payment${asks ? ` of ${money(asks, request.asset!)}` : ''}.`
 }
 
 // ── Lock screen ───────────────────────────────────────────────────────────────
@@ -50,10 +100,20 @@ export default function LockPage() {
 
   const [error, setError]           = useState<string | null>(null)
   const [isUnlocking, setIsUnlocking] = useState(false)
+  /** The passkey's id is gone from this browser, and only recovering brings the wallet back. */
+  const [lost, setLost] = useState(false)
+  /** Null until this browser's storage was read. */
+  const [here, setHere] = useState<Here | null>(null)
+  useEffect(() => setHere({ wallet: hasWalletHere(), makes: openingMakesWallet(), other: hasWalletOnOther() }), [])
+  const [waits, setWaits] = useState<string | null>(null)
+  useEffect(() => setWaits(whatWaits()), [])
+  const makes = here?.makes === true
+  const back = waits && <span className="mt-3 block font-semibold">{waits}</span>
 
   const handleUnlock = useCallback(async () => {
     setError(null)
     setIsUnlocking(true)
+    let unlocked = false
 
     try {
       // Step 1 — Require a real WebAuthn biometric assertion.
@@ -67,7 +127,8 @@ export default function LockPage() {
 
       const keyId = walletLocal.getItem('invisible_wallet_key_id')
       if (!keyId) {
-        setError('No passkey is saved in this browser yet. Create a wallet to set one up.')
+        setError('This browser no longer has the passkey of your wallet.')
+        setLost(true)
         return
       }
 
@@ -101,10 +162,9 @@ export default function LockPage() {
           }
         )?.prf?.results?.first
         if (prfFirst) {
-          const bytes =
-            prfFirst instanceof ArrayBuffer
-              ? new Uint8Array(prfFirst)
-              : new Uint8Array((prfFirst as ArrayBufferView).buffer)
+          const bytes = ArrayBuffer.isView(prfFirst)
+            ? new Uint8Array(prfFirst.buffer, prfFirst.byteOffset, prfFirst.byteLength)
+            : new Uint8Array(prfFirst)
           prfEvaluator = async () => bytes
         }
       }
@@ -119,16 +179,25 @@ export default function LockPage() {
       // the factory, the network and the passkey's public key, and the
       // assertion above already proved this person holds that passkey — so the
       // derived address is theirs whether or not the contract exists yet.
+      //
+      // One that is stored comes first, always. login() gives null too when
+      // Stellar did not answer, and the address of a wallet that came back with
+      // its 12 words, or with a second passkey, is not the one its key here
+      // gives: working it out again put another wallet in its place.
+      const publicKey = walletLocal.getItem('invisible_wallet_public_key')
       if (!sessionAddress) {
-        const derived = deriveAddressForActiveNetwork(
-          walletLocal.getItem('invisible_wallet_public_key'),
-        )
+        const kept = walletLocal.getItem('invisible_wallet_address')
+        // Except one that cannot be on this network: the other's, which the
+        // one-time move to storage per network could leave here.
+        const other = NETWORKS[getNetworkName() === 'mainnet' ? 'testnet' : 'mainnet']
+        if (kept !== deriveAddress(publicKey, other)) sessionAddress = kept
+      }
+      if (!sessionAddress) {
+        const derived = deriveAddress(publicKey)
         if (derived) {
           const onChain = await wallet.login({ walletAddress: derived })
           sessionAddress = onChain?.walletAddress ?? derived
           walletLocal.setItem('invisible_wallet_address', sessionAddress)
-        } else {
-          sessionAddress = walletLocal.getItem('invisible_wallet_address')
         }
       }
 
@@ -172,95 +241,55 @@ export default function LockPage() {
       // sessionStorage only — nothing plaintext is restored to localStorage, so
       // the lock actually protects the key at rest (ADR 0003, C3). Legacy wallets
       // restore from localStorage without a prompt. Best-effort — a failure here
-      // must not block entry to the dashboard.
-      await ensureFeePayer(prfEvaluator).catch(() => null)
+      // must not block entry to the wallet.
+      const payer = await ensureFeePayer(prfEvaluator, { newHere: makes }).catch(() => null)
+      // A mainnet wallet's passkey opens a testnet wallet here too, which has nothing in it the first time.
+      if (payer) await fillTestAccount(payer.publicKey())
 
-      router.replace('/dashboard')
+      // Back to the page that was opened, or Home. The page is given once, so
+      // the button stays busy until this screen is left.
+      unlocked = true
+      router.replace(takeUnlockReturn() ?? '/dashboard')
 
     } catch (err: unknown) {
-      setError(passkeyErrorMessage(err))
+      setError(
+        isPasskeyCancellation(err)
+          ? `Your passkey was not used, so the wallet ${makes ? 'was not made' : 'is still locked'}. Try again.`
+          : passkeyErrorMessage(err),
+      )
     } finally {
-      setIsUnlocking(false)
+      if (!unlocked) setIsUnlocking(false)
     }
-  }, [wallet, router])
+  }, [wallet, router, makes])
+
+  const busy = isUnlocking || wallet.isPending
+
+  if (!here?.wallet) {
+    return (
+      <Front action={<NetworkSwitcher className="w-[212px]" />}>
+        {here && <CreateWallet short title={<Shout lines={['Make your', 'wallet *']} thing="card" />} lead={<>{whichWallet(here)}{back}</>} />}
+      </Front>
+    )
+  }
 
   return (
-    <div
-      className="wallet-shell"
-      style={{ justifyContent: 'center', alignItems: 'center', padding: '2rem 1.25rem' }}
-    >
-      <div style={{ maxWidth: 400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2.5rem' }}>
-        {/* The switcher must sit inside a landmark (axe "region" rule), so it
-            lives inside the main below rather than above it. */}
-
-        <header style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'center' }}>
-           {/* Veil wordmark — Anton ALL CAPS per Stellar brand manual */}
-        <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '2rem', letterSpacing: '0.08em', color: 'var(--gold)', userSelect: 'none' }}>
-          VEIL
-        </span>
-        </header>
-       
-        <main style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: '2rem 1.25rem' }}>
-        <div style={{ width: '100%', maxWidth: 260, margin: '0 auto 1.75rem' }}>
-          <NetworkSwitcher />
-        </div>
-        {/* Lock card */}
-        <div
-          className="card"
-          style={{ maxWidth:400, width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2.5rem'}}
-        >
-          {/* Lock icon */}
-          <div style={{
-            width: 64, height: 64, borderRadius: '50%',
-            background: 'var(--surface-md)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <LockKeyhole size={28} color="rgba(246,247,248,0.6)" strokeWidth={1.5} />
-          </div>
-
-          {/* Copy — heading uses Lora SemiBold Italic per brand */}
-          <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.375rem' }}>
-            <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem', color: 'var(--off-white)' }}>
-              Wallet locked
-            </h1>
-            <p className='text-muted'>
-              Your session was locked after a period of inactivity.
-              <br />
-              Verify your identity to continue.
-            </p>
-          </div>
-
-          {/* Error state */}
-          {error && (
-            <div style={{
-              width: '100%', display: 'flex', alignItems: 'flex-start', gap: '0.625rem',
-              borderRadius: 12, background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.20)',
-              padding: '0.75rem 1rem',
-            }}>
-              <AlertCircle size={16} color="rgba(252,165,165,1)" strokeWidth={1.5} style={{ flexShrink: 0, marginTop: 2 }} />
-              <p style={{ fontSize: '0.875rem', color: 'rgba(252,165,165,1)', lineHeight: 1.4 }}>{error}</p>
-            </div>
-          )}
-
-          {/* Unlock button — .btn-gold from globals.css */}
-          <button
-            type="button"
-            onClick={handleUnlock}
-            disabled={isUnlocking || wallet.isPending}
-            className="btn-gold"
-          >
-            <Fingerprint size={20} strokeWidth={1.5} />
-            {isUnlocking || wallet.isPending ? 'Verifying…' : 'Unlock with passkey'}
-          </button>
-
-          {/* Subtle hint */}
-          <p style={{ fontSize: '0.75rem', color: 'var(--color-muted)', textAlign: 'center' }}>
-            Your biometric is your key — no password needed.
+    <Front action={<NetworkSwitcher className="w-[212px]" />}>
+      <div className="veil-open" data-short>
+        <Shout lines={[makes ? 'Make your' : 'Unlock your', 'wallet *']} thing="card" />
+        {/* This screen is both the way back in after the inactivity lock and the
+            first one for anyone returning with a wallet, so it does not claim
+            either reason. */}
+        <p className="veil-lead">{whichWallet(here)}{back}</p>
+        <button type="button" onClick={handleUnlock} disabled={busy} className="veil-btn">
+          {busy ? (makes ? 'Making it…' : 'Verifying…') : makes ? 'Make it with my passkey' : 'Unlock with passkey'}
+        </button>
+        {error && (
+          <p role="alert" className="veil-error">
+            {error}
+            {lost && <> <Link href="/recover" className="veil-inline">Recover your wallet</Link></>}
           </p>
-        </div>
-        </main>
+        )}
       </div>
-    </div>
+    </Front>
   )
 }
-

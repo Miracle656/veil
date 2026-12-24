@@ -22,6 +22,7 @@ import { ensureFeePayer, getFeePayerMode, peekFeePayerSecret } from './feePayer'
 import { getNetworkName } from './network'
 import { buildSignAuthEntry } from './passkeySigner'
 import { walletLocal, walletSession } from './walletStorage'
+import { wraithBase, wraithReady } from './wraithBase'
 
 const TIMEOUT_MS = 30_000
 
@@ -82,7 +83,8 @@ export class DiscordLinkError extends Error {
 }
 
 async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const base = (process.env.NEXT_PUBLIC_WRAITH_URL ?? '').replace(/\/+$/, '')
+  await wraithReady()
+  const base = wraithBase()
   if (!base) throw new DiscordLinkError('Discord linking is not available here.', 'not_configured')
 
   const controller = new AbortController()
@@ -198,6 +200,29 @@ export interface LinkResult {
   roles: string[]
   incomplete: boolean
   inServer: boolean
+}
+
+export type LinkScreen =
+  | 'loading'
+  | 'success'
+  | 'no-wallet'
+  | 'wrong-network'
+  | 'confirm'
+  | 'code'
+
+/** Select the page screen without performing side effects. */
+export function linkScreen(state: {
+  accounts: LinkableAccounts | undefined
+  result: LinkResult | null
+  info: LinkCodeInfo | null
+  onMainnet: boolean
+}): LinkScreen {
+  if (!state.accounts) return 'loading'
+  if (state.result) return 'success'
+  if (!state.accounts.wallet && !state.accounts.spending) return 'no-wallet'
+  if (!state.onMainnet) return 'wrong-network'
+  if (state.info) return 'confirm'
+  return 'code'
 }
 
 /** Null means the passkey prompt was dismissed: nothing was sent. */

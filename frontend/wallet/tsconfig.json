@@ -33,8 +33,20 @@
       "@veil/sdk": [
         "../../sdk/src/index"
       ],
+      "@veil/v2": [
+        "../../sdk/src/v2/index"
+      ],
       "@veil/agent-core": [
         "../../packages/agent/src/handler"
+      ],
+      "@veil/agent/assets": [
+        "../../packages/agent/src/assets"
+      ],
+      "@veil/agent-auth": [
+        "../../packages/agent/src/auth"
+      ],
+      "@veil/agent-login": [
+        "../../packages/agent/src/agentLogin"
       ],
       "@veil/agent-llm": [
         "../../packages/agent/src/llm"
@@ -47,6 +59,12 @@
       ],
       "@veil/utils": [
         "../../sdk/src/utils"
+      ],
+      "@veil/testnet-fees": [
+        "../../sdk/src/testnetFees"
+      ],
+      "@veil/muxed-contract": [
+        "../../sdk/src/muxedContract"
       ],
       "@veil/recovery": [
         "../../sdk/src/recovery/sep30"

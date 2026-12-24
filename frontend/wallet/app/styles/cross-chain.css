@@ -1,0 +1,118 @@
+/* Bring in USDC (app/receive/other-chain/page.tsx). */
+
+/* The EVM wallet the money comes from, and what it holds. */
+.veil-crossing__held { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 0.9375rem; color: var(--muted); }
+.veil-crossing__held > span:first-child { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
+.veil-crossing__other { min-height: 44px; margin-top: 6px; }
+
+/* The same on the check before it is sent. */
+.veil-form__aside.veil-crossing__payer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; margin-top: 4px; }
+
+/* The address to look for in the app, on a line of its own. */
+.veil-crossing__same { display: block; margin-top: 6px; font-size: 1.125rem; font-weight: 600; }
+
+/* An EVM wallet's own picture (components/defi/EvmWallets.tsx). */
+.veil-evmicon { flex-shrink: 0; border-radius: 22%; object-fit: contain; }
+.veil-evmicon:not(img) { display: grid; place-items: center; color: var(--muted); }
+
+/* What the EVM wallet is waiting for the person to do. */
+.veil-evmwait { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 14px; justify-self: stretch; font-size: 1rem; line-height: 1.5; }
+.veil-evmwait > button { grid-column: 2; justify-self: start; }
+
+/* The stops, one under another. The stretch a transfer has crossed is solid,
+   the one it is on is moving. */
+.veil-way { list-style: none; }
+.veil-way li { position: relative; display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: 18px; padding-bottom: 26px; }
+.veil-way li:last-child { padding-bottom: 0; }
+.veil-way li:not(:last-child)::after { content: ''; position: absolute; top: 56px; bottom: 0; left: 27px; width: 2px; background: var(--edge); }
+.veil-way__stop { display: grid; place-items: center; width: 56px; height: 56px; border: 1.5px solid var(--edge); border-radius: 50%; transition: border-color 300ms var(--ease), box-shadow 300ms var(--ease); }
+.veil-way strong { font-size: 1.1875rem; font-weight: 600; letter-spacing: -0.01em; }
+.veil-way button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; margin: -6px 0; cursor: pointer; }
+.veil-way button svg { transition: transform 200ms var(--ease); }
+.veil-way button:not([aria-disabled]):hover svg { transform: translateY(3px); }
+.veil-way button[aria-disabled] { cursor: not-allowed; }
+.veil-way li[data-state] .veil-way__stop { border-color: var(--teal); box-shadow: inset 0 0 0 1.5px var(--teal); }
+.veil-way li[data-state='done']::after { background: var(--teal); }
+.veil-way li[data-state='now']::after { background: repeating-linear-gradient(to bottom, var(--teal) 0 7px, transparent 7px 14px) 0 0 / 2px 14px; animation: veil-way-run 700ms linear infinite; }
+@keyframes veil-way-run { to { background-position-y: 14px; } }
+
+/* A transfer sent from somewhere else: what this is for, and beside it the
+   button that looks for it, what was found, and the way to paste it. */
+.veil-sentit { display: grid; gap: 24px; margin-top: 40px; padding-top: 36px; border-top: 1px solid var(--line); }
+.veil-sentit > div:first-child { display: grid; align-content: start; gap: 10px; }
+.veil-sentit__do { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 20px; }
+.veil-sentit__from { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 1rem; }
+.veil-sentit__go { display: grid; justify-items: start; gap: 14px; }
+.veil-sentit__go > .veil-btn { min-width: 214px; }
+.veil-sentit__fold { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 1rem; font-weight: 600; cursor: pointer; }
+.veil-sentit__fold:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.veil-sentit__fold svg { transition: transform 200ms var(--ease); }
+.veil-sentit__fold[aria-expanded='true'] svg { transform: rotate(180deg); }
+.veil-sentit__paste { border-top: 1px solid var(--line); padding-top: 8px; }
+.veil-sentit__paste > div:not([hidden]) { display: grid; gap: 18px; padding-top: 8px; }
+.veil-sentit__paste ol { display: grid; gap: 10px; padding-left: 1.4em; list-style: decimal; font-size: 1rem; line-height: 1.55; }
+.veil-sentit__paste li { padding-left: 6px; }
+.veil-sentit__paste li::marker { font-weight: 600; font-variant-numeric: tabular-nums; }
+.veil-sentit__paste form { display: flex; flex-wrap: wrap; gap: 10px; }
+.veil-sentit__paste form > .input-field { flex: 1 1 220px; width: auto; min-width: 0; }
+.veil-sentit__paste form > .veil-btn { flex: 1 0 auto; }
+
+/* What was found: the amount and what became of it on one line, when it left and any more under them. */
+.veil-found { display: grid; justify-items: start; gap: 16px; }
+.veil-found__looking { display: flex; align-items: flex-start; gap: 12px; font-size: 1rem; line-height: 1.5; }
+.veil-found__looking > .spinner { flex-shrink: 0; margin-top: 2px; }
+.veil-found ul { justify-self: stretch; list-style: none; }
+.veil-found li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 16px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.veil-found li:first-child { border-top: 1px solid var(--line); }
+.veil-found li > strong { font-size: 1.1875rem; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.veil-found__became { display: inline-flex; align-items: baseline; gap: 6px; grid-row: 1; grid-column: 2; font-size: 1rem; font-weight: 600; }
+.veil-found__became svg { align-self: center; }
+.veil-found li[data-is='brought'] .veil-found__became { color: var(--up); }
+.veil-found li:is([data-is='asking'], [data-is='coming']) .veil-found__became { color: var(--muted); }
+.veil-found li[data-is='refused'] .veil-found__became { color: var(--down); }
+.veil-found__left, .veil-found__more { grid-column: 1 / -1; font-size: 0.9375rem; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+@container (min-width: 520px) { .veil-sentit__paste form > .veil-btn { flex: 0 0 auto; } }
+@container (min-width: 860px) {
+  .veil-sentit { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); align-items: start; gap: 24px 56px; }
+}
+
+/* How a transfer is getting on, and what came of it. */
+.veil-progress { display: grid; justify-items: start; gap: 14px; }
+.veil-progress:empty { display: none; }
+.veil-progress ol { display: grid; gap: 12px; list-style: none; }
+.veil-progress li { display: flex; align-items: flex-start; gap: 12px; font-size: 1rem; line-height: 1.4; }
+.veil-progress li[data-state='later'] { color: var(--muted); }
+.veil-progress li > .spinner, .veil-progress__dot { margin-top: 1px; }
+.veil-progress__dot { display: grid; place-items: center; flex-shrink: 0; width: 20px; height: 20px; border: 2px solid var(--edge); border-radius: 50%; }
+.veil-progress li[data-state='done'] > .veil-progress__dot { border-color: var(--teal); background: var(--teal); color: var(--ink); }
+.veil-progress__result { display: grid; gap: 12px; justify-self: stretch; padding: 20px 22px; border-radius: 22px; font-size: 1rem; line-height: 1.55; }
+.veil-progress__links { display: flex; flex-wrap: wrap; gap: 10px 22px; }
+
+/* The page until the browser has it (components/defi/BridgeWait.tsx): each part as tall as the one that takes its place. */
+.veil-bridgewait .is-long { width: 21em; }
+.veil-bridgewait .veil-facts .is-fact { width: 13.5em; height: 1.5em; }
+.veil-bridgewait .is-button { width: 100%; height: 52px; border-radius: 26px; }
+.veil-bridgewait .is-option { width: 100%; height: 93px; border-radius: 18px; }
+.veil-bridgewait .veil-form > div:first-child { min-height: 111px; }
+.veil-bridgewait .veil-form > div:nth-child(2) { min-height: 164px; }
+.veil-bridgewait .veil-form .veil-form__line { min-height: 24px; }
+.veil-bridgewait .veil-form > :first-child .veil-form__line { min-height: 40px; }
+.veil-bridgewait .veil-form .veil-rows > div { min-height: 39px; align-items: center; }
+.veil-bridgewait .veil-options { height: 93px; }
+.veil-bridgewait .veil-sentit { min-height: 411px; align-content: start; }
+.veil-bridgewait .veil-sentit .is-button { max-width: 214px; }
+@container (min-width: 380px) { .veil-bridgewait .veil-form > div:nth-child(2) { min-height: 141px; } }
+@container (min-width: 520px) {
+  .veil-bridgewait .veil-form > div:nth-child(2) { min-height: 118px; }
+  .veil-bridgewait .is-option, .veil-bridgewait .veil-options { height: 74px; }
+  .veil-bridgewait .veil-sentit { min-height: 336px; }
+}
+@container (min-width: 860px) {
+  .veil-bridgewait .veil-form > div:nth-child(2) { min-height: 141px; }
+  .veil-bridgewait .veil-sentit { min-height: 223px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veil-way li[data-state='now']::after { animation: none; }
+  .veil-way__stop, .veil-way button svg, .veil-sentit__fold svg { transition: none; }
+}

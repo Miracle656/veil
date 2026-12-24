@@ -1,12 +1,16 @@
 'use client'
 
+import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
 import { spendableNativeXlm } from '@/lib/reserves'
 import { getUsdcIssuer } from '@/lib/network'
 import { inclusionFee } from '@/lib/fees'
 import { fetchPlatformFee } from '@/lib/platformFee'
 import { canAffordSdexSwapFee } from '@/lib/sdexSwapFeeAttach'
-import { loadPayingAccount } from '@/lib/horizonError'
-import { PageHeader, Card, SectionLabel, Pill } from '@/components/ui/primitives'
+import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
+import { PageHeader, Card, SectionLabel, Pill, TokenIcon } from '@/components/ui/primitives'
+import { AssetMenu } from '@/components/AssetMenu'
+import { formatTokenAmount } from '@/lib/formatTxAmount'
+import { ArrowDownUp, ChevronDown } from 'lucide-react'
 import {
   assetKey,
   parseSwapPrefill,
@@ -38,15 +42,21 @@ import {
   Networks,
   Transaction,
 } from '@stellar/stellar-sdk'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 const Server = Horizon.Server
 import { VeilMark } from '@/components/ui/VeilMark'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { getNetwork } from '@/lib/network'
 import { beginTx, endTx } from '@/lib/txState'
+import { takeLinkOut } from '@/lib/linkInAddress'
+import { applyTxDeadline } from '@/lib/txValidity'
 import { requirePasskey } from '@/lib/passkeyAuth'
-import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { signAndSubmitSorobanXdr } from '@/lib/sorobanTx'
+import { submitClassic } from '@/lib/submitClassic'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { TxLink } from '@/components/ui/Job'
 import {
   getSoroswapQuote,
   buildSoroswapSwapXdr,
@@ -73,11 +83,14 @@ const SLIPPAGE_OPTIONS = [
   { label: '1.0%', bps: 100 },
 ]
 
-type Step = 'form' | 'confirm' | 'swapping' | 'done' | 'error'
+type Step = 'form' | 'confirm' | 'swapping' | 'done' | 'unconfirmed' | 'error'
 
 
 // ── Swap Page ─────────────────────────────────────────────────────────────────
-export default function SwapPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(SwapPage, <PageHeader title="Swap" />)
+
+function SwapPage() {
   const router = useRouter()
   useInactivityLock()
   const [step, setStep] = useState<Step>('form')
@@ -96,9 +109,16 @@ export default function SwapPage() {
   })
   const [sourceAmount, setSourceAmount] = useState('')
   const [destAmount, setDestAmount] = useState('')
+  // Which token list is open: the pay side's, the receive side's, or neither.
+  const [picker, setPicker] = useState<'in' | 'out' | null>(null)
+  const closePicker = useCallback(() => setPicker(null), [])
+  const payChipRef = useRef<HTMLButtonElement>(null)
+  const receiveChipRef = useRef<HTMLButtonElement>(null)
 
   // Soroswap
   const [quote, setQuote] = useState<SwapQuote | null>(null)
+  /** Raised to ask for a new quote of the same pair and amount. */
+  const [quoteNonce, setQuoteNonce] = useState(0)
   const [usingSoroswap, setUsingSoroswap] = useState(false)
   const [isFetchingQuote, setIsFetchingQuote] = useState(false)
 
@@ -155,8 +175,10 @@ export default function SwapPage() {
       const res = await fetch(`${network.horizonUrl}/accounts/${accountAddr}`)
       if (res.ok) {
         const data = await res.json()
-        const assets: StellarAsset[] = data.balances.map((b: any) => ({
-          code: b.asset_code || 'XLM',
+        const assets: StellarAsset[] = filterPlainAssetBalances(
+          (data.balances ?? []) as HorizonBalanceEntry[],
+        ).map((b) => ({
+          code: b.asset_type === 'native' ? 'XLM' : (b.asset_code as string),
           issuer: b.asset_issuer,
           balance: b.balance,
         }))
@@ -283,11 +305,25 @@ export default function SwapPage() {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current)
     }
-  }, [sourceAmount, sourceAsset, destAsset, slippageBps])
+  }, [sourceAmount, sourceAsset, destAsset, slippageBps, quoteNonce])
+
+  /** Back to the form after a failed swap, with a price of now and not the old error. */
+  function tryAgain() {
+    setErrorMsg(null)
+    setDestAmount('')
+    setQuoteNonce((n) => n + 1)
+    setStep('form')
+  }
 
   // ── Swap Execution ──
   async function handleSwap() {
     beginTx()
+    const link = takeLinkOut()
+    const sending = (hash: string) => {
+      link.spent()
+      setTxHash(hash)
+    }
+    setTxHash(null)
     setStep('swapping')
     setErrorMsg(null)
     try {
@@ -350,6 +386,7 @@ export default function SwapPage() {
           signerSecret,
           rpcUrl: network.rpcUrl,
           networkPassphrase: network.networkPassphrase,
+          onSending: ({ hash }) => sending(hash),
         })
         setTxHash(hash)
         setStep('done')
@@ -373,7 +410,9 @@ export default function SwapPage() {
       const txBuilder = new TransactionBuilder(account, {
         fee: inclusionFee(),
         networkPassphrase: network.networkPassphrase,
-      }).setTimeout(30)
+      })
+      // No deadline here. It is set last, just before build(), so the fee
+      // lookup below cannot use up the time the transaction has to land.
 
       const accountLike = account as unknown as Parameters<typeof spendableNativeXlm>[0]
       const addsTrustline = !hasTrustline
@@ -431,12 +470,18 @@ export default function SwapPage() {
         )
       }
 
+      await applyTxDeadline(txBuilder, server)
       const tx = txBuilder.build()
       tx.sign(signerKeypair)
-      const result = await server.submitTransaction(tx)
-      setTxHash(result.hash)
+      setTxHash(await submitClassic(server, tx, sending))
       setStep('done')
     } catch (err: unknown) {
+      // It may have gone through, so it is not offered again.
+      if (err instanceof UnconfirmedTransactionError) {
+        setTxHash(err.hash)
+        setStep('unconfirmed')
+        return
+      }
       // A dismissed prompt is not a failed swap: go back to the confirmation
       // the user was reviewing, with no error banner and no transaction built.
       if (isPasskeyCancellation(err)) {
@@ -444,21 +489,11 @@ export default function SwapPage() {
         setStep('confirm')
         return
       }
-      const horizonError = (err as any)?.response?.data
-      const codes = horizonError?.extras?.result_codes
-      const msg = codes
-        ? `${codes.transaction ?? ''} — ${(codes.operations ?? []).join(', ')}`
-            .trim()
-            .replace(/^—\s*/, '')
-        : err instanceof PasskeyCeremonyError
-        ? err.message
-        : err instanceof Error
-        ? err.message
-        : String(err)
-      setErrorMsg(msg)
+      setErrorMsg(horizonErrorMessage(err) ?? (err instanceof Error ? err.message : String(err)))
       setStep('error')
     } finally {
       endTx()
+      link.release()
     }
   }
 
@@ -472,6 +507,15 @@ export default function SwapPage() {
   const feeXlm = (Number(inclusionFee()) / 10_000_000).toFixed(7)
 
   const flip = resolveFlip(sourceAsset, destAsset, sourceBalances, DESTINATIONS)
+  // What the pay side can actually spend: native XLM less what the reserve
+  // holds back, any other asset its balance. This is also what Max fills in.
+  const payableIn = sourceAsset
+    ? sourceAsset.code === 'XLM' && !sourceAsset.issuer && spendableXlm !== null
+      ? spendableXlm
+      : sourceAsset.balance
+    : ''
+  const heldOut = sourceBalances.find((b) => assetKey(b) === assetKey(destAsset))?.balance ?? null
+  const showHeldOut = heldOut !== null && parseFloat(heldOut) > 0
   // Every place the swap names an asset names its issuer too, so the user can
   // see which USDT0 (of eight) they are trading (#793).
   const payLabel = sourceAsset ? swapAssetLabel(toSwapAsset(sourceAsset), network.name) : '—'
@@ -486,7 +530,7 @@ export default function SwapPage() {
             background: 'none',
             border: 'none',
             cursor: 'pointer',
-            color: 'var(--off-white)',
+            color: 'var(--fg)',
             display: 'flex',
             alignItems: 'center',
             gap: '0.375rem',
@@ -510,7 +554,6 @@ export default function SwapPage() {
       <main className="wallet-main wallet-main--wide">
         <div style={{ marginBottom: '1.75rem' }}>
           <PageHeader
-            eyebrow="Exchange"
             title="Swap"
             action={
               <Pill
@@ -544,76 +587,135 @@ export default function SwapPage() {
         )}
 
         {step === 'form' && (
-          <div className="vw-row vw-row--first" style={{ alignItems: 'flex-start' }}>
+          <div className="vw-row vw-row--first vw-row--top">
             <div className="vw-swapcol">
-            {/* The pay/receive pair sits flush so the toggle straddles the seam. */}
-            <div className="flex flex-col relative">
-            {/* You Pay */}
-            <Card>
-              <div className="flex justify-between items-center mb-3">
-                <SectionLabel tone="dim">You pay</SectionLabel>
-                <div className="flex gap-2 items-center">
-                  <span className="font-mono text-[12px] text-[rgba(246,247,248,0.35)]">
-                    Balance: {sourceAsset?.balance || '0'} {sourceAsset?.code}
-                  </span>
-                  <Pill
-                    variant="outline-gold"
-                    onClick={() =>
-                      setSourceAmount(
-                        sourceAsset?.code === 'XLM' && spendableXlm !== null
-                          ? spendableXlm
-                          : sourceAsset?.balance || '',
-                      )
-                    }
-                  >
-                    Max
-                  </Pill>
+            {/* Pay over receive with the direction toggle on the seam between
+                them, as the mobile app lays it out. Each side names its token
+                with a logo chip that opens the token list; the venue the quote
+                came from is in the Route card. */}
+            <div className="vw-swappair">
+              <div className="vw-swapleg vw-swapleg--top">
+                <div className="vw-swapleg__head">
+                  <span className="vw-swapleg__label">You pay</span>
+                  {sourceAsset && (
+                    <span className="vw-swapleg__bal">
+                      {formatTokenAmount(payableIn || '0')} available
+                      <button type="button" className="vw-swapleg__max" onClick={() => setSourceAmount(payableIn)}>
+                        Max
+                      </button>
+                    </span>
+                  )}
+                </div>
+                <div className="vw-swapleg__row">
+                  <input
+                    className="vw-swapleg__amount"
+                    type="number"
+                    inputMode="decimal"
+                    placeholder="0"
+                    aria-label="Amount to pay"
+                    value={sourceAmount}
+                    onChange={(e) => setSourceAmount(e.target.value)}
+                  />
+                  <div className="vw-tokenchip-wrap">
+                    <button
+                      ref={payChipRef}
+                      type="button"
+                      className="vw-tokenchip"
+                      aria-haspopup="listbox"
+                      aria-expanded={picker === 'in'}
+                      aria-label={sourceAsset ? `Paying with ${sourceAsset.code}. Change token` : 'Choose a token to pay with'}
+                      onClick={() => setPicker((open) => (open === 'in' ? null : 'in'))}
+                    >
+                      {sourceAsset && <TokenIcon code={sourceAsset.code} size={26} />}
+                      <span>{sourceAsset?.code ?? 'Choose'}</span>
+                      <ChevronDown size={16} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                    {picker === 'in' && (
+                      <AssetMenu
+                        placement="popover"
+                        label="Token to pay with"
+                        anchorRef={payChipRef}
+                        // Keyed by code:issuer, so two holdings that share a code
+                        // stay two options. One that shares a REGISTERED code
+                        // without its issuer is listed but cannot be picked.
+                        options={sourceBalances.map((b) => ({
+                          key: assetKey(b),
+                          code: b.code,
+                          issuer: b.issuer ?? null,
+                          balance: b.balance,
+                          disabledReason: checkSwapAsset(toSwapAsset(b), network.name).ok
+                            ? undefined
+                            : 'Unregistered issuer, can’t be swapped',
+                        }))}
+                        selectedKey={sourceAsset ? assetKey(sourceAsset) : null}
+                        onSelect={(option) =>
+                          setSourceAsset(sourceBalances.find((b) => assetKey(b) === option.key) || null)
+                        }
+                        onClose={closePicker}
+                      />
+                    )}
+                  </div>
                 </div>
               </div>
-              <div className="flex gap-4 items-center">
-                <select
-                  className="bg-surface-md border-0 text-off-white py-2 px-3 rounded-xl cursor-pointer text-[15px] font-semibold"
-                  value={sourceAsset ? assetKey(sourceAsset) : ''}
-                  onChange={(e) =>
-                    setSourceAsset(sourceBalances.find((b) => assetKey(b) === e.target.value) || null)
-                  }
-                >
-                  {/* Keyed by code:issuer, so two holdings that share a code stay
-                      two options. One that shares a REGISTERED code without its
-                      issuer is listed but cannot be picked. */}
-                  {sourceBalances.map((b) => {
-                    const tradeable = checkSwapAsset(toSwapAsset(b), network.name).ok
-                    return (
-                      <option key={assetKey(b)} value={assetKey(b)} disabled={!tradeable}>
-                        {b.issuer ? `${b.code} (${b.issuer.slice(0, 4)}…${b.issuer.slice(-4)})` : b.code}
-                        {tradeable ? '' : ' — unregistered issuer, cannot swap'}
-                      </option>
-                    )
-                  })}
-                </select>
-                <input
-                  className="input-field"
-                  type="number"
-                  placeholder="0.00"
-                  value={sourceAmount}
-                  onChange={(e) => setSourceAmount(e.target.value)}
-                  style={{
-                    flex: 1,
-                    textAlign: 'right',
-                    border: 'none',
-                    padding: 0,
-                    fontSize: '1.75rem',
-                    background: 'none',
-                    fontFamily: 'Inconsolata, monospace',
-                  }}
-                />
-              </div>
-            </Card>
 
-            {/* Circular swap toggle */}
-            <div className="flex justify-center" style={{ margin: '-18px 0', zIndex: 10 }}>
+              <div className="vw-swapleg vw-swapleg--bottom">
+                <div className="vw-swapleg__head">
+                  <span className="vw-swapleg__label">You receive</span>
+                  {showHeldOut && (
+                    <span className="vw-swapleg__bal">{formatTokenAmount(heldOut!)} held</span>
+                  )}
+                </div>
+                <div className="vw-swapleg__row">
+                  <output
+                    aria-label="Amount you receive"
+                    aria-live="polite"
+                    className={
+                      'vw-swapleg__amount vw-swapleg__amount--out' +
+                      (destAmount && !isFetchingQuote ? '' : ' vw-swapleg__amount--empty')
+                    }
+                  >
+                    {isFetchingQuote ? '…' : destAmount ? formatTokenAmount(destAmount) : '0'}
+                  </output>
+                  <div className="vw-tokenchip-wrap">
+                    <button
+                      ref={receiveChipRef}
+                      type="button"
+                      className="vw-tokenchip"
+                      aria-haspopup="listbox"
+                      aria-expanded={picker === 'out'}
+                      aria-label={`Receiving ${destAsset.code}. Change token`}
+                      onClick={() => setPicker((open) => (open === 'out' ? null : 'out'))}
+                    >
+                      <TokenIcon code={destAsset.code} size={26} />
+                      <span>{destAsset.code}</span>
+                      <ChevronDown size={16} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                    {picker === 'out' && (
+                      <AssetMenu
+                        placement="popover"
+                        label="Token to receive"
+                        anchorRef={receiveChipRef}
+                        options={DESTINATIONS.map((d) => ({
+                          key: assetKey(d),
+                          code: d.code,
+                          issuer: d.issuer ?? null,
+                          balance: sourceBalances.find((b) => assetKey(b) === assetKey(d))?.balance ?? null,
+                        }))}
+                        selectedKey={assetKey(destAsset)}
+                        onSelect={(option) => {
+                          const next = DESTINATIONS.find((d) => assetKey(d) === option.key)
+                          if (next) setDestAsset(toDestAsset(next))
+                        }}
+                        onClose={closePicker}
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <button
                 type="button"
+                className="vw-swapflip"
                 aria-label="Swap direction"
                 disabled={!flip}
                 title={flip ? 'Swap direction' : 'This pair cannot be flipped'}
@@ -626,57 +728,9 @@ export default function SwapPage() {
                   setSourceAmount(destAmount)
                   setDestAmount('')
                 }}
-                className="rounded-full flex items-center justify-center transition-transform duration-200 hover:scale-110 active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100"
-                style={{
-                  width: 40,
-                  height: 40,
-                  background: 'var(--surface-md)',
-                  border: '4px solid var(--near-black)',
-                }}
               >
-                <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
-                  <path
-                    d="M9 3v12M5 11l4 4 4-4"
-                    stroke="var(--gold)"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                <ArrowDownUp size={18} strokeWidth={2.25} aria-hidden="true" />
               </button>
-            </div>
-
-            {/* You Receive */}
-            <Card>
-              <div className="flex justify-between items-center mb-3">
-                <SectionLabel tone="dim">You receive</SectionLabel>
-                {usingSoroswap && quote && (
-                  <span className="text-[11px] font-semibold uppercase rounded-pill px-2 py-[2px] whitespace-nowrap text-gold bg-[rgba(253,218,36,0.1)]" style={{ letterSpacing: '0.08em' }}>
-                    via {quote.protocols.join(' · ')}
-                  </span>
-                )}
-              </div>
-              <div className="flex gap-4 items-center">
-                <select
-                  className="bg-surface-md border-0 text-off-white py-2 px-3 rounded-xl cursor-pointer text-[15px] font-semibold"
-                  value={assetKey(destAsset)}
-                  onChange={(e) => {
-                    const next = DESTINATIONS.find((d) => assetKey(d) === e.target.value)
-                    if (next) setDestAsset(toDestAsset(next))
-                  }}
-                >
-                  {DESTINATIONS.map((d) => (
-                    <option key={assetKey(d)} value={assetKey(d)}>
-                      {d.code}
-                    </option>
-                  ))}
-                </select>
-                <div className="flex-1 text-right font-mono text-[1.75rem] text-off-white">
-                  {isFetchingQuote ? '...' : destAmount || '0.00'}
-                </div>
-              </div>
-            </Card>
-
             </div>
 
             {errorMsg && (
@@ -684,7 +738,7 @@ export default function SwapPage() {
                 className="card"
                 style={{ background: 'rgba(255,0,0,0.05)', border: '1px solid rgba(255,0,0,0.1)' }}
               >
-                <p className="text-[13px] text-teal text-center">
+                <p className="text-[13px] text-up text-center">
                   {errorMsg}
                 </p>
               </div>
@@ -737,7 +791,7 @@ export default function SwapPage() {
                   {/* Just the figure. The longer "paid by fee-payer" broke
                       mid-word in this column, and the confirm step says who
                       pays it anyway. */}
-                  <Row label="Network fee" value={`${feeXlm} XLM`} />
+                  <Row label="Network fee" value={`${formatTokenAmount(feeXlm)} XLM`} />
                   <Row
                     label="Min. received"
                     value={
@@ -797,31 +851,32 @@ export default function SwapPage() {
             <div className="flex justify-center mb-4">
               <div className="spinner spinner-light" />
             </div>
-            <p className="font-medium">Waiting for passkey…</p>
-            <p className="text-[13px] text-[rgba(246,247,248,0.4)] mt-2">
-              Approve with Face ID / fingerprint to continue
+            <p className="font-medium">{txHash ? 'Sending…' : 'Waiting for passkey…'}</p>
+            <p className="text-[13px] text-muted mt-2">
+              {txHash ? 'Waiting for Stellar to confirm it' : 'Approve with your passkey to continue'}
             </p>
+            {txHash && <p className="mt-2"><TxLink hash={txHash} /></p>}
           </Card>
         )}
 
         {step === 'done' && (
           <Card className="flex flex-col gap-5 items-center text-center">
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" />
+              <circle cx="20" cy="20" r="19" stroke="var(--up)" strokeWidth="1.5" />
               <path
                 d="M13 20.5l5 5 9-9"
-                stroke="var(--teal)"
+                stroke="var(--up)"
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
             </svg>
             <div>
-              <p className="font-lora italic font-semibold text-[1.25rem]">
+              <p className="font-lora font-semibold text-[1.25rem]">
                 Swap successful
               </p>
               {txHash && (
-                <p className="font-mono text-[12px] text-[rgba(246,247,248,0.35)] mt-2 break-all">
+                <p className="font-mono text-[12px] text-faint mt-2 break-all">
                   {txHash.slice(0, 20)}...
                 </p>
               )}
@@ -832,16 +887,29 @@ export default function SwapPage() {
           </Card>
         )}
 
+        {step === 'unconfirmed' && (
+          <Card className="flex flex-col gap-5 items-center text-center">
+            <div>
+              <p className="font-lora font-semibold text-[1.25rem]">Sent, not confirmed yet</p>
+              <p role="status" className="text-[13px] text-muted mt-2">{UNCONFIRMED_MESSAGE}</p>
+            </div>
+            {txHash && <TxLink hash={txHash} />}
+            <button className="btn-gold" onClick={() => router.push('/dashboard')}>
+              Done
+            </button>
+          </Card>
+        )}
+
         {step === 'error' && (
           <Card className="flex flex-col gap-5 items-center text-center">
-            <div className="text-teal text-[2.5rem]">!</div>
+            <div className="text-up text-[2.5rem]">!</div>
             <div>
               <p className="font-medium">Swap failed</p>
-              <p className="text-[13px] text-[rgba(246,247,248,0.4)] mt-2">
+              <p className="text-[13px] text-muted mt-2">
                 {errorMsg}
               </p>
             </div>
-            <button className="btn-ghost" onClick={() => setStep('form')}>
+            <button className="btn-ghost" onClick={tryAgain}>
               Try again
             </button>
           </Card>
@@ -854,7 +922,7 @@ export default function SwapPage() {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between items-start gap-4">
-      <span className="text-[13px] text-[rgba(246,247,248,0.4)] shrink-0">
+      <span className="text-[13px] text-muted shrink-0">
         {label}
       </span>
       <span className="text-[14px] text-right break-all">

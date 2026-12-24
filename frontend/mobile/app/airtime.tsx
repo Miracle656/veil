@@ -589,6 +589,7 @@ export default function AirtimeScreen() {
               {(['xlm', 'usdc'] as NairaCoin[]).map((c) => (
                 <Pressable
                   key={c}
+                  testID={`airtime-coin-${c}`}
                   onPress={() => {
                     if (funding.canChoose) chooseFunding(c);
                     else if (funding.status === 'unknown') setCoin(c);

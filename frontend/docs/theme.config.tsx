@@ -1,7 +1,6 @@
 import { useRouter } from 'next/router'
 import { DocsThemeConfig, useConfig } from 'nextra-theme-docs'
 import React from 'react'
-import { DocSearch } from './components/DocSearch'
 
 const Logo = () => (
   <span
@@ -56,11 +55,11 @@ function Head() {
       <meta property="og:title" content={pageTitle} />
       <meta property="og:description" content={description} />
       <meta property="og:url" content={url} />
-      <meta property="og:image" content={`${DOCS_URL}/og.png`} />
+      <meta property="og:image" content={`${DOCS_URL}/og-passkey.png`} />
       <meta name="twitter:card" content="summary_large_image" />
       <meta name="twitter:title" content={pageTitle} />
       <meta name="twitter:description" content={description} />
-      <meta name="twitter:image" content={`${DOCS_URL}/og.png`} />
+      <meta name="twitter:image" content={`${DOCS_URL}/og-passkey.png`} />
 
       <link
         href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400;1,600&family=Inter:wght@400;500&family=Anton&display=swap"
@@ -86,10 +85,6 @@ const config: DocsThemeConfig = {
         © {new Date().getFullYear()} Veil, a product of Divinity Labs Limited (RC 10031131) · Powered by Stellar Soroban · WebAuthn / FIDO2 · MIT
       </span>
     ),
-  },
-
-  navbar: {
-    extraContent: <DocSearch />,
   },
 
   head: Head,

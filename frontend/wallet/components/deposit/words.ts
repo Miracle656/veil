@@ -1,0 +1,52 @@
+/** What the owner's screen (app/receive/addresses) and the payer's page (app/pay) say of an address and of what came in for it. */
+import { formatTxAmount } from '@/lib/formatTxAmount'
+import { DEPOSIT_ASSETS, type AskedFor, type DepositAsset } from '@/lib/depositAddresses'
+import type { CameIn } from '@/lib/muxedDeposits'
+import { formatUnits } from '@/lib/yield/units'
+
+/** "1,250.5", with every digit there is. */
+export const figure = (units: bigint): string => formatTxAmount(formatUnits(units))
+
+/** As long as this, a figure and its asset may not fit on one line of a phone. */
+const LONG = 12
+/** "1,250.5 USDC", never broken between the two. A long one may be, or it would break inside its digits. */
+export function money(amount: bigint, asset: DepositAsset): string {
+  const digits = figure(amount)
+  return `${digits}${digits.length > LONG ? ' ' : '\u00A0'}${asset}`
+}
+
+const eachOf = (totals: CameIn['totals']): string[] =>
+  DEPOSIT_ASSETS.flatMap((asset) => (totals[asset] ? [money(totals[asset], asset)] : []))
+
+/** What came in, as a figure: "5 XLM", "5 XLM + 2 USDC". Empty when nothing did. */
+export const cameInFigure = ({ totals }: CameIn): string => eachOf(totals).join(' + ')
+
+/** The same in a sentence: "5 XLM and 2 USDC". */
+export function moneyOf(totals: CameIn['totals']): string {
+  const each = eachOf(totals)
+  return each.length < 2 ? each.join('') : `${each.slice(0, -1).join(', ')} and ${each.at(-1)}`
+}
+
+/** What an address asks its payer for. */
+export function asksFor({ asset, amount }: AskedFor): string {
+  if (!asset) return 'Any amount, in any asset'
+  return amount === null ? `Any amount of ${asset}` : `Asks for ${money(amount, asset)}`
+}
+
+/** How it stands, in a word or a few. An address with no set amount is never "paid": more can always come. */
+export function standing({ amount }: AskedFor, { state }: CameIn): { word: string; tone: 'up' | 'off' | undefined } {
+  if (state === 'waiting') return { word: 'Waiting', tone: 'off' }
+  if (state === 'part') return { word: 'Part paid', tone: undefined }
+  if (state === 'over') return { word: 'Paid more than asked', tone: 'up' }
+  return { word: amount === null ? 'Came in' : 'Paid', tone: 'up' }
+}
+
+/** The same in a sentence, with the amounts. */
+export function standingInFull({ asset, amount }: AskedFor, { state, totals }: CameIn): string {
+  if (asset === null || amount === null) return state === 'waiting' ? 'Nothing came in yet' : `${moneyOf(totals)} came in so far`
+  const came = totals[asset] ?? 0n
+  if (state === 'waiting') return `Waiting for ${money(amount, asset)}`
+  if (state === 'part') return `${money(came, asset)} came in, ${money(amount - came, asset)} still to come`
+  if (state === 'over') return `${money(came, asset)} came in, ${money(came - amount, asset)} more than you asked for`
+  return `${money(came, asset)} came in, all you asked for`
+}

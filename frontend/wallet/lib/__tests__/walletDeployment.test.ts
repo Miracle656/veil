@@ -22,7 +22,8 @@ import { TextEncoder, TextDecoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
-import { Horizon, Keypair, rpc as SorobanRpc, StrKey } from '@stellar/stellar-sdk'
+import { Address, Horizon, Keypair, rpc as SorobanRpc, StrKey } from '@stellar/stellar-sdk'
+import type { TransactionSigner } from '@veil/sdk'
 
 import { peekFeePayerKeypair } from '../feePayer'
 import {
@@ -45,18 +46,18 @@ const CONTRACT_ID = StrKey.encodeContract(Buffer.alloc(32))
 const mockPeekFeePayerKeypair = peekFeePayerKeypair as jest.MockedFunction<typeof peekFeePayerKeypair>
 
 let feePayer: Keypair
-let deploy: jest.Mock<Promise<unknown>, [string]>
+let deploy: jest.Mock<Promise<unknown>, [TransactionSigner]>
 let loadAccount: jest.SpyInstance
-let getContractData: jest.SpyInstance
+let getLedgerEntries: jest.SpyInstance
 
 beforeEach(() => {
   jest.clearAllMocks()
   feePayer = Keypair.random()
   mockPeekFeePayerKeypair.mockReturnValue(feePayer)
   loadAccount = jest.spyOn(Horizon.Server.prototype, 'loadAccount').mockResolvedValue({} as never)
-  getContractData = jest
-    .spyOn(SorobanRpc.Server.prototype, 'getContractData')
-    .mockResolvedValue({} as never)
+  getLedgerEntries = jest
+    .spyOn(SorobanRpc.Server.prototype, 'getLedgerEntries')
+    .mockResolvedValue({ entries: [{}] } as never)
   deploy = jest.fn().mockResolvedValue({ alreadyDeployed: false })
 })
 
@@ -125,7 +126,7 @@ describe('getDeploymentState', () => {
   // Breaks: a session with no address is reported as "not deployed", and the UI offers to deploy a wallet it cannot name.
   it('returns unknown for a missing address without touching the RPC', async () => {
     await expect(getDeploymentState(null)).resolves.toBe('unknown')
-    expect(getContractData).not.toHaveBeenCalled()
+    expect(getLedgerEntries).not.toHaveBeenCalled()
   })
 
   // Breaks: a G... spending account is sent to the contract-instance lookup, wasting an RPC round trip to learn nothing.
@@ -134,29 +135,27 @@ describe('getDeploymentState', () => {
     expect(spendingAddress).toHaveLength(56)
 
     await expect(getDeploymentState(spendingAddress)).resolves.toBe('unknown')
-    expect(getContractData).not.toHaveBeenCalled()
+    expect(getLedgerEntries).not.toHaveBeenCalled()
   })
 
   // Breaks: every spend on a live wallet re-attempts deployment, and the factory's duplicate refusal surfaces as an error.
   it('reports deployed when the contract instance resolves', async () => {
     await expect(getDeploymentState(CONTRACT_ID)).resolves.toBe('deployed')
-    expect(getContractData).toHaveBeenCalledWith(
-      CONTRACT_ID,
-      expect.anything(),
-      SorobanRpc.Durability.Persistent,
-    )
+    const [asked] = getLedgerEntries.mock.calls[0]
+    expect(Address.fromScAddress(asked.contractData().contract()).toString()).toBe(CONTRACT_ID)
+    expect(asked.contractData().durability().name).toBe('persistent')
   })
 
   // Breaks: a never-spent wallet is treated as unknown, so the caller proceeds without ever proving the contract is absent.
   it('reports undeployed when the node says the instance is missing', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
 
     await expect(getDeploymentState(CONTRACT_ID)).resolves.toBe('undeployed')
   })
 
   // Breaks: a network blip is told to the user as "your wallet does not exist", which is false for a funded wallet.
   it('reports unknown when the RPC itself fails', async () => {
-    getContractData.mockRejectedValue(new Error('fetch failed'))
+    getLedgerEntries.mockRejectedValue(new Error('fetch failed'))
 
     await expect(getDeploymentState(CONTRACT_ID)).resolves.toBe('unknown')
   })
@@ -169,7 +168,7 @@ describe('ensureWalletDeployed', () => {
       'No wallet address in this session',
     )
 
-    expect(getContractData).not.toHaveBeenCalled()
+    expect(getLedgerEntries).not.toHaveBeenCalled()
     expect(deploy).not.toHaveBeenCalled()
   })
 
@@ -181,7 +180,7 @@ describe('ensureWalletDeployed', () => {
 
   // Breaks: a browser with no fee payer asks the network to deploy with no funding source, producing an opaque error instead of "unlock again".
   it('reports no spending key when the fee payer is absent', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
     mockPeekFeePayerKeypair.mockReturnValue(null)
 
     const err = await ensureWalletDeployed(deploy, CONTRACT_ID).catch((e: unknown) => e)
@@ -193,7 +192,7 @@ describe('ensureWalletDeployed', () => {
 
   // Breaks: the user is shown a raw Horizon 404 instead of the full spending address they must fund.
   it('turns an unfunded fee payer (Horizon 404) into an actionable error', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
     loadAccount.mockRejectedValue(
       Object.assign(new Error('Not Found'), { response: { status: 404 } }),
     )
@@ -210,7 +209,7 @@ describe('ensureWalletDeployed', () => {
 
   // Breaks: a 500 from Horizon is misreported as an unfunded wallet, telling a funded user to send XLM they do not need.
   it('rethrows a Horizon failure that is not a 404', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
     const horizonFailure = Object.assign(new Error('Horizon unavailable'), {
       response: { status: 503 },
     })
@@ -222,7 +221,7 @@ describe('ensureWalletDeployed', () => {
 
   // Breaks: a transport failure with no HTTP status is read as "unfunded" and the user is told to send XLM for a network outage.
   it('rethrows a transport failure that has no response status', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
     const transportFailure = new Error('fetch failed')
     loadAccount.mockRejectedValue(transportFailure)
 
@@ -234,7 +233,7 @@ describe('ensureWalletDeployed', () => {
   it.each(['insufficient balance', 'account underfunded', 'balance too low', 'txInsufficientFee'])(
     'turns a deploy rejection (%s) into the funded-address error',
     async (message) => {
-      getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+      getLedgerEntries.mockResolvedValue({ entries: [] } as never)
       deploy.mockRejectedValue(new Error(message))
 
       const err = await ensureWalletDeployed(deploy, CONTRACT_ID).catch((e: unknown) => e)
@@ -244,13 +243,13 @@ describe('ensureWalletDeployed', () => {
       expect(spendingAddress).toHaveLength(56)
       expect((err as WalletNotActivatedError).spendingAddress).toBe(spendingAddress)
       expect((err as WalletNotActivatedError).message).toContain(spendingAddress)
-      expect(deploy).toHaveBeenCalledWith(feePayer.secret())
+      expect(deploy).toHaveBeenCalledWith(expect.objectContaining({ publicKey: feePayer.publicKey() }))
     },
   )
 
   // Breaks: an SDK that rejects with a string instead of an Error is rethrown raw, losing the funded-address instruction.
   it('recognises an unfunded rejection that is not an Error object', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
     deploy.mockRejectedValue('insufficient balance')
 
     const err = await ensureWalletDeployed(deploy, CONTRACT_ID).catch((e: unknown) => e)
@@ -261,7 +260,7 @@ describe('ensureWalletDeployed', () => {
 
   // Breaks: a real defect is disguised as an unfunded wallet, so the user tops up XLM and retries a deploy that can never succeed.
   it('rethrows a deploy failure that is not about funding', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
     const deployFailure = new Error('Transaction rejected: invalid signature')
     deploy.mockRejectedValue(deployFailure)
 
@@ -273,7 +272,7 @@ describe('ensureWalletDeployed', () => {
 describe('ensureWalletDeployed retry safety', () => {
   // Breaks: a retry after a submission failure could pick a different fee payer, stranding XLM sent to the first spending address.
   it('retries with the same fee payer after a failed submission', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
     const submissionFailure = new Error('Transaction failed with status: TRY_AGAIN_LATER')
     deploy.mockRejectedValueOnce(submissionFailure)
 
@@ -281,41 +280,72 @@ describe('ensureWalletDeployed retry safety', () => {
     await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
 
     expect(deploy).toHaveBeenCalledTimes(2)
-    const [firstSecret] = deploy.mock.calls[0]
-    const [secondSecret] = deploy.mock.calls[1]
-    expect(secondSecret).toBe(firstSecret)
-    expect(secondSecret).toBe(feePayer.secret())
+    const [firstSigner] = deploy.mock.calls[0]
+    const [secondSigner] = deploy.mock.calls[1]
+    expect(secondSigner.publicKey).toBe(firstSigner.publicKey)
+    expect(secondSigner.publicKey).toBe(feePayer.publicKey())
+  })
+
+  // Breaks: the first call of a new wallet stops because another wallet was set up in the same ledger.
+  it('sets the wallet up once more when the first try failed in its ledger', async () => {
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
+    const failed = new Error('Transaction failed with status: FAILED')
+    deploy.mockRejectedValueOnce(failed)
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
+    expect(deploy).toHaveBeenCalledTimes(2)
+
+    deploy.mockClear().mockRejectedValue(failed)
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).rejects.toThrow('Your wallet could not be set up just now. Try again.')
+    expect(deploy).toHaveBeenCalledTimes(2)
   })
 
   // Breaks: a deploy that actually landed is submitted again, and the factory's duplicate refusal becomes a permanent error for a live wallet.
   it('does not redeploy when the failed attempt actually landed', async () => {
-    getContractData
+    getLedgerEntries
       .mockRejectedValueOnce(new Error('fetch failed'))
-      .mockResolvedValueOnce({} as never)
+      .mockResolvedValueOnce({ entries: [{}] } as never)
     const submissionFailure = new Error('Transaction failed with status: TRY_AGAIN_LATER')
     deploy.mockRejectedValueOnce(submissionFailure)
 
     await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).rejects.toBe(submissionFailure)
     await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
 
-    expect(getContractData).toHaveBeenCalledTimes(2)
+    expect(getLedgerEntries).toHaveBeenCalledTimes(2)
     expect(deploy).toHaveBeenCalledTimes(1)
   })
 
   // Breaks: a wallet deployed by a concurrent request is treated as a fresh deploy, producing a second attempt the factory refuses.
   it('treats an already-deployed factory result as success', async () => {
-    getContractData.mockRejectedValue(new Error('Error(Storage, MissingValue)'))
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
     deploy.mockResolvedValue({ alreadyDeployed: true })
 
     await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
     expect(deploy).toHaveBeenCalledTimes(1)
   })
 
-  // Breaks: an RPC blip blocks the first spend of a brand-new wallet, even though deployment is idempotent at the SDK level.
-  it('still deploys when the state is unknown', async () => {
-    getContractData.mockRejectedValue(new Error('fetch failed'))
+  // Breaks: one failed read of a wallet that is there ends in the factory's raw error, which Names shows as "That name is too short".
+  it("goes on when the factory refuses because the wallet is there", async () => {
+    getLedgerEntries.mockRejectedValue(new Error('fetch failed'))
+    deploy.mockRejectedValue(new Error('Deploy failed to simulate: HostError: Error(Contract, #3)\n\nEvent log (newest first):'))
 
     await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
-    expect(deploy).toHaveBeenCalledWith(feePayer.secret())
+    expect(deploy).toHaveBeenCalledTimes(1)
+  })
+
+  // Breaks: a different refusal, such as a bad key (#4), is taken for a wallet that is there.
+  it('rethrows any other refusal from the factory', async () => {
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
+    const refusal = new Error('Deploy failed to simulate: HostError: Error(Contract, #4)')
+    deploy.mockRejectedValue(refusal)
+
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).rejects.toBe(refusal)
+  })
+
+  // Breaks: an RPC blip blocks the first spend of a brand-new wallet, even though deployment is idempotent at the SDK level.
+  it('still deploys when the state is unknown', async () => {
+    getLedgerEntries.mockRejectedValue(new Error('fetch failed'))
+
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).resolves.toBeUndefined()
+    expect(deploy).toHaveBeenCalledWith(expect.objectContaining({ publicKey: feePayer.publicKey() }))
   })
 })

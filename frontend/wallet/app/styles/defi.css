@@ -1,0 +1,130 @@
+/* The DeFi page and each feature's own (app/defi): the website's shape inside
+   the wallet. Opening words across the column, then blocks of colour with the
+   thing at work. Sizes follow the column, not the window, because the menu
+   beside it can be folded. */
+
+.veil-feature { container-type: inline-size; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+
+.veil-hero { display: grid; justify-items: center; gap: 24px; padding: 28px 0 44px; text-align: center; }
+.veil-hero > * { min-width: 0; max-width: 100%; }
+.veil-hero .veil-lead { max-width: 50ch; }
+.veil-hero__go { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 4px; }
+@container (max-width: 480px) { .veil-hero__go { width: 100%; } .veil-hero__go > * { flex: 1 1 auto; } }
+.veil-hero .veil-facts { justify-content: center; margin-top: 4px; }
+/* One under another, their dots in a line. */
+@container (max-width: 640px) { .veil-hero .veil-facts { display: grid; width: fit-content; text-align: left; } }
+@container (min-width: 760px) { .veil-hero { gap: 28px; padding: 52px 0 64px; } }
+
+/* ── Perps: the price now, over its last day ──────────────────────────── */
+.veil-market { gap: 0; padding-bottom: 0; }
+.veil-market__top { display: grid; gap: 32px; width: 100%; }
+.veil-market__words { display: grid; justify-items: start; align-content: start; gap: 14px; }
+.veil-market__words .veil-btn { margin-top: 10px; }
+.veil-market__now { display: grid; justify-items: start; align-content: start; gap: 10px; min-width: 0; }
+.veil-market__pair { display: flex; align-items: center; gap: 10px; font-size: 1.125rem; font-weight: 600; }
+.veil-market__price { font-family: var(--font-anton), Anton, Impact, sans-serif; font-size: clamp(4rem, 12.5cqi, 9.5rem); line-height: 0.96; letter-spacing: 0.005em; }
+.veil-market__notes { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 1.0625rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.veil-market__line { height: clamp(150px, 21cqi, 250px); align-self: stretch; margin: 18px -24px 0; }
+@media (min-width: 900px) { .veil-market__line { margin-inline: -40px; } }
+@container (min-width: 760px) {
+  .veil-market__top { grid-template-columns: minmax(0, 1fr) auto; gap: 48px; }
+  .veil-market__now { justify-items: end; text-align: right; }
+  .veil-market__notes { justify-content: flex-end; }
+}
+.veil-market__line svg { display: block; overflow: visible; }
+.veil-market__line path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  animation: veil-draw 1500ms var(--ease) backwards;
+}
+.veil-market__line circle { fill: var(--ink); animation: veil-land 300ms 1200ms var(--ease) backwards; }
+@keyframes veil-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes veil-land { from { opacity: 0; } to { opacity: 1; } }
+
+/* An order to try, on the ticket's own ground. */
+.veil-tryout { display: grid; gap: 28px; }
+.veil-tryout__words { display: flex; flex-direction: column; gap: 14px; }
+.veil-tryout__room { margin-top: 14px; }
+.veil-tryout__room .veil-market__price { font-size: clamp(4rem, 14cqi, 10.5rem); }
+@container (min-width: 760px) {
+  .veil-tryout { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: stretch; gap: 56px; }
+  .veil-tryout__room { margin-top: auto; }
+}
+.veil-try { display: grid; gap: 14px; padding: 24px; border-radius: 22px; }
+@container (min-width: 760px) { .veil-try { padding: 28px 32px; } }
+.veil-try .veil-seg > * { padding-inline: 8px; }
+.veil-try .veil-rows { margin-top: 2px; }
+
+/* ── Pieces of the other screens ──────────────────────────────────────── */
+.veil-chainlist, .veil-asked { list-style: none; width: 100%; max-width: 560px; align-self: center; padding-block: 10px 0; }
+.veil-chainlist li { display: flex; align-items: center; gap: 14px; padding: 15px 0; border-bottom: 1px solid var(--line); font-size: 1.0625rem; font-weight: 600; }
+.veil-chainlist li > :last-child { flex-shrink: 0; margin-left: auto; font-size: 0.9375rem; font-weight: 400; color: var(--muted); }
+@container (max-width: 480px) { .veil-chainlist li { gap: 10px; font-size: 1rem; } .veil-chainlist li > :last-child { font-size: 0.875rem; } }
+/* Beside a block with a longer heading, a piece grows to reach the foot of its own. */
+.veil-chainlist:not(.is-whole, .is-short) { flex: 1 0 292px; height: 292px; overflow: hidden; }
+.veil-chainlist.is-short { padding-bottom: 10px; }
+.veil-chainlist.is-short li:last-child { border-bottom: 0; }
+/* Beside a taller block, a short piece still stands on the foot of its own. */
+@container (min-width: 840px) { .veil-panels .veil-piece:is(.is-short, p) { margin-top: auto; } }
+.veil-chainlist.is-whole { max-width: none; padding-bottom: 14px; }
+.veil-chainlist.is-whole li:last-child { border-bottom: 0; }
+@container (min-width: 760px) {
+  .veil-chainlist.is-whole { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 44px; }
+  .veil-chainlist.is-whole li:nth-last-child(-n + 3) { border-bottom: 0; }
+}
+.veil-asked { flex: 1 0 auto; min-height: 292px; }
+.veil-asked li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 0; border-bottom: 1px solid var(--line); font-size: 1.0625rem; }
+.veil-asked li:last-child { border-bottom: 0; }
+.veil-asked li > :first-child { display: grid; gap: 2px; }
+.veil-asked li > :first-child > span { font-size: 0.9375rem; color: var(--muted); }
+.veil-asked li > :last-child { font-weight: 600; }
+.veil-asked li[data-refused] > :last-child { color: var(--down); }
+/* Yield's places: each by name and kind, and Spectra greyed. */
+.veil-placelist { list-style: none; flex: 1 0 auto; width: 100%; max-width: 560px; align-self: center; padding-block: 10px 0; }
+.veil-placelist li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 0; border-bottom: 1px solid var(--line); font-size: 1.0625rem; }
+.veil-placelist li:last-child { border-bottom: 0; }
+.veil-placelist li > :first-child { display: grid; gap: 2px; min-width: 0; }
+.veil-placelist li > :first-child > span { font-size: 0.9375rem; color: var(--muted); }
+.veil-placelist li > :last-child { flex-shrink: 0; font-size: 0.9375rem; font-weight: 600; }
+.veil-placelist li[data-greyed] { color: var(--muted); }
+
+/* ── In words ─────────────────────────────────────────────────────────── */
+.veil-points { display: grid; gap: 36px; margin-top: 36px; }
+/* Three across, their headings, words and figures each starting on one line. */
+@container (min-width: 960px) {
+  .veil-points { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto auto; gap: 0 40px; }
+  .veil-points .veil-point { grid-row: span 3; grid-template-rows: subgrid; row-gap: 10px; }
+}
+.veil-point .veil-rows { margin-top: 6px; }
+/* A figure that does not fit beside its name goes under it whole, not cut in two. */
+:is(.veil-point, .veil-try, .veil-perps) .veil-rows > div { flex-wrap: wrap; row-gap: 2px; }
+:is(.veil-point, .veil-try, .veil-perps) .veil-rows dd { margin-left: auto; }
+.veil-today { max-width: 78ch; margin-top: 28px; }
+
+.veil-later { display: grid; gap: 14px; margin-top: 44px; }
+.veil-later .veil-list { border-top: 1px solid var(--line); list-style: none; }
+.veil-later a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 24px; align-items: center; padding: 24px 0; }
+.veil-later a .veil-text { grid-row: 2; }
+.veil-later a svg { grid-column: 2; grid-row: 1 / span 2; transition: transform 220ms var(--ease); }
+.veil-later a:hover svg { transform: translate(3px, -3px); }
+.veil-later a:hover .veil-h3 { text-decoration: underline; text-underline-offset: 4px; }
+@container (min-width: 760px) {
+  .veil-later a { grid-template-columns: 200px minmax(0, 1fr) auto; }
+  .veil-later a .veil-text { grid-row: 1; grid-column: 2; }
+  .veil-later a svg { grid-column: 3; grid-row: 1; }
+}
+.veil-later > .veil-small { max-width: 78ch; padding-top: 10px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .veil-market__line path, .veil-market__line circle { animation: none; }
+  .veil-later a svg { transition: none; }
+}
+
+/* The way to testnet from a page that works only there (components/defi/TryTestnet.tsx). */
+.veil-to-testnet { display: grid; justify-items: start; width: fit-content; gap: 16px; margin-top: 28px; }
+.veil-to-testnet > p { max-width: 46ch; }
+.veil-form .veil-to-testnet { margin-top: 20px; }

@@ -34,6 +34,37 @@ export interface ChargeTarget {
 
 const SEP7_SCHEME = 'web+stellar:'
 
+/**
+ * The asset code a shop typed, ready to use: `undefined` means native XLM.
+ * An empty field and `XLM` in any letter case, with or without spaces around
+ * it, are the same thing. Any other code is returned trimmed.
+ */
+export function normalizeAssetCode(input: string | undefined): string | undefined {
+  const code = (input ?? '').trim()
+  if (!code || code.toUpperCase() === 'XLM') return undefined
+  return code
+}
+
+const PUBLIC_NETWORK_PASSPHRASE = 'Public Global Stellar Network ; September 2015'
+const TESTNET_NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015'
+
+/**
+ * The stellar.expert page of a transaction on the network the app is set to.
+ * The explorer covers mainnet (`public`) and testnet. For any other network
+ * there is no page to link to, so the result is `null`.
+ */
+export function explorerTxUrl(networkPassphrase: string, transactionHash: string): string | null {
+  const passphrase = networkPassphrase.trim()
+  const segment =
+    passphrase === PUBLIC_NETWORK_PASSPHRASE
+      ? 'public'
+      : passphrase === TESTNET_NETWORK_PASSPHRASE
+        ? 'testnet'
+        : null
+  if (!segment) return null
+  return `https://stellar.expert/explorer/${segment}/tx/${encodeURIComponent(transactionHash)}`
+}
+
 export interface PayUriParams {
   destination: string
   amount: string

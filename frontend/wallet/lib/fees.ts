@@ -1,4 +1,5 @@
 import { inclusionFee as sdkInclusionFee } from '@veil/sdk'
+import { isTestnet, roomFor } from '@veil/testnet-fees'
 import { getNetwork } from './network'
 
 /**
@@ -16,3 +17,11 @@ export function inclusionFee(): string {
   return sdkInclusionFee(getNetwork())
 }
 
+
+/**
+ * The XLM that must be free while a contract is called, as for a payment to a C… or
+ * a W… address, beyond what the payment itself takes. On testnet a call sets aside
+ * far more than it costs (roomFor), and the rest comes back at once. One XLM more is
+ * for the call itself and its place in a ledger. On mainnet it is the ordinary fee.
+ */
+export const freeForCall = (): number => (isTestnet(getNetwork().networkPassphrase) ? roomFor(0) / 10_000_000 + 1 : 0)

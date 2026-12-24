@@ -17,7 +17,8 @@
  * trapping, Escape to close, aria-expanded) with @testing-library/react once
  * the Next.js router can be stubbed cleanly in the Jest environment.
  */
-import { NAV_MAIN, NAV_FOOT, NAV_MULTISIG } from '../navItems'
+import { NAV_DEFI, NAV_MAIN, NAV_FOOT, NAV_MULTISIG, isDefiScreen } from '../navItems'
+import { DEFI_FEATURES } from '../../lib/defiFeatures'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -25,9 +26,10 @@ import { NAV_MAIN, NAV_FOOT, NAV_MULTISIG } from '../navItems'
 
 /** Every nav item that can appear in the drawer on a narrow screen. */
 function allDrawerItems() {
-  // NAV_MULTISIG is conditionally prepended to NAV_FOOT at runtime; test the
-  // full set so no item is exempted from the coverage checks.
-  return [...NAV_MAIN, NAV_MULTISIG, ...NAV_FOOT]
+  // NAV_MULTISIG is conditionally prepended to NAV_FOOT at runtime, and
+  // NAV_DEFI is shown in DeFi mode only; test the full set so no item is
+  // exempted from the coverage checks.
+  return [...NAV_MAIN, ...NAV_DEFI, NAV_MULTISIG, ...NAV_FOOT]
 }
 
 // ---------------------------------------------------------------------------
@@ -46,6 +48,7 @@ describe('NAV_MAIN', () => {
     '/bills',
     '/dapps',
     '/agent',
+    '/pay-per-use',
     '/names',
   ]
 
@@ -75,6 +78,24 @@ describe('NAV_FOOT', () => {
   )
 })
 
+describe('NAV_DEFI', () => {
+  it('starts with the DeFi overview', () => {
+    expect(NAV_DEFI[0].href).toBe('/defi')
+  })
+
+  it('lists every DeFi screen, in the same order as the DeFi page', () => {
+    const screens = NAV_DEFI.map((item) => item.href).filter((href) => href.startsWith('/defi/'))
+    expect(screens).toEqual(DEFI_FEATURES.map((f) => `/defi/${f.slug}`))
+  })
+
+  // Basic mode is the wallet as it was: DeFi mode adds, it never takes away.
+  it('adds to the primary destinations without repeating one', () => {
+    for (const item of NAV_DEFI) {
+      expect(NAV_MAIN.some((main) => main.href === item.href)).toBe(false)
+    }
+  })
+})
+
 describe('NAV_MULTISIG', () => {
   it('points to /multisig', () => {
     expect(NAV_MULTISIG.href).toBe('/multisig')
@@ -100,7 +121,7 @@ describe('visible labels', () => {
 // ---------------------------------------------------------------------------
 
 describe('href uniqueness', () => {
-  it('has no duplicate hrefs across NAV_MAIN, NAV_MULTISIG and NAV_FOOT', () => {
+  it('has no duplicate hrefs across NAV_MAIN, NAV_DEFI, NAV_MULTISIG and NAV_FOOT', () => {
     const hrefs = allDrawerItems().map((item) => item.href)
     const unique = new Set(hrefs)
     expect(unique.size).toBe(hrefs.length)
@@ -171,4 +192,25 @@ describe('Icon shape', () => {
       void label
     },
   )
+})
+
+// ---------------------------------------------------------------------------
+// 7. Which screens are DeFi's: switching to Basic on one goes home
+// ---------------------------------------------------------------------------
+
+describe('isDefiScreen', () => {
+  const working = DEFI_FEATURES.flatMap(({ works }) => (works ? [works.href] : []))
+
+  it.each([...NAV_DEFI.map(({ href }) => href), ...working])('%s is one, and so is anything under it', (href) => {
+    expect(isDefiScreen(href)).toBe(true)
+    expect(isDefiScreen(`${href}/more`)).toBe(true)
+  })
+
+  it.each(['/defiant', '/perpsx', '/poolside'])('%s only starts like one', (path) => {
+    expect(isDefiScreen(path)).toBe(false)
+  })
+
+  it.each([...NAV_MAIN, ...NAV_FOOT, NAV_MULTISIG].map(({ href }) => href))('%s is not', (href) => {
+    expect(isDefiScreen(href)).toBe(false)
+  })
 })

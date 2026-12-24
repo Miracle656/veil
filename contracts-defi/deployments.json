@@ -1,0 +1,124 @@
+{
+  "testnet": {
+    "price_guard": "CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M",
+    "price_guard_wasm_sha256": "9a06ebebee72b0277c3937597a205bea199f3840dcda61149991a48ac4cebe5d",
+    "price_guard_upload_tx": "ffeafb5ff1880be5c7766d7fa92fd1fcdd8ce9903c22f38551a4e3909d4a919c",
+    "price_guard_deploy_tx": "f95950fc070dc4d3b1b0065b2073e5ccecc4556661969cb1eb10c028ecabcab1",
+    "price_guard_sources": "scripts/testnet-feeds.json",
+    "built_with": "scripts/build.sh: soroban-sdk 30.0.0, rustc 1.100.1, stellar CLI 30.0.1",
+    "sep55_meta": "source_repo=github:Miracle656/veil, home_domain=useveilapp.xyz",
+    "deployed": "2026-12-19",
+    "registry": "CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S",
+    "registry_channel": "unverified",
+    "registry_name": "veil-price-guard",
+    "registry_version": "0.4.0",
+    "registry_publish_tx": "7fa99ca26488e7259170ab6f4d36c6e0f3532e1d2f425d7938d8239395d6183a",
+    "registry_address_update_tx": "9d130ed8e4540a2bd6767b4c4b7462cb4c066858703b7625f465d2a7669c2bcf",
+    "previous": [
+      {
+        "note": "The 18 December guard, version 0.3.0. It asks Chainlink's proxy for 14 decimals, which works only while Chainlink serves the feed that low. It prices the BTC and ETH markets, which read it for good.",
+        "price_guard": "CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55",
+        "price_guard_wasm_sha256": "0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49",
+        "price_guard_upload_tx": "4e0dfc2ecf262e85e2facb10284c3a5d10c8c7e199a62f3e107460736dc3b20c",
+        "price_guard_deploy_tx": "206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf",
+        "deployed": "2026-12-18",
+        "registry_version": "0.3.0",
+        "registry_publish_tx": "8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257",
+        "registry_address_update_tx": "524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3"
+      },
+      {
+        "note": "The 17 December guard. It reads XLM, USDC and EURC only, and prices the XLM market, which reads it for good.",
+        "price_guard": "CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD",
+        "price_guard_wasm_sha256": "4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43",
+        "price_guard_upload_tx": "13289302d461074f988e36ad6ecbf93390221ed9779cf90794ec9ad4a83d2df5",
+        "price_guard_deploy_tx": "ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92",
+        "deployed": "2026-12-17",
+        "registry_version": "0.2.0",
+        "registry_publish_tx": "6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86",
+        "registry_address_update_tx": "7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91"
+      },
+      {
+        "note": "The first guard, from a build without SEP-55 metadata. It still runs and reads the same sources; the Registry keeps its wasm as version 0.1.0.",
+        "price_guard": "CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5",
+        "price_guard_wasm_sha256": "3b448f7dfb055da2a28d457a4977356033b8b8d2c6e9d2dc80d0029a59b9f430",
+        "price_guard_deploy_tx": "0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f",
+        "deployed": "2026-12-16",
+        "registry_version": "0.1.0",
+        "registry_publish_tx": "9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097",
+        "registry_register_tx": "ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a"
+      }
+    ],
+    "mainnet_rehearsal": {
+      "note": "A dry run of the mainnet deployment scripts with the 0.3.0 build, through scripts/deploy.sh <identity> testnet. Not named in the Registry; nothing reads it.",
+      "price_guard": "CBULU4TM4AU7EAVB7Y37TQNH25RZNW2VCURKUZ3NBGUMWFWM2PYSS4YM",
+      "deploy_tx": "4e833ffeb30366133f2353bf483d376abddcf9411784001a006af73e3245a942",
+      "deployed": "2026-12-19"
+    },
+    "perps": {
+      "wasm_sha256": "fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a",
+      "upload_tx": "b96ad6812013a0ff07974ac55f73906d4af968bfa34aed05fbab9fe428f33b92",
+      "settings": "scripts/testnet-perps.json",
+      "markets": {
+        "XLM": {
+          "market": "XLM/USD, collateral Circle testnet USDC",
+          "contract": "CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26",
+          "deploy_tx": "9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d",
+          "guard": "CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD",
+          "pool_fund_tx": "3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999",
+          "pool_funded_usdc": "300",
+          "smoke_test": {
+            "note": "From the CLI, by the deployer: a 5x long of 5 USDC, opened and closed.",
+            "open_tx": "0ab84889365209f434bc8cedb3e25b57acd1f24bfb8823457bd508c92379e96a",
+            "close_tx": "af6bf0192c74ac78f5f14644e5f49b8daf6dbe3fc2a4d601f5b6f0e27bd41713"
+          },
+          "deployed": "2026-12-17"
+        },
+        "BTC": {
+          "market": "BTC/USD, collateral Circle testnet USDC",
+          "contract": "CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC",
+          "deploy_tx": "cdbc19e3cef66d65b445aad8404d50fb4a3a153d0129695e6824b81a012d85b5",
+          "guard": "CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55",
+          "pool_fund_tx": "0609931cc83c09becbe7617810555f94ff4e8856ba598e30d352cea7c2a62ea2",
+          "pool_funded_usdc": "300",
+          "smoke_test": {
+            "note": "From the CLI, by the deployer: a 5x long of 5 USDC, opened and closed.",
+            "open_tx": "ff1616b7fce01bbeea8ead45a0ebdf8d97674698635461a4a55c54d5c65b11a6",
+            "close_tx": "a6d7918bcb74b5f0ffa888e2019252adebc46f6eff21f87163a8f51b4f878c6f"
+          },
+          "deployed": "2026-12-18"
+        },
+        "ETH": {
+          "market": "ETH/USD, collateral Circle testnet USDC",
+          "contract": "CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR",
+          "deploy_tx": "f0bd2695c690b01ecfa2dd75c4e860b05461ab88cf7f97d9b62a9d160735384d",
+          "guard": "CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55",
+          "pool_fund_tx": "2d090d6576eaa51025ec66924298d396cf609685e95f14059e7c57787c1d6d1f",
+          "pool_funded_usdc": "300",
+          "smoke_test": {
+            "note": "From the CLI, by the deployer: a 5x short of 5 USDC, opened and closed.",
+            "open_tx": "4c62e751f9bee712aedcbf638e201ea4d9d0d99241ca43a1b0baea68f2a71dae",
+            "close_tx": "9b2894fb3d07a0fd461a245ae159023da4b2e3a843ada36590f07d76a7739161"
+          },
+          "deployed": "2026-12-18"
+        }
+      }
+    }
+  },
+  "mainnet": {
+    "note": "Deployed by the owner with their own key. The contract and its wasm are paid for until ledgers 68154503 and 68154501, about 18 April 2027: extend both before then (README.md, On mainnet).",
+    "price_guard": "CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ",
+    "price_guard_wasm_sha256": "9a06ebebee72b0277c3937597a205bea199f3840dcda61149991a48ac4cebe5d",
+    "price_guard_upload_tx": "48b4c8a7f246c0b4477ddb0b59b756213126fe6521b1fd6c4771a7cd23381122",
+    "price_guard_deploy_tx": "dad56af3c575cfa48f906a6881721c9ca29b9122f454d46d009580e78e4ea395",
+    "price_guard_sources": "scripts/mainnet-feeds.json",
+    "built_with": "scripts/build.sh: soroban-sdk 30.0.0, rustc 1.100.1, stellar CLI 30.0.1",
+    "sep55_meta": "source_repo=github:Miracle656/veil, home_domain=useveilapp.xyz",
+    "deployed": "2026-12-19",
+    "registry": "CDGXRABY27IUZ5Q5TCA3ALKMJL3QQYUHSD2K5M3APXPSJLCDPVZBZ6OJ",
+    "registry_channel": "unverified",
+    "registry_name": "veil-price-guard",
+    "registry_version": "0.4.0",
+    "registry_publish_tx": "18439cd111e7681495a1338df2b3f9128357ac96d35f9753cca446fc1bf177e6",
+    "registry_register_tx": "82fad170f2a13795bd23d3932a64249e858c7a3a29f5cbc9411c027c4d97a6c8"
+  }
+}

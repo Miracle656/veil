@@ -8,17 +8,24 @@
  * full list needs somewhere to live — without this route that history became
  * unreachable, which is a worse regression than the old layout ever was.
  *
- * The feed itself is hydrated by the dashboard's poller into the shared
- * `activityFeed` store, so this screen renders whatever has been fetched
- * rather than starting its own scan.
+ * It opens with the rows Home remembered (lib/homeSnapshot.ts) and reads the
+ * history again behind them, so it also works when it is opened first.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 
-import { PageHeader } from '@/components/ui/primitives'
+import { PageHeader, PendingRows } from '@/components/ui/primitives'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
-import { useActivityFeed } from '@/lib/activityFeed'
+import { useSessionWallet } from '@/hooks/useSessionWallet'
+import { openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
+import { peekFeePayerAddress } from '@/lib/feePayer'
+import { walletSession } from '@/lib/walletStorage'
+import { refreshActivity } from '@/lib/homeRefresh'
+import { homeOf } from '@/lib/homeSnapshot'
+import { decodeMuxedContract } from '@veil/muxed-contract'
 import { StellarIdenticon } from '@/components/StellarIdenticon'
 import { useReverseName } from '@/hooks/useReverseName'
+import { formatTxAmount } from '@/lib/formatTxAmount'
 
 type Filter = 'all' | 'sent' | 'received' | 'swapped'
 
@@ -59,28 +66,29 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
       onClick={onSelect}
     >
       <span style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-        <StellarIdenticon address={tx.counterparty} />
+        {/* A deposit address (W…) has the picture of the wallet it pays. */}
+        <StellarIdenticon address={decodeMuxedContract(tx.counterparty)?.contract ?? tx.counterparty} />
         <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-          <span style={{ fontSize: '14px', fontWeight: 500 }}>{label(tx)}</span>
-          <span className="vw-meta">{displayParty}</span>
+          <span style={{ fontSize: '14px', fontWeight: 500, overflowWrap: 'anywhere' }}>{tx.deposit ?? label(tx)}</span>
+          <span className="vw-meta">{tx.deposit && 'From '}{displayParty}</span>
         </span>
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', flexShrink: 0 }}>
         {tx.type === 'swapped' ? (
           <>
             <span className="font-mono" style={{ fontSize: '14px' }}>
-              -{tx.amount} {tx.asset}
+              -{formatTxAmount(tx.amount)} {tx.asset}
             </span>
-            <span className="font-mono" style={{ fontSize: '13px', color: 'var(--teal)' }}>
+            <span className="font-mono" style={{ fontSize: '13px', color: 'var(--up)' }}>
               +{tx.destAmount} {tx.destAsset}
             </span>
           </>
         ) : (
           <span
             className="font-mono"
-            style={{ fontSize: '14px', color: tx.type === 'received' ? 'var(--teal)' : 'var(--off-white)' }}
+            style={{ fontSize: '14px', color: tx.type === 'received' ? 'var(--up)' : 'var(--fg)' }}
           >
-            {tx.type === 'sent' ? '-' : '+'}{tx.amount} {tx.asset}
+            {tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
           </span>
         )}
         <span className="vw-meta">{when(tx.timestamp)}</span>
@@ -90,15 +98,28 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
 }
 
 export default function ActivityPage() {
+  const router = useRouter()
+  const wallet = useSessionWallet()
   const transactions = useActivityFeed()
+  const [reading, setReading] = useState(true)
   const [filter, setFilter] = useState<Filter>('all')
   const [selected, setSelected] = useState<TxRecord | null>(null)
+
+  useEffect(() => {
+    if (!walletSession.getItem('invisible_wallet_address')) router.replace('/lock')
+  }, [router])
+
+  useEffect(() => {
+    if (!wallet) return
+    openActivityFeed(wallet, homeOf(wallet).activity ?? [])
+    void refreshActivity(wallet, peekFeePayerAddress()).then(() => setReading(false))
+  }, [wallet])
 
   const rows = filter === 'all' ? transactions : transactions.filter((t) => t.type === filter)
 
   return (
     <>
-      <PageHeader eyebrow="History" title="Activity" />
+      <PageHeader title="Activity" />
 
       <div className="vw-more" style={{ marginTop: '18px' }}>
         {FILTERS.map((f) => (
@@ -115,11 +136,15 @@ export default function ActivityPage() {
       </div>
 
       <div className="vw-panel" style={{ marginTop: '20px', padding: '8px 28px 18px' }}>
-        {rows.length === 0 ? (
-          <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '20px 0' }}>
-            {transactions.length === 0
-              ? 'Nothing yet. Open the dashboard to load your history.'
-              : 'Nothing matches this filter.'}
+        {reading && transactions.length === 0 ? (
+          <PendingRows count={6} className="vw-listrow" icon={32} />
+        ) : rows.length === 0 ? (
+          <p style={{ fontSize: '13px', color: 'var(--muted)', padding: '20px 0' }}>
+            {transactions.length > 0
+              ? 'Nothing matches this filter.'
+              : wallet && homeOf(wallet).activity === null
+                ? 'Your activity could not be read. It is tried again when you come back to this page.'
+                : 'Nothing yet. Payments you send and receive will show here.'}
           </p>
         ) : (
           rows.map((tx) => (

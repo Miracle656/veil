@@ -32,7 +32,6 @@ const blendPos: BlendPosition = {
   asset:           USDC_MAINNET_SAC,
   deposited:       '100000000', // 10 USDC in stroops
   bTokenBalance:   '100000000',
-  accruedInterest: '0',
 }
 
 const NOW = 1_800_000_000_000

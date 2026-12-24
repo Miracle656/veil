@@ -16,16 +16,26 @@ import {
   BanknoteArrowUp,
   AtSign,
   Bot,
+  ChartCandlestick,
+  ChartLine,
   CircleDollarSign,
   CreditCard,
-  Fingerprint,
+  Droplets,
+  KeyRound,
+  Layers,
   LayoutGrid,
+  ListChecks,
   House,
   Settings,
+  Sprout,
   Users,
   Wallet,
+  Waypoints,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
+
+import { DEFI_FEATURES } from '@/lib/defiFeatures'
 
 export type NavItem = {
   href: string
@@ -52,12 +62,15 @@ export const NAV_MAIN: NavItem[] = [
   { href: '/bills',     label: 'Bills & airtime', Icon: CreditCard        },
   { href: '/dapps',     label: 'dApps',           Icon: LayoutGrid        },
   { href: '/agent',     label: 'Agent',           Icon: Bot               },
+  // In the menu so someone trying it can find it: its only way in used to be
+  // a link at the bottom of Settings → Assistant allowance.
+  { href: '/pay-per-use', label: 'Pay per use',   Icon: Zap               },
   { href: '/names',     label: 'Names',           Icon: AtSign            },
 ]
 
 export const NAV_FOOT: NavItem[] = [
   { href: '/contacts',          label: 'Contacts', Icon: Users       },
-  { href: '/settings/passkeys', label: 'Passkeys', Icon: Fingerprint },
+  { href: '/settings/passkeys', label: 'Passkeys', Icon: KeyRound    },
   { href: '/settings',          label: 'Settings', Icon: Settings    },
 ]
 
@@ -71,4 +84,30 @@ export const NAV_MULTISIG: NavItem = {
   href: '/multisig',
   label: 'Multisig',
   Icon: Wallet,
+}
+
+/**
+ * The DeFi group, shown only in DeFi mode (lib/walletMode.ts) between the
+ * primary destinations and the footer. Basic mode keeps NAV_MAIN exactly as it
+ * was. After the overview come the DeFi screens from lib/defiFeatures.ts, in
+ * the same order.
+ */
+export const NAV_DEFI: NavItem[] = [
+  { href: '/defi',              label: 'DeFi overview',   Icon: Layers           },
+  { href: '/defi/perps',        label: 'Perps',           Icon: ChartCandlestick },
+  { href: '/defi/cross-chain',  label: 'Cross-chain',     Icon: Waypoints        },
+  { href: '/defi/pools',        label: 'Liquidity pools', Icon: Droplets         },
+  { href: '/defi/yield',        label: 'Yield',           Icon: Sprout           },
+  { href: '/defi/agent-limits', label: 'Agent limits',    Icon: ListChecks       },
+  { href: '/defi/stocks',       label: 'Stocks',          Icon: ChartLine        },
+]
+
+/**
+ * Whether a path is a DeFi screen: anything the DeFi menu opens, or the screen
+ * that does the job for one of its entries. Switching to Basic on one goes
+ * home, also where Basic has its own way in, such as Liquidity pools.
+ */
+export function isDefiScreen(pathname: string): boolean {
+  const screens = [...NAV_DEFI.map(({ href }) => href), ...DEFI_FEATURES.map(({ works }) => works?.href)]
+  return screens.some((href) => href !== undefined && (pathname === href || pathname.startsWith(`${href}/`)))
 }

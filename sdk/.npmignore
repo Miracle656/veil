@@ -1,0 +1,20 @@
+# Test files and fixtures
+**/__tests__/**
+**/__snapshots__/**
+**/*.test.*
+**/*.spec.*
+**/tests/**
+**/test-d/**
+
+# Storybook artifacts and stories
+**/*.stories.*
+**/*.story.*
+**/.storybook/**
+**/storybook-static/**
+
+# Test tooling configs and reports
+**/jest*
+**/vitest*
+**/playwright*
+**/stryker*
+**/coverage/**

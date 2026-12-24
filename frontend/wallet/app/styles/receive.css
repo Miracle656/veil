@@ -1,0 +1,73 @@
+/* Receive (app/receive/page.tsx). The block with the address comes first at
+   every width; asking for a set amount and the other ways in follow it. Widths
+   are the page's own, not the window's, because the menu beside it takes 248px
+   or 76px of the window. They are in rem, so that larger text has the room it
+   needs as well. */
+
+/* One word, so it shrinks with the column and not only with the window. */
+.veil-recv .veil-title { font-size: min(clamp(3rem, 6.2vw, 5.75rem), 27cqi); }
+
+.veil-recv__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'address' 'ask' 'more';
+  gap: 36px;
+  margin-top: 24px;
+}
+.veil-recv__grid > * { min-width: 0; }
+.veil-recv__grid > [data-area='address'] { grid-area: address; container: receive-address / inline-size; border-radius: 28px; }
+.veil-recv__grid > [data-area='ask'] { grid-area: ask; }
+.veil-recv__grid > [data-area='more'] { grid-area: more; }
+/* Two columns once the block still has room for the QR and the address side by side. */
+@container (min-width: 64rem) {
+  .veil-recv__grid {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: 'address ask' 'address more';
+    gap: 32px 56px;
+    align-items: start;
+    margin-top: 32px;
+  }
+}
+
+/* ── The address ──────────────────────────────────────────────────────── */
+.veil-recv__in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 22px; }
+.veil-recv__qr { display: grid; place-items: center; align-self: start; padding: 16px; border-radius: 18px; background: #FFFFFF; }
+/* Before the address is read, the room it will take. */
+.veil-recv__qr:empty { width: 100%; min-width: min(272px, 100%); min-height: 272px; }
+/* As large as it is drawn, and smaller where there is less room. */
+.veil-recv__qr canvas { display: block; width: 100% !important; max-width: 240px; height: auto !important; }
+.veil-recv__words { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; min-width: 0; }
+/* Its longest word fits a narrow block when the text is set large. */
+.veil-recv [data-area='address'] .veil-h2 { font-size: min(clamp(1.625rem, 2.2vw, 2.125rem), 13cqi); }
+.veil-recv__words .veil-h2 + .veil-small { margin-top: 6px; }
+.veil-recv .veil-address { font-size: 1.125rem; font-weight: 600; }
+.veil-recv__asks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding-top: 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+/* Copy, and under it the other two. */
+.veil-recv__go { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.veil-recv__go > .btn-gold { grid-column: 1 / -1; }
+.veil-recv__go > .btn-ghost { gap: 8px; padding-inline: 6px; }
+.veil-recv__none { display: grid; justify-items: start; gap: 16px; padding: 28px 22px; }
+@container receive-address (max-width: 17rem) {
+  .veil-recv__go { grid-template-columns: minmax(0, 1fr); }
+}
+@container receive-address (min-width: 38rem) {
+  .veil-recv__in { grid-template-columns: auto minmax(0, 1fr); gap: 32px; padding: 32px; }
+  .veil-recv__qr canvas { width: 240px !important; }
+  .veil-recv__none { padding: 32px; }
+}
+
+/* ── Asking for a set amount ──────────────────────────────────────────── */
+.veil-recv [data-area='ask'] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; }
+.veil-recv [data-area='ask'] > .veil-small { max-width: 60ch; }
+.veil-recv__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); align-items: end; gap: 14px; max-width: 34rem; }
+.veil-recv__fields > * { min-width: 0; }
+.veil-recv__picks { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; border: 0; }
+.veil-recv__picks > legend { margin-bottom: 8px; }
+/* Four naira amounts fit on one line of a phone. */
+.veil-recv__picks > .veil-chip { padding-inline: 10px; font-variant-numeric: tabular-nums; }
+
+/* ── The other ways in ────────────────────────────────────────────────── */
+.veil-recv__more { border-block: 1px solid var(--line); }
+.veil-recv__more small { text-wrap: pretty; }
+.veil-recv__mark { flex-shrink: 0; }

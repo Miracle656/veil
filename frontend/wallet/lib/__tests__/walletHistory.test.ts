@@ -1,3 +1,9 @@
+import { TextDecoder, TextEncoder } from 'util'
+Object.assign(globalThis, { TextDecoder, TextEncoder })
+
+import { StrKey } from '@stellar/stellar-sdk'
+import { encodeMuxedContract } from '@veil/muxed-contract'
+
 import { mapOperations, type HorizonOperation } from '../walletHistory'
 
 // Placeholders, not addresses: the mapper only compares strings, and no real
@@ -36,6 +42,19 @@ describe('the web history shows what the wallet contract did', () => {
     )
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ type: 'sent', amount: '3.4600000', asset: 'USDC', counterparty: BANK })
+  })
+
+  // Breaks: the payer cannot tell which invoice was paid: every one of them went to the same wallet.
+  it('names the deposit address that was paid, and not the wallet behind it', () => {
+    const shop = StrKey.encodeContract(Buffer.alloc(32, 3))
+    const paid = (to: string, id: string) =>
+      mapOperations([op({ type: 'invoke_host_function', asset_balance_changes: [{ asset_type: 'native', type: 'transfer', from: SPENDING, to, amount: '5.0000000', destination_muxed_id: id }] })], MINE)[0]
+    expect(paid(shop, '18446744073709551615')).toMatchObject({ type: 'sent', amount: '5.0000000', counterparty: encodeMuxedContract(shop, 2n ** 64n - 1n) })
+    // What Horizon says that cannot be in one is left out, and never throws.
+    for (const id of ['18446744073709551616', '0', 'abc', '']) expect(paid(shop, id).counterparty).toBe(shop)
+    expect(paid(BANK, '7').counterparty).toBe(BANK)
+    // To the person's own address, it is no more spending than any move to their own wallet.
+    expect(mapOperations([op({ type: 'invoke_host_function', asset_balance_changes: [{ asset_type: 'native', from: SPENDING, to: WALLET, amount: '5', destination_muxed_id: '7' }] })], MINE)).toEqual([])
   })
 
   it('shows money arriving from another contract as received', () => {

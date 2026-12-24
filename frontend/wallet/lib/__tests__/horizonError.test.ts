@@ -58,11 +58,14 @@ describe('horizonErrorMessage', () => {
       .toBe('The destination has not opted in to this asset yet.')
   })
 
-  it('names an unrecognised code rather than inventing a meaning for it', () => {
+  it('keeps an unrecognised code off the screen, and in the console', () => {
+    const said = jest.spyOn(console, 'error').mockImplementation(() => {})
     expect(horizonErrorMessage(sdkError({ transaction: 'tx_failed', operations: ['op_something_new'] })))
-      .toBe('The network rejected this transaction (op_something_new).')
+      .toBe('The network rejected this transaction. Nothing moved. Try again in a moment.')
     expect(horizonErrorMessage(sdkError({ transaction: 'tx_not_a_real_code' })))
-      .toBe('The network rejected this transaction (tx_not_a_real_code).')
+      .toBe('The network rejected this transaction. Nothing moved. Try again in a moment.')
+    expect(said.mock.calls.flat()).toEqual(expect.arrayContaining(['op_something_new', 'tx_not_a_real_code']))
+    said.mockRestore()
   })
 
   // Returning null is what makes this safe to chain ahead of the existing

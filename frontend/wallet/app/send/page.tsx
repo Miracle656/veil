@@ -1,11 +1,20 @@
 'use client'
 
-import { useActivityFeed } from '@/lib/activityFeed'
-import { inclusionFee } from '@/lib/fees'
+import { openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
+import { recentlyPaid } from '@/lib/recentlyPaid'
+import { freeForCall, inclusionFee } from '@/lib/fees'
 import { maxSendable as libMaxSendable } from '@/lib/sendable'
-import { Nav, PageHeader } from '@/components/ui/primitives'
-import { Shield } from 'lucide-react'
-import { useState, useEffect, useRef } from 'react'
+import { Pending, TokenIcon } from '@/components/ui/primitives'
+import { Job, Stage, TxLink, WholeAddress } from '@/components/ui/Job'
+import { Shout } from '@/components/defi/Shout'
+import { AssetMenu } from '@/components/AssetMenu'
+import { useContacts } from '@/components/useContacts'
+import { useAlreadyPaid, useDepositsPaid } from '@/hooks/useDepositsPaid'
+import { AskedRows, Careful, DepositElsewhere, DepositTo, WhoseWallet } from '@/components/deposit/SendTo'
+import { figure } from '@/components/deposit/words'
+import { ArrowUpRight, ChevronDown } from 'lucide-react'
+import { useState, useEffect, useMemo, useRef } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { resolveFederation } from '@/lib/federation'
 
@@ -13,7 +22,9 @@ import {
   Keypair, TransactionBuilder, BASE_FEE, Asset, Operation, Memo,
   Contract, rpc as SorobanRpc, nativeToScVal, Horizon,
 } from '@stellar/stellar-sdk'
-import { fetchPlatformFee } from '@/lib/platformFee'
+import { fetchPlatformFee, type PlatformFee } from '@/lib/platformFee'
+import { shortAddress } from '@/lib/about'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 const Server = Horizon.Server
 import { ContactPicker } from '@/components/ContactPicker'
@@ -28,30 +39,45 @@ import { getRegisteredAsset } from '@/lib/assets'
 import { buildSep7Memo, type Sep7MemoType } from '@/lib/sep7'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { forgetMoved, homeOf } from '@/lib/homeSnapshot'
 import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
+import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
 import { spendableNativeXlm } from '@/lib/reserves'
-import { validateMemoText } from '@/lib/memo'
+import { CONTRACT_MEMO_MESSAGE, validateMemoText } from '@/lib/memo'
 
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
+import { depositsAreOpen, readAmount, type DepositAsset, type Refused } from '@/lib/depositAddresses'
+import { asDepositAsset, issuerOf, payPath, readDeposit, readDepositAddress, readDepositLink, readHandOver, toPay, type DepositRequest } from '@/lib/depositToPay'
+import { payDepositAddress, type Money } from '@/lib/muxedPayment'
+import { formatUnits } from '@/lib/yield/units'
 import { beginTx, endTx } from '@/lib/txState'
+import { takeLinkOut } from '@/lib/linkInAddress'
+import { assembleCall, signCall } from '@veil/testnet-fees'
+import { submitClassic } from '@/lib/submitClassic'
+import { notSent } from '@/lib/txFailed'
+import { sendAndWait } from '@/lib/walletInvoke'
+import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { TX_VALID_SECONDS, applyTxDeadline } from '@/lib/txValidity'
 import { fetchPrices } from '@/lib/fetchPrice'
 import { formatFiat, hydrateCurrency, useCurrency } from '@/lib/currency'
 import { isPrivacyEnabled } from '@/lib/privacy/config'
-import { getConnectApp, referenceMemo, type PendingConnect } from '@/lib/connect'
-import { ALLOW_DEMO_APP, answer, clearPending, readPending } from '@/lib/connectWindow'
+import { getConnectApp, paymentMemo, type PendingConnect } from '@/lib/connect'
+import { ALLOW_DEMO_APP, answer, clearPending, markSent, readPending, writePending } from '@/lib/connectWindow'
 import { readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, walletBalanceToOffer, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
+import { howItIsApproved } from '@/lib/phraseSigner'
 // TODO(#1003): remove platform limitation warning when multi-origin contract ships
 import {
   FIRST_SPEND_LIMITATION_MESSAGE,
   isFirstSpend,
   markFirstSpendCompleted,
 } from '@/lib/platformLimitation'
+import { formatTokenAmount, formatTxAmount } from '@/lib/formatTxAmount'
 
 const network = getNetwork()
 
-type Step = 'form' | 'confirm' | 'signing' | 'done' | 'error'
+type Step = 'form' | 'confirm' | 'signing' | 'done' | 'unconfirmed' | 'error'
 
 interface WalletAsset {
   code: string
@@ -68,26 +94,52 @@ interface WalletAsset {
   spendable?: string
 }
 
+/** How long to wait before the balances are read again by themselves, after one failed read and after two. */
+const READ_AGAIN_MS = [3_000, 8_000]
+
 function assetKey(a: WalletAsset): string {
   return a.issuer ? `${a.code}:${a.issuer}` : a.code
 }
 
+/** An amount as it is typed (".5", "5."), in smallest units and exactly. Null when it is not one that can be paid. */
+const unitsOf = (typed: string) => readAmount(typed.trim().replace(/^\./, '0.').replace(/\.$/, ''))
+
+/**
+ * What is typed as an amount, with a comma for the decimals as many people write
+ * them. "1,000" pasted in one piece can be a thousand or one, so it stays as it
+ * is, and the form asks for it in numbers. Nothing else is changed or left out.
+ */
+const typedAmount = (text: string) => {
+  const typed = text.trim()
+  return /^\d*,\d*$/.test(typed) && !/,\d{3}$/.test(typed) ? typed.replace(',', '.') : typed
+}
+
+/** A payment to a deposit address, as it was put before the person. This, and not the form, is what is signed. */
+interface Reviewed extends Money {
+  to: DepositRequest
+  asked: DepositRequest | null
+}
+
 /** The page's assets carry the reserve-adjusted figure; the arithmetic lives in lib. */
-function maxSendable(asset: WalletAsset): number {
-  return libMaxSendable(asset, inclusionFee())
+function maxSendable(asset: WalletAsset, setAside: number): number {
+  return Math.max(0, libMaxSendable(asset, inclusionFee()) - (asset.issuer ? 0 : setAside))
 }
 
-/** An issuer as the review screen names it: who, when registered, then the full account. */
-function issuerLabel(code: string, issuer: string): string {
-  const registered = getRegisteredAsset(code)
-  return registered && registered.issuer === issuer ? `${registered.issuerName} · ${issuer}` : issuer
-}
+/** For the scanner: also one that is refused, so that the form can say why. */
+const depositScan = { is: (value: string) => readDeposit(value) !== null, name: 'a deposit address (W...), its pay link' }
 
-function shortIssuer(issuer: string): string {
-  return `${issuer.slice(0, 4)}…${issuer.slice(-4)}`
-}
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(
+  SendPage,
+  // On a slow phone this is what somebody looks at for some seconds after "Pay with Veil".
+  <Job title={<Shout lines={['Send', 'money *']} thing="card" />} step="opening">
+    <Stage is="wait" title="Opening Send">
+      <p className="veil-text">One moment, please.</p>
+    </Stage>
+  </Job>,
+)
 
-export default function SendPage() {
+function SendPage() {
   const router = useRouter()
   useInactivityLock()
   const [step, setStep]               = useState<Step>('form')
@@ -110,6 +162,8 @@ export default function SendPage() {
     }
 
     let active = true
+    // Not the address of the name that was here before, while this one is looked up.
+    setResolvedAddress(null)
     setIsResolvingName(true)
     setNameResolutionError(null)
 
@@ -146,8 +200,17 @@ export default function SendPage() {
    * the same figure in XLM, twice.
    */
   const [assetLocked, setAssetLocked]       = useState(false)
+  /** The last pay link of a deposit address that was filled in. It counts while its address is the one to pay. */
+  const [depositAsked, setDepositAsked]     = useState<DepositRequest | null>(null)
+  /** The asset it asks for, until the person picks one themselves. Nothing can be paid while another one is chosen. */
+  const [depositIn, setDepositIn]           = useState<DepositAsset | null>(null)
+  /** A pay link for the test network, opened on mainnet. */
+  const [elsewhere, setElsewhere]           = useState<DepositRequest | null>(null)
+  const [linkError, setLinkError]           = useState<string | null>(null)
+  const [reviewed, setReviewed]             = useState<Reviewed | null>(null)
   /** Why the last payment request was refused, in words (#791). */
   const [requestError, setRequestError]     = useState<string | null>(null)
+  const formHeading = useRef<HTMLHeadingElement>(null)
   /**
    * SEP-7 `memo_type` for the memo above. A memo of the wrong type is credited
    * by nobody, so the type travels with the value rather than being assumed
@@ -161,8 +224,6 @@ export default function SendPage() {
    */
   const memoIsText = !memoType || String(memoType).toUpperCase().replace(/^MEMO_/, '') === 'TEXT'
   const memoLengthError = memoIsText ? validateMemoText(memo) : null
-  /** What the memo field shows: the first reason the memo cannot be sent, if any. */
-  const memoFieldError = memo ? validateMemo(memo, memoType) : null
 
   /**
    * Prefill from the query string, so another screen can hand off a payment it
@@ -180,6 +241,13 @@ export default function SendPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const q = new URLSearchParams(window.location.search)
+    // To a deposit address (W…): all of it is read at once, or none of it is used.
+    const handedOver = readHandOver(q)
+    if (handedOver) {
+      if (fillInDeposit(handedOver, setRequestError)) formHeading.current?.focus({ preventScroll: true })
+      setMemo(q.get('memo') ?? '')
+      return
+    }
     const code = q.get('asset') ?? undefined
     const issuer = q.get('issuer') ?? undefined
     if (code || issuer) {
@@ -196,10 +264,15 @@ export default function SendPage() {
     const mt = ['text', 'id', 'hash', 'return'].includes(normalizedMt)
       ? normalizedMt
       : null
-    if (to) setRecipient(to)
+    if (to) {
+      setRecipient(to)
+      // They came from another page, and the menu stands between them and the payment.
+      formHeading.current?.focus({ preventScroll: true })
+    }
     if (amt) setAmount(amt)
     if (m) setMemo(m)
     if (m && mt) setMemoType(mt)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // TODO(#1003): remove platform limitation check when multi-origin contract ships
   useEffect(() => {
@@ -210,6 +283,8 @@ export default function SendPage() {
       }
     }
   }, [step])
+  /** Veil's own fee for this payment, or null when there is none. Undefined while it is being asked for. */
+  const [veilFee, setVeilFee]         = useState<PlatformFee | null>()
   const [txHash, setTxHash]           = useState<string | null>(null)
   /** The address the payment left: the spending account, told to a Veil Connect app. */
   const [paidFrom, setPaidFrom]       = useState<string | null>(null)
@@ -222,10 +297,10 @@ export default function SendPage() {
   const [connectTold, setConnectTold] = useState(false)
   useEffect(() => {
     const pending = readPending()
-    if (pending?.request.type === 'pay') setConnectPay(pending)
+    if (pending?.request.type === 'pay' && !pending.sent) setConnectPay(pending)
   }, [])
   const connectMemoLocked =
-    connectPay?.request.type === 'pay' && referenceMemo(connectPay.request.reference) !== null
+    connectPay?.request.type === 'pay' && paymentMemo(connectPay.request) !== null
   const connectAppName = connectPay ? getConnectApp(connectPay.appId, ALLOW_DEMO_APP)?.name ?? null : null
   // Tell the app as soon as the payment is through, so closing this window
   // early does not leave it waiting.
@@ -235,7 +310,7 @@ export default function SendPage() {
     // what the app asked for, say so instead of passing it off as its payment.
     const asked = connectPay.request
     const sentTo = (resolvedAddress ?? recipient).trim()
-    const askedMemo = referenceMemo(asked.reference)
+    const askedMemo = paymentMemo(asked)
     const matches = sentTo === asked.to
       && Number(amount) === Number(asked.amount)
       && selectedAsset?.code === asked.asset
@@ -250,14 +325,9 @@ export default function SendPage() {
   }, [step, txHash, paidFrom, connectPay, connectTold])
   const [errorMsg, setErrorMsg]       = useState<string | null>(null)
   const [showPicker, setShowPicker]   = useState(false)
+  const { contacts } = useContacts()
 
-  // Who this wallet has actually paid, newest first. Derived from the activity
-  // feed rather than the contact book: a contact you have never paid is not a
-  // "recent recipient", and this needs no extra storage.
-  const transactions = useActivityFeed()
-  const recentRecipients = Array.from(
-    new Set(transactions.filter((t) => t.type === 'sent').map((t) => t.counterparty)),
-  ).slice(0, 3)
+  const recentRecipients = recentlyPaid(useActivityFeed())
   const [showScanner, setShowScanner] = useState(false)
   const [hasCamera, setHasCamera]     = useState(false)
   const [imgError, setImgError]       = useState<string | null>(null)
@@ -268,6 +338,8 @@ export default function SendPage() {
   const [assets, setAssets]               = useState<WalletAsset[]>([])
   const [selectedAsset, setSelectedAsset] = useState<WalletAsset | null>(null)
   const [showAssets, setShowAssets]       = useState(false)
+  // The asset card, so the picker can hand focus back to it when it closes.
+  const assetTriggerRef = useRef<HTMLButtonElement>(null)
   const [prices, setPrices]               = useState<Record<string, number | null>>({})
   const { code: currencyCode, rate: fxRate } = useCurrency()
 
@@ -278,8 +350,10 @@ export default function SendPage() {
   const [walletHeld, setWalletHeld]   = useState<IssuedWalletAsset[]>([])
   const [isMoving, setIsMoving]       = useState(false)
   const [moveError, setMoveError]     = useState<string | null>(null)
-  /** Bumped after a move so the balances below are read again. */
+  /** Bumped after a move, or a failed read, so the balances below are read again. */
   const [balancesNonce, setBalancesNonce] = useState(0)
+  /** The balances could not be read. What is shown is then what Home last read, or nothing. */
+  const [unread, setUnread]           = useState<'old' | 'none' | null>(null)
 
   useEffect(() => {
     const addr = walletSession.getItem('invisible_wallet_address')
@@ -295,6 +369,8 @@ export default function SendPage() {
   useEffect(() => {
     const addr = walletSession.getItem('invisible_wallet_address')
     if (!addr) { router.replace('/lock'); return }
+    // What Home last read, for when this screen is the first to open.
+    openActivityFeed(addr, homeOf(addr).activity ?? [])
 
     if (typeof (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector !== 'undefined' || !!navigator.mediaDevices?.getUserMedia) {
       setHasCamera(true)
@@ -309,9 +385,21 @@ export default function SendPage() {
       setSelectedAsset(xlm)
       return
     }
+    let current = true
+    let again: ReturnType<typeof setTimeout> | undefined
+    /** The first asset, unless one is picked already and still there. */
+    const show = (list: WalletAsset[]) => {
+      setAssets(list)
+      setSelectedAsset((prev) =>
+        list.find((a) => prev && a.code === prev.code && a.issuer === prev.issuer) ?? list[0] ?? null,
+      )
+    }
     const server = new Server(network.horizonUrl)
     server.loadAccount(signerPublicKey).then(account => {
-      const list: WalletAsset[] = account.balances.map(b => {
+      if (!current) return
+      const list: WalletAsset[] = filterPlainAssetBalances(
+        account.balances as unknown as HorizonBalanceEntry[],
+      ).map(b => {
         if (b.asset_type === 'native') {
           // The reserve depends on how many trustlines, offers and data entries
           // this account holds, so it can only be known here, with the account
@@ -333,18 +421,72 @@ export default function SendPage() {
           balance: issued.balance,
         }
       })
-      setAssets(list)
-      // Keep whatever was selected across a reload (after a move); the first
-      // load has nothing selected and takes the first asset.
-      setSelectedAsset((prev) =>
-        list.find((a) => prev && a.code === prev.code && a.issuer === prev.issuer) ?? list[0] ?? null,
-      )
-    }).catch(() => {
-      const xlm: WalletAsset = { code: 'XLM', issuer: null, contractId: getNativeAssetContractId(), balance: '0' }
-      setAssets([xlm])
-      setSelectedAsset(xlm)
+      setUnread(null)
+      show(list)
+    }).catch((error: unknown) => {
+      if (!current) return
+      // The account is not on Stellar yet, so it holds nothing.
+      if ((error as { response?: { status?: number } } | null)?.response?.status === 404) {
+        setUnread(null)
+        show([{ code: 'XLM', issuer: null, contractId: getNativeAssetContractId(), balance: '0' }])
+        return
+      }
+      // Stellar did not answer. That says nothing of what the account holds, so nothing is said to be missing.
+      const last = homeOf(addr)
+      const known = last.spending === signerPublicKey && last.spendingAssets !== null && last.spendingXlm !== null
+      setUnread(known ? 'old' : 'none')
+      if (known) {
+        show([
+          ...last.spendingAssets!.filter((a) => a.issuer).map((a) => ({
+            code: a.code,
+            issuer: a.issuer ?? null,
+            contractId: new Asset(a.code, a.issuer!).contractId(network.networkPassphrase),
+            balance: a.balance,
+          })),
+          { code: 'XLM', issuer: null, contractId: getNativeAssetContractId(), balance: last.spendingXlm!.toFixed(7) },
+        ])
+      }
+      if (balancesNonce < READ_AGAIN_MS.length) again = setTimeout(() => setBalancesNonce((n) => n + 1), READ_AGAIN_MS[balancesNonce])
     })
+    return () => {
+      current = false
+      clearTimeout(again)
+    }
   }, [router, balancesNonce])
+
+  const destination = resolvedAddress ?? recipient
+  /** The deposit address (W…) that is to be paid, why it cannot be, or null for any other address. */
+  const deposit = useMemo(() => readDepositAddress(destination), [destination])
+  const depositRequest = depositAsked?.address === destination ? depositAsked : null
+  /** What this browser sent to it a moment ago, and what had come in for the link before. */
+  const paidBefore = useDepositsPaid(deposit?.ok && step !== 'signing' ? deposit.address : null, getNetworkName())
+  const doubt = paidBefore.find(({ is }) => is === 'sent') ?? null
+  const already = useAlreadyPaid(depositRequest)
+  /** Set aside while a contract is paid. Nothing is while the address is not known. */
+  const setAside = deposit?.ok || destination.startsWith('C') ? freeForCall() : 0
+  const sendingNow = useRef(false)
+
+  // Some of it came in already: the rest is filled in, unless another amount was typed.
+  useEffect(() => {
+    if (!depositAsked || !already || already === 'unknown' || already.state !== 'part') return
+    const rest = depositAsked.amount! - already.totals[depositAsked.asset!]!
+    const before = formatUnits(toPay(depositAsked)!)
+    if (rest === depositAsked.rest) return
+    setDepositAsked({ ...depositAsked, rest })
+    setAmount((typed) => (typed === before ? formatUnits(rest) : typed))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [already])
+
+  // The one that was in doubt is found, or can no longer go through.
+  useEffect(() => {
+    if (step !== 'unconfirmed' || !reviewed || !txHash) return
+    const it = paidBefore.find(({ hash }) => hash === txHash)
+    if (it?.is === 'landed') setStep('done')
+    if (it?.is === 'gone') {
+      setErrorMsg('The test network did not take this payment, and it can no longer go through. Nothing was paid.')
+      setStep('error')
+    }
+  }, [step, reviewed, txHash, paidBefore])
 
   const walletOffer = walletBalanceToOffer(selectedAsset, walletHeld, amount)
 
@@ -355,6 +497,7 @@ export default function SendPage() {
     setMoveError(null)
     try {
       await moveAssetToSpending(asset, addr)
+      forgetMoved(addr, asset)
       setBalancesNonce((n) => n + 1)
     } catch (err: unknown) {
       // Closing the passkey prompt moved nothing; the offer simply stays.
@@ -365,6 +508,21 @@ export default function SendPage() {
       setIsMoving(false)
     }
   }
+
+  // Asked for before the payment is confirmed, so that the fee is on the screen
+  // when it is, and the fee that is taken is the one that was shown. Only a
+  // payment to an account can carry it (see handleSend).
+  useEffect(() => {
+    if (step !== 'confirm') return
+    let active = true
+    setVeilFee(undefined)
+    const toAccount = (resolvedAddress ?? recipient).startsWith('G')
+    const fee = toAccount ? fetchPlatformFee(selectedAsset?.issuer ? selectedAsset.code : 'XLM', Number(amount)) : Promise.resolve(null)
+    void fee.then((asked) => { if (active) setVeilFee(asked) })
+    return () => { active = false }
+  // The payment cannot change while it is being confirmed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step])
 
   useEffect(() => { hydrateCurrency() }, [])
   useEffect(() => {
@@ -389,12 +547,76 @@ export default function SendPage() {
     setAssets(prev => [...prev, unheld])
   }, [assets, requestedAsset])
 
+  // The same for the asset a pay link asks for, which can be XLM. A list that is read again keeps to it.
+  useEffect(() => {
+    if (!depositIn || assets.length === 0) return
+    const issuer = issuerOf(depositIn)
+    const match = assets.find((a) => a.code === depositIn && a.issuer === issuer)
+    if (match) { setSelectedAsset(match); return }
+    setAssets((prev) => [...prev, {
+      code: depositIn,
+      issuer,
+      contractId: new Asset(depositIn, issuer!).contractId(network.networkPassphrase),
+      balance: '0',
+    }])
+  }, [assets, depositIn])
+
+  /** The link that was filled in is not what is paid now: its amount goes with it, and one that was typed stays. */
+  function leaveLink() {
+    const asks = depositAsked && toPay(depositAsked)
+    if (asks !== null) setAmount((typed) => (typed === formatUnits(asks) ? '' : typed))
+    setDepositAsked(null)
+    if (!assetLocked) setDepositIn(null)
+  }
+
+  /** Another recipient, from a list or typed. */
+  function payTo(address: string) {
+    if (address !== recipient) leaveLink()
+    setRecipient(address)
+    setRequestError(null)
+    setLinkError(null)
+    setElsewhere(null)
+  }
+
+  /**
+   * Fill in a deposit address, with what its link asks for. One that is refused,
+   * or for the other network, fills in nothing. True when it was filled in.
+   */
+  function fillInDeposit(read: DepositRequest | Refused, refusedBecause: (reason: string) => void): boolean {
+    setElsewhere(null)
+    setLinkError(null)
+    setRequestError(null)
+    if (!read.ok) { leaveLink(); refusedBecause(read.reason); return false }
+    if (read.network !== getNetworkName()) { leaveLink(); setElsewhere(read); return false }
+    const asks = toPay(read)
+    const before = depositAsked && toPay(depositAsked)
+    setRecipient(read.address)
+    // An amount that was typed stays when the link asks for none. One that an earlier link asked for does not.
+    setAmount((typed) => (asks !== null ? formatUnits(asks) : before && typed === formatUnits(before) ? '' : typed))
+    setDepositAsked(read)
+    // A cash-out keeps to its own asset, whatever is asked for here.
+    if (!assetLocked) {
+      setRequestedAsset(null)
+      setDepositIn(read.asset)
+    }
+    if (read.locked) {
+      const issuer = issuerOf(read.asset!)
+      setAssetLocked(true)
+      setRequestedAsset(issuer ? { code: read.asset!, issuer } : null)
+    }
+    return true
+  }
+
   /**
    * Apply a scanned or uploaded QR value: a bare address, or a SEP-7 request
    * whose asset must resolve to an exact `code:issuer`. A refused request fills
    * in nothing — not even the address — and says why.
    */
   function applyPaymentRequest(value: string): boolean {
+    const toDeposit = readDeposit(value)
+    if (toDeposit) return fillInDeposit(toDeposit, setRequestError)
+    setElsewhere(null)
+    setLinkError(null)
     const read = readPaymentRequest(value, getNetworkName(), assets)
     if (!read.ok) {
       setRequestError(read.reason)
@@ -402,6 +624,7 @@ export default function SendPage() {
     }
     setRequestError(null)
     const { prefill } = read
+    leaveLink()
     setRecipient(prefill.destination)
     if (prefill.amount) setAmount(prefill.amount)
     if (prefill.memo) {
@@ -466,16 +689,40 @@ export default function SendPage() {
     }
   }
 
+  function memoProblem(): string | null {
+    if (!memo.trim()) return null
+    const to = resolvedAddress ?? recipient
+    if (to.startsWith('W') && connectMemoLocked) {
+      return `${connectAppName ?? 'The app'} asked for another payment, and finds it by this memo. A deposit address (W…) cannot carry one. Pay the address that was asked for, or open Send by itself to pay this one.`
+    }
+    if (to.startsWith('W')) return 'A payment to a deposit address (W…) cannot carry a memo. The address itself says who paid. Take the memo out to pay it.'
+    return to.startsWith('C') ? CONTRACT_MEMO_MESSAGE : validateMemo(memo, memoType)
+  }
+
+  /** What the form pays a deposit address, or null while it cannot. The asset and the amount are exact, and nothing is made up for one that is missing. */
+  function depositToReview(): Reviewed | null {
+    const asset = selectedAsset && asDepositAsset(selectedAsset)
+    const units = unitsOf(amount)
+    if (!deposit?.ok || !depositsAreOpen() || !asset || units === null) return null
+    // Paid again now, it could be paid twice.
+    if (doubt) return null
+    if (depositIn && depositIn !== asset) return null
+    // What was read last time may be old. The network then says whether there is enough.
+    if (unread === null && Number(amount) > maxSendable(selectedAsset, setAside)) return null
+    return { to: deposit, asked: depositRequest, asset, amount: units }
+  }
+
   function validateForm(): boolean {
+    if (deposit) return depositToReview() !== null && !lockedAssetMismatch() && memoProblem() === null
     const isFederated = recipient.trim().includes('*')
     const validAddress = isFederated
       ? Boolean(resolvedAddress)
       : (recipient.startsWith('G') || recipient.startsWith('C')) && recipient.length === 56
     if (!validAddress) return false
-    if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) return false
+    if (unitsOf(amount) === null) return false
     if (!selectedAsset) return false
     if (lockedAssetMismatch()) return false
-    if (memo.trim() && validateMemo(memo, memoType) !== null) return false
+    if (memoProblem() !== null) return false
     return true
   }
 
@@ -492,7 +739,19 @@ export default function SendPage() {
   }
 
   async function handleSend() {
+    // Two presses can come before the first is drawn.
+    if (sendingNow.current) return
+    sendingNow.current = true
     beginTx()
+    const link = takeLinkOut()
+    const asked = connectTold ? null : connectPay
+    /** Just before it is sent: from here on it is not offered again, from the link or by the app that asked. */
+    const sending = (hash: string) => {
+      if (asked) markSent(asked, hash)
+      link.spent()
+      setTxHash(hash)
+    }
+    setTxHash(null)
     setStep('signing')
     setErrorMsg(null)
     try {
@@ -501,19 +760,17 @@ export default function SendPage() {
         setStep('error')
         return
       }
-      if (memo.trim()) {
-        const memoErr = validateMemo(memo, memoType)
-        if (memoErr) {
-          setErrorMsg(memoErr)
-          setStep('error')
-          return
-        }
+      const memoErr = memoProblem()
+      if (memoErr) {
+        setErrorMsg(memoErr)
+        setStep('error')
+        return
       }
 
       const signerSecret = walletSession.getItem('veil_signer_secret')
         || walletLocal.getItem('veil_signer_secret')
       if (!signerSecret) {
-        setErrorMsg('Signing key not found. Return to dashboard and tap "Fund wallet" to set up a fee-payer.')
+        setErrorMsg('Your spending account is not open in this browser. Go to Home and tap “Set up fee-payer”.')
         setStep('error')
         return
       }
@@ -538,9 +795,16 @@ export default function SendPage() {
       }
 
       const horizonServer = new Server(network.horizonUrl)
-      const destination = resolvedAddress ?? recipient
 
-      if (destination.startsWith('G') && destination.length === 56) {
+      if (reviewed) {
+        const hash = await payDepositAddress({
+          network: getNetworkName(), address: reviewed.to.address, asset: reviewed.asset, amount: reviewed.amount,
+          key: feePayerKp, onSending: sending,
+        })
+        setPaidFrom(feePayerKp.publicKey())
+        setTxHash(hash)
+        // The spending account paid. The wallet's own contract signed nothing, so nothing was linked to this website.
+      } else if (destination.startsWith('G') && destination.length === 56) {
         const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
         const builder = new TransactionBuilder(account, {
           fee: inclusionFee(),
@@ -558,7 +822,8 @@ export default function SendPage() {
           // #704: attach the memo (with its kind) on review-confirmed submit;
           // without it, exchange deposits arrive uncredited.
           .addMemo(memo.trim() ? buildStellarMemo(memo, memoType) ?? Memo.none() : Memo.none())
-          .setTimeout(30)
+        // No deadline here. It is set last, just before build(), so the fee
+        // lookup below cannot use up the time the transaction has to land.
 
         // The Veil fee, appended after the user's own payment so theirs applies
         // first — if the balance only covers one of them, the one they asked for
@@ -573,8 +838,7 @@ export default function SendPage() {
         // submission fails: `tx_insufficient_balance` on a send the user could
         // afford, caused by a fee they never asked for, is the worst outcome
         // available. Unaffordable means no fee, not a blocked payment.
-        const feeAsset = selectedAsset?.issuer ? selectedAsset.code : 'XLM'
-        const platformFee = await fetchPlatformFee(feeAsset, Number(amount))
+        const platformFee = veilFee
         if (platformFee) {
           const held = account.balances.find((b) =>
             platformFee.assetIssuer === null
@@ -605,11 +869,12 @@ export default function SendPage() {
           }
         }
 
+        await applyTxDeadline(builder, horizonServer)
         const tx = builder.build()
         tx.sign(feePayerKp)
-        const result = await horizonServer.submitTransaction(tx)
+        const hash = await submitClassic(horizonServer, tx, sending)
         setPaidFrom(feePayerKp.publicKey())
-        setTxHash(result.hash)
+        setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
       } else {
@@ -628,41 +893,32 @@ export default function SendPage() {
             nativeToScVal(destination,            { type: 'address' }),
             nativeToScVal(amountStroops,          { type: 'i128' }),
           ))
-          // The memo rides on this path too. It used to be dropped here, so a
-          // payment to a contract address lost the reference it was sent with.
-          .addMemo(memo.trim() ? buildStellarMemo(memo, memoType) ?? Memo.none() : Memo.none())
-          .setTimeout(30)
+          // No memo: Stellar takes none here, and the form says so (memoProblem).
+          .setTimeout(TX_VALID_SECONDS)
           .build()
 
         const sim = await rpcServer.simulateTransaction(tx)
         if (SorobanRpc.Api.isSimulationError(sim)) {
-          throw new Error(`Simulation failed: ${sim.error}`)
+          throw notSent(sim.error)
         }
-        const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
-        assembled.sign(feePayerKp)
+        const signed = signCall(assembleCall(tx, sim), feePayerKp)
 
-        const sendResult = await rpcServer.sendTransaction(assembled)
-        if (sendResult.status === 'ERROR') {
-          throw new Error(`Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`)
-        }
-        for (let i = 0; i < 30; i++) {
-          const result = await rpcServer.getTransaction(sendResult.hash)
-          if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
-            if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-              throw new Error(`Transaction failed: ${result.status}`)
-            }
-            break
-          }
-          await new Promise(r => setTimeout(r, 1_000))
-        }
+        const hash = await sendAndWait(rpcServer, signed, 'send', sending)
         setPaidFrom(feePayerKp.publicKey())
-        setTxHash(sendResult.hash)
+        setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
       }
 
       setStep('done')
     } catch (err: unknown) {
+      // It may have gone through, so it is not offered again.
+      if (err instanceof UnconfirmedTransactionError) {
+        setTxHash(err.hash)
+        setStep('unconfirmed')
+        return
+      }
+      if (asked) writePending(asked)
       // Closing the passkey sheet (or letting it time out) puts the user back
       // on the form with their details intact. Nothing was submitted.
       if (isPasskeyCancellation(err)) {
@@ -676,531 +932,570 @@ export default function SendPage() {
       setErrorMsg(horizonErrorMessage(err) ?? passkeyErrorMessage(err))
       setStep('error')
     } finally {
+      sendingNow.current = false
       endTx()
+      link.release()
     }
   }
 
-  const amtNum = parseFloat(amount)
+  /** What the memo field shows: the first reason the memo cannot be sent, if any. */
+  const memoFieldError = memo ? memoProblem() : null
+  /** NaN for what is not an amount: "1 000" is not 1. */
+  const amtNum = unitsOf(amount) === null ? NaN : Number(amount)
   const unitUsd = selectedAsset ? (prices[assetKey(selectedAsset)] ?? null) : null
-  const fiatLabel =
+  const worth =
     unitUsd != null && Number.isFinite(amtNum) && amtNum > 0
       ? `≈ ${formatFiat(amtNum * unitUsd, currencyCode, fxRate)}`
-      : '\u00a0'
-  const feeXlm = (Number(inclusionFee()) / 10_000_000).toFixed(7)
+      : ''
+  const bid = formatTxAmount((Number(inclusionFee()) / 10_000_000).toFixed(7))
 
-  return (
-    <div className="wallet-shell">
-      <Nav onBack={() => router.back()} title="VEIL" />
+  /** From the check on, what was put before the person. The form behind it can still change: its balances are read again. */
+  const paying = step === 'form' ? null : reviewed
+  // What a contract is paid is mostly for what it stores, which Stellar works out as it is sent. What it took on testnet on 23 December 2026: 0.0007 to 0.0163 XLM.
+  const feeSaid = setAside > 0 ? 'Usually less than 0.02 XLM' : `${bid} XLM`
+  const code = paying?.asset ?? selectedAsset?.code ?? ''
+  const said = paying ? figure(paying.amount) : formatTxAmount(amount)
+  const held = selectedAsset ? parseFloat(selectedAsset.balance) : 0
+  const most = selectedAsset ? maxSendable(selectedAsset, setAside) : 0
+  const issuer = paying ? issuerOf(paying.asset) : selectedAsset?.issuer ?? null
+  const issuerName = issuer ? getRegisteredAsset(code, issuer)?.issuerName ?? null : null
+  const canPickAsset = !assetLocked && assets.length > 1
+  /** Who is being paid, where there is more to call them than their address. */
+  const payee = recipient.includes('*') ? recipient : contacts.find((c) => c.address === destination)?.name ?? null
 
-      <main className="wallet-main wallet-main--wide">
-        <div style={{ marginBottom: '1.75rem' }}>
-          <PageHeader eyebrow="Transfer" title="Send money" />
-          {connectAppName && connectPay?.request.type === 'pay' && step !== 'done' && (
-            <p className="card" style={{ fontSize: '0.85rem', padding: '0.75rem 1rem' }}>
-              {connectAppName} asked for this payment (reference {connectPay.request.reference}). Check the address and the amount before you confirm.
-            </p>
-          )}
-        </div>
+  // A share of what can be sent, not of what is held: 75% of a balance that is
+  // 70% reserve is a transaction the network refuses.
+  function sendShare(part: number) {
+    if (selectedAsset) setAmount((Math.floor(most * part * 1e7) / 1e7).toFixed(7).replace(/\.?0+$/, ''))
+  }
 
-        {/* Entry to the #716 private-send flow. Flag-gated and testnet-only
-            like every privacy surface; the screen it opens states plainly
-            what a private send does and does not promise. */}
-        {step === 'form' && isPrivacyEnabled() && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '0.75rem 1rem',
-              borderRadius: '0.75rem',
-              background: 'rgba(0,167,181,0.08)',
-              border: '1px solid rgba(0,167,181,0.25)',
-              marginBottom: '1.25rem',
-            }}
+  /** What the person calls the wallet behind a deposit address. */
+  const behind = deposit?.ok ? contacts.find((c) => c.address === deposit.contract)?.name : undefined
+  const notInThis = deposit?.ok && selectedAsset && !asDepositAsset(selectedAsset)
+
+  const paysIn = selectedAsset ? (
+    <>
+      <TokenIcon code={code} size={20} alt="" verified={getRegisteredAsset(code, issuer) !== null} /> {code}
+    </>
+  ) : (
+    <Pending width="4em" label="Reading your balance" />
+  )
+
+  const askedFor = connectAppName && connectPay?.request.type === 'pay' && (
+    <p className="veil-note">
+      {connectAppName} asked for this payment (reference {connectPay.request.reference}). Check the address and the
+      amount before you confirm.
+    </p>
+  )
+
+  const form = (
+    <form
+      className="veil-form on-sand"
+      data-long={amount.length > 10 || undefined}
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!validateForm()) return
+        setReviewed(deposit ? depositToReview() : null)
+        setStep('confirm')
+      }}
+    >
+      <h2 ref={formHeading} tabIndex={-1} className="sr-only">Your payment</h2>
+      {askedFor}
+      {requestError && (
+        <p role="alert" className="veil-error">
+          Payment request refused. {requestError}
+        </p>
+      )}
+
+      {elsewhere && <DepositElsewhere request={elsewhere} />}
+
+      {walletOffer && (
+        <div className="veil-note grid justify-items-start gap-3">
+          <p>
+            You have {walletOffer.balance} {walletOffer.code} in your wallet address. Move it to your spending wallet to
+            pay with it. {howItIsApproved()}
+          </p>
+          {moveError && <p role="alert" className="veil-error">{moveError}</p>}
+          <button
+            type="button"
+            className="veil-btn veil-btn--sm"
+            onClick={() => void handleMoveFromWallet(walletOffer)}
+            disabled={isMoving}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Shield size={16} color="var(--teal)" />
-              <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.85)' }}>
-                Try the private-payments preview?
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => router.push(`/privacy/send${recipient ? `?to=${encodeURIComponent(recipient)}` : ''}`)}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'var(--teal)',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                padding: '0.25rem 0.5rem',
-              }}
-            >
-              Private Send →
-            </button>
-          </div>
-        )}
+            {isMoving ? 'Moving…' : `Move ${walletOffer.balance} ${walletOffer.code}`}
+          </button>
+        </div>
+      )}
 
-        {step === 'form' && (
-          <div className="vw-send-stage vw-row vw-row--first" style={{ alignItems: 'flex-start' }}>
-            <div className="vw-sendcol">
-
-            {requestError && (
-              <p role="alert" style={{ fontSize: '0.8125rem', color: 'var(--teal)', lineHeight: 1.5 }}>
-                Payment request refused. {requestError}
-              </p>
-            )}
-
-            {walletOffer && (
-              <div className="card" style={{ padding: '0.875rem 1rem' }}>
-                <p style={{ fontSize: '0.8125rem', lineHeight: 1.5, marginBottom: '0.625rem' }}>
-                  You have {walletOffer.balance} {walletOffer.code} in your wallet address. Move it to your spending wallet to pay with it. You will be asked for your passkey.
-                </p>
-                {moveError && (
-                  <p role="alert" style={{ fontSize: '0.75rem', color: 'var(--teal)', lineHeight: 1.5, marginBottom: '0.625rem' }}>
-                    {moveError}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => void handleMoveFromWallet(walletOffer)}
-                  disabled={isMoving}
-                  style={{ fontSize: '0.875rem', padding: '0.625rem 1.25rem', width: 'auto' }}
-                >
-                  {isMoving
-                    ? <div className="spinner" style={{ width: '14px', height: '14px' }} />
-                    : `Move ${walletOffer.balance} ${walletOffer.code}`}
-                </button>
-              </div>
-            )}
-
-            <div>
-              <div className="vw-fieldlabel">Asset</div>
+      <div>
+        <div className="veil-form__line">
+          <label htmlFor="send-amount">Amount</label>
+          <div className="relative">
+            {canPickAsset ? (
               <button
+                ref={assetTriggerRef}
                 type="button"
-                className="vw-assetcard"
-                onClick={() => !assetLocked && assets.length > 1 && setShowAssets((open) => !open)}
-                aria-expanded={!assetLocked && assets.length > 1 ? showAssets : undefined}
-                aria-haspopup={!assetLocked && assets.length > 1 ? 'listbox' : undefined}
+                className="veil-chip"
+                onClick={() => setShowAssets((open) => !open)}
+                aria-expanded={showAssets}
+                aria-haspopup="listbox"
               >
-                <span className="vw-assetcard__left">
-                  <span className="vw-send-swap" key={selectedAsset ? assetKey(selectedAsset) : 'none'}>
-                    <span className="vw-avatar">{selectedAsset?.code.slice(0, 1) ?? '?'}</span>
-                    <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                      <span style={{ fontSize: 15, fontWeight: 600 }}>{selectedAsset?.code ?? '—'}</span>
-                      <span className="vw-meta">
-                        {selectedAsset
-                          // "Available" said the balance, which for XLM is not
-                          // available: part of it is locked as the reserve.
-                          ? `${maxSendable(selectedAsset).toFixed(4)} available${selectedAsset.issuer ? ` · ${shortIssuer(selectedAsset.issuer)}` : ''}`
-                          : 'Loading…'}
-                      </span>
-                    </span>
-                  </span>
-                </span>
-                {!assetLocked && assets.length > 1 && (
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ color: 'rgba(246,247,248,0.4)' }}>
-                    <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                  </svg>
-                )}
-              </button>
-              {assetLocked && requestedAsset && (
-                <p className="vw-meta" style={{ marginTop: 8 }}>
-                  This cash-out is priced in {requestedAsset.code} and can only be paid in {requestedAsset.code}.
-                </p>
-              )}
-              {showAssets && !assetLocked && assets.length > 1 && (
-                <div className="vw-assetlist" role="listbox" aria-label="Select asset">
-                  {assets.map((a) => (
-                    <button
-                      key={assetKey(a)}
-                      type="button"
-                      role="option"
-                      aria-selected={selectedAsset ? assetKey(a) === assetKey(selectedAsset) : false}
-                      onClick={() => { setSelectedAsset(a); setShowAssets(false) }}
-                    >
-                      <span className="vw-assetcard__left">
-                        <span className="vw-avatar">{a.code.slice(0, 1)}</span>
-                        <span>
-                          <span style={{ display: 'block', fontSize: 15, fontWeight: 600 }}>{a.code}</span>
-                          <span className="vw-meta">
-                            {parseFloat(a.balance).toFixed(4)}{a.issuer ? ` · ${shortIssuer(a.issuer)}` : ''}
-                          </span>
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="send-amount" className="vw-fieldlabel">Amount</label>
-              <div className="vw-amountcard">
-                <input
-                  id="send-amount"
-                  className="vw-amountinput"
-                  type="number"
-                  placeholder="0"
-                  value={amount}
-                  onChange={e => setAmount(e.target.value)}
-                  min="0"
-                  step="0.0000001"
-                  aria-label={`Amount in ${selectedAsset?.code ?? 'asset'}`}
-                />
-                <div className="vw-amountsub">{fiatLabel}</div>
-                <div className="vw-amountfoot">
-                  <span className="vw-amountbal">
-                    {selectedAsset ? `Balance ${parseFloat(selectedAsset.balance).toFixed(2)} ${selectedAsset.code}` : ''}
-                    {selectedAsset && parseFloat(selectedAsset.balance) - maxSendable(selectedAsset) > 0.00001
-                      // Naming the locked part, because otherwise the two
-                      // numbers on this screen simply disagree.
-                      ? ` · ${(parseFloat(selectedAsset.balance) - maxSendable(selectedAsset)).toFixed(2)} reserved`
-                      : ''}
-                  </span>
-                  <span className="vw-chips">
-                    {[0.25, 0.5, 0.75].map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        className="vw-amountchip"
-                        onClick={() => {
-                          if (!selectedAsset) return
-                          // A share of what can be sent, not a share of what
-                          // is held: 75% of a balance that is 70% reserve is a
-                          // transaction the network refuses.
-                          const bal = maxSendable(selectedAsset)
-                          if (!Number.isFinite(bal)) return
-                          setAmount((Math.floor(bal * f * 1e7) / 1e7).toString())
-                        }}
-                      >
-                        {f * 100}%
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className="vw-amountchip"
-                      onClick={() => {
-                        if (!selectedAsset) return
-                        const max = maxSendable(selectedAsset)
-                        setAmount((Math.floor(max * 1e7) / 1e7).toString())
-                      }}
-                    >
-                      Max
-                    </button>
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="send-recipient" className="vw-fieldlabel">To</label>
-              <div className="vw-recipientcard">
-                <input
-                  id="send-recipient"
-                  className="input-field mono"
-                  type="text"
-                  placeholder="G… or C…"
-                  value={recipient}
-                  onChange={e => { setRecipient(e.target.value.trim()); setImgError(null); setRequestError(null) }}
-                  autoComplete="off"
-                  spellCheck={false}
-                  style={{ flex: 1 }}
-                />
-                {hasCamera && (
-                  <button
-                    type="button"
-                    className="vw-roundbtn"
-                    onClick={() => setShowScanner(true)}
-                    aria-label="Scan QR code with camera"
-                    title="Scan QR code with camera"
-                  >
-                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <rect x="2" y="2" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5"/>
-                      <rect x="12" y="2" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5"/>
-                      <rect x="2" y="12" width="6" height="6" rx="1" stroke="currentColor" strokeWidth="1.5"/>
-                      <rect x="4" y="4" width="2" height="2" fill="currentColor"/>
-                      <rect x="14" y="4" width="2" height="2" fill="currentColor"/>
-                      <rect x="4" y="14" width="2" height="2" fill="currentColor"/>
-                      <path d="M12 12h2v2h-2zM14 14h2v2h-2zM16 12h2v2h-2zM12 16h4v2h-4z" fill="currentColor"/>
-                    </svg>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="vw-roundbtn"
-                  onClick={() => setShowPicker(true)}
-                  aria-label="Choose from contacts"
-                  title="Choose from contacts"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"/>
-                    <circle cx="9" cy="7" r="4" stroke="currentColor" strokeWidth="1.75"/>
-                    <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"/>
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  className="vw-roundbtn"
-                  onClick={() => fileInputRef.current?.click()}
-                  aria-label="Upload QR code image"
-                  title="Upload a QR code image from your device"
-                  disabled={imgDecoding}
-                >
-                  <span className="vw-send-swap" key={imgDecoding ? 'busy' : 'idle'}>
-                    {imgDecoding ? (
-                      <div className="spinner spinner-light" style={{ width: 16, height: 16 }} />
-                    ) : (
-                      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                        <path d="M3 13v3a1 1 0 001 1h12a1 1 0 001-1v-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-                        <path d="M10 3v9M7 6l3-3 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                      </svg>
-                    )}
-                  </span>
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  style={{ display: 'none' }}
-                  onChange={e => {
-                    const file = e.target.files?.[0]
-                    if (file) handleImageFile(file)
-                  }}
-                />
-              </div>
-              {isResolvingName && (
-                <p className="vw-meta" style={{ marginTop: '6px' }}>Resolving federation address…</p>
-              )}
-              {resolvedAddress && (
-                <p className="vw-meta" style={{ marginTop: '6px', color: 'var(--teal)' }}>
-                  ✓ Resolves to: {resolvedAddress.slice(0, 8)}…{resolvedAddress.slice(-8)}
-                </p>
-              )}
-              {nameResolutionError && (
-                <p className="vw-meta" style={{ marginTop: '6px', color: 'var(--coral)' }}>
-                  ⚠ {nameResolutionError}
-                </p>
-              )}
-              {imgError && (
-                <p style={{ fontSize: '0.75rem', color: 'var(--teal)', marginTop: '0.375rem', lineHeight: 1.4 }}>
-                  {imgError}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="send-memo" className="vw-fieldlabel">Memo · optional</label>
-              <input
-                id="send-memo"
-                className="input-field"
-                type="text"
-                placeholder="Add a note for the recipient"
-                value={memo}
-                onChange={e => setMemo(e.target.value)}
-                // A reference another app put here is how it finds the payment.
-                // Editing it would send money the app could not match.
-                readOnly={connectMemoLocked}
-                aria-invalid={memoFieldError ? true : undefined}
-                aria-describedby={memoFieldError ? 'send-memo-error' : undefined}
-              />
-              {memoFieldError && (
-                <p
-                  id="send-memo-error"
-                  role="alert"
-                  style={{ fontSize: '0.75rem', color: '#e5484d', marginTop: '0.375rem', lineHeight: 1.4 }}
-                >
-                  {memoFieldError}
-                </p>
-              )}
-            </div>
-
-            <div className="vw-feerow">
-              <span className="vw-feerow__label">Network fee</span>
-              <span className="vw-feerow__value">{feeXlm} XLM · paid by fee-payer</span>
-            </div>
-
-            <div className="vw-sendcta">
-              <button
-                className="btn-gold"
-                onClick={() => setStep('confirm')}
-                disabled={!validateForm()}
-              >
-                Review &amp; sign with passkey
-              </button>
-            </div>
-            </div>
-
-            <div className="vw-swapside">
-              <div className="vw-panel" style={{ padding: '24px 26px' }}>
-                <div className="vw-label">Summary</div>
-                <div className="vw-sumrow">
-                  <span>They receive</span>
-                  <strong>{amount ? `${amount} ${selectedAsset?.code ?? ''}` : '—'}</strong>
-                </div>
-                <div className="vw-sumrow">
-                  <span>Debited</span>
-                  <strong className="font-mono">{amount ? `${amount} ${selectedAsset?.code ?? ''}` : '—'}</strong>
-                </div>
-                <div className="vw-sumrow vw-sumrow--last">
-                  <span>Remaining</span>
-                  <strong className="font-mono">
-                    {selectedAsset && amount && Number.isFinite(parseFloat(amount))
-                      ? `${Math.max(0, parseFloat(selectedAsset.balance) - parseFloat(amount)).toFixed(4)} ${selectedAsset.code}`
-                      : '—'}
-                  </strong>
-                </div>
-              </div>
-
-              <div className="vw-panel" style={{ padding: '8px 26px 16px' }}>
-                <div className="vw-label" style={{ padding: '18px 0 4px' }}>Recent recipients</div>
-                {recentRecipients.length === 0 ? (
-                  <p style={{ fontSize: '13px', color: 'rgba(246,247,248,0.4)', padding: '12px 0' }}>
-                    Nobody yet. People you send to will appear here.
-                  </p>
-                ) : recentRecipients.map((addr) => (
-                  <button
-                    key={addr}
-                    type="button"
-                    className="vw-listrow"
-                    style={{ padding: '13px 0' }}
-                    onClick={() => setRecipient(addr)}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '13px', minWidth: 0 }}>
-                      <span className="vw-avatar">{addr.slice(0, 1)}</span>
-                      <span className="vw-meta">{addr.slice(0, 6)}…{addr.slice(-6)}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {step === 'confirm' && (
-          <div className="vw-send-stage" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div className="card">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <Row label="To"      value={recipient.includes('*') ? recipient : `${recipient.slice(0, 8)}...${recipient.slice(-8)}`} mono />
-                {resolvedAddress && (
-                  <Row label="Resolved Address" value={`${resolvedAddress.slice(0, 8)}...${resolvedAddress.slice(-8)}`} mono />
-                )}
-                <Row label="Amount"  value={`${amount} ${selectedAsset?.code ?? 'XLM'}`} mono />
-                {selectedAsset?.issuer && (
-                  <Row
-                    label="Issuer"
-                    value={issuerLabel(selectedAsset.code, selectedAsset.issuer)}
-                    mono
-                  />
-                )}
-                {memo && <Row label="Memo" value={memoType ? `${memo} (${memoType})` : memo} />}
-                <Row label="Network" value={network.displayName} />
-                <Row label="Auth"    value="Passkey (WebAuthn)" />
-              </div>
-            </div>
-            {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
-            {isFirstSpendNotice && (
-              <div
-                id="first-spend-limitation-notice"
-                role="note"
-                style={{
-                  fontSize: '0.8125rem',
-                  lineHeight: 1.5,
-                  color: 'var(--gold)',
-                  backgroundColor: 'rgba(212, 175, 55, 0.08)',
-                  border: '1px solid rgba(212, 175, 55, 0.25)',
-                  borderRadius: 10,
-                  padding: '0.75rem 1rem',
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '0.5rem',
-                }}
-              >
-                <span>{FIRST_SPEND_LIMITATION_MESSAGE}</span>
-              </div>
-            )}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <button className="btn-gold" onClick={handleSend}>
-                Confirm &amp; sign
-              </button>
-              <button className="btn-ghost" onClick={() => setStep('form')}>
-                Edit
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 'signing' && (
-          <div className="card vw-send-stage" style={{ textAlign: 'center' }}>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
-              <div className="spinner spinner-light" />
-            </div>
-            <p style={{ fontWeight: 500 }}>Waiting for passkey…</p>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
-              Approve the prompt to authorise the transfer
-            </p>
-          </div>
-        )}
-
-        {step === 'done' && (
-          <div className="card vw-send-stage" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', textAlign: 'center' }}>
-            <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto' }}>
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5"/>
-              <path d="M13 20.5l5 5 9-9" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-            <div>
-              <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem' }}>
-                Sent successfully
-              </p>
-              {txHash && (
-                <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.35)', fontFamily: 'Inconsolata, monospace', marginTop: '0.5rem', wordBreak: 'break-all' }}>
-                  {txHash.slice(0, 20)}...
-                </p>
-              )}
-            </div>
-            {connectAppName ? (
-              <button className="btn-gold" onClick={() => { try { window.close() } catch { /* stays open */ } router.push('/dashboard') }}>
-                Back to {connectAppName}
+                <span className="sr-only">Pay with</span>
+                {paysIn}
+                <ChevronDown size={16} aria-hidden="true" />
               </button>
             ) : (
-              <button className="btn-gold" onClick={() => router.push('/dashboard')}>
-                Done
-              </button>
+              <span className="inline-flex min-h-10 items-center gap-2">{paysIn}</span>
+            )}
+            {showAssets && canPickAsset && (
+              <AssetMenu
+                label="Pay with"
+                placement="popover"
+                anchorRef={assetTriggerRef}
+                options={assets.map((a) => ({ key: assetKey(a), code: a.code, issuer: a.issuer, balance: a.balance }))}
+                selectedKey={selectedAsset ? assetKey(selectedAsset) : null}
+                onSelect={(option) => {
+                  const picked = assets.find((a) => assetKey(a) === option.key)
+                  if (picked) {
+                    setSelectedAsset(picked)
+                    setDepositIn(null)
+                  }
+                }}
+                onClose={() => setShowAssets(false)}
+              />
             )}
           </div>
-        )}
-
-        {step === 'error' && (
-          <div className="card vw-send-stage" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', textAlign: 'center' }}>
-            <svg width="40" height="40" viewBox="0 0 40 40" fill="none" style={{ margin: '0 auto' }}>
-              <circle cx="20" cy="20" r="19" stroke="var(--teal)" strokeWidth="1.5" opacity="0.5"/>
-              <path d="M14 14l12 12M26 14l-12 12" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round"/>
-            </svg>
-            <div>
-              <p style={{ fontWeight: 500 }}>Transaction failed</p>
-              <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', marginTop: '0.5rem' }}>
-                {errorMsg}
-              </p>
-            </div>
-            <button className="btn-ghost" onClick={() => setStep('form')}>
+        </div>
+        <div className="veil-form__amount">
+          <input
+            id="send-amount"
+            className="veil-amount"
+            type="text"
+            autoComplete="off"
+            inputMode="decimal"
+            placeholder="0"
+            value={amount}
+            onChange={(e) => setAmount(typedAmount(e.target.value))}
+            aria-label={`Amount in ${code || 'asset'}`}
+          />
+        </div>
+        {unread && (
+          <p role="status" className="veil-hint">
+            {unread === 'old'
+              ? 'Veil could not read your balances just now, so these are from the last time. '
+              : 'Veil could not read your balances just now, so it cannot say what you can send. '}
+            <button type="button" className="veil-link" onClick={() => setBalancesNonce((n) => n + 1)}>
               Try again
             </button>
+          </p>
+        )}
+        <div className="veil-form__under">
+          {worth && <span>{worth}</span>}
+          <span>
+            {/* "Balance" would be a different figure for XLM, part of which is locked. */}
+            {unread === 'none' ? null : selectedAsset ? `${formatTokenAmount(most.toFixed(7))} ${code} available` : <Pending width="9em" />}
+          </span>
+        </div>
+        <div className="veil-form__picks">
+          {[0.25, 0.5, 0.75, 1].map((part) => (
+            <button key={part} type="button" className="veil-chip" onClick={() => sendShare(part)}>
+              {part === 1 ? 'Max' : `${part * 100}%`}
+            </button>
+          ))}
+        </div>
+        {selectedAsset && (most > 0 || ((deposit || setAside > 0) && unread === null)) && amtNum > most && (
+          <p role="alert" className="veil-error mt-3">
+            {most > 0 || held > 0 ? 'That is more than you can send.' : `You have no ${code} to send. Choose another asset, or get some ${code} first.`}
+          </p>
+        )}
+        {amount !== '' && Number(amount) !== 0 && !/^[0.]*$/.test(amount) && unitsOf(amount) === null && (
+          <p role="alert" className="veil-error mt-3">
+            Write the amount in numbers, like 12.5, with at most 7 decimals.
+          </p>
+        )}
+        {notInThis && (
+          <p role="alert" className="veil-error mt-3">
+            A deposit address is paid in XLM, USDC or EURC. Choose one of them.
+          </p>
+        )}
+        {held - most > 0.00001 && (
+          <p className="veil-hint">
+            {formatTxAmount((held - most).toFixed(2))} {code} stays behind for the network&apos;s reserve and fee.
+            {setAside > 0 && ' What the fee does not use comes back.'}
+          </p>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="send-recipient" className="veil-label">
+          To
+        </label>
+        <input
+          id="send-recipient"
+          className="input-field mono"
+          type="text"
+          placeholder={depositsAreOpen() ? 'Address, link or name*domain' : 'G…, C… or name*domain'}
+          value={recipient}
+          onChange={(e) => {
+            const text = e.target.value.trim()
+            const payLink = readDepositLink(text)
+            setImgError(null)
+            // The link itself never stays in the field: its address does, or nothing when it is refused.
+            if (payLink) {
+              if (!fillInDeposit(payLink, setLinkError)) setRecipient('')
+              return
+            }
+            payTo(text)
+          }}
+          autoCapitalize="none"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" className="veil-chip" onClick={() => setShowPicker(true)}>
+            Contacts
+          </button>
+          {hasCamera && (
+            <button type="button" className="veil-chip" onClick={() => setShowScanner(true)}>
+              Scan a code
+            </button>
+          )}
+          <button type="button" className="veil-chip" onClick={() => fileInputRef.current?.click()} disabled={imgDecoding}>
+            {imgDecoding ? 'Reading it…' : 'Code from a photo'}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) void handleImageFile(file)
+            }}
+          />
+        </div>
+        <div aria-live="polite">
+          {isResolvingName && <p className="veil-hint">Looking up {recipient}…</p>}
+          {!recipient.includes('*') && payee && <p className="veil-hint">{payee}, from your contacts.</p>}
+          {resolvedAddress && (
+            <p className="veil-hint">
+              {recipient} is <span className="veil-mono text-fg">{shortAddress(resolvedAddress)}</span>
+            </p>
+          )}
+          {nameResolutionError && <p className="veil-error mt-2">{nameResolutionError}</p>}
+          {imgError && <p className="veil-error mt-2">{imgError}</p>}
+          {linkError && <p className="veil-error mt-2">{linkError}</p>}
+          {deposit && !deposit.ok && <p className="veil-error mt-2">{deposit.reason}</p>}
+          {deposit?.ok && (
+            <DepositTo
+              to={deposit}
+              asked={depositRequest}
+              already={already}
+              doubt={doubt}
+              contact={behind}
+              pays={(() => {
+                const asset = selectedAsset && asDepositAsset(selectedAsset)
+                const units = unitsOf(amount)
+                return asset && units !== null ? { asset, amount: units } : null
+              })()}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* A deposit address takes no memo, so it is offered none. One that is there already is shown, to be taken out. */}
+      {(!deposit || memo) && <div>
+        <label htmlFor="send-memo" className="veil-label">
+          Memo (optional)
+        </label>
+        <input
+          id="send-memo"
+          className="input-field"
+          type="text"
+          placeholder="A note, or an exchange’s code"
+          value={memo}
+          onChange={(e) => setMemo(e.target.value)}
+          // A reference another app put here is how it finds the payment.
+          // Editing it would send money the app could not match.
+          readOnly={connectMemoLocked}
+          aria-invalid={memoFieldError ? true : undefined}
+          aria-describedby={memoFieldError ? 'send-memo-error' : undefined}
+        />
+        {memoFieldError && (
+          <p id="send-memo-error" role="alert" className="veil-error mt-2">
+            {memoFieldError}
+          </p>
+        )}
+      </div>}
+
+      <dl className="veil-rows">
+        <div>
+          <dt>You keep</dt>
+          <dd>
+            {selectedAsset ? `${formatTokenAmount(Math.max(0, held - (amtNum > 0 ? amtNum : 0)))} ${code}` : <Pending />}
+          </dd>
+        </div>
+        {issuer && (
+          <div>
+            <dt>Issued by</dt>
+            <dd>{issuerName ?? <span className="veil-mono">{shortAddress(issuer)}</span>}</dd>
           </div>
         )}
-      </main>
+        <div>
+          <dt>Network fee</dt>
+          <dd>{feeSaid}</dd>
+        </div>
+      </dl>
+
+      <div className="veil-form__go">
+        {assetLocked && requestedAsset && (
+          <p className="veil-hint">
+            This cash-out is priced in {requestedAsset.code} and can only be paid in {requestedAsset.code}.
+          </p>
+        )}
+        <button type="submit" className="btn-gold" disabled={!validateForm()}>
+          Review &amp; sign with passkey
+        </button>
+      </div>
+    </form>
+  )
+
+  const check = (
+    <Stage
+      is="check"
+      title="Check it, then sign"
+      amount={said}
+      unit={code}
+      go={
+        <>
+          <button type="button" className="btn-gold" onClick={handleSend} disabled={veilFee === undefined}>
+            Confirm &amp; sign
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => setStep('form')}>
+            Edit
+          </button>
+        </>
+      }
+    >
+      {askedFor}
+      <dl className="veil-rows">
+        <div>
+          <dt>To</dt>
+          <dd>
+            {payee && <p className="mb-1">{payee}</p>}
+            <WholeAddress value={paying?.to.address ?? destination} />
+          </dd>
+        </div>
+        {paying && (
+          <>
+            <div>
+              <dt>The wallet it pays</dt>
+              <dd><WhoseWallet to={paying.to} contact={behind} /></dd>
+            </div>
+            <AskedRows to={paying.to} asked={paying.asked} />
+          </>
+        )}
+        {issuer && (
+          <div>
+            <dt>Issued by</dt>
+            <dd>{issuerName ? `${issuerName}, ${shortAddress(issuer)}` : <WholeAddress value={issuer} />}</dd>
+          </div>
+        )}
+        {memo && (
+          <div>
+            <dt>Memo</dt>
+            <dd>{memoType ? `${memo} (${memoType})` : memo}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Network</dt>
+          <dd>{network.displayName}</dd>
+        </div>
+        <div>
+          <dt>Network fee</dt>
+          <dd>{feeSaid}</dd>
+        </div>
+        {veilFee !== null && (
+          <div>
+            <dt>Veil&apos;s fee</dt>
+            <dd>{veilFee ? `${formatTxAmount(veilFee.amount)} ${veilFee.assetCode}` : <Pending />}</dd>
+          </div>
+        )}
+      </dl>
+      {paying && <Careful asked={paying.asked} already={already} pays={paying} />}
+      {paying && setAside > 0 && (
+        <p className="veil-hint">
+          Stellar sets aside about {setAside} XLM for the fee while you pay. What is not used comes back at once.
+        </p>
+      )}
+      {/* TODO(#1003): remove platform limitation warning when multi-origin contract ships */}
+      {isFirstSpendNotice && !paying && (
+        <p id="first-spend-limitation-notice" role="note" className="veil-note">
+          {FIRST_SPEND_LIMITATION_MESSAGE}
+        </p>
+      )}
+    </Stage>
+  )
+
+  const wait = txHash ? (
+    <Stage is="wait" title="Sending" amount={said} unit={code}>
+      <p className="veil-text">Your payment is on its way. Waiting for Stellar to confirm it.</p>
+      <p><TxLink hash={txHash} /></p>
+    </Stage>
+  ) : (
+    <Stage is="wait" title="Waiting for your passkey" amount={said} unit={code}>
+      <p className="veil-text">Approve it, and Veil sends the payment.</p>
+    </Stage>
+  )
+
+  // Where the payer and the person who asked both see it come in.
+  const payPageLink = paying && (
+    <p>
+      <a href={payPath(paying.asked ?? paying.to)} target="_blank" rel="noopener" className="veil-link">
+        See it on the pay page <ArrowUpRight size={18} aria-hidden="true" />
+      </a>
+    </p>
+  )
+
+  const done = (
+    <Stage
+      is="done"
+      title="Sent"
+      amount={said}
+      unit={code}
+      go={
+        connectAppName ? (
+          <button
+            type="button"
+            className="btn-gold"
+            onClick={() => { try { window.close() } catch { /* stays open */ } router.push('/dashboard') }}
+          >
+            Back to {connectAppName}
+          </button>
+        ) : (
+          <button type="button" className="btn-gold" onClick={() => router.push('/dashboard')}>
+            Done
+          </button>
+        )
+      }
+    >
+      <p className="veil-text">To {payee ?? <span className="veil-mono">{shortAddress(destination)}</span>}</p>
+      {paying?.asked?.note && <p className="veil-text">For <q dir="auto">{paying.asked.note}</q></p>}
+      {txHash && <p><TxLink hash={txHash} /></p>}
+      {payPageLink}
+    </Stage>
+  )
+
+  const unconfirmed = (
+    <Stage
+      is="check"
+      title="Sent, not confirmed yet"
+      amount={said}
+      unit={code}
+      go={
+        <button
+          type="button"
+          className="btn-gold"
+          onClick={() => {
+            if (connectPay && !connectTold) {
+              // The app is told what it is told when the window is closed.
+              answer(connectPay, { ok: false, error: 'cancelled' })
+              clearPending()
+              setConnectTold(true)
+              try { window.close() } catch { /* stays open */ }
+            }
+            router.push('/dashboard')
+          }}
+        >
+          {connectAppName ? `Back to ${connectAppName}` : 'Done'}
+        </button>
+      }
+    >
+      <p className="veil-text">To {payee ?? <span className="veil-mono">{shortAddress(destination)}</span>}</p>
+      <p role="status" className="veil-text">
+        {paying ? 'The test network has not said yet whether it went through. Veil goes on looking, and says it here. Until then, do not pay it again.' : UNCONFIRMED_MESSAGE}
+      </p>
+      {txHash && <p><TxLink hash={txHash} /></p>}
+      {payPageLink}
+    </Stage>
+  )
+
+  const failed = (
+    <Stage
+      is="failed"
+      title="The payment failed"
+      go={
+        <button type="button" className="btn-gold" onClick={() => setStep('form')}>
+          Try again
+        </button>
+      }
+    >
+      <p className="veil-text">{errorMsg}</p>
+    </Stage>
+  )
+
+  const beside = step === 'form' && (recentRecipients.length > 0 || isPrivacyEnabled()) && (
+    <>
+      {recentRecipients.length > 0 && (
+        <section aria-labelledby="send-recent" className="max-w-[460px]">
+          <h2 id="send-recent" className="veil-h3">
+            People you have paid
+          </h2>
+          <ul className="veil-list mt-2 list-none">
+            {recentRecipients.map((address) => {
+              const name = contacts.find((c) => c.address === address)?.name
+              return (
+                <li key={address}>
+                  <button type="button" className="veil-row cursor-pointer" onClick={() => payTo(address)}>
+                    {name && <span className="font-semibold">{name}</span>}
+                    {address.startsWith('W') && <span className="font-semibold">Deposit address</span>}
+                    <span className={`veil-mono ${name || address.startsWith('W') ? 'text-muted' : ''}`}>{shortAddress(address)}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+      {/* Entry to the #716 private-send flow. Flag-gated and testnet-only like
+          every privacy surface; the screen it opens states plainly what a
+          private send does and does not promise. */}
+      {isPrivacyEnabled() && (
+        <p className="veil-text">
+          There is also a{' '}
+          <Link className="veil-inline text-fg" href={`/privacy/send${recipient ? `?to=${encodeURIComponent(recipient)}` : ''}`}>
+            preview of private payments
+          </Link>
+          , on testnet.
+        </p>
+      )}
+    </>
+  )
+
+  return (
+    <>
+      <Job
+        step={step === 'signing' && txHash ? 'sending' : step}
+        title={<Shout lines={['Send', 'money *']} thing="card" />}
+        lead="To any Stellar address. It arrives in seconds, and it can’t be undone."
+        side={beside}
+      >
+        {{ form, confirm: check, signing: wait, done, unconfirmed, error: failed }[step]}
+      </Job>
 
       {showPicker && (
         <ContactPicker
-          onSelect={contact => { setRecipient(contact.address); setShowPicker(false) }}
+          onSelect={(contact) => { payTo(contact.address); setShowPicker(false) }}
           onClose={() => setShowPicker(false)}
         />
       )}
 
       {showScanner && (
         <QrScanner
-          onScan={value => {
+          also={depositScan}
+          onScan={(value) => {
             // Close on refusal too: the reason is shown on the form, and a
             // scanner left open would keep re-reading the same bad code.
             applyPaymentRequest(value)
@@ -1209,24 +1504,6 @@ export default function SendPage() {
           onClose={() => setShowScanner(false)}
         />
       )}
-
-    </div>
-  )
-}
-
-function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.4)', flexShrink: 0 }}>{label}</span>
-      <span style={{
-        fontSize: '0.875rem',
-        fontFamily: mono ? 'Inconsolata, monospace' : 'Inter, sans-serif',
-        fontVariantNumeric: 'tabular-nums',
-        textAlign: 'right',
-        wordBreak: 'break-all',
-      }}>
-        {value}
-      </span>
-    </div>
+    </>
   )
 }

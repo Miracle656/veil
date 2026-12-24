@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { createKeypairSigner } from 'invisible-wallet-sdk'
 import { useElectronWallet } from '../lib/wallet'
 import { appConfig } from '../lib/config'
 import { deriveFeePayerKeypair } from '../lib/webauthn'
@@ -43,7 +44,7 @@ export function RegisterPage() {
         }
       }
 
-      const deployed = await wallet.deploy(feePayer.secret(), registration.publicKeyBytes)
+      const deployed = await wallet.deploy(createKeypairSigner(feePayer), registration.publicKeyBytes)
       persistSession(deployed.walletAddress, feePayer.secret(), feePayer.publicKey())
       setStatus('done')
       navigate('/dashboard', { replace: true })

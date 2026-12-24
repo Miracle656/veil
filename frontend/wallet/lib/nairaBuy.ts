@@ -46,3 +46,53 @@ export function convertPath(deliveredXlm: number): string {
   const amount = convertibleXlm(deliveredXlm)
   return `/swap?from=XLM&to=USDC${amount ? `&amount=${amount}` : ''}`
 }
+
+/** Where a naira order is, in words the page can show. */
+export type OnrampStage = 'waiting' | 'received' | 'done' | 'failed' | 'expired'
+
+const STILL_MOVING = new Set(['pending', 'processing', 'initiated', 'awaiting', 'queued', 'requested'])
+const DONE_WORDS = new Set(['completed', 'complete', 'success', 'successful', 'settled', 'paid', 'delivered'])
+const FAILED_WORDS = new Set(['failed', 'refunded', 'reversed', 'cancelled', 'canceled', 'rejected', 'expired'])
+const RECEIVED_WORDS = new Set(['processing', 'received', 'confirmed', 'funded'])
+
+/**
+ * Read the payment service's status word.
+ *
+ * Whole words only. Matching a piece of a word is how `refund_pending` came to
+ * be read as a refund and `unpaid` as paid. A status that is still moving is
+ * never an ending, whatever else it says. Anything unrecognised is "waiting",
+ * so an odd word keeps the page polling instead of announcing a result.
+ */
+export function onrampStage(status: string, secondsLeft: number): OnrampStage {
+  const words = String(status ?? '').toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  const has = (set: Set<string>) => words.some((w) => set.has(w))
+  const moving = has(STILL_MOVING)
+  if (!moving && has(DONE_WORDS)) return 'done'
+  if (!moving && has(FAILED_WORDS)) return 'failed'
+  if (has(RECEIVED_WORDS)) return 'received'
+  return secondsLeft <= 0 ? 'expired' : 'waiting'
+}
+
+/**
+ * What to tell someone buying USDC before they pay, in one line.
+ *
+ * The naira service delivers XLM and Veil swaps it, so the page used to say
+ * only how much XLM the naira bought, even with USDC selected. Someone paying
+ * for USDC has to be told about how much USDC. `usdcQuote` is the market's
+ * answer for the XLM that will be swapped; null while it is being fetched or
+ * when the market gave no price.
+ */
+export function usdcBuyLine(input: {
+  boughtXlm: number | null
+  usdcQuote: number | null
+  quoting: boolean
+}): string {
+  const { boughtXlm, usdcQuote, quoting } = input
+  if (boughtXlm === null || !(boughtXlm > 0)) return 'Enter an amount to see how much USDC you get.'
+  if (convertibleXlm(boughtXlm) === null) {
+    return `Too little to swap to USDC: the first ${XLM_KEPT_BACK} XLM stays in your account. Enter a larger amount.`
+  }
+  if (usdcQuote !== null && usdcQuote > 0) return `You get about ${usdcQuote.toFixed(2)} USDC`
+  if (quoting) return 'Working out how much USDC you get\u2026'
+  return 'Could not get a USDC price just now. You can still continue: the swap uses the price at that moment.'
+}

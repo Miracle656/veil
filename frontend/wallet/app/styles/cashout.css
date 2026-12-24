@@ -1,0 +1,83 @@
+/* ── Cash out (app/cashout/page.tsx) ─────────────────────────────────────
+   The flow first and the summary beside it; on a narrow screen the summary
+   follows the flow instead of squeezing it. */
+.vw-split--main-first { flex-direction: row; }
+@media (max-width: 1180px) { .vw-split--main-first { flex-direction: column; } }
+.vw-cashout-card { padding: 24px 26px 26px; gap: 0; }
+.vw-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 26px; padding: 0; list-style: none; }
+.vw-steps li { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.vw-steps li::before { content: ''; display: block; height: 3px; margin-bottom: 9px; border-radius: 2px; background: var(--field); }
+.vw-steps li.is-reached { color: var(--muted); }
+.vw-steps li.is-reached::before { background: var(--gold); }
+.vw-steps li[aria-current='step'] { color: var(--fg); font-weight: 600; }
+.vw-cashout-error { margin-bottom: 18px; padding: 12px 14px; border: 1px solid rgba(224,106,91,0.6); border-radius: 12px; font-size: 14px; line-height: 1.55; }
+.vw-cashout-amount { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 8px 0 4px; }
+.vw-cashout-amount__cur { font-size: 28px; font-weight: 500; color: var(--muted); }
+.vw-cashout-amount__input { flex: 1; width: 100%; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--fg); font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.vw-cashout-amount__input::placeholder { color: var(--faint); }
+.vw-cashout-muted { font-size: 13px; line-height: 1.55; color: var(--muted); }
+.vw-cashout-strong { font-size: 15px; font-weight: 600; }
+.vw-cashout-sub { margin: 16px 0 8px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.vw-cashout-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 10px; }
+.vw-chip { padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg); font-size: 13.5px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
+.vw-chip:hover { border-color: var(--line); }
+.vw-chip[aria-pressed='true'] { border-color: rgba(253,218,36,0.5); background: rgba(253,218,36,0.1); color: var(--accent); }
+.vw-cashout-move { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; font-size: 13.5px; line-height: 1.55; }
+.vw-cashout-move__error { font-size: 12.5px; color: var(--up); }
+.vw-cashout-note { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.6; color: var(--muted); }
+.vw-cashout-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.vw-cashout-field + .vw-cashout-field { margin-top: 22px; }
+.vw-cashout-field__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.vw-cashout-counter { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vw-field { width: 100%; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); font-size: 16px; letter-spacing: 0.02em; outline: none; font-variant-numeric: tabular-nums; }
+.vw-field:focus { border-color: rgba(253,218,36,0.5); }
+.vw-bank-search { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 0 10px 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--muted); }
+.vw-bank-search:focus-within { border-color: rgba(253,218,36,0.5); }
+.vw-bank-search input { flex: 1; min-width: 0; padding: 12px 0; border: 0; outline: none; background: none; color: var(--fg); font-size: 16px; }
+.vw-bank-search button { display: inline-flex; padding: 6px; border: 0; border-radius: 999px; background: var(--field); color: var(--muted); cursor: pointer; }
+.vw-bank-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.vw-bank-chip { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 12px 7px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg); font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.vw-bank-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-bank-chip:hover { border-color: var(--line); }
+.vw-bank-results { display: flex; flex-direction: column; margin-top: 8px; }
+.vw-bank-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 8px; border: 0; border-radius: 12px; background: none; color: var(--fg); font-size: 15px; text-align: left; cursor: pointer; }
+.vw-bank-row:hover { background: var(--card); }
+.vw-bank-row strong { color: var(--fg); font-weight: 700; }
+.vw-bank-chosen { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; padding: 9px 14px 9px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.vw-bank-chosen__name { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 15px; font-weight: 500; }
+.vw-bankmark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; border-radius: 50%; border: 1px solid var(--line); background: var(--field); color: var(--muted); font-weight: 600; line-height: 1; }
+.vw-bankmark__logo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.vw-cashout-verified { display: flex; flex-direction: column; gap: 3px; margin-top: 20px; padding: 14px 16px; border: 1px solid rgba(0,167,181,0.4); border-radius: 14px; }
+.vw-cashout-verified--pending { border-color: var(--line); }
+.vw-cashout-verified__label { font-size: 12.5px; font-weight: 600; color: var(--up); }
+.vw-cashout-verified--pending .vw-cashout-verified__label { color: var(--muted); }
+.vw-cashout-verified strong { font-size: 15px; letter-spacing: 0.02em; overflow-wrap: anywhere; }
+.vw-cashout-figure { display: flex; flex-direction: column; gap: 4px; }
+.vw-cashout-figure__big { font-size: 34px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vw-cashout-details { display: flex; flex-direction: column; gap: 10px; }
+.vw-cashout-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13.5px; }
+.vw-cashout-row > span:first-child { flex-shrink: 0; color: var(--muted); }
+.vw-cashout-row > span:last-child { min-width: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.vw-cashout-row > span.is-pending { font-weight: 400; color: var(--faint); }
+.vw-cashout-row--detail { align-items: center; font-size: 14px; }
+.vw-cashout-row__bank { display: inline-flex; align-items: center; gap: 8px; }
+.vw-cashout-address { margin-top: 8px; font-family: Inconsolata, monospace; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; color: var(--fg); }
+.vw-cashout-summary { padding: 22px 26px; gap: 12px; }
+/* Full-width actions. The text never wraps, so a button never turns into a circle. */
+.vw-cta { width: 100%; padding: 14px 24px; border: 1px solid transparent; border-radius: 999px; background: var(--gold); color: #0F0F0F; font-size: 15px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.vw-cta:hover:not(:disabled) { filter: brightness(1.05); }
+.vw-cta:disabled { border-color: var(--line); background: var(--field); color: var(--faint); cursor: not-allowed; }
+.vw-cta--ghost { border-color: var(--line); background: transparent; color: var(--fg); font-weight: 500; }
+.vw-cta--ghost:hover:not(:disabled) { border-color: var(--line); filter: none; }
+.vw-cta:focus-visible, .vw-chip:focus-visible, .vw-bank-chip:focus-visible, .vw-bank-row:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.vw-cta-row { display: flex; gap: 10px; margin-top: 24px; }
+.vw-cta-row .vw-cta { flex: 1; }
+.vw-cta-row .vw-cta--ghost { flex: 0 0 auto; width: auto; padding-left: 24px; padding-right: 24px; }
+.vw-cta-row--stack .vw-cta--ghost { flex: 1; }
+@media (max-width: 480px) {
+  .vw-cta-row--stack { flex-direction: column; }
+}
+@media (max-width: 560px) {
+  .vw-cashout-card, .vw-cashout-summary { padding: 20px 18px; }
+  .vw-cashout-figure__big { font-size: 28px; }
+}

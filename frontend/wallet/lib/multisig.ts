@@ -17,10 +17,13 @@ import {
   xdr,
   type Transaction,
 } from '@stellar/stellar-sdk';
+import { prepareCall, signCall } from '@veil/testnet-fees';
 import { getNetwork } from './network';
+import { failedOnLedger, refused } from './txFailed';
 import { getMultisigWasmHash } from './multisigConfig';
 import { xlmToStroops } from './vault';
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const network = getNetwork();
 const RPC_URL = network.rpcUrl;
@@ -148,7 +151,7 @@ async function readContract(server: SorobanRpc.Server, contract: Contract, metho
   const source = new Account(Keypair.random().publicKey(), '0');
   const tx = new TransactionBuilder(source, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
   const sim = await server.simulateTransaction(tx);
   if (SorobanRpc.Api.isSimulationError(sim)) throw new Error(`Could not read ${method} from the multisig.`);
@@ -205,7 +208,7 @@ async function submitInvocation(
       .setTimeout(60)
       .build();
 
-  let prepared = await server.prepareTransaction(build(operation));
+  let prepared = await prepareCall(server, build(operation));
   const entries = assertAuthIsOnly(prepared, contractId, method);
 
   const needsEntrySignature = entries.some(
@@ -223,21 +226,21 @@ async function submitInvocation(
     }));
     const invoke = (prepared.operations[0] as Operation.InvokeHostFunction).func;
     // Re-simulate with the signed entries so the resource fee includes
-    // verifying them; assembleTransaction keeps auth that is already present.
-    prepared = await server.prepareTransaction(build(Operation.invokeHostFunction({ func: invoke, auth: signed })));
+    // verifying them; assembleCall keeps auth that is already present.
+    prepared = await prepareCall(server, build(Operation.invokeHostFunction({ func: invoke, auth: signed })));
     assertAuthIsOnly(prepared, contractId, method);
   }
 
-  prepared.sign(feePayer);
-  const submitResult = await server.sendTransaction(prepared);
+  const sending = signCall(prepared, feePayer);
+  const submitResult = await server.sendTransaction(sending);
   if (submitResult.status === 'ERROR') {
-    throw new Error(`${label} failed: ${JSON.stringify(submitResult.errorResult)}`);
+    throw refused(submitResult, sending);
   }
 
   const result = await waitForTx(server, submitResult.hash);
   if (result.status !== 'SUCCESS') {
     // A failed transaction used to return as if it had gone through.
-    throw new Error(`${label} failed on-chain with status: ${result.status}`);
+    throw failedOnLedger(result, result.status);
   }
   return submitResult.hash;
 }
@@ -294,17 +297,16 @@ export async function deployAndInitMultisig(params: {
     .setTimeout(60)
     .build();
 
-  const prepared = await server.prepareTransaction(tx);
-  prepared.sign(feePayer);
-  const submitResult = await server.sendTransaction(prepared);
+  const signed = signCall(await prepareCall(server, tx), feePayer);
+  const submitResult = await server.sendTransaction(signed);
 
   if (submitResult.status === 'ERROR') {
-    throw new Error(`Deploy failed: ${JSON.stringify(submitResult.errorResult)}`);
+    throw refused(submitResult, signed);
   }
 
   const txResp = await waitForTx(server, submitResult.hash);
   if (txResp.status !== 'SUCCESS') {
-    throw new Error(`Deploy transaction failed with status: ${txResp.status}`);
+    throw failedOnLedger(txResp, txResp.status);
   }
 
   const meta = txResp.resultMetaXdr as any;
@@ -339,17 +341,16 @@ export async function deployAndInitMultisig(params: {
     .setTimeout(60)
     .build();
 
-  const preparedInit = await server.prepareTransaction(initTx);
-  preparedInit.sign(feePayer);
-  const initSubmit = await server.sendTransaction(preparedInit);
+  const signedInit = signCall(await prepareCall(server, initTx), feePayer);
+  const initSubmit = await server.sendTransaction(signedInit);
 
   if (initSubmit.status === 'ERROR') {
-    throw new Error(`Initialize failed: ${JSON.stringify(initSubmit.errorResult)}`);
+    throw refused(initSubmit, signedInit);
   }
 
   const initResp = await waitForTx(server, initSubmit.hash);
   if (initResp.status !== 'SUCCESS') {
-    throw new Error(`Initialization failed on-chain with status: ${initResp.status}`);
+    throw failedOnLedger(initResp, initResp.status);
   }
 
   return contractId;
@@ -366,7 +367,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
   // Query owners
   const ownersTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(contract.call('get_owners'))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
   const ownersSim = await server.simulateTransaction(ownersTx);
   if (SorobanRpc.Api.isSimulationError(ownersSim)) throw new Error("Could not simulate get_owners");
@@ -375,7 +376,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
   // Query threshold
   const thresholdTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(contract.call('get_threshold'))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
   const thresholdSim = await server.simulateTransaction(thresholdTx);
   if (SorobanRpc.Api.isSimulationError(thresholdSim)) throw new Error("Could not simulate get_threshold");
@@ -386,7 +387,7 @@ export async function fetchMultisigDetails(contractId: string): Promise<Multisig
   const sac = new Contract(nativeTokenAddress);
   const balanceTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(sac.call('balance', nativeToScVal(contractId, { type: 'address' })))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
   const balanceSim = await server.simulateTransaction(balanceTx);
   let balanceXlm = "0.0000000";
@@ -510,7 +511,7 @@ export async function getProposalsOnChain(contractId: string): Promise<ProposalD
   // Query proposal count
   const countTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(contract.call('get_proposal_count'))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build();
 
   const sim = await server.simulateTransaction(countTx);
@@ -521,7 +522,7 @@ export async function getProposalsOnChain(contractId: string): Promise<ProposalD
   for (let id = 1; id <= proposalCount; id++) {
     const propTx = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: NETWORK_PASSPHRASE })
       .addOperation(contract.call('get_proposal', nativeToScVal(id, { type: 'u64' })))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build();
 
     const propSim = await server.simulateTransaction(propTx);
