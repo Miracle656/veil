@@ -137,6 +137,11 @@ const withPWA = require("next-pwa")({
     (entries) => ({ manifest: entries.map(({ url, size }) => ({ url: url + assetSuffix, size })) }),
   ],
   runtimeCaching: require("./pwa-caching"),
+  // Workbox inside sw.js. As a file of its own it is loaded in a promise, with
+  // the two scripts below, and a browser does not notice when one of them fails.
+  // A line that dropped just then left a worker that did nothing, until the next
+  // release. Now sw.js fails as a whole, and Home sets it up again next time.
+  inlineWorkboxRuntime: true,
   // Deletes what earlier workers kept, as soon as this one takes over.
   importScripts: ["/forget-old-caches.js"],
 });
