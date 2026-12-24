@@ -61,15 +61,23 @@ of a W address on such a wallet that only the app can move what comes in to it.
 
 **Before one is made**, the browser must have the key of the spending account, and the
 account must be on Stellar and able to hold what is asked for. If not, the page says
-what is missing and leads to it. The pay page looks the account up too, and shows
-nothing to pay until it can take the payment: the network would refuse it.
+what is missing and leads to it, and the form is as it was when the person comes back. The
+pay page looks the account up too, and shows nothing to pay until it can take the payment:
+the network would refuse it. A payment that came in before is still said to be paid.
+
+**The key.** On mainnet, when neither the passkey nor the 12 words make the key of the
+spending account again, the form and the address say so. Such an address can be paid for
+years, and the money would be lost with that browser's data. A W address is made only after
+the wallet was looked up once more, as the phone app may have set it up meanwhile. An
+address on another account than this browser's is not shown to be given away.
 
 **What came in** is read from Horizon, by the number it names: `to_muxed_id` on a payment
 and on both path payments, `into_muxed_id` on an account that is closed into this one, and
 `destination_muxed_id` in the `asset_balance_changes` of a contract call. Opening an account
 cannot carry a number. Horizon keeps an account's payments for far longer than 7 days, so
 nobody has to come back every week. Only XLM, and USDC and EURC of their known issuers,
-count.
+count. When Horizon is more than about two minutes behind the network, its answer counts
+as none: "Waiting for the payment" would be a guess, and somebody could pay twice.
 
 ## What a person sees
 
@@ -125,7 +133,8 @@ checked first (`readPayLink`): a damaged link shows no address and nothing to pa
 | Whether mainnet is open, to all or in this browser | `lib/depositsOpen.ts` |
 | The owner's screen | `app/receive/addresses`, `components/deposit/`, `hooks/useDeposits.ts` |
 | The pay page | `app/pay/[address]`, `components/deposit/pay/` |
-| Names in Home and Activity | `lib/depositActivity.ts` |
+| Names in Home, in Activity and on the page of an asset | `lib/depositActivity.ts` |
+| What stands where this website cannot sign for the wallet's contract: passkeys, paper backup, guardian, allowance | `components/SetUpElsewhere.tsx`, by `isNotFromHere` in `lib/walletSetup.ts` |
 
 **The number** is random, 64 bits, never 0 and never counted up. So one address
 says nothing about how many there are, or what another one is.
@@ -195,6 +204,9 @@ mainnet, for everybody: typed, scanned, from the contacts or from the history.
 - It is one classic payment with the M address as its destination
   (`lib/spendingPayment.ts`). Before it is signed the finished bytes are read again:
   account, number, asset with issuer, amount, sequence, deadline, fee, and nothing beside them.
+- Veil's own fee is worked out before the check: it is there only when the account covers the
+  payment, that fee and the network's bid for both. The check shows what is signed.
+- A request that names its asset, from another app or in a link, opens on that asset, XLM too.
 - The account must be on Stellar and must be able to hold the asset. Otherwise Send
   says what is missing and signs nothing: a payment that opens an account cannot carry a number.
 - It takes no memo, as the number says who paid. One that was typed before is taken
@@ -371,29 +383,30 @@ address alone.
 
 On testnet, 24 December 2026, on the wallet's production build in Chromium, with virtual
 passkeys. The wallet was set up through the factory with the Android app's settings, in
-[`b974a8c4…`](https://stellar.expert/explorer/testnet/tx/b974a8c438fe89f807da3bb1a3627f3e0d25e4c69e111ff5cc645e8fe9bbbecd).
+[`779d9ce7…`](https://stellar.expert/explorer/testnet/tx/779d9ce7172b666ed37d585867fa2030f59706cef0d7428c853ca7dfce08a0f4).
 Its new addresses start with M. Horizon names the number of each payment, and none has a memo:
 
 | What | Came in | Transaction |
 |---|---|---|
-| "Kemi" asks for 5 USDC. A second Veil wallet opens the pay link and presses **Pay with Veil** | 5 USDC: Paid | [`5774731043bd841a4a84b884b10a19bbe9e0fbfe1b1a90c26cd859a7b2b16952`](https://stellar.expert/explorer/testnet/tx/5774731043bd841a4a84b884b10a19bbe9e0fbfe1b1a90c26cd859a7b2b16952) |
-| 4 of those 5 USDC sent on from the website, with nothing moved first |  | [`2fcbbdef6244db22f36513487683d70d63efdd498b5b2a64466b74c69181e03e`](https://stellar.expert/explorer/testnet/tx/2fcbbdef6244db22f36513487683d70d63efdd498b5b2a64466b74c69181e03e) |
-| "Bola" asks for 7 XLM. **Pay with test money** on the pay page | 7 XLM: Paid | [`6ded7e690f9f417ed7bc89392de5bc2d351024c27fff9fe6241575c49e44fbbe`](https://stellar.expert/explorer/testnet/tx/6ded7e690f9f417ed7bc89392de5bc2d351024c27fff9fe6241575c49e44fbbe) |
-| "Chidi" asks for 10 XLM. A payment made with the Stellar SDK | 4 XLM: Part paid | [`4c60c3c22e333980f6652b052588c2d9a3e92e0511ffbc82912827ee96c5f231`](https://stellar.expert/explorer/testnet/tx/4c60c3c22e333980f6652b052588c2d9a3e92e0511ffbc82912827ee96c5f231) |
-| "Tunde" asks for 5 XLM. The token contract's `transfer` | 5 XLM: Paid | [`40ee677ef6704901fae28cbd8a0a2f03210465b21c8aa55b0fefaa20b1ba9551`](https://stellar.expert/explorer/testnet/tx/40ee677ef6704901fae28cbd8a0a2f03210465b21c8aa55b0fefaa20b1ba9551) |
-| "Ngozi" asks for 2 USDC. A path payment from XLM | 2 USDC: Paid | [`a8c87c1ef112ba44e7cafdc40d4d5de0f504aef3ff72ffa830130d2dcb4d926f`](https://stellar.expert/explorer/testnet/tx/a8c87c1ef112ba44e7cafdc40d4d5de0f504aef3ff72ffa830130d2dcb4d926f) |
-| "Musa" asks for 5 XLM, and is paid twice. The first | 5 XLM | [`34859d7338c3156c6b06900b3881f83427ac0ea0d05c033e528056d64d583fe4`](https://stellar.expert/explorer/testnet/tx/34859d7338c3156c6b06900b3881f83427ac0ea0d05c033e528056d64d583fe4) |
-| The second | 10 XLM: Paid more than asked | [`1c8465f69a2b9d95f45845dd9ecdf1d614097f82e2beb9bd2a454f606ad1cb24`](https://stellar.expert/explorer/testnet/tx/1c8465f69a2b9d95f45845dd9ecdf1d614097f82e2beb9bd2a454f606ad1cb24) |
-| "Zainab" asks for 3 USDC. Another asset called USDC, which the account was made to hold | Still Waiting. An account that does not hold it is not paid at all (`op_no_trust`) | [`1caddcd9d458b99af4528788e6065379466cb5fc4ced6e5934f5aafa5c3413c2`](https://stellar.expert/explorer/testnet/tx/1caddcd9d458b99af4528788e6065379466cb5fc4ced6e5934f5aafa5c3413c2) |
-| "My own try" asks for 1 USDC, paid from the same account | 1 USDC: Paid, from the same account. The balance stayed 3 USDC | [`4aa94eb52d4e33ea35a50c3b7487fb3cc9be547f581536f13e447367f91eddb1`](https://stellar.expert/explorer/testnet/tx/4aa94eb52d4e33ea35a50c3b7487fb3cc9be547f581536f13e447367f91eddb1) |
+| "Kemi" asks for 5 USDC. A second Veil wallet opens the pay link and presses **Pay with Veil** | 5 USDC: Paid | [`95fd30fa6cf9fff574795aefcd4b1e26e3cc9a46328e6e06e62983219e6fadd1`](https://stellar.expert/explorer/testnet/tx/95fd30fa6cf9fff574795aefcd4b1e26e3cc9a46328e6e06e62983219e6fadd1) |
+| 4 of those 5 USDC sent on from the website, with nothing moved first |  | [`417704afad137be61b4937e8aba9be1a3143759926831e12f510706838759122`](https://stellar.expert/explorer/testnet/tx/417704afad137be61b4937e8aba9be1a3143759926831e12f510706838759122) |
+| "Bola" asks for 7 XLM. **Pay with test money** on the pay page | 7 XLM: Paid | [`79c72e7b6077e68b2bd15e80d220a6075895bfb18921731db093b8a2980462d8`](https://stellar.expert/explorer/testnet/tx/79c72e7b6077e68b2bd15e80d220a6075895bfb18921731db093b8a2980462d8) |
+| "Chidi" asks for 10 XLM. A payment made with the Stellar SDK | 4 XLM: Part paid | [`b76aef904003a7ad3723121bbb7a52f5e362636679e379b77c274db4ee24c796`](https://stellar.expert/explorer/testnet/tx/b76aef904003a7ad3723121bbb7a52f5e362636679e379b77c274db4ee24c796) |
+| "Tunde" asks for 5 XLM. The token contract's `transfer` | 5 XLM: Paid | [`97487b9ffbd29d37c81465a45455402eb295385afeab95687d79058888d630c0`](https://stellar.expert/explorer/testnet/tx/97487b9ffbd29d37c81465a45455402eb295385afeab95687d79058888d630c0) |
+| "Ngozi" asks for 2 USDC. A path payment from XLM | 2 USDC: Paid | [`083b2877799de79775a82e2b84943a84ca71d44c668658c1412485ee68a6a651`](https://stellar.expert/explorer/testnet/tx/083b2877799de79775a82e2b84943a84ca71d44c668658c1412485ee68a6a651) |
+| "Musa" asks for 5 XLM, and is paid twice. The first | 5 XLM | [`f0dc0a6a9390d18c0dcb3c50bbf8cf261f979fcdc6b9e03a13e75b686187d47c`](https://stellar.expert/explorer/testnet/tx/f0dc0a6a9390d18c0dcb3c50bbf8cf261f979fcdc6b9e03a13e75b686187d47c) |
+| The second | 10 XLM: Paid more than asked | [`65e69e03c0e870954310e9c9473eb956872f236c324547d07984a41658a81913`](https://stellar.expert/explorer/testnet/tx/65e69e03c0e870954310e9c9473eb956872f236c324547d07984a41658a81913) |
+| "Zainab" asks for 3 USDC. Another asset called USDC, which the account was made to hold | Still Waiting. An account that does not hold it is not paid at all (`op_no_trust`) | [`51311085adacbfa80be9dcca40e165b5885082caa5890b7f706476289d5759d6`](https://stellar.expert/explorer/testnet/tx/51311085adacbfa80be9dcca40e165b5885082caa5890b7f706476289d5759d6) |
+| "My own try" asks for 1 USDC, paid from the same account | 1 USDC: Paid, from the same account. The balance stayed 3 USDC, and the page of USD Coin shows it with no minus | [`a486a1e70458a0a14b8c17166a7d0a5b5a47bb53cb7b2e01f72cb487df7c59c7`](https://stellar.expert/explorer/testnet/tx/a486a1e70458a0a14b8c17166a7d0a5b5a47bb53cb7b2e01f72cb487df7c59c7) |
+| Another app asks for 5 XLM through Veil Connect, to an M address of a second account. The paying wallet lists USDC first | 5 XLM, and the app is told this hash | [`f26d58090088369a65d1bbbc1280f13044bb0ccf86df05d6748d96d1106e5736`](https://stellar.expert/explorer/testnet/tx/f26d58090088369a65d1bbbc1280f13044bb0ccf86df05d6748d96d1106e5736) |
 
 Home and Activity showed each under its name, and Home had nothing to move. In the same run a
 wallet that this website set up still got W addresses. One was paid by the pay page's button
-([`b8e731b4…`](https://stellar.expert/explorer/testnet/tx/b8e731b4c1bf03c62f751466e0fcb4883a1e995e072f3a190a2964eea2d1f4b7)) and one by
+([`35c1d11f…`](https://stellar.expert/explorer/testnet/tx/35c1d11f4f30fd57bb2543450e7fceea629a84c881a0389e1d585606738a7f76)) and one by
 Veil's Send from the first wallet
-([`f0a9fd15…`](https://stellar.expert/explorer/testnet/tx/f0a9fd15288141d4a5ea0b0465e2a29af166839fc2cebcc215324297e40b2fc4)). Then
+([`291e46a4…`](https://stellar.expert/explorer/testnet/tx/291e46a4d8b4502f7e1bab5f70d42ff2c350c1ef810fa6009181fa12709b97d9)). Then
 **Move to spending wallet** brought all 8 XLM over
-([`635498e5…`](https://stellar.expert/explorer/testnet/tx/635498e56c2e0e802ab297a9a1bef9aa91c1598ff728dc6681ef70d4ebf6bc7e)).
+([`c3af4c96…`](https://stellar.expert/explorer/testnet/tx/c3af4c9669b19f0b5a5f59383f5bf70bcae836c096d7aeecdb17e460ffc6185c)).
 
 ## The run on the wallet's contract
 
@@ -537,7 +550,9 @@ passkey and a little XLM in that account.
   a `transfer`, and Veil reads transfers. Checked on testnet with an asset of our
   own: [`23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b`](https://stellar.expert/explorer/testnet/tx/23452d8bc2dbb701c3b63c4366e1042b8cb5210d4d23c7d239025b6c18c5d31b). The money is in the wallet, without a name.
 - **5,000 payments** a wallet are kept on the device. Anybody can send crumbs, so when
-  there are more, the smallest ones to numbers that are not on the list go first.
+  there are more, the smallest ones to numbers that are not on the list go first. On a
+  spending account the ones that go are added up for each address on the list, so that an
+  address that was paid stays paid.
 - **The pay page forgets a payment with test money when it is loaded again.** Until the
   network shows that payment, a few seconds, it offers to pay once more. It never
   pays by itself.
