@@ -6,7 +6,7 @@
  */
 import vm from 'vm'
 
-import { OLD_WORKER_BOOT_SCRIPT } from '../oldWorker'
+import { NEW_WORKER_MARK, OLD_WORKER_BOOT_SCRIPT } from '../oldWorker'
 
 async function open({ controlled = true, online = true, kept = ['cross-origin', 'others', 'workbox-precache-v2-x'], lets = true } = {}) {
   const done: string[] = []
@@ -30,11 +30,16 @@ it('takes the old worker off, deletes the answers it kept, and loads once more',
 
 // Breaks: the page loads again and again, or a person without a connection loses the page they had.
 it.each([
-  ['the new worker is in charge', { kept: ['pages', 'start-url', 'workbox-precache-v2-x'] }],
+  ['the new worker is in charge', { kept: ['pages', 'start-url', 'workbox-precache-v2-x', NEW_WORKER_MARK] }],
   ['no worker is in charge', { controlled: false }],
   ['there is no connection', { online: false }],
 ])('does nothing when %s', async (_when, page) => {
   expect((await open(page)).done).toEqual([])
+})
+
+// Breaks: the new worker is taken off, and the page loads twice, because of what the old one wrote on its way out.
+it('only deletes what the old worker kept once the new one is in charge', async () => {
+  expect(await open({ kept: ['cross-origin', 'pages', NEW_WORKER_MARK] })).toEqual({ done: [], kept: ['pages', NEW_WORKER_MARK] })
 })
 
 it('does not load again when the old worker cannot be taken off', async () => {

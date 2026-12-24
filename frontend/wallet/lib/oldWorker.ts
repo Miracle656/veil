@@ -13,11 +13,16 @@
  * loading again. It cannot go round: after it, no worker is in charge.
  */
 
-/** Caches that only the old worker made. */
+/** Caches that only the old worker made. For some seconds after it is off, it can still make one again. */
 export const OLD_WORKER_CACHES = ['cross-origin', 'others', 'apis']
+
+/** An empty cache that the new worker makes as it takes over (public/forget-old-caches.js). The old one cannot be in charge after that. */
+export const NEW_WORKER_MARK = 'veil-worker-2'
 
 export const OLD_WORKER_BOOT_SCRIPT =
   `(function(){try{var s=navigator.serviceWorker;if(!s||!s.controller||!navigator.onLine||!window.caches)return;` +
-  `caches.keys().then(function(k){k=k.filter(function(n){return ${JSON.stringify(OLD_WORKER_CACHES)}.indexOf(n)>=0});if(!k.length)return;` +
-  `return s.getRegistration().then(function(r){return r&&r.unregister()}).then(function(off){if(!off)return;` +
-  `return Promise.all(k.map(function(n){return caches.delete(n)})).then(function(){location.reload()})})}).catch(function(){})}catch(e){}})();`
+  `caches.keys().then(function(k){var old=k.filter(function(n){return ${JSON.stringify(OLD_WORKER_CACHES)}.indexOf(n)>=0});if(!old.length)return;` +
+  `var drop=function(){return Promise.all(old.map(function(n){return caches.delete(n)}))};` +
+  `if(k.indexOf('${NEW_WORKER_MARK}')>=0)return drop();` +
+  `return s.getRegistration().then(function(r){return r&&r.unregister()}).then(function(off){` +
+  `if(off)return drop().then(function(){location.reload()})})}).catch(function(){})}catch(e){}})();`

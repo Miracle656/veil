@@ -12,6 +12,7 @@ import { join } from 'path'
 import vm from 'vm'
 
 import { NETWORKS } from '../network'
+import { NEW_WORKER_MARK } from '../oldWorker'
 
 type Asked = { url: URL; sameOrigin: boolean; request: { mode: string } }
 type Rule = { urlPattern: (asked: Asked) => boolean; handler: string; options?: Record<string, unknown> }
@@ -93,10 +94,10 @@ it('a new worker deletes what the older ones kept, and leaves its own files', as
   const listeners: Record<string, (event: { waitUntil(work: Promise<unknown>): void }) => void> = {}
   vm.runInNewContext(source('public/forget-old-caches.js'), {
     self: { addEventListener: (name: string, listener: () => void) => { listeners[name] = listener } },
-    caches: { keys: async () => [...kept], delete: async (name: string) => kept.delete(name) },
+    caches: { keys: async () => [...kept], delete: async (name: string) => kept.delete(name), open: async (name: string) => kept.add(name) },
   })
   let work: Promise<unknown> | undefined
   listeners.activate({ waitUntil: (given) => { work = given } })
   await work
-  expect([...kept]).toEqual(['veil-ians', 'workbox-precache-v2-https://app.useveilapp.xyz/'])
+  expect([...kept]).toEqual(['veil-ians', 'workbox-precache-v2-https://app.useveilapp.xyz/', NEW_WORKER_MARK])
 })
