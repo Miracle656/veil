@@ -65,7 +65,7 @@ export default async function DefiFeaturePage({ params }: { params: Promise<{ fe
   const testnetFacts = (
     <>
       <li>Runs on Stellar’s testnet</li>
-      <li>Test dollars only</li>
+      <li>{feature.slug === 'agent-limits' ? 'Test XLM only' : 'Test money only'}</li>
       <li>{mainnet ? mainnet.elsewhere : 'Mainnet is not built yet'}</li>
     </>
   )

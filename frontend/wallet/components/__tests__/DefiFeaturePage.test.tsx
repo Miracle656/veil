@@ -72,7 +72,7 @@ describe('Cross-chain’s own page', () => {
     const container = await showFeature('cross-chain')
     expect(factsOf(container)).toEqual([
       'Runs on Stellar’s testnet',
-      'Test dollars only',
+      'Test money only',
       'On mainnet, open only while Veil delivers there',
     ])
     expect(container.querySelector('.veil-lead')?.textContent).toBe(crossChain.plan)
@@ -138,14 +138,14 @@ it('leaves a screen that runs on testnet only as it was, on mainnet too', async 
   chosenNetwork.name = 'mainnet'
   expect(factsOf(await showFeature('agent-limits'))).toEqual([
     'Runs on Stellar’s testnet',
-    'Test dollars only',
+    'Test XLM only',
     'Mainnet is not built yet',
   ])
 })
 
 it('compares three places for Yield on testnet, and says mainnet is closed for now', async () => {
   const container = await showFeature('yield')
-  expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Closed on mainnet for now'])
+  expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test money only', 'Closed on mainnet for now'])
   expect(within(screen.getByRole('list', { name: 'The places it compares' })).getAllByRole('listitem')).toHaveLength(4)
 })
 
@@ -153,7 +153,7 @@ it('compares three places for Yield on testnet, and says mainnet is closed for n
 describe('Liquidity pools’ own page', () => {
   it('says on testnet that it is all test money, and that mainnet is open', async () => {
     const container = await showFeature('pools')
-    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Open on mainnet'])
+    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test money only', 'Open on mainnet'])
     expect(container.querySelector('.veil-lead')?.textContent).toMatch(/^Put test XLM and another test token/)
     expect(screen.getByRole('link', { name: 'See the pools' }).getAttribute('href')).toBe('/pools')
   })
@@ -170,7 +170,7 @@ describe('Liquidity pools’ own page', () => {
 describe('the DeFi overview', () => {
   it('says on testnet that it is a testnet, and what of it is open on mainnet', () => {
     const { container } = render(<DefiPage />)
-    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test dollars only', 'Open on mainnet: Cross-chain and Liquidity pools'])
+    expect(factsOf(container)).toEqual(['Runs on Stellar’s testnet', 'Test money only', 'Open on mainnet: Cross-chain and Liquidity pools'])
     expect(chainsShown()).toEqual(TEST_CHAINS)
     expect(screen.getByRole('list', { name: 'Chains it can come from' }).className).not.toMatch(/is-short/)
     expect(requests).not.toHaveBeenCalled()

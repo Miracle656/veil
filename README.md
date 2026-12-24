@@ -53,10 +53,12 @@ target was raised, and the same took 0.31 XLM. It is test money, with no value,
 and the pages say so while it is high. Mainnet is not affected.
 
 The work sits behind a **Basic | DeFi switch**, a small pill at the top of the
-wallet's home screen. Basic is the everyday wallet; DeFi adds the tools below, in
-a yellow panel. Ideas we haven't built say "Not built yet" there. On the web, a
-short tour explains the tools the first time you switch to DeFi, and "Show me
-around" starts it again. The switch is merged for the web
+wallet. Basic is the everyday wallet; DeFi adds the tools below, to the menu and
+in a yellow panel on the home screen. Ideas we haven't built say "Not built yet"
+there. A DeFi page opened by its link, as in the steps above, shows the wallet in
+DeFi already. On the web, "Show me around" on Perps and most other DeFi pages
+starts a short tour of that page. The first time you press DeFi on the home
+screen, a tour of all the tools starts by itself. The switch is merged for the web
 ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 `integration/release-next` branch, for Android
 ([#1599](https://github.com/Miracle656/veil/pull/1599)).
@@ -418,7 +420,7 @@ wallet contract enforces ([#1519](https://github.com/Miracle656/veil/pull/1519),
 a limit and one shop, and have it buy. A shop that isn't on the list, or a
 purchase over the limit, is refused by the wallet contract. Add the shop with
 your passkey, and the agent can buy there. Without Veil's fee payer, choose "Pays
-directly": the test wallet's own account pays. "Or ask Veil's assistant" needs
+directly": the test wallet's own account pays. "Ask Veil's assistant to shop" needs
 `ANTHROPIC_API_KEY`; see [How to run](#how-to-run).
 
 **Proof.**
@@ -649,7 +651,7 @@ secret. These are the only settings the pages above need on testnet:
 |---|---|---|---|
 | `V2_RELAYER_SECRET_KEY` | `setup:testnet` | Veil's fee payer: pays v2 wallets' fees on `/v2-test` and `/agent-limits`, and the fees of Veil's x402 facilitator | `/api/v2/relay` answers 503, and `/v2-test` pays from a throwaway account instead |
 | `CCTP_RELAYER_SECRET_KEY` | `setup:testnet` | Pays the Stellar fee to deliver USDC sent from Base Sepolia | Deliveries are off, and the page says so |
-| `ANTHROPIC_API_KEY` | you, if you want it | "Or ask Veil's assistant" on `/agent-limits` | That section says the assistant isn't set up |
+| `ANTHROPIC_API_KEY` | you, if you want it | "Ask Veil's assistant to shop" on `/agent-limits` | That section says the assistant isn't set up |
 
 To check the server side, open these. Each should answer with an account
 address, not a 503:

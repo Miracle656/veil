@@ -71,8 +71,22 @@ export async function loadPayingAccount<T>(load: () => Promise<T>, whenEmpty = E
   } catch (err) {
     if (isHorizonNotFound(err)) throw new Error(whenEmpty)
     const said = err instanceof Error ? noAccountMessage(err.message, whenEmpty) : null
-    throw said ? new Error(said) : err
+    if (said) throw new Error(said)
+    throw bareWords(err) ? new Error(ACCOUNT_UNREAD_MESSAGE) : err
   }
+}
+
+/** Said when Stellar gave no answer, or one without a reason. */
+export const NO_ANSWER_MESSAGE = 'Stellar did not answer just now. Try again in a moment.'
+
+/**
+ * True when an error has only the words of the code that asked, such as
+ * "Request failed with status code 400". They tell a person nothing.
+ */
+export function bareWords(err: unknown): boolean {
+  const message = (err as { message?: unknown } | null | undefined)?.message
+  return typeof message === 'string'
+    && /status code \d{3}|^network ?error|^timeout of \d+|^no answer in time|^failed to fetch|^load failed/i.test(message.trim())
 }
 
 /** Horizon's failure document, as much of it as matters here. */
@@ -98,7 +112,7 @@ const TRANSACTION_CODES: Record<string, string> = {
   tx_insufficient_balance:
     "This account doesn't have enough XLM. Stellar locks 1 XLM per account plus 0.5 for each trustline, and the balance can't drop below that.",
   tx_insufficient_fee: 'The network fee offered was too low. Try again in a moment.',
-  tx_bad_seq: 'This transaction was built against a stale account state. Try again.',
+  tx_bad_seq: 'Something else was sent from this account at the same moment. Try again.',
   tx_bad_auth: 'This transaction was not signed by a key the account accepts.',
   tx_bad_auth_extra: 'This transaction carried a signature the account does not need.',
   tx_no_source_account: 'The account paying for this transaction does not exist on this network yet.',
@@ -146,7 +160,7 @@ function failureDocument(value: unknown): HorizonFailure | null {
   return null
 }
 
-const REJECTED = 'The network rejected this transaction.'
+export const REJECTED = 'The network rejected this transaction.'
 
 /** For a code nobody has put in words: it goes to the console, and never on a screen. */
 function unnamed(code: string): string {
@@ -197,4 +211,9 @@ export function refusedMessage(sent: { errorResult?: unknown }): string {
   const code = refusalCode(sent)?.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
   const said = (code && TRANSACTION_CODES[code]) || (code ? unnamed(code) : REJECTED)
   return said.includes('Nothing was sent') ? said : `Nothing was sent. ${said}`
+}
+
+/** What a screen shows of any failure with Stellar: its reason in words, or `silent` when there is none. */
+export function errorInWords(err: unknown, silent = NO_ANSWER_MESSAGE): string {
+  return horizonErrorMessage(err) ?? (bareWords(err) ? silent : err instanceof Error ? err.message : String(err))
 }

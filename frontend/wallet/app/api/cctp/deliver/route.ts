@@ -115,7 +115,7 @@ import {
 } from '@/lib/cctp'
 import { mainnetUpstreams } from '@/lib/rpcFailover'
 import { assembleCall, mostItCosts, signCall } from '@veil/testnet-fees'
-import { MAX_TESTNET_FEE_STROOPS, refillWhenLow } from '@/lib/testnetPayer'
+import { MAX_TESTNET_FEE_STROOPS, notItsTurn, refillWhenLow } from '@/lib/testnetPayer'
 import { createWindowLimiter } from '@/lib/v2/relayPolicy'
 
 import { createBucket, createQueue, createShared } from './brakes'
@@ -804,10 +804,10 @@ export async function POST(req: Request) {
       if (network === 'testnet') await refillWhenLow(server, key.publicKey())
       const sent = await server.sendTransaction(signCall(prepared, key))
       if (sent.status !== 'PENDING') {
-        if (network === 'mainnet') {
+        if (network === 'mainnet' || notItsTurn(sent)) {
           limit.deliveriesByCaller.give(caller)
           limit.allDeliveries.give('all')
-          return notTaken(sent, key.publicKey())
+          return network === 'mainnet' ? notTaken(sent, key.publicKey()) : busy()
         }
         return json({ error: `The network did not accept the delivery (${sent.status}).` }, 502)
       }
@@ -823,6 +823,9 @@ export async function POST(req: Request) {
           const failure = deliveryFailed(nonce, sent.hash, done.status)
           return (await accountRefusal()) ?? failure
         }
+        // Not seen in time: when another server used its number it never will be, so testnet's page asks again.
+        // A transfer is delivered once, and one that went through after all is answered as delivered.
+        if (network === 'testnet' && done.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return busy()
         return json({ error: `The delivery did not succeed (${done.status}).`, hash: sent.hash }, 502)
       }
       const feeXlm = Number(done.resultXdr.feeCharged().toString()) / 10_000_000

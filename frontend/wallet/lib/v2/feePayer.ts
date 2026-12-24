@@ -12,10 +12,10 @@
  * mode, so a call that needs a signature it was not given fails instead of
  * having one recorded for it.
  */
-import { Address, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, rpc, xdr, type Transaction } from '@stellar/stellar-sdk'
+import { Address, BASE_FEE, Keypair, Networks, Operation, Transaction, TransactionBuilder, rpc, xdr } from '@stellar/stellar-sdk'
 
 import { assembleCall, mostItCosts, signCall } from '@veil/testnet-fees'
-import { MAX_TESTNET_FEE_STROOPS, refillWhenLow } from '../testnetPayer'
+import { MAX_TESTNET_FEE_STROOPS, notItsTurn, refillWhenLow } from '../testnetPayer'
 import { V2_TESTNET } from './config'
 import { createWindowLimiter, testnetTokens, type RelayScope } from './relayPolicy'
 
@@ -77,6 +77,8 @@ export function relayerKey(): Keypair | null {
 
 /** Calls go one at a time, so an RPC that never answers one would hold up everybody's. */
 const RPC_TIMEOUT_MS = 15_000
+/** How long the network may take one after it is made. */
+const VALID_SECONDS = 60
 
 /** Testnet's RPC, with a time limit on every question. The SDK has no option for it, so it goes on its HTTP client. */
 export function testnetServer(): rpc.Server {
@@ -163,7 +165,7 @@ export async function prepareAsFeePayer(server: rpc.Server, key: Keypair, call: 
   const source = await server.getAccount(key.publicKey())
   const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: testnet.networkPassphrase })
     .addOperation(Operation.invokeHostFunction({ func: call.func, auth: call.auth }))
-    .setTimeout(60)
+    .setTimeout(VALID_SECONDS)
     .build()
   const sim = await server.simulateTransaction(tx, undefined, 'enforce')
   if (rpc.Api.isSimulationError(sim)) return { ok: false, sim }
@@ -183,9 +185,47 @@ export type Sent =
 /** Said when it was sent and nobody knows how it ended. It may still go through. */
 const LOST = 'The network has not said whether this went through, and it still may. Look at the wallet before trying again.'
 
+/** How often, and how far apart, one is sent when it is not its turn. A ledger closes about every five seconds. */
+const TURNS = 6
+const TURN_MS = 3_000
+
+/** Looks for a sent transaction this often, a second apart, in rounds: 30 seconds in all. */
+const ROUNDS = 10
+const LOOKS = 3
+
+/**
+ * How the transaction `hash` ended. 'number-used' when another of the account's
+ * transactions went through with its number, so this one never can: two nodes
+ * each took one, and the network keeps one. NOT_FOUND when nobody knows.
+ */
+async function howItEnded(server: rpc.Server, payer: string, number: string, hash: string): Promise<rpc.Api.GetTransactionResponse | 'number-used'> {
+  const account = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(payer).xdrAccountId() }))
+  /** The ledger in which its number was seen used, by it or by another. A node that has not come that far may just not know of it. */
+  let usedBy = Infinity
+  for (let round = 1; ; round++) {
+    const looked = await server.pollTransaction(hash, { attempts: LOOKS, sleepStrategy: () => 1000 })
+    if (looked.status !== rpc.Api.GetTransactionStatus.NOT_FOUND || round === ROUNDS) return looked
+    if (looked.latestLedger >= usedBy) return 'number-used'
+    const { entries, latestLedger } = await server.getLedgerEntries(account)
+    const last = entries[0]?.val.account().seqNum().toString()
+    if (last && BigInt(last) >= BigInt(number)) usedBy = Math.min(usedBy, latestLedger)
+  }
+}
+
+/** `prepared`, unsigned, with the number after `account`'s and as much time as it had. What it does and may cost stay the same. */
+function withNextNumber(prepared: Transaction, account: { sequenceNumber(): string }): Transaction {
+  const envelope = prepared.toEnvelope()
+  const tx = envelope.v1().tx()
+  tx.seqNum(xdr.Int64.fromString((BigInt(account.sequenceNumber()) + 1n).toString()))
+  tx.cond().timeBounds().maxTime(xdr.Uint64.fromString(String(Math.floor(Date.now() / 1000) + VALID_SECONDS)))
+  envelope.v1().signatures([])
+  return new Transaction(envelope, prepared.networkPassphrase)
+}
+
 /**
  * Sign the fee and send, inside today's budget and `caller`'s share of it. Call
- * inside oneAtATime, after prepareAsFeePayer. Waits for the result.
+ * inside oneAtATime, after prepareAsFeePayer. Waits for its turn when another
+ * server is sending from the account, and for the result.
  */
 export async function sendAsFeePayer(server: rpc.Server, key: Keypair, prepared: Transaction, fee: number, caller: string): Promise<Sent> {
   if (!budgetByCaller.take(caller, fee)) {
@@ -200,30 +240,45 @@ export async function sendAsFeePayer(server: rpc.Server, key: Keypair, prepared:
     budgetByCaller.give(caller, stroops)
   }
   await refillWhenLow(server, key.publicKey())
-  const signed = signCall(prepared, key)
-  // Known before it is sent, so an answer that never comes still names it.
-  const lost: Sent = { ok: false, status: 502, error: LOST, hash: signed.hash().toString('hex') }
   const ask = <T>(question: Promise<T>): Promise<T | null> =>
     question.catch((error: unknown) => {
       console.error('[v2 fee payer]', error instanceof Error ? error.message : error)
       return null
     })
-  const submitted = await ask(server.sendTransaction(signed))
-  // What may have been spent stays counted.
-  if (!submitted) return lost
-  if (submitted.status !== 'PENDING') {
-    giveBack(fee)
-    if (submitted.errorResult?.result().switch().name === 'txInsufficientBalance') {
-      return { ok: false, status: 503, error: "Veil's fee payer is out of test XLM. Try again in a minute." }
+
+  /** Sends it once and waits for how it ended. Null when it was not its turn: it did not go through, and never will. */
+  const sendOnce = async (call: Transaction): Promise<Sent | null> => {
+    const signed = signCall(call, key)
+    // Known before it is sent, so an answer that never comes still names it. What may have been spent stays counted.
+    const lost: Sent = { ok: false, status: 502, error: LOST, hash: signed.hash().toString('hex') }
+    const submitted = await ask(server.sendTransaction(signed))
+    if (!submitted) return lost
+    if (notItsTurn(submitted)) return null
+    if (submitted.status !== 'PENDING') {
+      giveBack(fee)
+      if (submitted.errorResult?.result().switch().name === 'txInsufficientBalance') {
+        return { ok: false, status: 503, error: "Veil's fee payer is out of test XLM. Try again in a minute." }
+      }
+      return { ok: false, status: 502, error: `The network did not accept the transaction (${submitted.status}).` }
     }
-    return { ok: false, status: 502, error: `The network did not accept the transaction (${submitted.status}).` }
+    const done = await ask(howItEnded(server, key.publicKey(), call.sequence, submitted.hash))
+    if (done === 'number-used') return null
+    if (!done || done.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return lost
+    const charged = Number(done.resultXdr.feeCharged().toString())
+    giveBack(Math.max(0, fee - charged))
+    if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+      return { ok: false, status: 502, error: `The transaction did not succeed (${done.status}).`, hash: submitted.hash }
+    }
+    return { ok: true, hash: submitted.hash, feeStroops: charged, returnValue: done.returnValue ?? null }
   }
-  const done = await ask(server.pollTransaction(submitted.hash, { attempts: 30, sleepStrategy: () => 1000 }))
-  if (!done || done.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return lost
-  const charged = Number(done.resultXdr.feeCharged().toString())
-  giveBack(Math.max(0, fee - charged))
-  if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-    return { ok: false, status: 502, error: `The transaction did not succeed (${done.status}).`, hash: submitted.hash }
+
+  let sent = await sendOnce(prepared)
+  for (let turn = 1; !sent && turn < TURNS; turn++) {
+    await new Promise((resolve) => setTimeout(resolve, TURN_MS))
+    const account = await ask(server.getAccount(key.publicKey()))
+    if (account) sent = await sendOnce(withNextNumber(prepared, account))
   }
-  return { ok: true, hash: submitted.hash, feeStroops: charged, returnValue: done.returnValue ?? null }
+  if (sent) return sent
+  giveBack(fee)
+  return { ok: false, status: 503, error: 'Many people are trying this just now, and this did not go through. Try again in a few seconds.' }
 }

@@ -8,7 +8,7 @@ import { Horizon, Keypair } from '@stellar/stellar-sdk'
 
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { depositAssets } from '@/lib/depositAddresses'
-import { EMPTY_WALLET_MESSAGE, isHorizonNotFound } from '@/lib/horizonError'
+import { EMPTY_WALLET_MESSAGE, errorInWords, isHorizonNotFound } from '@/lib/horizonError'
 import { getNetwork, getUsdcIssuer } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
@@ -23,6 +23,7 @@ import {
   type HorizonBalanceLike,
   type Trustline,
 } from '@/lib/trustlines'
+import { submitClassic } from '@/lib/submitClassic'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import {
   calculateSpendableAfterTrustline,
@@ -175,7 +176,7 @@ export default function AssetsPage() {
       // An account nothing has been sent to yet has been read: it holds nothing.
       const empty = isHorizonNotFound(err)
       if (empty) setUnread(false)
-      setStatus({ kind: 'error', message: empty ? EMPTY_WALLET_MESSAGE : errorMessage(err) })
+      setStatus({ kind: 'error', message: empty ? EMPTY_WALLET_MESSAGE : errorInWords(err) })
     } finally {
       setLoading(false)
     }
@@ -240,13 +241,13 @@ export default function AssetsPage() {
           remove,
         })
         tx.sign(signer)
-        const res = await server.submitTransaction(tx)
+        const hash = await submitClassic(server, tx)
 
         setStatus({
           kind: 'success',
           message: remove
-            ? `Removed trustline for ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve returned to your spendable balance! (Tx: ${res.hash.slice(0, 8)}…)`
-            : `Now trusting ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM locked as reserve. (Tx: ${res.hash.slice(0, 8)}…)`,
+            ? `Removed trustline for ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve returned to your spendable balance! (Tx: ${hash.slice(0, 8)}…)`
+            : `Now trusting ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM locked as reserve. (Tx: ${hash.slice(0, 8)}…)`,
         })
         setPendingAsset(null)
         await loadAccount()
@@ -259,7 +260,7 @@ export default function AssetsPage() {
         }
         setStatus({
           kind: 'error',
-          message: err instanceof PasskeyCeremonyError ? err.message : errorMessage(err),
+          message: err instanceof PasskeyCeremonyError ? err.message : errorInWords(err),
         })
       }
     },

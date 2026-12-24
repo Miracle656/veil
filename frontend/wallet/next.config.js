@@ -115,30 +115,12 @@ const withPWA = require("next-pwa")({
   // they ever open the collection — on the mobile data this wallet is mostly
   // used over, that is the install, not a detail of it.
   //
-  // They are still cached, just on demand: the runtime rule below keeps a
+  // They are still cached, just on demand: a rule in pwa-caching.js keeps a
   // capped number of them after they have actually been looked at.
   publicExcludes: ["!masquerade/**/*"],
-  runtimeCaching: [
-    // Whether Veil delivers, and to whom, is asked before money is sent, so it
-    // is always the server's answer now, never one kept from before. First,
-    // because the first rule that matches decides.
-    // `options` must be there: next-pwa adds the offline page's plugin to it.
-    { urlPattern: /\/api\/cctp\//, handler: "NetworkOnly", options: {} },
-    ...require("next-pwa/cache"),
-    {
-      urlPattern: /\/masquerade\/.*\.(?:jpg|json)$/i,
-      handler: "CacheFirst",
-      options: {
-        cacheName: "veil-ians",
-        // CacheFirst, because a figure's art and metadata are immutable: the
-        // file at 07.jpg is figure seven forever, and a token pointing at a
-        // changed image would be a different thing from the one somebody
-        // bought.
-        expiration: { maxEntries: 48, maxAgeSeconds: 60 * 60 * 24 * 30 },
-        cacheableResponse: { statuses: [0, 200] },
-      },
-    },
-  ],
+  runtimeCaching: require("./pwa-caching"),
+  // Deletes what earlier workers kept, as soon as this one takes over.
+  importScripts: ["/forget-old-caches.js"],
 });
 
 module.exports = withPWA(nextConfig);

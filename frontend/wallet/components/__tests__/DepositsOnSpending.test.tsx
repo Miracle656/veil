@@ -248,6 +248,17 @@ describe('the owner’s page', () => {
     expect(document.querySelector('.veil-depo-open')!.textContent).not.toContain('You can use it at once.')
   })
 
+  it('says which account a paid one came in to when that is not the one here, and never offers its address', async () => {
+    const kemi = has({ account: PAYER, asset: 'XLM', amount: '5' })
+    horizon.payments = [horizonPayment({ to: PAYER, from: ME, id: kemi.id, amount: '5.0000000', ledger: 95 })]
+    await open()
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Kemi/ }).textContent).toMatch(/5\sXLMPaid/))
+    await press(/^Kemi/)
+    expect(screen.getByRole('region', { name: 'Paid' }).textContent).toContain('It came in to another spending account')
+    expect(screen.queryByRole('button', { name: /Show the address/ })).toBeNull()
+    expect(document.querySelector('[data-qr]')).toBeNull()
+  })
+
   it('shows who paid, how much is missing, and what is not known, without another’s money', async () => {
     const kemi = has({ asset: 'XLM', amount: '10' })
     horizon.payments = [
@@ -264,6 +275,23 @@ describe('the owner’s page', () => {
 
 describe('the owner’s page on mainnet', () => {
   beforeEach(onMainnet)
+
+  // Breaks: an invoice that was paid with real money is paid once more from the link that is still there.
+  it('shows a paid one as a receipt on Stellar’s main network, with nothing to pay it with', async () => {
+    const kemi = has({ asset: 'XLM', amount: '2' })
+    horizon.payments = [horizonPayment({ to: ME, from: PAYER, id: kemi.id, amount: '2.0000000', ledger: 95 })]
+    await open()
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Kemi/ }).textContent).toMatch(/2\sXLMPaid/))
+    await press(/^Kemi/)
+    const receipt = screen.getByRole('region', { name: 'Paid' })
+    expect(receipt.textContent).toContain('It came in to your spending account.')
+    expect(screen.getByRole('link', { name: 'Transaction' }).getAttribute('href')).toContain('/explorer/public/tx/')
+    expect(document.body.innerHTML).not.toMatch(/M[A-Z2-7]{68}|data-qr/)
+    expect(screen.queryByRole('button', { name: /Copy/ })).toBeNull()
+    await press('Show the address again')
+    expect(document.querySelector('[data-qr]')!.getAttribute('data-qr')).toBe(kemi.address)
+    expect(screen.getByRole('link', { name: 'Pay page' }).getAttribute('href')).toMatch(/\?n=mainnet/)
+  })
 
   it.each(['this-website', 'not-set-up', 'android-app', 'another-passkey', 'other-settings', 'unknown'])('makes an address on the spending account when the wallet is %s', async (setup) => {
     mockSetup.is = setup

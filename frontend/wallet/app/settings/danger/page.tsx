@@ -13,12 +13,14 @@ import {
   Horizon,
 } from '@stellar/stellar-sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { errorInWords } from '@/lib/horizonError'
 import { getNetwork, walletConfig } from '@/lib/network'
 import { hasNoPasskeyHere, resetFeePayer } from '@/lib/feePayer'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { useInvisibleWallet } from '@veil/sdk'
 import { walletLocal, walletSession, clearActiveNetworkWallet } from '@/lib/walletStorage'
+import { submitClassic } from '@/lib/submitClassic'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 import { loadBlendPositions } from '@/lib/blend'
 import { readVaultShares } from '@/lib/defindex'
@@ -245,9 +247,7 @@ export default function DangerPage() {
         .build()
 
       transaction.sign(sourceKeypair)
-      const result = await server.submitTransaction(transaction)
-
-      setTxHash(result.hash)
+      setTxHash(await submitClassic(server, transaction))
       setStep('success')
 
       // Clear local wallet data. resetFeePayer() drops the in-memory fee-payer
@@ -268,9 +268,7 @@ export default function DangerPage() {
           return
         }
       }
-      setError(
-        err instanceof Error ? err.message : 'Stellar transaction submission failed.'
-      )
+      setError(errorInWords(err))
     } finally {
       setLoading(false)
     }

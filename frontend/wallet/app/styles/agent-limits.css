@@ -12,9 +12,11 @@
 .veil-steps li > span { vertical-align: baseline; }
 .veil-steps li[data-state='now'] { border-color: var(--lilac); color: var(--fg); }
 .veil-steps li[data-state='done'] { border-color: var(--lilac); }
+.veil-steps a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.veil-steps a > svg { display: inline; vertical-align: -0.1em; }
 
 .veil-agent-grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'stage' 'allow' 'log'; }
-.veil-agent-grid > [data-area='stage'] { grid-area: stage; }
+.veil-agent-grid > [data-area='stage'] { grid-area: stage; scroll-margin-top: 84px; }
 .veil-agent-grid > [data-area='allow'] { grid-area: allow; }
 .veil-agent-grid > [data-area='log'] { grid-area: log; padding-top: 24px; }
 @container (min-width: 860px) {
@@ -42,14 +44,17 @@
 
 .veil-outcome { display: flex; gap: 10px; font-size: 0.9375rem; line-height: 1.5; }
 .veil-outcome > svg { flex: none; margin-top: 2px; }
+.veil-outcome__why { display: block; font-size: inherit; color: var(--muted); }
 .veil-outcome b { font-weight: 600; }
 .veil-outcome[data-tone='done'] > svg { color: var(--up); }
 .veil-outcome[data-tone='refused'] > svg, .veil-outcome[data-tone='refused'] b { color: var(--down); }
 
 .veil-assistant { display: grid; gap: 14px; width: 100%; margin-top: 20px; }
+.veil-assistant.is-first { margin: 0 0 28px; }
+.veil-assistant h2 { outline: none; }
 .veil-assistant form { display: flex; gap: 8px; }
 .veil-assistant form .input-field { min-width: 0; }
-.veil-assistant__said { display: grid; gap: 12px; font-size: 1rem; line-height: 1.55; }
+.veil-assistant__said { scroll-margin-bottom: 24px; display: grid; gap: 12px; font-size: 1rem; line-height: 1.55; }
 .veil-assistant__said p > span { font-weight: 600; }
 
 /* What you allow. */

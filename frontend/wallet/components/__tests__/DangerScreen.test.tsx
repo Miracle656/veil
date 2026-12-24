@@ -38,6 +38,7 @@ jest.mock('@stellar/stellar-sdk', () => {
     async loadAccount(id: string) {
       return Object.assign(new real.Account(id, '1'), { balances: [{ asset_type: 'native', balance: '5.0' }] })
     }
+    async checkMemoRequired() {}
     submitTransaction(tx: unknown) {
       return mockSubmit(tx)
     }

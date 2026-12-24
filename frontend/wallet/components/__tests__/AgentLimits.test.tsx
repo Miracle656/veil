@@ -23,17 +23,17 @@ const key = { limitXlm: 3, removed: false }
 describe('AllowForm', () => {
   it('waits for a test wallet', () => {
     const onGrant = jest.fn()
-    const { rerender } = render(<AllowForm ready={false} busy={null} onGrant={onGrant} />)
+    const { rerender } = render(<AllowForm ready={false} busy={null} problem={null} onGrant={onGrant} />)
     expect(button('Give the agent its key').disabled).toBe(true)
     screen.getByText('Make the test wallet first.')
-    rerender(<AllowForm ready busy={null} onGrant={onGrant} />)
+    rerender(<AllowForm ready busy={null} problem={null} onGrant={onGrant} />)
     fireEvent.click(button('Give the agent its key'))
     expect(onGrant).toHaveBeenCalledWith(5, ['Cafe'])
   })
 
   it('gives the limit and the shops that were picked', () => {
     const onGrant = jest.fn()
-    render(<AllowForm ready busy={null} onGrant={onGrant} />)
+    render(<AllowForm ready busy={null} problem={null} onGrant={onGrant} />)
     fireEvent.change(screen.getByLabelText('Daily limit'), { target: { value: '2.5' } })
     fireEvent.click(button('Market'))
     fireEvent.click(button('Cafe'))
@@ -42,7 +42,7 @@ describe('AllowForm', () => {
   })
 
   it('says what is wrong, and gives no key meanwhile', () => {
-    render(<AllowForm ready busy={null} onGrant={jest.fn()} />)
+    render(<AllowForm ready busy={null} problem={null} onGrant={jest.fn()} />)
     fireEvent.change(screen.getByLabelText('Daily limit'), { target: { value: '99' } })
     screen.getByText(/^At most 15 XLM a day/)
     fireEvent.click(button('Cafe'))
@@ -64,6 +64,7 @@ describe('AllowPanel', () => {
         unread={false}
         listContract="C"
         busy={null}
+        problem={null}
         onChange={onChange}
         onTakeAway={jest.fn()}
         onReadAgain={onReadAgain}
@@ -91,7 +92,7 @@ describe('AllowPanel', () => {
     expect(screen.queryByTestId('recipient-list')).toBeNull()
     rerender(
       <AllowPanel
-        agentKey={key} spent={0} shops={shops} list={null} unread listContract="C" busy={null}
+        agentKey={key} spent={0} shops={shops} list={null} unread listContract="C" busy={null} problem={null}
         onChange={jest.fn()} onTakeAway={jest.fn()} onReadAgain={onReadAgain}
       />,
     )
@@ -147,7 +148,7 @@ describe('AgentPanel', () => {
     const onSelfAdd = jest.fn()
     const { unmount } = render(
       <AgentPanel
-        shops={shops} list={[cafe.address]} received={{}} unread={false} keyRemoved={false} log={[]} busy={null} step={null} x402
+        shops={shops} list={[cafe.address]} received={{}} unread={false} keyRemoved={false} log={[]} busy={null} step={null} x402 assistantFirst
         onTry={onTry} onSelfAdd={onSelfAdd} {...props}
       >
         {null}

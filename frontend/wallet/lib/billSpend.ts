@@ -1,6 +1,7 @@
 import { Asset, Horizon, Keypair, Operation, TransactionBuilder } from '@stellar/stellar-sdk'
 import { getAssetIssuer, USDC_MAINNET_ISSUER } from '@/lib/assets'
 import { inclusionFee } from '@/lib/fees'
+import { loadPayingAccount } from '@/lib/horizonError'
 import { getNetwork } from '@/lib/network'
 import type { NairaCoin } from '@/lib/ngn'
 import { requirePasskey } from '@/lib/passkeyAuth'
@@ -93,7 +94,7 @@ export async function sendBillPayment(params: {
   const feePayerKp = Keypair.fromSecret(signerSecret)
   const network = getNetwork()
   const horizonServer = new Server(network.horizonUrl)
-  const account = await horizonServer.loadAccount(feePayerKp.publicKey())
+  const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
 
   const isUsdc = coin === 'usdc'
   const issuer = isUsdc ? (getAssetIssuer('USDC', network.name) ?? USDC_MAINNET_ISSUER) : null

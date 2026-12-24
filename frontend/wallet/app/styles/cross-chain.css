@@ -76,6 +76,9 @@
   .veil-sentit { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); align-items: start; gap: 24px 56px; }
 }
 
+/* Brought to the top when it says something outside the window: under the phone's bar, and the switch on a wide screen. */
+.veil-job > [data-area='form'] > .veil-form { scroll-margin-top: 84px; }
+
 /* How a transfer is getting on, and what came of it. */
 .veil-progress { display: grid; justify-items: start; gap: 14px; }
 .veil-progress:empty { display: none; }

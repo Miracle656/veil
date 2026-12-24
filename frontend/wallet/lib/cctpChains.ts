@@ -23,6 +23,8 @@ export type SourceChain = {
   standard: string
   /** Standard can take longer than the page keeps asking, so the person has to come back for it. */
   comeBack?: true
+  /** Where test money for its fees is to be had. */
+  gasFaucets?: string
   /** Veil has delivered a real transfer from here. */
   tried?: true
 }
@@ -47,6 +49,7 @@ export const BASE_SEPOLIA: SourceChain = {
   explorer: 'https://sepolia.basescan.org',
   fast: true,
   standard: AFTER_ETHEREUM,
+  gasFaucets: 'https://docs.base.org/base-chain/tools/network-faucets',
   tried: true,
 }
 

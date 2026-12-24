@@ -22,6 +22,7 @@ jest.mock('../network', () => {
   }
 })
 jest.mock('../walletInvoke', () => ({ ...jest.requireActual('../walletInvoke'), invokeAsFeePayer: jest.fn() }))
+jest.mock('../horizonSeen', () => ({ seenByHorizon: async () => {} }))
 jest.mock('../sweepContractBalance', () => ({ sweepContractBalance: jest.fn() }))
 // A call the wallet itself has to approve.
 jest.mock('../connectInvoke', () => ({

@@ -25,14 +25,16 @@ import { Horizon } from '@stellar/stellar-sdk'
 import { drawFromAllowance, readAssistantAllowance, unitsToUsdc, USDC_UNITS } from './assistantAllowance'
 import { saveBillOrder } from './billOrders'
 import { sendBillPayment } from './billSpend'
-import { loadPayingAccount } from './horizonError'
+import { errorInWords, loadPayingAccount } from './horizonError'
+import { seenByHorizon } from './horizonSeen'
 import { needXlmMessage, receiveReadiness } from './moveFromWallet'
+import { openTrustline } from './moveToSpending'
 import { getNetwork, getUsdcIssuer } from './network'
 import { getCustomerRef, getOnrampRate, isNairaVerified, payBill } from './ngn'
 import { detectNetwork, MOBILE_NETWORKS } from './nigerianNetworks'
 import { getFeePayerKeypair } from './passkeySigner'
 import { spendableNativeXlm, type HorizonAccountLike } from './reserves'
-import { buildChangeTrustTx, type HorizonBalanceLike } from './trustlines'
+import type { HorizonBalanceLike } from './trustlines'
 import { UnconfirmedTransactionError } from './txUnconfirmed'
 import { walletLocal, walletSession } from './walletStorage'
 
@@ -229,9 +231,9 @@ export async function payTopUp(
   )
   if (readiness === 'need-xlm') throw new Error(needXlmMessage('USDC'))
   if (readiness === 'add-trustline') {
-    const trustTx = buildChangeTrustTx({ account, networkPassphrase: network.networkPassphrase, ...usdc })
-    trustTx.sign(spender)
-    await horizon.submitTransaction(trustTx)
+    await openTrustline(spender, usdc, network).catch((err: unknown) => {
+      throw new Error(errorInWords(err))
+    })
   }
 
   const order = await payBill({
@@ -264,6 +266,8 @@ export async function payTopUp(
 
   // The step the wallet contract limits.
   const drawHash = await drawFromAllowance(wallet, units, onDrawing)
+  // The payment is built from what Horizon says the account has and has sent, and the draw changed both.
+  await seenByHorizon(drawHash)
 
   // From here the USDC is in the spending account. If paying the order fails
   // it stays there, in the person's own account, and the message says so.

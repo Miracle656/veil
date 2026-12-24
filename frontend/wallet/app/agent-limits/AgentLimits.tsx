@@ -13,10 +13,11 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { ActivityLog, OWN_LIST, type Entry, type Proof } from '@/components/agentLimits/ActivityLog'
-import { AgentBar, type AgentKey } from '@/components/agentLimits/AgentBar'
-import { AgentPanel, Assistant, type Answer, type How } from '@/components/agentLimits/AgentPanel'
+import { AgentBar, SHOPPING_ID, type AgentKey } from '@/components/agentLimits/AgentBar'
+import { AgentPanel, Assistant, examplesFor, type Answer, type How } from '@/components/agentLimits/AgentPanel'
 import { AllowForm, AllowPanel } from '@/components/agentLimits/AllowPanel'
 import { Setup, type Testing } from '@/components/agentLimits/Setup'
+import { type Problem } from '@/components/agentLimits/ui'
 import { shortAddress } from '@/components/defi/screen'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import {
@@ -30,18 +31,20 @@ import {
   changeList,
   grantAgentKey,
   makeShops,
+  refusingContract,
   snapshot,
   takeKeyAway,
   type AgentBuy,
   type AgentTry,
   type AssistantStep,
   type Refusal,
+  type Refused,
   type Shop,
   type Snapshot,
 } from '@/lib/v2/agentLimits'
-import { walletPasskey, type TestPasskey } from '@/lib/v2/passkey'
+import { createTestPasskey, walletPasskey, type TestPasskey } from '@/lib/v2/passkey'
 import { NO_ANSWER, gotNoAnswer, type Receipt } from '@/lib/v2/submit'
-import { FUND_XLM, createMainAccount, startSession, type Session } from '@/lib/v2/test'
+import { FUND_XLM, NoPrfError, createMainAccount, startSession, type Session } from '@/lib/v2/test'
 
 const proofOf = (receipt: Receipt): Proof => ({ hash: receipt.hash, feeXlm: receipt.feeXlm, byVeil: !!receipt.paidBy })
 
@@ -79,6 +82,7 @@ export function AgentLimits() {
   const [unread, setUnread] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [log, setLog] = useState<Entry[]>([])
+  const [problem, setProblem] = useState<Problem | null>(null)
 
   /** Whether this server runs the assistant: null until it answers. */
   const [assistantReady, setAssistantReady] = useState<boolean | null>(null)
@@ -93,9 +97,30 @@ export function AgentLimits() {
       .catch(() => setAssistantReady(false))
   }, [])
 
+  // The key was given from the panel beside the shopping, on a phone far under it: go to where it starts.
+  const hasKey = key !== null
+  useEffect(() => {
+    if (!hasKey) return
+    const shopping = document.getElementById(SHOPPING_ID)
+    const heading = shopping?.querySelector('h2')
+    if (!shopping || !heading) return
+    heading.tabIndex = -1
+    heading.focus({ preventScroll: true })
+    const assistant = shopping.querySelector('.veil-assistant')?.getBoundingClientRect()
+    if (assistant && (assistant.top < 0 || assistant.bottom > window.innerHeight)) shopping.scrollIntoView?.({ block: 'start' })
+  }, [hasKey])
+
+  // What went wrong is said beside the button, which on a phone may be the last thing in the window.
+  useEffect(() => {
+    if (problem) document.querySelector('.veil-agent [role="alert"]')?.parentElement?.scrollIntoView?.({ block: 'nearest' })
+  }, [problem])
+
   const nextId = useRef(0)
-  const record = ({ receipt, ...entry }: Omit<Entry, 'id'> & { receipt?: Receipt }) =>
-    setLog((all) => [{ ...entry, proof: entry.proof ?? (receipt ? proofOf(receipt) : undefined), id: nextId.current++ }, ...all])
+  const record = ({ receipt, ...said }: Omit<Entry, 'id'> & { receipt?: Receipt }) => {
+    const entry: Entry = { ...said, proof: said.proof ?? (receipt ? proofOf(receipt) : undefined), id: nextId.current++ }
+    setLog((all) => [entry, ...all])
+    return entry
+  }
   const nameOf = (address: string) => shopsRef.current.find((s) => s.address === address)?.name ?? shortAddress(address)
 
   async function refresh() {
@@ -130,22 +155,24 @@ export function AgentLimits() {
   }
 
   /**
-   * Runs one action at a time, records what failed, and reads the network again
-   * afterwards. Says whether it went through.
+   * Runs one action at a time, records what failed, says it beside the button
+   * that was pressed too, and reads the network again afterwards. Says whether it went through.
    */
   async function run(
     id: string,
     { who, failed, about }: { who: Entry['who']; failed: string; about?: string },
-    action: (s: Session) => Promise<void>,
+    action: (s: Session) => Promise<unknown>,
   ): Promise<boolean> {
     const s = sessionRef.current
     if (!s || busy) return false
     setBusy(id)
+    setProblem(null)
     try {
       await action(s)
       return true
     } catch (error: unknown) {
       record({ who, text: `${failed}: ${briefly(error)}`, tone: 'failed', about })
+      setProblem({ id, text: briefly(error), noPrf: error instanceof NoPrfError })
       return false
     } finally {
       await refresh()
@@ -158,6 +185,13 @@ export function AgentLimits() {
       const made = await createMainAccount(s)
       setWallet(made.address)
       record({ who: 'You', text: `Created the test wallet and sent it ${FUND_XLM} test XLM.`, tone: 'done', receipt: made.deploy })
+    })
+
+  /** Go on with a test passkey in place of one that has no PRF. The test shops and the funds stay. */
+  const anotherPasskey = () =>
+    run('another-passkey', { who: 'You', failed: 'Making another passkey failed' }, async (s) => {
+      s.passkey = await createTestPasskey()
+      setTesting((now) => now && { ...now, passkey: s.passkey.source })
     })
 
   const grant = (limitXlm: number, shopNames: string[]) =>
@@ -193,13 +227,19 @@ export function AgentLimits() {
       record({ who: 'You', text: "Took the agent's key away, and its list with it.", tone: 'done', receipt })
     })
 
-  const recordRefusal = (refusal: Refusal, about: string, payee: string | null) =>
-    record({ who: 'Agent', text: refusalText(refusal, payee, key?.limitXlm ?? null), tone: 'refused', about })
+  const recordRefusal = ({ refusal, code }: Refused, about: string, payee: string | null) =>
+    record({
+      who: 'Agent',
+      text: refusalText(refusal, payee, key?.limitXlm ?? null),
+      tone: 'refused',
+      about,
+      refused: { code, ...refusingContract(sessionRef.current!, refusal) },
+    })
 
   const recordTry = (tried: AgentTry, did: string, about: string, payee: string | null) =>
     tried.done
       ? record({ who: 'Agent', text: did, tone: 'done', receipt: tried.receipt, about })
-      : recordRefusal(tried.refusal, about, payee)
+      : recordRefusal(tried, about, payee)
 
   const recordBuy = (shop: Shop, bought: AgentBuy) =>
     bought.done
@@ -210,7 +250,7 @@ export function AgentLimits() {
           about: shop.address,
           ...(bought.hash ? { proof: { hash: bought.hash, feeXlm: bought.feeXlm, byVeil: true, x402: true } } : {}),
         })
-      : recordRefusal(bought.refusal, shop.address, shop.name)
+      : recordRefusal(bought, shop.address, shop.name)
 
   const tryShop = (shop: Shop, how: How) => {
     const about = shop.address
@@ -226,6 +266,7 @@ export function AgentLimits() {
   /** The assistant decides; each purchase it asks for is made here, with the agent's key. */
   const ask = (asked: string) =>
     run('ask', { who: 'Agent', failed: 'The assistant could not finish' }, async (s) => {
+      const refusals: Entry[] = []
       setAnswer({ question: asked })
       record({ who: 'You', text: `Asked the assistant: “${asked}”`, tone: 'done' })
       const buyFor = async (name: string) => {
@@ -233,7 +274,8 @@ export function AgentLimits() {
         if (!shop) throw new Error(`There is no shop called ${name} on this page.`)
         try {
           const bought = await agentBuys(s, shop, window.location.origin)
-          recordBuy(shop, bought)
+          const entry = recordBuy(shop, bought)
+          if (entry.refused) refusals.push(entry)
           return buyOutcome(bought)
         } catch (error: unknown) {
           record({ who: 'Agent', text: `Buying from ${shop.name} failed: ${briefly(error)}`, tone: 'failed', about: shop.address })
@@ -244,7 +286,7 @@ export function AgentLimits() {
       }
       try {
         const reply = await askAssistant(asked, buyFor, { onStep: setStep })
-        setAnswer({ question: asked, reply })
+        setAnswer({ question: asked, reply, refusals })
       } catch (error: unknown) {
         setAnswer({ question: asked, error: briefly(error) })
         throw error
@@ -297,10 +339,19 @@ export function AgentLimits() {
             busy={busy}
             step={step}
             x402={x402}
+            assistantFirst={x402 && assistantReady !== false}
             onTry={tryShop}
             onSelfAdd={selfAdd}
           >
-            <Assistant ready={assistantReady} x402={x402} busy={busy} step={step} answer={answer} onAsk={ask} />
+            <Assistant
+              ready={assistantReady}
+              x402={x402}
+              busy={busy}
+              step={step}
+              answer={answer}
+              examples={examplesFor(log, shops, list)}
+              onAsk={ask}
+            />
           </AgentPanel>
         ) : (
           <Setup
@@ -310,8 +361,10 @@ export function AgentLimits() {
             testing={testing}
             wallet={wallet}
             busy={busy}
+            problem={problem}
             onBegin={begin}
             onCreate={createWallet}
+            onAnotherPasskey={anotherPasskey}
           />
         )}
 
@@ -324,6 +377,7 @@ export function AgentLimits() {
             unread={incomplete}
             listContract={sessionRef.current?.deployment.recipientAllowlistPolicy ?? ''}
             busy={busy}
+            problem={problem}
             onChange={change}
             onTakeAway={removeKey}
             onReadAgain={() => {
@@ -333,7 +387,7 @@ export function AgentLimits() {
             }}
           />
         ) : (
-          <AllowForm ready={wallet !== null} busy={busy} onGrant={grant} />
+          <AllowForm ready={wallet !== null} busy={busy} problem={problem} onGrant={grant} />
         )}
 
         <ActivityLog log={log} />

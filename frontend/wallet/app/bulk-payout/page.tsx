@@ -12,6 +12,7 @@ import { getNativeAssetContractId, getNetwork } from '@/lib/network'
 import { inclusionFee } from '@/lib/fees'
 import { beginTx, endTx } from '@/lib/txState'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { PASSKEY_NO_CREDENTIAL_MESSAGE, PasskeyCeremonyError } from '@/lib/passkeyOutcome'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import {
   parsePayoutCsv,
@@ -157,7 +158,7 @@ export default function BulkPayoutPage() {
       const wallet = walletAddress()
       if (!wallet) { router.replace('/lock'); return }
       const keyId = walletLocal.getItem('invisible_wallet_key_id')
-      if (!keyId) throw new Error('No passkey found. Please register the wallet first.')
+      if (!keyId) throw new PasskeyCeremonyError('refused', PASSKEY_NO_CREDENTIAL_MESSAGE)
       if (keyId !== 'recovery') {
         const normalized = keyId.replace(/-/g, '+').replace(/_/g, '/')
         const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)

@@ -31,6 +31,7 @@ import {
   isSep24Complete,
   type Sep24TransactionStatus,
 } from '@/lib/sep24'
+import { loadPayingAccount } from '@/lib/horizonError'
 import { getNetwork } from '@/lib/network'
 import { getDefaultAnchor } from '@/lib/anchors'
 import { beginTx, endTx } from '@/lib/txState'
@@ -326,7 +327,7 @@ export default function WithdrawPage() {
       }
 
       const horizonServer = new Server(network.horizonUrl)
-      const account = await horizonServer.loadAccount(feePayerKp.publicKey())
+      const account = await loadPayingAccount(() => horizonServer.loadAccount(feePayerKp.publicKey()))
 
       const tx = new TransactionBuilder(account, {
         fee: inclusionFee(),

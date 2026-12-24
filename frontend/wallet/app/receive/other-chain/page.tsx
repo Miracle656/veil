@@ -205,6 +205,14 @@ const dayAndTime = (at: Date) => {
   const label = timeLabel(at.getTime())
   return at.toDateString() === new Date().toDateString() ? `today, ${label}` : label
 }
+/**
+ * A transfer that Veil delivered on the test networks, from this page, for
+ * somebody without an EVM wallet to look up: 1 USDC on 24 December 2026.
+ */
+const EXAMPLE = {
+  left: '0x9b27e58f18af9768b4ad90fe6af7de37f6b8f5289dd6d15429115d75e9425dbd',
+  arrived: '1869786a7ff95a4309cf8b3cebfdd997ad7899a92ee57c1117aedda01c89ac74',
+}
 const FAST_TAKES = 'Usually under a minute'
 /** The one address mainnet deposits work at, as it is read. */
 const MAIN_ADDRESS = VEIL_WEB_ORIGIN.replace('https://', '')
@@ -391,6 +399,7 @@ function BringIn() {
   // Whether they can open that wallet in the Android app: null until they say. Asked afresh at every check.
   const [opensApp, setOpensApp] = useState<boolean | null>(null)
   const part = useStepFocus<HTMLElement>(confirming ? 'confirm' : 'form')
+  const saying = useRef<HTMLDivElement>(null)
   // Counts the times a transfer went on to the place above the form, to take the keyboard there with it.
   const [putAbove, setPutAbove] = useState(0)
   const earlierPart = useStepFocus<HTMLElement>(String(putAbove))
@@ -1008,6 +1017,11 @@ function BringIn() {
   const firstStep = flow === 'send' ? 1 : 3
 
   const locked = busy !== null
+  // A transfer the ticket is about, while it is on its way and once it is here: what it says takes the place of the
+  // speeds and the fees, so that all of it fits where the person is looking.
+  const inTicket = flow === 'send' || (flow === 'finish' && !onMainnet)
+  const underWay = inTicket && (busy === 'send' || busy === 'finish')
+  const done = inTicket && !locked && result !== null
   // On mainnet, one left from before is finished in a place of its own above the form.
   const finishing = onMainnet && flow === 'finish' ? moving : null
   const stillListed = finishing !== null && unfinished.some((left) => left.hash === finishing.hash)
@@ -1020,7 +1034,7 @@ function BringIn() {
 
   /** Progress, error and result of the flow, shown where it started. */
   const status = (
-    <div className="veil-progress" aria-live="polite">
+    <div ref={saying} className="veil-progress" aria-live="polite">
       {inFlight && (
         <ol>
           {steps.map((step, i) => {
@@ -1039,6 +1053,10 @@ function BringIn() {
             )
           })}
         </ol>
+      )}
+      {/* Before the EVM wallet is asked anything, both sides are read. */}
+      {underWay && phase === 'idle' && !asking && !unlocking && (
+        <p className="veil-small">Checking your wallet and {(moving?.chain ?? chain).name} first…</p>
       )}
       {asking && (
         <EvmWait key={asking.ask.what} wallet={asking.wallet} ask={asking.ask} onStop={() => stopAsking.current?.abort()} />
@@ -1222,10 +1240,28 @@ function BringIn() {
       </p>
     ) : hasEvm === false ? (
       <div className="veil-form__part">
-        <p>
-          Sending starts in an EVM wallet, and this browser has none. Open Veil in a browser with MetaMask, or bring in
-          a transfer you have already made, below.
-        </p>
+        {onMainnet ? (
+          <p>
+            Sending starts in an EVM wallet, and this browser has none. Open Veil in a browser with MetaMask, or bring in
+            a transfer you have already made, below.
+          </p>
+        ) : (
+          <>
+            <p>
+              Sending starts in an EVM wallet, such as MetaMask, and this browser has none. Here is a transfer that Veil
+              brought in on 24 December 2026, in about 10 seconds:
+            </p>
+            <p className="veil-progress__links">
+              <a href={`${BASE_SEPOLIA.explorer}/tx/${EXAMPLE.left}`} target="_blank" rel="noreferrer" className="veil-link">
+                1 USDC leaves Base Sepolia <ArrowUpRight size={18} aria-hidden="true" />
+              </a>
+              <a href={`https://stellar.expert/explorer/testnet/tx/${EXAMPLE.arrived}`} target="_blank" rel="noreferrer" className="veil-link">
+                0.99987 USDC arrives on Stellar <ArrowUpRight size={18} aria-hidden="true" />
+              </a>
+            </p>
+            <p>To send one yourself, open this page in a browser with MetaMask.</p>
+          </>
+        )}
         <button type="button" className="btn-gold" onClick={copyLink}>
           {copied ? <Check size={18} aria-hidden="true" /> : <Link2 size={18} aria-hidden="true" />}
           {copied ? 'Copied' : 'Copy this page’s address'}
@@ -1234,6 +1270,10 @@ function BringIn() {
     ) : !evm && !sending ? (
       <button type="button" className="btn-gold" disabled={locked || inWallet !== null || !delivering || !hasEvm} onClick={onConnect}>
         {busy === 'connect' ? 'Connecting…' : `Connect ${evmName(evmChosen?.name)}`}
+      </button>
+    ) : done ? (
+      <button type="button" className="btn-gold" onClick={clear}>
+        Bring in more
       </button>
     ) : (
       <button
@@ -1328,102 +1368,107 @@ function BringIn() {
         {limit && <p className="veil-error mt-3">{limit}</p>}
       </div>
 
-      <div data-tour="bridge-receive">
-        <div className="veil-form__line">
-          <span>{useFast ? 'You receive at least' : 'You receive'}</span>
-          <span>
-            <TokenIcon code="XLM" size={20} /> Stellar
-          </span>
-        </div>
-        <div className="veil-form__amount is-said">
-          <output htmlFor="cctp-amount" className="veil-amount">
-            {quoting ? <Pending /> : arrivesText}
-          </output>
-          <span>USDC</span>
-        </div>
-        <p className="veil-small">
-          {!recipient ? (
-            <Pending className="w-full" />
-          ) : recipient.kind === 'spending' ? (
-            <>
-              In your spending account <b className="veil-mono">{shortStellar(recipient.address)}</b>, ready to send, swap
-              and pay with.
-            </>
-          ) : stuckThere ? (
-            <>
-              Nothing yet. It would land in your wallet address, and this website cannot move money out of that.{' '}
-              <Link href="/assets?add=USDC" className="veil-inline">Turn USDC on in Assets</Link> first, and it lands in your spending account.
-            </>
-          ) : (
-            <>
-              In your wallet address <b className="veil-mono">{shortStellar(recipient.address)}</b>.
-              {spentIn === 'app'
-                ? ' You spend it from the Veil app on your Android phone.'
-                : spentIn === null && ' Home then offers to move it to your spending account.'}
-              {recipient.needs && (
+      {!underWay && !done && (
+        <>
+          <div data-tour="bridge-receive">
+            <div className="veil-form__line">
+              <span>{useFast ? 'You receive at least' : 'You receive'}</span>
+              <span>
+                <TokenIcon code="XLM" size={20} /> Stellar
+              </span>
+            </div>
+            <div className="veil-form__amount is-said">
+              <output htmlFor="cctp-amount" className="veil-amount">
+                {quoting ? <Pending /> : arrivesText}
+              </output>
+              <span>USDC</span>
+            </div>
+            <p className="veil-small">
+              {!recipient ? (
+                <Pending className="w-full" />
+              ) : recipient.kind === 'spending' ? (
                 <>
-                  {' '}
-                  <InsteadOfSpending needs={recipient.needs} />
+                  In your spending account <b className="veil-mono">{shortStellar(recipient.address)}</b>, ready to send, swap
+                  and pay with.
+                </>
+              ) : stuckThere ? (
+                <>
+                  Nothing yet. It would land in your wallet address, and this website cannot move money out of that.{' '}
+                  <Link href="/assets?add=USDC" className="veil-inline">Turn USDC on in Assets</Link> first, and it lands in your spending account.
+                </>
+              ) : (
+                <>
+                  In your wallet address <b className="veil-mono">{shortStellar(recipient.address)}</b>.
+                  {spentIn === 'app'
+                    ? ' You spend it from the Veil app on your Android phone.'
+                    : spentIn === null && ' Home then offers to move it to your spending account.'}
+                  {recipient.needs && (
+                    <>
+                      {' '}
+                      <InsteadOfSpending needs={recipient.needs} />
+                    </>
+                  )}
                 </>
               )}
-            </>
+            </p>
+          </div>
+
+          {chain.fast ? (
+            <fieldset className="veil-options" data-tour="bridge-speed" disabled={locked}>
+              <legend className="sr-only">How fast</legend>
+              {speeds.map(({ isFast, name, takes }) => {
+                // Circle may not be quoting Fast. Then only Standard is on offer.
+                const off = isFast && info !== undefined && feeBps === null
+                return (
+                  <label key={name} className="veil-option">
+                    <input
+                      type="radio"
+                      name="cctp-speed"
+                      className="sr-only"
+                      checked={(quoting || useFast) === isFast}
+                      disabled={off}
+                      onChange={() => setFast(isFast)}
+                    />
+                    <strong>{name}</strong>
+                    <span>{off ? 'Not offered right now' : takes}</span>
+                  </label>
+                )
+              })}
+            </fieldset>
+          ) : (
+            // Circle offers one speed from here.
+            <p className="veil-small">
+              <strong className="text-fg">{chain.standard}.</strong> {chain.name} settles in seconds, so Circle takes no fee.
+            </p>
           )}
-        </p>
-      </div>
 
-      {chain.fast ? (
-        <fieldset className="veil-options" data-tour="bridge-speed" disabled={locked}>
-          <legend className="sr-only">How fast</legend>
-          {speeds.map(({ isFast, name, takes }) => {
-            // Circle may not be quoting Fast. Then only Standard is on offer.
-            const off = isFast && info !== undefined && feeBps === null
-            return (
-              <label key={name} className="veil-option">
-                <input
-                  type="radio"
-                  name="cctp-speed"
-                  className="sr-only"
-                  checked={(quoting || useFast) === isFast}
-                  disabled={off}
-                  onChange={() => setFast(isFast)}
-                />
-                <strong>{name}</strong>
-                <span>{off ? 'Not offered right now' : takes}</span>
-              </label>
-            )
-          })}
-        </fieldset>
-      ) : (
-        // Circle offers one speed from here.
-        <p className="veil-small">
-          <strong className="text-fg">{chain.standard}.</strong> {chain.name} settles in seconds, so Circle takes no fee.
-        </p>
+          {chain.comeBack && !quoting && !useFast && (
+            <p className="veil-small">
+              This screen asks for 30 minutes. If it takes longer, come back here and press Deliver it now.
+            </p>
+          )}
+
+          <dl className="veil-rows" data-tour="bridge-fees">
+            <div>
+              <dt>Circle&apos;s fee</dt>
+              <dd>{quoting ? <Pending /> : useFast ? `Up to ${usdc(circleFee)} USDC` : 'None'}</dd>
+            </div>
+            <div>
+              <dt>Stellar fee</dt>
+              <dd>Paid by Veil</dd>
+            </div>
+            <div>
+              <dt>Gas on {chain.name}</dt>
+              <dd>{onMainnet ? chain.gas.symbol : `Test ${chain.gas.symbol}`}, from your EVM wallet</dd>
+            </div>
+          </dl>
+
+          {arrives !== null && arrives <= 0n && (
+            <p className="veil-error">Circle&apos;s fee would take all of that. Send more, or choose Standard.</p>
+          )}
+        </>
       )}
-
-      {chain.comeBack && !quoting && !useFast && (
-        <p className="veil-small">
-          This screen asks for 30 minutes. If it takes longer, come back here and press Deliver it now.
-        </p>
-      )}
-
-      <dl className="veil-rows" data-tour="bridge-fees">
-        <div>
-          <dt>Circle&apos;s fee</dt>
-          <dd>{quoting ? <Pending /> : useFast ? `Up to ${usdc(circleFee)} USDC` : 'None'}</dd>
-        </div>
-        <div>
-          <dt>Stellar fee</dt>
-          <dd>Paid by Veil</dd>
-        </div>
-        <div>
-          <dt>Gas on {chain.name}</dt>
-          <dd>{onMainnet ? chain.gas.symbol : `Test ${chain.gas.symbol}`}, from your EVM wallet</dd>
-        </div>
-      </dl>
-
-      {arrives !== null && arrives <= 0n && (
-        <p className="veil-error">Circle&apos;s fee would take all of that. Send more, or choose Standard.</p>
-      )}
+      {inTicket && status}
       {/* One part of the form, so the empty live region under the button leaves no gap. */}
       <div>
         {action}
@@ -1454,9 +1499,33 @@ function BringIn() {
             ))}
         </div>
       </div>
-      {(flow === 'send' || (flow === 'finish' && !onMainnet)) && status}
+      {!onMainnet && !underWay && !done && (
+        <p className="veil-small">
+          Get test USDC from{' '}
+          <a href="https://faucet.circle.com" target="_blank" rel="noreferrer" className="veil-inline">
+            Circle’s faucet
+          </a>
+          {chain.gasFaucets && (
+            <>
+              , and test {chain.gas.symbol} from{' '}
+              <a href={chain.gasFaucets} target="_blank" rel="noreferrer" className="veil-inline">
+                one of these faucets
+              </a>
+            </>
+          )}
+          .
+        </p>
+      )}
     </section>
   )
+
+  // What it has just said may stand outside the window, most of all on a phone: then the ticket is brought to the top.
+  const news = `${underWay}${asking?.ask.what ?? ''}${phase}${error ?? ''}${result?.status ?? ''}`
+  useEffect(() => {
+    if (!inTicket || !saying.current) return
+    const { top, bottom } = saying.current.getBoundingClientRect()
+    if (bottom > top && (top < 0 || bottom > window.innerHeight)) part.current?.scrollIntoView?.({ block: 'start' })
+  }, [news, inTicket, part])
 
   /** On mainnet, above the form: the transfers that have not arrived, and what came of the one just finished. */
   const earlier = (unfinished.length > 0 || finishing) && (

@@ -107,6 +107,7 @@ const INVOICE = { asset: 'XLM', amount: '12.5', for: 'Invoice 104', from: '63964
 describe('what it says first', () => {
   it('names the amount, the network, the note and the whole address, and looks from the ledger in the link', async () => {
     const { container } = await open(INVOICE)
+    await read()
     expect(heading()).toBe('Pay 12.5 XLM')
     expect(screen.getAllByText('Test network')).toHaveLength(2)
     expect(screen.getByText('Invoice 104').tagName).toBe('Q')
@@ -130,6 +131,41 @@ describe('what it says first', () => {
     expect(button('Pay with test money')).toBeTruthy()
   })
 
+  // Breaks: somebody opens the link again after paying it, and scans the QR before the page has found the payment.
+  it('shows no address, no QR and no command before it knows whether it was paid', async () => {
+    const { container } = await open(INVOICE)
+    const nothingToPayWith = () => {
+      expect(container.querySelector('[data-qr], .veil-address, code')).toBeNull()
+      expect(container.innerHTML).not.toContain(ADDRESS)
+      expect(button(/^Copy/)).toBeNull()
+    }
+    nothingToPayWith()
+    await read([], { upToDate: false })
+    nothingToPayWith()
+    await read([came(1, 125_000_000n)])
+    nothingToPayWith()
+  })
+
+  // Breaks: somebody who paid it all in two parts pays the second again, because the page has found only the first so far.
+  it('offers to pay the rest only once it has looked to the end', async () => {
+    await open(INVOICE)
+    await read([came(1, 5n * XLM)], { upToDate: false })
+    expect(screen.getByRole('heading', { name: 'Part paid' })).toBeTruthy()
+    expect(screen.getByText(/still looking, so more may have come in/)).toBeTruthy()
+    expect(button(/test money/)).toBeNull()
+    await read([came(1, 5n * XLM)])
+    expect(screen.queryByText(/still looking/)).toBeNull()
+    expect(button('Pay the rest with test money')).toBeTruthy()
+  })
+
+  it('does not say of an address that is made to be paid again that it must not have been paid', async () => {
+    const { container } = await open({ asset: 'XLM' })
+    expect(container.querySelector('[data-qr]')).toBeNull()
+    expect(screen.getByText('The address and its QR come here once this page knows what came in so far.')).toBeTruthy()
+    await read([came(1, 5n * XLM)])
+    expect(container.querySelector('[data-qr]')).toBeTruthy()
+  })
+
   it('goes by the network in the link, whatever the visitor’s own wallet is on', async () => {
     expect(getNetworkName()).toBe('mainnet')
     await open(INVOICE)
@@ -140,6 +176,7 @@ describe('what it says first', () => {
 
   it('gives a command that sends exactly what was asked for, to that address', async () => {
     const { container } = await open({ asset: 'USDC', amount: '0.0000001' })
+    await read()
     const usdc = depositAssets('testnet').find(({ code }) => code === 'USDC')!.contract
     expect(container.querySelector('code')!.textContent).toBe(
       `stellar contract invoke --network testnet --source-account YOUR_KEY --id ${usdc} -- transfer --from YOUR_KEY --to ${ADDRESS} --amount 1`,
@@ -150,6 +187,7 @@ describe('what it says first', () => {
     const writeText = jest.fn(async (_: string) => {})
     Object.assign(navigator, { clipboard: { writeText } })
     await open(INVOICE)
+    await read()
     await press('Copy address')
     expect(writeText).toHaveBeenCalledWith(ADDRESS)
     expect(button('Copied')).toBeTruthy()
@@ -216,7 +254,9 @@ describe('what came in', () => {
       `https://stellar.expert/explorer/testnet/tx/${hashOf(1)}`,
     ])
     expect(screen.queryAllByRole('button')).toHaveLength(0)
-    expect(container.querySelector('code, [data-qr]')).toBeNull()
+    expect(container.querySelector('code, [data-qr], .veil-address')).toBeNull()
+    // Breaks: whoever opens the link again copies the address and pays it twice.
+    expect(container.innerHTML).not.toContain(ADDRESS)
   })
 
   it('says how much is missing, and pays and commands the rest alone', async () => {
@@ -314,12 +354,12 @@ describe('what came in', () => {
     expect(document.activeElement).toBe(document.body)
     // Not even somebody who pressed the button and went on reading elsewhere.
     await press('Pay with test money')
-    const copy = screen.getByRole('button', { name: 'Copy address' })
-    copy.focus()
+    const about = screen.getByRole('link', { name: 'About Veil' })
+    about.focus()
     await payment().done(hashOf(1))
     await read([came(1, 5n * XLM)])
     expect(screen.getByRole('heading', { name: 'Part paid' })).toBeTruthy()
-    expect(document.activeElement).toBe(copy)
+    expect(document.activeElement).toBe(about)
   })
 
   it('says that payments of more than a week ago are not seen', async () => {
@@ -400,12 +440,15 @@ describe('paying with Veil’s own Send', () => {
 
   // Breaks: the test account pays it and the wallet pays it once more.
   it('waits while the page pays with test money', async () => {
-    await open(INVOICE)
+    const { container } = await open(INVOICE)
     await read()
+    expect(container.querySelector('[data-qr]')).toBeTruthy()
     await press('Pay with test money')
     expect(link()).toBeNull()
+    expect(container.querySelector('[data-qr], .veil-address, code')).toBeNull()
     await payment().done(hashOf(5))
     expect(link()).toBeNull()
+    expect(container.querySelector('[data-qr], .veil-address, code')).toBeNull()
     expect((button('Pay with Veil') as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -467,6 +510,7 @@ describe('paying with Veil’s own Send', () => {
 
   it('no longer says that Veil cannot', async () => {
     const { container } = await open(INVOICE)
+    await read()
     expect(container.textContent).not.toMatch(/Veil’s own Send/)
     expect(container.textContent).toMatch(/Exchanges, xBull and Albedo cannot yet/)
   })

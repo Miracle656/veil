@@ -1,9 +1,10 @@
 /**
  * One deposit address in full: how it stands, the QR and the whole address to
  * give away, what came in and from whom, and its name and place on the list.
+ * Once it has all it asked for it is a receipt (Receipt), and what it could be
+ * paid with again is put away until the owner asks for it.
  */
-import Link from 'next/link'
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ArrowUpRight, Check, Copy, Download, Link2, Share } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 
@@ -26,7 +27,8 @@ import { timeLabel } from '@/lib/timeLabel'
 import type { WalletSetup } from '@/lib/walletSetup'
 
 import { CameInList } from './CameInList'
-import { standingInFull } from './words'
+import { MoveIt, Receipt } from './Receipt'
+import { isPaid, standingInFull } from './words'
 
 /** What the owner has to know about where the money goes. */
 function WhereItLands({ address, spending, setup }: { address: DepositAddress; spending: string | null; setup: WalletSetup | 'reading' }) {
@@ -99,33 +101,41 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
     putBack()
   }
 
-  /** All that was asked for came in: what came is first then, and nothing asks to send the link again. */
   const network = getNetworkName()
   /** An address of a kind that is not paid on this network is kept with what came in, and not given out. */
   const works = address.kind === 'account' || contractAddressesWork(network)
   /** On another account than this browser's: its key is not here, and a list read back from a file could hold a stranger's. */
   const notOurs = address.kind === 'account' && spending !== null && spending !== address.on
-  const finished = address.amount !== null && (cameIn.state === 'paid' || cameIn.state === 'over')
+  /** All that was asked for came in: whoever sees the address, the QR or the link now could pay it twice. */
+  const finished = isPaid(address, cameIn)
+  /** The owner asked to see it all the same. */
+  const [again, setAgain] = useState(false)
   const stands = <p className="veil-h2">{standingInFull(address, cameIn)}</p>
-  /** For what is in the wallet's own address, when this website can move it out. */
-  const toUse = address.kind === 'contract' && (setup === 'this-website' || setup === 'not-set-up') && (
-    <p>It came in to your wallet’s own address. To use it, move it to your spending account on <Link href="/dashboard" className="veil-inline">Home</Link>.</p>
-  )
-  const came = cameIn.deposits.length > 0 && (
-    <section aria-labelledby={`${id}-in`} className="veil-depo-open__part">
-      {finished && stands}
-      <h3 id={`${id}-in`} className="veil-h3">What came in</h3>
-      <CameInList deposits={cameIn.deposits} network={network} all summed={finished} />
-      {toUse}
-    </section>
-  )
+  const toUse = address.kind === 'contract' && (setup === 'this-website' || setup === 'not-set-up') && <MoveIt />
+
+  // It can be paid while its owner has the keyboard on one of the buttons that go then.
+  const card = useRef<HTMLDivElement>(null)
+  const onButtons = useRef(false)
+  useEffect(() => {
+    if (finished && onButtons.current && document.activeElement === document.body) {
+      card.current?.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true })
+    }
+  }, [finished])
 
   return (
-    <div className="veil-depo-open on-sand">
-      {finished && came}
-      {notOurs ? (
+    <div ref={card} className={`veil-depo-open ${finished ? 'on-teal' : 'on-sand'}`}>
+      {finished && (
+        <Receipt address={address} cameIn={cameIn} spending={spending} setup={setup}>
+          {!notOurs && works && (
+            <button type="button" className="veil-inline veil-depo-paid__again" aria-expanded={again} aria-controls={again ? `${id}-give` : undefined} onClick={() => setAgain(!again)}>
+              {again ? 'Hide the address' : 'Show the address again'}
+            </button>
+          )}
+        </Receipt>
+      )}
+      {finished && !again ? null : notOurs ? (
         <div className="veil-depo-open__part">
-          {!finished && stands}
+          {stands}
           <p>
             <strong>This address pays another spending account</strong>, <span className="veil-mono">{shortAddress(address.on)}</span>, and not the one that this browser has
             now. So Veil does not show it here to give away. What came in before is still listed.
@@ -133,11 +143,18 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
         </div>
       ) : !works ? (
         <div className="veil-depo-open__part">
-          {!finished && stands}
+          {stands}
           <p className="veil-text">Veil does not pay addresses like this one on mainnet yet. Do not give it to anybody. Make a new one instead.</p>
         </div>
       ) : (
-      <div className="veil-depo-open__give" data-after={finished || undefined}>
+      <div
+        id={`${id}-give`}
+        className="veil-depo-open__give"
+        data-after={finished || undefined}
+        onFocus={() => { onButtons.current = true }}
+        // A button that goes has no next one: that is not leaving it.
+        onBlur={(event) => { if (event.relatedTarget) onButtons.current = false }}
+      >
         <div ref={qr} className="veil-depo-open__qr">
           <QRCodeCanvas
             // On the canvas itself, which is already an image to a screen reader.
@@ -152,7 +169,7 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
           />
         </div>
         <div className="veil-depo-open__words">
-          {!finished && stands}
+          {finished ? <p><strong>This one was paid already.</strong> If somebody pays it again, you are paid twice.</p> : stands}
           <div>
             <WholeAddress value={address.address} />
             {/* The address itself does not say which network it is for. */}
@@ -165,7 +182,7 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
                   : ' Few wallets can pay an address like this yet, so send the pay link: it says how.')}
             </p>
           </div>
-          <WhereItLands address={address} spending={spending} setup={setup} />
+          {!finished && <WhereItLands address={address} spending={spending} setup={setup} />}
           <div className="veil-depo-open__go">
             <button type="button" className={finished ? 'btn-ghost' : 'btn-gold'} onClick={() => copy('link', link)}>
               {copied === 'link' ? <Check size={18} aria-hidden="true" /> : <Link2 size={18} aria-hidden="true" />}
@@ -188,18 +205,24 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
           {copied === 'refused' && (
             <p role="alert" className="veil-error">Your browser did not let Veil copy. Select the address above and copy it yourself.</p>
           )}
-          {address.note && <p className="veil-small">The payer reads: “{address.note}”</p>}
+          {!finished && address.note && <p className="veil-small">The payer reads: “{address.note}”</p>}
         </div>
       </div>
       )}
 
-      {!finished && came}
+      {!finished && cameIn.deposits.length > 0 && (
+        <section aria-labelledby={`${id}-in`} className="veil-depo-open__part">
+          <h3 id={`${id}-in`} className="veil-h3">What came in</h3>
+          <CameInList deposits={cameIn.deposits} network={network} all />
+          {toUse}
+        </section>
+      )}
       {cameIn.others.length > 0 && (
         <section aria-labelledby={`${id}-others`} className="veil-depo-open__part">
           <h3 id={`${id}-others`} className="veil-h3">Came in, but not in {address.asset}</h3>
           <p className="veil-small">This came in too. It does not count toward what you asked for.</p>
-          <CameInList deposits={cameIn.others} network={network} all />
-          {!came && toUse}
+          <CameInList deposits={cameIn.others} network={network} all dated={finished} />
+          {cameIn.deposits.length === 0 && toUse}
         </section>
       )}
 

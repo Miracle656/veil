@@ -50,7 +50,7 @@ The route then checks the ledger, and what the simulation touches.
 | Signatures per call | 4 |
 
 - **The counts live in each server instance's memory.** They are a first line against one caller emptying the fee payer, not accounting.
-- **One transaction at a time per instance**, because each takes the fee payer's next sequence number. Two instances submitting at once can still collide; the loser answers 502 and the wallet can retry.
+- **One transaction at a time per instance**, because each takes the fee payer's next sequence number. When two instances submit at once, the network keeps one. The other notices, waits 3 seconds, takes the next number and sends again, up to 6 times in all (`lib/v2/feePayer.ts`). After that it answers 503: the call did not go through.
 - **The route reads the caller's IP only to count requests,** in memory, and does not log it. Like any relayer, its operator can see which transactions it submits and where they came from (ADR 0007, "What an observer still learns").
 - **Veil's x402 facilitator pays from the same account** (X402_FACILITATOR.md). It takes turns in the same queue and spends from the same 100,000 XLM a day. Both use `lib/v2/feePayer.ts`.
 

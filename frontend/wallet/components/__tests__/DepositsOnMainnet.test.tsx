@@ -284,6 +284,8 @@ describe('the pay page of a mainnet link', () => {
       await later(600)
       expect(text()).toContain('This page does not know yet whether it was paid. For a link that is some days old, looking can take a few minutes.')
       expect(text()).toContain('Veil could not check yet whether this was paid already.')
+      // Beside the QR as well: who scans it need not have read what stands above.
+      expect(document.querySelector('[data-qr]')!.closest('section')!.textContent).toContain('If you paid it before, do not pay it again.')
       expect(screen.getByRole('link', { name: 'Pay with Veil' }).getAttribute('href')).toContain('/send?')
       expect(screen.getByRole('link', { name: 'Have a Veil wallet? Pay with it' })).toBeTruthy()
       // Also when nobody answers at all.
