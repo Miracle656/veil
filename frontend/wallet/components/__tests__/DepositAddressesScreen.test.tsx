@@ -22,6 +22,8 @@ jest.mock('../../lib/network', () => {
   const chosen: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
   return { ...real, chosen, getNetwork: () => real.NETWORKS[chosen.name], getNetworkName: () => chosen.name }
 })
+const mockSetup = { is: 'this-website' }
+jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getWalletSetup: async () => mockSetup.is }))
 jest.mock('../../hooks/useInactivityLock', () => ({ useInactivityLock: () => {} }))
 jest.mock('qrcode.react', () => ({
   QRCodeCanvas: ({ value, 'aria-label': label }: { value: string; 'aria-label': string }) =>
@@ -271,6 +273,26 @@ describe('the list', () => {
     expect(order().indexOf('5 USDC came in, all you asked for')).toBe(0)
     expect(order().indexOf('Transaction')).toBeLessThan(order().indexOf('Copy pay link'))
     expect(row(/^Copy pay link/).className).toBe('btn-ghost')
+  })
+
+  // Breaks: "Paid", and nobody says that the money still has to be moved, or where.
+  it('says where the money is moved to be used, only when this website can move it', async () => {
+    pay(has({ asset: 'USDC', amount: '5' }).id, '5')
+    const { unmount } = await open()
+    await press(/^Kemi/)
+    const came = () => screen.getByRole('region', { name: 'What came in' })
+    expect(came().textContent).toContain('It came in to your wallet’s own address. To use it, move it to your spending account on Home.')
+    expect(within(came()).getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/dashboard')
+    unmount()
+    mockSetup.is = 'android-app'
+    try {
+      await open()
+      await press(/^Kemi/)
+      expect(came().textContent).not.toContain('To use it')
+      expect(text()).toContain('What comes in here can only be moved with the Veil app on your phone.')
+    } finally {
+      mockSetup.is = 'this-website'
+    }
   })
 
   it('gives an address another name', async () => {

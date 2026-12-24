@@ -29,9 +29,12 @@ import { peekFeePayerKeypair } from '../feePayer'
 import {
   WalletNotActivatedError,
   classifyContractDataError,
+  WalletSettingsError,
   ensureWalletDeployed,
   getDeploymentState,
+  getUsableDeployment,
 } from '../walletDeployment'
+import { androidSettings, bytes, contractAt, websiteSettings } from './fixtures/mainnetWallet'
 
 jest.mock('../feePayer', () => ({
   peekFeePayerKeypair: jest.fn(),
@@ -42,6 +45,9 @@ jest.mock('../feePayer', () => ({
  * Derived rather than written out, so it cannot be a truncated literal.
  */
 const CONTRACT_ID = StrKey.encodeContract(Buffer.alloc(32))
+
+/** A wallet on testnet that the page these tests run on can sign for. Its code is not looked at there. */
+const there = () => contractAt(CONTRACT_ID, { ...websiteSettings(), RpId: bytes(window.location.hostname), Origin: bytes(window.location.origin) }, '00'.repeat(32))
 
 const mockPeekFeePayerKeypair = peekFeePayerKeypair as jest.MockedFunction<typeof peekFeePayerKeypair>
 
@@ -57,7 +63,7 @@ beforeEach(() => {
   loadAccount = jest.spyOn(Horizon.Server.prototype, 'loadAccount').mockResolvedValue({} as never)
   getLedgerEntries = jest
     .spyOn(SorobanRpc.Server.prototype, 'getLedgerEntries')
-    .mockResolvedValue({ entries: [{}] } as never)
+    .mockResolvedValue({ entries: [there()] } as never)
   deploy = jest.fn().mockResolvedValue({ alreadyDeployed: false })
 })
 
@@ -158,6 +164,22 @@ describe('getDeploymentState', () => {
     getLedgerEntries.mockRejectedValue(new Error('fetch failed'))
 
     await expect(getDeploymentState(CONTRACT_ID)).resolves.toBe('unknown')
+  })
+})
+
+describe('getUsableDeployment on testnet', () => {
+  it('is deployed for a wallet of this website, and undeployed when nothing is there', async () => {
+    await expect(getUsableDeployment(CONTRACT_ID)).resolves.toBe('deployed')
+    getLedgerEntries.mockResolvedValue({ entries: [] } as never)
+    await expect(getUsableDeployment(CONTRACT_ID)).resolves.toBe('undeployed')
+  })
+
+  // Breaks: the passkey is asked for, and the contract then refuses what it approved, every time.
+  it('stops before the passkey for a wallet that the phone app set up, and sets up nothing', async () => {
+    getLedgerEntries.mockResolvedValue({ entries: [contractAt(CONTRACT_ID, androidSettings(), '00'.repeat(32))] } as never)
+    await expect(getUsableDeployment(CONTRACT_ID)).rejects.toThrow(WalletSettingsError)
+    await expect(ensureWalletDeployed(deploy, CONTRACT_ID)).rejects.toThrow('set up by the Veil mobile app')
+    expect(deploy).not.toHaveBeenCalled()
   })
 })
 
@@ -303,7 +325,7 @@ describe('ensureWalletDeployed retry safety', () => {
   it('does not redeploy when the failed attempt actually landed', async () => {
     getLedgerEntries
       .mockRejectedValueOnce(new Error('fetch failed'))
-      .mockResolvedValueOnce({ entries: [{}] } as never)
+      .mockResolvedValueOnce({ entries: [there()] } as never)
     const submissionFailure = new Error('Transaction failed with status: TRY_AGAIN_LATER')
     deploy.mockRejectedValueOnce(submissionFailure)
 

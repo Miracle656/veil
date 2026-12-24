@@ -12,8 +12,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { SetUpElsewhere } from '@/components/SetUpElsewhere'
 import { TxLink } from '@/components/ui/Job'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
 import {
   ALLOWANCE_DAY_CHOICES,
   grantAssistantAllowance,
@@ -39,6 +41,7 @@ import {
 import { isNairaNetwork } from '@/lib/ngn'
 import { detectNetwork, MOBILE_NETWORKS } from '@/lib/nigerianNetworks'
 import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { isNotFromHere } from '@/lib/walletSetup'
 import { walletSession } from '@/lib/walletStorage'
 
 const label: React.CSSProperties = { fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem' }
@@ -60,6 +63,9 @@ export default function AssistantAllowancePage() {
   useInactivityLock()
 
   const [wallet, setWallet] = useState<string | null>(null)
+  /** The wallet's contract gives the allowance, and takes no approval from here when this says so. */
+  const setup = useWalletSetup(wallet)
+  const elsewhere = isNotFromHere(setup) ? setup : null
   const [allowance, setAllowance] = useState<AssistantAllowance | null | undefined>(undefined)
   const [loadProblem, setLoadProblem] = useState<string | null>(null)
   const [amount, setAmount] = useState('5')
@@ -212,14 +218,16 @@ export default function AssistantAllowancePage() {
       </header>
 
       <main className="wallet-main" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div className="card">
+        {elsewhere ? (
+          <SetUpElsewhere setup={elsewhere} cannot="the assistant cannot be given an allowance on this website" />
+        ) : <div className="card">
           <p style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.5rem' }}>Let the assistant pay small amounts for you</p>
           <p style={small}>
             You approve an amount of USDC once, with your passkey. After that the assistant can pay from it
             without asking each time. Your wallet itself enforces the limit: it refuses anything over the
             amount, and everything after the end date. The rest of your money cannot be touched this way.
           </p>
-        </div>
+        </div>}
 
         <button
           className="card"
@@ -240,7 +248,7 @@ export default function AssistantAllowancePage() {
           </div>
         )}
 
-        <div className="card">
+        {!elsewhere && <div className="card">
           <div style={heading}>The allowance</div>
           {loadProblem && <p role="alert" style={{ ...small, color: 'rgba(248,113,113,0.95)' }}>{loadProblem}</p>}
           {!loadProblem && allowance === undefined && <p style={small}>Reading it from the network…</p>}
@@ -268,7 +276,7 @@ export default function AssistantAllowancePage() {
           <p style={{ ...small, marginTop: '0.6rem' }}>
             A new allowance replaces the one before it. It does not add to it.
           </p>
-          <button className="btn-gold" style={{ marginTop: '1rem', width: '100%' }} onClick={grant} disabled={busy !== null}>
+          <button className="btn-gold" style={{ marginTop: '1rem', width: '100%' }} onClick={grant} disabled={busy !== null || setup === 'reading'}>
             {busy === 'grant' ? 'Waiting for your passkey…' : allowance?.usable ? 'Replace the allowance' : 'Give the allowance'}
           </button>
           {allowance?.usable && (
@@ -280,9 +288,10 @@ export default function AssistantAllowancePage() {
             Stopping needs your passkey. A stopped or ended allowance stays listed under Spending permissions:
             this wallet cannot delete one, only make it unusable.
           </p>
-        </div>
+        </div>}
 
-        <div className="card">
+        {/* They are paid from the allowance. A plan that is there already can still be seen and removed. */}
+        {(!elsewhere || plans.length > 0) && <div className="card">
           <div style={heading}>Airtime top-ups</div>
           {!isNairaNetwork() && <p style={small}>Airtime is available on mainnet only.</p>}
           {plans.length === 0 && <p style={small}>No top-ups yet.</p>}
@@ -331,7 +340,7 @@ export default function AssistantAllowancePage() {
             A top-up that has fallen due is paid when you open this page with your wallet unlocked. Nothing
             runs while the wallet is closed, and no key leaves this device. The list is kept in this browser only.
           </p>
-        </div>
+        </div>}
 
         <button className="btn-ghost" onClick={() => router.push('/settings/allowances')}>
           See all spending permissions

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
-import { onLiveActivity, openActivityFeed } from '@/lib/activityFeed'
+import { LIVE_PAUSE_MS, onLiveActivity, openActivityFeed } from '@/lib/activityFeed'
 import { assetKey, assetsOf, isRead, portfolioOf } from '@/lib/homePortfolio'
 import { refreshHome, rememberActivity, type HomePart } from '@/lib/homeRefresh'
 import { EMPTY_HOME, homeOf, subscribeHome } from '@/lib/homeSnapshot'
@@ -8,7 +8,6 @@ import { EMPTY_HOME, homeOf, subscribeHome } from '@/lib/homeSnapshot'
 const ALL: ReadonlySet<HomePart> = new Set<HomePart>(['balances', 'quotes', 'lending', 'activity'])
 
 /** Payments that arrive together are read together. */
-const LIVE_PAUSE_MS = 1_000
 
 /**
  * What Home shows: the last known numbers at once, and new ones as they come.

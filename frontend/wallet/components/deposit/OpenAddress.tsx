@@ -2,10 +2,12 @@
  * One deposit address in full: how it stands, the QR and the whole address to
  * give away, what came in and from whom, and its name and place on the list.
  */
+import Link from 'next/link'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { ArrowUpRight, Check, Copy, Download, Link2, Share } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 
+import { shortAddress } from '@/components/defi/screen'
 import { WholeAddress } from '@/components/ui/Job'
 import {
   payLink,
@@ -14,16 +16,40 @@ import {
   type ChangedList,
   type DepositAddress,
 } from '@/lib/depositAddresses'
+import { contractAddressesWork, onlyMovedElsewhere } from '@/lib/depositKind'
+import { DEPOSITS_ON_MAINNET } from '@/lib/depositsOpen'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
+import { keyMayBeLostText } from '@/lib/feePayer'
 import type { CameIn } from '@/lib/muxedDeposits'
 import { getNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
+import type { WalletSetup } from '@/lib/walletSetup'
 
 import { CameInList } from './CameInList'
 import { standingInFull } from './words'
 
-export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: {
+/** What the owner has to know about where the money goes. */
+function WhereItLands({ address, spending, setup }: { address: DepositAddress; spending: string | null; setup: WalletSetup | 'reading' }) {
+  if (address.kind === 'account') {
+    const mayBeLost = spending === address.on && getNetworkName() === 'mainnet' ? keyMayBeLostText() : null
+    return (
+      <>
+        <p className="veil-small">The money lands in your spending account. You can use it at once.</p>
+        {mayBeLost && <p role="note" className="veil-error">{mayBeLost}</p>}
+      </>
+    )
+  }
+  const only = onlyMovedElsewhere(setup)
+  if (only) return <p><strong>{only}</strong> New addresses pay your spending account, where you can use the money at once.</p>
+  if (setup !== 'unknown') return null
+  return <p className="veil-small">Stellar does not answer just now, so Veil does not know yet whether this website can move what comes in here.</p>
+}
+
+export function OpenAddress({ wallet, spending, setup, address, cameIn, onChanged, onTakenOff }: {
   wallet: string
+  /** The spending account of this browser, as far as it is known. */
+  spending: string | null
+  setup: WalletSetup | 'reading'
   address: DepositAddress
   cameIn: CameIn
   onChanged: (next: ChangedList) => void
@@ -74,19 +100,43 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
   }
 
   /** All that was asked for came in: what came is first then, and nothing asks to send the link again. */
+  const network = getNetworkName()
+  /** An address of a kind that is not paid on this network is kept with what came in, and not given out. */
+  const works = address.kind === 'account' || contractAddressesWork(network)
+  /** On another account than this browser's: its key is not here, and a list read back from a file could hold a stranger's. */
+  const notOurs = address.kind === 'account' && spending !== null && spending !== address.on
   const finished = address.amount !== null && (cameIn.state === 'paid' || cameIn.state === 'over')
   const stands = <p className="veil-h2">{standingInFull(address, cameIn)}</p>
+  /** For what is in the wallet's own address, when this website can move it out. */
+  const toUse = address.kind === 'contract' && (setup === 'this-website' || setup === 'not-set-up') && (
+    <p>It came in to your wallet’s own address. To use it, move it to your spending account on <Link href="/dashboard" className="veil-inline">Home</Link>.</p>
+  )
   const came = cameIn.deposits.length > 0 && (
     <section aria-labelledby={`${id}-in`} className="veil-depo-open__part">
       {finished && stands}
       <h3 id={`${id}-in`} className="veil-h3">What came in</h3>
-      <CameInList deposits={cameIn.deposits} network={getNetworkName()} all summed={finished} />
+      <CameInList deposits={cameIn.deposits} network={network} all summed={finished} />
+      {toUse}
     </section>
   )
 
   return (
     <div className="veil-depo-open on-sand">
       {finished && came}
+      {notOurs ? (
+        <div className="veil-depo-open__part">
+          {!finished && stands}
+          <p>
+            <strong>This address pays another spending account</strong>, <span className="veil-mono">{shortAddress(address.on)}</span>, and not the one that this browser has
+            now. So Veil does not show it here to give away. What came in before is still listed.
+          </p>
+        </div>
+      ) : !works ? (
+        <div className="veil-depo-open__part">
+          {!finished && stands}
+          <p className="veil-text">Veil does not pay addresses like this one on mainnet yet. Do not give it to anybody. Make a new one instead.</p>
+        </div>
+      ) : (
       <div className="veil-depo-open__give" data-after={finished || undefined}>
         <div ref={qr} className="veil-depo-open__qr">
           <QRCodeCanvas
@@ -107,10 +157,15 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
             <WholeAddress value={address.address} />
             {/* The address itself does not say which network it is for. */}
             <p className="veil-small">
-              For {getNetworkName() === 'mainnet' ? 'mainnet' : 'the test network'} only.
-              {!finished && ' Few wallets can pay an address like this yet, so send the pay link: it says how.'}
+              For {network === 'mainnet' ? 'mainnet' : 'the test network'} only.
+              {!finished && (network === 'mainnet' && !DEPOSITS_ON_MAINNET
+                ? ' While this is a trial, the pay link opens only in a browser that is in the trial too. For anybody else it says not to pay.'
+                : address.kind === 'account'
+                  ? ' Not every wallet or exchange can pay an address like this, so send the pay link: it says how.'
+                  : ' Few wallets can pay an address like this yet, so send the pay link: it says how.')}
             </p>
           </div>
+          <WhereItLands address={address} spending={spending} setup={setup} />
           <div className="veil-depo-open__go">
             <button type="button" className={finished ? 'btn-ghost' : 'btn-gold'} onClick={() => copy('link', link)}>
               {copied === 'link' ? <Check size={18} aria-hidden="true" /> : <Link2 size={18} aria-hidden="true" />}
@@ -136,13 +191,15 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
           {address.note && <p className="veil-small">The payer reads: “{address.note}”</p>}
         </div>
       </div>
+      )}
 
       {!finished && came}
       {cameIn.others.length > 0 && (
         <section aria-labelledby={`${id}-others`} className="veil-depo-open__part">
           <h3 id={`${id}-others`} className="veil-h3">Came in, but not in {address.asset}</h3>
-          <p className="veil-small">This is in your wallet too. It does not count toward what you asked for.</p>
-          <CameInList deposits={cameIn.others} network={getNetworkName()} all />
+          <p className="veil-small">This came in too. It does not count toward what you asked for.</p>
+          <CameInList deposits={cameIn.others} network={network} all />
+          {!came && toUse}
         </section>
       )}
 
@@ -169,7 +226,7 @@ export function OpenAddress({ wallet, address, cameIn, onChanged, onTakenOff }: 
         ) : doing === 'take-off' ? (
           <div className="veil-depo-open__sure" role="group" aria-labelledby={`${id}-sure`}>
             <p id={`${id}-sure`}>
-              Take {address.name} off your list? The address can still be paid, and the money still comes to your wallet. Veil
+              Take {address.name} off your list? The address can still be paid, and the money still comes to {address.kind === 'account' && spending !== null && spending !== address.on ? 'the account it was made for' : 'your wallet'}. Veil
               no longer shows it under this name.
             </p>
             <div>

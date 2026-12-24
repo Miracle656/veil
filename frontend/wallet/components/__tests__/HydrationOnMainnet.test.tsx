@@ -8,6 +8,7 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
+import { StrKey } from '@stellar/stellar-sdk'
 import { act, waitFor } from '@testing-library/react'
 import { hydrateRoot, type Root } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
@@ -53,10 +54,14 @@ import DefiFeaturePage from '../../app/defi/[feature]/page'
 import DepositAddressesPage from '../../app/receive/addresses/page'
 import OtherChainPage from '../../app/receive/other-chain/page'
 import ReceivePage from '../../app/receive/page'
+import { PayScreen } from '../deposit/pay/PayScreen'
+import { readDepositsTry } from '../../lib/depositsOpen'
+import { encodeSpendingAddress } from '../../lib/spendingAddress'
 import { walletSession } from '../../lib/walletStorage'
 
 const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
 
+const PAID = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 9))
 const WALLET = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'
 const MAINNET_INFO = { relayer: 'G', network: 'mainnet', sources: [{ name: 'Base', domain: 6, fastFeeBps: 1.3 }] }
 /** Screens that read the network all through what they draw, and what each says on mainnet. */
@@ -98,9 +103,15 @@ async function openDirectly(page: React.ReactElement) {
     </html>
   )
   chosenNetwork.name = 'testnet'
+  // The server has no storage, so it knows of no trial.
+  const tried = localStorage.getItem('veil_deposits_try')
+  localStorage.removeItem('veil_deposits_try')
   const written = renderToString(whole)
+  if (tried) localStorage.setItem('veil_deposits_try', tried)
 
   const received = new DOMParser().parseFromString(written, 'text/html')
+  const withoutScripts = Array.from(received.querySelectorAll('noscript'), (each) => each.textContent).join(' ')
+  received.querySelectorAll('noscript').forEach((each) => each.replaceChildren())
   const words = received.body.textContent ?? ''
   document.documentElement?.remove()
   document.append(document.adoptNode(received.documentElement))
@@ -111,7 +122,7 @@ async function openDirectly(page: React.ReactElement) {
   await act(async () => {
     root = hydrateRoot(document, whole, { onRecoverableError: (error) => complaints.push(String(error)) })
   })
-  return { written: words, complaints }
+  return { written: words, withoutScripts, complaints }
 }
 
 const pages: [string, () => Promise<React.ReactElement>, string][] = [
@@ -142,4 +153,28 @@ it('Bring in USDC: the server names no network, no chain and no limit', async ()
   const { written } = await openDirectly(<OtherChainPage />)
   expect(written).toMatch(/Bring in USDC/)
   expect(written).not.toMatch(/Base|Sepolia|Test|Real|mainnet|\d/i)
+})
+
+// The trial of deposit addresses on mainnet is kept in the browser, so the server can say neither yes nor no.
+describe.each([['in the trial', true], ['in any other browser', false]])('Deposit addresses on mainnet, %s', (_, tried) => {
+  beforeEach(() => { if (tried) readDepositsTry('?try=mainnet') })
+
+  // Breaks: the page says "do not pay it" and then asks for the payment, or React throws the page away.
+  it('a pay link: the server says neither, and the browser says one thing', async () => {
+    const { written, withoutScripts, complaints } = await openDirectly(<PayScreen address={encodeSpendingAddress(PAID, 104n)} query="n=mainnet&asset=XLM&amount=5" />)
+    expect(written).toContain('Opening it… Do not pay anything yet.')
+    // Breaks: somebody whose browser runs no scripts reads an invitation to pay, and never the warning.
+    expect(withoutScripts).toBe('Deposit addresses work on the test network for now, and this link is for mainnet. Do not pay it.')
+    expect(written).not.toMatch(/Do not pay it|test network|5 XLM|M[A-Z2-7]{20}/)
+    await waitFor(() => expect(document.body.textContent).toMatch(tried ? /Veil could not look up|Looking up the account|is not open on Stellar/ : /this link is for mainnet\. Do not pay it\./))
+    expect(complaints).toEqual([])
+    expect({ ...document.documentElement.dataset }).toEqual(KEPT)
+  })
+
+  it('the owner’s page', async () => {
+    const { written, complaints } = await openDirectly(<DepositAddressesPage />)
+    expect(written).not.toMatch(/mainnet|test network|trying|Real money/)
+    await waitFor(() => expect(document.body.textContent).toContain(tried ? 'Real money' : 'It works on the test network for now'))
+    expect(complaints).toEqual([])
+  })
 })

@@ -23,7 +23,8 @@ jest.mock('../../lib/network', () => {
   const chosen: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
   return { ...real, chosen, getNetwork: () => real.NETWORKS[chosen.name], getNetworkName: () => chosen.name }
 })
-jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn() }))
+const mockSetup = { is: 'this-website' }
+jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn(), getWalletSetup: async () => mockSetup.is }))
 
 import OtherChainPage from '../../app/receive/other-chain/page'
 import { keepUnfinished } from '../../lib/unfinishedTransfers'

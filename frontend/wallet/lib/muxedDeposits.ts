@@ -1,7 +1,9 @@
 /**
- * What came in to a contract's deposit addresses, read from the network.
+ * What came in to a wallet's deposit addresses, read from the network and kept.
+ * How a contract's are read (W…) is here. How the spending account's are (M…) is
+ * in lib/accountDeposits.ts, and readDeposits goes there for an account.
  *
- * Only a payment's event says which address was paid: the balance goes to the
+ * For a contract only the payment's event says which address was paid: the balance goes to the
  * contract whatever the number was (CAP-84). Stellar's RPC cannot look for a
  * number, so this asks for every transfer of the known assets to the contract
  * and keeps those that carry one. The network forgets events after about 7
@@ -10,9 +12,11 @@
  * Anybody can pay any number any amount. A deposit is a label on money that
  * came in, not proof of who sent it or why.
  */
-import { Address, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { Address, StrKey, scValToNative, xdr } from '@stellar/stellar-sdk'
 
+import { readAccountDeposits } from './accountDeposits'
 import { DEPOSIT_ASSETS, depositAssets, type AskedFor, type DepositAddress, type DepositAsset, type KnownAsset } from './depositAddresses'
+import { DEPOSIT_NETWORKS } from './depositNetworks'
 import { keep, putAside, readKept } from './depositsKept'
 import { NETWORKS, getNetworkName, type VeilNetworkName } from './network'
 import { RpcAnswered, ask, askOnce, wait } from './rpcAsk'
@@ -26,11 +30,15 @@ export interface MuxedDeposit {
   at: string
   /** Who paid: an account (G…) or a contract (C…). */
   from: string
+  /** What was paid: the wallet's contract (C…), or its spending account (G…). Its number alone does not say. */
+  to: string
   asset: DepositAsset
   /** In the asset's smallest units (7 decimals). */
   amount: bigint
   /** The number of the address that was paid, as decimal text. */
   id: string
+  /** So many payments added up, where there were too many to keep one by one (worthKeeping). The rest of it is then the last one's. */
+  many?: number
 }
 
 // ── The RPC ────────────────────────────────────────────────────────────────
@@ -40,10 +48,12 @@ const TOO_MUCH = -32001
 /** Its code for ledgers it does not have, too old or not there yet, among other things. */
 const NOT_THAT = -32600
 
-/** The network's last ledger, to note when an address is made. Null when it cannot be read: the address works without it. */
+/** The network's last ledger, to note when an address is made. Null when it cannot be read before `signal` ends. */
 export async function latestLedger(network: VeilNetworkName = getNetworkName(), signal?: AbortSignal): Promise<number | null> {
+  // On mainnet an address is not made without it, so there it is asked for more than once.
+  const asks = DEPOSIT_NETWORKS[network].realMoney ? ask : askOnce
   try {
-    const { sequence } = (await askOnce(NETWORKS[network].rpcUrl, 'getLatestLedger', {}, signal)) as { sequence?: unknown }
+    const { sequence } = (await asks(NETWORKS[network].rpcUrl, 'getLatestLedger', {}, signal)) as { sequence?: unknown }
     return Number.isInteger(sequence) && Number(sequence) > 0 ? Number(sequence) : null
   } catch {
     return null
@@ -89,7 +99,7 @@ export function depositIn(event: RawEvent, contract: string, assets: readonly Kn
 
     const { id: eventId, txHash, ledger, ledgerClosedAt: at } = event
     if (typeof eventId !== 'string' || !eventId || typeof txHash !== 'string' || !Number.isInteger(ledger) || typeof at !== 'string') return null
-    return { eventId, txHash, ledger: Number(ledger), at, from, asset: asset.code, amount: units, id: String(scValToNative(id)) }
+    return { eventId, txHash, ledger: Number(ledger), at, from, to: contract, asset: asset.code, amount: units, id: String(scValToNative(id)) }
   } catch {
     return null
   }
@@ -129,7 +139,7 @@ function keptBy(error: RpcAnswered): { oldest: number; latest: number } | null {
 
 export interface ReadOptions {
   network: VeilNetworkName
-  /** The wallet whose addresses these are, C…. */
+  /** What the addresses stand on: the wallet's contract (C…), or a spending account (G…). */
   contract: string
   /** The first ledger to look in. None: as far back as the RPC goes. Not used when there is an `after`. */
   firstLedger?: number | null
@@ -159,7 +169,9 @@ export interface DepositsRead {
  * Reads the deposits to `contract`'s addresses, from the first ledger or from
  * where an earlier read stopped, to the network's last ledger. Never throws.
  */
-export async function readDeposits({ network, contract, firstLedger, after, signal, onFound }: ReadOptions): Promise<DepositsRead> {
+export async function readDeposits(options: ReadOptions): Promise<DepositsRead> {
+  const { network, contract, firstLedger, after, signal, onFound } = options
+  if (StrKey.isValidEd25519PublicKey(contract)) return readAccountDeposits(options)
   const url = NETWORKS[network].rpcUrl
   const assets = depositAssets(network)
   let deposits: MuxedDeposit[] = []
@@ -167,7 +179,9 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
   let cursor = after && ledgerOf(after) !== null ? after : null
   let first = cursor === null ? (firstLedger ?? null) : null
   /** How many ledgers to ask for at a time. Null: as many as the RPC likes. */
-  let narrow: number | null = null
+  let narrow: number | null = DEPOSIT_NETWORKS[network].ledgersAtOnce
+  /** The most to ask for at a time: half of what was refused. On mainnet each refusal costs the RPC 10 seconds of work, so the same one is not asked for twice. Not less than a few hundred, as one refusal can be a busy moment. */
+  let widest = narrow ?? WIDEST
   const result = (end: DepositsRead['end']): DepositsRead => ({ deposits, readTo: cursor, end, forgotten })
 
   try {
@@ -202,6 +216,7 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
       } catch (error) {
         if (!(error instanceof RpcAnswered)) throw error
         if (error.code === TOO_MUCH && (narrow === null || narrow > NARROWEST)) {
+          widest = Math.max(NARROW / 4, Math.floor((narrow ?? WIDEST) / 2))
           narrow = narrow === null ? NARROW : Math.max(NARROWEST, Math.floor(narrow / 4))
           continue
         }
@@ -240,7 +255,7 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
       first = null
       // A full page can end inside a ledger, and only a cursor goes on from there.
       if (page.events.length >= PAGE) narrow = null
-      else if (narrow !== null) narrow = Math.min(WIDEST, narrow * 2)
+      else if (narrow !== null) narrow = Math.min(widest, narrow * 2)
       if (page.events.length < PAGE && reached >= latest) return result('all')
       // The same place again, with more to read: it will not get further by asking.
       if (!further) return result('failed')
@@ -251,8 +266,6 @@ export async function readDeposits({ network, contract, firstLedger, after, sign
   }
 }
 
-/** How often a page that waits for a payment looks. A ledger closes about every 5 seconds. */
-export const LOOK_EVERY_MS = 3_000
 const LONGEST_WAIT_MS = 30_000
 
 export interface DepositsWatched {
@@ -267,13 +280,13 @@ export interface DepositsWatched {
 /**
  * Reads the deposits, then looks again and again until told to stop, and calls
  * `onChange` each time that something changed. For a page that waits for a
- * payment. Keeps nothing on the device.
+ * payment. Keeps nothing on the device. How often is in lib/depositNetworks.ts.
  */
 export async function watchDeposits(
-  options: Omit<ReadOptions, 'signal' | 'onFound'> & { signal: AbortSignal; everyMs?: number },
+  options: Omit<ReadOptions, 'signal' | 'onFound'> & { signal: AbortSignal; everyMs: number },
   onChange: (now: DepositsWatched) => void,
 ): Promise<void> {
-  const { signal, everyMs = LOOK_EVERY_MS, ...where } = options
+  const { signal, everyMs, ...where } = options
   let now: DepositsWatched = { deposits: [], upToDate: false, forgotten: null }
   let { after = null } = where
   let failures = 0
@@ -319,16 +332,17 @@ export interface DepositsSeen {
 
 const NOTHING: DepositsSeen = { deposits: [], from: null, readTo: null, forgotten: null }
 
-function seenIn(text: string | null): DepositsSeen | null {
+function seenIn(text: string | null, on: string): DepositsSeen | null {
   try {
     const raw = JSON.parse(text ?? '') as Record<string, unknown>
     if (raw.version !== VERSION || !Array.isArray(raw.deposits)) return null
     const deposits = raw.deposits.flatMap((one: Record<string, unknown> | null): MuxedDeposit[] => {
-      const { eventId, txHash, ledger, at, from, asset, amount, id } = one ?? {}
+      const { eventId, txHash, ledger, at, from, asset, amount, id, many } = one ?? {}
       const text = [eventId, txHash, at, from, amount, id].every((part) => typeof part === 'string')
       if (!text || !/^[1-9]\d*$/.test(String(amount)) || !Number.isInteger(ledger)) return []
       if (!(DEPOSIT_ASSETS as readonly unknown[]).includes(asset)) return []
-      return [{ ...(one as unknown as MuxedDeposit), amount: BigInt(String(amount)) }]
+      if (many !== undefined && !(Number.isInteger(many) && Number(many) > 0)) return []
+      return [{ ...(one as unknown as MuxedDeposit), to: on, amount: BigInt(String(amount)) }]
     })
     const readTo = typeof raw.readTo === 'string' && ledgerOf(raw.readTo) !== null ? raw.readTo : null
     const gap = raw.forgotten as DepositsSeen['forgotten']
@@ -344,12 +358,12 @@ function seenIn(text: string | null): DepositsSeen | null {
   }
 }
 
-/** What this device has seen come in to `wallet`'s addresses on this network. Never throws, and asks no network. */
-export const depositsSeen = (wallet: string): DepositsSeen => seenIn(readKept('seen', wallet)) ?? NOTHING
+/** What this device has seen come in to the addresses on one contract or account, on this network. Never throws, and asks no network. */
+export const depositsSeen = (on: string): DepositsSeen => seenIn(readKept('seen', on), on) ?? NOTHING
 
 function keepSeen(wallet: string, seen: DepositsSeen): boolean {
   const before = readKept('seen', wallet)
-  if (before !== null && seenIn(before) === null) putAside('seen', wallet)
+  if (before !== null && seenIn(before, wallet) === null) putAside('seen', wallet)
   const deposits = seen.deposits.map((deposit) => ({ ...deposit, amount: deposit.amount.toString() }))
   return keep('seen', wallet, JSON.stringify({ version: VERSION, ...seen, deposits }))
 }
@@ -384,17 +398,33 @@ export interface DepositsUpdated extends DepositsSeen {
  * As many of `deposits` as are kept. When that is not all, the smallest go first,
  * those to numbers that nobody named before any other: a crowd of crumbs must not
  * push out a payment that somebody waits for.
+ *
+ * On a spending account those that go are added up for each number that is on the
+ * list, so that an address that was paid stays paid.
  */
 function worthKeeping(deposits: MuxedDeposit[], list: readonly DepositAddress[]): MuxedDeposit[] {
-  if (deposits.length <= MOST_KEPT) return deposits
+  const single = deposits.filter(({ many }) => !many)
+  if (single.length <= MOST_KEPT) return deposits
   const named = new Set(list.map((entry) => entry.id))
   const order = (a: MuxedDeposit, b: MuxedDeposit) =>
     Number(named.has(b.id)) - Number(named.has(a.id)) || (a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0)
-  return together([], [...deposits].sort(order).slice(0, MOST_KEPT))
+  single.sort(order)
+  const sums = new Map<string, MuxedDeposit>()
+  for (const deposit of [...deposits.filter(({ many }) => many), ...single.slice(MOST_KEPT)]) {
+    if (!StrKey.isValidEd25519PublicKey(deposit.to) || !named.has(deposit.id)) continue
+    const key = `${deposit.id} ${deposit.asset}`
+    const sum = sums.get(key)
+    const last = !sum || deposit.eventId > sum.eventId ? deposit : sum
+    sums.set(key, { ...last, amount: (sum?.amount ?? 0n) + deposit.amount, many: (sum?.many ?? 0) + (deposit.many ?? 1) })
+  }
+  return together([], [...single.slice(0, MOST_KEPT), ...sums.values()])
 }
 
+const operationIn = (place: string): string => place.split('-')[0]
+
 /**
- * Reads what came in since this device last looked, and keeps it. Goes back to
+ * Reads what came in since this device last looked, to addresses that all stand
+ * on `wallet`, a contract or an account, and keeps it. Goes back to
  * the ledger the oldest address was made in when that was not read yet, as for a
  * list that was read back from a file.
  */
@@ -414,7 +444,17 @@ export async function updateDeposits(wallet: string, list: readonly DepositAddre
   })
   // Read again here: another tab may have written while this one was asking.
   const now = depositsSeen(wallet)
-  const deposits = together(now.deposits, read.deposits)
+  let mine = now.deposits
+  let more = read.deposits
+  // What was added up cannot be told apart from what is read once more, so nothing is counted twice:
+  if (mine.some(({ many }) => many)) {
+    // another tab may have got further than this one did,
+    if (goOn) more = more.filter(({ eventId }) => now.readTo === null || operationIn(eventId) > operationIn(now.readTo))
+    // and a look from the beginning takes the place of all that was known, once it is whole.
+    else if (read.end === 'all') mine = []
+    else return { ...now, end: read.end, kept: false }
+  }
+  const deposits = together(mine, more)
   const next: DepositsSeen = {
     deposits: worthKeeping(deposits, list),
     from: read.readTo !== null ? (goOn ? before.from : oldest) : now.from,
@@ -423,6 +463,48 @@ export async function updateDeposits(wallet: string, list: readonly DepositAddre
   }
   const kept = keepSeen(wallet, next) && next.deposits.length < MOST_KEPT
   return { ...next, deposits, end: read.end, kept }
+}
+
+// ── All that a list stands on ──────────────────────────────────────────────
+
+export interface AllSeen {
+  /** What came in to all of them, oldest first. */
+  deposits: MuxedDeposit[]
+  /** Where the last look at each ended, by contract or account: what is after it came in since. */
+  readTo: Readonly<Record<string, string | null>>
+  forgotten: DepositsSeen['forgotten']
+}
+
+export interface AllUpdated extends AllSeen {
+  end: DepositsRead['end']
+  kept: boolean
+}
+
+/**
+ * The contract and the accounts to look at for `list`: the wallet's own contract,
+ * the spending account that is here now, and any other that an address stands on.
+ */
+export const standingOn = (wallet: string, spending: string | null, list: readonly DepositAddress[]): string[] =>
+  [...new Set([wallet, ...(spending ? [spending] : []), ...list.map((entry) => entry.on)])]
+
+const allOf = (seen: readonly (readonly [string, DepositsSeen])[]): AllSeen => ({
+  deposits: together([], seen.flatMap(([, { deposits }]) => deposits)),
+  readTo: Object.fromEntries(seen.map(([on, { readTo }]) => [on, readTo])),
+  forgotten: seen.find(([, { forgotten }]) => forgotten)?.[1].forgotten ?? null,
+})
+
+/** What this device has seen come in to any of `places` (standingOn). Asks no network. */
+export const allDepositsSeen = (places: readonly string[]): AllSeen => allOf(places.map((on) => [on, depositsSeen(on)] as const))
+
+/** Reads what came in to all of `places` since the last look, each by itself, and keeps it. */
+export async function updateAllDeposits(places: readonly string[], list: readonly DepositAddress[], signal?: AbortSignal): Promise<AllUpdated> {
+  const read = await Promise.all(places.map(async (on) => [on, await updateDeposits(on, list.filter((entry) => entry.on === on), signal)] as const))
+  const ends = read.map(([, { end }]) => end)
+  return {
+    ...allOf(read),
+    end: ends.includes('failed') ? 'failed' : ends.includes('stopped') ? 'stopped' : 'all',
+    kept: read.every(([, { kept }]) => kept),
+  }
 }
 
 // ── Which address each one paid ────────────────────────────────────────────
@@ -463,11 +545,11 @@ export interface SortedDeposits {
   unknown: MuxedDeposit[]
 }
 
-/** Sorts what came in to the addresses of the list. */
+/** Sorts what came in to the addresses of the list: by the number, and by the contract or account that was paid. */
 export function sortDeposits(list: readonly DepositAddress[], deposits: readonly MuxedDeposit[]): SortedDeposits {
-  const ids = new Set(list.map((entry) => entry.id))
+  const known = new Set(list.map(({ on, id }) => `${on} ${id}`))
   return {
-    addresses: list.map((address) => ({ address, cameIn: cameInFor(address, deposits) })),
-    unknown: together([], deposits.filter((deposit) => !ids.has(deposit.id))),
+    addresses: list.map((address) => ({ address, cameIn: cameInFor(address, deposits.filter(({ to }) => to === address.on)) })),
+    unknown: together([], deposits.filter(({ to, id }) => !known.has(`${to} ${id}`))),
   }
 }

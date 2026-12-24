@@ -6,6 +6,7 @@
 /* As large as its longer word has room for. */
 .veil-depo .veil-title { font-size: min(clamp(3rem, 6.2vw, 5.75rem), 17cqi); }
 .veil-depo > .veil-facts { margin-top: 18px; }
+.veil-depo > .veil-facts + .veil-text { margin-top: 24px; }
 
 .veil-depo__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; margin-top: 28px; }
 .veil-depo__main { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 36px; min-width: 0; }
@@ -83,7 +84,7 @@
 .veil-depo-open__words .veil-address { margin-bottom: 8px; font-size: 1.125rem; font-weight: 600; }
 .veil-depo-open__go { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .veil-depo-open__go > :first-child { grid-column: 1 / -1; }
-.veil-depo-open__go > .btn-ghost { gap: 8px; padding-inline: 6px; }
+.veil-depo-open__go > .btn-ghost { gap: 6px; padding-inline: 4px; font-size: 0.9375rem; white-space: nowrap; }
 .veil-depo-open__part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0 22px; padding: 20px 0; border-top: 1px solid var(--line); }
 .veil-depo-open__part:first-child { padding-top: 22px; border-top: 0; }
 .veil-depo-open__part > .veil-h2 { margin-bottom: 14px; overflow-wrap: anywhere; }
@@ -127,3 +128,6 @@
 .veil-depo-side__go { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (prefers-reduced-motion: reduce) { .veil-depo-row > svg { transition: none; } }
+
+/* ── The trial on mainnet ─────────────────────────────────────────────── */
+.veil-depo-trial { display: grid; justify-items: start; gap: 10px; max-width: 64ch; margin-top: 40px; padding-top: 22px; border-top: 1px solid var(--line); }

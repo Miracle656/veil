@@ -211,6 +211,8 @@ export type ParsedRequest =
 
 /** A Stellar account (G…) or contract (C…) address: 56 base32 characters. */
 const ADDRESS = /^[GC][A-Z2-7]{55}$/
+/** An account address with a number in it (M…): 69 of them. Send checks that it is right. */
+const NUMBERED = /^M[A-Z2-7]{68}$/
 /** Up to seven decimals, which is all Stellar can carry. */
 const AMOUNT = /^\d{1,12}(\.\d{1,7})?$/
 const REFERENCE = /^[A-Za-z0-9_-]{1,64}$/
@@ -326,10 +328,11 @@ export function referenceMemo(reference: string): string | null {
 
 /**
  * The text memo a payment carries, or null. Stellar takes no memo on a payment
- * to a contract address (C…), so that one is paid without.
+ * to a contract address (C…), and an address with a number in it (M…) says by
+ * itself who paid, so those are paid without.
  */
 export function paymentMemo(request: { to: string; reference: string }): string | null {
-  return request.to.startsWith('C') ? null : referenceMemo(request.reference)
+  return request.to.startsWith('C') || request.to.startsWith('M') ? null : referenceMemo(request.reference)
 }
 
 /** The most one request may ask for. A pilot limit, not a law of nature. */
@@ -370,7 +373,7 @@ export function parseConnectRequest(raw: unknown): ParsedRequest {
   const { to, amount, reference } = r
   const asset = r.asset ?? 'USDC'
 
-  if (typeof to !== 'string' || !ADDRESS.test(to)) {
+  if (typeof to !== 'string' || !(ADDRESS.test(to) || NUMBERED.test(to))) {
     return refuse('The payment address is not a Stellar address.')
   }
   if (asset !== 'USDC' && asset !== 'XLM') {
@@ -488,12 +491,10 @@ export function sendPathFor(
   request: Extract<ConnectRequest, { type: 'pay' }>,
   usdcIssuer: string,
 ): string {
-  const q = new URLSearchParams({ to: request.to, amount: request.amount })
-  if (request.asset === 'USDC') {
-    q.set('asset', 'USDC')
-    q.set('issuer', usdcIssuer)
-    q.set('lock', 'asset')
-  }
+  // The asset is always named, XLM too, and Send keeps to it: the same amount of another one is another payment.
+  const q = new URLSearchParams({ to: request.to, amount: request.amount, asset: request.asset })
+  if (request.asset === 'USDC') q.set('issuer', usdcIssuer)
+  q.set('lock', 'asset')
   // The app's reference, written on the payment so its server can tell whose
   // payment a hash is without trusting the browser that reported it.
   const memo = paymentMemo(request)

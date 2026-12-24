@@ -128,10 +128,13 @@ import {
 } from '@/lib/evmWallets'
 import { ensureFeePayer, keepableSpendingAccount, needsPasskeyForSpending } from '@/lib/feePayer'
 import { findTransfers, type FoundBurn } from '@/lib/findTransfers'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
+import { onlyMovedElsewhere } from '@/lib/depositKind'
 import { getNetwork } from '@/lib/network'
 import { APP_WALLET_DEPOSIT, WALLET_SETUP_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
 import { timeLabel } from '@/lib/timeLabel'
 import { forgetUnfinished, isEvmHash, keepUnfinished, unfinishedTransfers } from '@/lib/unfinishedTransfers'
+import { getWalletSetup } from '@/lib/walletDeployment'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 /** `asking`: the person, a Question about a transfer that has already left. */
@@ -382,6 +385,9 @@ function BringIn() {
   const [copied, setCopied] = useState(false)
   // On mainnet, the transfer the person is checking before their EVM wallet is asked anything.
   const [confirming, setConfirming] = useState<Ticket | null>(null)
+  // On testnet it is this page that looks whether the wallet's own address is a place this website can move money out of. On mainnet Veil's server does.
+  const setup = useWalletSetup(network.name === 'testnet' && recipient?.kind === 'wallet' ? recipient.address : null)
+  const stuckThere = recipient?.kind === 'wallet' && onlyMovedElsewhere(setup) !== null
   // Whether they can open that wallet in the Android app: null until they say. Asked afresh at every check.
   const [opensApp, setOpensApp] = useState<boolean | null>(null)
   const part = useStepFocus<HTMLElement>(confirming ? 'confirm' : 'form')
@@ -840,7 +846,14 @@ function BringIn() {
         inApp: false,
         phoneToo: false,
       }
-      if (!onMainnet) return burn(wallet, ticket)
+      if (!onMainnet) {
+        if (recipient.kind === 'wallet') {
+          const now = await getWalletSetup(recipient.address)
+          if (now === 'unknown') throw new Error('Stellar did not answer, so Veil could not check where this would land. Nothing was sent. Try again in a moment.')
+          if (onlyMovedElsewhere(now)) throw new Error('This would land where this website cannot move it, so nothing was sent. Turn USDC on in Assets first, and it lands in your spending account.')
+        }
+        return burn(wallet, ticket)
+      }
 
       // Real money: refuse what Veil would not deliver, then let the person check it, before the EVM wallet is asked.
       const refusal = amountRefusal(amount, network.name)
@@ -1335,6 +1348,11 @@ function BringIn() {
             <>
               In your spending account <b className="veil-mono">{shortStellar(recipient.address)}</b>, ready to send, swap
               and pay with.
+            </>
+          ) : stuckThere ? (
+            <>
+              Nothing yet. It would land in your wallet address, and this website cannot move money out of that.{' '}
+              <Link href="/assets?add=USDC" className="veil-inline">Turn USDC on in Assets</Link> first, and it lands in your spending account.
             </>
           ) : (
             <>

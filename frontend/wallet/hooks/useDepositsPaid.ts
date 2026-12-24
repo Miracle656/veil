@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import type { DepositRequest } from '@/lib/depositToPay'
+import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { depositsPaidIn, depositsPaidText, onDepositsPaid, outcomeOf, settlePaid, type PaidDeposit } from '@/lib/depositsPaid'
 import { cameInFor, readDeposits, type CameIn } from '@/lib/muxedDeposits'
 import type { VeilNetworkName } from '@/lib/network'
@@ -46,13 +47,20 @@ export function useAlreadyPaid(asked: DepositRequest | null): CameIn | 'unknown'
     if (!asked || !key) return
     const stop = new AbortController()
     const { network, contract, fromLedger } = asked
+    // Where looking can take minutes it says so after a while, and still says what it finds.
+    const { waitToKnowMs } = DEPOSIT_NETWORKS[network]
+    const slow = waitToKnowMs === null ? undefined : setTimeout(() => setFound({ of: key, is: 'unknown' }), waitToKnowMs)
     void readDeposits({ network, contract, firstLedger: fromLedger, signal: stop.signal }).then(({ deposits, end }) => {
       if (stop.signal.aborted) return
+      clearTimeout(slow)
       const is = cameInFor(asked, deposits)
       // What was found counts, also when the reading stopped half way.
       setFound({ of: key, is: end === 'all' || is.state !== 'waiting' ? is : 'unknown' })
     })
-    return () => stop.abort()
+    return () => {
+      stop.abort()
+      clearTimeout(slow)
+    }
   // `key` is all of it that matters: what is still to come changes with the answer.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])

@@ -361,8 +361,8 @@ function VeilIansPage() {
         )}
         {lockedOrigin && (
           <Notice>
-            This wallet was created in the Veil mobile app and cannot be signed here, so the piece
-            will be bought by — and held by — your fee-payer account.
+            This wallet was set up by the Veil app on your phone, so this website cannot buy with it. Your
+            spending account buys the piece instead, and holds it.
           </Notice>
         )}
       </section>

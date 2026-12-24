@@ -134,7 +134,7 @@ describe('one event', () => {
     const event = transfer(42, NEWEST, 2n ** 100n + 1n, { asset: USDC })
     expect(depositIn(event, WALLET, assets)).toEqual({
       eventId: event.id, txHash: event.txHash, ledger: 42, at: event.ledgerClosedAt,
-      from: PAYER, asset: 'USDC', amount: 2n ** 100n + 1n, id: '18446744073709551615',
+      from: PAYER, to: WALLET, asset: 'USDC', amount: 2n ** 100n + 1n, id: '18446744073709551615',
     })
   })
 
@@ -226,6 +226,26 @@ describe('reading the ledgers', () => {
     const result = await read()
     expect(result.end).toBe('all')
     expect(amounts(result.deposits)).toEqual([10n, 499n, 500n, 501n, 4_000n, 8_999n])
+  })
+
+  // Breaks: on mainnet, where a refusal costs the RPC 10 seconds of work, the same stretch is refused again and again.
+  it('asks for a stretch that was refused only once', async () => {
+    Object.assign(chain, { latest: 60_000, most: 6_000 })
+    chain.events = [transfer(59_000, 7n, 1n)]
+    expect((await read()).deposits).toHaveLength(1)
+    const tooWide = eventsAsked().filter(({ params }) => (params.endLedger ?? Infinity) - params.startLedger! > chain.most)
+    expect(tooWide).toHaveLength(1)
+  })
+
+  // Breaks: a payer waits half a minute for the page of a link that is a day old, while the RPC refuses what it always refuses there.
+  it('never asks mainnet for more than it looks through', async () => {
+    Object.assign(chain, { latest: 17_280, most: 2_000 })
+    const result = await read({ network: 'mainnet' })
+    expect(result.end).toBe('all')
+    expect(eventsAsked().every(({ params }) => params.endLedger! - params.startLedger! <= 2_000)).toBe(true)
+    expect(eventsAsked().length).toBeLessThan(12)
+    // And goes on from there: nothing new, and nothing lost.
+    expect(await read({ network: 'mainnet', after: result.readTo })).toMatchObject({ end: 'all', readTo: result.readTo, forgotten: null })
   })
 
   it('gives up on an RPC that finds everything too much', async () => {
@@ -329,7 +349,7 @@ describe('waiting for a payment', () => {
   it('says when it came, says when the network cannot be read, and stops when told', async () => {
     const stop = new AbortController()
     const told: DepositsWatched[] = []
-    await watchDeposits({ network: 'testnet', contract: WALLET, firstLedger: 1, signal: stop.signal }, (now) => {
+    await watchDeposits({ network: 'testnet', contract: WALLET, firstLedger: 1, signal: stop.signal, everyMs: 3_000 }, (now) => {
       told.push(now)
       if (told.length === 1) chain.trouble = ['down', 'down', 'down']
       if (told.length === 3) {
@@ -501,7 +521,7 @@ describe('what was seen', () => {
 describe('which address was paid', () => {
   let n = 0
   const came = (id: string, amount: bigint, asset: MuxedDeposit['asset'] = 'XLM'): MuxedDeposit => ({
-    eventId: `${++n}`.padStart(5, '0'), txHash: `${n}`, ledger: n, at: '', from: PAYER, asset, amount, id,
+    eventId: `${++n}`.padStart(5, '0'), txHash: `${n}`, ledger: n, at: '', from: PAYER, to: WALLET, asset, amount, id,
   })
   const ask = (asset: MuxedDeposit['asset'] | null, amount: bigint | null) => ({ id: '7', asset, amount })
 
@@ -534,9 +554,17 @@ describe('which address was paid', () => {
     const twice = came('7', 60n)
     const theirs = came('8', 1n)
     const stray = came('9', 1n)
-    const list = [ask('XLM', 100n), { id: '8', asset: null, amount: null }] as DepositAddress[]
+    const list = [{ ...ask('XLM', 100n), on: WALLET }, { id: '8', on: WALLET, asset: null, amount: null }] as DepositAddress[]
     const sorted = sortDeposits(list, [twice, twice, theirs, stray])
     expect(sorted.addresses.map(({ address, cameIn }) => [address.id, cameIn.state, cameIn.deposits.length])).toEqual([['7', 'part', 1], ['8', 'paid', 1]])
     expect(sorted.unknown).toEqual([stray])
+  })
+
+  // Breaks: a payment to the same number on another account or contract is shown under a name that is not its own.
+  it('goes by what was paid as well as by the number', () => {
+    const elsewhere = { ...came('7', 100n), to: PAYER }
+    const sorted = sortDeposits([{ ...ask('XLM', 100n), on: WALLET }] as DepositAddress[], [elsewhere])
+    expect(sorted.addresses[0].cameIn.state).toBe('waiting')
+    expect(sorted.unknown).toEqual([elsewhere])
   })
 })

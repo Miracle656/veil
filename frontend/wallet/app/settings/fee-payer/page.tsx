@@ -120,9 +120,8 @@ export default function FeePayerSettingsPage() {
         </div>
 
         <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
-          Your wallet contract holds your funds, but a separate account — the fee payer — signs
-          and pays the network fee for every transaction. This page shows which one is active and
-          how it was derived from your passkey.
+          Your spending account holds what you send, swap and lend, and it pays the network fees. This page
+          shows which one is in use, and how your passkey makes it.
         </p>
 
         {/* Downgrade warning */}

@@ -9,6 +9,9 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
+const mockPayee = jest.fn()
+jest.mock('../spendingPayment', () => ({ ...jest.requireActual('../spendingPayment'), accountToPay: mockPayee }))
+
 import {
   Account,
   Address,
@@ -28,8 +31,9 @@ import { decodeMuxedContract, encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets } from '../depositAddresses'
 import { NETWORKS } from '../network'
-import { signedForTestnet, withMuxedRecipient } from '../muxedPayment'
+import { signedFor, withMuxedRecipient } from '../muxedPayment'
 import { accountEntry, json, muxedIn, plainIn, readSent, simulateTransfer, times, toPlain } from './fixtures/testnetPayment'
+import { encodeSpendingAddress } from '../spendingAddress'
 import { payWithTestMoney, testMoneyFor, type TestPayStep } from '../payWithTestMoney'
 import { SEQUENCE_USED_POLLS, UnconfirmedTransactionError } from '../txUnconfirmed'
 
@@ -85,9 +89,9 @@ describe('the bytes of a payment to a W address', () => {
       .addOperation(new Contract(XLM.contract).call('decimals'))
       .setTimeout(60)
       .build()
-    const mine = signedForTestnet(new Uint8Array(tx.toEnvelope().v1().tx().toXDR()), key)
+    const mine = signedFor('testnet', new Uint8Array(tx.toEnvelope().v1().tx().toXDR()), key)
     tx.sign(key)
-    expect(mine).toEqual({ hash: tx.hash().toString('hex'), envelope: tx.toXDR() })
+    expect(mine).toEqual({ network: 'testnet', hash: tx.hash().toString('hex'), envelope: tx.toXDR() })
   })
 })
 
@@ -217,6 +221,43 @@ describe('paying with test money', () => {
     expect(data.resources().writeBytes()).toBeGreaterThan(368 + 100)
     expect(Number(data.resourceFee().toString())).toBeGreaterThan(15_000)
     expect(Number(tx.fee)).toBeGreaterThan(Number(data.resourceFee().toString()))
+  })
+
+  describe('to an M address', () => {
+    const owner = Keypair.random().publicKey()
+    const M = encodeSpendingAddress(owner, 2n ** 64n - 1n)
+    const usdc = new Asset('USDC', USDC.event.split(':')[1])
+    const toM = (money: { asset: 'XLM' | 'USDC'; amount: bigint }, options = {}) => payWithTestMoney(Networks.TESTNET, M, money, options)
+    const holdsUsdc = { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: usdc.getIssuer(), balance: '0.0000000', limit: '1000.0000000', is_authorized: true }
+    beforeEach(() => mockPayee.mockReset().mockResolvedValue({ is: 'there', account: owner, balances: [holdsUsdc] }))
+
+    it('makes one classic payment with the number in it, in XLM and in the USDC it bought', async () => {
+      const steps: TestPayStep[] = []
+      const paid = await toM({ asset: 'USDC', amount: 125_000_000n }, { onStep: (step: TestPayStep) => steps.push(step) })
+      expect(steps).toEqual(['account', 'buying', 'paying'])
+      const tx = new Transaction(net.transactions[1].toString('base64'), Networks.TESTNET)
+      expect(paid).toEqual({ asset: 'USDC', amount: 125_000_000n, hash: tx.hash().toString('hex'), from: paid.from })
+      expect(tx).toMatchObject({ source: paid.from, sequence: '43', operations: [{ type: 'payment', destination: M, amount: '12.5000000', asset: usdc }] })
+      expect(Keypair.fromPublicKey(paid.from).verify(tx.hash(), tx.signatures[0].signature())).toBe(true)
+      const to = tx.toEnvelope().v1().tx().operations()[0].body().paymentOp().destination().med25519()
+      expect([to.id().toString(), StrKey.encodeEd25519PublicKey(to.ed25519())]).toEqual(['18446744073709551615', owner])
+
+      net.transactions = []
+      await toM({ asset: 'XLM', amount: 123_456_789n })
+      expect(new Transaction(net.transactions[0].toString('base64'), Networks.TESTNET).operations).toMatchObject([{ type: 'payment', destination: M, amount: '12.3456789', asset: Asset.native() }])
+      expect(net.asked).not.toContain('simulateTransaction')
+    })
+
+    it('asks for no money when the account cannot take it, or nobody says whether it can', async () => {
+      mockPayee.mockResolvedValue({ is: 'missing' })
+      await expect(toM({ asset: 'XLM', amount: 1n })).rejects.toThrow(/not on the test network yet.* Nothing was paid\./)
+      mockPayee.mockResolvedValue({ is: 'there', account: owner, balances: [] })
+      await expect(toM({ asset: 'USDC', amount: 1n })).rejects.toThrow(/cannot hold USDC yet/)
+      mockPayee.mockResolvedValue({ is: 'unknown' })
+      await expect(toM({ asset: 'XLM', amount: 1n })).rejects.toThrow(/did not answer\. Nothing was paid/)
+      expect(net.asked).toEqual(['getNetwork', 'getNetwork', 'getNetwork'])
+      expect(net.transactions).toEqual([])
+    })
   })
 
   it('makes a new key each time', async () => {

@@ -19,7 +19,7 @@ jest.mock('../../lib/walletConnect', () => ({ useWalletConnect: () => ({ session
 const mockWallet = { getSigners: jest.fn(), addSigner: jest.fn(), deploy: jest.fn() }
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => mockWallet }))
 let mockState = 'deployed'
-jest.mock('../../lib/walletDeployment', () => ({ ensureWalletDeployed: async () => undefined, getDeploymentState: async () => mockState }))
+jest.mock('../../lib/walletDeployment', () => ({ ensureWalletDeployed: async () => undefined, getDeploymentState: async () => mockState, getWalletSetup: async () => (mockState === 'deployed' ? 'this-website' : 'not-set-up') }))
 /** The browser's database, by slot. Its real code is tested in lib/__tests__/recovery.test.ts. */
 const mockDb = new Map<string, string>()
 jest.mock('../../lib/recovery', () => {

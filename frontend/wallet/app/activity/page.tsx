@@ -17,7 +17,7 @@ import { useRouter } from 'next/navigation'
 import { PageHeader, PendingRows } from '@/components/ui/primitives'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
-import { openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
+import { LIVE_PAUSE_MS, onLiveActivity, openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
 import { peekFeePayerAddress } from '@/lib/feePayer'
 import { walletSession } from '@/lib/walletStorage'
 import { refreshActivity } from '@/lib/homeRefresh'
@@ -70,7 +70,7 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
         <StellarIdenticon address={decodeMuxedContract(tx.counterparty)?.contract ?? tx.counterparty} />
         <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
           <span style={{ fontSize: '14px', fontWeight: 500, overflowWrap: 'anywhere' }}>{tx.deposit ?? label(tx)}</span>
-          <span className="vw-meta">{tx.deposit && 'From '}{displayParty}</span>
+          <span className="vw-meta">{tx.deposit && 'From '}{tx.toSelf ? 'yourself' : displayParty}</span>
         </span>
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', flexShrink: 0 }}>
@@ -86,9 +86,9 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
         ) : (
           <span
             className="font-mono"
-            style={{ fontSize: '14px', color: tx.type === 'received' ? 'var(--up)' : 'var(--fg)' }}
+            style={{ fontSize: '14px', color: tx.type === 'received' && !tx.toSelf ? 'var(--up)' : 'var(--fg)' }}
           >
-            {tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
+            {tx.toSelf ? '' : tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
           </span>
         )}
         <span className="vw-meta">{when(tx.timestamp)}</span>
@@ -112,7 +112,15 @@ export default function ActivityPage() {
   useEffect(() => {
     if (!wallet) return
     openActivityFeed(wallet, homeOf(wallet).activity ?? [])
-    void refreshActivity(wallet, peekFeePayerAddress()).then(() => setReading(false))
+    const read = () => refreshActivity(wallet, peekFeePayerAddress()).then(() => setReading(false))
+    void read()
+    // What the live stream tells of has no name: a payment to a deposit address gets its own when it is read again.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = onLiveActivity(() => { timer ??= setTimeout(() => { timer = undefined; void read() }, LIVE_PAUSE_MS) })
+    return () => {
+      stop()
+      clearTimeout(timer)
+    }
   }, [wallet])
 
   const rows = filter === 'all' ? transactions : transactions.filter((t) => t.type === filter)

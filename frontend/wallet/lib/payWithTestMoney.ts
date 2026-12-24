@@ -1,11 +1,13 @@
 /**
  * "Pay with test money" on a pay page: a new test account, filled by Friendbot,
- * pays a W address, so that anybody can see it work without a wallet.
+ * pays a W or an M address, so that anybody can see it work without a wallet.
  *
  * Testnet only. The network's passphrase is checked before anything else, and
  * every signature is over testnet's passphrase, so none of this could count on
  * mainnet. The account's key is made here, held in memory and never stored.
- * How a W address is paid is in lib/muxedPayment.ts, which Send uses too.
+ * How a W address is paid is in lib/muxedPayment.ts, which Send uses too. An M
+ * address is paid with one classic payment, whose bytes are checked as Send's are
+ * (lib/spendingPayment.ts).
  */
 import { Account, Asset, Keypair, Networks, Operation, TransactionBuilder, rpc } from '@stellar/stellar-sdk'
 import { decodeMuxedContract } from '@veil/muxed-contract'
@@ -14,6 +16,8 @@ import { depositAssets, type AskedFor, type DepositAsset } from './depositAddres
 import { LOOK_AGAIN_MS, accountOf, plainPayment, question, sendSigned, signPayment, stopWhenTold, type Money, type Signed } from './muxedPayment'
 import { NETWORKS } from './network'
 import { wait } from './rpcAsk'
+import { decodeSpendingAddress } from './spendingAddress'
+import { accountToPay, cannotTake, checkedPayment, type PaidAsset } from './spendingPayment'
 import { TX_VALID_SECONDS } from './txValidity'
 import { UnconfirmedTransactionError } from './txUnconfirmed'
 import { formatUnits, parseUnits } from './yield/units'
@@ -89,7 +93,7 @@ async function newTestAccount(signal?: AbortSignal): Promise<{ key: Keypair; acc
   stopWhenTold(signal)
   if (!response?.ok) throw new Error(nothing)
   for (let looks = 0; looks < LOOKS; looks++) {
-    const account = await accountOf(key, signal).catch(() => null)
+    const account = await accountOf('testnet', key, signal).catch(() => null)
     stopWhenTold(signal)
     if (account) return { key, account }
     await wait(LOOK_AGAIN_MS, signal)
@@ -119,21 +123,40 @@ async function buyTestUsdc(key: Keypair, account: Account, amount: bigint, signa
     .setTimeout(TX_VALID_SECONDS)
     .build()
   tx.sign(key)
-  await sendSigned({ hash: tx.hash().toString('hex'), envelope: tx.toXDR() }, () => new Error(none), signal)
+  await sendSigned({ network: 'testnet', hash: tx.hash().toString('hex'), envelope: tx.toXDR() }, () => new Error(none), signal)
 }
 
 /** The payment, signed and ready to send: a SAC transfer of `money` from `account` to `address`. */
 async function payment(key: Keypair, account: Account, address: string, money: TestMoney, signal?: AbortSignal): Promise<Signed> {
-  const raw = plainPayment(account, address, money)
+  const raw = plainPayment('testnet', account, address, money)
   for (let looks = 1; ; looks++) {
-    const answer = (await question('simulateTransaction', { transaction: raw.toXDR() }, signal).catch(() => null)) as rpc.Api.RawSimulateTransactionResponse | null
+    const answer = (await question('testnet', 'simulateTransaction', { transaction: raw.toXDR() }, signal).catch(() => null)) as rpc.Api.RawSimulateTransactionResponse | null
     stopWhenTold(signal)
     const sim = answer && rpc.parseRawSimulation(answer)
-    if (sim && rpc.Api.isSimulationSuccess(sim)) return signPayment(raw, sim, address, key)
+    if (sim && rpc.Api.isSimulationSuccess(sim)) return signPayment('testnet', raw, sim, { ...money, address, key, sequence: account.sequenceNumber() })
     // A node that is a moment behind does not know the money yet.
     if (looks >= 5) throw new Error('The test network did not take this payment. Nothing was paid. Try again in a moment.')
     await wait(LOOK_AGAIN_MS, signal)
   }
+}
+
+/** The bid of a classic payment, in stroops: 0.01 test XLM, so that a busy ledger takes it. */
+const CLASSIC_BID = '100000'
+
+/** `money` as an asset with its issuer: the very one that the owner of an address sees come in. */
+const assetOf = ({ asset }: TestMoney): PaidAsset => ({ code: asset, issuer: asset === 'XLM' ? null : testUsdc().getIssuer() })
+
+/** The same to an M address: one classic payment, with the number in its destination. */
+function classicPayment(key: Keypair, account: Account, address: string, money: TestMoney): Signed {
+  const asset = assetOf(money)
+  const sequence = (BigInt(account.sequenceNumber()) + 1n).toString()
+  const built = new TransactionBuilder(account, { fee: CLASSIC_BID, networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.payment({ destination: address, asset: asset.issuer ? new Asset(asset.code, asset.issuer) : Asset.native(), amount: formatUnits(money.amount) }))
+    .setTimeout(TX_VALID_SECONDS)
+    .build()
+  const tx = checkedPayment(built.toXDR(), { network: 'testnet', address, asset, amount: money.amount, payer: key.publicKey(), sequence, bid: CLASSIC_BID, veilFee: null })
+  tx.sign(key)
+  return { network: 'testnet', hash: tx.hash().toString('hex'), envelope: tx.toXDR() }
 }
 
 // ── The button ─────────────────────────────────────────────────────────────
@@ -148,7 +171,7 @@ export interface TestPaid extends TestMoney {
 }
 
 /**
- * Pays `address` (W…) from a new test account, with what testMoneyFor said.
+ * Pays `address` (W… or M…) from a new test account, with what testMoneyFor said.
  * About 12 seconds, and a few more for USDC. Throws a sentence a person can read;
  * an UnconfirmedTransactionError when it may still go through; and an AbortError
  * when told to stop, which does not take back what was sent.
@@ -161,15 +184,24 @@ export async function payWithTestMoney(
 ): Promise<TestPaid> {
   const notHere = 'Test money works on the test network alone. Nothing was paid.'
   if (networkPassphrase !== Networks.TESTNET || TESTNET.networkPassphrase !== Networks.TESTNET) throw new Error(notHere)
-  if (!decodeMuxedContract(address)) throw new Error('This address is not right. Nothing was paid.')
+  const toAccount = decodeSpendingAddress(address)
+  if (!toAccount && !decodeMuxedContract(address)) throw new Error('This address is not right. Nothing was paid.')
   if (money.amount <= 0n || !(money.asset in SMALL)) throw new Error('A test account cannot pay this. Nothing was paid.')
   stopWhenTold(signal)
   // And the RPC itself says so: its address can be set to another one when the site is built.
-  const { passphrase } = (await question('getNetwork', {}, signal).catch(() => {
+  const { passphrase } = (await question('testnet', 'getNetwork', {}, signal).catch(() => {
     stopWhenTold(signal)
     throw new Error('The test network did not answer. Nothing was paid. Try again in a moment.')
   })) as { passphrase?: unknown }
   if (passphrase !== Networks.TESTNET) throw new Error(notHere)
+
+  if (toAccount) {
+    // Before any test money is asked for: a payment cannot open the account, nor make it hold USDC.
+    const payee = await accountToPay('testnet', toAccount.account)
+    stopWhenTold(signal)
+    const why = payee.is === 'unknown' ? 'The test network did not answer.' : cannotTake('testnet', payee, assetOf(money), money.amount)
+    if (why) throw new Error(`${why} Nothing was paid.${payee.is === 'unknown' ? ' Try again in a moment.' : ''}`)
+  }
 
   onStep?.('account')
   const { key, account } = await newTestAccount(signal)
@@ -183,7 +215,7 @@ export async function payWithTestMoney(
     })
   }
   onStep?.('paying')
-  const signed = await payment(key, account, address, money, signal)
+  const signed = toAccount ? classicPayment(key, account, address, money) : await payment(key, account, address, money, signal)
   await sendSigned(signed, () => new Error('The test network refused this payment. Nothing was paid. Try again in a moment.'), signal)
   return { ...money, hash: signed.hash, from: key.publicKey() }
 }

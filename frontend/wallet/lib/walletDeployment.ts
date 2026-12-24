@@ -13,9 +13,9 @@
  * signers. Those call `ensureWalletDeployed` first. Sending from the spending
  * (fee-payer) account does not touch the contract and needs none of this.
  *
- * On mainnet, "it is deployed" is not enough for them: the contract must also
- * have Veil's own settings for this website (./walletSetup.ts). Until it does,
- * they stop, the Names and Veil-ians top-ups move no USDC to it, and Receive
+ * "It is deployed" is not enough for them: the contract must also take approvals
+ * from this website (./walletSetup.ts). When it does not, they stop before the
+ * passkey. On mainnet they stop as well while that is not known, the Names and Veil-ians top-ups move no USDC to it, and Receive
  * and "Wallet created" give the spending address instead of its address.
  */
 
@@ -47,7 +47,7 @@ export class WalletNotActivatedError extends Error {
   }
 }
 
-/** The wallet is on mainnet, but this website cannot sign for it, so what needs it stops. */
+/** The wallet is on Stellar, but this website cannot sign for it, so what needs it stops. */
 export class WalletSettingsError extends Error {
   constructor(message: string) {
     super(message)
@@ -128,23 +128,30 @@ export async function getDeploymentState(address: string | null): Promise<Deploy
   }
 }
 
-/** The wallet at `address` on mainnet, checked against this browser's passkey. */
+/** What `deploy` writes into a wallet: it takes them from the config, or else from the page (sdk/src/core.ts). */
+const pageSettings = () => ({
+  rpId: walletConfig.rpId ?? window.location.hostname,
+  origin: walletConfig.origin ?? window.location.origin,
+})
+
+/** The wallet at `address`, checked against this browser's passkey. On testnet, against the page it is open on too. */
 export async function getWalletSetup(address: string): Promise<WalletSetup> {
   try {
     const server = new SorobanRpc.Server(getNetwork().rpcUrl, rpcOptions(getNetwork().rpcUrl))
-    return await readWalletSetup(address, server, walletLocal.getItem('invisible_wallet_public_key'))
+    const site = getNetwork().name === 'mainnet' ? undefined : { wasm: null, ...pageSettings() }
+    return await readWalletSetup(address, server, walletLocal.getItem('invisible_wallet_public_key'), site)
   } catch {
     return 'unknown'
   }
 }
 
 /**
- * `getDeploymentState` for anything about to rely on the wallet. On mainnet
- * `deployed` also means set up for this website with this browser's passkey,
- * and any other wallet that is there throws, with words for the screen.
+ * `getDeploymentState` for anything about to rely on the wallet. Here `deployed`
+ * also means set up for this website with this browser's passkey, and any other
+ * wallet that is there throws, with words for the screen.
  */
 export async function getUsableDeployment(address: string | null): Promise<DeploymentState> {
-  if (!address || getNetwork().name !== 'mainnet') return getDeploymentState(address)
+  if (!address) return 'unknown'
   switch (await getWalletSetup(address)) {
     case 'this-website':
       return 'deployed'
@@ -161,10 +168,9 @@ export async function getUsableDeployment(address: string | null): Promise<Deplo
   }
 }
 
-/** Whether `deploy` would write Veil's own settings: it takes them from the config, or else from the page (sdk/src/core.ts). */
+/** Whether `deploy` would write Veil's own settings. */
 function deploysVeilSettings(): boolean {
-  const rpId = walletConfig.rpId ?? window.location.hostname
-  const origin = walletConfig.origin ?? window.location.origin
+  const { rpId, origin } = pageSettings()
   return rpId === VEIL_RP_ID && origin === VEIL_WEB_ORIGIN
 }
 

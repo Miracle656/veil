@@ -14,6 +14,7 @@
  */
 import type { TxRecord } from '@/components/TxDetailSheet'
 import { encodeMuxedContract } from '@veil/muxed-contract'
+import { encodeSpendingAddress, isSpendingAddress } from './spendingAddress'
 
 /** How many operations to ask Horizon for per page. Many yield no row. */
 export const HISTORY_PAGE_SIZE = 100
@@ -26,7 +27,7 @@ export interface BalanceChange {
   from?: string
   to?: string
   amount?: string
-  /** The number of the deposit address (W…) that was paid. `to` is then its plain contract. */
+  /** The number of the address (W… or M…) that was paid. `to` is then its plain contract or account. */
   destination_muxed_id?: string
 }
 
@@ -40,6 +41,8 @@ export interface HorizonOperation {
   // payment, path payment
   from?: string
   to?: string
+  /** The address that was paid when it had a number in it (M…). `to` is then its plain account. */
+  to_muxed?: string
   amount?: string
   asset_type?: string
   asset_code?: string
@@ -63,13 +66,14 @@ function seconds(createdAt: string): number {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
 }
 
-/** Who a payment went to: the deposit address it was sent to, where Horizon names its number, and not the wallet behind it. */
+/** Who a contract's transfer went to: the address it was sent to, where Horizon names its number, and not the wallet or account behind it. */
 function paidTo({ to, destination_muxed_id: id }: BalanceChange): string | undefined {
-  if (!to || !id || !/^[1-9]\d*$/.test(id)) return to
+  if (!to || !id || !/^\d{1,20}$/.test(id)) return to
   try {
-    return encodeMuxedContract(to, BigInt(id))
+    if (to.startsWith('G')) return encodeSpendingAddress(to, id)
+    // A wallet's number is never 0.
+    return id === '0' ? to : encodeMuxedContract(to, BigInt(id))
   } catch {
-    // An account, whose payments carry such a number as well.
     return to
   }
 }
@@ -151,7 +155,7 @@ export function mapOperations(operations: HorizonOperation[], mine: Iterable<str
         type: sent ? 'sent' : 'received',
         amount: op.amount ?? '0',
         asset: assetOf(op.asset_type, op.asset_code),
-        counterparty: (sent ? op.to : op.from) ?? 'unknown',
+        counterparty: (sent ? (op.to_muxed && isSpendingAddress(op.to_muxed) ? op.to_muxed : op.to) : op.from) ?? 'unknown',
         memo: op.transaction?.memo,
       })
     } else if (op.type === 'create_account') {

@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import jsQR from 'jsqr'
+import { SetUpElsewhere } from '@/components/SetUpElsewhere'
 import { useWalletConnect } from '@/hooks/useWalletConnect'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
+import { isNotFromHere } from '@/lib/walletSetup'
 import { walletSession } from '@/lib/walletStorage'
 
 type ConnectDAppModalProps = {
@@ -35,6 +38,10 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
     () => (typeof window !== 'undefined' ? walletSession.getItem('invisible_wallet_address') : null),
     [isOpen],
   )
+  // Only the wallet's own contract approves for an app. Known before the camera is asked for, or an app is connected in vain.
+  const setup = useWalletSetup(isOpen ? walletAddress : null)
+  const elsewhere = isNotFromHere(setup) ? setup : null
+  const canScan = isOpen && tab === 'scan' && !pendingProposal && !elsewhere && !(walletAddress && setup === 'reading')
 
   const stopScanner = useCallback(() => {
     if (frameRef.current != null) {
@@ -62,7 +69,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
   }, [pair])
 
   const startScanner = useCallback(async () => {
-    if (!isOpen || tab !== 'scan' || pendingProposal) return
+    if (!canScan) return
     if (!navigator.mediaDevices?.getUserMedia) {
       setError('Camera is not supported in this browser.')
       return
@@ -118,7 +125,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
           : message,
       )
     }
-  }, [handlePair, isOpen, pendingProposal, stopScanner, tab])
+  }, [handlePair, canScan, stopScanner])
 
   useEffect(() => {
     if (!isOpen) return
@@ -128,13 +135,13 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
   }, [isOpen])
 
   useEffect(() => {
-    if (!isOpen || tab !== 'scan' || pendingProposal) {
+    if (!canScan) {
       stopScanner()
       return
     }
     void startScanner()
     return stopScanner
-  }, [isOpen, pendingProposal, startScanner, stopScanner, tab])
+  }, [canScan, startScanner, stopScanner])
 
   const handleApprove = useCallback(async () => {
     if (!pendingProposal) return
@@ -212,7 +219,13 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
           </button>
         </div>
 
-        {!pendingProposal && (
+        {elsewhere && (
+          <div style={{ marginBottom: '1rem' }}>
+            <SetUpElsewhere setup={elsewhere} cannot="nothing that an app asks for can be approved on this website" />
+          </div>
+        )}
+
+        {!pendingProposal && !elsewhere && (
           <>
             <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
               <button
@@ -338,9 +351,11 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
             </div>
 
             <div style={{ display: 'grid', gap: '0.625rem' }}>
-              <button className="btn-gold" onClick={handleApprove} disabled={isApproving}>
-                {isApproving ? 'Approving...' : 'Approve'}
-              </button>
+              {!elsewhere && (
+                <button className="btn-gold" onClick={handleApprove} disabled={isApproving || (walletAddress !== null && setup === 'reading')}>
+                  {isApproving ? 'Approving...' : 'Approve'}
+                </button>
+              )}
               <button className="btn-ghost" onClick={handleReject}>
                 Reject
               </button>

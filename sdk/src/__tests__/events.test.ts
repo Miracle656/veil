@@ -46,6 +46,13 @@ describe('mapHorizonOpToEvent', () => {
     expect(event!.counterparty).toBe('GBBB')
   })
 
+  // Breaks: two payments to two addresses on one account look the same.
+  it('names the whole address that was paid when it had a number in it', () => {
+    const op = makeOp({ from: ACCOUNT_ID, to: 'GBBB', to_muxed: 'MBBB' })
+    expect(mapHorizonOpToEvent(op, ACCOUNT_ID)!.counterparty).toBe('MBBB')
+    expect(mapHorizonOpToEvent(op, 'GBBB')!.counterparty).toBe(ACCOUNT_ID)
+  })
+
   it('maps a non-native asset payment and sets the correct asset code', () => {
     const event = mapHorizonOpToEvent(
       makeOp({ from: 'GBBB', to: ACCOUNT_ID, asset_type: 'credit_alphanum4', asset_code: 'USDC' }),

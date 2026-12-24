@@ -9,6 +9,7 @@ import {
   isAllowedSpender,
   isAllowedOrigin,
   parseConnectRequest,
+  paymentMemo,
   referenceMemo,
   requestFromMessage,
   sendPathFor,
@@ -97,6 +98,14 @@ describe('a request from another app', () => {
     expect(parseConnectRequest(pay({ to: C_ADDRESS, asset: 'XLM', amount: '0.5' })).ok).toBe(true)
   })
 
+  it('accepts a payment to an address with a number in it, which goes without a memo', () => {
+    const to = 'M' + 'A'.repeat(68)
+    expect(parseConnectRequest(pay({ to })).ok).toBe(true)
+    // Breaks: Send refuses the payment, as such an address takes no memo.
+    expect(paymentMemo({ to, reference: 'order-123' })).toBeNull()
+    expect(paymentMemo({ to: G_ADDRESS, reference: 'order-123' })).toBe('order-123')
+  })
+
   it('defaults the asset to USDC', () => {
     const parsed = parseConnectRequest(pay({ asset: undefined }))
     expect(parsed.ok && parsed.request.type === 'pay' && parsed.request.asset).toBe('USDC')
@@ -114,7 +123,7 @@ describe('a request from another app', () => {
     ['an unknown type', pay({ type: 'sign' })],
     ['a short address', pay({ to: 'GABC' })],
     ['an address with a space', pay({ to: G_ADDRESS.slice(0, 55) + ' ' })],
-    ['a muxed address', pay({ to: 'M' + 'A'.repeat(68) })],
+    ['a piece of an address with a number in it', pay({ to: 'M' + 'A'.repeat(67) })],
     ['another asset', pay({ asset: 'USDT0' })],
     ['an amount as a number', pay({ amount: 20 })],
     ['a negative amount', pay({ amount: '-1' })],
@@ -214,9 +223,11 @@ describe('the hand-off to the Send screen', () => {
     expect(q.get('lock')).toBe('asset')
   })
 
-  it('names no asset for XLM', () => {
+  // Breaks: Send takes the first asset on its list, and pays as many USDC as XLM were asked for.
+  it('names XLM too, and locks it', () => {
     const q = new URLSearchParams(sendPathFor(request({ asset: 'XLM' }), ISSUER).split('?')[1])
-    expect(q.get('asset')).toBeNull()
+    expect(q.get('asset')).toBe('XLM')
+    expect(q.get('lock')).toBe('asset')
     expect(q.get('issuer')).toBeNull()
   })
 })

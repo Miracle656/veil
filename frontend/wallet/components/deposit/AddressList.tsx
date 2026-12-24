@@ -3,13 +3,17 @@ import { useEffect, useRef } from 'react'
 import { ChevronDown } from 'lucide-react'
 
 import type { ChangedList } from '@/lib/depositAddresses'
+import { onlyMovedElsewhere } from '@/lib/depositKind'
 import type { SortedDeposits } from '@/lib/muxedDeposits'
+import type { WalletSetup } from '@/lib/walletSetup'
 
 import { OpenAddress } from './OpenAddress'
 import { asksFor, cameInFigure, standing } from './words'
 
-function Item({ wallet, address, cameIn, open, focus, onOpen, onChanged, onTakenOff }: SortedDeposits['addresses'][number] & {
+function Item({ wallet, spending, setup, address, cameIn, open, focus, onOpen, onChanged, onTakenOff }: SortedDeposits['addresses'][number] & {
   wallet: string
+  spending: string | null
+  setup: WalletSetup | 'reading'
   open: boolean
   /** It was just made: the keyboard goes to it, as the form it was on is gone. */
   focus: boolean
@@ -23,6 +27,7 @@ function Item({ wallet, address, cameIn, open, focus, onOpen, onChanged, onTaken
   }, [focus])
   const { word, tone } = standing(address, cameIn)
   const came = cameInFigure(cameIn)
+  const only = address.kind === 'contract' && !open ? onlyMovedElsewhere(setup) : null
   const part = `deposit-${address.id}`
   return (
     <li>
@@ -32,6 +37,7 @@ function Item({ wallet, address, cameIn, open, focus, onOpen, onChanged, onTaken
             <span className="veil-words">
               <strong id={`${part}-name`}>{address.name}</strong>
               <small>{asksFor(address)}</small>
+              {only && <small>{only}</small>}
             </span>
             <span className="veil-depo-row__end">
               {came && <strong>{came}</strong>}
@@ -43,15 +49,18 @@ function Item({ wallet, address, cameIn, open, focus, onOpen, onChanged, onTaken
       </h3>
       {open && (
         <div id={part} role="region" aria-labelledby={`${part}-name`}>
-          <OpenAddress wallet={wallet} address={address} cameIn={cameIn} onChanged={onChanged} onTakenOff={onTakenOff} />
+          <OpenAddress wallet={wallet} spending={spending} setup={setup} address={address} cameIn={cameIn} onChanged={onChanged} onTakenOff={onTakenOff} />
         </div>
       )}
     </li>
   )
 }
 
-export function AddressList({ wallet, addresses, open, made, onOpen, onChanged, onTakenOff }: {
+export function AddressList({ wallet, spending, setup, addresses, open, made, onOpen, onChanged, onTakenOff }: {
   wallet: string
+  /** This browser's spending account, and how the wallet is set up, as far as they are known: what an address on either is good for. */
+  spending: string | null
+  setup: WalletSetup | 'reading'
   addresses: SortedDeposits['addresses']
   /** The number of the one that is open. */
   open: string | null
@@ -67,6 +76,8 @@ export function AddressList({ wallet, addresses, open, made, onOpen, onChanged, 
         <Item
           key={address.id}
           wallet={wallet}
+          spending={spending}
+          setup={setup}
           address={address}
           cameIn={cameIn}
           open={open === address.id}

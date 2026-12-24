@@ -10,14 +10,19 @@ Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 let mockNetwork: 'testnet' | 'mainnet' = 'testnet'
 let mockOnMainnet = false
+let mockContractsOnMainnet = true
 jest.mock('../network', () => ({ ...jest.requireActual('../network'), getNetworkName: () => mockNetwork }))
 jest.mock('../depositsOpen', () => ({
+  depositsTriedHere: () => false,
   get DEPOSITS_ON_MAINNET() {
     return mockOnMainnet
   },
+  get CONTRACT_ADDRESSES_ON_MAINNET() {
+    return mockContractsOnMainnet
+  },
 }))
 
-import { StrKey } from '@stellar/stellar-sdk'
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { decodeMuxedContract, encodeMuxedContract } from '@veil/muxed-contract'
 
 import { KNOWN_SAC_CONTRACT_IDS } from '../assets'
@@ -36,6 +41,7 @@ import {
   type NewAddress,
 } from '../depositAddresses'
 import { forgetDeposits, readKept } from '../depositsKept'
+import { decodeSpendingAddress, encodeSpendingAddress } from '../spendingAddress'
 import { clearActiveNetworkWallet } from '../walletStorage'
 
 const WALLET = StrKey.encodeContract(Buffer.alloc(32, 1))
@@ -50,6 +56,7 @@ beforeEach(() => {
   localStorage.clear()
   mockNetwork = 'testnet'
   mockOnMainnet = false
+  mockContractsOnMainnet = true
 })
 afterEach(() => {
   Storage.prototype.setItem = real.set
@@ -191,7 +198,7 @@ describe('the list on this device', () => {
     expect(depositAddresses(WALLET)).toHaveLength(1)
   })
 
-  it.each(['{', 'null', '[]', '{"version":2,"addresses":[]}'])('puts %s aside instead of writing over it', (text) => {
+  it.each(['{', 'null', '[]', '{"version":3,"addresses":[]}'])('puts %s aside instead of writing over it', (text) => {
     localStorage.setItem(LISTED, text)
     expect(depositAddresses(WALLET)).toEqual([])
     const ada = make()
@@ -209,7 +216,7 @@ describe('the list on this device', () => {
     ]
     const stranger = { ...good, address: encodeMuxedContract(OTHER, 7n) }
     localStorage.setItem(LISTED, JSON.stringify({ version: 1, addresses: [stranger, ...bad] }))
-    expect(depositAddresses(WALLET)).toEqual([{ ...good, address: encodeMuxedContract(WALLET, 7n) }])
+    expect(depositAddresses(WALLET)).toEqual([{ ...good, kind: 'contract', on: WALLET, address: encodeMuxedContract(WALLET, 7n) }])
   })
 })
 
@@ -308,11 +315,89 @@ describe('the list in a file', () => {
     ['another kind of file', () => '{"addresses":[]}', /not a list/],
     ['a file from another wallet', (text: string) => text.replaceAll(WALLET, OTHER), /another wallet/],
     ['a file from mainnet', (text: string) => text.replace('"testnet"', '"mainnet"'), /for mainnet/],
-    ['a newer file', (text: string) => text.replace('"version": 1', '"version": 2'), /newer/],
+    ['a newer file', (text: string) => text.replace('"version": 1', '"version": 3'), /newer/],
   ])('refuses %s with a reason, and changes nothing', (_, change, reason) => {
     make()
     const before = readKept('addresses', WALLET)
     expect(reasonOf(readDepositListFile(WALLET, change(depositListFile(WALLET).text)))).toMatch(reason)
     expect(readKept('addresses', WALLET)).toBe(before)
+  })
+})
+
+describe('an address on the spending account', () => {
+  const ACCOUNT = Keypair.random().publicKey()
+  const onIt = (wanted: Partial<NewAddress> = {}) => make({ account: ACCOUNT, ...wanted })
+
+  it('starts with M, and has the account and the number in it', () => {
+    const made = onIt({ asset: 'USDC', amount: '5' })
+    expect(made).toMatchObject({ kind: 'account', on: ACCOUNT, asset: 'USDC' })
+    expect(decodeSpendingAddress(made.address)).toEqual({ address: made.address, account: ACCOUNT, id: made.id })
+    expect(made.id).toMatch(/^[1-9]\d*$/)
+  })
+
+  // Breaks: an address on somebody's list turns from one kind into the other, and its payments are looked for in the wrong place.
+  it('stays what it is beside one on the contract, also after a file', () => {
+    const [w, m] = [make({ name: 'Ada' }), onIt({ name: 'Bola' })]
+    expect(depositAddresses(WALLET)).toEqual([m, w])
+    const { text } = depositListFile(WALLET)
+    expect(JSON.parse(text)).toMatchObject({ version: 2, addresses: [{ kind: 'account', account: ACCOUNT }, {}] })
+    expect(JSON.parse(text).addresses[1]).not.toHaveProperty('kind')
+    takeOffDepositAddress(WALLET, w.id)
+    takeOffDepositAddress(WALLET, m.id)
+    expect(readDepositListFile(WALLET, text)).toMatchObject({ ok: true, added: 2, unreadable: 0 })
+    expect(depositAddresses(WALLET).map(({ address }) => address).sort()).toEqual([w.address, m.address].sort())
+  })
+
+  it('is on the contract when the list says no kind, as every one from before', () => {
+    const { id, name } = { id: '7', name: 'Ada' }
+    localStorage.setItem(LISTED, JSON.stringify({ version: 1, addresses: [{ id, name, asset: null, amount: null, note: '', madeAt: 1, fromLedger: null }] }))
+    expect(depositAddresses(WALLET)).toMatchObject([{ kind: 'contract', on: WALLET, address: encodeMuxedContract(WALLET, 7n) }])
+  })
+
+  it.each([
+    ['another kind', { kind: 'pool' }],
+    ['no account', { kind: 'account' }],
+    ['a contract for an account', { kind: 'account', account: WALLET }],
+  ])('is left out of the list with %s', (_, what) => {
+    const good = { id: '7', name: 'Ada', asset: null, amount: null, note: '', madeAt: 1, fromLedger: null }
+    localStorage.setItem(LISTED, JSON.stringify({ version: 2, addresses: [{ ...good, ...what }] }))
+    expect(depositAddresses(WALLET)).toEqual([])
+  })
+
+  it('is refused for something that is no account', () => {
+    expect(makeDepositAddress(WALLET, { name: 'Ada', fromLedger: 1, account: WALLET })).toMatchObject({ ok: false })
+    expect(depositAddresses(WALLET)).toEqual([])
+  })
+
+  it('has a pay link that says the same back', () => {
+    const made = onIt({ asset: 'XLM', amount: '2.5', note: 'Cakes' })
+    const url = new URL(payLink(made, ORIGIN))
+    const read = readPayLink(url.pathname.slice('/pay/'.length), url.searchParams)
+    expect(read).toMatchObject({ ok: true, kind: 'account', contract: ACCOUNT, id: made.id, amount: 25_000_000n, asset: 'XLM', note: 'Cakes', network: 'testnet' })
+  })
+
+  it('is refused in a link with the number 0', () => {
+    expect(readPayLink(encodeSpendingAddress(ACCOUNT, 0n), 'n=testnet')).toMatchObject({ ok: false })
+  })
+
+  describe('on mainnet, where the other kind is closed', () => {
+    beforeEach(() => {
+      mockNetwork = 'mainnet'
+      mockOnMainnet = true
+      mockContractsOnMainnet = false
+    })
+
+    it('is the only one that is made', () => {
+      expect(makeDepositAddress(WALLET, { name: 'Ada', fromLedger: 1 })).toMatchObject({ ok: false })
+      expect(onIt().address).toMatch(/^M/)
+    })
+
+    // Breaks: real money goes to a contract, where its owner may not be able to move it.
+    it('is the only one that is paid', () => {
+      expect(readPayLink(encodeMuxedContract(WALLET, 7n), 'n=mainnet')).toMatchObject({ ok: false, reason: expect.stringContaining('Do not pay it') })
+      expect(readPayLink(encodeSpendingAddress(ACCOUNT, 7n), 'n=mainnet')).toMatchObject({ ok: true, network: 'mainnet' })
+      mockOnMainnet = false
+      expect(readPayLink(encodeSpendingAddress(ACCOUNT, 7n), 'n=mainnet')).toMatchObject({ ok: false })
+    })
   })
 })

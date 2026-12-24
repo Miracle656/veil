@@ -36,7 +36,8 @@ jest.mock('../../lib/network', () => {
 })
 
 // Only the words of lib/platformLimitation are used here, not what it reads of the wallet.
-jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn() }))
+const mockSetup = { is: 'this-website' }
+jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn(), getWalletSetup: async () => mockSetup.is }))
 jest.mock('../../lib/testnetStorage', () => ({ storageIsDear: async () => false }))
 
 import OtherChainPage from '../../app/receive/other-chain/page'
@@ -443,6 +444,26 @@ it('aims at the spending account on testnet when it trusts test USDC', async () 
   const spending = trustingSpendingAccount(USDC_TESTNET_ISSUER)
   render(<OtherChainPage />)
   expect((await ticket().findByText(/^In your spending account/)).textContent).toContain(shortStellar(spending))
+})
+
+// Breaks: test USDC is burned for a wallet address that this website cannot move it out of.
+it('sends nothing on testnet to a wallet address that this website cannot move money out of', async () => {
+  mockSetup.is = 'android-app'
+  try {
+    const { methods } = evmWallet()
+    render(<OtherChainPage />)
+    expect((await ticket().findByText(/^Nothing yet\. It would land in your wallet address/)).textContent).toContain('this website cannot move money out of that')
+    expect(ticket().getByRole('link', { name: 'Turn USDC on in Assets' }).getAttribute('href')).toBe('/assets?add=USDC')
+    await press('Connect your EVM wallet')
+    await ticket().findByText('5 USDC')
+    fireEvent.click(ticket().getByRole('button', { name: 'Max' }))
+    await waitFor(() => expect((button(/^Send 5 USDC/) as HTMLButtonElement).disabled).toBe(false))
+    await press(/^Send 5 USDC/)
+    await screen.findByText(/so nothing was sent\. Turn USDC on in Assets first/)
+    expect(methods).not.toContain('eth_sendTransaction')
+  } finally {
+    mockSetup.is = 'this-website'
+  }
 })
 
 it('takes any amount of test USDC on testnet, all of it with Max', async () => {

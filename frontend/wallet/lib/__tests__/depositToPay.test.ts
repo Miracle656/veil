@@ -9,7 +9,10 @@ import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets, payLink, type DepositAddress } from '../depositAddresses'
-import { DEPOSITS_CLOSED, asDepositAsset, issuerOf, payPath, readDeposit, readHandOver, sendPath, type DepositRequest } from '../depositToPay'
+import { depositsAreOpen } from '../depositAddresses'
+import { readDepositsTry, stopDepositsTry } from '../depositsOpen'
+import { CONTRACT_KIND_CLOSED, DEPOSITS_CLOSED, asDepositAsset, behindAddress, issuerOf, payPath, readDeposit, readHandOver, sendPath, type DepositRequest } from '../depositToPay'
+import { encodeSpendingAddress } from '../spendingAddress'
 import { isReturnable } from '../unlockReturn'
 
 const WALLET = StrKey.encodeContract(Buffer.alloc(32, 9))
@@ -31,7 +34,7 @@ describe('what is typed, pasted or scanned', () => {
   })
 
   it('is a whole pay link, as the owner’s screen writes it', () => {
-    const entry: DepositAddress = { id: '104', address: W, name: 'Kemi', note: 'Shoes & a bag #2', asset: 'USDC', amount: 125_000_001n, madeAt: 1, fromLedger: 6397499 }
+    const entry: DepositAddress = { kind: 'contract', on: WALLET, id: '104', address: W, name: 'Kemi', note: 'Shoes & a bag #2', asset: 'USDC', amount: 125_000_001n, madeAt: 1, fromLedger: 6397499 }
     expect(read(payLink(entry, SITE))).toMatchObject({ ok: true, address: W, asset: 'USDC', amount: 125_000_001n, note: 'Shoes & a bag #2', network: 'testnet', fromLedger: 6397499 })
   })
 
@@ -137,5 +140,42 @@ describe('a page that is priced in one asset', () => {
   it('is refused when it names two issuers', () => {
     const issuer = issuerOf('USDC', 'testnet')
     expect(readHandOver(new URLSearchParams(`${query}&issuer=${issuer}&issuer=${WALLET}`))).toMatchObject({ ok: false, reason: expect.stringMatching(/twice/) })
+  })
+})
+
+describe('an address on an ordinary account (M…)', () => {
+  const ACCOUNT = Keypair.random().publicKey()
+  const M = encodeSpendingAddress(ACCOUNT, '12345678901234567891')
+  const mLink = (query: string) => `${SITE}/pay/${M}?${query}`
+  afterEach(stopDepositsTry)
+
+  it('is taken bare on both networks by everybody, and asks for nothing', () => {
+    for (const network of ['testnet', 'mainnet'] as const) {
+      expect(readDeposit(M, network)).toMatchObject({ ok: true, network, address: M, kind: 'account', contract: ACCOUNT, id: '12345678901234567891', asset: null, amount: null })
+    }
+    expect(behindAddress(M)).toEqual({ kind: 'account', is: ACCOUNT, id: '12345678901234567891' })
+    expect(behindAddress(W)).toEqual({ kind: 'contract', is: WALLET, id: '104' })
+    expect(readDeposit(M.slice(0, 40))).toBeNull()
+    expect(refusal(`${M.slice(0, -1)}${M.endsWith('A') ? 'B' : 'A'}`)).toBe('This address is not right. Copy the whole of it again.')
+  })
+
+  it('in a pay link says what is asked for, and is handed over whole', () => {
+    const request = read(mLink('n=testnet&asset=USDC&amount=12.5&for=Invoice+104'))
+    expect(request).toMatchObject({ ok: true, address: M, contract: ACCOUNT, kind: 'account', asset: 'USDC', amount: 125_000_000n, note: 'Invoice 104' })
+    expect(readHandOver(new URL(sendPath(request), SITE).searchParams)).toEqual(request)
+    expect(isReturnable(sendPath(request))).toBe(true)
+  })
+
+  // Breaks: a deposit link is paid with real money by somebody who is not in the trial.
+  it('in a pay link for mainnet is for the trial alone, where the other kind is closed', () => {
+    expect(readDeposit(mLink('n=mainnet&asset=XLM&amount=5'), 'mainnet')).toMatchObject({ ok: false })
+    readDepositsTry('?try=mainnet')
+    expect(depositsAreOpen('mainnet')).toBe(true)
+    expect(readDeposit(mLink('n=mainnet&asset=XLM&amount=5'), 'mainnet')).toMatchObject({ ok: true, network: 'mainnet', address: M })
+    expect(readDeposit(W, 'mainnet')).toEqual({ ok: false, reason: CONTRACT_KIND_CLOSED })
+  })
+
+  it('without a network is not from a pay link, and is filled in as any address is', () => {
+    expect(readHandOver(new URLSearchParams({ to: M, asset: 'XLM', amount: '5' }))).toBeNull()
   })
 })

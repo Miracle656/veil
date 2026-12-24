@@ -171,7 +171,8 @@ function DashboardPageContent() {
   const [wordsGone, setWordsGone] = useState(false)
   useEffect(() => setWordsGone(needsWordsAgain()), [])
   const [wordsPutOff, setWordsPutOff] = useState(false)
-  const canMove = setup !== 'reading' && !elsewhere && !wordsGone
+  // While nobody knows, nothing is offered: it could be a wallet of the Veil app. It is read again by itself.
+  const canMove = (setup === 'this-website' || setup === 'not-set-up') && !wordsGone
   // Put away until the amounts change: there is nothing to do about it here, so it is said once.
   const [putAway, setPutAway] = useState<string | null>(null)
   const elsewhereKey = `veil_money_elsewhere_${walletAddress}`
@@ -621,15 +622,17 @@ function DashboardPageContent() {
                   </span>
                   <span className="vw-meta">
                     {tx.deposit && 'From '}
-                    {tx.counterparty.length > 12
+                    {tx.toSelf
+                      ? 'yourself'
+                      : tx.counterparty.length > 12
                       ? tx.counterparty.slice(0, 6) + '…' + tx.counterparty.slice(-6)
                       : tx.counterparty}
                   </span>
                 </span>
-                <Amount className={`font-semibold shrink-0 ${tx.type === 'received' ? 'text-up' : ''}`}>
+                <Amount className={`font-semibold shrink-0 ${tx.type === 'received' && !tx.toSelf ? 'text-up' : ''}`}>
                   {hideAmounts
                     ? '••••'
-                    : (tx.type === 'sent' ? '-' : tx.type === 'received' ? '+' : '') + formatTxAmount(tx.amount) + ' ' + tx.asset}
+                    : (tx.type === 'sent' ? '-' : tx.type === 'received' && !tx.toSelf ? '+' : '') + formatTxAmount(tx.amount) + ' ' + tx.asset}
                 </Amount>
               </Row>
             ))}

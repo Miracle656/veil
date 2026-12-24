@@ -8,7 +8,7 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 const mockLent = jest.fn()
 const mockShares = jest.fn()
@@ -27,6 +27,10 @@ jest.mock('next/navigation', () => {
 })
 jest.mock('../../hooks/useInactivityLock', () => ({ useInactivityLock: () => {} }))
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({}) }))
+/** What the wallet's own address holds, which a merge does not touch. */
+const mockApart: { xlm: number | null; setup: string } = { xlm: 0, setup: 'this-website' }
+jest.mock('../../lib/contractAssets', () => ({ readContractXlm: async () => mockApart.xlm, readContractAssetBalances: async () => [] }))
+jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getWalletSetup: async () => mockApart.setup }))
 const mockSubmit = jest.fn()
 jest.mock('@stellar/stellar-sdk', () => {
   const real = jest.requireActual('@stellar/stellar-sdk')
@@ -61,6 +65,7 @@ beforeEach(() => {
   secret = Keypair.random().secret()
   walletSession.setItem('invisible_wallet_address', 'CWALLET')
   walletSession.setItem('veil_signer_secret', secret)
+  Object.assign(mockApart, { xlm: 0, setup: 'this-website' })
   mockLent.mockResolvedValue([])
   mockSubmit.mockResolvedValue({ hash: 'a'.repeat(64) })
 })
@@ -143,6 +148,30 @@ it('merges when nothing is lent out', async () => {
   expect(walletSession.getItem('veil_signer_secret')).toBeNull()
   expect(walletSession.getItem('invisible_wallet_address')).toBeNull()
   expect(localStorage.getItem('veil_signer_secret_mainnet')).toBe('kept')
+})
+
+// Breaks: "All remaining funds have been sent" is said, and 25 XLM stay in an address that this browser no longer knows.
+it.each([
+  ['this-website', /Move it first, on Home/],
+  ['android-app', /Only the Veil app on your phone can move/],
+])('says what is in the wallet’s own address and stays there (%s)', async (setup, where) => {
+  Object.assign(mockApart, { xlm: 25, setup })
+  await preview()
+  expect(screen.getByRole('note').textContent).toMatch(/^Not part of this: 25 XLM in your wallet’s own address\. That stays there\./)
+  expect(screen.getByRole('note').textContent).toMatch(where)
+  await confirm()
+  screen.getByText('Merge Successful')
+  expect(document.body.textContent).toContain('25 XLM was not part of it and is still in your wallet’s own address: CWALLET')
+  expect(document.body.textContent).not.toMatch(/All remaining funds/)
+})
+
+it('says nothing of it when nothing is there, and that it is not known when it could not be read', async () => {
+  await preview()
+  expect(screen.queryByRole('note')).toBeNull()
+  cleanup()
+  mockApart.xlm = null
+  await preview()
+  expect(screen.getByRole('note').textContent).toContain('could not read whether there is money')
 })
 
 // Breaks: the names somebody gave their deposit addresses are gone for good, without a word before it.

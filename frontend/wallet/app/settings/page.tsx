@@ -12,6 +12,10 @@ import { useInvisibleWallet, createKeypairSigner, type SignerInfo } from '@veil/
 import { ensureWalletDeployed, getDeploymentState } from '@/lib/walletDeployment'
 import { walletConfig } from '@/lib/network'
 import { isMultisigAvailable } from '@/lib/multisigConfig'
+import { ANOTHER_IN_THE_APP, SetUpElsewhere } from '@/components/SetUpElsewhere'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
+import { onlyUsedElsewhere } from '@/lib/depositKind'
+import { isNotFromHere } from '@/lib/walletSetup'
 import { useWalletConnect } from '@/lib/walletConnect'
 import {
   generateMnemonicPhrase,
@@ -29,7 +33,7 @@ import { WholeAddress } from '@/components/ui/Job'
 import { SignerName } from '@/components/SignerName'
 import { bufferToHex } from '@veil/utils'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
-import { isFeePayerPrfDowngrade, getFeePayerDiagnostics } from '@/lib/feePayer'
+import { isFeePayerPrfDowngrade, getFeePayerDiagnostics, peekFeePayerAddress } from '@/lib/feePayer'
 import {
   GUARDIAN_CAN,
   GUARDIAN_CANNOT,
@@ -164,6 +168,14 @@ function ConnectedApps() {
   )
 }
 
+/** Under a row whose page needs an approval of the wallet's contract, when it gives none here. */
+const NOT_HERE = 'Not on this website for your wallet'
+/** While it is not known whether the wallet takes a change from this website. */
+const NOT_KNOWN = {
+  reading: 'Checking your wallet on Stellar…',
+  unknown: 'Stellar did not answer, so Veil cannot say yet whether this works for your wallet. It asks again by itself.',
+} as const
+
 const ANOTHER_WALLET_HERE =
   'Another wallet was opened in this browser since this tab was opened. Close this tab, open Veil again, and make the words there. Nothing was sent.'
 
@@ -172,7 +184,14 @@ const ANOTHER_WALLET_HERE =
 export default function SettingsPage() {
   const router = useRouter()
   const [address, setAddress] = useState<string | null>(null)
+  /** The spending account, as far as this browser knows it. */
+  const [spending, setSpending] = useState<string | null>(null)
   const [section, setSection] = useState<Section>('overview')
+  const setup = useWalletSetup(address)
+  /** The contract takes no change from this website, so none is offered. */
+  const elsewhere = isNotFromHere(setup) ? setup : null
+  /** It does, or will once this website sets it up. No words and no form before that is known. */
+  const fromHere = setup === 'this-website' || setup === 'not-set-up'
   const [status, setStatus] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [prfDowngraded, setPrfDowngraded] = useState(false)
@@ -315,6 +334,7 @@ export default function SettingsPage() {
     const addr = walletSession.getItem('invisible_wallet_address')
     if (!addr) { router.replace('/lock'); return }
     setAddress(addr)
+    setSpending(peekFeePayerAddress())
     // Active network is read from localStorage, so this waits for mount (#672).
     setMultisigAvailable(isMultisigAvailable())
     // Check fee-payer downgrade state so the card can show a warning dot
@@ -501,7 +521,6 @@ export default function SettingsPage() {
     </div>
   )
 
-  const shortAddr = address ? `${address.slice(0, 8)}...${address.slice(-8)}` : '—'
 
   return (
     <div className="wallet-shell">
@@ -529,14 +548,19 @@ export default function SettingsPage() {
         </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {/* Wallet address */}
+              {/* The address of the side menu and of Receive first, and the contract's by its own name. */}
               <div className="card">
-                <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, marginBottom: '0.5rem' }}>
-                  Wallet address
-                </p>
-                <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', wordBreak: 'break-all', color: 'var(--fg)' }}>
-                  {shortAddr}
-                </p>
+                {([['Spending address', spending], ['Your wallet’s own address', address]] as const).map(([name, value]) => value && (
+                  <div key={name} style={{ marginBottom: '0.75rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 60%, transparent)', fontWeight: 500, marginBottom: '0.25rem' }}>
+                      {name}
+                    </p>
+                    <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.875rem', wordBreak: 'break-all', color: 'var(--fg)' }}>
+                      {`${value.slice(0, 8)}...${value.slice(-8)}`}
+                    </p>
+                  </div>
+                ))}
+                {elsewhere && <p className="veil-small">{onlyUsedElsewhere(elsewhere)} Receive with your spending address.</p>}
               </div>
 
               {/* The network: in the computer's side menu too, and here for a phone. */}
@@ -632,7 +656,7 @@ export default function SettingsPage() {
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
                       {prfDowngraded
                         ? 'Made the older way on this device, so it may differ on your other devices'
-                        : 'The account that pays your network fees'}
+                        : 'Holds what you send and swap, and pays the network fees'}
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
@@ -651,7 +675,7 @@ export default function SettingsPage() {
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Guardian recovery</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
-                      Set a trusted account to recover access if you lose your device
+                      {elsewhere ? NOT_HERE : 'Set a trusted account to recover access if you lose your device'}
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
@@ -670,7 +694,7 @@ export default function SettingsPage() {
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Paper backup</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
-                      Generate an offline 12-word recovery phrase for emergencies
+                      {elsewhere ? NOT_HERE : 'Generate an offline 12-word recovery phrase for emergencies'}
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
@@ -877,7 +901,7 @@ export default function SettingsPage() {
                 </p>
                 {signers.length > 0 && (
                   <button className="veil-link" style={{ marginBottom: '0.625rem' }} onClick={() => router.push('/settings/passkeys')}>
-                    Replace or remove one
+                    {elsewhere ? 'See them' : 'Replace or remove one'}
                   </button>
                 )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
@@ -1032,6 +1056,11 @@ export default function SettingsPage() {
               </div>
 
               {/* Nominate / change */}
+              {elsewhere ? (
+                <SetUpElsewhere setup={elsewhere} cannot="a guardian cannot be set on this website" />
+              ) : !fromHere ? (
+                <p role="status" className="veil-small">{setup === 'reading' ? NOT_KNOWN.reading : NOT_KNOWN.unknown}</p>
+              ) : <>
               <div>
                 <label style={{ fontSize: '0.75rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                   {currentGuardian ? 'Change guardian to' : 'Guardian Stellar address'}
@@ -1058,6 +1087,7 @@ export default function SettingsPage() {
               <button className="btn-gold" onClick={handleSetGuardian} disabled={loading}>
                 {loading ? <span className="spinner" /> : currentGuardian ? 'Change guardian' : 'Set guardian'}
               </button>
+              </>}
 
               {/* Acting as someone else's guardian */}
               <div className="card-md" data-testid="act-as-guardian" style={{ marginTop: '1rem' }}>
@@ -1066,7 +1096,7 @@ export default function SettingsPage() {
                 </p>
                 <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.6, marginBottom: '0.75rem' }}>
                   Start a recovery for a wallet that nominated this account
-                  {' '}(<span className="mono" style={{ fontSize: '0.6875rem', userSelect: 'all' }}>{(() => { try { return getSignerKeypair().publicKey() } catch { return 'no session key' } })()}</span>)
+                  {' '}(<span className="mono" style={{ fontSize: '0.6875rem', userSelect: 'all', overflowWrap: 'anywhere' }}>{(() => { try { return getSignerKeypair().publicKey() } catch { return 'no session key' } })()}</span>)
                   {' '}as its guardian. The owner sends you their wallet address and the new public
                   key from their fresh device; the replacement only takes effect after the{' '}
                   {Math.round(GUARDIAN_DELAY_SECONDS / 86_400)}-day waiting period, and they can
@@ -1106,6 +1136,11 @@ export default function SettingsPage() {
             <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', marginBottom: '0.75rem' }}>
               Paper Backup (Recovery Phrase)
             </h2>
+            {elsewhere ? (
+              <SetUpElsewhere setup={elsewhere} cannot="12 words cannot be put on it on this website, and words made here would never open it">
+                {elsewhere === 'android-app' && <p>{ANOTHER_IN_THE_APP}</p>}
+              </SetUpElsewhere>
+            ) : <>
             <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginBottom: '2rem', lineHeight: 1.6 }}>
               Configure a paper backup using a standard BIP-39 12-word recovery phrase.
               This provides a secondary signer to recover your wallet if you lose your device.
@@ -1113,8 +1148,9 @@ export default function SettingsPage() {
             <p style={{ fontSize: '0.875rem', color: 'var(--fg)', marginTop: '-1rem', marginBottom: '2rem', lineHeight: 1.6 }}>
               {WORDS_BRING_BACK}
             </p>
+            </>}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: elsewhere ? '1rem' : undefined }}>
               {status && (
                 <div className="card-md">
                   <p style={{ fontSize: '0.875rem', color: status.includes('success') || status.includes('successful') ? 'var(--up)' : 'var(--muted)' }}>
@@ -1123,7 +1159,7 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              {backupStep === 'initial' && (
+              {backupStep === 'initial' && !elsewhere && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                   <div className="card-md" style={{ borderLeft: '3px solid var(--accent)', paddingLeft: '1rem' }}>
                     <p style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--accent)', marginBottom: '0.5rem' }}>
@@ -1134,9 +1170,10 @@ export default function SettingsPage() {
                       Store the phrase securely offline (e.g., written on paper in a safe).
                     </p>
                   </div>
-                  <button className="btn-gold" onClick={handleGenerateBackup} disabled={loading}>
+                  <button className="btn-gold" onClick={handleGenerateBackup} disabled={loading || !fromHere}>
                     Generate Recovery Phrase
                   </button>
+                  {!fromHere && <p role="status" className="veil-small">{setup === 'reading' ? NOT_KNOWN.reading : NOT_KNOWN.unknown}</p>}
                 </div>
               )}
 
@@ -1209,13 +1246,13 @@ export default function SettingsPage() {
                       </p>
                       <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                         {wordsWork === false
-                          ? 'This browser keeps 12 words, but they are not saved on this wallet. They may belong to another wallet of yours, so keep them. Make new ones for this wallet.'
+                          ? 'This browser keeps 12 words, but they are not saved on this wallet. They may belong to another wallet of yours, so keep them.' + (elsewhere ? '' : ' Make new ones for this wallet.')
                           : keptWords?.publicKey
                             ? reading ? 'Veil is reading this wallet on Stellar.' : 'Veil could not read this wallet on Stellar. Open this page again in a moment.'
                             : 'This browser keeps 12 words, and they may belong to another wallet of yours. Type your passphrase below, and Veil checks them with this wallet.'}
                       </p>
-                      {(wordsWork === false || !keptWords?.publicKey) && (
-                        <button className="veil-btn veil-btn--sm" style={{ marginTop: '0.875rem' }} onClick={handleGenerateBackup} disabled={loading}>
+                      {!elsewhere && (wordsWork === false || !keptWords?.publicKey) && (
+                        <button className="veil-btn veil-btn--sm" style={{ marginTop: '0.875rem' }} onClick={handleGenerateBackup} disabled={loading || !fromHere}>
                           Make 12 words for this wallet
                         </button>
                       )}

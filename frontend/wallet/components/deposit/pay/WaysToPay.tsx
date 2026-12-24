@@ -9,6 +9,7 @@ import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import { useWalletNetwork } from '@/components/defi/OnNetwork'
 import { WholeAddress } from '@/components/ui/Job'
 import { depositAssets, type PayRequest } from '@/lib/depositAddresses'
+import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { sendPath } from '@/lib/depositToPay'
 import { NETWORK_NOT_KEPT_MESSAGE, setActiveNetwork } from '@/lib/network'
 import { hasWalletHere } from '@/lib/walletStorage'
@@ -35,6 +36,23 @@ function CopyButton({ value, children }: { value: string; children: ReactNode })
   )
 }
 
+interface Ways {
+  request: PayRequest
+  missing: bigint | null
+  /** The page knows what came in so far. */
+  known: boolean
+  /** It has looked for a while and does not know yet: it can be paid all the same, with a word about it. */
+  late: boolean
+  /** A payment from here was sent, and it is not known what became of it. */
+  unsure: boolean
+  /** The page is making a payment itself. */
+  busy: boolean
+  /** This browser's own Send paid the address a moment ago, and the page has not seen it come in. */
+  doubt: boolean
+  /** All that was asked for came in: nothing invites anybody to pay it again. */
+  done: boolean
+}
+
 /** The place on the page, for the link under the first button. */
 export const VEIL = 'pay-with-veil'
 
@@ -43,7 +61,7 @@ export const VEIL = 'pay-with-veil'
  * network. Whoever has to unlock a wallet there, or to make one, comes back to
  * the same payment (lib/unlockReturn.ts). Nothing is paid before they sign it.
  */
-function PayWithVeil({ request, missing, known, busy, doubt }: { request: PayRequest; missing: bigint | null; known: boolean; busy: boolean; doubt: boolean }) {
+function PayWithVeil({ request, missing, known, late, unsure, busy, doubt }: Omit<Ways, 'done'>) {
   const [state, setState] = useState<'ready' | 'opening' | 'failed'>('ready')
   // Null until the browser says it: the server cannot know.
   const mine = useWalletNetwork()
@@ -54,6 +72,7 @@ function PayWithVeil({ request, missing, known, busy, doubt }: { request: PayReq
     window.addEventListener('pageshow', again)
     return () => window.removeEventListener('pageshow', again)
   }, [])
+  const { mostAtOnce } = DEPOSIT_NETWORKS[request.network]
   const partly = request.amount !== null && missing !== null && missing > 0n && missing < request.amount
   const send = sendPath(partly ? { ...request, rest: missing } : request)
   return (
@@ -66,7 +85,22 @@ function PayWithVeil({ request, missing, known, busy, doubt }: { request: PayReq
       {moves && request.network === 'testnet' && (
         <p className="veil-small">Your Veil is on mainnet now. This moves it to the test network, and your mainnet wallet stays as it is.</p>
       )}
-      {known && !busy ? (
+      {moves && request.network === 'mainnet' && (
+        <p className="veil-small">Your Veil is on the test network now. This moves it to mainnet, where the money is real.</p>
+      )}
+      {mostAtOnce !== null && (
+        <p className="veil-small">
+          This is new with real money, so Veil pays at most {mostAtOnce} XLM, {mostAtOnce} USDC or {mostAtOnce} EURC at a time. A new wallet is empty: it needs
+          money first, and a little XLM for the fee.
+        </p>
+      )}
+      {!known && late && !unsure && !busy && (
+        <p className="veil-small">
+          <strong>Veil could not check yet whether this was paid already.</strong>{' '}
+          {request.kind !== 'account' && 'For a link that is some days old that can take a few minutes. '}If you paid it before, do not pay it again.
+        </p>
+      )}
+      {(known || late) && !unsure && !busy ? (
         <Link
           href={send}
           prefetch={false}
@@ -95,31 +129,26 @@ function PayWithVeil({ request, missing, known, busy, doubt }: { request: PayReq
 }
 
 /** Every part of it is a known contract, the address that was checked, or digits, so nothing in it can be another command. */
-function commandFor({ network, address, asset }: PayRequest, missing: bigint | null): { command: string; sends: string } {
+function commandFor({ kind, network, address, asset }: PayRequest, missing: bigint | null): { command: string; sends: string } {
   const code = asset ?? 'XLM'
-  const token = depositAssets(network).find((one) => one.code === code)!.contract
+  const token = depositAssets(network).find((one) => one.code === code)!
   const amount = missing ?? SOME[code]
-  const command = [
+  const command = (kind === 'account' ? [
+    `stellar tx new payment --network ${network} --source-account YOUR_KEY`,
+    `--destination ${address}`,
+    `--asset ${token.event}`,
+    `--amount ${amount}`,
+  ] : [
     `stellar contract invoke --network ${network} --source-account YOUR_KEY`,
-    `--id ${token} -- transfer`,
+    `--id ${token.contract} -- transfer`,
     `--from YOUR_KEY --to ${address}`,
     `--amount ${amount}`,
-  ].join(' ')
+  ]).join(' ')
   return { command, sends: money(amount, code) }
 }
 
-export function WaysToPay({ request, missing, known, busy, doubt, done }: {
-  request: PayRequest
-  missing: bigint | null
-  /** The page knows what came in so far. */
-  known: boolean
-  /** The page is making a payment itself. */
-  busy: boolean
-  /** This browser's own Send paid the address a moment ago, and the page has not seen it come in. */
-  doubt: boolean
-  /** All that was asked for came in: nothing invites anybody to pay it again. */
-  done: boolean
-}) {
+export function WaysToPay({ done, ...ways }: Ways) {
+  const { request, missing, known, unsure } = ways
   const { address, network } = request
   const what = (
     <section className="veil-point">
@@ -150,11 +179,17 @@ export function WaysToPay({ request, missing, known, busy, doubt, done }: {
   const { command, sends } = commandFor(request, missing)
   return (
     <>
-      <PayWithVeil request={request} missing={missing} known={known} busy={busy} doubt={doubt} />
+      <PayWithVeil {...ways} />
       <section className="veil-point">
         <h2 className="veil-h2">Pay from another wallet</h2>
         <p className="veil-text">
-          Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull and Albedo cannot yet.
+          {request.kind === 'account'
+            ? `By their own code, Stellar Lab, xBull and Albedo can pay an address like this${network === 'mainnet' && request.asset !== 'USDC' && request.asset !== 'EURC' ? ', and Kraken says that it sends XLM to one' : ''}. Another wallet or an exchange may refuse it.`
+            : 'Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull and Albedo cannot yet.'}
+        </p>
+        <p className="veil-text">
+          {known && !unsure && missing !== null && missing > 0n && request.asset && <><strong>Send exactly {money(missing, request.asset)}.</strong>{' '}</>}
+          Leave the memo empty. If your wallet refuses the address, pay with Veil above, or ask for another way to pay.
         </p>
         <div className="veil-paylink__address">
           <div className="veil-paylink__qr">
@@ -179,9 +214,10 @@ export function WaysToPay({ request, missing, known, busy, doubt, done }: {
       <section className="veil-point">
         <h2 className="veil-h2">Pay from the command line</h2>
         <p className="veil-text">
-          {!known && 'This page does not know yet whether it was paid, so wait for that first. '}
-          This sends {sends}. The command counts in the smallest unit, with 7 decimals, so the number in it is longer. It needs the Stellar command line, version
-          30.0.1 or newer. Write the name of your own key in place of YOUR_KEY, in both places.
+          {(!known || unsure) && 'This page does not know yet whether it was paid, so wait for that first. '}
+          {NETWORK_WORDS[network].command}
+          This sends {sends}. The command counts in the smallest unit, with 7 decimals, so the number in it is longer. It needs the Stellar command line{request.kind === 'account' ? '' : ', version 30.0.1 or newer'}. Write the name of your own
+          key in place of YOUR_KEY{request.kind === 'account' ? '' : ', in both places'}.
         </p>
         <pre className="veil-paylink__command"><code>{command}</code></pre>
         <CopyButton value={command}>Copy command</CopyButton>

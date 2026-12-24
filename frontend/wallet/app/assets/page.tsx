@@ -2,10 +2,12 @@
 
 import { Pending, PendingRows } from '@/components/ui/primitives'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Horizon, Keypair } from '@stellar/stellar-sdk'
 
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { depositAssets } from '@/lib/depositAddresses'
 import { EMPTY_WALLET_MESSAGE, isHorizonNotFound } from '@/lib/horizonError'
 import { getNetwork, getUsdcIssuer } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
@@ -205,6 +207,21 @@ export default function AssetsPage() {
     }
   }, [manualIssuer, server])
 
+  // Another page can open the question for an asset that Veil knows: /assets?add=EURC. Its issuer never comes from the link.
+  const [asked, setAsked] = useState(false)
+  /** They came from the form of a new deposit address, which needs the asset, and go back to it. */
+  const [forAddress, setForAddress] = useState(false)
+  useEffect(() => setForAddress(new URLSearchParams(window.location.search).get('back') === 'address'), [])
+  useEffect(() => {
+    if (asked || loading || unread) return
+    setAsked(true)
+    const code = new URLSearchParams(window.location.search).get('add')
+    const known = depositAssets(network.name).find((asset) => asset.code === code && asset.event !== 'native')
+    if (!known) return
+    const issuer = known.event.split(':')[1]
+    if (!hasTrustline(balances, known.code, issuer)) setPendingAsset({ code: known.code, issuer })
+  }, [asked, loading, unread, balances])
+
   const submitChangeTrust = useCallback(
     async (code: string, issuer: string, remove: boolean) => {
       setStatus({ kind: 'busy', message: remove ? `Removing trustline and reclaiming ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` : `Adding trustline and locking ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` })
@@ -340,6 +357,9 @@ export default function AssetsPage() {
             }}
           >
             <p style={{ fontSize: '0.875rem', color: 'var(--fg)' }}>{status.message}</p>
+            {status.kind === 'success' && forAddress && (
+              <p style={{ marginTop: '0.75rem' }}><Link href="/receive/addresses" className="veil-btn veil-btn--sm">Back to your deposit address</Link></p>
+            )}
           </div>
         )}
 

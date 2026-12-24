@@ -70,7 +70,7 @@ around" starts it again. The switch is merged for the web
 | [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
 | [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
 | [Yield router](docs/YIELD_ROUTER.md) | Medium | Built on testnet: test USDC in two Blend pools and a DeFindex vault, side by side, each label with its read. A move is two transactions, approved with the passkey once. Built for mainnet too, lending 1 to 100 USDC a deposit through Blend's Fixed v2.1 pool, on Yield and on Earn, and closed to the public there for now. Taking money out is always open. Tried with real money on 22 December 2026 with 1 USDC, in and out again; not tried: a part taken out, a move, a deposit from Earn, or a larger amount | `/yield` |
-| [One contract, a million deposit addresses](#deposit-addresses) | Spicy | Done on testnet: a wallet hands out an address for each customer or invoice, and says which one was paid. The one contract is the person's own wallet, so Veil holds nobody's money. Closed on mainnet for now | `/receive/addresses` |
+| [One contract, a million deposit addresses](#deposit-addresses) | Spicy | Done on testnet: a wallet hands out an address for each customer or invoice, and says which one was paid. The one contract is the person's own wallet, so Veil holds nobody's money. Closed to the public on mainnet for now | `/receive/addresses` |
 | [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, BTC and ETH, on testnet. Perps already run on Stellar mainnet | `/perps` |
 | [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
 | [The other seven](#not-started) | | Not started | |
@@ -451,6 +451,10 @@ Since Protocol 30 a contract can have 2^64 addresses (W…, CAP-84), and a Veil
 wallet is a contract. So the "one contract" here is **the person's own wallet**: the
 money lands in it, and nothing is deployed. One shared Veil contract would make
 Veil hold other people's money, so we did not build that.
+
+**A wallet that the Android app set up** gets the same thing on its spending account (M…,
+CAP-27), because this website cannot move money out of that wallet's contract. The page
+decides which kind it is, and what an M address is paid can be used at once.
 
 **No wallet?** Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6397499)
 and press **Pay with test money**. It takes about 15 seconds. It asks for no set
