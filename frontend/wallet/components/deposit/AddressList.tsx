@@ -8,7 +8,7 @@ import type { SortedDeposits } from '@/lib/muxedDeposits'
 import type { WalletSetup } from '@/lib/walletSetup'
 
 import { OpenAddress } from './OpenAddress'
-import { asksFor, cameInFigure, standing } from './words'
+import { asksFor, cameInFigure, isPaid, money, standing } from './words'
 
 function Item({ wallet, spending, setup, address, cameIn, open, focus, onOpen, onChanged, onTakenOff }: SortedDeposits['addresses'][number] & {
   wallet: string
@@ -36,7 +36,7 @@ function Item({ wallet, spending, setup, address, cameIn, open, focus, onOpen, o
           <span className="veil-depo-row__in">
             <span className="veil-words">
               <strong id={`${part}-name`}>{address.name}</strong>
-              <small>{asksFor(address)}</small>
+              <small>{isPaid(address, cameIn) ? `Asked for ${money(address.amount, address.asset)}` : asksFor(address)}</small>
               {only && <small>{only}</small>}
             </span>
             <span className="veil-depo-row__end">

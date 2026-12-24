@@ -1,6 +1,6 @@
 /** What the owner's screen (app/receive/addresses) and the payer's page (app/pay) say of an address and of what came in for it. */
 import { formatTxAmount } from '@/lib/formatTxAmount'
-import { DEPOSIT_ASSETS, type AskedFor } from '@/lib/depositAddresses'
+import { DEPOSIT_ASSETS, type AskedFor, type DepositAsset } from '@/lib/depositAddresses'
 import type { AddressKind } from '@/lib/depositKind'
 import type { CameIn } from '@/lib/muxedDeposits'
 import { formatUnits } from '@/lib/yield/units'
@@ -29,6 +29,10 @@ export const cameInFigure = ({ totals }: CameIn): string => eachOf(totals).join(
 /** The same in a sentence: "5 XLM and 2 USDC". */
 export const moneyOf = (totals: CameIn['totals']): string => listOf(eachOf(totals), 'and')
 
+/** All that was asked for came in, or more. An address with no set amount is never done: it is made to be paid again. */
+export const isPaid = <A extends AskedFor>(asked: A, { state }: CameIn): asked is A & { asset: DepositAsset; amount: bigint } =>
+  asked.asset !== null && asked.amount !== null && (state === 'paid' || state === 'over')
+
 /** What an address asks its payer for. An account takes what it was told to hold, and nothing else. */
 export function asksFor({ asset, amount, kind }: AskedFor & { kind?: AddressKind }): string {
   if (!asset) return kind === 'account' ? 'Any amount of XLM, or of another asset it can hold' : 'Any amount, in any asset'
@@ -43,12 +47,10 @@ export function standing({ amount }: AskedFor, { state }: CameIn): { word: strin
   return { word: amount === null ? 'Came in' : 'Paid', tone: 'up' }
 }
 
-/** The same in a sentence, with the amounts. */
+/** The same in a sentence, with the amounts, for one that can still be paid. One that is paid has a receipt instead. */
 export function standingInFull({ asset, amount }: AskedFor, { state, totals }: CameIn): string {
   if (asset === null || amount === null) return state === 'waiting' ? 'Nothing came in yet' : `${moneyOf(totals)} came in so far`
-  const came = totals[asset] ?? 0n
   if (state === 'waiting') return `Waiting for ${money(amount, asset)}`
-  if (state === 'part') return `${money(came, asset)} came in, ${money(amount - came, asset)} still to come`
-  if (state === 'over') return `${money(came, asset)} came in, ${money(came - amount, asset)} more than you asked for`
-  return `${money(came, asset)} came in, all you asked for`
+  const came = totals[asset] ?? 0n
+  return `${money(came, asset)} came in, ${money(amount - came, asset)} still to come`
 }

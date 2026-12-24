@@ -261,7 +261,7 @@ export function PayState({ request, payments, test, sent }: {
           <Stage is={done ? 'done' : 'check'} title={open ? 'Came in so far' : 'Paid'} amount={one && figure(one[1])} unit={one?.[0]} go={open && pay}>
             {more > 0n && <p className="veil-text">That is {money(more, request.asset!)} more than was asked for.</p>}
             {open && <p className="veil-text">{done && 'Your test payment came in. '}This address can be paid again.</p>}
-            <CameInList deposits={deposits} network={request.network} own={own} summed />
+            <CameInList deposits={deposits} network={request.network} own={own} summed dated={!open} />
             <Asked request={request} />
             {small}
             {open && old}
@@ -288,8 +288,9 @@ export function PayState({ request, payments, test, sent }: {
         name: 'part',
         said: `Part paid. ${rest} is still to come.`,
         part: (
-          <Stage is="check" title="Part paid" amount={figure(came)} unit={request.asset!} go={pay}>
+          <Stage is="check" title="Part paid" amount={figure(came)} unit={request.asset!} go={checked && pay}>
             <p className="veil-text">{rest} of {money(request.amount!, request.asset!)} is still to come.</p>
+            {!checked && <p className="veil-text">This page is still looking, so more may have come in.</p>}
             <CameInList deposits={deposits} network={request.network} own={own} summed />
             <Asked request={request} />
             {small}
