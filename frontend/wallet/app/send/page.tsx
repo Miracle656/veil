@@ -1241,7 +1241,7 @@ function SendPage() {
           {wallet && paidWallet.is !== 'ready' && <PayeeNote is={paidWallet.is} again={paidWallet.again} />}
           {account && ownAccount && <p className="veil-error mt-2">{PAYS_ITSELF}</p>}
           {account && !ownAccount && <AccountNote reading={paidAccount.is === 'reading'} unknown={paidAccount.is !== 'reading' && paidAccount.is?.is === 'unknown'} why={accountWhy} again={paidAccount.again} />}
-          {memoGone && <p className="veil-hint" role="status">The memo was taken out. This address has a number in it that says who paid, so it needs none.</p>}
+          {memoGone && <p className="veil-hint" role="status">The memo you typed was taken out.</p>}
           {deposit?.ok && paysTo?.kind === 'account' && !ownAccount && (
             <NumberedTo to={paysTo} contact={behind} deposit={asDeposit} />
           )}

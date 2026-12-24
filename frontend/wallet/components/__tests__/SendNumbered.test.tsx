@@ -178,7 +178,7 @@ describe('an M address', () => {
     await type(to(), FRIEND)
     await type(field(/^Memo/), 'order 7')
     await type(to(), M)
-    await waitFor(() => expect(text()).toContain('The memo was taken out.'))
+    await waitFor(() => expect(text()).toContain('The memo you typed was taken out.'))
     await pay()
     expect(screen.queryByText('Memo')).toBeNull()
     await confirm()
