@@ -101,13 +101,24 @@ describe('forwardWithFailover', () => {
 
 describe('a provider that hangs', () => {
   // Breaks: the browser gives up on the proxy before the proxy has asked the second provider, so the others are of no use.
-  it.each(['getLedgerEntries', 'simulateTransaction', 'sendTransaction', 'getEvents'])('is left in time for the next one to answer %s', (method) => {
+  it.each(['getLedgerEntries', 'simulateTransaction', 'getEvents'])('is left in time for the next one to answer %s', (method) => {
     expect(ANSWER_LIMIT_MS - answerLimitMs({ method })).toBeGreaterThanOrEqual(3_000)
   })
 
   // Breaks: a payment that a slow provider has taken goes to a second one too, which refuses it, and somebody reads that nothing was sent.
-  it('is not left early while it may have taken what was sent', () => {
-    expect(answerLimitMs({ method: 'sendTransaction' })).toBeGreaterThan(10_000)
+  // The Android app and the SDK do not look it up then, so this is no shorter than it always was.
+  it('has 20 seconds while it may have taken what was sent', () => {
+    expect(answerLimitMs({ method: 'sendTransaction' })).toBe(20_000)
+    expect(answerLimitMs([{ method: 'getEvents' }, { method: 'sendTransaction' }])).toBe(20_000)
+  })
+
+  // Breaks: on a day when every provider is slow, each one is left just before it answers, and nobody is asked after the last.
+  it('has 20 seconds when there is no other to ask after it', async () => {
+    const limits = jest.spyOn(AbortSignal, 'timeout')
+    const fetchImpl = jest.fn().mockRejectedValueOnce(new Error('timed out')).mockResolvedValueOnce(reply(200, { result: {} }))
+    await forwardWithFailover(['a', 'b'], '{}', fetchImpl, answerLimitMs({ method: 'simulateTransaction' }))
+    expect(limits.mock.calls).toEqual([[6_000], [20_000]])
+    limits.mockRestore()
   })
 
   // Breaks: a search through many ledgers, which a provider works on for up to 10 seconds, is broken off half way.

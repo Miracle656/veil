@@ -127,8 +127,9 @@ in its two places. There is no memo, and no Veil fee.
 down in this browser just before it is sent. While nobody knows what became of it, Send
 and the pay page say so, link to it, and do not offer to pay that address again. They look
 it up until it is in a ledger, or until its 90 seconds are over by the network's own
-clock. When a link asks for an amount, Send also looks once whether it came in already.
-It says "This was paid already", or fills in the rest alone.
+clock. When another tab pays the address while a payment stands on the check, or while it is
+being approved, the second one is not sent. When a link asks for an amount, Send also looks
+once whether it came in already. It says "This was paid already", or fills in the rest alone.
 
 **The fee, on testnet.** A payment costs the payer 0.0007 to 0.0163 XLM in the runs below. But what is
 signed allows about 10.1 XLM. What a contract stores on testnet can cost more by the time
@@ -200,7 +201,9 @@ They were signed with a key that never held anything, and never sent.
 ### When a provider does not answer
 
 - The site's proxy (`/api/rpc/mainnet`) leaves a provider that does not answer after 6
-  seconds, or 12 for events and for what is sent, and asks the next. The browser waits 15 for all of it.
+  seconds, or 12 for events, and asks the next. The page waits 15 for all of it. The last
+  provider has 20 seconds, and so has each one for what is sent, as it always was: the next
+  could refuse what a slow one has taken.
 - **A lost answer is not a refusal.** When a try to send got no answer and the next one is
   refused, the first may have been taken. The proxy says so in a header when it happened
   behind it. The payment is then looked up until its time is over by the network's own clock,

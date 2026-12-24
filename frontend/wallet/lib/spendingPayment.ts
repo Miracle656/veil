@@ -14,7 +14,7 @@ import { Asset, Horizon, Keypair, Operation, StrKey, Transaction, TransactionBui
 import { inclusionFee } from '@veil/sdk'
 
 import { DEPOSIT_NETWORKS } from './depositNetworks'
-import { ONE_IN_DOUBT, inDoubt, rememberPaid, settlePaid } from './depositsPaid'
+import { ONE_IN_DOUBT, ONE_MEANWHILE, inDoubt, paidMeanwhile, rememberPaid, settlePaid } from './depositsPaid'
 import { isHorizonNotFound, loadPayingAccount } from './horizonError'
 import { NETWORKS, type VeilNetworkName } from './network'
 import type { PlatformFee } from './platformFee'
@@ -166,6 +166,8 @@ export interface SpendingPayment {
   key: Keypair
   /** Veil's own fee as it was shown, or null. */
   veilFee: PlatformFee | null
+  /** The hashes of the payments to this address that had gone through when this one was approved. */
+  known: readonly string[]
   /** Told the hash just before it is sent: from then on it may go through. */
   onSending: (hash: string) => void
 }
@@ -175,7 +177,7 @@ export interface SpendingPayment {
  * it is in a ledger. Throws an UnconfirmedTransactionError when it may still go
  * through, and otherwise what a person can read, or Horizon's own error.
  */
-export async function paySpendingAddress({ network, address, asset, amount, key, veilFee, onSending }: SpendingPayment): Promise<string> {
+export async function paySpendingAddress({ network, address, asset, amount, key, veilFee, known, onSending }: SpendingPayment): Promise<string> {
   const { passphrase, name } = DEPOSIT_NETWORKS[network]
   const to = decodeSpendingAddress(address)
   if (!to) throw new Error('This address is not right. Nothing was paid.')
@@ -208,6 +210,7 @@ export async function paySpendingAddress({ network, address, asset, amount, key,
     const hash = await submitClassic(server, tx, (itsHash) => {
       // The last thing before it goes: another tab may have sent one since this one was opened.
       if (inDoubt(address, network)) throw new Error(ONE_IN_DOUBT)
+      if (paidMeanwhile(address, network, known)) throw new Error(ONE_MEANWHILE)
       rememberPaid({ network, address, asset: asset.code, amount, hash: itsHash, until: Number(tx.timeBounds!.maxTime) })
       sent = itsHash
       onSending(itsHash)

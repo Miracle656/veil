@@ -12,7 +12,7 @@ import { useContacts } from '@/components/useContacts'
 import { useAlreadyPaid, useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { useAccountToPay } from '@/hooks/useAccountToPay'
 import { useDepositPayee } from '@/hooks/useDepositPayee'
-import { AccountNote, AskedRows, Careful, DepositElsewhere, DepositTo, JustPaid, NumberedTo, PayeeNote, WhoseAccount, WhoseWallet } from '@/components/deposit/SendTo'
+import { AccountNote, AskedRows, Careful, DepositElsewhere, DepositTo, JustPaid, NumberedTo, OnItsWay, PayeeNote, WhoseAccount, WhoseWallet } from '@/components/deposit/SendTo'
 import { figure } from '@/components/deposit/words'
 import { ArrowUpRight, ChevronDown } from 'lucide-react'
 import { useState, useEffect, useMemo, useRef } from 'react'
@@ -861,14 +861,15 @@ function SendPage() {
 
       if (reviewed) {
         const { to: { network: on, address }, asset, amount: units } = reviewed
-        const payment = { network: on, address, amount: units, key: feePayerKp, onSending: sending }
+        const known = paidBefore.filter(({ is }) => is === 'landed').map(({ hash }) => hash)
+        const payment = { network: on, address, amount: units, key: feePayerKp, known, onSending: sending }
         let hash: string
         if (behindAddress(address)?.kind === 'account') {
           hash = await paySpendingAddress({ ...payment, asset, veilFee: veilFee ?? null })
         } else {
-          const known = asDepositAsset(asset, on)
-          if (!known) throw new Error('A deposit address cannot be paid in this asset. Nothing was paid.')
-          hash = await payDepositAddress({ ...payment, asset: known })
+          const takes = asDepositAsset(asset, on)
+          if (!takes) throw new Error('A deposit address cannot be paid in this asset. Nothing was paid.')
+          hash = await payDepositAddress({ ...payment, asset: takes })
         }
         setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
@@ -968,7 +969,7 @@ function SendPage() {
       // failed with status code 400". The reason is in the response body.
       const why = horizonErrorMessage(err) ?? passkeyErrorMessage(err)
       // With a deposit address nothing was sent before this, or the payment's own words say what became of it.
-      setErrorMsg(reviewed && !/nothing (was|moved)/i.test(why) ? `${why} Nothing was paid.` : why)
+      setErrorMsg(reviewed && !/nothing (more )?(was|moved)/i.test(why) ? `${why} Nothing was paid.` : why)
       setStep('error')
     } finally {
       sendingNow.current = false
@@ -1326,7 +1327,7 @@ function SendPage() {
       unit={code}
       go={
         <>
-          <button type="button" className="btn-gold" onClick={handleSend} disabled={veilFee === undefined}>
+          <button type="button" className="btn-gold" onClick={handleSend} disabled={veilFee === undefined || (paying !== null && doubt !== null)}>
             Confirm &amp; sign
           </button>
           <button type="button" className="btn-ghost" onClick={() => setStep('form')}>
@@ -1384,7 +1385,7 @@ function SendPage() {
           </div>
         )}
       </dl>
-      {paying && <JustPaid paid={justPaid} />}
+      {paying && (doubt ? <OnItsWay doubt={doubt} /> : <JustPaid paid={justPaid} />)}
       {paying && <Careful asked={paying.asked} already={already} pays={paying} />}
       {paying && setAside > 0 && (
         <p className="veil-hint">
