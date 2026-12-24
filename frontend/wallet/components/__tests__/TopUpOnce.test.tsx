@@ -31,7 +31,12 @@ jest.mock('../../lib/allowances', () => ({
   ...jest.requireActual('../../lib/allowances'),
   fetchAllowances: async () => [{ amount: 50_000_000n, expiry: null, status: 'active' }],
 }))
-const horizon = { loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn() }
+/** What Horizon was asked, in order. */
+const asked: string[] = []
+const horizon = {
+  loadAccount: jest.fn(), checkMemoRequired: async () => {}, submitTransaction: jest.fn(),
+  transactions: () => ({ transaction: (hash: string) => ({ call: async () => { asked.push(`has ${hash}`) } }) }),
+}
 jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return { ...actual, Horizon: { ...actual.Horizon, Server: jest.fn(() => horizon) } }
@@ -65,7 +70,8 @@ beforeEach(() => {
   ])
   mockPayBill.mockResolvedValue({ id: 'order-0001', wallet: SHOP })
   mockDraw.mockResolvedValue('ab'.repeat(32))
-  horizon.loadAccount.mockImplementation(async () => Object.assign(new Account(spending.publicKey(), '1'), {
+  asked.length = 0
+  horizon.loadAccount.mockImplementation(async () => asked.push('account') && Object.assign(new Account(spending.publicKey(), '1'), {
     balances: [
       { asset_type: 'native', balance: '50.0000000', selling_liabilities: '0', buying_liabilities: '0' },
       { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: getUsdcIssuer(), balance: '5.0000000', limit: '1000' },
@@ -81,6 +87,9 @@ it('pays one that is due, and counts the next from now', async () => {
   await screen.findByText(/^Paid ₦100/)
   expect(plan()).toMatchObject({ lastOrderId: 'order-0001' })
   expect(plan().lastProblem).toBeUndefined()
+  // Breaks: the payment is built from the account as it was before the draw, and Stellar refuses it.
+  expect(asked.slice(asked.indexOf(`has ${'ab'.repeat(32)}`))).toEqual([`has ${'ab'.repeat(32)}`, 'account'])
+  expect(asked).toContain(`has ${'ab'.repeat(32)}`)
 })
 
 // Breaks: a payment that may have gone through is called failed, and made again the next day.

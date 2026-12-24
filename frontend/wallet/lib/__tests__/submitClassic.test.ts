@@ -5,7 +5,7 @@
  */
 import { Account, AccountRequiresMemoError, Asset, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk'
 
-import { MEMO_CHECK_FAILED_MESSAGE, NEEDS_MEMO_MESSAGE, submitClassic } from '../submitClassic'
+import { MEMO_CHECK_FAILED_MESSAGE, NEEDS_MEMO_MESSAGE, NOT_TAKEN_MESSAGE, submitClassic } from '../submitClassic'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 
 const payer = Keypair.random()
@@ -20,9 +20,16 @@ it('gives the hash of one that went through', async () => {
   expect(await submitClassic({ checkMemoRequired: async () => {}, submitTransaction: async () => ({ hash: 'ab' }) }, tx)).toBe('ab')
 })
 
-it.each([400, 429])('passes on a refusal as it came: %s', async (code) => {
-  const err = status(code)
-  expect(await answers(err)).toBe(err)
+// Breaks: a screen shows "Request failed with status code 400", which tells nobody what is so or what to do.
+it.each([
+  [400, { extras: { result_codes: { transaction: 'tx_bad_seq' } } }, /^Something else was sent from this account at the same moment\. Try again\.$/],
+  [429, undefined, NOT_TAKEN_MESSAGE],
+])('says a refusal in words, and keeps what Horizon answered: %s', async (code, data, words) => {
+  const response = { status: code, data }
+  const caught = await answers(Object.assign(new Error(`Request failed with status code ${code}`), { response }))
+  expect(caught).not.toBeInstanceOf(UnconfirmedTransactionError)
+  expect((caught as Error).message).toEqual(typeof words === 'string' ? words : expect.stringMatching(words))
+  expect(caught).toMatchObject({ response })
 })
 
 // Breaks: a payment that may have been made is called failed, and made again.
