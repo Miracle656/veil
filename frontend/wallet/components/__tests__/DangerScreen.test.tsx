@@ -157,7 +157,7 @@ it.each([
 ])('says what is in the wallet’s own address and stays there (%s)', async (setup, where) => {
   Object.assign(mockApart, { xlm: 25, setup })
   await preview()
-  expect(screen.getByRole('note').textContent).toMatch(/^25 XLM in your wallet’s own address is not part of this/)
+  expect(screen.getByRole('note').textContent).toMatch(/^Not part of this: 25 XLM in your wallet’s own address\. That stays there\./)
   expect(screen.getByRole('note').textContent).toMatch(where)
   await confirm()
   screen.getByText('Merge Successful')

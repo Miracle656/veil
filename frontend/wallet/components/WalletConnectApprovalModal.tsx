@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { TransactionBuilder } from '@stellar/stellar-sdk'
+import { SetUpElsewhere } from '@/components/SetUpElsewhere'
+import { useSessionWallet } from '@/hooks/useSessionWallet'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import {
   getWalletConnectClient,
@@ -9,6 +12,7 @@ import {
   handleSignXdrRequest,
 } from '@/lib/walletConnect'
 import { getNetwork } from '@/lib/network'
+import { isNotFromHere } from '@/lib/walletSetup'
 
 type ParsedRequestDetails = {
   operationType: 'payment' | 'contract' | 'unknown'
@@ -89,6 +93,10 @@ export function WalletConnectApprovalModal() {
   const [request, setRequest] = useState<any | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const wallet = useSessionWallet()
+  // Before the passkey: only the wallet's own contract approves for an app, and it may take no approval from this website.
+  const setup = useWalletSetup(isOpen ? wallet : null)
+  const elsewhere = isNotFromHere(setup) ? setup : null
 
   useEffect(() => {
     void getWalletConnectClient().catch(() => {})
@@ -273,10 +281,18 @@ export function WalletConnectApprovalModal() {
           )}
         </div>
 
+        {elsewhere && (
+          <div style={{ marginBottom: '1rem' }}>
+            <SetUpElsewhere setup={elsewhere} cannot="this cannot be approved on this website" />
+          </div>
+        )}
+
         <div style={{ display: 'grid', gap: '0.625rem' }}>
-          <button className="btn-gold" onClick={handleApprove} disabled={isSubmitting}>
-            {isSubmitting ? 'Approving...' : 'Approve'}
-          </button>
+          {!elsewhere && (
+            <button className="btn-gold" onClick={handleApprove} disabled={isSubmitting || (wallet !== null && setup === 'reading')}>
+              {isSubmitting ? 'Approving...' : 'Approve'}
+            </button>
+          )}
           <button className="btn-ghost" onClick={handleReject} disabled={isSubmitting}>
             Reject
           </button>

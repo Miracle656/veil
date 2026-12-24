@@ -12,7 +12,7 @@ import { useInvisibleWallet, createKeypairSigner, type SignerInfo } from '@veil/
 import { ensureWalletDeployed, getDeploymentState } from '@/lib/walletDeployment'
 import { walletConfig } from '@/lib/network'
 import { isMultisigAvailable } from '@/lib/multisigConfig'
-import { SetUpElsewhere } from '@/components/SetUpElsewhere'
+import { ANOTHER_IN_THE_APP, SetUpElsewhere } from '@/components/SetUpElsewhere'
 import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { onlyUsedElsewhere } from '@/lib/depositKind'
 import { isNotFromHere } from '@/lib/walletSetup'
@@ -168,6 +168,8 @@ function ConnectedApps() {
   )
 }
 
+/** Under a row whose page needs an approval of the wallet's contract, when it gives none here. */
+const NOT_HERE = 'Not on this website for your wallet'
 /** While it is not known whether the wallet takes a change from this website. */
 const NOT_KNOWN = {
   reading: 'Checking your wallet on Stellar…',
@@ -673,7 +675,7 @@ export default function SettingsPage() {
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Guardian recovery</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
-                      Set a trusted account to recover access if you lose your device
+                      {elsewhere ? NOT_HERE : 'Set a trusted account to recover access if you lose your device'}
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
@@ -692,7 +694,7 @@ export default function SettingsPage() {
                   <div>
                     <p style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Paper backup</p>
                     <p style={{ fontSize: '0.8125rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginTop: '0.25rem' }}>
-                      Generate an offline 12-word recovery phrase for emergencies
+                      {elsewhere ? NOT_HERE : 'Generate an offline 12-word recovery phrase for emergencies'}
                     </p>
                   </div>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
@@ -1136,7 +1138,7 @@ export default function SettingsPage() {
             </h2>
             {elsewhere ? (
               <SetUpElsewhere setup={elsewhere} cannot="12 words cannot be put on it on this website, and words made here would never open it">
-                {elsewhere === 'android-app' && <p>For another way back in, add a second passkey in the Veil app: Settings, then Passkeys.</p>}
+                {elsewhere === 'android-app' && <p>{ANOTHER_IN_THE_APP}</p>}
               </SetUpElsewhere>
             ) : <>
             <p style={{ fontSize: '0.875rem', color: 'color-mix(in srgb, var(--fg) 40%, transparent)', marginBottom: '2rem', lineHeight: 1.6 }}>

@@ -2,6 +2,7 @@
  * One deposit address in full: how it stands, the QR and the whole address to
  * give away, what came in and from whom, and its name and place on the list.
  */
+import Link from 'next/link'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { ArrowUpRight, Check, Copy, Download, Link2, Share } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
@@ -106,11 +107,16 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
   const notOurs = address.kind === 'account' && spending !== null && spending !== address.on
   const finished = address.amount !== null && (cameIn.state === 'paid' || cameIn.state === 'over')
   const stands = <p className="veil-h2">{standingInFull(address, cameIn)}</p>
+  /** For what is in the wallet's own address, when this website can move it out. */
+  const toUse = address.kind === 'contract' && (setup === 'this-website' || setup === 'not-set-up') && (
+    <p>It came in to your wallet’s own address. To use it, move it to your spending account on <Link href="/dashboard" className="veil-inline">Home</Link>.</p>
+  )
   const came = cameIn.deposits.length > 0 && (
     <section aria-labelledby={`${id}-in`} className="veil-depo-open__part">
       {finished && stands}
       <h3 id={`${id}-in`} className="veil-h3">What came in</h3>
       <CameInList deposits={cameIn.deposits} network={network} all summed={finished} />
+      {toUse}
     </section>
   )
 
@@ -193,6 +199,7 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
           <h3 id={`${id}-others`} className="veil-h3">Came in, but not in {address.asset}</h3>
           <p className="veil-small">This came in too. It does not count toward what you asked for.</p>
           <CameInList deposits={cameIn.others} network={network} all />
+          {!came && toUse}
         </section>
       )}
 

@@ -8,7 +8,7 @@ import { ChevronLeft, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { useInvisibleWallet, createKeypairSigner, type SignerInfo } from '@veil/sdk'
 import { walletConfig } from '@/lib/network'
 import { ensureWalletDeployed, getDeploymentState } from '@/lib/walletDeployment'
-import { SetUpElsewhere } from '@/components/SetUpElsewhere'
+import { ANOTHER_IN_THE_APP, SetUpElsewhere } from '@/components/SetUpElsewhere'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { SignerName, signerKind } from '@/components/SignerName'
@@ -177,7 +177,7 @@ export default function PasskeysPage() {
         </div>
 
         <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
-          Each passkey is a separate device credential. A second passkey, on another laptop, a phone or a security key, lets you back in if one device is lost.{!elsewhere && <> It is added to this same wallet: your address{byWords ? ' stays as it is' : <>, this browser&apos;s passkey and your spending account stay as they are</>}.</>}{setup === 'this-website' && ' The wallet accepts passkeys from this website only, so the Veil mobile app cannot sign for it.'}
+          Each passkey is a separate device credential. A second passkey, on another laptop, a phone or a security key, opens your wallet’s own address (C…) if one device is lost. It does not open your spending account (G…), which stays with the {byWords ? '12 words' : 'passkey or the browser'} you use now.{!elsewhere && <> It is added to this same wallet: your address{byWords ? ' stays as it is' : <>, this browser&apos;s passkey and your spending account stay as they are</>}.</>}{setup === 'this-website' && ' The wallet accepts passkeys from this website only, so the Veil mobile app cannot sign for it.'}
         </p>
 
         {/* A new passkey opens the wallet, and with it another spending account than the words do. */}
@@ -323,7 +323,7 @@ export default function PasskeysPage() {
 
         {elsewhere ? (
           <SetUpElsewhere setup={elsewhere} cannot="passkeys cannot be added or removed on this website">
-            {elsewhere === 'android-app' && <p>To add a second one, open the Veil app: Settings, then Passkeys.</p>}
+            {elsewhere === 'android-app' && <p>{ANOTHER_IN_THE_APP}</p>}
           </SetUpElsewhere>
         ) : <>
         <button

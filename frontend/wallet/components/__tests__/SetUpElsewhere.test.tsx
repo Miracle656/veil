@@ -107,6 +107,28 @@ it('Paper backup makes no words before the wallet was read, and does for a walle
   expect((screen.getByRole('button', { name: 'Generate Recovery Phrase' }) as HTMLButtonElement).disabled).toBe(false)
 })
 
+// Breaks: a second passkey is taken for a way back to the money that came in.
+it('says of a second passkey that it opens the wallet’s own address, and not the spending account', async () => {
+  await openSection(/^Paper backup/)
+  expect(text()).toContain('It opens your wallet’s own address, and not your spending account.')
+  cleanup()
+  render(<PasskeysPage />)
+  await waitFor(() => expect(text()).toContain('It opens your wallet’s own address, and not your spending account.'))
+  expect(text()).toContain('It does not open your spending account (G…)')
+  expect(text()).not.toMatch(/back in/)
+})
+
+it('Settings promises no guardian and no words that their page then refuses', async () => {
+  render(<SettingsPage />)
+  await settle()
+  for (const name of [/^Guardian recovery/, /^Paper backup/]) expect(screen.getByRole('button', { name }).textContent).toContain('Not on this website for your wallet')
+  cleanup()
+  mockSetup = 'this-website'
+  render(<SettingsPage />)
+  await settle()
+  expect(screen.getByRole('button', { name: /^Paper backup/ }).textContent).toContain('Generate an offline 12-word recovery phrase for emergencies')
+})
+
 it.each(ELSEWHERE)('Guardian recovery has no form (%s)', async (setup) => {
   mockSetup = setup
   await openSection(/^Guardian recovery/)

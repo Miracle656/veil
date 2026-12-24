@@ -527,7 +527,7 @@ export default function DangerPage() {
                     'Veil could not read whether there is money in your wallet’s own address (C…). If there is, it is not part of this and stays there.'
                   ) : (
                     <>
-                      <strong>{apart} in your wallet’s own address is not part of this.</strong> It stays there.{' '}
+                      <strong>Not part of this: {apart} in your wallet’s own address.</strong> That stays there.{' '}
                       {onlyUsedElsewhere(setup) ?? ((setup === 'this-website' || setup === 'not-set-up') && <>Move it first, on <Link href="/dashboard" className="veil-inline">Home</Link>.</>)}
                     </>
                   )}
