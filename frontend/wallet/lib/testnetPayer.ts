@@ -24,6 +24,15 @@ const QUIET_MS = 60_000
 let quietUntil = 0
 
 /**
+ * The network did not take a transaction because another of Veil's servers sent
+ * one from the same account just now: it keeps one of an account waiting at a
+ * time, and each needs the next number. Nothing was sent, and it can be sent
+ * again a few seconds later with the number that is next then.
+ */
+export const notItsTurn = (sent: rpc.Api.SendTransactionResponse): boolean =>
+  sent.status === 'TRY_AGAIN_LATER' || (sent.status === 'ERROR' && sent.errorResult?.result().switch().name === 'txBadSeq')
+
+/**
  * Fills `account` up from Friendbot when it runs low. Friendbot sends 10,000
  * XLM to an account that has less than that, whether it is new or not, and
  * answers 400 to one that has more. Waits for the money. Never throws: with

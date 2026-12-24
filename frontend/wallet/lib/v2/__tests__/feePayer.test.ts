@@ -3,7 +3,7 @@
  */
 
 /** What Veil's fee payer pays for once a call is simulated, and what it counts when sending goes wrong. */
-import { Account, Address, Keypair, SorobanDataBuilder, StrKey, xdr, type rpc } from '@stellar/stellar-sdk'
+import { Account, Address, Keypair, SorobanDataBuilder, StrKey, xdr, type Transaction, type rpc } from '@stellar/stellar-sdk'
 
 import { V2_TESTNET } from '../config'
 import { prepareAsFeePayer, scope, sendAsFeePayer, testnetServer } from '../feePayer'
@@ -124,6 +124,51 @@ describe('sendAsFeePayer', () => {
     fake.sendTransaction.mockRejectedValue(new Error('timeout'))
     for (let i = 0; i < 13; i++) expect(await send(fake, 'unlucky')).toMatchObject({ status: 502 })
     expect(await send(fake, 'unlucky')).toMatchObject({ ok: false, status: 429 })
+  })
+
+  // Veil's other servers pay from the same account, and the network keeps one transaction of an account waiting at a time.
+  describe('when another server is sending from the same account', () => {
+    beforeEach(() => jest.useFakeTimers())
+    afterEach(() => jest.useRealTimers())
+
+    const badSequence = { status: 'ERROR', errorResult: { result: () => ({ switch: () => ({ name: 'txBadSeq' }) }) } }
+    const numbers = (fake: ReturnType<typeof network>) =>
+      (fake.sendTransaction.mock.calls as unknown as [Transaction][]).map(([tx]) => tx.sequence)
+    async function settled(fake: ReturnType<typeof network>, caller: string) {
+      const sent = send(fake, caller)
+      await jest.advanceTimersByTimeAsync(60_000)
+      return sent
+    }
+
+    // Breaks: two people try Agent limits in the same five seconds, and one is told "TRY_AGAIN_LATER".
+    it.each([
+      ['has one waiting', { status: 'TRY_AGAIN_LATER' }],
+      ['took the number first', badSequence],
+    ])('waits its turn and sends with the next number, when the other %s', async (_when, refusal) => {
+      const fake = network()
+      fake.sendTransaction.mockResolvedValueOnce(refusal)
+      fake.getAccount.mockResolvedValueOnce(new Account(key.publicKey(), '100')).mockResolvedValue(new Account(key.publicKey(), '101'))
+      expect(await settled(fake, `turn ${_when}`)).toMatchObject({ ok: true })
+      expect(numbers(fake)).toEqual(['101', '102'])
+      const [, [last]] = fake.sendTransaction.mock.calls as unknown as [Transaction][]
+      expect(last.signatures).toHaveLength(1)
+      expect(key.verify(last.hash(), last.signatures[0].signature())).toBe(true)
+    })
+
+    it('says in plain words that nothing was sent when its turn does not come, and counts nothing', async () => {
+      const fake = network({ resourceFee: 1_720 * XLM })
+      fake.sendTransaction.mockResolvedValue({ status: 'TRY_AGAIN_LATER' })
+      for (let i = 0; i < 14; i++) {
+        expect(await settled(fake, 'crowd')).toEqual({ ok: false, status: 503, error: 'Many people are trying this just now. Nothing was sent. Try again in a few seconds.' })
+      }
+    })
+
+    it('does not send again what the network refused for another reason', async () => {
+      const fake = network()
+      fake.sendTransaction.mockResolvedValue({ status: 'ERROR', errorResult: { result: () => ({ switch: () => ({ name: 'txMalformed' }) }) } })
+      expect(await settled(fake, 'refused')).toMatchObject({ ok: false, status: 502 })
+      expect(fake.sendTransaction).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('takes as much from many callers at once as from one after another', async () => {
