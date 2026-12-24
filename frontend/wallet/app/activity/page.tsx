@@ -17,7 +17,7 @@ import { useRouter } from 'next/navigation'
 import { PageHeader, PendingRows } from '@/components/ui/primitives'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
-import { openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
+import { LIVE_PAUSE_MS, onLiveActivity, openActivityFeed, useActivityFeed } from '@/lib/activityFeed'
 import { peekFeePayerAddress } from '@/lib/feePayer'
 import { walletSession } from '@/lib/walletStorage'
 import { refreshActivity } from '@/lib/homeRefresh'
@@ -112,7 +112,15 @@ export default function ActivityPage() {
   useEffect(() => {
     if (!wallet) return
     openActivityFeed(wallet, homeOf(wallet).activity ?? [])
-    void refreshActivity(wallet, peekFeePayerAddress()).then(() => setReading(false))
+    const read = () => refreshActivity(wallet, peekFeePayerAddress()).then(() => setReading(false))
+    void read()
+    // What the live stream tells of has no name: a payment to a deposit address gets its own when it is read again.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = onLiveActivity(() => { timer ??= setTimeout(() => { timer = undefined; void read() }, LIVE_PAUSE_MS) })
+    return () => {
+      stop()
+      clearTimeout(timer)
+    }
   }, [wallet])
 
   const rows = filter === 'all' ? transactions : transactions.filter((t) => t.type === filter)

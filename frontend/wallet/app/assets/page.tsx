@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Horizon, Keypair } from '@stellar/stellar-sdk'
 
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { depositAssets } from '@/lib/depositAddresses'
 import { EMPTY_WALLET_MESSAGE, isHorizonNotFound } from '@/lib/horizonError'
 import { getNetwork, getUsdcIssuer } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
@@ -204,6 +205,18 @@ export default function AssetsPage() {
       cancelled = true
     }
   }, [manualIssuer, server])
+
+  // Another page can open the question for an asset that Veil knows: /assets?add=EURC. Its issuer never comes from the link.
+  const [asked, setAsked] = useState(false)
+  useEffect(() => {
+    if (asked || loading || unread) return
+    setAsked(true)
+    const code = new URLSearchParams(window.location.search).get('add')
+    const known = depositAssets(network.name).find((asset) => asset.code === code && asset.event !== 'native')
+    if (!known) return
+    const issuer = known.event.split(':')[1]
+    if (!hasTrustline(balances, known.code, issuer)) setPendingAsset({ code: known.code, issuer })
+  }, [asked, loading, unread, balances])
 
   const submitChangeTrust = useCallback(
     async (code: string, issuer: string, remove: boolean) => {

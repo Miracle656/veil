@@ -171,7 +171,8 @@ function DashboardPageContent() {
   const [wordsGone, setWordsGone] = useState(false)
   useEffect(() => setWordsGone(needsWordsAgain()), [])
   const [wordsPutOff, setWordsPutOff] = useState(false)
-  const canMove = setup !== 'reading' && !elsewhere && !wordsGone
+  // Testnet's wallets are not looked up again before the passkey, so there it has to be known.
+  const canMove = setup !== 'reading' && !elsewhere && !wordsGone && !(testnet && setup === 'unknown')
   // Put away until the amounts change: there is nothing to do about it here, so it is said once.
   const [putAway, setPutAway] = useState<string | null>(null)
   const elsewhereKey = `veil_money_elsewhere_${walletAddress}`

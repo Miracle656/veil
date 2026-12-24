@@ -18,13 +18,13 @@ import { VEIL } from './WaysToPay'
 import { NETWORK_WORDS } from './words'
 
 /** What is asked for, in the page's first figures. */
-function Asked({ request: { asset, amount, network, address, note, noteDropped } }: { request: PayRequest }) {
+function Asked({ request: { kind, asset, amount, network, address, note, noteDropped } }: { request: PayRequest }) {
   return (
     <>
       <dl className="veil-rows">
         <div>
           <dt>Asked for</dt>
-          <dd>{asset && amount !== null ? money(amount, asset) : asksFor({ asset, amount })}</dd>
+          <dd>{asset && amount !== null ? money(amount, asset) : asksFor({ kind, asset, amount })}</dd>
         </div>
         {note && (
           <div>
@@ -175,8 +175,8 @@ export function PayState({ request, payments, test, sent }: {
       )}
     </>
   )
-  // The RPC that this page asks keeps payments for about a week.
-  const old = (forgotten || request.fromLedger === null) && (
+  // The RPC that this page asks keeps payments for about a week. An ordinary account's are read from Horizon, which keeps them far longer.
+  const old = request.kind !== 'account' && (forgotten || request.fromLedger === null) && (
     <p className="veil-small">This page can see payments of about the last 7 days. One made before that is not shown here.</p>
   )
 
@@ -317,7 +317,7 @@ export function PayState({ request, payments, test, sent }: {
             said: 'Looking for the payment.',
             part: (
               <Stage is="wait" title="Looking for the payment">
-                {late && <p className="veil-text">This page does not know yet whether it was paid. For a link that is some days old, looking can take a few minutes.</p>}
+                {late && <p className="veil-text">This page does not know yet whether it was paid.{request.kind !== 'account' && ' For a link that is some days old, looking can take a few minutes.'}</p>}
                 <Asked request={request} />
                 {late && withVeil}
               </Stage>

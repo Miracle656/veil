@@ -22,6 +22,8 @@ jest.mock('../../lib/network', () => {
   const chosen: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
   return { ...real, chosen, getNetwork: () => real.NETWORKS[chosen.name], getNetworkName: () => chosen.name }
 })
+const mockSetup = { is: 'this-website' }
+jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getWalletSetup: async () => mockSetup.is }))
 jest.mock('../../hooks/useInactivityLock', () => ({ useInactivityLock: () => {} }))
 jest.mock('qrcode.react', () => ({
   QRCodeCanvas: ({ value, 'aria-label': label }: { value: string; 'aria-label': string }) =>

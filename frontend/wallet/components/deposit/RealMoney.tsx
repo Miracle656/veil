@@ -2,7 +2,6 @@
 
 /** What the owner's page (app/receive/addresses) says on mainnet alone: that the money is real, what moving it on takes, and the way out of the trial. */
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
 
 import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { DEPOSITS_ON_MAINNET, stopDepositsTry } from '@/lib/depositsOpen'
@@ -25,19 +24,6 @@ export function RealMoneyFacts() {
 /** What approves moving on what came in, and what it takes. A wallet that was opened with its 12 words has no passkey here. */
 export const whatMovingTakes = () =>
   `${hasNoPasskeyHere() ? 'your 12 words' : 'your passkey'} and a little XLM in your spending account, usually less than 0.05\u00A0XLM`
-
-/** Where a wallet is not on Stellar yet: what puts it there, what that costs, and where. */
-export function HowToSetUp() {
-  return (
-    <div className="veil-note mt-5 grid justify-items-start gap-3">
-      <p>
-        Deposit addresses need a wallet that is on Stellar. Yours is put there the first time that is needed. Adding a second passkey in Settings does it now,
-        and usually costs less than 0.2 XLM from your spending account. Then come back here.
-      </p>
-      <Link href="/settings/passkeys" className="veil-btn veil-btn--sm">Go to Passkeys</Link>
-    </div>
-  )
-}
 
 /** On the test network, in a browser that is in the trial: real money is one press away, and this page is not it. */
 export function TrialIsOnMainnet() {

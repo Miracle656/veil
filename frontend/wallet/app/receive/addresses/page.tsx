@@ -8,10 +8,12 @@
  * new one, and never both.
  *
  * Making an address asks no passkey, as nothing is signed or sent. It works on
- * the test network, and on mainnet where lib/depositsOpen.ts says so, for a wallet
- * that is on Stellar (hooks/useContractAddress.ts).
+ * the test network, and on mainnet where lib/depositsOpen.ts says so. Which kind
+ * is made, on the wallet's contract or on the spending account, is decided in
+ * lib/depositKind.ts. The list is there whatever that says: only a new address waits
+ * for it, and for the account to be ready (SpendingNotReady).
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { TryTestnet } from '@/components/defi/TryTestnet'
@@ -21,15 +23,18 @@ import { BeforeAfter } from '@/components/deposit/BeforeAfter'
 import { CameInList } from '@/components/deposit/CameInList'
 import { KeepList } from '@/components/deposit/KeepList'
 import { NewAddress } from '@/components/deposit/NewAddress'
-import { HowToSetUp, RealMoneyFacts, Trial, TrialIsOnMainnet, XlmToMoveIt, whatMovingTakes } from '@/components/deposit/RealMoney'
+import { RealMoneyFacts, Trial, TrialIsOnMainnet, XlmToMoveIt, whatMovingTakes } from '@/components/deposit/RealMoney'
+import { spendingNotReady } from '@/components/deposit/SpendingNotReady'
 import { money } from '@/components/deposit/words'
 import { PageHeader, Pending } from '@/components/ui/primitives'
-import { NOT_SHOWN, useContractAddress } from '@/hooks/useContractAddress'
+import { useAddressKind } from '@/hooks/useAddressKind'
 import { useDepositsOpen } from '@/hooks/useDepositsOpen'
 import { useDeposits, type Deposits } from '@/hooks/useDeposits'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { useSessionWallet } from '@/hooks/useSessionWallet'
+import { useSpendingAccount } from '@/hooks/useSpendingAccount'
 import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
+import type { AddressKind } from '@/lib/depositKind'
 import { DEPOSITS_ON_MAINNET, depositsTriedHere, readDepositsTry } from '@/lib/depositsOpen'
 import type { VeilNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
@@ -43,16 +48,18 @@ const SAID_FOR_MS = 6_000
 
 /** Says what came in while the page is open, for a moment and to a screen reader. */
 function useArrivals(deposits: Deposits | null, say: (text: string) => void) {
-  const lookedTo = useRef<string | null>(null)
+  /** Where the last look at each contract or account ended, by its address. */
+  const lookedTo = useRef<Record<string, string>>({})
   useEffect(() => {
-    // Only what comes after the first good look: what is found by that one is on the screen, and is not new.
-    if (!deposits?.readTo || (lookedTo.current === null && deposits.look !== 'good')) return
-    const before = lookedTo.current
-    if (before === null || deposits.readTo > before) lookedTo.current = deposits.readTo
-    if (before === null) return
+    if (!deposits) return
+    const before = { ...lookedTo.current }
+    for (const [on, readTo] of Object.entries(deposits.readTo)) {
+      // Only what comes after the first good look: what is found by that one is on the screen, and is not new.
+      if (readTo && (before[on] ? readTo > before[on] : deposits.look === 'good')) lookedTo.current[on] = readTo
+    }
     // By its place in the chain. An older payment is not arriving now: its address was read back from a file.
     const fresh = deposits.addresses.flatMap(({ address, cameIn }) =>
-      [...cameIn.deposits, ...cameIn.others].filter(({ eventId }) => eventId > before).map((deposit) => ({ deposit, name: address.name })),
+      [...cameIn.deposits, ...cameIn.others].filter(({ to, eventId }) => before[to] && eventId > before[to]).map((deposit) => ({ deposit, name: address.name })),
     )
     if (fresh.length === 0) return
     const { deposit, name } = fresh[fresh.length - 1]
@@ -60,30 +67,40 @@ function useArrivals(deposits: Deposits | null, say: (text: string) => void) {
   }, [deposits, say])
 }
 
-/** What to know before giving one away. */
-function GoodToKnow({ network }: { network: VeilNetworkName }) {
+/** What to know before giving one away. `kind`: what new ones stand on. */
+function GoodToKnow({ network, kind }: { network: VeilNetworkName; kind: AddressKind }) {
   const { realMoney, comeBack } = DEPOSIT_NETWORKS[network]
   return (
     <section aria-labelledby="deposit-know" className="veil-depo-side">
       <h2 id="deposit-know" className="veil-h3">Good to know</h2>
       <ul>
-        <li>Each address is your own wallet with a number added. The money goes straight to you, and nobody holds it in between.</li>
-        <li>To send or swap what came in, first move it to your spending wallet on Home, with {realMoney ? whatMovingTakes() : 'your passkey'}.</li>
-        <li>Anybody can read your wallet’s address from a deposit address, and see on Stellar what came in.</li>
+        {kind === 'account' ? (
+          <>
+            <li>Each address is your own spending address with a number added. Nobody holds the money in between.</li>
+            <li>The money lands in your spending account. You can use it at once.</li>
+            <li>Anybody can read your spending address from a deposit address, and see on Stellar what came in.</li>
+          </>
+        ) : (
+          <>
+            <li>Each address is your own wallet with a number added. The money goes straight to you, and nobody holds it in between.</li>
+            <li>To send or swap what came in, first move it to your spending wallet on Home, with {realMoney ? whatMovingTakes() : 'your passkey'}.</li>
+            <li>Anybody can read your wallet’s address from a deposit address, and see on Stellar what came in.</li>
+          </>
+        )}
         <li>Anybody can pay any amount to any of them. Veil shows what came in, not why.</li>
-        <li>{comeBack} After about 7 days Veil can no longer read which address was paid. The money is yours either way.</li>
+        {kind === 'contract' && <li>{comeBack} After about 7 days Veil can no longer read which address was paid. The money is yours either way.</li>}
       </ul>
     </section>
   )
 }
 
-function Addresses({ wallet, network, before }: {
+function Addresses({ wallet, network }: {
   wallet: string
   network: VeilNetworkName
-  /** What to know before the first address is made. */
-  before: ReactNode
 }) {
-  const deposits = useDeposits(wallet)
+  const { kind, setup, again } = useAddressKind(wallet, network)
+  const spending = useSpendingAccount(network)
+  const deposits = useDeposits(wallet, spending.address ?? null)
   const [open, setOpen] = useState<Open>(null)
   const [made, setMade] = useState<string | null>(null)
   const [said, setSaid] = useState<string | null>(null)
@@ -103,6 +120,22 @@ function Addresses({ wallet, network, before }: {
   const { list, addresses, unknown, look, lookedAt, waiting, forgotten, listKept, paymentsKept, changed } = deposits
   const none = list.length === 0
   const making = none || open === 'new'
+  /** For addresses on the wallet's contract: the network forgets which one was paid. */
+  const anyOnContract = kind === 'contract' || list.some((entry) => entry.kind === 'contract')
+
+  /** What stands in the form's place until an address can be made. */
+  const wait =
+    kind === 'account' ? (
+      spendingNotReady(spending, network)
+    ) : kind === 'contract' ? null : setup === 'unknown' ? (
+      <section className="veil-note grid justify-items-start gap-3" role="status">
+        <h2 className="veil-h3">Stellar does not answer</h2>
+        <p>Veil has to look up your wallet before it makes an address, or money could go to a place where you cannot use it. It asks again by itself.</p>
+        <button type="button" className="veil-btn veil-btn--sm" onClick={again}>Try again</button>
+      </section>
+    ) : (
+      <p role="status" className="veil-text">Looking up your wallet on Stellar…</p>
+    )
 
   return (
     <div ref={page} className="veil-depo__grid">
@@ -112,17 +145,19 @@ function Addresses({ wallet, network, before }: {
             This browser did not store {none ? 'the change' : 'your list'}. It is gone when you close this page, so save it to a file first.
           </p>
         )}
-        {!paymentsKept && (
+        {!paymentsKept && anyOnContract && (
           <p className="veil-note">
             Veil cannot keep every payment on this device. After about 7 days, some may be missing from this list. The money is in your wallet either way.
           </p>
         )}
         {none && <BeforeAfter />}
-        {none && before}
-        {making && (
+        {none && network === 'mainnet' && kind === 'contract' && <XlmToMoveIt />}
+        {making && wait}
+        {making && !wait && (
           <NewAddress
             wallet={wallet}
             network={network}
+            spending={kind === 'account' && spending.address && typeof spending.takes === 'object' ? { account: spending.address, can: spending.takes } : null}
             first={none}
             onMade={(address, next) => {
               changed(next)
@@ -164,6 +199,8 @@ function Addresses({ wallet, network, before }: {
             )}
             <AddressList
               wallet={wallet}
+              spending={spending.address ?? null}
+              setup={setup}
               addresses={addresses}
               open={open !== null && open !== 'new' ? open.id : null}
               made={made}
@@ -193,13 +230,13 @@ function Addresses({ wallet, network, before }: {
         {unknown.length > 0 && (
           <section aria-labelledby="deposit-unknown" className="veil-depo__unknown">
             <h2 id="deposit-unknown" className="veil-h3">Paid to an address that is not on this list</h2>
-            <p className="veil-small">You may have taken it off, or made it on another device. The money is in your wallet.</p>
+            <p className="veil-small">You may have taken it off, or made it on another device. The money is yours either way.</p>
             <CameInList deposits={unknown} network={network} />
           </section>
         )}
       </div>
       <div data-area="side" className="veil-depo__side">
-        <GoodToKnow network={network} />
+        {kind && <GoodToKnow network={network} kind={kind} />}
         <KeepList wallet={wallet} any={!none} onChanged={changed} />
       </div>
       {said && <div role="status" className="veil-toast">{said}</div>}
@@ -216,7 +253,6 @@ export default function DepositAddressesPage() {
   const network = linkRead ? walletNetwork : null
   const open = useDepositsOpen(network) === true
   const wallet = useSessionWallet()
-  const contract = useContractAddress(wallet)
 
   useEffect(() => {
     // It is done once, and stays out of the address: that is copied, and a reload must not begin the trial again.
@@ -256,13 +292,8 @@ export default function DepositAddressesPage() {
       {network === 'mainnet' && <RealMoneyFacts />}
       {network === null || !wallet ? (
         <Pending className="w-full" label="Loading" />
-      ) : contract.show ? (
-        <Addresses wallet={wallet} network={network} before={network === 'mainnet' && <XlmToMoveIt />} />
       ) : (
-        <>
-          <p role="status" className="veil-text">{contract.line}</p>
-          {contract.line === NOT_SHOWN['not-set-up'] && <HowToSetUp />}
-        </>
+        <Addresses wallet={wallet} network={network} />
       )}
       {network === 'mainnet' && <Trial />}
     </div>

@@ -1,5 +1,5 @@
 /**
- * A pay link (/pay/W…): a public page for somebody who was asked for a payment.
+ * A pay link (/pay/W… or /pay/M…): a public page for somebody who was asked for a payment.
  * They need no wallet and no passkey, so it stands outside the menu.
  *
  * Anybody can write such a link. This only hands it on as text: PayScreen puts

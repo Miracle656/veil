@@ -1,5 +1,7 @@
 /**
- * Deposit addresses with real money, in a browser that is in the trial: the
+ * Deposit addresses on the wallet's contract (W…) with real money. On mainnet that
+ * kind is closed behind one line, CONTRACT_ADDRESSES_ON_MAINNET, which is open here:
+ * what is made there now is tested in DepositsOnSpending.test.tsx. In a browser that is in the trial: the
  * owner's page, the pay page and Send. The real code from the screen to the bytes,
  * behind a stand-in for mainnet's RPC. In any other browser they stay as they were:
  * SendDeposit, DepositAddressesScreen and PayLinkScreen test that.
@@ -27,6 +29,7 @@ jest.mock('../../lib/walletDeployment', () => ({
   getDeploymentState: async () => 'deployed',
   getWalletSetup: async () => mockSetup.is,
 }))
+jest.mock('../../lib/depositsOpen', () => ({ ...jest.requireActual('../../lib/depositsOpen'), CONTRACT_ADDRESSES_ON_MAINNET: true }))
 jest.mock('qrcode.react', () => {
   const Qr = ({ value }: { value: string }) => jest.requireActual('react').createElement('i', { 'data-qr': value })
   return { QRCodeCanvas: Qr, QRCodeSVG: Qr }
@@ -47,7 +50,6 @@ import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import DepositAddressesPage from '../../app/receive/addresses/page'
 import SendPage from '../../app/send/page'
-import { NOT_SHOWN } from '../../hooks/useContractAddress'
 import { depositAddresses, depositAssets, makeDepositAddress } from '../../lib/depositAddresses'
 import { CANNOT_PAY } from '../../lib/depositPayee'
 import { depositsTriedHere, readDepositsTry, stopDepositsTry } from '../../lib/depositsOpen'
@@ -206,14 +208,6 @@ describe('the owner’s page', () => {
     })
   })
 
-  it('says how a wallet gets on Stellar, what it costs and where, when it is not there', async () => {
-    mockSetup.is = 'not-set-up'
-    await open()
-    await screen.findByText(NOT_SHOWN['not-set-up'])
-    expect(text()).toContain('Adding a second passkey in Settings does it now, and usually costs less than 0.2 XLM from your spending account.')
-    expect(screen.getByRole('link', { name: 'Go to Passkeys' }).getAttribute('href')).toBe('/settings/passkeys')
-  })
-
   // Breaks: the owner makes an address on testnet, and thinks that they try real money.
   it('says on the test network that the trial is on, and leads to mainnet', async () => {
     mockOn.name = 'testnet'
@@ -225,19 +219,6 @@ describe('the owner’s page', () => {
     stopDepositsTry()
     await open()
     expect(text()).not.toMatch(/trial|mainnet/i)
-  })
-
-  // Breaks: real money goes to a wallet that is not on Stellar.
-  it.each(['not-set-up', 'android-app', 'another-passkey', 'other-settings', 'unknown'] as const)('shows, makes and gives away nothing when the wallet is %s', async (setup) => {
-    makeDepositAddress(OWN, { name: 'Kemi', fromLedger: 90 })
-    mockSetup.is = setup
-    await open()
-    await screen.findByText(NOT_SHOWN[setup])
-    noAddress()
-    expect(text()).not.toContain('Kemi')
-    expect(document.querySelector('[data-qr], form, input')).toBeNull()
-    expect(screen.queryAllByRole('button').map((one) => one.textContent)).toEqual(['Stop the trial'])
-    expect(looks).toBe(0)
   })
 
   it('ends the trial at a press, and then is as everybody else has it', async () => {

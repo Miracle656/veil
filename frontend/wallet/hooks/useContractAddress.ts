@@ -1,4 +1,5 @@
 import { ANOTHER_PASSKEY_MESSAGE } from '@/lib/walletDeployment'
+import { getNetworkName } from '@/lib/network'
 import type { WalletSetup } from '@/lib/walletSetup'
 
 import { useWalletSetup } from './useWalletSetup'
@@ -17,10 +18,11 @@ export const NOT_SHOWN: Readonly<Record<Exclude<WalletSetup, 'this-website'> | '
 
 /**
  * Whether Receive and "Wallet created" can show the wallet's contract address,
- * and the line for its place when they cannot. On testnet it always can. On mainnet it can once the wallet
- * has been read there, set up for this website (lib/walletSetup.ts).
+ * and the line for its place when they cannot. They can once the wallet has been
+ * read on Stellar, set up for this website (lib/walletSetup.ts). On testnet also
+ * when nothing is there yet: this website sets it up when that is needed.
  */
 export function useContractAddress(address: string | null): { show: boolean; line: string } {
   const setup = useWalletSetup(address)
-  return setup === 'this-website' ? { show: true, line: '' } : { show: false, line: NOT_SHOWN[setup] }
+  return setup === 'this-website' || (setup === 'not-set-up' && getNetworkName() === 'testnet') ? { show: true, line: '' } : { show: false, line: NOT_SHOWN[setup] }
 }
