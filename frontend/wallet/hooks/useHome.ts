@@ -12,8 +12,8 @@ const ALL: ReadonlySet<HomePart> = new Set<HomePart>(['balances', 'quotes', 'len
 /**
  * What Home shows: the last known numbers at once, and new ones as they come.
  *
- * Reads again when the screen opens, when its tab comes back to the front, and
- * when the live feed reports a payment.
+ * Reads again when the screen opens, when its tab comes back to the front, when
+ * the connection comes back, and when the live feed reports a payment.
  *
  * @param spending the G… spending account. Undefined while that is still being
  *   worked out, and nothing is read until then.
@@ -58,8 +58,13 @@ export function useHome(wallet: string | null, spending: string | null | undefin
   }, [wallet, refresh])
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh() }
+    const onOnline = () => void refresh()
     document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', onOnline)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', onOnline)
+    }
   }, [refresh])
 
   const portfolio = useMemo(() => portfolioOf(home), [home])

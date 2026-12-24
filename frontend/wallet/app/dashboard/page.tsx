@@ -522,6 +522,7 @@ function DashboardPageContent() {
                     : <span className="sr-only">Loading your balance</span>
                 ) : failed && (
                   <>
+                    {!navigator.onLine && 'You’re offline. '}
                     {home.balancesAt > 0
                       ? `Not updated since ${timeLabel(home.balancesAt)}`
                       : isRead(home) ? 'Some of it could not be read' : 'Could not be read'}

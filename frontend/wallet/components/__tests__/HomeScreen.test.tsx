@@ -66,6 +66,7 @@ jest.mock('@/lib/walletDeployment', () => ({
   otherSettingsMessage: (address: string) => `Do not send money to ${address}.`,
 }))
 jest.mock('@/lib/testMoney', () => ({ isEmptyTestAccount: async () => false, fillTestAccount: async () => {} }))
+jest.mock('@/lib/horizonSeen', () => ({ seenByHorizon: async () => {} }))
 jest.mock('@/lib/sweepContractBalance', () => ({ sweepContractBalance: async () => 'hash' }))
 jest.mock('@/lib/moveToSpending', () => ({ loadSpendingAccount: async () => ({}), moveAssetToSpending: async () => 'hash' }))
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({ deploy: jest.fn() }) }))
@@ -220,6 +221,21 @@ describe('Home', () => {
     expect(total()).toBe('—')
     expect(document.body.textContent).toContain('Your assets could not be read.')
     expect(document.body.textContent).not.toContain('No assets yet')
+  })
+
+  // Breaks: an old balance looks like a new one, and nobody says that there is no connection.
+  it('says that there is no connection, and reads again by itself when there is one', async () => {
+    const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    answer = { parts: { ...priced, spending: 'GSPENDING', contractXlm: 0, contractAssets: [], spendingXlm: 5, spendingAssets: [], balancesAt: Date.now() - 60_000 }, complete: false }
+    await open(Home)
+    expect(screen.getByText(/^You’re offline\. Not updated since /)).toBeTruthy()
+
+    online.mockReturnValue(true)
+    answer = { parts: { spendingXlm: 7 }, complete: true }
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    expect(screen.queryByText(/offline/)).toBeNull()
+    expect(homeOf(wallet).spendingXlm).toBe(7)
+    online.mockRestore()
   })
 
   it('says an empty wallet is worth nothing once both have been', async () => {
