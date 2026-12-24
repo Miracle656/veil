@@ -22,10 +22,12 @@ import {
   type RefusedField,
 } from '@/lib/depositAddresses'
 import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
-import { peekFeePayerKeypair } from '@/lib/feePayer'
+import { kindOfNew } from '@/lib/depositKind'
+import { keyMayBeLostText, peekFeePayerKeypair } from '@/lib/feePayer'
 import { latestLedger } from '@/lib/muxedDeposits'
 import type { VeilNetworkName } from '@/lib/network'
 import { readCanTake, takes, takesNow, type CanTake } from '@/lib/spendingReady'
+import { getWalletSetup } from '@/lib/walletDeployment'
 
 import { listOf } from './words'
 
@@ -45,7 +47,12 @@ function cannotTake(can: CanTake, asset: DepositAsset | null, amount: bigint | n
   return takes(can, asset, amount) ? null : `Your spending account cannot hold that much more ${asset}, so Stellar would refuse the payment.`
 }
 
-export function NewAddress({ wallet, network, spending, first, onMade, onCancel }: {
+/** What was typed when the person left to add an asset, so that it is still there when they come back. In memory alone, and used once. */
+let draft: { of: string; name: string; asset: DepositAsset | null; amount: string; note: string } | null = null
+/** Whether the form was left to add an asset: the page then opens on it again. */
+export const isHalfWritten = (network: VeilNetworkName, wallet: string): boolean => draft?.of === `${network} ${wallet}`
+
+export function NewAddress({ wallet, network, spending, first, onMade, onCancel, onKindChanged }: {
   wallet: string
   network: VeilNetworkName
   /** The spending account it is made on, and what that could take a moment ago. Null when it is made on the wallet's own contract. */
@@ -54,12 +61,18 @@ export function NewAddress({ wallet, network, spending, first, onMade, onCancel 
   first: boolean
   onMade: (made: DepositAddress, next: ChangedList) => void
   onCancel: () => void
+  /** The wallet was set up somewhere else since the page opened, so another kind of address is to be made. */
+  onKindChanged: () => void
 }) {
   const id = useId()
-  const [name, setName] = useState('')
-  const [asset, setAsset] = useState<DepositAsset | null>(null)
-  const [amount, setAmount] = useState('')
-  const [note, setNote] = useState('')
+  const of = `${network} ${wallet}`
+  const before = useRef(draft?.of === of ? draft : null).current
+  useEffect(() => { draft = null }, [])
+  const [name, setName] = useState(before?.name ?? '')
+  const [asset, setAsset] = useState<DepositAsset | null>(before?.asset ?? null)
+  const [amount, setAmount] = useState(before?.amount ?? '')
+  const [note, setNote] = useState(before?.note ?? '')
+  const leave = () => { draft = { of, name, asset, amount, note } }
   const [making, setMaking] = useState(false)
   // On mainnet, looking through a week of ledgers takes minutes, for the owner's page and for whoever pays.
   const needsLedger = DEPOSIT_NETWORKS[network].realMoney
@@ -87,18 +100,26 @@ export function NewAddress({ wallet, network, spending, first, onMade, onCancel 
     let fromLedger: number | null = null
     if (name.trim()) {
       const longer = needsLedger && early.current === null
-      const [ledger, can] = await Promise.all([
+      const [ledger, can, kind] = await Promise.all([
         latestLedger(network, AbortSignal.timeout(longer ? LEDGER_LONGEST_WAIT_MS : LEDGER_WAIT_MS)),
         // Again, and not only as the page opened: it could take less since.
         spending && readCanTake(network, spending.account, AbortSignal.timeout(ACCOUNT_WAIT_MS)).catch(() => 'unknown' as const),
+        // The phone app may have set the wallet up while this page was open: money on its contract could then not be moved from here.
+        spending ? ('account' as const) : getWalletSetup(wallet).then((setup) => kindOfNew(network, setup)),
       ])
       fromLedger = ledger ?? early.current
       const no =
-        can === 'unknown' || (needsLedger && fromLedger === null)
+        can === 'unknown' || kind === null || (needsLedger && fromLedger === null)
           ? NO_ANSWER
           : spending && peekFeePayerKeypair()?.publicKey() !== spending.account
             ? 'This browser no longer has the key of your spending account, so the address was not made. Load this page again.'
             : can && cannotTake(can, asset, asset && amount.trim() ? readAmount(amount) : null)
+      if (!no && !spending && kind !== 'contract') {
+        setMaking(false)
+        setRefused({ reason: 'Your wallet was set up somewhere else while this page was open. A new address now pays your spending account, where you can use the money at once. Press Make address again.' })
+        onKindChanged()
+        return
+      }
       if (no) {
         setMaking(false)
         setRefused({ reason: no })
@@ -115,6 +136,8 @@ export function NewAddress({ wallet, network, spending, first, onMade, onCancel 
   }
 
   const now = spending && takesNow(spending.can, network)
+  /** Real money may come to this account for years, on an address that is out of the person's hands. */
+  const mayBeLost = spending && DEPOSIT_NETWORKS[network].realMoney ? keyMayBeLostText() : null
   const missing = now && (asset ? now.not.includes(asset) : now.not.length > 0)
 
   return (
@@ -122,6 +145,7 @@ export function NewAddress({ wallet, network, spending, first, onMade, onCancel 
       <h2 id={`${id}-title`} className="veil-h2" tabIndex={-1}>
         {first ? 'Make your first address' : 'New address'}
       </h2>
+      {mayBeLost && <p role="note" className="veil-error">{mayBeLost} Money that comes in to a new address lands in that account.</p>}
       <div>
         <label htmlFor={`${id}-name`} className="veil-label">Who or what is it for?</label>
         <input
@@ -165,13 +189,13 @@ export function NewAddress({ wallet, network, spending, first, onMade, onCancel 
         <p className="veil-small" role="status">
           {asset ? (
             <>
-              <strong>Your spending account cannot hold {asset} yet</strong>, so Stellar would refuse the payment. <Link href={`/assets?add=${asset}`} className="veil-inline">Add {asset} in Assets</Link>{' '}
+              <strong>Your spending account cannot hold {asset} yet</strong>, so Stellar would refuse the payment. <Link href={`/assets?add=${asset}&back=address`} onClick={leave} className="veil-inline">Add {asset} in Assets</Link>{' '}
               first, then come back.
             </>
           ) : (
             <>
               Your spending account can take {listOf(now.can, 'and')} now. A payment in {listOf(now.not, 'or')} would be refused until you{' '}
-              <Link href={now.not.length === 1 ? `/assets?add=${now.not[0]}` : '/assets'} className="veil-inline">add it in Assets</Link>.
+              <Link href={`/assets?${now.not.length === 1 ? `add=${now.not[0]}&` : ''}back=address`} onClick={leave} className="veil-inline">add it in Assets</Link>.
             </>
           )}
         </p>

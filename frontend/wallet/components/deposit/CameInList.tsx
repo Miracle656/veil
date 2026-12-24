@@ -27,12 +27,12 @@ export function CameInList({ deposits, network, all, own, summed }: {
   return (
     <>
       <ul className="veil-depo-in">
-        {shown.map(({ eventId, amount, asset, from, to, at, txHash }) => (
+        {shown.map(({ eventId, amount, asset, from, to, at, txHash, many }) => (
           <li key={eventId}>
             <span className="veil-words">
               {!(summed && deposits.length === 1) && <strong>{money(amount, asset)}</strong>}
               <small>
-                {own?.has(txHash) ? 'From the test account this page made' : (
+                {many ? `${many.toLocaleString('en-US')} small ${many === 1 ? 'payment' : 'payments'} together, the last` : own?.has(txHash) ? 'From the test account this page made' : (
                   <>
                     {from === to ? 'From the same account, ' : 'From '}
                     <a

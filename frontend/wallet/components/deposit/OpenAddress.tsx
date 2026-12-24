@@ -18,6 +18,7 @@ import {
 import { contractAddressesWork, onlyMovedElsewhere } from '@/lib/depositKind'
 import { DEPOSITS_ON_MAINNET } from '@/lib/depositsOpen'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
+import { keyMayBeLostText } from '@/lib/feePayer'
 import type { CameIn } from '@/lib/muxedDeposits'
 import { getNetworkName } from '@/lib/network'
 import { timeLabel } from '@/lib/timeLabel'
@@ -29,13 +30,12 @@ import { standingInFull } from './words'
 /** What the owner has to know about where the money goes. */
 function WhereItLands({ address, spending, setup }: { address: DepositAddress; spending: string | null; setup: WalletSetup | 'reading' }) {
   if (address.kind === 'account') {
-    return spending === null || spending === address.on ? (
-      <p className="veil-small">The money lands in your spending account. You can use it at once.</p>
-    ) : (
-      <p>
-        <strong>This address pays another spending account</strong>, <span className="veil-mono">{shortAddress(address.on)}</span>, and not the one that this browser has
-        now. Do not give it to anybody new.
-      </p>
+    const mayBeLost = spending === address.on && getNetworkName() === 'mainnet' ? keyMayBeLostText() : null
+    return (
+      <>
+        <p className="veil-small">The money lands in your spending account. You can use it at once.</p>
+        {mayBeLost && <p role="note" className="veil-error">{mayBeLost}</p>}
+      </>
     )
   }
   const only = onlyMovedElsewhere(setup)
@@ -102,6 +102,8 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
   const network = getNetworkName()
   /** An address of a kind that is not paid on this network is kept with what came in, and not given out. */
   const works = address.kind === 'account' || contractAddressesWork(network)
+  /** On another account than this browser's: its key is not here, and a list read back from a file could hold a stranger's. */
+  const notOurs = address.kind === 'account' && spending !== null && spending !== address.on
   const finished = address.amount !== null && (cameIn.state === 'paid' || cameIn.state === 'over')
   const stands = <p className="veil-h2">{standingInFull(address, cameIn)}</p>
   const came = cameIn.deposits.length > 0 && (
@@ -115,7 +117,15 @@ export function OpenAddress({ wallet, spending, setup, address, cameIn, onChange
   return (
     <div className="veil-depo-open on-sand">
       {finished && came}
-      {!works ? (
+      {notOurs ? (
+        <div className="veil-depo-open__part">
+          {!finished && stands}
+          <p>
+            <strong>This address pays another spending account</strong>, <span className="veil-mono">{shortAddress(address.on)}</span>, and not the one that this browser has
+            now. So Veil does not show it here to give away. What came in before is still listed.
+          </p>
+        </div>
+      ) : !works ? (
         <div className="veil-depo-open__part">
           {!finished && stands}
           <p className="veil-text">Veil does not pay addresses like this one on mainnet yet. Do not give it to anybody. Make a new one instead.</p>

@@ -2,6 +2,7 @@
 
 import { Pending, PendingRows } from '@/components/ui/primitives'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Horizon, Keypair } from '@stellar/stellar-sdk'
 
@@ -208,6 +209,9 @@ export default function AssetsPage() {
 
   // Another page can open the question for an asset that Veil knows: /assets?add=EURC. Its issuer never comes from the link.
   const [asked, setAsked] = useState(false)
+  /** They came from the form of a new deposit address, which needs the asset, and go back to it. */
+  const [forAddress, setForAddress] = useState(false)
+  useEffect(() => setForAddress(new URLSearchParams(window.location.search).get('back') === 'address'), [])
   useEffect(() => {
     if (asked || loading || unread) return
     setAsked(true)
@@ -353,6 +357,9 @@ export default function AssetsPage() {
             }}
           >
             <p style={{ fontSize: '0.875rem', color: 'var(--fg)' }}>{status.message}</p>
+            {status.kind === 'success' && forAddress && (
+              <p style={{ marginTop: '0.75rem' }}><Link href="/receive/addresses" className="veil-btn veil-btn--sm">Back to your deposit address</Link></p>
+            )}
           </div>
         )}
 

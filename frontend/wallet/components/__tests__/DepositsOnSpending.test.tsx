@@ -43,7 +43,7 @@ import { forgetDeposits } from '../../lib/depositsKept'
 import { readDepositsTry } from '../../lib/depositsOpen'
 import { NETWORKS } from '../../lib/network'
 import { decodeSpendingAddress } from '../../lib/spendingAddress'
-import { walletSession } from '../../lib/walletStorage'
+import { spendingKeyKindSlot, walletLocal, walletSession } from '../../lib/walletStorage'
 import { rpcAnswer } from '../../lib/__tests__/fixtures/depositEvents'
 import { horizonAnswer, horizonPayment, newHorizon, type Horizon } from '../../lib/__tests__/fixtures/horizonPayments'
 import { PayScreen } from '../deposit/pay/PayScreen'
@@ -143,7 +143,7 @@ describe('the owner’s page', () => {
     await form()
     expect(text()).toContain('Your spending account can take XLM and USDC now. A payment in EURC would be refused until you add it in Assets.')
     await press('EURC')
-    expect(screen.getByRole('link', { name: 'Add EURC in Assets' }).getAttribute('href')).toBe('/assets?add=EURC')
+    expect(screen.getByRole('link', { name: 'Add EURC in Assets' }).getAttribute('href')).toBe('/assets?add=EURC&back=address')
     type(/Who or what/, 'Kemi')
     await press('Make address')
     expect((await screen.findByRole('alert')).textContent).toBe('Your spending account cannot hold EURC yet, so Stellar would refuse the payment.')
@@ -191,6 +191,40 @@ describe('the owner’s page', () => {
     }
   })
 
+  // Breaks: the phone app sets the wallet up while the page stands open, and money goes where this website cannot move it.
+  it('looks at the wallet again as it makes one on the contract, and changes to the spending account', async () => {
+    mockSetup.is = 'not-set-up'
+    await open()
+    await form()
+    type(/Who or what/, 'Kemi')
+    mockSetup.is = 'android-app'
+    await press('Make address')
+    expect(depositAddresses(WALLET)).toEqual([])
+    expect((await screen.findByRole('alert')).textContent).toContain('A new address now pays your spending account')
+    await waitFor(() => expect(text()).toContain('Your spending account can take'))
+    await press('Make address')
+    await waitFor(() => expect(depositAddresses(WALLET)).toMatchObject([{ name: 'Kemi', kind: 'account', on: ME }]))
+  })
+
+  it('has what was typed again after an asset was added in Assets', async () => {
+    has({ name: 'Ada' })
+    const { unmount } = render(<DepositAddressesPage />)
+    await press('New address')
+    await screen.findByRole('form')
+    type(/Who or what/, 'Kemi')
+    await press('USDC')
+    type(/How much USDC/, '12')
+    const link = screen.getByRole('link', { name: 'Add USDC in Assets' })
+    link.addEventListener('click', (event) => event.preventDefault())
+    fireEvent.click(link)
+    unmount()
+    // It is on the form again, and not on the list.
+    await open()
+    await screen.findByRole('form')
+    expect((screen.getByLabelText(/Who or what/) as HTMLInputElement).value).toBe('Kemi')
+    expect((screen.getByLabelText(/How much USDC/) as HTMLInputElement).value).toBe('12')
+  })
+
   it('says of an address on the contract where its money can be moved, and leaves it what it is', async () => {
     const old = has({ account: undefined, name: 'Ada' })
     has()
@@ -208,6 +242,9 @@ describe('the owner’s page', () => {
     await open()
     await press(/^Kemi/)
     expect(text()).toContain('This address pays another spending account')
+    // Breaks: a list from a changed file gives out a stranger's account under a name that is known.
+    expect(document.querySelector('[data-qr]')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Copy/ })).toBeNull()
     expect(document.querySelector('.veil-depo-open')!.textContent).not.toContain('You can use it at once.')
   })
 
@@ -239,6 +276,34 @@ describe('the owner’s page on mainnet', () => {
     expect(link).toMatch(/\/pay\/M[A-Z2-7]{68}\?n=mainnet/)
     expect(text()).toContain('Real money')
     expect(text()).not.toMatch(/test (money|network)|first move it/i)
+  })
+})
+
+describe('the key of the account, where money is real', () => {
+  beforeEach(onMainnet)
+  const kind = (is: string) => {
+    walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+    walletSession.setItem('veil_signer_secret', spending.secret())
+    walletSession.setItem(spendingKeyKindSlot(), `${is} ${ME}`)
+  }
+  // Breaks: an address goes to customers for years, and with this browser's data the money that comes in is gone.
+  it.each([['random', 'is kept only in this browser|may now be only in this tab'], ['legacy', 'is of an older kind'], ['prf-hkdf', 'is of an older kind']])('says so before an address is made, and on it, when the key is %s', async (is, words) => {
+    kind(is)
+    has()
+    await open()
+    await press(/^Kemi/)
+    expect(text()).toMatch(new RegExp(words))
+    await press('New address')
+    expect(await screen.findByRole('form')).toBeTruthy()
+    expect(screen.getByRole('form').textContent).toMatch(new RegExp(words))
+  })
+
+  it('says nothing of a key that the passkey makes again', async () => {
+    kind('prf-raw')
+    has()
+    await open()
+    await press(/^Kemi/)
+    expect(text()).not.toMatch(/The key to your spending account/)
   })
 })
 
@@ -292,6 +357,28 @@ describe('the pay page', () => {
     horizon.balances = [xlm, line('USDC')]
     await press('Try again')
     await screen.findByRole('heading', { name: 'Waiting for the payment' })
+  })
+
+  // Breaks: somebody opens the link once more after paying it, reads "Do not pay this address yet", and does not know what became of their money.
+  it.each([['has closed', null], ['no longer holds the asset', [xlm]]] as const)('still says that it was paid when the account %s since', async (_, balances) => {
+    const made = has({ asset: 'USDC', amount: '1' })
+    const read = horizonAnswer
+    horizon.payments = [horizonPayment({ to: ME, from: PAYER, id: made.id, asset: 'USDC', amount: '1.0000000', ledger: 95 })]
+    const answers = global.fetch as unknown as (url: string, init?: object) => Promise<unknown>
+    // A closed account keeps its history.
+    global.fetch = jest.fn((url: string, init?: object) => (url.includes('/payments') || init ? answers(url, init) : read({ ...horizon, balances: balances as object[] | null }, url))) as unknown as typeof fetch
+    await pay(made)
+    await screen.findByRole('heading', { name: 'Paid' })
+    expect(text()).not.toContain('Do not pay')
+  })
+
+  it('takes the rest when the account has room for that, and not for all of it once more', async () => {
+    const made = has({ asset: 'USDC', amount: '100' })
+    horizon.balances = [xlm, { ...line('USDC'), balance: '60.0000000', limit: '110.0000000' }]
+    horizon.payments = [horizonPayment({ to: ME, from: PAYER, id: made.id, asset: 'USDC', amount: '60.0000000', ledger: 95 })]
+    await pay(made)
+    await screen.findByRole('heading', { name: 'Part paid' })
+    expect(document.querySelector('[data-qr]')!.getAttribute('data-qr')).toBe(made.address)
   })
 
   it('says when it was paid, by its number alone', async () => {

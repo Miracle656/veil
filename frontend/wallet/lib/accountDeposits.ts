@@ -14,14 +14,21 @@
 import { depositAssets, type KnownAsset } from './depositAddresses'
 import { askHorizon } from './horizonAsk'
 import type { DepositsRead, MuxedDeposit, ReadOptions } from './muxedDeposits'
-import type { VeilNetworkName } from './network'
+import { NETWORKS, type VeilNetworkName } from './network'
+import { askOnce } from './rpcAsk'
 import { isSpendingId } from './spendingAddress'
+import { within } from './timeLimit'
 import { parseUnits } from './yield/units'
 
 /** The most Horizon gives at a time. */
 const PAGE = 200
 /** 40,000 payments since the last look, or since the oldest address was made. */
 const MOST_PAGES = 200
+/** Horizon that is this far behind the network, about two minutes, does not say what came in. */
+const MOST_BEHIND = 24
+/** How long the network's last ledger counts before it is asked for again: a page looks far more often than that. */
+const TIP_COUNTS_MS = 60_000
+const TIP_WAIT_MS = 4_000
 /** A place this far past the network's last ledger is from before the network started again, as testnet does now and then. */
 const ANOTHER_CHAIN = 1_000
 
@@ -94,6 +101,26 @@ export function depositsIn(operation: Operation, account: string, assets: readon
   })
 }
 
+const tips: Partial<Record<VeilNetworkName, { ledger: number; at: number }>> = {}
+
+/**
+ * Whether Horizon, whose last ledger is `latest`, is far behind the network, as the
+ * RPC has it. That one only goes on, so an answer of a moment ago says no more than
+ * it should. When the RPC does not answer, or says something else altogether as
+ * after the test network started again, Horizon is taken at its word.
+ */
+async function isBehind(network: VeilNetworkName, latest: number | null, signal?: AbortSignal): Promise<boolean> {
+  if (latest === null) return false
+  const known = tips[network]
+  if (!known || Date.now() - known.at > TIP_COUNTS_MS) {
+    const answer = await within(askOnce(NETWORKS[network].rpcUrl, 'getLatestLedger', {}, signal), TIP_WAIT_MS).catch(() => null)
+    const ledger = (answer as { sequence?: unknown } | null)?.sequence
+    if (!Number.isInteger(ledger)) return false
+    tips[network] = { ledger: Number(ledger), at: Date.now() }
+  }
+  return tips[network]!.ledger - latest > MOST_BEHIND
+}
+
 /** An account that was closed into this one: how much was in it is said in the effects alone. */
 async function withAmount(operation: Operation, account: string, network: VeilNetworkName, signal?: AbortSignal): Promise<Operation> {
   if (operation.type !== 'account_merge' || operation.into !== account || typeof operation.into_muxed_id !== 'string') return operation
@@ -144,7 +171,10 @@ export async function readAccountDeposits({ network, contract: account, firstLed
         deposits.push(...found)
         onFound?.(found)
       }
-      if (records.length < PAGE) return result('all')
+      if (records.length < PAGE) {
+        // What Horizon does not have yet could be the very payment that somebody waits for.
+        return result((await isBehind(network, latest, signal)) ? 'failed' : 'all')
+      }
     }
     return result('failed')
   } catch {

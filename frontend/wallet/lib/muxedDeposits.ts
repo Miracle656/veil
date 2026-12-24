@@ -37,6 +37,8 @@ export interface MuxedDeposit {
   amount: bigint
   /** The number of the address that was paid, as decimal text. */
   id: string
+  /** So many payments added up, where there were too many to keep one by one (worthKeeping). The rest of it is then the last one's. */
+  many?: number
 }
 
 // ── The RPC ────────────────────────────────────────────────────────────────
@@ -335,10 +337,11 @@ function seenIn(text: string | null, on: string): DepositsSeen | null {
     const raw = JSON.parse(text ?? '') as Record<string, unknown>
     if (raw.version !== VERSION || !Array.isArray(raw.deposits)) return null
     const deposits = raw.deposits.flatMap((one: Record<string, unknown> | null): MuxedDeposit[] => {
-      const { eventId, txHash, ledger, at, from, asset, amount, id } = one ?? {}
+      const { eventId, txHash, ledger, at, from, asset, amount, id, many } = one ?? {}
       const text = [eventId, txHash, at, from, amount, id].every((part) => typeof part === 'string')
       if (!text || !/^[1-9]\d*$/.test(String(amount)) || !Number.isInteger(ledger)) return []
       if (!(DEPOSIT_ASSETS as readonly unknown[]).includes(asset)) return []
+      if (many !== undefined && !(Number.isInteger(many) && Number(many) > 0)) return []
       return [{ ...(one as unknown as MuxedDeposit), to: on, amount: BigInt(String(amount)) }]
     })
     const readTo = typeof raw.readTo === 'string' && ledgerOf(raw.readTo) !== null ? raw.readTo : null
@@ -395,14 +398,29 @@ export interface DepositsUpdated extends DepositsSeen {
  * As many of `deposits` as are kept. When that is not all, the smallest go first,
  * those to numbers that nobody named before any other: a crowd of crumbs must not
  * push out a payment that somebody waits for.
+ *
+ * On a spending account those that go are added up for each number that is on the
+ * list, so that an address that was paid stays paid.
  */
 function worthKeeping(deposits: MuxedDeposit[], list: readonly DepositAddress[]): MuxedDeposit[] {
-  if (deposits.length <= MOST_KEPT) return deposits
+  const single = deposits.filter(({ many }) => !many)
+  if (single.length <= MOST_KEPT) return deposits
   const named = new Set(list.map((entry) => entry.id))
   const order = (a: MuxedDeposit, b: MuxedDeposit) =>
     Number(named.has(b.id)) - Number(named.has(a.id)) || (a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0)
-  return together([], [...deposits].sort(order).slice(0, MOST_KEPT))
+  single.sort(order)
+  const sums = new Map<string, MuxedDeposit>()
+  for (const deposit of [...deposits.filter(({ many }) => many), ...single.slice(MOST_KEPT)]) {
+    if (!StrKey.isValidEd25519PublicKey(deposit.to) || !named.has(deposit.id)) continue
+    const key = `${deposit.id} ${deposit.asset}`
+    const sum = sums.get(key)
+    const last = !sum || deposit.eventId > sum.eventId ? deposit : sum
+    sums.set(key, { ...last, amount: (sum?.amount ?? 0n) + deposit.amount, many: (sum?.many ?? 0) + (deposit.many ?? 1) })
+  }
+  return together([], [...single.slice(0, MOST_KEPT), ...sums.values()])
 }
+
+const operationIn = (place: string): string => place.split('-')[0]
 
 /**
  * Reads what came in since this device last looked, to addresses that all stand
@@ -426,7 +444,17 @@ export async function updateDeposits(wallet: string, list: readonly DepositAddre
   })
   // Read again here: another tab may have written while this one was asking.
   const now = depositsSeen(wallet)
-  const deposits = together(now.deposits, read.deposits)
+  let mine = now.deposits
+  let more = read.deposits
+  // What was added up cannot be told apart from what is read once more, so nothing is counted twice:
+  if (mine.some(({ many }) => many)) {
+    // another tab may have got further than this one did,
+    if (goOn) more = more.filter(({ eventId }) => now.readTo === null || operationIn(eventId) > operationIn(now.readTo))
+    // and a look from the beginning takes the place of all that was known, once it is whole.
+    else if (read.end === 'all') mine = []
+    else return { ...now, end: read.end, kept: false }
+  }
+  const deposits = together(mine, more)
   const next: DepositsSeen = {
     deposits: worthKeeping(deposits, list),
     from: read.readTo !== null ? (goOn ? before.from : oldest) : now.from,

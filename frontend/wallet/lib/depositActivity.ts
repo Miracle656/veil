@@ -21,7 +21,8 @@ const isDepositRow = (row: TxRecord) => row.id.startsWith('d-')
 export function depositRows(wallet: string, spending: string | null): TxRecord[] {
   const list = depositAddresses(wallet)
   // Another spending account that an address stands on is not this wallet's money any more: its payments are on the list alone.
-  const { deposits } = allDepositsSeen(standingOn(wallet, spending, []))
+  // Those that were added up are no payment that anybody would know again.
+  const deposits = allDepositsSeen(standingOn(wallet, spending, [])).deposits.filter(({ many }) => !many)
   if (deposits.length === 0) return []
   const names = new Map(list.map(({ on, id, name }) => [`${on} ${id}`, name]))
   return deposits.map(({ eventId, to, id, amount, asset, from, at, txHash }) => ({

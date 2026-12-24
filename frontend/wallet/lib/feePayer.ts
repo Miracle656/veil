@@ -281,6 +281,18 @@ export function spendingKeyOnlyHere(): boolean {
 /** What to say when {@link spendingKeyOnlyHere}. */
 export const keyOnlyHereText = () => (walletLocal.getItem(SECRET) === storedKey() ? KEY_ONLY_HERE : KEY_ONLY_IN_TAB)
 
+/** Said of a key that the passkey makes in an older way, which another browser may not look for. */
+export const OLDER_KEY =
+  'The key to your spending account is of an older kind, and another browser may not find it again with your passkey. Do not keep much money there.'
+
+/**
+ * What to say of the spending key before an address on its account is given away
+ * with real money, or null when the passkey or the 12 words make that very key
+ * again anywhere (keepableSpendingAccount).
+ */
+export const keyMayBeLostText = (): string | null =>
+  spendingKeyOnlyHere() ? keyOnlyHereText() : keepableSpendingAccount() ? null : OLDER_KEY
+
 /** Whether this wallet was recovered from its 12 words, and so has no passkey here to approve with. */
 export function hasNoPasskeyHere(): boolean {
   return hasWindow() && walletLocal.getItem(KEY_ID) === PHRASE_KEY_ID

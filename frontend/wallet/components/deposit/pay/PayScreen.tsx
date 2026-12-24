@@ -22,9 +22,10 @@ import { readPayLink, type PayRequest } from '@/lib/depositAddresses'
 import { CANNOT_PAY } from '@/lib/depositPayee'
 import { settlePaid } from '@/lib/depositsPaid'
 
-import { figure } from '../words'
+import { CameInList } from '../CameInList'
+import { figure, moneyOf } from '../words'
 import { PayState } from './PayState'
-import { usePayments } from './usePayments'
+import { usePayments, type Payments } from './usePayments'
 import { useTestPayment } from './useTestPayment'
 import { WaysToPay } from './WaysToPay'
 import { NETWORK_WORDS } from './words'
@@ -84,10 +85,46 @@ function Nothing({ reason }: { reason: string }) {
  * it can be paid there is no address here, and nothing to press but to ask again.
  */
 function PayIfReady({ request }: { request: PayRequest }) {
-  const { is, again } = useDepositPayee(request.network, request.contract, request)
-  const account = request.kind === 'account'
-  if (is === 'ready') return <Pay request={request} />
+  const payee = useDepositPayee(request.network, request.contract, request)
+  const { is } = payee
+  if (is === 'ready') return <PayNow request={request} />
   if (is === 'not-there' || is === 'not-veil') return <Nothing reason={CANNOT_PAY[is]} />
+  if (is === 'not-open' || is === 'cannot-hold') return <MaybePaid request={request} payee={payee} />
+  return <NotReady request={request} payee={payee} />
+}
+
+function PayNow({ request }: { request: PayRequest }) {
+  return <Pay request={request} payments={usePayments(request)} />
+}
+
+type PayeeRead = ReturnType<typeof useDepositPayee>
+
+/**
+ * The account cannot take what the link asks for now. It may have before: what was
+ * paid is still said to be paid, and of a part that came in only the rest needs room.
+ */
+function MaybePaid({ request, payee }: { request: PayRequest; payee: PayeeRead }) {
+  const payments = usePayments(request)
+  const { state, totals, deposits } = payments.cameIn
+  const rest = state === 'part' ? request.amount! - totals[request.asset!]! : null
+  const forRest = useDepositPayee(request.network, request.contract, { asset: request.asset, amount: rest ?? request.amount })
+  if ((request.amount !== null && (state === 'paid' || state === 'over')) || (rest !== null && forRest.is === 'ready')) {
+    return <Pay request={request} payments={payments} />
+  }
+  return (
+    <NotReady request={request} payee={payee}>
+      {deposits.length > 0 && (
+        <>
+          <p className="veil-text">Before, {moneyOf(totals)} came in here.</p>
+          <CameInList deposits={deposits} network={request.network} summed />
+        </>
+      )}
+    </NotReady>
+  )
+}
+
+function NotReady({ request, payee: { is, again }, children }: { request: PayRequest; payee: PayeeRead; children?: ReactNode }) {
+  const account = request.kind === 'account'
   const { lines, thing } = titleOf(request, false)
   const network = NETWORK_WORDS[request.network]
   return (
@@ -99,7 +136,8 @@ function PayIfReady({ request }: { request: PayRequest }) {
           </Stage>
         ) : (
           <Stage is="check" title="Not ready to pay" go={<button type="button" className="veil-btn" onClick={again}>Try again</button>}>
-            <p className="veil-text" role="alert">{CANNOT_PAY[is]}</p>
+            {is !== 'ready' && <p className="veil-text" role="alert">{CANNOT_PAY[is]}</p>}
+            {children}
           </Stage>
         )}
       </Job>
@@ -114,8 +152,7 @@ function titleOf({ asset, amount }: PayRequest, paid: boolean): { lines: [string
   return { lines: asset ? ['Pay in', `${asset} *`] : ['Pay any', 'amount *'], thing }
 }
 
-function Pay({ request }: { request: PayRequest }) {
-  const payments = usePayments(request)
+function Pay({ request, payments }: { request: PayRequest; payments: Payments }) {
   const test = useTestPayment(request, payments)
   const { state, deposits, others } = payments.cameIn
   // What the visitor's own Send paid here a moment ago, until this page has seen it come in.

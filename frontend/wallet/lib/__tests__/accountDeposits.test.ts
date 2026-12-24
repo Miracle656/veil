@@ -27,13 +27,22 @@ const pay = (more: Partial<Paid> = {}) => horizonPayment({ to: ME, from: PAYER, 
 const found = (operation: ReturnType<typeof pay>) => depositsIn(operation, ME, depositAssets('testnet'))
 
 let horizon: Horizon
+/** What Horizon was asked, without the question to the RPC how far the network is. */
+const payments = () => horizon.asked.filter((url) => url.includes('/payments'))
 beforeEach(() => {
+  tip = null
   mockNetwork = 'testnet'
   horizon = newHorizon()
   forgetDeposits()
   localStorage.clear()
-  global.fetch = jest.fn((url: string) => horizonAnswer(horizon, url)) as unknown as typeof fetch
+  global.fetch = jest.fn((url: string, init?: { body?: string }) => {
+    if (!init?.body) return horizonAnswer(horizon, url)
+    // The RPC, which has the network's last ledger.
+    if (tip === null) return Promise.reject(new TypeError('Failed to fetch'))
+    return Promise.resolve({ ok: true, json: async () => ({ result: { sequence: tip } }) })
+  }) as unknown as typeof fetch
 })
+let tip: number | null = null
 
 describe('one operation', () => {
   it.each(['payment', 'path_payment_strict_receive', 'path_payment_strict_send', 'invoke_host_function'] as const)('is a deposit when it is a %s with a number', (kind) => {
@@ -87,13 +96,13 @@ describe('the whole history', () => {
     const { deposits, end, readTo } = await read({ firstLedger: 60 })
     expect(end).toBe('all')
     expect(deposits.map(({ id }) => id)).toEqual(Array.from({ length: 391 }, (_, i) => String(i + 11)))
-    expect(horizon.asked).toHaveLength(2)
+    expect(payments()).toHaveLength(2)
     expect(horizon.asked[0]).toContain(`cursor=${BigInt(60) << 32n}`)
     // And from there on the next time, not from the beginning.
     horizon.payments.push(pay({ ledger: 500, id: '999' }))
     const next = await read({ after: readTo })
     expect(next.deposits.map(({ id }) => id)).toEqual(['999'])
-    expect(horizon.asked).toHaveLength(3)
+    expect(payments()).toHaveLength(3)
   })
 
   it('has what an account that was closed into it held', async () => {
@@ -128,6 +137,24 @@ describe('the whole history', () => {
     const { deposits, end } = await read({ after: `${operationId(900_000).padStart(19, '0')}-0000000000` })
     expect(end).toBe('all')
     expect(deposits.map(({ id }) => id)).toEqual(['5'])
+  })
+
+  // Breaks: Horizon stands still for half an hour, the page says "Waiting for the payment", and somebody pays a second time.
+  it('is not whole while Horizon is far behind the network, and what it has is kept', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_000)
+    horizon.payments = [pay()]
+    tip = horizon.latest + 500
+    const first = await read()
+    expect(first).toMatchObject({ end: 'failed', deposits: [{ id: '102' }] })
+    horizon.latest += 495
+    expect((await read({ after: first.readTo })).end).toBe('all')
+    // An RPC that does not answer says nothing against Horizon.
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 7_200_000)
+    tip = null
+    expect((await read()).end).toBe('all')
+    tip = 1
+    await read()
+    jest.restoreAllMocks()
   })
 
   it('is told of as it comes in, to the page that watches', async () => {
@@ -176,6 +203,28 @@ describe('a list with both kinds', () => {
     const next = await updateAllDeposits([ME, OTHER], [entry(ME, '102'), entry(OTHER, '5')])
     expect(next).toMatchObject({ end: 'failed', deposits: [{ id: '102', to: ME }] })
   }, 15_000)
+
+  // Breaks: an invoice that was paid in thousands of small payments is "Paid" at the first look and "Part paid" at the next.
+  it('adds up the payments that are too many to keep, so that what was paid stays paid', async () => {
+    const kemi = entry(ME, '102', 6_000n * 10_000_000n)
+    horizon.payments = Array.from({ length: 6_000 }, (_, i) => pay({ ledger: 90 + i, amount: '1.0000000' }))
+    horizon.latest = 6_100
+    const stands = (deposits: Parameters<typeof sortDeposits>[1]) => {
+      const { state, totals } = sortDeposits([kemi], deposits).addresses[0].cameIn
+      return [state, totals.XLM]
+    }
+    const first = await updateDeposits(ME, [kemi])
+    expect(stands(first.deposits)).toEqual(['paid', 60_000_000_000n])
+    expect(first.kept).toBe(false)
+    expect(stands(allDepositsSeen([ME]).deposits)).toEqual(['paid', 60_000_000_000n])
+    expect(stands((await updateDeposits(ME, [kemi])).deposits)).toEqual(['paid', 60_000_000_000n])
+    horizon.payments.push(pay({ ledger: 6_095, amount: '2.0000000' }))
+    expect(stands((await updateDeposits(ME, [kemi])).deposits)).toEqual(['over', 60_020_000_000n])
+    expect(stands(allDepositsSeen([ME]).deposits)).toEqual(['over', 60_020_000_000n])
+    // Read from the beginning for an older address: nothing is counted twice.
+    const older = { ...entry(ME, '5'), fromLedger: 40 }
+    expect(stands((await updateDeposits(ME, [kemi, older])).deposits)).toEqual(['over', 60_020_000_000n])
+  }, 30_000)
 
   // Breaks: a list is read back from a file, and its older payments never show.
   it('goes back for an address that is older than what was read', async () => {

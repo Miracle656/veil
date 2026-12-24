@@ -184,8 +184,12 @@ export function WaysToPay({ done, ...ways }: Ways) {
         <h2 className="veil-h2">Pay from another wallet</h2>
         <p className="veil-text">
           {request.kind === 'account'
-            ? `Stellar Lab, xBull and Albedo can pay an address like this${network === 'mainnet' && request.asset !== 'USDC' && request.asset !== 'EURC' ? ', and Kraken says that it sends XLM to one' : ''}. Another wallet or an exchange may refuse it.`
+            ? `By their own code, Stellar Lab, xBull and Albedo can pay an address like this${network === 'mainnet' && request.asset !== 'USDC' && request.asset !== 'EURC' ? ', and Kraken says that it sends XLM to one' : ''}. Another wallet or an exchange may refuse it.`
             : 'Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull and Albedo cannot yet.'}
+        </p>
+        <p className="veil-text">
+          {known && !unsure && missing !== null && missing > 0n && request.asset && <><strong>Send exactly {money(missing, request.asset)}.</strong>{' '}</>}
+          Leave the memo empty. If your wallet refuses the address, pay with Veil above, or ask for another way to pay.
         </p>
         <div className="veil-paylink__address">
           <div className="veil-paylink__qr">

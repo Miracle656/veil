@@ -22,7 +22,7 @@ import { AddressList } from '@/components/deposit/AddressList'
 import { BeforeAfter } from '@/components/deposit/BeforeAfter'
 import { CameInList } from '@/components/deposit/CameInList'
 import { KeepList } from '@/components/deposit/KeepList'
-import { NewAddress } from '@/components/deposit/NewAddress'
+import { NewAddress, isHalfWritten } from '@/components/deposit/NewAddress'
 import { RealMoneyFacts, Trial, TrialIsOnMainnet, XlmToMoveIt, whatMovingTakes } from '@/components/deposit/RealMoney'
 import { spendingNotReady } from '@/components/deposit/SpendingNotReady'
 import { money } from '@/components/deposit/words'
@@ -106,7 +106,7 @@ function Addresses({ wallet, network }: {
   const { kind, setup, again } = useAddressKind(wallet, network)
   const spending = useSpendingAccount(network)
   const deposits = useDeposits(wallet, spending.address ?? null)
-  const [open, setOpen] = useState<Open>(null)
+  const [open, setOpen] = useState<Open>(() => (isHalfWritten(network, wallet) ? 'new' : null))
   const [made, setMade] = useState<string | null>(null)
   const [said, setSaid] = useState<string | null>(null)
   const page = useRef<HTMLDivElement>(null)
@@ -150,9 +150,9 @@ function Addresses({ wallet, network }: {
             This browser did not store {none ? 'the change' : 'your list'}. It is gone when you close this page, so save it to a file first.
           </p>
         )}
-        {!paymentsKept && anyOnContract && (
+        {!paymentsKept && (
           <p className="veil-note">
-            Veil cannot keep every payment on this device. After about 7 days, some may be missing from this list. The money is in your wallet either way.
+            Veil cannot keep every payment on this device. {anyOnContract ? 'After about 7 days, some may be missing from this list.' : 'The smallest ones are not listed here one by one.'} The money is in your wallet either way.
           </p>
         )}
         {none && <BeforeAfter />}
@@ -169,6 +169,7 @@ function Addresses({ wallet, network }: {
               setMade(address.id)
               setOpen({ id: address.id })
             }}
+            onKindChanged={again}
             onCancel={() => {
               setOpen(null)
               focusHeading()
