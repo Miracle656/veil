@@ -8,6 +8,7 @@ import {
   classifyPasskeyError,
   passkeyFailureMessage,
   passkeyRawMessage,
+  refusedByBrowser,
   toPasskeyCeremonyError,
 } from '@/lib/passkeyOutcome'
 
@@ -66,15 +67,15 @@ export async function requirePasskey(): Promise<void> {
 /**
  * Map WebAuthn / DOMExceptions to a line a person can act on. Never leak spec
  * URLs. Cancellation gets the calm sentence (screens still check the outcome
- * and avoid the error state); a refusal gets the step that might fix it.
+ * and avoid the error state); a refusal by the browser gets the step that might
+ * fix it. Any other error keeps its own words.
  */
 export function passkeyErrorMessage(err: unknown): string {
   if (err instanceof PasskeyCeremonyError) return err.message
 
-  const outcome = classifyPasskeyError(err)
-  if (outcome === 'cancelled') return PASSKEY_CANCELLED_MESSAGE
-  if (outcome === 'refused') return passkeyFailureMessage(err) ?? PASSKEY_REFUSED_MESSAGE
+  if (classifyPasskeyError(err) === 'cancelled') return PASSKEY_CANCELLED_MESSAGE
+  if (refusedByBrowser(err)) return passkeyFailureMessage(err) ?? PASSKEY_REFUSED_MESSAGE
 
   const raw = passkeyRawMessage(err)
-  return noAccountMessage(raw) ?? (raw || 'Something went wrong. Please try again.')
+  return noAccountMessage(raw) ?? (bareWords(err) ? NO_ANSWER_MESSAGE : raw || 'Something went wrong. Please try again.')
 }
