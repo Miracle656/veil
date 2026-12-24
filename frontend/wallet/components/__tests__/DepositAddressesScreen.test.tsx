@@ -232,8 +232,8 @@ describe('the list', () => {
     const said = (name: RegExp) => row(name).textContent?.replace(/ /g, ' ')
     expect(said(/^Waiting one/)).toBe('Waiting oneAsks for 3 XLMWaiting')
     expect(said(/^Part one/)).toBe('Part oneAsks for 25 USDC10 USDCPart paid')
-    expect(said(/^Paid one/)).toBe('Paid oneAsks for 5 USDC5 USDCPaid')
-    expect(said(/^Over one/)).toBe('Over oneAsks for 5 USDC7.5 USDCPaid more than asked')
+    expect(said(/^Paid one/)).toBe('Paid oneAsked for 5 USDC5 USDCPaid')
+    expect(said(/^Over one/)).toBe('Over oneAsked for 5 USDC7.5 USDCPaid more than asked')
     expect(said(/^Tips/)).toBe('TipsAny amount, in any asset1 XLM + 2 USDCCame in')
 
     expect(document.querySelectorAll('[data-qr]')).toHaveLength(0)
@@ -251,7 +251,7 @@ describe('the list', () => {
     pay(made.id, '1', 'XLM')
     await open()
     await press(/^Kemi/)
-    const came = screen.getByRole('region', { name: 'What came in' })
+    const came = screen.getByRole('region', { name: 'Paid' })
     expect(within(came).getAllByRole('listitem')).toHaveLength(1)
     expect(within(came).getByRole('link', { name: 'Transaction' }).getAttribute('href')).toBe(
       `https://stellar.expert/explorer/testnet/tx/${chain.events[0].txHash}`,
@@ -261,18 +261,130 @@ describe('the list', () => {
     expect(row(/^Kemi/).textContent).toContain('Paid')
   })
 
-  it('puts what came in first once all of it did, and stops asking to send the link', async () => {
-    const made = has({ asset: 'USDC', amount: '5' })
+  describe('once all of it came in', () => {
+    const receipt = () => screen.getByRole('region', { name: 'Paid' })
+    const one = () => screen.getByRole('region', { name: 'Kemi' })
+    const said = (part: HTMLElement) => part.textContent!.replace(/\u00A0/g, ' ')
+    /** Everything that a second payment could be made with. */
+    const expectNoWayToPay = (made: { address: string }) => {
+      expect(document.querySelector('[data-qr], canvas')).toBeNull()
+      expect(document.body.innerHTML).not.toContain(made.address)
+      expect(said(document.body)).not.toContain(made.address)
+      expect(document.querySelector('a[href*="/pay/"]')).toBeNull()
+      expect(screen.queryByRole('button', { name: /copy|share|save qr/i })).toBeNull()
+      expect(screen.queryByRole('link', { name: /pay page/i })).toBeNull()
+    }
+
+    // Breaks: somebody opens an invoice that was paid, sees its link and its QR, and it is paid twice.
+    it('is a receipt, with nothing left to pay it with', async () => {
+      const made = has({ asset: 'USDC', amount: '5', note: 'Three cakes' })
+      await open()
+      await press(/^Kemi/)
+      expect(document.querySelector('[data-qr]')).toBeTruthy()
+      expect(one().querySelector('.on-teal')).toBeNull()
+      pay(made.id, '5')
+      await later(6_000)
+
+      expectNoWayToPay(made)
+      expect(one().querySelector('.on-teal')).toBeTruthy()
+      expect(receipt().querySelector('.veil-form__said')!.textContent).toBe('5 USDC')
+      expect(said(receipt())).toContain(`From ${PAYER.slice(0, 4)}`)
+      expect(within(receipt()).getByText('Three cakes').tagName).toBe('Q')
+      // A receipt is read on another day, so it has the day and the year.
+      expect(said(receipt())).toContain(new Date(chain.events[0].ledgerClosedAt).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))
+      expect(within(receipt()).getByRole('link', { name: 'Transaction' }).getAttribute('href')).toContain(chain.events[0].txHash)
+      expect(said(receipt())).not.toContain('more than')
+      expect(screen.getByRole('button', { name: 'Rename' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Take off the list' })).toBeTruthy()
+    })
+
+    it('shows the address again to whoever asks for it, and says that it was paid', async () => {
+      const made = has({ asset: 'USDC', amount: '5' })
+      pay(made.id, '5')
+      await open()
+      await press(/^Kemi/)
+      expectNoWayToPay(made)
+      expect(row(/^Show the address again/).getAttribute('aria-expanded')).toBe('false')
+      await press('Show the address again')
+      expect(said(one())).toContain('This one was paid already. If somebody pays it again, you are paid twice.')
+      expect(document.querySelector('[data-qr]')!.getAttribute('data-qr')).toBe(made.address)
+      await press('Copy pay link')
+      expect(copied.mock.calls.at(-1)![0]).toContain(`/pay/${made.address}`)
+      await press('Hide the address')
+      expectNoWayToPay(made)
+      // Shown once is not shown the next time.
+      await press('Show the address again')
+      await press(/^Kemi/)
+      await press(/^Kemi/)
+      expectNoWayToPay(made)
+    })
+
+    it('says by how much it is more than was asked for, and lists each payment', async () => {
+      const made = has({ asset: 'USDC', amount: '5' })
+      pay(made.id, '3')
+      pay(made.id, '4.5')
+      await open()
+      await press(/^Kemi/)
+      expectNoWayToPay(made)
+      expect(receipt().querySelector('.veil-form__said')!.textContent).toBe('7.5 USDC')
+      expect(said(receipt())).toContain('That is 2.5 USDC more than you asked for.')
+      expect(within(receipt()).getAllByRole('listitem')).toHaveLength(2)
+      expect(said(receipt())).toContain('4.5 USDC')
+    })
+
+    it('stays a receipt while Stellar does not answer', async () => {
+      const made = has({ asset: 'USDC', amount: '5' })
+      pay(made.id, '5')
+      const { unmount } = await open()
+      unmount()
+      chain.down = true
+      mockSetup.is = 'unknown'
+      try {
+        await open()
+        await press(/^Kemi/)
+        await later(5_000)
+        expect(screen.getByRole('alert').textContent).toContain('The network did not answer just now.')
+        expectNoWayToPay(made)
+        expect(said(receipt())).toContain('Veil does not know yet whether this website can move it')
+      } finally {
+        mockSetup.is = 'this-website'
+      }
+    })
+
+    it('says in the closed list that it asked, and not that it asks', async () => {
+      pay(has({ asset: 'USDC', amount: '5' }).id, '5')
+      await open()
+      expect(said(row(/^Kemi/))).toBe('KemiAsked for 5 USDC5 USDCPaid')
+    })
+
+    // Breaks: the button under the keyboard goes as the money comes, and the keyboard is back at the top of the page.
+    it('takes the keyboard to the receipt when the button it was on is gone, and nobody else', async () => {
+      const made = has({ asset: 'USDC', amount: '5' })
+      await open()
+      await press(/^Kemi/)
+      const link = row(/^Copy pay link/)
+      link.focus()
+      pay(made.id, '5')
+      await later(6_000)
+      expect(document.activeElement).toBe(within(receipt()).getByRole('heading', { name: 'Paid' }))
+    })
+  })
+
+  // Breaks: a payer who still owes something is not sent the link again.
+  it('keeps the link and the QR while something is missing, and where no amount was asked for', async () => {
+    const part = has({ name: 'Part one', asset: 'USDC', amount: '25' })
+    const tips = has({ name: 'Tips' })
+    pay(part.id, '10')
+    pay(tips.id, '2')
     await open()
-    await press(/^Kemi/)
-    const order = () => screen.getByRole('region', { name: 'Kemi' }).textContent!.replace(/\u00A0/g, ' ')
-    expect(order()).toContain('so send the pay link')
-    pay(made.id, '5')
-    await later(6_000)
-    expect(order()).not.toContain('so send the pay link')
-    expect(order().indexOf('5 USDC came in, all you asked for')).toBe(0)
-    expect(order().indexOf('Transaction')).toBeLessThan(order().indexOf('Copy pay link'))
-    expect(row(/^Copy pay link/).className).toBe('btn-ghost')
+    for (const [name, made, stands] of [[/^Part one/, part, '10 USDC came in, 15 USDC still to come'], [/^Tips/, tips, '2 USDC came in so far']] as const) {
+      await press(name)
+      expect(text()).toContain(stands)
+      expect(document.querySelector('[data-qr]')!.getAttribute('data-qr')).toBe(made.address)
+      expect(row(/^Copy pay link/).className).toBe('btn-gold')
+      expect(screen.queryByRole('button', { name: 'Show the address again' })).toBeNull()
+      expect(document.querySelector('.on-teal')).toBeNull()
+    }
   })
 
   // Breaks: "Paid", and nobody says that the money still has to be moved, or where.
@@ -280,7 +392,7 @@ describe('the list', () => {
     pay(has({ asset: 'USDC', amount: '5' }).id, '5')
     const { unmount } = await open()
     await press(/^Kemi/)
-    const came = () => screen.getByRole('region', { name: 'What came in' })
+    const came = () => screen.getByRole('region', { name: 'Paid' })
     expect(came().textContent).toContain('It came in to your wallet’s own address. To use it, move it to your spending account on Home.')
     expect(within(came()).getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/dashboard')
     unmount()

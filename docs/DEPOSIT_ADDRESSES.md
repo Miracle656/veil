@@ -91,8 +91,13 @@ as none: "Waiting for the payment" would be a guess, and somebody could pay twic
 3. The list. Each address is Waiting, Part paid, Paid, or Paid more than asked.
    One that asks for no amount says "Came in", because more can always come. Each
    payment shows its payer and links its transaction. The page looks again about
-   every 6 seconds while it is seen. An address that has all it asked for shows its
-   payment first, and no longer asks to send the link.
+   every 6 seconds while it is seen.
+   An address that has all it asked for is finished, and opens as a receipt
+   (`components/deposit/Receipt.tsx`): the amount, who paid and when, and the
+   transaction, and by how much it is more than was asked for. The QR, the address and
+   the pay link are not there, as somebody could pay twice with them. **Show the address
+   again** brings them back, and says that it was paid already. An address that asks for
+   no amount is made to be paid again, so it keeps them.
 4. Home and Activity show the payment under its name.
 
 Before the first address, an example says what they are for: two payments to one
@@ -102,7 +107,9 @@ is closed above the way to the test network. It is gone once there is a list.
 
 **The payer** opens the pay link. They need no wallet and no passkey. The page
 says what is asked for, on which network, and to which address. It turns to Paid
-by itself, and says so to whoever opens the link later. One that asks for no amount
+by itself, and says so to whoever opens the link later. Until it knows that it was not
+paid already, and once it was, it shows no QR, no whole address and no command. Only
+on mainnet, after 10 seconds without an answer, do they come with a warning. One that asks for no amount
 never does: it shows what came in so far and can be paid again, so that nobody takes
 another person's payment for their own. On testnet it has a
 button, **Pay with test money**: the page makes a throwaway account with

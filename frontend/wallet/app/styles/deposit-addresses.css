@@ -97,6 +97,14 @@
 .veil-depo-open__sure { display: grid; gap: 16px; font-size: 1rem; line-height: 1.55; overflow-wrap: anywhere; }
 .veil-depo-open__sure > p { max-width: 60ch; }
 
+/* One that is paid: a receipt. What it could be paid with again opens under it. */
+.veil-depo-paid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 22px; overflow-wrap: anywhere; }
+.veil-depo-paid > h3:focus { outline: none; }
+.veil-depo-paid[data-long] > .veil-form__said { font-size: 2.5rem; }
+.veil-depo-paid > .veil-depo-in { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.veil-depo-paid > .veil-depo-in > li:last-child { padding-bottom: 12px; }
+.veil-depo-paid__again { justify-self: start; min-height: 44px; margin: -6px 0 -18px; font-size: 0.9375rem; font-weight: 400; color: var(--muted); }
+
 /* Payments, each with its transaction at the end of the line. */
 .veil-depo-in { list-style: none; }
 .veil-depo-in > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
@@ -120,6 +128,7 @@
   .veil-depo-open__part, .veil-depo-open__give[data-after] { margin-inline: 32px; }
   .veil-depo-open__give[data-after] { padding-inline: 0; }
   .veil-depo-open__part:first-child { padding-top: 32px; }
+  .veil-depo-paid { padding: 32px; }
 }
 
 /* ── Beside it ────────────────────────────────────────────────────────── */

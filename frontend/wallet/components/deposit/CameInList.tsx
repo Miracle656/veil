@@ -4,14 +4,14 @@ import { ArrowUpRight } from 'lucide-react'
 import { explorer, shortAddress } from '@/components/defi/screen'
 import type { MuxedDeposit } from '@/lib/muxedDeposits'
 import type { VeilNetworkName } from '@/lib/network'
-import { timeLabel } from '@/lib/timeLabel'
+import { dateLabel, timeLabel } from '@/lib/timeLabel'
 
 import { money } from './words'
 
 /** Anybody can send crumbs, so there can be many. */
 const MOST = 5
 
-export function CameInList({ deposits, network, all, own, summed }: {
+export function CameInList({ deposits, network, all, own, summed, dated }: {
   deposits: readonly MuxedDeposit[]
   /** Theirs, which on a pay page need not be the visitor's own. */
   network: VeilNetworkName
@@ -21,6 +21,8 @@ export function CameInList({ deposits, network, all, own, summed }: {
   own?: ReadonlySet<string>
   /** Their sum stands above, so one alone need not say it again. */
   summed?: boolean
+  /** With the day and the year, also today: for a receipt, which is looked at later. */
+  dated?: boolean
 }) {
   const shown = [...deposits].reverse().slice(0, all ? undefined : MOST)
   const before = deposits.length - shown.length
@@ -45,7 +47,7 @@ export function CameInList({ deposits, network, all, own, summed }: {
                     </a>
                   </>
                 )}
-                , {timeLabel(Date.parse(at))}
+                , {(dated ? dateLabel : timeLabel)(Date.parse(at))}
               </small>
             </span>
             <a href={explorer('tx', txHash, network)} target="_blank" rel="noreferrer" className="veil-link">

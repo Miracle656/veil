@@ -107,6 +107,7 @@ const INVOICE = { asset: 'XLM', amount: '12.5', for: 'Invoice 104', from: '63964
 describe('what it says first', () => {
   it('names the amount, the network, the note and the whole address, and looks from the ledger in the link', async () => {
     const { container } = await open(INVOICE)
+    await read()
     expect(heading()).toBe('Pay 12.5 XLM')
     expect(screen.getAllByText('Test network')).toHaveLength(2)
     expect(screen.getByText('Invoice 104').tagName).toBe('Q')
@@ -130,6 +131,21 @@ describe('what it says first', () => {
     expect(button('Pay with test money')).toBeTruthy()
   })
 
+  // Breaks: somebody opens the link again after paying it, and scans the QR before the page has found the payment.
+  it('shows no address, no QR and no command before it knows whether it was paid', async () => {
+    const { container } = await open(INVOICE)
+    const nothingToPayWith = () => {
+      expect(container.querySelector('[data-qr], .veil-address, code')).toBeNull()
+      expect(container.innerHTML).not.toContain(ADDRESS)
+      expect(button(/^Copy/)).toBeNull()
+    }
+    nothingToPayWith()
+    await read([], { upToDate: false })
+    nothingToPayWith()
+    await read([came(1, 125_000_000n)])
+    nothingToPayWith()
+  })
+
   it('goes by the network in the link, whatever the visitor’s own wallet is on', async () => {
     expect(getNetworkName()).toBe('mainnet')
     await open(INVOICE)
@@ -140,6 +156,7 @@ describe('what it says first', () => {
 
   it('gives a command that sends exactly what was asked for, to that address', async () => {
     const { container } = await open({ asset: 'USDC', amount: '0.0000001' })
+    await read()
     const usdc = depositAssets('testnet').find(({ code }) => code === 'USDC')!.contract
     expect(container.querySelector('code')!.textContent).toBe(
       `stellar contract invoke --network testnet --source-account YOUR_KEY --id ${usdc} -- transfer --from YOUR_KEY --to ${ADDRESS} --amount 1`,
@@ -150,6 +167,7 @@ describe('what it says first', () => {
     const writeText = jest.fn(async (_: string) => {})
     Object.assign(navigator, { clipboard: { writeText } })
     await open(INVOICE)
+    await read()
     await press('Copy address')
     expect(writeText).toHaveBeenCalledWith(ADDRESS)
     expect(button('Copied')).toBeTruthy()
@@ -216,7 +234,9 @@ describe('what came in', () => {
       `https://stellar.expert/explorer/testnet/tx/${hashOf(1)}`,
     ])
     expect(screen.queryAllByRole('button')).toHaveLength(0)
-    expect(container.querySelector('code, [data-qr]')).toBeNull()
+    expect(container.querySelector('code, [data-qr], .veil-address')).toBeNull()
+    // Breaks: whoever opens the link again copies the address and pays it twice.
+    expect(container.innerHTML).not.toContain(ADDRESS)
   })
 
   it('says how much is missing, and pays and commands the rest alone', async () => {
@@ -467,6 +487,7 @@ describe('paying with Veil’s own Send', () => {
 
   it('no longer says that Veil cannot', async () => {
     const { container } = await open(INVOICE)
+    await read()
     expect(container.textContent).not.toMatch(/Veil’s own Send/)
     expect(container.textContent).toMatch(/Exchanges, xBull and Albedo cannot yet/)
   })
