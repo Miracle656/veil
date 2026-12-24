@@ -259,6 +259,19 @@ describe('the pay page', () => {
     expect(text()).not.toMatch(/7 days|version 30|muxed/i)
   })
 
+  // Breaks: somebody is sent to an exchange that cannot pay what is asked for.
+  it('names Kraken for real XLM alone', async () => {
+    onMainnet()
+    const { unmount } = render(<PayScreen address={has({ asset: 'XLM', amount: '1' }).address} query="n=mainnet&asset=XLM&amount=1" />)
+    await screen.findByRole('heading', { name: 'Waiting for the payment' })
+    expect(text()).toContain('and Kraken says that it sends XLM to one.')
+    unmount()
+    horizon.balances = [xlm, line('USDC')]
+    render(<PayScreen address={has({ asset: 'USDC', amount: '1' }).address} query="n=mainnet&asset=USDC&amount=1" />)
+    await screen.findByRole('heading', { name: 'Waiting for the payment' })
+    expect(text()).not.toContain('Kraken')
+  })
+
   it('names the issuer in the command, never the code alone', async () => {
     horizon.balances = [xlm, line('USDC')]
     await pay(has({ asset: 'USDC', amount: '1' }))

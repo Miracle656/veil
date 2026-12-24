@@ -184,7 +184,7 @@ export function WaysToPay({ done, ...ways }: Ways) {
         <h2 className="veil-h2">Pay from another wallet</h2>
         <p className="veil-text">
           {request.kind === 'account'
-            ? `Stellar Lab, xBull and Albedo can pay an address like this${network === 'mainnet' ? ', and Kraken says that it sends XLM to one' : ''}. Another wallet or an exchange may refuse it.`
+            ? `Stellar Lab, xBull and Albedo can pay an address like this${network === 'mainnet' && request.asset !== 'USDC' && request.asset !== 'EURC' ? ', and Kraken says that it sends XLM to one' : ''}. Another wallet or an exchange may refuse it.`
             : 'Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull and Albedo cannot yet.'}
         </p>
         <div className="veil-paylink__address">

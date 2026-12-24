@@ -67,8 +67,8 @@ function useArrivals(deposits: Deposits | null, say: (text: string) => void) {
   }, [deposits, say])
 }
 
-/** What to know before giving one away. `kind`: what new ones stand on. */
-function GoodToKnow({ network, kind }: { network: VeilNetworkName; kind: AddressKind }) {
+/** What to know before giving one away. `kind`: what new ones stand on. `older`: there are some on the wallet's contract too. */
+function GoodToKnow({ network, kind, older }: { network: VeilNetworkName; kind: AddressKind; older: boolean }) {
   const { realMoney, comeBack } = DEPOSIT_NETWORKS[network]
   return (
     <section aria-labelledby="deposit-know" className="veil-depo-side">
@@ -88,7 +88,12 @@ function GoodToKnow({ network, kind }: { network: VeilNetworkName; kind: Address
           </>
         )}
         <li>Anybody can pay any amount to any of them. Veil shows what came in, not why.</li>
-        {kind === 'contract' && <li>{comeBack} After about 7 days Veil can no longer read which address was paid. The money is yours either way.</li>}
+        {(kind === 'contract' || older) && (
+          <li>
+            {kind === 'account' && 'You have an address that starts with W. For that one: '}
+            {comeBack} After about 7 days Veil can no longer read which address was paid. The money is yours either way.
+          </li>
+        )}
       </ul>
     </section>
   )
@@ -236,7 +241,7 @@ function Addresses({ wallet, network }: {
         )}
       </div>
       <div data-area="side" className="veil-depo__side">
-        {kind && <GoodToKnow network={network} kind={kind} />}
+        {kind && <GoodToKnow network={network} kind={kind} older={anyOnContract} />}
         <KeepList wallet={wallet} any={!none} onChanged={changed} />
       </div>
       {said && <div role="status" className="veil-toast">{said}</div>}

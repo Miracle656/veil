@@ -32,14 +32,14 @@ function WhereItLands({ address, spending, setup }: { address: DepositAddress; s
     return spending === null || spending === address.on ? (
       <p className="veil-small">The money lands in your spending account. You can use it at once.</p>
     ) : (
-      <p className="veil-note vw-notice--warn">
-        This address pays another spending account, <span className="veil-mono">{shortAddress(address.on)}</span>, and not the one that this browser has now. Do not
-        give it to anybody new.
+      <p>
+        <strong>This address pays another spending account</strong>, <span className="veil-mono">{shortAddress(address.on)}</span>, and not the one that this browser has
+        now. Do not give it to anybody new.
       </p>
     )
   }
   const only = onlyMovedElsewhere(setup)
-  if (only) return <p className="veil-note vw-notice--warn">{only} New addresses pay your spending account, where you can use the money at once.</p>
+  if (only) return <p><strong>{only}</strong> New addresses pay your spending account, where you can use the money at once.</p>
   if (setup !== 'unknown') return null
   return <p className="veil-small">Stellar does not answer just now, so Veil does not know yet whether this website can move what comes in here.</p>
 }
