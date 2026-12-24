@@ -42,7 +42,7 @@ import { buildStellarMemo, validateMemo } from '@/lib/sep7'
 import { getRegisteredAsset } from '@/lib/assets'
 import { buildSep7Memo, type Sep7MemoType } from '@/lib/sep7'
 import { passkeyErrorMessage } from '@/lib/passkeyAuth'
-import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { PASSKEY_NO_CREDENTIAL_MESSAGE, PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { forgetMoved, homeOf } from '@/lib/homeSnapshot'
 import { horizonErrorMessage, loadPayingAccount } from '@/lib/horizonError'
 import { filterPlainAssetBalances, type HorizonBalanceEntry } from '@/lib/lpPositions'
@@ -871,7 +871,7 @@ function SendPage() {
       setPaidFrom(feePayerKp.publicKey())
 
       const keyId = walletLocal.getItem('invisible_wallet_key_id')
-      if (!keyId) throw new Error('No passkey found. Please register the wallet first.')
+      if (!keyId) throw new PasskeyCeremonyError('refused', PASSKEY_NO_CREDENTIAL_MESSAGE)
       if (keyId !== 'recovery') {
         const normalized = keyId.replace(/-/g, '+').replace(/_/g, '/')
         const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)
