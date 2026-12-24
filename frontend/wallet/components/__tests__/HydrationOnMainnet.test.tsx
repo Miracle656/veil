@@ -8,6 +8,7 @@ import * as React from 'react'
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { React, TextDecoder, TextEncoder })
 
+import { StrKey } from '@stellar/stellar-sdk'
 import { act, waitFor } from '@testing-library/react'
 import { hydrateRoot, type Root } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
@@ -55,11 +56,12 @@ import OtherChainPage from '../../app/receive/other-chain/page'
 import ReceivePage from '../../app/receive/page'
 import { PayScreen } from '../deposit/pay/PayScreen'
 import { readDepositsTry } from '../../lib/depositsOpen'
-import { encodeMuxedContract } from '@veil/muxed-contract'
+import { encodeSpendingAddress } from '../../lib/spendingAddress'
 import { walletSession } from '../../lib/walletStorage'
 
 const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
 
+const PAID = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 9))
 const WALLET = 'CDS2E2O33WQ7I4OYOHEF3ZQQHQOW4YORDKPSY6JXVG3F75XMZ6QRQ4I5'
 const MAINNET_INFO = { relayer: 'G', network: 'mainnet', sources: [{ name: 'Base', domain: 6, fastFeeBps: 1.3 }] }
 /** Screens that read the network all through what they draw, and what each says on mainnet. */
@@ -159,12 +161,12 @@ describe.each([['in the trial', true], ['in any other browser', false]])('Deposi
 
   // Breaks: the page says "do not pay it" and then asks for the payment, or React throws the page away.
   it('a pay link: the server says neither, and the browser says one thing', async () => {
-    const { written, withoutScripts, complaints } = await openDirectly(<PayScreen address={encodeMuxedContract(WALLET, 104n)} query="n=mainnet&asset=XLM&amount=5" />)
+    const { written, withoutScripts, complaints } = await openDirectly(<PayScreen address={encodeSpendingAddress(PAID, 104n)} query="n=mainnet&asset=XLM&amount=5" />)
     expect(written).toContain('Opening it… Do not pay anything yet.')
     // Breaks: somebody whose browser runs no scripts reads an invitation to pay, and never the warning.
     expect(withoutScripts).toBe('Deposit addresses work on the test network for now, and this link is for mainnet. Do not pay it.')
-    expect(written).not.toMatch(/Do not pay it|test network|5 XLM|W[A-Z2-7]{20}/)
-    await waitFor(() => expect(document.body.textContent).toMatch(tried ? /Veil could not look up|Looking up the wallet/ : /this link is for mainnet\. Do not pay it\./))
+    expect(written).not.toMatch(/Do not pay it|test network|5 XLM|M[A-Z2-7]{20}/)
+    await waitFor(() => expect(document.body.textContent).toMatch(tried ? /Veil could not look up|Looking up the account|is not open on Stellar/ : /this link is for mainnet\. Do not pay it\./))
     expect(complaints).toEqual([])
     expect({ ...document.documentElement.dataset }).toEqual(KEPT)
   })

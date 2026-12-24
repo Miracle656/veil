@@ -29,7 +29,7 @@ jest.mock('../../lib/network', () => {
     },
   }
 })
-jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn() }))
+jest.mock('../../lib/walletDeployment', () => ({ getDeploymentState: jest.fn(), getWalletSetup: async () => 'this-website' }))
 
 import OtherChainPage from '../../app/receive/other-chain/page'
 import { BASE_MAINNET, BASE_SEPOLIA, SOURCE_CHAINS } from '../../lib/cctpChains'

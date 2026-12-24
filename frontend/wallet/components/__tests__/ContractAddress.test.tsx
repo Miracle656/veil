@@ -87,11 +87,16 @@ const notShown: [string, Kept | null | 'unreadable', string][] = [
 ]
 
 let reads: jest.SpyInstance
-const mainnetHolds = (held: Kept | null | 'unreadable') => {
-  chosenNetwork.name = 'mainnet'
+const holds = (held: Kept | null | 'unreadable') => {
   if (held === 'unreadable') reads.mockRejectedValue(new Error('fetch failed'))
   else reads.mockImplementation(ledgerWith(...(held ? [contractAt(WALLET, held)] : [])))
 }
+const mainnetHolds = (held: Kept | null | 'unreadable') => {
+  chosenNetwork.name = 'mainnet'
+  holds(held)
+}
+/** As this page writes them into a wallet, wherever it is open. */
+const pageSettings = (...passkeys: string[]): Kept => ({ ...websiteSettings(...passkeys), RpId: bytes(window.location.hostname), Origin: bytes(window.location.origin) })
 /** Let every answer already given land. */
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
 const page = () => document.body.textContent ?? ''
@@ -117,10 +122,22 @@ describe('Receive', () => {
     await settle()
   }
 
-  it('shows the contract address on testnet, without asking Stellar', async () => {
+  it('shows the contract address on testnet when this website set the wallet up, or will', async () => {
+    for (const held of [pageSettings(mine), null]) {
+      holds(held)
+      await open()
+      expect(copyRow()?.textContent).toContain(SHORT)
+      cleanup()
+    }
+  })
+
+  // Breaks: test money goes to a wallet that this website cannot move it out of.
+  it.each(notShown.filter(([, held]) => held !== null))('does not show it on testnet when the wallet is %s, and says so', async (what, held, line) => {
+    holds(what === 'not this passkey’s' ? pageSettings(newPasskey()) : held)
     await open()
-    expect(copyRow()?.textContent).toContain(SHORT)
-    expect(reads).not.toHaveBeenCalled()
+    expect(copyRow()).toBeNull()
+    expect(page()).toContain(line)
+    expect(page()).not.toContain(SHORT)
   })
 
   it('shows it on mainnet once the wallet is set up for this website, and not while it is asking', async () => {
@@ -170,10 +187,10 @@ describe('Wallet created', () => {
   }
 
   it('shows the contract address on testnet, as before', async () => {
+    holds(null)
     await create()
     expect(page()).toContain('Your wallet address')
     expect(page()).toContain(WALLET)
-    expect(reads).not.toHaveBeenCalled()
   })
 
   // Breaks: a new person is moved on before they have read which address to receive with.

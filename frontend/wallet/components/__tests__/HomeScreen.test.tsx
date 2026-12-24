@@ -352,6 +352,19 @@ describe("money in the wallet's own address, on mainnet", () => {
     await act(async () => answerWith('unknown'))
     expect(moves()).toHaveLength(2)
   })
+
+  // Breaks: on testnet a press asks for the passkey, and then fails for a wallet that was made in the app.
+  it('has no button on testnet either for a wallet made in the Android app, or while nobody knows', async () => {
+    mockNetwork = 'testnet'
+    mockSetup = async () => 'android-app'
+    const { unmount } = await open(Home)
+    expect(moves()).toEqual([])
+    expect(screen.getByRole('heading', { name: 'Money to use from your phone' })).toBeTruthy()
+    unmount()
+    mockSetup = async () => 'unknown'
+    await open(Home)
+    expect(moves()).toEqual([])
+  })
 })
 
 // Breaks: money for an invoice reads "Received" from an address nobody knows.

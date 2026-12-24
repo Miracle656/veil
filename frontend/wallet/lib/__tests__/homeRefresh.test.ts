@@ -40,6 +40,7 @@ jest.mock('@veil/events', () => ({ createActivityFeed: () => ({ start: () => {},
 
 import { activityRows, hydrateActivityFeed } from '../activityFeed'
 import { depositAssets, makeDepositAddress, renameDepositAddress, takeOffDepositAddress } from '../depositAddresses'
+import { withDeposits } from '../depositActivity'
 import { forgetDeposits } from '../depositsKept'
 import {
   QUOTE_KEPT_MS,
@@ -322,6 +323,24 @@ describe('what came in to deposit addresses', () => {
     sources.transfers = [seenByIndexer(1, '50000000'), seenByIndexer(2, '50000000'), seenByIndexer(3, '70000000')]
     await refreshActivity(wallet, 'spending-1')
     expect(shown(wallet)?.sort()).toEqual([['Invoice 104', '5', 'USDC'], [undefined, '5.0000000', 'USDC'], [undefined, '7.0000000', 'USDC']].sort())
+  })
+
+  // Breaks: each time the page reads its history again, one more payment goes from the list.
+  it('takes no second row away when it is done again on the same rows', () => {
+    const row = (id: string, more: object = {}) => ({ id, type: 'received' as const, amount: '5', asset: 'USDC', counterparty: PAYER, timestamp: 9, hash: HASH, ...more })
+    const place = (BigInt(90) << 32n) + 4097n
+    const deposit = row(`d-${String(place).padStart(19, '0')}-0000000000`, { deposit: 'Kemi' })
+    const ids = (rows: { id: string }[]) => rows.map(({ id }) => id).sort()
+    // As the indexer tells of two equal payments in one transaction.
+    let rows = withDeposits([row('w-1'), row('w-2')], [deposit])
+    for (let i = 0; i < 3; i++) rows = withDeposits(rows, [deposit])
+    expect(ids(rows)).toEqual([deposit.id, 'w-2'])
+    // And as Horizon does, which calls a path payment a swap.
+    rows = withDeposits([row(String(place), { type: 'swapped' }), row(String(place + 1n))], [deposit])
+    for (let i = 0; i < 3; i++) rows = withDeposits(rows, [deposit])
+    expect(ids(rows)).toEqual([String(place + 1n), deposit.id].sort())
+    // The row it took the place of is told of again: it stays away.
+    expect(ids(withDeposits([...rows, row(String(place), { type: 'swapped' })], [deposit]))).toEqual([String(place + 1n), deposit.id].sort())
   })
 
   it('is one payment also in a token that the indexer’s rows do not name', async () => {
