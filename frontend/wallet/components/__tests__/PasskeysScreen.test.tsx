@@ -20,7 +20,7 @@ const mockWallet = {
   deploy: jest.fn(),
 }
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => mockWallet }))
-jest.mock('../../lib/walletDeployment', () => ({ ensureWalletDeployed: async () => undefined, getDeploymentState: async () => 'deployed' }))
+jest.mock('../../lib/walletDeployment', () => ({ ensureWalletDeployed: async () => undefined, getDeploymentState: async () => 'deployed', getWalletSetup: async () => 'this-website' }))
 let mockKept: { publicKey: string | null } | null = null
 jest.mock('../../lib/recovery', () => ({ ...jest.requireActual('../../lib/recovery'), readWordsOf: async () => mockKept }))
 

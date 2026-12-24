@@ -245,10 +245,11 @@ async function readIndexerHistory(wallet: string, spending: string | null): Prom
 }
 
 /** Leave a note for the agent screen about money that came in since it was last open. */
-function tellAgent(rows: TxRecord[]): void {
+function tellAgent(rows: TxRecord[], spending: string | null): void {
   try {
     const lastVisit = parseInt(localStorage.getItem('veil_agent_last_visit') ?? '0', 10)
-    const latest = rows.find((row) => row.type === 'received' && row.timestamp * 1000 > lastVisit)
+    // Not what the person paid to themselves: nothing was gained.
+    const latest = rows.find((row) => row.type === 'received' && !row.toSelf && row.counterparty !== spending && row.timestamp * 1000 > lastVisit)
     if (!latest) return
     localStorage.setItem('veil_agent_notification', JSON.stringify({
       amount: parseFloat(latest.amount).toFixed(2),
@@ -301,7 +302,7 @@ export async function refreshActivity(wallet: string, known: string | null): Pro
   showDeposits(wallet, spending)
 
   if (operations || activityRows().length > 0) rememberActivity(wallet)
-  tellAgent(activityRows())
+  tellAgent(activityRows(), spending)
   if (spending) initActivityFeed(spending)
   await fromAddresses
 }

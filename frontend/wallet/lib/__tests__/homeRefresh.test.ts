@@ -352,6 +352,26 @@ describe('what came in to deposit addresses', () => {
     expect(withDeposits([], [own])).toEqual([own])
   })
 
+  // Breaks: the agent greets somebody with money they received from themselves.
+  it('is not told to the agent when it came from the person’s own account', async () => {
+    const kept = new Map<string, string>()
+    const store = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) }
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', { value: store, configurable: true })
+    try {
+      const { wallet, sources } = shop()
+      sources.transfers = [{ ...seenByIndexer(1, '10000000'), fromAddress: 'spending-1' }]
+      await refreshActivity(wallet, 'spending-1')
+      expect(kept.get('veil_agent_notification')).toBeUndefined()
+      sources.transfers.push(seenByIndexer(2, '20000000'))
+      await refreshActivity(wallet, 'spending-1')
+      expect(JSON.parse(kept.get('veil_agent_notification')!)).toMatchObject({ amount: '2.00', from: PAYER })
+    } finally {
+      if (before) Object.defineProperty(globalThis, 'localStorage', before)
+      else delete (globalThis as { localStorage?: unknown }).localStorage
+    }
+  })
+
   it('is one payment also in a token that the indexer’s rows do not name', async () => {
     const { wallet, sources, pay } = shop()
     sources.events = [pay({ asset: 'EURC' })]

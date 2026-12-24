@@ -8,11 +8,14 @@ import { ChevronLeft, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { useInvisibleWallet, createKeypairSigner, type SignerInfo } from '@veil/sdk'
 import { walletConfig } from '@/lib/network'
 import { ensureWalletDeployed, getDeploymentState } from '@/lib/walletDeployment'
+import { SetUpElsewhere } from '@/components/SetUpElsewhere'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { SignerName, signerKind } from '@/components/SignerName'
 import { hasNoPasskeyHere } from '@/lib/feePayer'
 import { passkeyOpensAnother } from '@/lib/phraseSigner'
 import { readWordsOf } from '@/lib/recovery'
+import { isNotFromHere } from '@/lib/walletSetup'
 import { walletSession } from '@/lib/walletStorage'
 
 /** The one signer being asked about. Nothing is sent from the list itself: a tap there only opens the question. */
@@ -43,6 +46,10 @@ export default function PasskeysPage() {
   useInactivityLock()
 
   const [signers, setSigners] = useState<SignerInfo[]>([])
+  const [address, setAddress] = useState<string | null>(null)
+  const setup = useWalletSetup(address)
+  /** The contract takes no change from this website: nothing here offers one. */
+  const elsewhere = isNotFromHere(setup) ? setup : null
   /** The public key of this wallet's 12 words, when they were made in this browser. */
   const [words, setWords] = useState<string | null>(null)
   /** Open with its 12 words, and what a passkey would then not show. */
@@ -100,6 +107,7 @@ export default function PasskeysPage() {
   useEffect(() => {
     const addr = walletSession.getItem('invisible_wallet_address')
     if (!addr) { router.replace('/lock'); return }
+    setAddress(addr)
     fetchSigners()
     setByWords(hasNoPasskeyHere())
     setAnother(passkeyOpensAnother())
@@ -169,7 +177,7 @@ export default function PasskeysPage() {
         </div>
 
         <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
-          Each passkey is a separate device credential. Adding a second passkey on a backup laptop, phone or security key lets you recover access if one device is lost. It is added to this same wallet: your address{byWords ? ' stays as it is' : <>, this browser&apos;s passkey and your fee account stay as they are</>}. The wallet accepts passkeys from this website only, so the Veil mobile app cannot sign for it.
+          Each passkey is a separate device credential. A second passkey, on another laptop, a phone or a security key, lets you back in if one device is lost.{!elsewhere && <> It is added to this same wallet: your address{byWords ? ' stays as it is' : <>, this browser&apos;s passkey and your spending account stay as they are</>}.</>}{setup === 'this-website' && ' The wallet accepts passkeys from this website only, so the Veil mobile app cannot sign for it.'}
         </p>
 
         {/* A new passkey opens the wallet, and with it another spending account than the words do. */}
@@ -254,12 +262,12 @@ export default function PasskeysPage() {
                   </p>
                 </div>
 
-                {!own && (
+                {!own && !elsewhere && (
                   <button type="button" className="veil-link" style={{ marginLeft: 'auto', flexShrink: 0, fontSize: '0.875rem' }} onClick={() => setAsking({ signer: s, to: 'replace' })} disabled={loading}>
                     Replace
                   </button>
                 )}
-                <button
+                {!elsewhere && <button
                   type="button"
                   onClick={() => setAsking({ signer: s, to: 'remove' })}
                   disabled={loading || !canRemove}
@@ -277,7 +285,7 @@ export default function PasskeysPage() {
                   }}
                 >
                   <Trash2 size={16} strokeWidth={1.75} />
-                </button>
+                </button>}
               </div>
 
               {question && (
@@ -313,7 +321,11 @@ export default function PasskeysPage() {
           </div>
         )}
 
-        {/* Add passkey button */}
+        {elsewhere ? (
+          <SetUpElsewhere setup={elsewhere} cannot="passkeys cannot be added or removed on this website">
+            {elsewhere === 'android-app' && <p>To add a second one, open the Veil app: Settings, then Passkeys.</p>}
+          </SetUpElsewhere>
+        ) : <>
         <button
           type="button"
           className="btn-gold"
@@ -334,6 +346,7 @@ export default function PasskeysPage() {
         <p style={{ fontSize: '0.75rem', color: 'var(--faint)', marginTop: '0.875rem', lineHeight: 1.5 }}>
           Adding a passkey asks this device to create one, using your face, fingerprint or screen lock. The new credential is stored on-chain alongside existing ones.
         </p>
+        </>}
       </div>
     </div>
   )

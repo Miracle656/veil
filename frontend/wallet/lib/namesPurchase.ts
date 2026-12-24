@@ -41,7 +41,7 @@ import { probeAccount, simulateRead } from './sorobanRead'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /** The registry on whichever network the browser is pointed at. */
-function namesContractId(): string | null {
+export function namesContractId(): string | null {
   return namesContractIdFor(getNetwork().name)
 }
 

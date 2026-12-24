@@ -41,6 +41,20 @@ export function kindOfNew(network: VeilNetworkName, setup: WalletSetup | 'readin
   }
 }
 
+/** Who can use what is in the wallet's own address, when this website cannot. Null when it can, or when it is not known. */
+export function onlyUsedElsewhere(setup: WalletSetup | 'reading' | null): string | null {
+  switch (setup) {
+    case 'android-app':
+      return 'Only the Veil app on your phone can move what is in your wallet’s own address.'
+    case 'another-passkey':
+      return 'What is in your wallet’s own address can only be moved on the device that has its passkey.'
+    case 'other-settings':
+      return 'What is in your wallet’s own address cannot be moved on this website.'
+    default:
+      return null
+  }
+}
+
 /** What is said of an address on the wallet's contract (W…) when this website cannot move money out of that. Null when it can, or when it is not known. */
 export function onlyMovedElsewhere(setup: WalletSetup | 'reading'): string | null {
   switch (setup) {

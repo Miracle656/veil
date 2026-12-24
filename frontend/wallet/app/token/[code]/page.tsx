@@ -11,6 +11,10 @@ import {
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
+import { depositRows, withDeposits } from '@/lib/depositActivity'
+import { asDepositAsset } from '@/lib/depositToPay'
+import { onlyUsedElsewhere } from '@/lib/depositKind'
 import { getNativeAssetContractId, getNetwork } from '@/lib/network'
 import { TX_VALID_SECONDS } from '@/lib/txValidity'
 import { Amount, PendingRows, Row, TokenIcon } from '@/components/ui/primitives'
@@ -25,6 +29,9 @@ const Server = Horizon.Server
 const network = getNetwork()
 
 type Filter = 'all' | 'received' | 'sent'
+
+/** How many payments Horizon is asked for. */
+const HISTORY_LIMIT = 50
 
 /** One entry in this asset's history: the record, and which way this asset moved. */
 interface Movement {
@@ -81,6 +88,9 @@ export default function TokenPage() {
   const [loading,    setLoading]    = useState(true)
   const [price,      setPrice]      = useState<number | null>(null)
   const [filter,     setFilter]     = useState<Filter>('all')
+  /** The wallet, once something of this asset was found in its own address: who can move that is read then. */
+  const [holder,     setHolder]     = useState<string | null>(null)
+  const setup = useWalletSetup(holder)
 
   const fetchData = useCallback(async () => {
     const signerSecret = walletSession.getItem('veil_signer_secret')
@@ -132,6 +142,7 @@ export default function TokenPage() {
         } catch {}
 
         setContractBalance(contractXlm.toFixed(7))
+        setHolder(contractXlm > 0 ? walletAddress : null)
         setFeePayerBalance(fpXlm.toFixed(7))
         setBalance((contractXlm + fpXlm).toFixed(7))
       } else {
@@ -152,7 +163,7 @@ export default function TokenPage() {
       const codeOf = (type?: string, assetCode?: string) => (type === 'native' ? 'XLM' : (assetCode ?? ''))
       const when = (createdAt: string) => Math.floor(new Date(createdAt).getTime() / 1000)
 
-      const payments = await horizonServer.payments().forAccount(signerPublicKey).limit(50).order('desc').call()
+      const payments = await horizonServer.payments().forAccount(signerPublicKey).limit(HISTORY_LIMIT).order('desc').call()
       const moves: Movement[] = []
       for (const p of payments.records as HorizonOp[]) {
         if (p.type === 'create_account') {
@@ -165,10 +176,13 @@ export default function TokenPage() {
           })
         } else if (p.type === 'payment') {
           if (!isThis(p.asset_type, p.asset_code, p.asset_issuer)) continue
-          const sent = p.from === signerPublicKey
+          // To oneself, nothing went out: the row says so, as it does on Home.
+          const toSelf = p.from === signerPublicKey && p.to === signerPublicKey
+          const sent = p.from === signerPublicKey && !toSelf
           const amount = p.amount ?? '0'
           moves.push({
             tx: {
+              ...(toSelf && { toSelf }),
               id: p.id, type: sent ? 'sent' : 'received', amount, asset: codeOf(p.asset_type, p.asset_code),
               counterparty: sent ? (p.to_muxed ?? p.to ?? '') : (p.from ?? ''), timestamp: when(p.created_at), hash: p.transaction_hash,
             },
@@ -215,7 +229,19 @@ export default function TokenPage() {
           }
         }
       }
-      setHistory(moves)
+      // What came in to a deposit address has the name of that address, as on Home. Only for the very asset those take.
+      const deposits = asDepositAsset({ code, issuer }) === null
+        ? []
+        : depositRows(walletAddress, signerPublicKey).filter((row) => row.asset === code)
+      const byId = new Map(moves.map((move) => [move.tx.id, move]))
+      // Horizon was asked for so many and no more: an older deposit would stand there as if nothing had been between.
+      const oldest = payments.records[HISTORY_LIMIT - 1] as HorizonOp | undefined
+      const since = oldest ? when(oldest.created_at) : 0
+      setHistory(
+        withDeposits(moves.map((move) => move.tx), deposits)
+          .filter((tx) => tx.timestamp >= since)
+          .map((tx) => byId.get(tx.id) ?? { tx, dir: 'in', amount: tx.amount }),
+      )
     } catch (err) {
       console.error('[token]', err)
     } finally {
@@ -326,12 +352,12 @@ export default function TokenPage() {
                     <span>{formatTokenAmount(feePayerBalance ?? '0')} XLM</span>
                   </div>
                   <div className="vw-token-kv">
-                    <span>Contract address</span>
+                    <span>Your wallet’s own address</span>
                     <span>{formatTokenAmount(contractBalance ?? '0')} XLM</span>
                   </div>
                   <p className="vw-token-note">
                     Your spending account pays the network fees.
-                    {contractXlm > 0 && ' XLM at your contract address can’t be spent until it’s moved to your spending account.'}
+                    {contractXlm > 0 && setup !== 'reading' && setup !== 'unknown' && ` ${onlyUsedElsewhere(setup) ?? 'To spend the XLM in your wallet’s own address, move it to your spending account on Home first.'}`}
                   </p>
                 </div>
               )}
@@ -386,15 +412,15 @@ export default function TokenPage() {
                 <Row key={tx.id} className="vw-listrow" onClick={() => setSelectedTx(tx)}>
                   <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
                     <span style={{ fontSize: '14px', fontWeight: 500 }}>
-                      {tx.type === 'swapped' ? 'Swapped' : dir === 'in' ? 'Received' : 'Sent'}
+                      {tx.deposit ?? (tx.type === 'swapped' ? 'Swapped' : dir === 'in' ? 'Received' : 'Sent')}
                     </span>
                     <span className="vw-meta">
-                      {tx.type === 'swapped' ? `${tx.asset} → ${tx.destAsset}` : shortAddress(tx.counterparty)}
+                      {tx.type === 'swapped' ? `${tx.asset} → ${tx.destAsset}` : tx.toSelf ? 'From yourself' : `${tx.deposit ? 'From ' : ''}${shortAddress(tx.counterparty)}`}
                       {formatWhen(tx.timestamp) ? ` · ${formatWhen(tx.timestamp)}` : ''}
                     </span>
                   </span>
-                  <Amount className={`text-sm font-semibold shrink-0 ${dir === 'in' ? 'text-up' : 'text-fg'}`}>
-                    {(dir === 'in' ? '+' : '-') + formatTxAmount(amount) + ' ' + code}
+                  <Amount className={`text-sm font-semibold shrink-0 ${dir === 'in' && !tx.toSelf ? 'text-up' : 'text-fg'}`}>
+                    {(tx.toSelf ? '' : dir === 'in' ? '+' : '-') + formatTxAmount(amount) + ' ' + code}
                   </Amount>
                 </Row>
               ))}

@@ -31,6 +31,7 @@ import {
   foreignPlatformOrigin,
   formatUsdc,
   nameErrorMessage,
+  namesContractId,
   planFunding,
   registerName,
   registerNameAsFeePayer,
@@ -210,8 +211,13 @@ export default function NamesPage() {
   // its owner had just paid for. The contract refused with NameTaken, so no
   // second charge landed, but the offer should never have been made.
   const alreadySettled = Boolean(boughtHash) || chainState === 'taken' || chainState === 'yours'
+  // A wallet that cannot sign here buys from its spending account, so that has to
+  // hold all of it, and the registry has to have answered as for any other wallet.
+  const spendingPays =
+    chainState === 'available' ||
+    (chainState === 'insufficient_funds' && funding !== null && funding.feePayerStroops >= funding.priceStroops)
   const canBuy =
-    (chainState === 'available' || needsTopUp || lockedOrigin !== null) &&
+    (lockedOrigin !== null ? spendingPays : chainState === 'available' || needsTopUp) &&
     !alreadySettled &&
     !isBuying &&
     Boolean(walletAddress)
@@ -489,14 +495,14 @@ export default function NamesPage() {
                       : lockedOrigin
                         ? 'Registering…'
                         : 'Confirm with your passkey…'
-                    : lockedOrigin
-                      ? `Claim to your fee-payer for ${total} USDC`
-                      : needsTopUp
+                    : lockedOrigin && availability !== 'unknown' && (spendingPays || chainState !== 'insufficient_funds')
+                      ? `Claim with your spending account for ${total} USDC`
+                      : needsTopUp && !lockedOrigin
                       ? `Top up and claim for ${total} USDC`
                       : chainState === 'insufficient_funds'
                         ? `Not enough USDC — ${total} needed`
                         : availability === 'unknown'
-                          ? 'Could not check'
+                          ? namesContractId() ? 'Could not check' : 'Not live yet'
                           : `Claim for ${total} USDC`}
                 </button>
               )}
@@ -515,22 +521,25 @@ export default function NamesPage() {
                   the name outright. */}
               {boughtHash && lockedOrigin && (
                 <p className="mt-3 text-center text-sm text-muted">
-                  It points at your fee-payer account, not your wallet contract — moving it is a
-                  one-way step for now, so it stays here until names work in the mobile app.
+                  It points to your spending account, where you can use what comes in at once.
                 </p>
               )}
-              {lockedOrigin && !boughtHash && (
+              {lockedOrigin && !boughtHash && result?.claimable && (
                 <p className="mt-3 text-center text-sm text-muted">
-                  This wallet was first used in the mobile app, so it can only be signed there.
-                  Your fee-payer account can buy the name instead — it will point at your
-                  fee-payer, and you can move it to your wallet later from mobile.
+                  This wallet was set up by the Veil app on your phone, so this website cannot buy with
+                  it. Your spending account buys the name instead, and the name points to that account.
                 </p>
               )}
               {needsTopUp && funding && !lockedOrigin && !buyError && (
                 <p className="mt-3 text-center text-sm text-muted">
-                  {formatUsdc(funding.topUpStroops)} USDC will move from your fee-payer into your
+                  {formatUsdc(funding.topUpStroops)} USDC will move from your spending account into your
                   wallet first — your wallet holds {formatUsdc(funding.walletStroops)} of the{' '}
                   {total} needed.
+                </p>
+              )}
+              {chainState === 'insufficient_funds' && lockedOrigin && !spendingPays && !buyError && funding !== null && (
+                <p className="mt-3 text-center text-sm text-muted">
+                  Your spending account holds {formatUsdc(funding.feePayerStroops)} of the {total} USDC needed.
                 </p>
               )}
               {chainState === 'insufficient_funds' && !needsTopUp && !lockedOrigin && !buyError && (
@@ -542,7 +551,7 @@ export default function NamesPage() {
                   This wallet needs {total} USDC to claim {name}{SUFFIX} for {years}{' '}
                   {years === 1 ? 'year' : 'years'}
                   {funding !== null
-                    ? ` — it holds ${formatUsdc(funding.walletStroops)}, and your fee-payer ${formatUsdc(funding.feePayerStroops)}.`
+                    ? `. It holds ${formatUsdc(funding.walletStroops)}, and your spending account ${formatUsdc(funding.feePayerStroops)}.`
                     : '.'}
                 </p>
               )}
@@ -560,7 +569,7 @@ export default function NamesPage() {
               {/* Signed in and still unanswered. Saying "not available yet"
                   here claimed something about the name; this says what is
                   actually true, which is that we do not know. */}
-              {availability === 'unknown' && walletAddress && (
+              {availability === 'unknown' && walletAddress && namesContractId() && (
                 <p className="mt-3 text-center text-sm text-muted">
                   Could not check this name just now. Try again in a moment — nothing has been
                   charged.
@@ -717,8 +726,8 @@ export default function NamesPage() {
             </div>
             <p className="max-w-[430px] text-[16px] leading-[1.6] text-off-white/[0.64] text-pretty">
               Length sets the price, but not in a straight line: six to ten characters cost
-              the most, because that is where real first names sit. Prices are set in USDC. You
-              pay from your Veil wallet with your passkey, and Veil covers the network fee.
+              the most, because that is where real first names sit. Prices are set in USDC.{' '}
+              {lockedOrigin ? 'You pay from your spending account.' : 'You pay from your Veil wallet with your passkey, and Veil covers the network fee.'}
             </p>
           </div>
 

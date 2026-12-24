@@ -13,9 +13,9 @@
  * signers. Those call `ensureWalletDeployed` first. Sending from the spending
  * (fee-payer) account does not touch the contract and needs none of this.
  *
- * On mainnet, "it is deployed" is not enough for them: the contract must also
- * have Veil's own settings for this website (./walletSetup.ts). Until it does,
- * they stop, the Names and Veil-ians top-ups move no USDC to it, and Receive
+ * "It is deployed" is not enough for them: the contract must also take approvals
+ * from this website (./walletSetup.ts). When it does not, they stop before the
+ * passkey. On mainnet they stop as well while that is not known, the Names and Veil-ians top-ups move no USDC to it, and Receive
  * and "Wallet created" give the spending address instead of its address.
  */
 
@@ -47,7 +47,7 @@ export class WalletNotActivatedError extends Error {
   }
 }
 
-/** The wallet is on mainnet, but this website cannot sign for it, so what needs it stops. */
+/** The wallet is on Stellar, but this website cannot sign for it, so what needs it stops. */
 export class WalletSettingsError extends Error {
   constructor(message: string) {
     super(message)
@@ -146,12 +146,12 @@ export async function getWalletSetup(address: string): Promise<WalletSetup> {
 }
 
 /**
- * `getDeploymentState` for anything about to rely on the wallet. On mainnet
- * `deployed` also means set up for this website with this browser's passkey,
- * and any other wallet that is there throws, with words for the screen.
+ * `getDeploymentState` for anything about to rely on the wallet. Here `deployed`
+ * also means set up for this website with this browser's passkey, and any other
+ * wallet that is there throws, with words for the screen.
  */
 export async function getUsableDeployment(address: string | null): Promise<DeploymentState> {
-  if (!address || getNetwork().name !== 'mainnet') return getDeploymentState(address)
+  if (!address) return 'unknown'
   switch (await getWalletSetup(address)) {
     case 'this-website':
       return 'deployed'

@@ -44,6 +44,11 @@ export type WalletSetup =
   /** Stellar could not be read. It says nothing about the wallet. */
   | 'unknown'
 
+/** It is there, and takes no approval from this website. */
+export type NotFromHere = Extract<WalletSetup, 'android-app' | 'another-passkey' | 'other-settings'>
+export const isNotFromHere = (setup: WalletSetup | 'reading' | null): setup is NotFromHere =>
+  setup === 'android-app' || setup === 'another-passkey' || setup === 'other-settings'
+
 /** The wasm a contract runs, or null when it runs none or cannot be read. */
 function wasmHashOf(instance: xdr.ScContractInstance): string | null {
   try {

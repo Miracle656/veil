@@ -35,7 +35,7 @@ export function getContractEntries(walletAddress: string | null): AboutFact[] {
   const network = getNetwork()
   const entries: AboutFact[] = []
   if (walletAddress && StrKey.isValidContract(walletAddress)) {
-    entries.push({ key: 'wallet', label: 'Your wallet', value: walletAddress })
+    entries.push({ key: 'wallet', label: 'Your wallet’s own address', value: walletAddress })
   }
   if (StrKey.isValidContract(network.factoryContractId)) {
     entries.push({ key: 'factory', label: 'Wallet factory', value: network.factoryContractId })

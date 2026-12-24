@@ -23,6 +23,12 @@ import { TX_VALID_SECONDS } from '@/lib/txValidity'
 import { loadBlendPositions } from '@/lib/blend'
 import { readVaultShares } from '@/lib/defindex'
 import { depositAddresses } from '@/lib/depositAddresses'
+import { onlyUsedElsewhere } from '@/lib/depositKind'
+import { issuerOf } from '@/lib/depositToPay'
+import { within } from '@/lib/timeLimit'
+import { formatTxAmount } from '@/lib/formatTxAmount'
+import { readContractAssetBalances, readContractXlm } from '@/lib/contractAssets'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { placesOn } from '@/lib/yield/places'
 
 const Server = Horizon.Server
@@ -53,6 +59,25 @@ async function lentProblem(account: string): Promise<string | null> {
   }
 }
 
+/** After this long without an answer, it could not be read. */
+const READ_LIMIT_MS = 15_000
+
+/** What is in the wallet's own address, which a merge does not touch: "25 XLM", "" for nothing, and null when it could not be read. */
+async function heldApart(wallet: string): Promise<string | null> {
+  try {
+    const eurc = { code: 'EURC', issuer: issuerOf('EURC'), balance: '0' }
+    const read = await within(Promise.all([readContractXlm(wallet), readContractAssetBalances(wallet, [eurc], { strict: true })]), READ_LIMIT_MS)
+    if (!read || read[0] === null) return null
+    const [xlm, assets] = read
+    return [{ code: 'XLM', balance: xlm.toFixed(7) }, ...assets]
+      .filter(({ balance }) => Number(balance) > 0)
+      .map(({ code, balance }) => `${formatTxAmount(balance)} ${code}`)
+      .join(' and ')
+  } catch {
+    return null
+  }
+}
+
 type Step = 'address' | 'preview' | 'confirm' | 'success'
 
 export default function DangerPage() {
@@ -69,6 +94,10 @@ export default function DangerPage() {
   const [feePayerAddress, setFeePayerAddress] = useState<string | null>(null)
   const [feePayerSecret, setFeePayerSecret] = useState<string | null>(null)
   const [currentBalance, setCurrentBalance] = useState<string>('0')
+  /** The wallet's own address, and what stays behind in it. Undefined while that is read. */
+  const [walletAddress, setWalletAddress] = useState<string | null>(null)
+  const [apart, setApart] = useState<string | null | undefined>(undefined)
+  const setup = useWalletSetup(apart && step !== 'success' ? walletAddress : null)
 
   // Inputs
   const [destinationAddress, setDestinationAddress] = useState('')
@@ -89,6 +118,8 @@ export default function DangerPage() {
       return
     }
     setHasAddresses(depositAddresses(addr).length > 0)
+    setWalletAddress(addr)
+    void heldApart(addr).then(setApart)
 
     const secret =
       walletSession.getItem('veil_signer_secret') ||
@@ -370,7 +401,7 @@ export default function DangerPage() {
         {step === 'address' && (
           <div className="card" style={{ border: '1px solid rgba(220, 38, 38, 0.2)', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.6 }}>
-              Provide the destination Stellar account public key where you want all remaining funds transferred.
+              This closes your spending account and sends the XLM in it to another Stellar account. Which one?
             </p>
 
             <div>
@@ -489,6 +520,21 @@ export default function DangerPage() {
               </p>
             </div>
 
+            {apart !== '' && (
+              <div className="card-md" role="note" style={{ borderLeft: '3px solid rgba(220, 38, 38, 0.8)', paddingLeft: '1rem' }}>
+                <p style={{ fontSize: '0.875rem', color: 'var(--fg)', lineHeight: 1.5 }}>
+                  {apart === undefined ? 'Looking for money in your wallet’s own address…' : apart === null ? (
+                    'Veil could not read whether there is money in your wallet’s own address (C…). If there is, it is not part of this and stays there.'
+                  ) : (
+                    <>
+                      <strong>{apart} in your wallet’s own address is not part of this.</strong> It stays there.{' '}
+                      {onlyUsedElsewhere(setup) ?? ((setup === 'this-website' || setup === 'not-set-up') && <>Move it first, on <Link href="/dashboard" className="veil-inline">Home</Link>.</>)}
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
+
             <div className="card-md" style={{ borderLeft: '3px solid rgba(220, 38, 38, 0.8)', paddingLeft: '1rem' }}>
               <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5 }}>
                 Stellar native account merge transfers the remaining XLM and closes the account. Any trustlines, open offers, or remaining non-native balances will block the transaction on-chain.
@@ -504,10 +550,10 @@ export default function DangerPage() {
                   color: 'var(--fg)',
                   whiteSpace: 'nowrap',
                   // Its colour is set here, over the one that shows a button is off.
-                  opacity: loading || error ? 0.45 : 1,
+                  opacity: loading || error || apart === undefined ? 0.45 : 1,
                 }}
                 onClick={() => setStep('confirm')}
-                disabled={loading || !!error}
+                disabled={loading || !!error || apart === undefined}
               >
                 Next step
               </button>
@@ -631,8 +677,13 @@ export default function DangerPage() {
             </h3>
 
             <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.6 }}>
-              The account has been merged and deleted. All remaining funds have been sent to the destination address. Your local session has been cleared.
+              Your spending account is closed, and the XLM in it was sent to the destination address. This browser no longer has the wallet.
             </p>
+            {apart && (
+              <p role="note" style={{ fontSize: '0.875rem', color: 'var(--fg)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>
+                {apart} was not part of it and is still in your wallet’s own address: {walletAddress}
+              </p>
+            )}
 
             {txHash && (
               <div className="card-md" style={{ background: 'var(--card)', padding: '0.75rem', wordBreak: 'break-all' }}>
