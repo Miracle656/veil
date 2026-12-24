@@ -440,6 +440,57 @@ it('sends at once on testnet, without asking Veil about the address or sending i
   expect(asked).toEqual([{ sourceDomain: BASE_SEPOLIA.domain, transactionHash: SENT_NOW }])
 })
 
+// Breaks: on a laptop all the page says is under the window's edge, and Send stands there as if nothing had happened.
+it('puts what it says of a transfer in the place of the speeds and fees, above the button, and leaves the result there', async () => {
+  evmWallet()
+  render(<OtherChainPage />)
+  await connect()
+  const details = () => [ticket().queryByText('You receive at least'), ticket().queryByRole('group', { name: 'How fast' }), ticket().queryByText('Stellar fee')]
+  const above = (words: HTMLElement, name: string) =>
+    Boolean(words.compareDocumentPosition(ticket().getByRole('button', { name })) & Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(details()).not.toContain(null)
+
+  await press(/^Send 1 USDC/)
+  const last = await ticket().findByText(/^Circle confirms it, and Veil delivers it on Stellar/)
+  expect(above(last, 'Sending…')).toBe(true)
+  expect(details()).toEqual([null, null, null])
+  answers[SENT_NOW] = reply({ status: 'delivered', hash: 'f'.repeat(64), recipient: WALLET, amount: '0.999869', feeXlm: 0.02 })
+  await press('Stop waiting')
+  await press('Deliver it now')
+  const arrived = await ticket().findByText(/^Delivered 0\.999869 USDC/)
+  expect(details()).toEqual([null, null, null])
+  expect(ticket().queryByRole('button', { name: /^Send/ })).toBeNull()
+  expect(above(arrived, 'Bring in more')).toBe(true)
+
+  await press('Bring in more')
+  expect(details()).not.toContain(null)
+  expect(ticket().queryByText(/^Delivered/)).toBeNull()
+  button(/^Send 1 USDC/)
+})
+
+describe('without an EVM wallet', () => {
+  beforeEach(() => void delete (window as { ethereum?: unknown }).ethereum)
+  const link = (name: RegExp) => ticket().getByRole('link', { name }).getAttribute('href')
+
+  // Breaks: whoever has no MetaMask can read about it and see nothing of it.
+  it('shows one that arrived, on both explorers, and where test money comes from', async () => {
+    render(<OtherChainPage />)
+    await ticket().findByText(/^Sending starts in an EVM wallet/)
+    expect(link(/^1 USDC leaves Base Sepolia/)).toMatch(/^https:\/\/sepolia\.basescan\.org\/tx\/0x[0-9a-f]{64}$/)
+    expect(link(/^0\.99987 USDC arrives on Stellar/)).toMatch(/^https:\/\/stellar\.expert\/explorer\/testnet\/tx\/[0-9a-f]{64}$/)
+    expect(link(/^Circle’s faucet$/)).toBe('https://faucet.circle.com')
+    expect(link(/^one of these faucets$/)).toBe(BASE_SEPOLIA.gasFaucets)
+  })
+
+  it('has nothing of the test networks on mainnet', async () => {
+    chosenNetwork.name = 'mainnet'
+    openWallet(POINT)
+    render(<OtherChainPage />)
+    await ticket().findByText(/^Sending starts in an EVM wallet/)
+    expect(ticket().queryAllByRole('link', { name: /faucet|Base Sepolia/ })).toEqual([])
+  })
+})
+
 it('aims at the spending account on testnet when it trusts test USDC', async () => {
   const spending = trustingSpendingAccount(USDC_TESTNET_ISSUER)
   render(<OtherChainPage />)
@@ -796,6 +847,7 @@ describe('on mainnet', () => {
       expect(asked).toEqual([{ sourceDomain: BASE_MAINNET.domain, transactionHash: SENT_NOW, wallet: WALLET, walletKey: POINT }])
       expect(ticket().getByText('Send, Swap and Pay can use it now.')).not.toBeNull()
       expect(document.body.textContent).not.toMatch(/Home (shows|then)/)
+      await press('Bring in more')
       expect(ticket().getByText(/^In your spending account/).textContent).toContain(shortStellar(account))
     })
 
@@ -1444,9 +1496,10 @@ describe('on mainnet', () => {
 
       expect(ticket().getByText('Open the Veil app on your Android phone to use it.')).not.toBeNull()
       expect(ticket().getByText(/tap Enable USDC/)).not.toBeNull()
-      expect(ticket().getByText(/^In your wallet address/).textContent).toContain('You spend it from the Veil app on your Android phone.')
       expect(document.body.textContent).not.toMatch(/Home (shows|then)/)
       expect(screen.queryByRole('link', { name: 'See it on Home' })).toBeNull()
+      await press('Bring in more')
+      expect(ticket().getByText(/^In your wallet address/).textContent).toContain('You spend it from the Veil app on your Android phone.')
     })
 
     it('says the same when the server delivered it but could not read the wallet again', async () => {
@@ -1501,6 +1554,7 @@ describe('on mainnet', () => {
       fireEvent.click(radio(/^Yes/))
       fireEvent.click(go()!)
       await said('Delivered 0.999869 USDC')
+      await press('Bring in more')
       await notAnswered()
       page.unmount()
       render(<OtherChainPage />)
