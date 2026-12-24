@@ -98,6 +98,18 @@ Five choices shape it:
   text, never in the page's title, and a link that is wrong in any part shows no
   address.
 
+## Added on 23 December 2026: addresses on the spending account
+
+A wallet contract that the Android app set up takes approvals from the app alone. On the
+website such a wallet got W addresses, was paid, and its owner could not use the money
+there. So there is a second kind, a muxed account address (M…, CAP-27) on the spending
+account. It is the only one that is made on mainnet. On testnet it is made for a wallet
+that the website cannot move money out of, and the others keep W. The rule is one
+function, and an address never changes from one kind to the other.
+
+It costs the idea of "one contract", and gives money that can be used at once, a cheaper
+payment, more wallets that can pay it, and a history that is not gone after 7 days.
+
 ## What it does not do
 
 - **Prove who paid, or why.** Anybody can pay any number.

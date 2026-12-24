@@ -32,6 +32,40 @@ When a Stellar Asset Contract's `transfer` pays one:
 
 So the number is a label on a payment. The balance does not know it.
 
+### The other kind: on the spending account
+
+A **muxed account address** starts with M. It holds the wallet's spending account
+(G…) and a number, and it is older: [CAP-27](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0027.md),
+on Stellar since 2020. What it is paid lands in the spending account, where it can
+be sent and swapped at once. Nothing has to be moved first.
+
+A person never chooses between the two, and the page does not make them. One
+function decides (`kindOfNew` in `lib/depositKind.ts`):
+
+| Where | The wallet | A new address |
+|---|---|---|
+| Mainnet | any | M |
+| Testnet | set up by this website, or not on Stellar yet | W |
+| Testnet | set up by the Android app, with another passkey, or with other settings | M |
+| Testnet | Stellar does not answer | none yet: the page says so, and asks again |
+
+The website can move nothing out of a wallet contract that the Android app set up.
+So on such a wallet a W address would take money to a place where it cannot be used
+on the website. An address that is on a list already stays what it is. The list says
+of a W address on such a wallet that only the app can move what comes in to it.
+
+**Before one is made**, the browser must have the key of the spending account, and the
+account must be on Stellar and able to hold what is asked for. If not, the page says
+what is missing and leads to it. The pay page looks the account up too, and shows
+nothing to pay until it can take the payment: the network would refuse it.
+
+**What came in** is read from Horizon, by the number it names: `to_muxed_id` on a payment
+and on both path payments, `into_muxed_id` on an account that is closed into this one, and
+`destination_muxed_id` in the `asset_balance_changes` of a contract call. Opening an account
+cannot carry a number. Horizon keeps an account's payments for far longer than 7 days, so
+nobody has to come back every week. Only XLM, and USDC and EURC of their known issuers,
+count.
+
 ## What a person sees
 
 **The owner**, at Receive, then **Deposit addresses** (`/receive/addresses`):
@@ -74,7 +108,10 @@ checked first (`readPayLink`): a damaged link shows no address and nothing to pa
 |---|---|
 | Making and reading a W address, with no imports. A text that does not encode back to itself is refused | `sdk/src/muxedContract.ts` (`@veil/muxed-contract` in the web wallet) |
 | The list, the pay link, the file | `frontend/wallet/lib/depositAddresses.ts` |
-| Reading what came in | `lib/muxedDeposits.ts` |
+| Which of the two kinds is made | `lib/depositKind.ts`, `hooks/useAddressKind.ts`, by how the wallet is set up (`lib/walletSetup.ts`) |
+| Making and reading an M address | `lib/spendingAddress.ts` |
+| What a spending account can take now | `lib/spendingReady.ts`, `hooks/useSpendingAccount.ts` |
+| Reading what came in | `lib/muxedDeposits.ts`, and `lib/accountDeposits.ts` for M |
 | Making, signing and sending a payment to a W address | `lib/muxedPayment.ts`, for Send and for the pay page |
 | What differs by network: fees, limits, how often it looks | `lib/depositNetworks.ts` |
 | Whether the wallet that is paid is on Stellar | `lib/depositPayee.ts`, `hooks/useDepositPayee.ts` |
@@ -158,8 +195,11 @@ anything is signed. What is signed names its network, and is sent there and nowh
 A signature over mainnet's passphrase counts for nothing on testnet, and the other way
 round. Every number that differs is in `lib/depositNetworks.ts`.
 
-**Real money only goes to a wallet that is on Stellar.** The owner's page shows no address
-until the wallet has been read there. The pay page looks up the wallet behind the address
+**New addresses there are M alone.** The kind that starts with W is closed on mainnet, also
+where the trial is on, by `CONTRACT_ADDRESSES_ON_MAINNET` in `lib/depositsOpen.ts`. Its code
+stays, and is tested. What follows about W addresses on mainnet is for when that changes.
+
+**Real money only goes to what is on Stellar.** The pay page looks up what is behind the address
 first, and until it is found there is no address, no QR and no button. Send does the same
 on its form, and once more just before it signs. When the network does not answer, nothing
 can be paid.
