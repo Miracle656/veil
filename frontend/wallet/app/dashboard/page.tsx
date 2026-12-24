@@ -29,6 +29,8 @@ import { KEY_ONLY_HERE, PHRASE_KEY_ID, ensureFeePayer, hasNoPasskeyHere, isFeePa
 import { change24h, historyKey, isComparableTotal, readHistory, recordSnapshot, writeHistory } from '@/lib/balanceHistory'
 import { assetKey, assetsOf, isRead } from '@/lib/homePortfolio'
 import { forgetMoved, updateHome } from '@/lib/homeSnapshot'
+import { errorInWords } from '@/lib/horizonError'
+import { seenByHorizon } from '@/lib/horizonSeen'
 import { buildFriendbotUrl, getNetwork, getNetworkName, walletConfig } from '@/lib/network'
 import { isMultisigAvailable } from '@/lib/multisigConfig'
 import { sweepContractBalance } from '@/lib/sweepContractBalance'
@@ -42,7 +44,7 @@ import { PortfolioSummary } from '@/components/PortfolioSummary'
 import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { listed } from '@/lib/perpsMarkets'
 import { howItIsApproved, needsWordsAgain } from '@/lib/phraseSigner'
-import { loadSpendingAccount, moveAssetToSpending } from '@/lib/moveToSpending'
+import { MOVE_NOT_ANSWERED, loadSpendingAccount, moveAssetToSpending } from '@/lib/moveToSpending'
 import { timeLabel } from '@/lib/timeLabel'
 import { yieldIsOpen } from '@/lib/yield/open'
 
@@ -340,19 +342,20 @@ function DashboardPageContent() {
       // sit at an undeployed address, and this is exactly that first use.
       await ensureWalletDeployed(wallet.deploy, walletAddress)
 
-      await sweepContractBalance(
+      const hash = await sweepContractBalance(
         walletAddress!,
         feePayerKp,
         localSignAuthEntry,
         network.rpcUrl,
         network.networkPassphrase,
       )
+      await seenByHorizon(hash)
       setSweepDismissed(false)
       // It has left the contract whether or not the next read gets an answer.
       updateHome(walletAddress!, { contractXlm: 0 })
       await refresh()
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = errorInWords(err, MOVE_NOT_ANSWERED)
       setSweepError(
         msg.includes('NotAllowedError') || msg.includes('cancelled')
           ? 'Passkey verification was cancelled. Please try again.'

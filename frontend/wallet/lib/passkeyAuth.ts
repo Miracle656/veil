@@ -1,5 +1,5 @@
 import { PHRASE_KEY_ID } from '@/lib/feePayer'
-import { noAccountMessage } from '@/lib/horizonError'
+import { NO_ANSWER_MESSAGE, bareWords, noAccountMessage } from '@/lib/horizonError'
 import { walletLocal } from '@/lib/walletStorage'
 import {
   PASSKEY_CANCELLED_MESSAGE,

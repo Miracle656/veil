@@ -36,7 +36,7 @@ describe('horizonErrorMessage', () => {
 
   it('accepts a bare failure document too', () => {
     expect(horizonErrorMessage({ extras: { result_codes: { transaction: 'tx_bad_seq' } } }))
-      .toBe('This transaction was built against a stale account state. Try again.')
+      .toBe('Something else was sent from this account at the same moment. Try again.')
   })
 
   // The whole point: the status code is not the message.
