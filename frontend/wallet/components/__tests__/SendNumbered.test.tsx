@@ -39,7 +39,6 @@ import { sendPathFor } from '../../lib/connect'
 import { issuerOf } from '../../lib/depositToPay'
 import { fetchPlatformFee } from '../../lib/platformFee'
 import { encodeSpendingAddress } from '../../lib/spendingAddress'
-import { PAYS_ITSELF } from '../../lib/spendingPayment'
 import { readDepositsTry } from '../../lib/depositsOpen'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
@@ -160,16 +159,30 @@ describe('an M address', () => {
     expect(button(/^Review/).disabled).toBe(true)
   })
 
-  it('is refused when a letter of it is wrong, and when it is on the person’s own account', async () => {
+  it('is refused when a letter of it is wrong', async () => {
     await openSend()
     await inXlm()
     await type(field(/^Amount in/), '5')
     await type(to(), M.slice(0, 30) + (M[30] === 'A' ? 'B' : 'A') + M.slice(31))
     expect(text()).toContain('This address is not right. Copy the whole of it again.')
     expect(button(/^Review/).disabled).toBe(true)
-    await type(to(), encodeSpendingAddress(spending.publicKey(), ID))
-    expect(text()).toContain(PAYS_ITSELF)
-    expect(button(/^Review/).disabled).toBe(true)
+  })
+
+  // The one wallet somebody has is enough to try an address of their own with a real payment.
+  it('is paid when it is the person’s own, with no fee of Veil’s, and it is said that the balance stays the same', async () => {
+    mockOn.name = 'mainnet'
+    ;(fetchPlatformFee as jest.Mock).mockResolvedValue({ amount: '0.1', assetCode: 'USDC', assetIssuer: issuerOf('USDC', 'mainnet'), destination: FRIEND })
+    const own = encodeSpendingAddress(spending.publicKey(), ID)
+    await openSend()
+    await type(field(/^Amount in/), '1')
+    await type(to(), own)
+    await waitFor(() => expect(text()).toContain('This address is your own. The money goes out and comes straight back to your spending account'))
+    expect(row('You keep')).toBe('100 USDC')
+    await pay()
+    expect(text()).toContain('This address is your own.')
+    expect(screen.queryByText('Veil\'s fee')).toBeNull()
+    await confirm()
+    expect(paid()).toEqual([['payment', own, '1.0000000', `USDC:${issuerOf('USDC', 'mainnet')}`]])
   })
 
   it('takes out a memo that was typed for another address, and says so', async () => {

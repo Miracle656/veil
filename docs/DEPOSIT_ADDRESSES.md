@@ -15,6 +15,11 @@ It is for a person or a small shop that sends invoices, sells to people it does
 not meet, or wants to tell tips from rent. It is not a service that takes
 deposits for other people.
 
+**There are two kinds, and nobody has to know it.** W stands on the wallet's own contract,
+and is what this was built for: one contract, and an address for everybody. M stands on the
+wallet's spending account. [Which one when, and why](#the-other-kind-on-the-spending-account).
+[Who can pay each](#who-can-pay-one-and-who-cannot-yet).
+
 ## What an address is
 
 A **muxed contract address** starts with W and has 69 characters. It holds two
@@ -27,7 +32,7 @@ When a Stellar Asset Contract's `transfer` pays one:
 - the balance goes to the plain contract, whatever the number is;
 - the number is written in the payment's event, as `to_muxed_id`;
 - the wallet's contract is not called. It need not even be on chain yet: every
-  payment in [the run below](#the-run) came in before the wallet's contract was
+  payment in [the run below](#the-run-on-the-wallets-contract) came in before the wallet's contract was
   there.
 
 So the number is a label on a payment. The balance does not know it.
@@ -175,7 +180,7 @@ be in the account as the payment is made, and what is not used comes back in the
 ledger. So Send keeps about 11 XLM out of what can be sent to a W or a C address there, and says so.
 
 **One network at a time.** A link for the other network than the wallet is on fills in
-nothing. Send offers to go there, and comes back to the same payment. While mainnet is
+nothing. Send offers to go there, and comes back to the same payment. Where mainnet is
 closed, Send says there that a deposit address cannot be paid.
 
 The payer's history names the W address, from the number that Horizon gives.
@@ -195,6 +200,11 @@ mainnet, for everybody: typed, scanned, from the contacts or from the history.
 - It takes no memo, as the number says who paid. One that was typed before is taken
   out, with a word. A memo that came in the same request stops the payment until the person removes it.
 - One that may still go through is not paid again until that is known.
+- A person can pay an address of their own from the same account. It is a real payment with
+  its number, and a way to see an address work with the one wallet they have. The money goes
+  out and comes back, so Send says that only the network fee is spent, and takes no fee of
+  Veil's. The list shows the address as paid, from the same account. Home and Activity show
+  it under its name, from yourself, with no plus before the amount.
 - A pay link of one (`/pay/M…`) is a deposit address of Veil's, and follows
   [the same rules](#on-mainnet) as the others.
 
@@ -329,6 +339,19 @@ number. Veil itself does not read Horizon for this.
 
 ## Who can pay one, and who cannot yet
 
+### An address that starts with M
+
+| Payer | |
+|---|---|
+| Veil's own Send | Yes, on testnet and mainnet, in anything the account can hold. [Tried](#the-run-on-the-spending-account) in XLM and USDC on testnet |
+| The pay page's own button | Yes, on testnet, in XLM and USDC |
+| Stellar CLI, Stellar Lab, and any program that uses a Stellar SDK | Yes: one classic payment. Tried with the JavaScript SDK |
+| xBull, Albedo | By their public code (read on 18 December 2026). We have not tried them |
+| Kraken | It says that it sends XLM to one ([its help page](https://support.kraken.com/articles/360000184543-memo-for-stellar-lumens-xlm-deposits)). We have not tried it |
+| Other wallets and exchanges | Some refuse it. The pay page says so |
+
+### An address that starts with W
+
 | Payer | |
 |---|---|
 | Stellar CLI from 30.0.1 | Yes, from an account (G…). Used in the run below |
@@ -344,7 +367,35 @@ So today a W address is for a payer with one of the first four, or with Veil. Th
 owner's screen says to send the pay link, which says how to pay, and not the
 address alone.
 
-## The run
+## The run on the spending account
+
+On testnet, 24 December 2026, on the wallet's production build in Chromium, with virtual
+passkeys. The wallet was set up through the factory with the Android app's settings, in
+[`b974a8c4…`](https://stellar.expert/explorer/testnet/tx/b974a8c438fe89f807da3bb1a3627f3e0d25e4c69e111ff5cc645e8fe9bbbecd).
+Its new addresses start with M. Horizon names the number of each payment, and none has a memo:
+
+| What | Came in | Transaction |
+|---|---|---|
+| "Kemi" asks for 5 USDC. A second Veil wallet opens the pay link and presses **Pay with Veil** | 5 USDC: Paid | [`5774731043bd841a4a84b884b10a19bbe9e0fbfe1b1a90c26cd859a7b2b16952`](https://stellar.expert/explorer/testnet/tx/5774731043bd841a4a84b884b10a19bbe9e0fbfe1b1a90c26cd859a7b2b16952) |
+| 4 of those 5 USDC sent on from the website, with nothing moved first |  | [`2fcbbdef6244db22f36513487683d70d63efdd498b5b2a64466b74c69181e03e`](https://stellar.expert/explorer/testnet/tx/2fcbbdef6244db22f36513487683d70d63efdd498b5b2a64466b74c69181e03e) |
+| "Bola" asks for 7 XLM. **Pay with test money** on the pay page | 7 XLM: Paid | [`6ded7e690f9f417ed7bc89392de5bc2d351024c27fff9fe6241575c49e44fbbe`](https://stellar.expert/explorer/testnet/tx/6ded7e690f9f417ed7bc89392de5bc2d351024c27fff9fe6241575c49e44fbbe) |
+| "Chidi" asks for 10 XLM. A payment made with the Stellar SDK | 4 XLM: Part paid | [`4c60c3c22e333980f6652b052588c2d9a3e92e0511ffbc82912827ee96c5f231`](https://stellar.expert/explorer/testnet/tx/4c60c3c22e333980f6652b052588c2d9a3e92e0511ffbc82912827ee96c5f231) |
+| "Tunde" asks for 5 XLM. The token contract's `transfer` | 5 XLM: Paid | [`40ee677ef6704901fae28cbd8a0a2f03210465b21c8aa55b0fefaa20b1ba9551`](https://stellar.expert/explorer/testnet/tx/40ee677ef6704901fae28cbd8a0a2f03210465b21c8aa55b0fefaa20b1ba9551) |
+| "Ngozi" asks for 2 USDC. A path payment from XLM | 2 USDC: Paid | [`a8c87c1ef112ba44e7cafdc40d4d5de0f504aef3ff72ffa830130d2dcb4d926f`](https://stellar.expert/explorer/testnet/tx/a8c87c1ef112ba44e7cafdc40d4d5de0f504aef3ff72ffa830130d2dcb4d926f) |
+| "Musa" asks for 5 XLM, and is paid twice. The first | 5 XLM | [`34859d7338c3156c6b06900b3881f83427ac0ea0d05c033e528056d64d583fe4`](https://stellar.expert/explorer/testnet/tx/34859d7338c3156c6b06900b3881f83427ac0ea0d05c033e528056d64d583fe4) |
+| The second | 10 XLM: Paid more than asked | [`1c8465f69a2b9d95f45845dd9ecdf1d614097f82e2beb9bd2a454f606ad1cb24`](https://stellar.expert/explorer/testnet/tx/1c8465f69a2b9d95f45845dd9ecdf1d614097f82e2beb9bd2a454f606ad1cb24) |
+| "Zainab" asks for 3 USDC. Another asset called USDC, which the account was made to hold | Still Waiting. An account that does not hold it is not paid at all (`op_no_trust`) | [`1caddcd9d458b99af4528788e6065379466cb5fc4ced6e5934f5aafa5c3413c2`](https://stellar.expert/explorer/testnet/tx/1caddcd9d458b99af4528788e6065379466cb5fc4ced6e5934f5aafa5c3413c2) |
+| "My own try" asks for 1 USDC, paid from the same account | 1 USDC: Paid, from the same account. The balance stayed 3 USDC | [`4aa94eb52d4e33ea35a50c3b7487fb3cc9be547f581536f13e447367f91eddb1`](https://stellar.expert/explorer/testnet/tx/4aa94eb52d4e33ea35a50c3b7487fb3cc9be547f581536f13e447367f91eddb1) |
+
+Home and Activity showed each under its name, and Home had nothing to move. In the same run a
+wallet that this website set up still got W addresses. One was paid by the pay page's button
+([`b8e731b4…`](https://stellar.expert/explorer/testnet/tx/b8e731b4c1bf03c62f751466e0fcb4883a1e995e072f3a190a2964eea2d1f4b7)) and one by
+Veil's Send from the first wallet
+([`f0a9fd15…`](https://stellar.expert/explorer/testnet/tx/f0a9fd15288141d4a5ea0b0465e2a29af166839fc2cebcc215324297e40b2fc4)). Then
+**Move to spending wallet** brought all 8 XLM over
+([`635498e5…`](https://stellar.expert/explorer/testnet/tx/635498e56c2e0e802ab297a9a1bef9aa91c1598ff728dc6681ef70d4ebf6bc7e)).
+
+## The run on the wallet's contract
 
 On testnet, 23 December 2026, on the wallet's production build in Chromium, with
 a virtual passkey and a new wallet,

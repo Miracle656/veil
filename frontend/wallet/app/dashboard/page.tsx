@@ -622,15 +622,17 @@ function DashboardPageContent() {
                   </span>
                   <span className="vw-meta">
                     {tx.deposit && 'From '}
-                    {tx.counterparty.length > 12
+                    {tx.toSelf
+                      ? 'yourself'
+                      : tx.counterparty.length > 12
                       ? tx.counterparty.slice(0, 6) + '…' + tx.counterparty.slice(-6)
                       : tx.counterparty}
                   </span>
                 </span>
-                <Amount className={`font-semibold shrink-0 ${tx.type === 'received' ? 'text-up' : ''}`}>
+                <Amount className={`font-semibold shrink-0 ${tx.type === 'received' && !tx.toSelf ? 'text-up' : ''}`}>
                   {hideAmounts
                     ? '••••'
-                    : (tx.type === 'sent' ? '-' : tx.type === 'received' ? '+' : '') + formatTxAmount(tx.amount) + ' ' + tx.asset}
+                    : (tx.type === 'sent' ? '-' : tx.type === 'received' && !tx.toSelf ? '+' : '') + formatTxAmount(tx.amount) + ' ' + tx.asset}
                 </Amount>
               </Row>
             ))}

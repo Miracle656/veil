@@ -19,14 +19,18 @@ before you assess or change any of that work.
   (`docs/CCTP_DEPOSIT.md`).
   `app/yield` is built for both networks and closed to the public on mainnet
   for now (`docs/YIELD_ROUTER.md`). `app/earn` follows it there.
-  `app/receive/addresses` (deposit addresses, W…) and the public pay page they
-  link to, `app/pay/[address]`, are built for both networks and closed to the public on
-  mainnet: `lib/depositsOpen.ts` decides (`docs/DEPOSIT_ADDRESSES.md`). What differs by
-  network is in `lib/depositNetworks.ts` alone. Never give a W address, or a
+  `app/receive/addresses` (deposit addresses, W… on the wallet's contract and M… on its
+  spending account) and the public pay page they link to, `app/pay/[address]`, are built
+  for both networks and closed to the public on mainnet: `lib/depositsOpen.ts` decides (`docs/DEPOSIT_ADDRESSES.md`). What differs by
+  network is in `lib/depositNetworks.ts` alone. Which kind a new address is, is decided in
+  `lib/depositKind.ts` alone: never make a W address for a wallet that this website cannot
+  move money out of, and never change the kind of one on a list. Never give a W address, or a
   transaction that holds one, to the Stellar SDK: version 14 throws on it. Use
   `@veil/muxed-contract` and plain RPC questions (`lib/rpcAsk.ts`). Paying one, from
   Send or from the pay page, is `lib/muxedPayment.ts`. It signs for the one network it is
   handed, and reads the finished bytes again before it does: keep that check.
+  M is one classic payment (`lib/spendingPayment.ts`), with the same check, and what came in
+  is read from Horizon (`lib/accountDeposits.ts`).
   `lib/depositsPaid.ts` keeps one from being paid twice while it is not confirmed.
 - `frontend/wallet/lib/defiTour.ts`: the words of the DeFi tour, which starts
   the first time somebody switches to DeFi, and from "Show me around". Its stops

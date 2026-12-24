@@ -26,7 +26,12 @@ interface Pays {
   amount: bigint
 }
 
-function isOwn({ address }: DepositRequest): boolean {
+/** The name the person gave an address of their own. */
+function ownName(to: PaidBehind): string | undefined {
+  return depositAddresses(walletSession.getItem('invisible_wallet_address') ?? '').find(({ on, id }) => on === to.is && id === to.id)?.name
+}
+
+function isOwn({ address }: Pick<DepositRequest, 'address'>): boolean {
   const to = behindAddress(address)
   return to !== null && to.is === (to.kind === 'contract' ? walletSession.getItem('invisible_wallet_address') : walletLocal.getItem('veil_signer_public_key'))
 }
@@ -151,7 +156,7 @@ export function DepositTo({ to, asked, already, doubt, paid, contact, pays }: {
 }) {
   const behind = behindAddress(to.address)
   const own = isOwn(to)
-  const name = own && behind?.kind === 'contract' ? depositAddresses(to.contract).find(({ id }) => id === to.id)?.name : undefined
+  const name = own && behind?.kind === 'contract' ? ownName(behind) : undefined
   return (
     <div className="mt-2 grid gap-2">
       {behind?.kind === 'contract' && <p className="veil-hint m-0!">
@@ -181,12 +186,24 @@ export function DepositTo({ to, asked, already, doubt, paid, contact, pays }: {
 }
 
 /** Under the field, once it holds a whole M… address: whom it pays. An exchange gives such addresses too, so only one from a pay link is called Veil's. */
-export function NumberedTo({ to, contact, deposit }: { to: PaidBehind; contact?: string; deposit: boolean }) {
+export function NumberedTo({ to, contact, deposit, own }: { to: PaidBehind; contact?: string; deposit: boolean; own: boolean }) {
+  if (own) return <PaysYourself to={to} />
   return (
     <p className="veil-hint">
       {deposit ? 'This is a deposit address: an account’s address with a number in it, so that they know who paid.' : 'This address has a number in it, so that they know who paid.'}{' '}
       It pays the account <span className="veil-mono text-fg">{shortAddress(to.is)}</span>
       {contact && `, ${contact} in your contacts`}. You need no memo.
+    </p>
+  )
+}
+
+/** A payment to an address on the very account that pays. It is a real one, with its number, and a way to see an address work. */
+export function PaysYourself({ to }: { to: PaidBehind }) {
+  const name = ownName(to)
+  return (
+    <p className="veil-hint">
+      This address is your own{name && <>, <q dir="auto">{name}</q></>}. The money goes out and comes straight back to your spending account, so only
+      the network fee is spent. Good for trying it.
     </p>
   )
 }

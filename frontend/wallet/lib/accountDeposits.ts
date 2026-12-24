@@ -82,8 +82,10 @@ export function depositsIn(operation: Operation, account: string, assets: readon
   if (went === false || typeof operationId !== 'string' || !/^\d{1,19}$/.test(operationId)) return []
   if (typeof txHash !== 'string' || typeof at !== 'string') return []
   return movementsIn(operation).flatMap(({ from, to, id, amount, asset }, part): MuxedDeposit[] => {
-    // From itself, nothing came in.
-    if (to !== account || typeof from !== 'string' || from === account) return []
+    if (to !== account || typeof from !== 'string') return []
+    // A person can try an address of their own by paying it from the same account, and the ledger has
+    // that payment with its number. Anything else that an account does with itself brought nothing in.
+    if (from === account && operation.type !== 'payment') return []
     if (typeof id !== 'string' || !isSpendingId(id)) return []
     const known = assets.find((one) => one.event === (asset.asset_type === 'native' ? 'native' : `${String(asset.asset_code)}:${String(asset.asset_issuer)}`))
     const units = typeof amount === 'string' ? parseUnits(amount) : null

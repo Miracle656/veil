@@ -32,6 +32,7 @@ export function depositRows(wallet: string, spending: string | null): TxRecord[]
     counterparty: from,
     timestamp: Math.floor(new Date(at).getTime() / 1000),
     hash: txHash,
+    ...(from === to && { toSelf: true }),
     ...(names.has(`${to} ${id}`) && { deposit: names.get(`${to} ${id}`) }),
   }))
 }
@@ -64,7 +65,7 @@ export function withDeposits(rows: readonly TxRecord[], deposits: readonly TxRec
   const gone = new Set<string>()
   const named = deposits.map((deposit) => {
     const operation = operationOfRow(deposit)
-    const same = others.find((row) => row.id === operation && row.type !== 'sent')
+    const same = others.find((row) => row.id === operation && (row.type !== 'sent' || deposit.toSelf))
     if (same) gone.add(same.id)
     const took = tookBefore.get(deposit.id) ?? same?.id ?? others.find((row) => !gone.has(row.id) && samePayment(row, deposit))?.id
     if (took) gone.add(took)

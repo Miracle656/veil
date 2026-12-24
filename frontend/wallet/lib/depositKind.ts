@@ -10,8 +10,8 @@
  *
  * On testnet: on the wallet's own contract (W…, CAP-84) when this website can move
  * money out of that contract, or will set it up itself. Otherwise on the spending
- * account: a contract that the Android app set up takes approvals from the app
- * alone, so money that came in there could not be used on this website.
+ * account: this website cannot move money out of a contract that the Android app
+ * set up, so money that came in there could not be used here.
  */
 import { CONTRACT_ADDRESSES_ON_MAINNET } from './depositsOpen'
 import type { VeilNetworkName } from './network'

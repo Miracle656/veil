@@ -23,6 +23,8 @@ export interface TxRecord {
   memo?: string
   /** What the owner calls the deposit address it was paid to (lib/depositActivity.ts). */
   deposit?: string
+  /** The spending account paid an address of its own: its balance is the same as before. */
+  toSelf?: boolean
   /** The id of the row for the same payment that this one took the place of (lib/depositActivity.ts). */
   insteadOf?: string
   // swap-specific
@@ -38,7 +40,7 @@ export function TxDetailSheet({ tx, onClose }: { tx: TxRecord; onClose: () => vo
   // Paid to an address with a number in it: the wallet or the account that has the money is said as well.
   const muxed = tx.type === 'sent' ? decodeMuxedContract(tx.counterparty) : null
   const numbered = tx.type === 'sent' ? decodeSpendingAddress(tx.counterparty) : null
-  const other = muxed || numbered ? <WholeAddress value={tx.counterparty} /> :
+  const other = tx.toSelf ? 'Yourself. Your balance stayed the same.' : muxed || numbered ? <WholeAddress value={tx.counterparty} /> :
     name ??
     // An address is in mono and in full, to be read or copied; "Stellar DEX" is words.
     (tx.counterparty.length > 16 ? <span className="veil-mono">{tx.counterparty}</span> : tx.counterparty)

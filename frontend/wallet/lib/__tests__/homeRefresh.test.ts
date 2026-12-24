@@ -343,6 +343,15 @@ describe('what came in to deposit addresses', () => {
     expect(ids(withDeposits([...rows, row(String(place), { type: 'swapped' })], [deposit]))).toEqual([String(place + 1n), deposit.id].sort())
   })
 
+  // Paid from the spending account to an address on it. The live feed calls that sent, and the history leaves it out.
+  it('is one row when the account paid its own address, and not a second one as sent', () => {
+    const place = (BigInt(90) << 32n) + 4097n
+    const row = { type: 'received' as const, amount: '1', asset: 'USDC', counterparty: PAYER, timestamp: 9, hash: HASH }
+    const own = { ...row, id: `d-${String(place).padStart(19, '0')}-0000000000`, deposit: 'Kemi', toSelf: true }
+    expect(withDeposits([{ ...row, id: String(place), type: 'sent' }], [own]).map(({ id }) => id)).toEqual([own.id])
+    expect(withDeposits([], [own])).toEqual([own])
+  })
+
   it('is one payment also in a token that the indexer’s rows do not name', async () => {
     const { wallet, sources, pay } = shop()
     sources.events = [pay({ asset: 'EURC' })]

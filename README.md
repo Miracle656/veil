@@ -452,6 +452,10 @@ wallet is a contract. So the "one contract" here is **the person's own wallet**:
 money lands in it, and nothing is deployed. One shared Veil contract would make
 Veil hold other people's money, so we did not build that.
 
+**A wallet that the Android app set up** gets the same thing on its spending account (M…,
+CAP-27), because this website cannot move money out of that wallet's contract. The page
+decides which kind it is, and what an M address is paid can be used at once.
+
 **No wallet?** Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6397499)
 and press **Pay with test money**. It takes about 15 seconds. It asks for no set
 amount, so it can be paid again and again.

@@ -151,9 +151,6 @@ export function checkedPayment(envelope: string, { network, address, asset, amou
 
 // ── The payment ────────────────────────────────────────────────────────────
 
-/** Said when somebody would pay an address of the very account that pays. */
-export const PAYS_ITSELF = 'This address is on your own spending account, so the money would stay where it is.'
-
 export interface SpendingPayment {
   /** The network it is made on, as it stood on the review. */
   network: VeilNetworkName
@@ -184,7 +181,6 @@ export async function paySpendingAddress({ network, address, asset, amount, key,
   if (NETWORKS[network].networkPassphrase !== passphrase) throw new Error('Veil is set to another network than this payment is for. Nothing was paid.')
   if (amount <= 0n || amount > MOST) throw new Error('This amount cannot be paid. Nothing was paid.')
   const payer = key.publicKey()
-  if (to.account === payer) throw new Error(`${PAYS_ITSELF} Nothing was paid.`)
 
   const server = new Horizon.Server(NETWORKS[network].horizonUrl)
   const [account, payee] = await Promise.all([

@@ -70,7 +70,7 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
         <StellarIdenticon address={decodeMuxedContract(tx.counterparty)?.contract ?? tx.counterparty} />
         <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
           <span style={{ fontSize: '14px', fontWeight: 500, overflowWrap: 'anywhere' }}>{tx.deposit ?? label(tx)}</span>
-          <span className="vw-meta">{tx.deposit && 'From '}{displayParty}</span>
+          <span className="vw-meta">{tx.deposit && 'From '}{tx.toSelf ? 'yourself' : displayParty}</span>
         </span>
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', flexShrink: 0 }}>
@@ -86,9 +86,9 @@ function ActivityRow({ tx, onSelect }: { tx: TxRecord; onSelect: () => void }) {
         ) : (
           <span
             className="font-mono"
-            style={{ fontSize: '14px', color: tx.type === 'received' ? 'var(--up)' : 'var(--fg)' }}
+            style={{ fontSize: '14px', color: tx.type === 'received' && !tx.toSelf ? 'var(--up)' : 'var(--fg)' }}
           >
-            {tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
+            {tx.toSelf ? '' : tx.type === 'sent' ? '-' : '+'}{formatTxAmount(tx.amount)} {tx.asset}
           </span>
         )}
         <span className="vw-meta">{when(tx.timestamp)}</span>

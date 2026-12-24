@@ -12,7 +12,7 @@ import { useContacts } from '@/components/useContacts'
 import { useAlreadyPaid, useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { useAccountToPay } from '@/hooks/useAccountToPay'
 import { useDepositPayee } from '@/hooks/useDepositPayee'
-import { AccountNote, AskedRows, Careful, DepositElsewhere, DepositTo, JustPaid, NumberedTo, OnItsWay, PayeeNote, WhoseAccount, WhoseWallet } from '@/components/deposit/SendTo'
+import { AccountNote, AskedRows, Careful, DepositElsewhere, DepositTo, JustPaid, NumberedTo, OnItsWay, PayeeNote, PaysYourself, WhoseAccount, WhoseWallet } from '@/components/deposit/SendTo'
 import { figure } from '@/components/deposit/words'
 import { ArrowUpRight, ChevronDown } from 'lucide-react'
 import { useState, useEffect, useMemo, useRef } from 'react'
@@ -52,7 +52,7 @@ import { depositsAreOpen, readAmount, type DepositAsset, type Refused } from '@/
 import { DEPOSITS_CLOSED, asDepositAsset, behindAddress, issuerOf, payPath, readDeposit, readDepositAddress, readDepositLink, readHandOver, toPay, type DepositRequest } from '@/lib/depositToPay'
 import { DEPOSIT_NETWORKS, tooMuchAtOnce } from '@/lib/depositNetworks'
 import { payDepositAddress } from '@/lib/muxedPayment'
-import { PAYS_ITSELF, cannotTake, paySpendingAddress, veilFeeOperation, type PaidAsset } from '@/lib/spendingPayment'
+import { cannotTake, paySpendingAddress, veilFeeOperation, type PaidAsset } from '@/lib/spendingPayment'
 import { formatUnits } from '@/lib/yield/units'
 import { beginTx, endTx } from '@/lib/txState'
 import { takeLinkOut } from '@/lib/linkInAddress'
@@ -501,6 +501,7 @@ function SendPage() {
   const setAside = wallet ? onDeposits().room : destination.startsWith('C') ? freeForCall() : 0
   /** Whether it is one of Veil's deposit addresses, with what holds for those: every W… is, and an M… when it came in a pay link. */
   const asDeposit = wallet !== null || (account !== null && depositRequest !== null)
+  /** An address on the very account that pays: it is a real payment, and the balance stays the same. */
   const ownAccount = account !== null && account === mySpending
   /** Why the account cannot take this, in words. Null as well while it is not known. */
   const accountWhy = paidAccount.is && paidAccount.is !== 'reading' && selectedAsset
@@ -572,7 +573,8 @@ function SendPage() {
     if (step !== 'confirm') return
     let active = true
     setVeilFee(undefined)
-    const toAccount = /^[GM]/.test(resolvedAddress ?? recipient)
+    // None on a payment to oneself: nothing is paid to anybody.
+    const toAccount = /^[GM]/.test(resolvedAddress ?? recipient) && !ownAccount
     const fee = toAccount ? fetchPlatformFee(selectedAsset?.issuer ? selectedAsset.code : 'XLM', Number(amount)) : Promise.resolve(null)
     void fee.then((asked) => { if (active) setVeilFee(asked) })
     return () => { active = false }
@@ -769,7 +771,7 @@ function SendPage() {
     // Veil's own deposit addresses: every W…, and an M… that came in a pay link.
     if (asDeposit && (!known || !depositsAreOpen() || tooMuchAtOnce(getNetworkName(), known, units))) return null
     if (wallet && (paidWallet.is !== 'ready' || depositLacks)) return null
-    if (account && (ownAccount || paidAccount.is === 'reading' || accountWhy)) return null
+    if (account && (paidAccount.is === 'reading' || accountWhy)) return null
     // What was read last time may be old. The network then says whether there is enough.
     if (unread === null && Number(amount) > maxSendable(selectedAsset, setAside)) return null
     return { to: deposit, asked: depositRequest, asset: { code: selectedAsset.code, issuer: selectedAsset.issuer }, amount: units }
@@ -1241,13 +1243,12 @@ function SendPage() {
           {linkError && <p className="veil-error mt-2">{linkError}</p>}
           {deposit && !deposit.ok && <p className="veil-error mt-2">{deposit.reason}</p>}
           {wallet && paidWallet.is !== 'ready' && <PayeeNote is={paidWallet.is} again={paidWallet.again} />}
-          {account && ownAccount && <p className="veil-error mt-2">{PAYS_ITSELF}</p>}
-          {account && !ownAccount && <AccountNote reading={paidAccount.is === 'reading'} unknown={paidAccount.is !== 'reading' && paidAccount.is?.is === 'unknown'} why={accountWhy} again={paidAccount.again} />}
+          {account && <AccountNote reading={paidAccount.is === 'reading'} unknown={paidAccount.is !== 'reading' && paidAccount.is?.is === 'unknown'} why={accountWhy} again={paidAccount.again} />}
           {memoGone && <p className="veil-hint" role="status">The memo you typed was taken out.</p>}
-          {deposit?.ok && paysTo?.kind === 'account' && !ownAccount && (
-            <NumberedTo to={paysTo} contact={behind} deposit={asDeposit} />
+          {deposit?.ok && paysTo?.kind === 'account' && (
+            <NumberedTo to={paysTo} contact={behind} deposit={asDeposit} own={ownAccount} />
           )}
-          {deposit?.ok && !ownAccount && (
+          {deposit?.ok && (
             <DepositTo
               to={deposit}
               asked={depositRequest}
@@ -1293,7 +1294,7 @@ function SendPage() {
         <div>
           <dt>You keep</dt>
           <dd>
-            {selectedAsset ? `${formatTokenAmount(Math.max(0, held - (amtNum > 0 ? amtNum : 0)))} ${code}` : <Pending />}
+            {selectedAsset ? `${formatTokenAmount(Math.max(0, held - (amtNum > 0 && !ownAccount ? amtNum : 0)))} ${code}` : <Pending />}
           </dd>
         </div>
         {issuer && (
@@ -1388,6 +1389,7 @@ function SendPage() {
         )}
       </dl>
       {paying && (doubt ? <OnItsWay doubt={doubt} /> : <JustPaid paid={justPaid} />)}
+      {ownAccount && paysTo && <PaysYourself to={paysTo} />}
       {paying && <Careful asked={paying.asked} already={already} pays={paying} />}
       {paying && setAside > 0 && (
         <p className="veil-hint">

@@ -100,15 +100,32 @@ Five choices shape it:
 
 ## Added on 23 December 2026: addresses on the spending account
 
-A wallet contract that the Android app set up takes approvals from the app alone. On the
+The website cannot move money out of a wallet contract that the Android app set up. On the
 website such a wallet got W addresses, was paid, and its owner could not use the money
 there. So there is a second kind, a muxed account address (M…, CAP-27) on the spending
 account. It is the only one that is made on mainnet. On testnet it is made for a wallet
 that the website cannot move money out of, and the others keep W. The rule is one
 function, and an address never changes from one kind to the other.
 
-It costs the idea of "one contract", and gives money that can be used at once, a cheaper
+The idea of the W kind stays what it was: one contract, the person's own, with an address for
+everybody. It works on testnet, and mainnet can learn it by one constant
+(`CONTRACT_ADDRESSES_ON_MAINNET`) when more wallets can pay it.
+
+The M kind gives up "one contract", and gives money that can be used at once, a cheaper
 payment, more wallets that can pay it, and a history that is not gone after 7 days.
+
+What else was decided with it:
+
+- **Not a choice on the screen.** The person would have to know how their wallet was set up.
+  When Stellar does not say how, nothing is made: a guess could take money to where it cannot
+  be used.
+- **Read from Horizon, and not from the RPC's events.** Horizon names the number on every
+  kind of payment and keeps it for far longer. The reason against it above was the feed of a contract.
+- **One classic payment, checked again before it is signed.** Send pays such an address for
+  everybody on both networks, as exchanges give them out too.
+- **An address of one's own can be paid from the same account.** It moves nothing, and the
+  ledger has the payment with its number. So a person can try an address with one wallet.
+  The screens say that it came from the same account.
 
 ## What it does not do
 

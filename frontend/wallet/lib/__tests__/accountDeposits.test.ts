@@ -51,12 +51,18 @@ describe('one operation', () => {
     expect(new Set(found(call).map(({ eventId }) => eventId)).size).toBe(2)
   })
 
+  // How a person tries an address with the one wallet they have.
+  it('is one when the account pays its own address', () => {
+    expect(found(pay({ from: ME })).map(({ from, to, id }) => [from, to, id])).toEqual([[ME, ME, '102']])
+  })
+
   // Breaks: somebody's own token called USDC pays an invoice.
   it.each([
     ['of another issuer with the same code', pay({ asset: 'USDC', issuer: OTHER })],
     ['without a number', pay({ id: undefined })],
     ['to somebody else', pay({ to: OTHER })],
-    ['from the account to itself', pay({ from: ME })],
+    ['that swaps in the account itself', pay({ kind: 'path_payment_strict_send', from: ME })],
+    ['of a contract that moves it from the account to itself', pay({ kind: 'invoke_host_function', from: ME })],
     ['that did not go through', { ...pay(), transaction_successful: false }],
     ['with a number that is not one', { ...pay(), to_muxed_id: '1e3' }],
     ['with a number that is too large', { ...pay(), to_muxed_id: '18446744073709551616' }],

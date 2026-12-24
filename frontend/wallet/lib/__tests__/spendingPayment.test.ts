@@ -23,7 +23,7 @@ import { depositAssets } from '../depositAddresses'
 import { ONE_IN_DOUBT, ONE_MEANWHILE, depositsPaidIn, depositsPaidText } from '../depositsPaid'
 import { NETWORKS } from '../network'
 import { decodeSpendingAddress, encodeSpendingAddress } from '../spendingAddress'
-import { PAYS_ITSELF, accountToPay, cannotTake, checkedPayment, paySpendingAddress, type AskedPayment } from '../spendingPayment'
+import { accountToPay, cannotTake, checkedPayment, paySpendingAddress, type AskedPayment } from '../spendingPayment'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
 
 /**
@@ -205,11 +205,10 @@ describe('what is not signed', () => {
     nothingSent()
   })
 
-  it('is one to an address that is not right, of nothing, or to the account that pays', async () => {
+  it('is one to an address that is not right, or of nothing', async () => {
     await expect(pay({ address: shop })).rejects.toThrow(/not right/)
     await expect(pay({ address: M.slice(0, -1) + (M.endsWith('A') ? 'B' : 'A') })).rejects.toThrow(/not right/)
     for (const amount of [0n, -1n, 2n ** 63n]) await expect(pay({ amount })).rejects.toThrow(/cannot be paid/)
-    await expect(pay({ address: encodeSpendingAddress(key.publicKey(), ID) })).rejects.toThrow(PAYS_ITSELF)
     nothingSent()
   })
 })
