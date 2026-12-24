@@ -49,7 +49,7 @@ import { CONTRACT_MEMO_MESSAGE, validateMemoText } from '@/lib/memo'
 
 import { getNativeAssetContractId, getNetwork, getNetworkName } from '@/lib/network'
 import { depositsAreOpen, readAmount, type DepositAsset, type Refused } from '@/lib/depositAddresses'
-import { asDepositAsset, behindAddress, issuerOf, payPath, readDeposit, readDepositAddress, readDepositLink, readHandOver, toPay, type DepositRequest } from '@/lib/depositToPay'
+import { DEPOSITS_CLOSED, asDepositAsset, behindAddress, issuerOf, payPath, readDeposit, readDepositAddress, readDepositLink, readHandOver, toPay, type DepositRequest } from '@/lib/depositToPay'
 import { DEPOSIT_NETWORKS, tooMuchAtOnce } from '@/lib/depositNetworks'
 import { payDepositAddress } from '@/lib/muxedPayment'
 import { PAYS_ITSELF, cannotTake, paySpendingAddress, veilFeeOperation, type PaidAsset } from '@/lib/spendingPayment'
@@ -865,6 +865,8 @@ function SendPage() {
         const payment = { network: on, address, amount: units, key: feePayerKp, known, onSending: sending }
         let hash: string
         if (behindAddress(address)?.kind === 'account') {
+          // A pay link is Veil's own, and the trial of those can end in another tab.
+          if (reviewed.asked && !depositsAreOpen(on)) throw new Error(`${DEPOSITS_CLOSED} Nothing was paid.`)
           hash = await paySpendingAddress({ ...payment, asset, veilFee: veilFee ?? null })
         } else {
           const takes = asDepositAsset(asset, on)

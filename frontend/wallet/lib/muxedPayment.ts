@@ -35,7 +35,8 @@ import { depositAssets, depositsAreOpen, type DepositAsset } from './depositAddr
 import { DEPOSIT_NETWORKS, tooMuchAtOnce, type FeeStats } from './depositNetworks'
 import { CANNOT_PAY, payeeOn } from './depositPayee'
 import { ONE_IN_DOUBT, ONE_MEANWHILE, inDoubt, paidMeanwhile, rememberPaid, settlePaid } from './depositsPaid'
-import { DEPOSITS_CLOSED } from './depositToPay'
+import { contractAddressesWork } from './depositKind'
+import { CONTRACT_KIND_CLOSED, DEPOSITS_CLOSED } from './depositToPay'
 import { EMPTY_TEST_WALLET_MESSAGE } from './horizonError'
 import { NETWORKS, type VeilNetworkName } from './network'
 import { ask, wait } from './rpcAsk'
@@ -382,6 +383,7 @@ const needed = (fee: bigint) => (fee > 10_000_000n ? (fee + 9_999_999n) / 10_000
 export async function payDepositAddress({ network, address, key, asset, amount, known, onSending }: DepositPayment): Promise<string> {
   const { passphrase: expected, name, asksFees, realMoney } = DEPOSIT_NETWORKS[network]
   if (!depositsAreOpen(network) || NETWORKS[network].networkPassphrase !== expected) throw new Error(DEPOSITS_CLOSED)
+  if (!contractAddressesWork(network)) throw new Error(`${CONTRACT_KIND_CLOSED} Nothing was paid.`)
   const tooMuch = tooMuchAtOnce(network, asset, amount)
   if (tooMuch) throw new Error(`${tooMuch} Nothing was paid.`)
   const muxed = decodeMuxedContract(address)

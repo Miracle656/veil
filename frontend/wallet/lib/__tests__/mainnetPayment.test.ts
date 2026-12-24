@@ -8,6 +8,13 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
+// The kind on a wallet's contract is closed on mainnet behind one line, which is open here to keep it tested.
+const mockKind = { open: true }
+jest.mock('../depositsOpen', () => {
+  const real = jest.requireActual('../depositsOpen')
+  return { ...real, get CONTRACT_ADDRESSES_ON_MAINNET() { return mockKind.open } }
+})
+
 import { Account, Address, Asset, Keypair, Memo, Networks, Operation, StrKey, Transaction, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
@@ -16,7 +23,7 @@ import { DEPOSIT_NETWORKS } from '../depositNetworks'
 import { CANNOT_PAY } from '../depositPayee'
 import { readDepositsTry, stopDepositsTry } from '../depositsOpen'
 import { forgetDepositsPaid, inDoubt, rememberPaid, settlePaid } from '../depositsPaid'
-import { DEPOSITS_CLOSED } from '../depositToPay'
+import { CONTRACT_KIND_CLOSED, DEPOSITS_CLOSED } from '../depositToPay'
 import { checkBytes, payDepositAddress, plainPayment, signPayment, type DepositPayment } from '../muxedPayment'
 import { NETWORKS } from '../network'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
@@ -68,6 +75,11 @@ async function refuses(how: Partial<DepositPayment>, why: RegExp | string) {
 }
 
 describe('a payment on mainnet', () => {
+  it('to a wallet’s contract is not made while that kind is closed there', async () => {
+    mockKind.open = false
+    try { await refuses({}, CONTRACT_KIND_CLOSED) } finally { mockKind.open = true }
+  })
+
   it.each(depositAssets('mainnet').map(({ code, contract }) => [code, contract] as const))('in %s is one transfer of exactly that, with its number, signed for mainnet alone', async (asset, contract) => {
     const hash = await pay({ asset })
     expect(net.transactions).toHaveLength(1)

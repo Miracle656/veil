@@ -40,6 +40,7 @@ import { issuerOf } from '../../lib/depositToPay'
 import { fetchPlatformFee } from '../../lib/platformFee'
 import { encodeSpendingAddress } from '../../lib/spendingAddress'
 import { PAYS_ITSELF } from '../../lib/spendingPayment'
+import { readDepositsTry } from '../../lib/depositsOpen'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 const spending = Keypair.random()
@@ -218,6 +219,43 @@ describe('an M address', () => {
     expect(button(/^Review/).disabled).toBe(true)
     // Another number is another payment.
     await type(to(), encodeSpendingAddress(SHOP, '7'))
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+  })
+})
+
+describe('a pay link of one', () => {
+  const link = (network: string, more: string) => `https://app.useveilapp.xyz/pay/${M}?n=${network}&${more}`
+
+  it('fills in the address, the asset and the amount, and is paid with its number', async () => {
+    await openSend()
+    await type(to(), link('testnet', 'asset=XLM&amount=5&for=Invoice+104'))
+    expect(to().value).toBe(M)
+    await waitFor(() => expect(text()).toContain('This is a deposit address: an account’s address with a number in it, so that they know who paid.'))
+    await pay()
+    expect(screen.getByText('Invoice 104').tagName).toBe('Q')
+    await confirm()
+    expect(paid()).toEqual([['payment', M, '5.0000000', 'native']])
+    expect(screen.getByRole('link', { name: /See it on the pay page/ }).getAttribute('href')).toContain(`/pay/${M}?n=testnet`)
+  })
+
+  it('is refused on mainnet to everybody, and in the trial takes at most 10 at a time, while the bare address takes any amount', async () => {
+    mockOn.name = 'mainnet'
+    await openSend()
+    await type(to(), link('mainnet', 'asset=XLM&amount=5'))
+    expect(to().value).toBe('')
+    expect(text()).toContain('Deposit addresses work on the test network for now')
+    readDepositsTry('?try=mainnet')
+    await type(to(), link('mainnet', 'asset=XLM&amount=11'))
+    expect(to().value).toBe(M)
+    await waitFor(() => expect(text()).toContain('Veil pays at most 10 at a time.'))
+    expect(button(/^Review/).disabled).toBe(true)
+    await type(field(/^Amount in/), '10')
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    // The bare address is anybody's, and has no such limit.
+    await type(to(), FRIEND)
+    await type(to(), M)
+    await type(field(/^Amount in/), '11')
     await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
     expect(horizon.submitTransaction).not.toHaveBeenCalled()
   })
