@@ -191,6 +191,7 @@ export function Assistant({
   step,
   answer,
   examples = EXAMPLES,
+  refusals = [],
   onAsk,
 }: {
   /** Whether this server runs the assistant: null until it answers. */
@@ -202,6 +203,8 @@ export function Assistant({
   answer: Answer | null
   /** Sentences to ask with, the best first. */
   examples?: readonly string[]
+  /** What the wallet refused while it worked on the last question. */
+  refusals?: readonly Entry[]
   /** Says whether the assistant finished. */
   onAsk: (question: string) => Promise<boolean>
 }) {
@@ -265,6 +268,9 @@ export function Assistant({
               {answer.reply}
             </p>
           )}
+          {refusals.map((entry) => (
+            <Outcome key={entry.id} entry={entry} />
+          ))}
           {answer.error && (
             <p role="alert" className="veil-error">
               {answer.error}

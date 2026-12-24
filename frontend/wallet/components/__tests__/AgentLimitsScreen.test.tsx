@@ -118,11 +118,16 @@ describe('with the assistant', () => {
     await withKey(true)
     expect(chips()).toEqual(['Get me lunch and something to read', 'Buy some fresh fruit'])
     network.agentBuys.mockResolvedValueOnce({ done: false, refusal: 'not-listed', code: 4203 })
-    await press('Buy for 1 XLM from Bookshop')
-    says('The wallet refused the Bookshop.')
-    await press('Buy some fresh fruit')
+    network.askAssistant.mockImplementationOnce(async (_question, buy) => {
+      await buy('Bookshop')
+      return 'The wallet refused the Bookshop.'
+    })
+    await press('Get me lunch and something to read')
     await press('Ask')
     screen.getByText('The wallet refused the Bookshop.')
+    // The proof stands with the answer too, and only for what this question led to.
+    const proofs = () => screen.getByTestId('assistant-answer').querySelectorAll('.veil-outcome__why')
+    expect(proofs()).toHaveLength(1)
     expect(chips()).toEqual(['Get me lunch and something to read', 'Buy some fresh fruit'])
 
     holds([cafe.address, bookshop.address])
@@ -132,6 +137,10 @@ describe('with the assistant', () => {
     network.agentBuys.mockResolvedValueOnce({ done: true, item: 'A field guide', hash: 'cd'.repeat(32), feeXlm: 0.01 })
     await press('Buy for 1 XLM from Bookshop')
     expect(chips()).not.toContain('Now get me something to read')
+    says('Bought.')
+    await press('Buy some fresh fruit')
+    await press('Ask')
+    expect(proofs()).toHaveLength(0)
   })
 
   it('stands last, saying so, on a server that does not run it', async () => {

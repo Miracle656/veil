@@ -88,6 +88,8 @@ export function AgentLimits() {
   const [assistantReady, setAssistantReady] = useState<boolean | null>(null)
   const [step, setStep] = useState<AssistantStep | null>(null)
   const [answer, setAnswer] = useState<Answer | null>(null)
+  /** The id of the first entry of the log that the last question led to. */
+  const [askedAt, setAskedAt] = useState(0)
 
   useEffect(() => {
     setHasWalletPasskey(walletPasskey() !== null)
@@ -109,6 +111,11 @@ export function AgentLimits() {
     const assistant = shopping.querySelector('.veil-assistant')?.getBoundingClientRect()
     if (assistant && (assistant.top < 0 || assistant.bottom > window.innerHeight)) shopping.scrollIntoView?.({ block: 'start' })
   }, [hasKey])
+
+  // What went wrong is said beside the button, which on a phone may be the last thing in the window.
+  useEffect(() => {
+    if (problem) document.querySelector('.veil-agent [role="alert"]')?.parentElement?.scrollIntoView?.({ block: 'nearest' })
+  }, [problem])
 
   const nextId = useRef(0)
   const record = ({ receipt, ...entry }: Omit<Entry, 'id'> & { receipt?: Receipt }) =>
@@ -259,6 +266,7 @@ export function AgentLimits() {
   const ask = (asked: string) =>
     run('ask', { who: 'Agent', failed: 'The assistant could not finish' }, async (s) => {
       setAnswer({ question: asked })
+      setAskedAt(nextId.current)
       record({ who: 'You', text: `Asked the assistant: “${asked}”`, tone: 'done' })
       const buyFor = async (name: string) => {
         const shop = shopsRef.current.find((each) => each.name === name)
@@ -333,7 +341,16 @@ export function AgentLimits() {
             onTry={tryShop}
             onSelfAdd={selfAdd}
           >
-            <Assistant ready={assistantReady} x402={x402} busy={busy} step={step} answer={answer} examples={examplesFor(log, shops, list)} onAsk={ask} />
+            <Assistant
+              ready={assistantReady}
+              x402={x402}
+              busy={busy}
+              step={step}
+              answer={answer}
+              examples={examplesFor(log, shops, list)}
+              refusals={answer?.reply ? log.filter(({ id, refused }) => refused && id >= askedAt) : []}
+              onAsk={ask}
+            />
           </AgentPanel>
         ) : (
           <Setup

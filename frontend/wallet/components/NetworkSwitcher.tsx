@@ -83,7 +83,7 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
           )
         })}
       </div>
-      {onItsOwn && <p className="veil-hint">This page is always on testnet.</p>}
+      {onItsOwn && <p className="veil-hint">This page uses testnet.</p>}
       {failed && <p role="alert" className="veil-error">{NETWORK_NOT_KEPT_MESSAGE}</p>}
     </div>
   )

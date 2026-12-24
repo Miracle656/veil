@@ -46,7 +46,7 @@ it('names testnet on a screen that is on testnet by itself, and Mainnet leads to
   mockAt.path = '/agent-limits'
   render(<><TestnetMark /><NetworkSwitcher /></>)
   expect(radio('Testnet').getAttribute('aria-checked')).toBe('true')
-  screen.getByText('This page is always on testnet.')
+  screen.getByText('This page uses testnet.')
   screen.getByText('Testnet', { selector: 'strong' })
   expect(screen.queryByText('Back to mainnet')).toBeNull()
   fireEvent.click(radio('Mainnet'))
