@@ -69,6 +69,8 @@ const PAY_XLM = 1
 export const ALLOWANCE_XLM = 1.5
 
 export class V2TestError extends Error {}
+/** The passkey signs, but gives no key to derive the wallet's second one from: it has no PRF. */
+export class NoPrfError extends V2TestError {}
 
 export type PasskeyCheck = { prf: boolean; twoOutputs: boolean; promptMs: number }
 export type AccountResult = { address: string; deploy: Receipt; keygenMs: number }
@@ -108,7 +110,7 @@ const randomChallenge = () => crypto.getRandomValues(new Uint8Array(32))
 
 function requirePrf(output: Uint8Array | null): Uint8Array {
   if (!output || output.length < 32) {
-    throw new V2TestError(
+    throw new NoPrfError(
       'This passkey cannot derive keys. The browser or password manager that stores it does not support that yet, so a quantum-ready wallet cannot be made with it.',
     )
   }

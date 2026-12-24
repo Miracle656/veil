@@ -69,16 +69,26 @@ const REFUSALS: Record<string, Refusal> = {
   '3000': 'no-key', // SmartAccountError::ContextRuleNotFound: the key's rule was removed
 }
 
+/** A refusal, with the contract's own error number. It is always a simulation's: nothing was sent. */
+export type Refused = { refusal: Refusal; code: number }
+
 /**
  * Which refusal an error from the network is, or null when it is not one: a
  * network that cannot be reached, say, is not the wallet saying no.
  */
-export function whyRefused(message: string): Refusal | null {
+export function whyRefused(message: string): Refused | null {
   for (const match of message.matchAll(/Error\(Contract, #(\d+)\)/g)) {
     const refusal = REFUSALS[match[1]]
-    if (refusal) return refusal
+    if (refusal) return { refusal, code: Number(match[1]) }
   }
   return null
+}
+
+/** The contract that raised a refusal's error, and what it is to the wallet: anybody can look it up. */
+export function refusingContract(session: Session, refusal: Refusal): { part: 'list' | 'daily limit' | 'wallet'; address: string } {
+  if (refusal === 'not-listed') return { part: 'list', address: session.deployment.recipientAllowlistPolicy }
+  if (refusal === 'over-limit') return { part: 'daily limit', address: session.deployment.spendingLimitPolicy }
+  return { part: 'wallet', address: requireWallet(session).address }
 }
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; reason: string }
@@ -218,15 +228,15 @@ export async function takeKeyAway(session: Session): Promise<Receipt> {
   )
 }
 
-export type AgentTry = { done: true; receipt: Receipt } | { done: false; refusal: Refusal }
+export type AgentTry = { done: true; receipt: Receipt } | ({ done: false } & Refused)
 
 /** Errors the wallet raised become refusals; anything else is thrown on. */
 async function attempt(run: () => Promise<Receipt>): Promise<AgentTry> {
   try {
     return { done: true, receipt: await run() }
   } catch (error: unknown) {
-    const refusal = whyRefused(error instanceof Error ? error.message : String(error))
-    if (refusal) return { done: false, refusal }
+    const refused = whyRefused(error instanceof Error ? error.message : String(error))
+    if (refused) return { done: false, ...refused }
     throw error
   }
 }
@@ -262,7 +272,7 @@ export function agentAddsToList(session: Session, recipient: string): Promise<Ag
 /** What the agent bought over x402, or why the wallet refused to pay. */
 export type AgentBuy =
   | { done: true; item: string; hash: string; feeXlm: number | null }
-  | { done: false; refusal: Refusal }
+  | ({ done: false } & Refused)
 
 /** A shop's paid API, on this site (app/api/x402/shop). */
 export function shopApiUrl(origin: string, shop: Shop): string {
@@ -282,8 +292,8 @@ export async function agentBuys(session: Session, shop: Shop, origin: string, fe
   const { main } = requireKey(session)
   const payer: ContractPayer = { address: main.address, authorize: helperAuth(session) }
   const refused = (text: string): AgentBuy | null => {
-    const refusal = whyRefused(text)
-    return refusal ? { done: false, refusal } : null
+    const why = whyRefused(text)
+    return why && { done: false, ...why }
   }
   let result
   try {

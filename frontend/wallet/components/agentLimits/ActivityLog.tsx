@@ -5,8 +5,10 @@
 import { Check, ShieldX, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { explorer, shortAddress } from '@/components/defi/screen'
+import { shortAddress } from '@/components/defi/screen'
 import { TestFeesNote } from '@/components/ui/TestFeesNote'
+
+import { onTestnet } from './ui'
 
 /** A transaction to show: its hash, its fee and who paid it. */
 export type Proof = { hash: string; feeXlm: number | null; byVeil: boolean; x402?: boolean }
@@ -19,6 +21,8 @@ export type Entry = {
   /** The shop it concerns, by address, or OWN_LIST. */
   about?: string
   proof?: Proof
+  /** Behind a refusal: the contract that raised the error, what it is to the wallet, and its number. */
+  refused?: { code: number; part: 'list' | 'daily limit' | 'wallet'; address: string }
 }
 /** What the agent was about when it tried to change the list itself. */
 export const OWN_LIST = 'own-list'
@@ -35,6 +39,15 @@ export function Outcome({ entry, children }: { entry: Entry; children?: ReactNod
         {children}
         {entry.tone === 'refused' && <b>Refused by the wallet. </b>}
         {entry.text}
+        {entry.refused && (
+          <small className="veil-outcome__why">
+            Its{' '}
+            <a href={onTestnet('contract', entry.refused.address)} target="_blank" rel="noreferrer" className="veil-inline">
+              {entry.refused.part === 'wallet' ? 'contract' : `${entry.refused.part} contract`}
+            </a>{' '}
+            said no in a dry run, with error {entry.refused.code}. Nothing was sent, so there is nothing on chain.
+          </small>
+        )}
       </span>
     </span>
   )
@@ -43,7 +56,7 @@ export function Outcome({ entry, children }: { entry: Entry; children?: ReactNod
 function ProofLine({ proof }: { proof: Proof }) {
   return (
     <span className="veil-log__proof">
-      <a href={explorer('tx', proof.hash)} target="_blank" rel="noreferrer" className="veil-inline veil-mono">
+      <a href={onTestnet('tx', proof.hash)} target="_blank" rel="noreferrer" className="veil-inline veil-mono">
         {shortAddress(proof.hash)}
       </a>
       {proof.feeXlm === null ? ' · fee' : ` · fee ${proof.feeXlm.toFixed(4)} XLM`}, paid by{' '}

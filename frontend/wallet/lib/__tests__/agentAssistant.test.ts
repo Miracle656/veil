@@ -209,7 +209,7 @@ describe('advance: one step of the conversation', () => {
     expect(refused.is_error).toBeUndefined()
     expect(said(refused)).toEqual({
       bought: false,
-      refused_by: 'the wallet, on chain',
+      refused_by: "the wallet's own contract, in a dry run",
       reason: 'this shop is not on the list of shops your key may pay',
       sent: 'nothing',
     })
