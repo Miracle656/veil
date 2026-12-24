@@ -64,9 +64,12 @@ export async function horizonAnswer(horizon: Horizon, url: string) {
   const { pathname, searchParams } = new URL(url)
   horizon.asked.push(`${pathname}?${searchParams}`)
   if (horizon.down) throw new TypeError('Failed to fetch')
+  // The header is on an account alone, and not on what the account was paid: read on both networks on 24 December 2026.
+  const latest = /^\/accounts\/\w+$/.test(pathname) ? String(horizon.latest) : null
   const reply = (status: number, body: unknown) => ({
-    ok: status === 200, status, json: async () => body, headers: { get: (name: string) => (name === 'Latest-Ledger' ? String(horizon.latest) : null) },
+    ok: status === 200, status, json: async () => body, headers: { get: (name: string) => (name === 'Latest-Ledger' ? latest : null) },
   })
+  if (pathname === '/') return reply(200, { history_latest_ledger: horizon.latest })
   if (horizon.balances === null) return reply(404, { status: 404 })
   const effects = /^\/operations\/(\d+)\/effects$/.exec(pathname)
   if (effects) {

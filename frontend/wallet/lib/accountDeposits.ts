@@ -12,7 +12,7 @@
  * there. The operation that opens an account cannot carry a number at all.
  */
 import { depositAssets, type KnownAsset } from './depositAddresses'
-import { askHorizon } from './horizonAsk'
+import { askHorizon, horizonLedger } from './horizonAsk'
 import type { DepositsRead, MuxedDeposit, ReadOptions } from './muxedDeposits'
 import { NETWORKS, type VeilNetworkName } from './network'
 import { askOnce } from './rpcAsk'
@@ -26,7 +26,7 @@ const PAGE = 200
 const MOST_PAGES = 200
 /** Horizon that is this far behind the network, about two minutes, does not say what came in. */
 const MOST_BEHIND = 24
-/** How long the network's last ledger counts before it is asked for again: a page looks far more often than that. */
+/** How long the last ledgers count before they are asked for again: a page looks far more often than that. */
 const TIP_COUNTS_MS = 60_000
 const TIP_WAIT_MS = 4_000
 /** A place this far past the network's last ledger is from before the network started again, as testnet does now and then. */
@@ -101,24 +101,29 @@ export function depositsIn(operation: Operation, account: string, assets: readon
   })
 }
 
-const tips: Partial<Record<VeilNetworkName, { ledger: number; at: number }>> = {}
+/** The last ledger that Horizon has, and the network's own as the RPC has it. Null for one that did not say. */
+interface Tips {
+  horizon: number | null
+  network: number | null
+}
+const tips: Partial<Record<VeilNetworkName, { at: number; are: Tips }>> = {}
 
-/**
- * Whether Horizon, whose last ledger is `latest`, is far behind the network, as the
- * RPC has it. That one only goes on, so an answer of a moment ago says no more than
- * it should. When the RPC does not answer, or says something else altogether as
- * after the test network started again, Horizon is taken at its word.
- */
-async function isBehind(network: VeilNetworkName, latest: number | null, signal?: AbortSignal): Promise<boolean> {
-  if (latest === null) return false
+/** Whether Horizon is far behind. When one of the two did not say, or the RPC says something else altogether as after the test network started again, Horizon is taken at its word. */
+const isBehind = ({ horizon, network }: Tips): boolean => horizon !== null && network !== null && network - horizon > MOST_BEHIND
+
+/** Both, asked for at the same moment, so that they can be compared. A Horizon that was behind is asked again at every look, so that its answer counts as soon as it can. */
+async function tipsOf(network: VeilNetworkName, signal?: AbortSignal): Promise<Tips> {
   const known = tips[network]
-  if (!known || Date.now() - known.at > TIP_COUNTS_MS) {
-    const answer = await within(askOnce(NETWORKS[network].rpcUrl, 'getLatestLedger', {}, signal), TIP_WAIT_MS).catch(() => null)
-    const ledger = (answer as { sequence?: unknown } | null)?.sequence
-    if (!Number.isInteger(ledger)) return false
-    tips[network] = { ledger: Number(ledger), at: Date.now() }
-  }
-  return tips[network]!.ledger - latest > MOST_BEHIND
+  const age = known ? Date.now() - known.at : -1
+  if (known && age >= 0 && age <= TIP_COUNTS_MS) return known.are
+  const [horizon, ledger] = await Promise.all([
+    within(horizonLedger(network, signal), TIP_WAIT_MS).catch(() => null),
+    within(askOnce(NETWORKS[network].rpcUrl, 'getLatestLedger', {}, signal), TIP_WAIT_MS)
+      .then((answer) => (answer as { sequence?: unknown } | null)?.sequence, () => null),
+  ])
+  const are = { horizon, network: Number.isInteger(ledger) ? Number(ledger) : null }
+  if (are.horizon !== null && are.network !== null && !isBehind(are)) tips[network] = { at: Date.now(), are }
+  return are
 }
 
 /** An account that was closed into this one: how much was in it is said in the effects alone. */
@@ -149,16 +154,10 @@ export async function readAccountDeposits({ network, contract: account, firstLed
   try {
     for (let pages = 0; pages < MOST_PAGES; pages++) {
       if (signal?.aborted) return result('stopped')
-      const { body, latest } = await askHorizon(network, `/accounts/${account}/payments?order=asc&limit=${PAGE}&cursor=${place}`, signal)
+      const { body } = await askHorizon(network, `/accounts/${account}/payments?order=asc&limit=${PAGE}&cursor=${place}`, signal)
       // An account that is not open yet has no payments.
       const records = body === null ? [] : recordsIn(body)
       if (!records) return result('failed')
-      if (records.length === 0 && latest !== null && Number(BigInt(place) >> 32n) > latest + ANOTHER_CHAIN) {
-        // The network started again since: what it has now is all new.
-        place = '0'
-        goneOn = true
-        continue
-      }
       const found: MuxedDeposit[] = []
       for (const record of records) {
         found.push(...depositsIn(await withAmount(record, account, network, signal), account, assets))
@@ -172,8 +171,15 @@ export async function readAccountDeposits({ network, contract: account, firstLed
         onFound?.(found)
       }
       if (records.length < PAGE) {
+        const last = await tipsOf(network, signal)
+        if (records.length === 0 && last.horizon !== null && Number(BigInt(place) >> 32n) > last.horizon + ANOTHER_CHAIN) {
+          // The network started again since: what it has now is all new.
+          place = '0'
+          goneOn = true
+          continue
+        }
         // What Horizon does not have yet could be the very payment that somebody waits for.
-        return result((await isBehind(network, latest, signal)) ? 'failed' : 'all')
+        return result(isBehind(last) ? 'failed' : 'all')
       }
     }
     return result('failed')

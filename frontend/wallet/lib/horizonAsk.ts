@@ -1,7 +1,6 @@
 /**
  * Questions to Horizon as plain JSON, for deposit addresses on the spending
- * account (M…). The Stellar SDK's own client cannot be told to stop, and it hides
- * the header with Horizon's last ledger.
+ * account (M…). The Stellar SDK's own client cannot be told to stop.
  */
 import { NETWORKS, type VeilNetworkName } from './network'
 import { ANSWER_LIMIT_MS, wait } from './rpcAsk'
@@ -12,8 +11,6 @@ const FIRST_WAIT_MS = 500
 /** Horizon's answer. `body` is null when it has no such account: that is an answer too. */
 export interface HorizonAnswer {
   body: Record<string, unknown> | null
-  /** The last ledger it has. Null when it did not say. */
-  latest: number | null
 }
 
 async function once(url: string, signal?: AbortSignal): Promise<HorizonAnswer> {
@@ -26,11 +23,7 @@ async function once(url: string, signal?: AbortSignal): Promise<HorizonAnswer> {
     // Never from the browser's own store: a payment that came in a moment ago must be seen.
     const response = await fetch(url, { signal: stop.signal, cache: 'no-store' })
     if (response.status !== 404 && !response.ok) throw new Error(`Horizon answered ${response.status}.`)
-    const latest = Number(response.headers?.get('Latest-Ledger'))
-    return {
-      body: response.status === 404 ? null : ((await response.json()) as Record<string, unknown>),
-      latest: Number.isInteger(latest) && latest > 0 ? latest : null,
-    }
+    return { body: response.status === 404 ? null : ((await response.json()) as Record<string, unknown>) }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', end)
@@ -47,4 +40,16 @@ export async function askHorizon(network: VeilNetworkName, path: string, signal?
       await wait(FIRST_WAIT_MS * 2 ** (tries - 1), signal)
     }
   }
+}
+
+/**
+ * The last ledger that Horizon on `network` has. It is asked for by itself: the
+ * header Latest-Ledger comes with an account, and not with what the account was
+ * paid. Asked once, and throws when there is no answer.
+ */
+export async function horizonLedger(network: VeilNetworkName, signal?: AbortSignal): Promise<number> {
+  const { body } = await once(`${NETWORKS[network].horizonUrl}/`, signal)
+  const ledger = body?.history_latest_ledger
+  if (typeof ledger !== 'number' || !Number.isInteger(ledger) || ledger <= 0) throw new Error('Horizon did not say its last ledger.')
+  return ledger
 }
