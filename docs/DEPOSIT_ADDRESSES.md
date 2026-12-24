@@ -143,6 +143,35 @@ closed, Send says there that a deposit address cannot be paid.
 
 The payer's history names the W address, from the number that Horizon gives.
 
+## Paying an address that starts with M
+
+An **M address** is the same idea on an ordinary account (G…): the account and a
+number of 64 bits in one text ([CAP-27](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0027.md)).
+Anybody can give one out, exchanges too. Veil's Send pays them on testnet and on
+mainnet, for everybody: typed, scanned, from the contacts or from the history.
+
+- It is one classic payment with the M address as its destination
+  (`lib/spendingPayment.ts`). Before it is signed the finished bytes are read again:
+  account, number, asset with issuer, amount, sequence, deadline, fee, and nothing beside them.
+- The account must be on Stellar and must be able to hold the asset. Otherwise Send
+  says what is missing and signs nothing: a payment that opens an account cannot carry a number.
+- It takes no memo, as the number says who paid. One that was typed before is taken
+  out, with a word. A memo that came in the same request stops the payment until the person removes it.
+- One that may still go through is not paid again until that is known.
+- A pay link of one (`/pay/M…`) is a deposit address of Veil's, and follows
+  [the same rules](#on-mainnet) as the others.
+
+Paid on testnet on 24 December 2026, from a production build in a browser. The
+account that was paid asks for a memo (SEP-29), and `to_muxed_id` on Horizon has the number:
+
+| Paid by | What | Transaction |
+|---|---|---|
+| Send, typed | 3.1234567 XLM | `8979c430595b154ec747c64c68c2b589daf08c1179c9482273dbc9d57bd5915b` |
+| Send, after a memo was typed | 0.5 USDC | `d7c5c7f40ccf73fe11d3e2783ba221ac7a6292357d31994d3b3b2f9cc0f05c59` |
+| Send, from the pay page | 7 XLM | `8bda73b92f2c3a30ec32cec1359df18ee4db2c69f669d4f30d263923d00b8973` |
+| The pay page's test money | 5 XLM | `2ef73781ba16bdd7fb612327264a8e674a496e1fe90cdef41052d5e10070843b` |
+| The pay page's test money | 1.25 USDC | `15d1161c7f4ab70f7c02c5bf12f1acf067c1261069380c0aa3d20c69c5b972e1` |
+
 ## On mainnet
 
 It is closed to the public. `DEPOSITS_ON_MAINNET` in `lib/depositsOpen.ts` is false, and
