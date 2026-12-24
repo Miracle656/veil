@@ -1,13 +1,13 @@
 /**
- * Which wallet is at a mainnet address: a v1 Veil wallet that Veil can sign
+ * Which wallet is at an address: a v1 Veil wallet that Veil can sign
  * for from here, one made in the Android app, one this browser's passkey is
  * not on, one with other settings, or none yet.
  *
  * A wallet's address is known before its contract is on Stellar, and whether
  * a contract is there does not say how it was set up. This reads what the
- * contract keeps. On mainnet, Receive and "Wallet created" show the contract
- * address, and the Names and Veil-ians top-ups move USDC to it, only when the
- * answer is `this-website`.
+ * contract keeps. Receive and "Wallet created" show the contract
+ * address only when the answer allows it (hooks/useContractAddress.ts), and on
+ * mainnet the Names and Veil-ians top-ups move USDC to it only then.
  *
  * It takes the reader it is given and loads nothing of the browser's, so a
  * route can use it too.
@@ -75,10 +75,22 @@ function walletSettings(instance: xdr.ScContractInstance): { rpId: string; origi
   }
 }
 
+/** What a wallet must keep for a website to sign for it. */
+export interface Site {
+  /** The code it must run. Null: any, as on testnet, whose factory deploys other code than mainnet's. */
+  wasm: string | null
+  rpId: string
+  origin: string
+}
+
+const VEIL_ON_MAINNET: Site = { wasm: V1_WALLET_WASM_HASH, rpId: VEIL_RP_ID, origin: VEIL_WEB_ORIGIN }
+
 /**
- * Read the wallet at `address` on mainnet. `passkey` is this browser's public
+ * Read the wallet at `address`. `passkey` is this browser's public
  * key in hex; when it is known, it must be among the wallet's signers for the
  * answer to be `this-website`.
+ *
+ * `site` is the website that would sign: Veil's own on mainnet, unless said.
  *
  * Never throws: a failed read, or an answer about something else, is `unknown`.
  */
@@ -86,6 +98,7 @@ export async function readWalletSetup(
   address: string,
   ledger: LedgerReader,
   passkey?: string | null,
+  site: Site = VEIL_ON_MAINNET,
 ): Promise<WalletSetup> {
   if (!StrKey.isValidContract(address)) return 'unknown'
   try {
@@ -103,11 +116,10 @@ export async function readWalletSetup(
     if (!data || Address.fromScAddress(data.contract()).toString() !== address) return 'unknown'
 
     const instance = data.val().instance()
-    if (wasmHashOf(instance) !== V1_WALLET_WASM_HASH) return 'other-settings'
+    if (site.wasm !== null && wasmHashOf(instance) !== site.wasm) return 'other-settings'
     const settings = walletSettings(instance)
-    if (settings?.rpId !== VEIL_RP_ID) return 'other-settings'
-    if (settings.origin === VEIL_ANDROID_ORIGIN) return 'android-app'
-    if (settings.origin !== VEIL_WEB_ORIGIN) return 'other-settings'
+    if (settings?.rpId === VEIL_RP_ID && settings.origin === VEIL_ANDROID_ORIGIN) return 'android-app'
+    if (settings?.rpId !== site.rpId || settings.origin !== site.origin) return 'other-settings'
     if (passkey && !settings.signers.includes(passkey.replace(/^0x/, '').toLowerCase())) return 'another-passkey'
     return 'this-website'
   } catch {

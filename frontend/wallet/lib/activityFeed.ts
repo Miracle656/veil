@@ -79,6 +79,9 @@ export function openActivityFeed(wallet: string, remembered: TxRecord[]): void {
   hydrateActivityFeed(remembered)
 }
 
+/** How long to wait after one for the others of the same moment, before all is read again. */
+export const LIVE_PAUSE_MS = 1_000
+
 /** Told when the live stream reports a payment, not when history is loaded. */
 export function onLiveActivity(listener: () => void): () => void {
   _liveListeners.add(listener)

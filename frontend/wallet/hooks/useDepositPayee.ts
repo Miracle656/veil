@@ -1,32 +1,36 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
-import { payeeOn, type Payee } from '@/lib/depositPayee'
+import type { AskedFor } from '@/lib/depositAddresses'
+import { looksUpPayee, payeeOn, type Payee } from '@/lib/depositPayee'
 import type { VeilNetworkName } from '@/lib/network'
 
 /**
- * Whether the wallet at `contract` can be paid on `network`, and `reading` until
- * that is known. Always `ready` on testnet, where nothing is asked.
+ * Whether what an address stands on, a wallet's contract or a spending account,
+ * can be paid on `network`, and `reading` until that is known. Always `ready` for
+ * a contract on testnet, where nothing is asked.
  */
-export function useDepositPayee(network: VeilNetworkName, contract: string | null): { is: Payee | 'reading'; again: () => void } {
+export function useDepositPayee(network: VeilNetworkName, contract: string | null, asked?: AskedFor): { is: Payee | 'reading'; again: () => void } {
   // Kept with what it is about, so that one wallet's answer is never used for another.
   const [read, setRead] = useState<{ of: string; is: Payee } | null>(null)
-  const [asked, setAsked] = useState(0)
-  const of = `${network} ${contract}`
-  const looks = DEPOSIT_NETWORKS[network].realMoney && contract !== null
+  const [times, setTimes] = useState(0)
+  const asset = asked?.asset ?? null
+  const amount = asked?.amount ?? null
+  const of = `${network} ${contract} ${asset} ${amount}`
+  const looks = contract !== null && looksUpPayee(network, contract)
 
   useEffect(() => {
     if (!looks) return
     const stop = new AbortController()
-    void payeeOn(network, contract, stop.signal).then((is) => {
+    void payeeOn(network, contract, stop.signal, { asset, amount }).then((is) => {
       if (!stop.signal.aborted) setRead({ of, is })
     })
     return () => stop.abort()
-  }, [looks, network, contract, of, asked])
+  }, [looks, network, contract, asset, amount, of, times])
 
   const again = useCallback(() => {
     setRead(null)
-    setAsked((times) => times + 1)
+    setTimes((before) => before + 1)
   }, [])
-  return { is: !DEPOSIT_NETWORKS[network].realMoney ? 'ready' : read?.of === of ? read.is : 'reading', again }
+  // With no address there is nothing to look up. On mainnet that is not "ready", as nothing was found to be.
+  return { is: contract !== null && !looks ? 'ready' : contract === null && !looksUpPayee(network, '') ? 'ready' : read?.of === of ? read.is : 'reading', again }
 }

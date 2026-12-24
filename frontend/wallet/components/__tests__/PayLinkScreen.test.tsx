@@ -55,7 +55,7 @@ const read = (deposits: MuxedDeposit[] = [], more: Partial<DepositsWatched> = {}
     for (const [, onChange] of watching()) onChange({ deposits, upToDate: true, forgotten: null, ...more })
   })
 const came = (n: number, amount: bigint, asset: DepositAsset = 'XLM', id = ID): MuxedDeposit => ({
-  eventId: `000${n}-1`, txHash: hashOf(n), ledger: 100 + n, at: '2026-12-23T07:05:00Z', from: PAYER, asset, amount, id: id.toString(),
+  eventId: `000${n}-1`, txHash: hashOf(n), ledger: 100 + n, at: '2026-12-23T07:05:00Z', from: PAYER, to: WALLET, asset, amount, id: id.toString(),
 })
 
 // ── The payment, which the test ends as it likes ───────────────────────────

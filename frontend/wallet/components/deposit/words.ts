@@ -1,6 +1,7 @@
 /** What the owner's screen (app/receive/addresses) and the payer's page (app/pay) say of an address and of what came in for it. */
 import { formatTxAmount } from '@/lib/formatTxAmount'
 import { DEPOSIT_ASSETS, type AskedFor } from '@/lib/depositAddresses'
+import type { AddressKind } from '@/lib/depositKind'
 import type { CameIn } from '@/lib/muxedDeposits'
 import { formatUnits } from '@/lib/yield/units'
 
@@ -18,18 +19,19 @@ export function money(amount: bigint, asset: string): string {
 const eachOf = (totals: CameIn['totals']): string[] =>
   DEPOSIT_ASSETS.flatMap((asset) => (totals[asset] ? [money(totals[asset], asset)] : []))
 
+/** "XLM", "XLM and USDC", "XLM, USDC or EURC". */
+export const listOf = (each: readonly string[], last: 'and' | 'or'): string =>
+  each.length < 2 ? each.join('') : `${each.slice(0, -1).join(', ')} ${last} ${each.at(-1)}`
+
 /** What came in, as a figure: "5 XLM", "5 XLM + 2 USDC". Empty when nothing did. */
 export const cameInFigure = ({ totals }: CameIn): string => eachOf(totals).join(' + ')
 
 /** The same in a sentence: "5 XLM and 2 USDC". */
-export function moneyOf(totals: CameIn['totals']): string {
-  const each = eachOf(totals)
-  return each.length < 2 ? each.join('') : `${each.slice(0, -1).join(', ')} and ${each.at(-1)}`
-}
+export const moneyOf = (totals: CameIn['totals']): string => listOf(eachOf(totals), 'and')
 
-/** What an address asks its payer for. */
-export function asksFor({ asset, amount }: AskedFor): string {
-  if (!asset) return 'Any amount, in any asset'
+/** What an address asks its payer for. An account takes what it was told to hold, and nothing else. */
+export function asksFor({ asset, amount, kind }: AskedFor & { kind?: AddressKind }): string {
+  if (!asset) return kind === 'account' ? 'Any amount of XLM, or of another asset it can hold' : 'Any amount, in any asset'
   return amount === null ? `Any amount of ${asset}` : `Asks for ${money(amount, asset)}`
 }
 

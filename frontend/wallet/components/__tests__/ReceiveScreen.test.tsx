@@ -20,6 +20,8 @@ jest.mock('../../lib/network', () => {
   return { ...real, chosen, getNetwork: () => real.NETWORKS[chosen.name], getNetworkName: () => chosen.name }
 })
 // One XLM is 0.20 dollars, and the QR is there as the text it holds.
+const mockSetup = { is: 'this-website' }
+jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getWalletSetup: async () => mockSetup.is }))
 jest.mock('../../lib/fetchPrice', () => ({ fetchPrice: jest.fn(async () => 0.2) }))
 jest.mock('qrcode.react', () => ({
   QRCodeCanvas: ({ value }: { value: string }) => jest.requireActual('react').createElement('i', { 'data-qr': value }),

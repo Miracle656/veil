@@ -3,10 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
 import { depositAddresses, type ChangedList, type DepositAddress } from '@/lib/depositAddresses'
 import {
-  depositsSeen,
+  allDepositsSeen,
   dismissForgotten,
   sortDeposits,
-  updateDeposits,
+  standingOn,
+  updateAllDeposits,
+  type AllSeen,
   type CameIn,
   type DepositsSeen,
   type SortedDeposits,
@@ -29,8 +31,8 @@ export interface Deposits extends SortedDeposits {
   lookedAt: number | null
   /** Whether it looks again by itself: not when every address has all it asked for. */
   waiting: boolean
-  /** Where the last look ended: what is after it came in since. Null before the network was ever read. */
-  readTo: string | null
+  /** Where the last look at each contract or account ended: what is after it came in since. */
+  readTo: AllSeen['readTo']
   /** False when this browser did not store the list. */
   listKept: boolean
   /** False when it did not store all that came in. */
@@ -46,10 +48,11 @@ export interface Deposits extends SortedDeposits {
  * A wallet's deposit addresses and what came in to each. Shows what this device
  * knows at once, then asks the network, and again every few seconds while the
  * page is seen and more money may come. Null until the wallet is known.
+ * `spending` is its spending account (G…), as far as that is known.
  */
-export function useDeposits(wallet: string | null): Deposits | null {
+export function useDeposits(wallet: string | null, spending: string | null): Deposits | null {
   const [list, setList] = useState<DepositAddress[] | null>(null)
-  const [seen, setSeen] = useState<DepositsSeen | null>(null)
+  const [seen, setSeen] = useState<AllSeen | null>(null)
   const [look, setLook] = useState<Deposits['look']>('first')
   const [lookedAt, setLookedAt] = useState<number | null>(null)
   const [listKept, setListKept] = useState(true)
@@ -60,9 +63,10 @@ export function useDeposits(wallet: string | null): Deposits | null {
 
   useEffect(() => {
     if (!wallet) return
-    setList(depositAddresses(wallet))
-    setSeen(depositsSeen(wallet))
-  }, [wallet])
+    const kept = depositAddresses(wallet)
+    setList(kept)
+    setSeen(allDepositsSeen(standingOn(wallet, spending, kept)))
+  }, [wallet, spending])
 
   useEffect(() => {
     if (!wallet || !list || list.length === 0) return
@@ -81,7 +85,7 @@ export function useDeposits(wallet: string | null): Deposits | null {
       if (looking || document.hidden) return
       looking = true
       asked.current = Date.now()
-      const next = await updateDeposits(wallet, list, stop.signal)
+      const next = await updateAllDeposits(standingOn(wallet, spending, list), list, stop.signal)
       looking = false
       if (stop.signal.aborted) return
       failures = next.end === 'failed' ? failures + 1 : 0
@@ -105,7 +109,7 @@ export function useDeposits(wallet: string | null): Deposits | null {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [wallet, list, byHand])
+  }, [wallet, spending, list, byHand])
 
   const changed = useCallback((next: ChangedList) => {
     setList(next.list)

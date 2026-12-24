@@ -96,8 +96,8 @@ function PayWithVeil({ request, missing, known, late, unsure, busy, doubt }: Omi
       )}
       {!known && late && !unsure && !busy && (
         <p className="veil-small">
-          <strong>Veil could not check yet whether this was paid already.</strong> For a link that is some days old that can take a few minutes. If you paid it
-          before, do not pay it again.
+          <strong>Veil could not check yet whether this was paid already.</strong>{' '}
+          {request.kind !== 'account' && 'For a link that is some days old that can take a few minutes. '}If you paid it before, do not pay it again.
         </p>
       )}
       {(known || late) && !unsure && !busy ? (
@@ -129,16 +129,21 @@ function PayWithVeil({ request, missing, known, late, unsure, busy, doubt }: Omi
 }
 
 /** Every part of it is a known contract, the address that was checked, or digits, so nothing in it can be another command. */
-function commandFor({ network, address, asset }: PayRequest, missing: bigint | null): { command: string; sends: string } {
+function commandFor({ kind, network, address, asset }: PayRequest, missing: bigint | null): { command: string; sends: string } {
   const code = asset ?? 'XLM'
-  const token = depositAssets(network).find((one) => one.code === code)!.contract
+  const token = depositAssets(network).find((one) => one.code === code)!
   const amount = missing ?? SOME[code]
-  const command = [
+  const command = (kind === 'account' ? [
+    `stellar tx new payment --network ${network} --source-account YOUR_KEY`,
+    `--destination ${address}`,
+    `--asset ${token.event}`,
+    `--amount ${amount}`,
+  ] : [
     `stellar contract invoke --network ${network} --source-account YOUR_KEY`,
-    `--id ${token} -- transfer`,
+    `--id ${token.contract} -- transfer`,
     `--from YOUR_KEY --to ${address}`,
     `--amount ${amount}`,
-  ].join(' ')
+  ]).join(' ')
   return { command, sends: money(amount, code) }
 }
 
@@ -178,7 +183,9 @@ export function WaysToPay({ done, ...ways }: Ways) {
       <section className="veil-point">
         <h2 className="veil-h2">Pay from another wallet</h2>
         <p className="veil-text">
-          Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull and Albedo cannot yet.
+          {request.kind === 'account'
+            ? `Stellar Lab, xBull and Albedo can pay an address like this${network === 'mainnet' ? ', and Kraken says that it sends XLM to one' : ''}. Another wallet or an exchange may refuse it.`
+            : 'Stellar Lab, and Freighter from version 5.52.0, say that they can pay an address like this. Exchanges, xBull and Albedo cannot yet.'}
         </p>
         <div className="veil-paylink__address">
           <div className="veil-paylink__qr">
@@ -205,8 +212,8 @@ export function WaysToPay({ done, ...ways }: Ways) {
         <p className="veil-text">
           {(!known || unsure) && 'This page does not know yet whether it was paid, so wait for that first. '}
           {NETWORK_WORDS[network].command}
-          This sends {sends}. The command counts in the smallest unit, with 7 decimals, so the number in it is longer. It needs the Stellar command line, version
-          30.0.1 or newer. Write the name of your own key in place of YOUR_KEY, in both places.
+          This sends {sends}. The command counts in the smallest unit, with 7 decimals, so the number in it is longer. It needs the Stellar command line{request.kind === 'account' ? '' : ', version 30.0.1 or newer'}. Write the name of your own
+          key in place of YOUR_KEY{request.kind === 'account' ? '' : ', in both places'}.
         </p>
         <pre className="veil-paylink__command"><code>{command}</code></pre>
         <CopyButton value={command}>Copy command</CopyButton>

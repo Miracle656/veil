@@ -78,9 +78,14 @@ function Nothing({ reason }: { reason: string }) {
   )
 }
 
-/** On mainnet the wallet behind the address is looked up first. Until it is known to be on Stellar there is no address here, and nothing to press but to ask again. */
+/**
+ * What is behind the address is looked up first: on mainnet always, and on testnet
+ * too when that is an ordinary account (lib/depositPayee.ts). Until it is known that
+ * it can be paid there is no address here, and nothing to press but to ask again.
+ */
 function PayIfReady({ request }: { request: PayRequest }) {
-  const { is, again } = useDepositPayee(request.network, request.contract)
+  const { is, again } = useDepositPayee(request.network, request.contract, request)
+  const account = request.kind === 'account'
   if (is === 'ready') return <Pay request={request} />
   if (is === 'not-there' || is === 'not-veil') return <Nothing reason={CANNOT_PAY[is]} />
   const { lines, thing } = titleOf(request, false)
@@ -89,8 +94,8 @@ function PayIfReady({ request }: { request: PayRequest }) {
     <Page network={network.name} lines={lines}>
       <Job step={is} title={<Shout lines={lines} thing={thing} />} lead={`Somebody asks you for this payment on ${network.on}. ${network.money}`}>
         {is === 'reading' ? (
-          <Stage is="wait" title="Looking up the wallet that is paid">
-            <p className="veil-text">Veil shows the address once it knows that the wallet is on Stellar.</p>
+          <Stage is="wait" title={account ? 'Looking up the account that is paid' : 'Looking up the wallet that is paid'}>
+            <p className="veil-text">Veil shows the address once it knows that {account ? 'the account can take the payment' : 'the wallet is on Stellar'}.</p>
           </Stage>
         ) : (
           <Stage is="check" title="Not ready to pay" go={<button type="button" className="veil-btn" onClick={again}>Try again</button>}>
