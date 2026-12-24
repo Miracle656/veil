@@ -243,7 +243,7 @@ describe('twice', () => {
   it('is told to be over when Stellar refused it, so that it can be tried again', async () => {
     const refused = { response: { status: 400, data: { extras: { result_codes: { transaction: 'tx_bad_seq' } } } } }
     horizon.submitTransaction.mockRejectedValueOnce(refused)
-    await expect(pay()).rejects.toBe(refused)
+    await expect(pay()).rejects.toMatchObject({ message: expect.stringMatching(/Try again\.$/), response: refused.response })
     expect(depositsPaidIn(depositsPaidText())).toMatchObject([{ is: 'gone' }])
     await pay()
   })
