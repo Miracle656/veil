@@ -1700,6 +1700,16 @@ describe('a mainnet delivery the network does not take', () => {
     expect((await deliver()).status).toBe(200)
   })
 
+  // Breaks: another server used its number, so it never goes through, and the page stops asking although the next try delivers it.
+  it('is busy on testnet when it is not seen in time, and is found delivered when it was after all', async () => {
+    const { state } = stellar({ outcome: 'NOT_FOUND' })
+    circleAnswers(200, { messages: [{ status: 'complete', message: fixture.message, attestation: fixture.attestation }] })
+    const res = await post({ sourceDomain: 6, transactionHash: BURN })
+    expect({ status: res.status, body: await res.json() }).toEqual({ status: 503, body: BUSY })
+    state.used = true
+    expect(await (await post({ sourceDomain: 6, transactionHash: BURN })).json()).toMatchObject({ status: 'already-delivered' })
+  })
+
   it('is a 502 on testnet for any other reason, as it always was', async () => {
     const { send } = stellar({ sendStatus: 'ERROR', sendError: xdr.TransactionResultResult.txInsufficientFee() })
     circleAnswers(200, { messages: [{ status: 'complete', message: fixture.message, attestation: fixture.attestation }] })

@@ -823,6 +823,9 @@ export async function POST(req: Request) {
           const failure = deliveryFailed(nonce, sent.hash, done.status)
           return (await accountRefusal()) ?? failure
         }
+        // Not seen in time: when another server used its number it never will be, so testnet's page asks again.
+        // A transfer is delivered once, and one that went through after all is answered as delivered.
+        if (network === 'testnet' && done.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return busy()
         return json({ error: `The delivery did not succeed (${done.status}).`, hash: sent.hash }, 502)
       }
       const feeXlm = Number(done.resultXdr.feeCharged().toString()) / 10_000_000

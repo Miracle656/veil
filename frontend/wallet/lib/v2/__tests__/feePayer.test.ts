@@ -48,6 +48,12 @@ const call = (address: string, fn: string, signer?: string) => {
   }
 }
 
+/** The fee payer's own account as the network reads it: the last number it used, and the ledger that was read. */
+const accountAt = (used: string, latestLedger: number) => ({
+  entries: [{ val: { account: () => ({ seqNum: () => ({ toString: () => used }) }) } }],
+  latestLedger,
+})
+
 function network(opts: { reads?: string[]; writes?: string[]; retval?: xdr.ScVal; resourceFee?: number } = {}) {
   const transactionData = new SorobanDataBuilder()
     .setFootprint((opts.reads ?? []).map(instanceOf), (opts.writes ?? []).map(instanceOf))
@@ -62,6 +68,7 @@ function network(opts: { reads?: string[]; writes?: string[]; retval?: xdr.ScVal
     })),
     sendTransaction: jest.fn(async (): Promise<unknown> => ({ status: 'PENDING', hash: 'ab'.repeat(32) })),
     pollTransaction: jest.fn(async (): Promise<unknown> => ({ status: 'SUCCESS', resultXdr: { feeCharged: () => 1 } })),
+    getLedgerEntries: jest.fn(async () => accountAt('100', 5)),
   }
 }
 const as = (fake: unknown) => fake as rpc.Server
@@ -155,11 +162,34 @@ describe('sendAsFeePayer', () => {
       expect(key.verify(last.hash(), last.signatures[0].signature())).toBe(true)
     })
 
-    it('says in plain words that nothing was sent when its turn does not come, and counts nothing', async () => {
+    // Breaks: each of two nodes takes one of the two, only one can go through, and the other person waits 30 seconds to be told that nobody knows.
+    it('sends again when the network took it, and another used its number', async () => {
+      const fake = network()
+      fake.pollTransaction
+        .mockResolvedValueOnce({ status: 'NOT_FOUND', latestLedger: 6 })
+        .mockResolvedValueOnce({ status: 'NOT_FOUND', latestLedger: 7 })
+      fake.getLedgerEntries.mockResolvedValue(accountAt('101', 7))
+      fake.getAccount.mockResolvedValueOnce(new Account(key.publicKey(), '100')).mockResolvedValue(new Account(key.publicKey(), '101'))
+      expect(await settled(fake, 'two nodes')).toMatchObject({ ok: true })
+      expect(numbers(fake)).toEqual(['101', '102'])
+    })
+
+    // Breaks: a node that is behind has not seen it yet, and it is called lost although it went through.
+    it('does not send again on the word of a node that is behind', async () => {
+      const fake = network()
+      fake.pollTransaction
+        .mockResolvedValueOnce({ status: 'NOT_FOUND', latestLedger: 6 })
+        .mockResolvedValueOnce({ status: 'NOT_FOUND', latestLedger: 6 })
+      fake.getLedgerEntries.mockResolvedValue(accountAt('101', 7))
+      expect(await settled(fake, 'behind')).toMatchObject({ ok: true })
+      expect(fake.sendTransaction).toHaveBeenCalledTimes(1)
+    })
+
+    it('says in plain words that it did not go through when its turn does not come, and counts nothing', async () => {
       const fake = network({ resourceFee: 1_720 * XLM })
       fake.sendTransaction.mockResolvedValue({ status: 'TRY_AGAIN_LATER' })
       for (let i = 0; i < 14; i++) {
-        expect(await settled(fake, 'crowd')).toEqual({ ok: false, status: 503, error: 'Many people are trying this just now. Nothing was sent. Try again in a few seconds.' })
+        expect(await settled(fake, 'crowd')).toEqual({ ok: false, status: 503, error: 'Many people are trying this just now, and this did not go through. Try again in a few seconds.' })
       }
     })
 
