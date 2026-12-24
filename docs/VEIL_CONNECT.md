@@ -55,6 +55,9 @@ passkey.
   payment or a call yet, the person can still go back to you. Look on chain
   before you ask them to do it again.
 - One payment may be at most 1000 (USDC or XLM) during the pilot.
+- Veil's Send opens on the asset you asked for, and it cannot be changed there. The person can
+  still change the amount. Send then says on the check that this is not what you asked for, and
+  the call rejects with `refused` once it was paid.
 - When adding naira, the person can choose to receive USDC: Veil swaps the
   delivered XLM for them in the same flow.
 

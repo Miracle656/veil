@@ -223,9 +223,11 @@ describe('the hand-off to the Send screen', () => {
     expect(q.get('lock')).toBe('asset')
   })
 
-  it('names no asset for XLM', () => {
+  // Breaks: Send takes the first asset on its list, and pays as many USDC as XLM were asked for.
+  it('names XLM too, and locks it', () => {
     const q = new URLSearchParams(sendPathFor(request({ asset: 'XLM' }), ISSUER).split('?')[1])
-    expect(q.get('asset')).toBeNull()
+    expect(q.get('asset')).toBe('XLM')
+    expect(q.get('lock')).toBe('asset')
     expect(q.get('issuer')).toBeNull()
   })
 })

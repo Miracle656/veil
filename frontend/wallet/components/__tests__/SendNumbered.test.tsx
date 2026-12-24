@@ -36,6 +36,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 import { Account } from '@stellar/stellar-sdk'
 import SendPage from '../../app/send/page'
 import { sendPathFor } from '../../lib/connect'
+import { writePending } from '../../lib/connectWindow'
 import { issuerOf } from '../../lib/depositToPay'
 import { fetchPlatformFee } from '../../lib/platformFee'
 import { encodeSpendingAddress } from '../../lib/spendingAddress'
@@ -215,6 +216,110 @@ describe('an M address', () => {
     await pay()
     await confirm()
     expect(paid()).toEqual([['payment', M, '5.0000000', `USDC:${issuerOf('USDC', 'testnet')}`]])
+  })
+
+  // Breaks: an app asks for 5 XLM, the wallet lists USDC first, and 5 USDC are signed.
+  it.each(['testnet', 'mainnet'] as const)('is paid in XLM on %s when the app asked for XLM, whatever the wallet lists first', async (network) => {
+    mockOn.name = network
+    accounts[SHOP] = () => [xlm(), usdc()]
+    const request = { type: 'pay', id: 'request-0002', to: M, amount: '5', asset: 'XLM', reference: 'order8' } as const
+    await openSend(sendPathFor(request, issuerOf('USDC', network)!))
+    expect(field(/^Amount in XLM/).value).toBe('5')
+    // There is no other asset to choose.
+    expect(screen.queryByRole('button', { name: /^Pay with/ })).toBeNull()
+    await pay()
+    await confirm()
+    expect(paid()).toEqual([['payment', M, '5.0000000', 'native']])
+  })
+
+  it('opens on XLM when the link names it, and stays on what the person picks after that', async () => {
+    await openSend(`/send?to=${M}&amount=5&asset=XLM`)
+    expect(screen.getByLabelText(/^Amount in XLM/)).toBeTruthy()
+    await act(async () => { fireEvent.click(button(/^Pay with/)) })
+    await act(async () => { fireEvent.click(screen.getByRole('option', { name: /USDC/ })) })
+    expect(screen.getByLabelText(/^Amount in USDC/)).toBeTruthy()
+  })
+
+  it('is not said to be what the app asked for when the amount was changed', async () => {
+    const request = { type: 'pay', id: 'request-0003', to: M, amount: '5', asset: 'XLM', reference: 'order9' } as const
+    writePending({ appId: 'santa', origin: 'https://santadrop.xyz', request })
+    await openSend(sendPathFor(request, issuerOf('USDC', 'testnet')!))
+    await pay()
+    expect(text()).not.toContain('This is not the payment')
+    await act(async () => { fireEvent.click(button('Edit')) })
+    await type(field(/^Amount in/), '4')
+    await pay()
+    expect(text()).toContain('This is not the payment that Santa asked for. That is 5 XLM to')
+  })
+
+  // Breaks: the check shows a fee that is not signed, or the payment is refused for the network's own fee.
+  it.each([
+    ['20.0200000', '18', ['0.5 XLM', '0.02 XLM'], 2],
+    // One hundredth less: the account cannot cover the network's bid for a second operation.
+    ['20.0100000', '18', [null, '0.01 XLM'], 1],
+  ])('shows Veil’s fee only when %s XLM cover it with the network’s own', async (balance, amount, [fee, bid], operations) => {
+    mockOn.name = 'mainnet'
+    accounts[spending.publicKey()] = () => [xlm(balance)]
+    accounts[FRIEND] = () => [xlm()]
+    ;(fetchPlatformFee as jest.Mock).mockResolvedValue({ amount: '0.5', assetCode: 'XLM', assetIssuer: null, destination: FRIEND })
+    await openSend()
+    await type(field(/^Amount in/), amount)
+    await type(to(), M)
+    await pay()
+    expect(screen.queryByText('Veil\'s fee')?.nextElementSibling?.textContent ?? null).toBe(fee)
+    expect(row('Network fee')).toBe(bid)
+    await confirm()
+    expect(paid()).toHaveLength(operations!)
+    expect(horizon.submitTransaction.mock.calls[0][0].fee).toBe(String(operations! * 100_000))
+  })
+
+  it('takes no fee in real USDC for a payment in another asset of that name', async () => {
+    mockOn.name = 'mainnet'
+    const other = { ...usdc(), asset_issuer: FRIEND }
+    accounts[spending.publicKey()] = () => [other, usdc(), xlm()]
+    accounts[SHOP] = () => [other, xlm()]
+    ;(fetchPlatformFee as jest.Mock).mockResolvedValue({ amount: '0.1', assetCode: 'USDC', assetIssuer: issuerOf('USDC', 'mainnet'), destination: SHOP })
+    await openSend()
+    await type(field(/^Amount in/), '5')
+    await type(to(), M)
+    await pay()
+    expect(screen.queryByText('Veil\'s fee')).toBeNull()
+    await confirm()
+    expect(paid()).toEqual([['payment', M, '5.0000000', `USDC:${FRIEND}`]])
+  })
+
+  it.each([['without its last letter', () => M.slice(0, -1)], ['with a space in it', () => `${M.slice(0, 20)} ${M.slice(20)}`], ['in small letters', () => M.toLowerCase()]])('is said not to be right when it is pasted %s, and not while it is typed', async (_, part) => {
+    await openSend()
+    await type(to(), part())
+    expect(text()).not.toContain('This address is not right')
+    await type(to(), '')
+    await act(async () => { fireEvent.paste(to()) })
+    await type(to(), part())
+    expect(text()).toContain('This address is not right. Copy the whole of it again.')
+    await type(to(), M)
+    expect(text()).not.toContain('This address is not right')
+  })
+
+  it('says on which network it is paid', async () => {
+    mockOn.name = 'mainnet'
+    await openSend()
+    await type(to(), M)
+    await waitFor(() => expect(text()).toMatch(/It pays the account \S+, on mainnet\. You need no memo/))
+  })
+
+  // Breaks: "Reading your balance" for ever, with nothing to press.
+  it('says that the balance could not be read when no answer ever comes', async () => {
+    jest.useFakeTimers()
+    try {
+      horizon.loadAccount.mockImplementation(() => new Promise(() => {}))
+      window.history.replaceState(null, '', '/send')
+      await act(async () => { render(<SendPage />) })
+      await act(async () => { await jest.advanceTimersByTimeAsync(10_100) })
+      expect(text()).toContain('Veil could not read your balances just now')
+      expect(button('Try again')).toBeTruthy()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('may have gone through when Stellar does not say, and is not offered again', async () => {

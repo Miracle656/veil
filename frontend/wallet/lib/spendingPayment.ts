@@ -76,9 +76,16 @@ export function cannotTake(network: VeilNetworkName, to: AccountToPay, asset: Pa
 
 // ── The bytes ──────────────────────────────────────────────────────────────
 
-/** Veil's own fee behind a payment, as it was shown, or null when there is none or the account cannot cover both: then the payment goes without it. */
-export function veilFeeOperation(account: Horizon.AccountResponse, amount: string, fee: PlatformFee | null | undefined): xdr.Operation | null {
+/**
+ * Veil's own fee behind a payment of `amount` in the same asset, or null when there
+ * is none or the account cannot cover all of it: then the payment goes without it.
+ * All of it is the payment, the fee, and the network's `bid` (in stroops) for each of
+ * the two. Asked before the check, so that it shows what is signed, and once more as
+ * it is signed.
+ */
+export function veilFeeOperation(account: Horizon.AccountResponse, amount: string, fee: PlatformFee | null | undefined, bid: string): xdr.Operation | null {
   if (!fee) return null
+  const units = (text: string | undefined) => parseUnits(text ?? '0') ?? 0n
   const held = account.balances.find((b) =>
     fee.assetIssuer === null
       ? b.asset_type === 'native'
@@ -89,8 +96,12 @@ export function veilFeeOperation(account: Horizon.AccountResponse, amount: strin
   // that is rejected outright with `tx_insufficient_balance`. Comparing against
   // the raw balance is how a fee nobody asked for kills the payment they did.
   // Issued assets have no reserve, so for those the balance is the balance.
-  const available = fee.assetIssuer === null ? Number(spendableNativeXlm(account)) : held ? Number(held.balance) : 0
-  if (available < Number(amount) + Number(fee.amount)) return null
+  // What open offers would sell cannot be spent either.
+  const xlm = units(spendableNativeXlm(account))
+  const network = BigInt(bid) * 2n
+  const both = units(amount) + units(fee.amount)
+  const issued = held ? units(held.balance) - units((held as { selling_liabilities?: string }).selling_liabilities) : 0n
+  if (fee.assetIssuer === null ? xlm < both + network : issued < both || xlm < network) return null
   return Operation.payment({
     destination: fee.destination,
     asset: stellarAsset({ code: fee.assetCode, issuer: fee.assetIssuer }),
@@ -195,7 +206,7 @@ export async function paySpendingAddress({ network, address, asset, amount, key,
   const sequence = (BigInt(account.sequenceNumber()) + 1n).toString()
   const builder = new TransactionBuilder(account, { fee: bid, networkPassphrase: passphrase })
     .addOperation(Operation.payment({ destination: address, asset: stellarAsset(asset), amount: formatUnits(amount) }))
-  const fee = veilFeeOperation(account, formatUnits(amount), veilFee)
+  const fee = veilFeeOperation(account, formatUnits(amount), veilFee, bid)
   if (fee) builder.addOperation(fee)
   await applyTxDeadline(builder, server)
   const tx = checkedPayment(builder.build().toXDR(), { network, address, asset, amount, payer, sequence, bid, veilFee: fee ? veilFee : null })

@@ -491,12 +491,10 @@ export function sendPathFor(
   request: Extract<ConnectRequest, { type: 'pay' }>,
   usdcIssuer: string,
 ): string {
-  const q = new URLSearchParams({ to: request.to, amount: request.amount })
-  if (request.asset === 'USDC') {
-    q.set('asset', 'USDC')
-    q.set('issuer', usdcIssuer)
-    q.set('lock', 'asset')
-  }
+  // The asset is always named, XLM too, and Send keeps to it: the same amount of another one is another payment.
+  const q = new URLSearchParams({ to: request.to, amount: request.amount, asset: request.asset })
+  if (request.asset === 'USDC') q.set('issuer', usdcIssuer)
+  q.set('lock', 'asset')
   // The app's reference, written on the payment so its server can tell whose
   // payment a hash is without trusting the browser that reported it.
   const memo = paymentMemo(request)

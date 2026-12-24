@@ -192,7 +192,8 @@ export function NumberedTo({ to, contact, deposit, own }: { to: PaidBehind; cont
     <p className="veil-hint">
       {deposit ? 'This is a deposit address: an account’s address with a number in it, so that they know who paid.' : 'This address has a number in it, so that they know who paid.'}{' '}
       It pays the account <span className="veil-mono text-fg">{shortAddress(to.is)}</span>
-      {contact && `, ${contact} in your contacts`}. You need no memo.
+      {contact && `, ${contact} in your contacts`}, on {/* The address is the same on both, and does not say it. */}
+      {DEPOSIT_NETWORKS[getNetworkName()].realMoney ? 'mainnet' : 'the test network'}. You need no memo.
     </p>
   )
 }
