@@ -1,0 +1,224 @@
+/**
+ * Send (app/send) with an M address, an ordinary account's with a number in it:
+ * what the field takes on both networks, what is said, and what is signed. The
+ * real code from the form to the bytes, behind a stand-in for Horizon.
+ * SendDeposit.test.tsx has the addresses on a wallet's contract (W).
+ */
+import * as React from 'react'
+import { webcrypto } from 'crypto'
+import { TextDecoder, TextEncoder } from 'util'
+Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
+Object.assign(globalThis, { React, TextDecoder, TextEncoder })
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Keypair, Networks, Transaction, type Operation } from '@stellar/stellar-sdk'
+
+jest.mock('next/navigation', () => {
+  const router = { push: jest.fn(), replace: jest.fn() }
+  return { useRouter: () => router }
+})
+jest.mock('../../lib/platformFee', () => ({ fetchPlatformFee: jest.fn() }))
+jest.mock('../../lib/fetchPrice', () => ({ fetchPrices: async () => ({}) }))
+jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async () => [] }))
+jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getDeploymentState: async () => 'undeployed' }))
+const mockOn: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
+jest.mock('../../lib/network', () => {
+  const real = jest.requireActual('../../lib/network')
+  return { ...real, getNetworkName: () => mockOn.name, getNetwork: () => real.NETWORKS[mockOn.name] }
+})
+const horizon = { loadAccount: jest.fn(), submitTransaction: jest.fn(), fetchTimebounds: jest.fn() }
+jest.mock('@stellar/stellar-sdk', () => {
+  const actual = jest.requireActual('@stellar/stellar-sdk')
+  const Server = jest.fn((url: string) => Object.assign(new actual.Horizon.Server(url), horizon))
+  return { ...actual, Horizon: { ...actual.Horizon, Server } }
+})
+
+import { Account } from '@stellar/stellar-sdk'
+import SendPage from '../../app/send/page'
+import { sendPathFor } from '../../lib/connect'
+import { issuerOf } from '../../lib/depositToPay'
+import { fetchPlatformFee } from '../../lib/platformFee'
+import { encodeSpendingAddress } from '../../lib/spendingAddress'
+import { PAYS_ITSELF } from '../../lib/spendingPayment'
+import { walletLocal, walletSession } from '../../lib/walletStorage'
+
+const spending = Keypair.random()
+const SHOP = Keypair.random().publicKey()
+const FRIEND = Keypair.random().publicKey()
+const ID = '12345678901234567891'
+const M = encodeSpendingAddress(SHOP, ID)
+const PASSPHRASE = { testnet: Networks.TESTNET, mainnet: Networks.PUBLIC }
+const xlm = (balance = '500.0000000') => ({ asset_type: 'native', balance, selling_liabilities: '0', buying_liabilities: '0' })
+const usdc = () => ({ asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: issuerOf('USDC', mockOn.name), balance: '100.0000000', limit: '1000.0000000', is_authorized: true })
+const passkey = jest.fn()
+HTMLElement.prototype.scrollIntoView = jest.fn(async () => {}) as never
+
+/** Who is on Stellar. The shop asks for a memo (SEP-29), which the number takes the place of. */
+let accounts: Record<string, () => object[]>
+beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+  mockOn.name = 'testnet'
+  global.fetch = jest.fn(async () => { throw new TypeError('Failed to fetch') }) as never
+  walletSession.setItem('veil_signer_secret', spending.secret())
+  walletLocal.setItem('veil_signer_public_key', spending.publicKey())
+  walletLocal.setItem('invisible_wallet_key_id', btoa('a passkey'))
+  walletSession.setItem('invisible_wallet_address', 'C' + 'A'.repeat(55))
+  passkey.mockReset().mockResolvedValue({})
+  Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get: passkey } })
+  ;(fetchPlatformFee as jest.Mock).mockReset().mockResolvedValue(null)
+  accounts = { [spending.publicKey()]: () => [usdc(), xlm()], [SHOP]: () => [xlm()] }
+  horizon.loadAccount.mockReset().mockImplementation(async (id: string) => {
+    if (!accounts[id]) throw Object.assign(new Error('Not Found'), { response: { status: 404 } })
+    return Object.assign(new Account(id, '41'), {
+      balances: accounts[id](), subentry_count: 1, num_sponsoring: 0, num_sponsored: 0, data_attr: id === SHOP ? { 'config.memo_required': 'MQ==' } : {},
+    })
+  })
+  horizon.fetchTimebounds.mockReset().mockResolvedValue({ minTime: 0, maxTime: 1_900_000_000 })
+  horizon.submitTransaction.mockReset().mockImplementation(async (tx: Transaction) => ({ hash: tx.hash().toString('hex') }))
+})
+
+const field = (label: RegExp) => screen.getByLabelText(label) as HTMLInputElement
+const to = () => field(/^To$/)
+const type = (input: HTMLInputElement, value: string) => act(async () => { fireEvent.change(input, { target: { value } }) })
+const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+const text = () => document.body.textContent!.replace(/ /g, ' ')
+const row = (name: string) => screen.getByText(name).nextElementSibling!.textContent!
+
+async function openSend(path = '/send') {
+  window.history.replaceState(null, '', path)
+  await act(async () => { render(<SendPage />) })
+  await screen.findByText(/available/)
+}
+async function inXlm() {
+  await act(async () => { fireEvent.click(button(/^Pay with/)) })
+  await act(async () => { fireEvent.click(screen.getByRole('option', { name: /XLM/ })) })
+}
+async function pay() {
+  await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+  await act(async () => { fireEvent.click(button(/^Review/)) })
+  await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
+}
+const confirm = async () => {
+  await act(async () => { fireEvent.click(button('Confirm & sign')) })
+  await screen.findByRole('heading', { name: 'Sent' }, { timeout: 3_000 })
+}
+/** What was sent, read again from its bytes for the network the person is on. */
+function paid() {
+  expect(horizon.submitTransaction).toHaveBeenCalledTimes(1)
+  const tx = new Transaction(horizon.submitTransaction.mock.calls[0][0].toXDR(), PASSPHRASE[mockOn.name])
+  expect(spending.verify(tx.hash(), tx.signatures[0].signature())).toBe(true)
+  expect(tx.memo.type).toBe('none')
+  return (tx.operations as Operation.Payment[]).map(({ type: is, destination, amount, asset }) => [is, destination, amount, asset.toString()])
+}
+
+describe('an M address', () => {
+  it.each(['testnet', 'mainnet'] as const)('is paid on %s by anybody, with its number, and the check shows all of it', async (network) => {
+    mockOn.name = network
+    await openSend()
+    await inXlm()
+    await type(field(/^Amount in/), '25.5')
+    await type(to(), M)
+    await waitFor(() => expect(text()).toContain('This address has a number in it, so that they know who paid.'))
+    // It may be an exchange's: it is not called a deposit address of Veil's, and no limit of those is put on it.
+    expect(text()).not.toMatch(/at most 10|New with real money|Test money/)
+    expect(screen.queryByLabelText(/^Memo/)).toBeNull()
+    await pay()
+    expect(row('To')).toContain(M)
+    expect(row('The account in it')).toContain(SHOP)
+    expect(row('The number in it')).toBe(ID)
+    expect(passkey).not.toHaveBeenCalled()
+    await confirm()
+    expect(paid()).toEqual([['payment', M, '25.5000000', 'native']])
+    expect(screen.queryByText(/See it on the pay page/)).toBeNull()
+  })
+
+  it('is paid in the very USDC of the network, with the fee that was shown', async () => {
+    mockOn.name = 'mainnet'
+    accounts[SHOP] = () => [xlm(), usdc()]
+    accounts[FRIEND] = () => [xlm(), usdc()]
+    ;(fetchPlatformFee as jest.Mock).mockResolvedValue({ amount: '0.0625', assetCode: 'USDC', assetIssuer: issuerOf('USDC', 'mainnet'), destination: FRIEND })
+    await openSend()
+    await type(field(/^Amount in/), '12.5')
+    await type(to(), M)
+    await pay()
+    expect(row('Veil\'s fee')).toBe('0.0625 USDC')
+    await confirm()
+    const asset = `USDC:${issuerOf('USDC', 'mainnet')}`
+    expect(paid()).toEqual([['payment', M, '12.5000000', asset], ['payment', FRIEND, '0.0625000', asset]])
+  })
+
+  it('is refused when its account is not on Stellar, or cannot hold the asset', async () => {
+    await openSend()
+    await type(field(/^Amount in/), '5')
+    await type(to(), M)
+    await screen.findByText(/cannot hold USDC yet/)
+    expect(button(/^Review/).disabled).toBe(true)
+    await type(to(), encodeSpendingAddress(FRIEND, '7'))
+    await screen.findByText(/is not on the test network yet, so nothing can be paid to it/)
+    expect(button(/^Review/).disabled).toBe(true)
+  })
+
+  it('is refused when a letter of it is wrong, and when it is on the person’s own account', async () => {
+    await openSend()
+    await inXlm()
+    await type(field(/^Amount in/), '5')
+    await type(to(), M.slice(0, 30) + (M[30] === 'A' ? 'B' : 'A') + M.slice(31))
+    expect(text()).toContain('This address is not right. Copy the whole of it again.')
+    expect(button(/^Review/).disabled).toBe(true)
+    await type(to(), encodeSpendingAddress(spending.publicKey(), ID))
+    expect(text()).toContain(PAYS_ITSELF)
+    expect(button(/^Review/).disabled).toBe(true)
+  })
+
+  it('takes out a memo that was typed for another address, and says so', async () => {
+    await openSend()
+    await inXlm()
+    await type(field(/^Amount in/), '5')
+    await type(to(), FRIEND)
+    await type(field(/^Memo/), 'order 7')
+    await type(to(), M)
+    await waitFor(() => expect(text()).toContain('The memo was taken out.'))
+    await pay()
+    expect(screen.queryByText('Memo')).toBeNull()
+    await confirm()
+    paid()
+  })
+
+  it('is not paid with a memo that came with it until the person took that out', async () => {
+    await openSend(`/send?to=${M}&amount=5&asset=XLM&memo=order7`)
+    expect(field(/^Memo/).value).toBe('order7')
+    expect(screen.getByRole('alert').textContent).toMatch(/takes no memo/)
+    expect(button(/^Review/).disabled).toBe(true)
+  })
+
+  it('is paid for an app that asked for it, without a memo and in the asset it is priced in', async () => {
+    accounts[SHOP] = () => [xlm(), usdc()]
+    const request = { type: 'pay', id: 'request-0001', to: M, amount: '5', asset: 'USDC', reference: 'order7' } as const
+    await openSend(sendPathFor(request, issuerOf('USDC', 'testnet')!))
+    expect(to().value).toBe(M)
+    expect(screen.queryByRole('alert')).toBeNull()
+    await pay()
+    await confirm()
+    expect(paid()).toEqual([['payment', M, '5.0000000', `USDC:${issuerOf('USDC', 'testnet')}`]])
+  })
+
+  it('may have gone through when Stellar does not say, and is not offered again', async () => {
+    horizon.submitTransaction.mockRejectedValue(new Error('Network Error'))
+    await openSend(`/send?to=${M}&amount=5`)
+    await inXlm()
+    await pay()
+    await act(async () => { fireEvent.click(button('Confirm & sign')) })
+    await screen.findByRole('heading', { name: 'Sent, not confirmed yet' }, { timeout: 3_000 })
+    cleanup()
+    horizon.submitTransaction.mockClear()
+    await openSend(`/send?to=${M}&amount=5`)
+    await inXlm()
+    expect(text()).toContain('You sent 5 XLM to this address a moment ago, and it is not confirmed yet.')
+    expect(button(/^Review/).disabled).toBe(true)
+    // Another number is another payment.
+    await type(to(), encodeSpendingAddress(SHOP, '7'))
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+  })
+})
