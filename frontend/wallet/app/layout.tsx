@@ -115,7 +115,7 @@ export default async function RootLayout({
   const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
-    <html lang="en" className={fontVars} suppressHydrationWarning>
+    <html lang="en" className={fontVars} data-scroll-behavior="smooth" suppressHydrationWarning>
       {/* Inline script runs before first paint to apply the stored theme,
           sidebar width and Basic/DeFi mode, so none of them flashes. Storage
           can throw when blocked. First of all it lets go of the old service
