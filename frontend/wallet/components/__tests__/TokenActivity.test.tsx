@@ -22,15 +22,16 @@ jest.mock('../../hooks/useInactivityLock', () => ({ useInactivityLock: () => {} 
 jest.mock('../../lib/fetchPrice', () => ({ ...jest.requireActual('../../lib/fetchPrice'), fetchPrice: async () => null }))
 const mockSetup = { is: 'android-app' }
 jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getWalletSetup: async () => mockSetup.is }))
-const mockLedger = { rows: [] as object[], own: 0n }
+const mockUsdc = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+const mockLedger = { rows: [] as object[], own: 0n, down: false }
 jest.mock('@stellar/stellar-sdk', () => {
   const real = jest.requireActual('@stellar/stellar-sdk')
   class Server {
-    async loadAccount() { return { balances: [{ asset_type: 'native', balance: '50.0000000' }] } }
+    async loadAccount() { return { balances: [{ asset_type: 'native', balance: '50.0000000' }, { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: mockUsdc, balance: '6.6000000' }] } }
     payments() { return { forAccount: () => ({ limit: () => ({ order: () => ({ call: async () => ({ records: mockLedger.rows }) }) }) }) } }
   }
   class Rpc {
-    async simulateTransaction() { return { result: { retval: real.nativeToScVal(mockLedger.own, { type: 'i128' }) }, transactionData: '' } }
+    async simulateTransaction() { if (mockLedger.down) throw new Error('Failed to fetch'); return { result: { retval: real.nativeToScVal(mockLedger.own, { type: 'i128' }) }, transactionData: '' } }
   }
   return { ...real, Horizon: { ...real.Horizon, Server }, rpc: { ...real.rpc, Server: Rpc } }
 })
@@ -53,7 +54,8 @@ beforeEach(async () => {
   localStorage.clear()
   sessionStorage.clear()
   mockSetup.is = 'android-app'
-  Object.assign(mockLedger, { rows: [], own: 0n })
+  Object.assign(mockAsset, { code: 'XLM', issuer: null })
+  Object.assign(mockLedger, { rows: [], own: 0n, down: false })
   walletSession.setItem('invisible_wallet_address', WALLET)
   walletSession.setItem('veil_signer_secret', spending.secret())
 })
@@ -87,4 +89,37 @@ it.each([
   await act(async () => { render(<TokenPage />) })
   await waitFor(() => expect(text()).toContain(words))
   expect(screen.queryByText(/contract address/i)).toBeNull()
+})
+
+describe('where it is', () => {
+  const whole = () => document.querySelector('.vw-token-hero__balance')?.textContent
+  const place = (name: string) => screen.queryByText(name)?.nextElementSibling?.textContent
+  const usdc = () => Object.assign(mockAsset, { code: 'USDC', issuer: mockUsdc })
+
+  // Breaks: Home says 7.6 USDC, this page says 6.6, and 1 USDC seems to be gone.
+  it('counts an issued asset in both places, as Home does, and names them', async () => {
+    usdc()
+    mockLedger.own = 9_998_700n
+    await act(async () => { render(<TokenPage />) })
+    await waitFor(() => expect(whole()).toBe('7.5999USDC'))
+    expect(place('Spending account')).toBe('6.6 USDC')
+    expect(place('Your wallet’s own address')).toBe('0.99987 USDC')
+    await waitFor(() => expect(text()).toContain('Only the Veil app on your phone can move'))
+  })
+
+  it('says nothing of the other place when an issued asset is in the spending account alone', async () => {
+    usdc()
+    await act(async () => { render(<TokenPage />) })
+    await waitFor(() => expect(whole()).toBe('6.6USDC'))
+    expect(screen.queryByText('Where it is')).toBeNull()
+  })
+
+  // Breaks: "0 XLM" for money that is there, when Stellar did not answer.
+  it.each([['XLM', () => {}, '50 XLM'], ['USDC', usdc, '6.6 USDC']])('does not say nothing of %s when that could not be read', async (_, arrange, spent) => {
+    arrange()
+    mockLedger.down = true
+    await act(async () => { render(<TokenPage />) })
+    await waitFor(() => expect(place('Your wallet’s own address')).toBe('Could not be read just now'))
+    expect(place('Spending account')).toBe(spent)
+  })
 })

@@ -1,13 +1,9 @@
 'use client'
 
-import { inclusionFee } from '@/lib/fees'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter, useParams, useSearchParams } from 'next/navigation'
 import { ArrowDownLeft, ArrowDownUp, ArrowLeft, ArrowUpRight, RefreshCw } from 'lucide-react'
-import {
-  Horizon, Keypair, rpc as SorobanRpc, Contract, Account,
-  TransactionBuilder, nativeToScVal, scValToNative,
-} from '@stellar/stellar-sdk'
+import { Horizon, Keypair } from '@stellar/stellar-sdk'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { TxDetailSheet, type TxRecord } from '@/components/TxDetailSheet'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
@@ -15,8 +11,8 @@ import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { depositRows, withDeposits } from '@/lib/depositActivity'
 import { asDepositAsset } from '@/lib/depositToPay'
 import { onlyUsedElsewhere } from '@/lib/depositKind'
-import { getNativeAssetContractId, getNetwork } from '@/lib/network'
-import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { readContractAssetBalances, readContractXlm } from '@/lib/contractAssets'
+import { getNetwork } from '@/lib/network'
 import { Amount, PendingRows, Row, TokenIcon } from '@/components/ui/primitives'
 import { shortIssuer } from '@/components/AssetMenu'
 import { getRegisteredAsset } from '@/lib/assets'
@@ -60,6 +56,16 @@ function formatWhen(seconds: number): string {
 
 function shortAddress(address: string): string {
   return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-6)}` : address
+}
+
+/** What of XLM (null) or of `asset` is in the wallet's own address. Null when it could not be read. */
+async function heldInWallet(wallet: string, asset: { code: string; issuer: string | null } | null): Promise<string | null> {
+  if (!wallet) return '0'
+  if (!asset) return (await readContractXlm(wallet))?.toFixed(7) ?? null
+  const { code, issuer } = asset
+  if (!issuer) return '0'
+  const held = await readContractAssetBalances(wallet, [{ code, issuer, balance: '0' }], { strict: true }).catch(() => null)
+  return held && (held.find((a) => a.code === code && a.issuer === issuer)?.balance ?? '0')
 }
 
 // ── Token Page ────────────────────────────────────────────────────────────────
@@ -112,46 +118,20 @@ export default function TokenPage() {
     setLoading(true)
     try {
       // ── Balance ────────────────────────────────────────────────────────────
-      if (isNative) {
-        // Query contract XLM (C... via Soroban RPC) and fee-payer XLM (G... via Horizon) separately
-        let contractXlm = 0
-        let fpXlm = 0
-
-        if (walletAddress) {
-          try {
-            const rpcServer   = new SorobanRpc.Server(network.rpcUrl)
-            const sacAddress  = getNativeAssetContractId()
-            const sacContract = new Contract(sacAddress)
-            const dummyKp     = Keypair.random()
-            const dummyAcct   = new Account(dummyKp.publicKey(), '0')
-            const balanceTx   = new TransactionBuilder(dummyAcct, { fee: inclusionFee(), networkPassphrase: network.networkPassphrase })
-              .addOperation(sacContract.call('balance', nativeToScVal(walletAddress, { type: 'address' })))
-              .setTimeout(TX_VALID_SECONDS).build()
-            const sim = await rpcServer.simulateTransaction(balanceTx)
-            if (!SorobanRpc.Api.isSimulationError(sim)) {
-              const result = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result
-              if (result) contractXlm = Number(scValToNative(result.retval) as bigint) / 10_000_000
-            }
-          } catch {}
-        }
-
-        try {
-          const account = await horizonServer.loadAccount(signerPublicKey)
-          const native  = account.balances.find((b) => b.asset_type === 'native')
-          fpXlm = native ? parseFloat(native.balance) : 0
-        } catch {}
-
-        setContractBalance(contractXlm.toFixed(7))
-        setHolder(contractXlm > 0 ? walletAddress : null)
-        setFeePayerBalance(fpXlm.toFixed(7))
-        setBalance((contractXlm + fpXlm).toFixed(7))
-      } else {
-        const account = await horizonServer.loadAccount(signerPublicKey)
-        const b = (account.balances as Array<{ asset_code?: string; asset_issuer?: string; balance: string }>).find(b =>
-          b.asset_code === code && (!issuer || b.asset_issuer === issuer)
-        )
-        setBalance(b ? b.balance : '0.0000000')
-      }
+      // In the spending account (G…) and in the wallet's own address (C…). One that did not answer stays null: it is not nothing.
+      const [spending, own] = await Promise.all([
+        horizonServer.loadAccount(signerPublicKey).then(
+          ({ balances }) => (balances as Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>).find((b) =>
+            isNative ? b.asset_type === 'native' : b.asset_code === code && (!issuer || b.asset_issuer === issuer))?.balance ?? '0',
+          // No account there yet: it holds nothing.
+          (error: { response?: { status?: number } }) => (error?.response?.status === 404 ? '0' : null),
+        ),
+        heldInWallet(walletAddress, isNative ? null : { code, issuer }),
+      ])
+      setFeePayerBalance(spending)
+      setContractBalance(own)
+      setHolder(Number(own) > 0 ? walletAddress : null)
+      setBalance(spending === null && own === null ? null : (Number(spending) + Number(own)).toFixed(7))
 
       // ── History of this asset ──────────────────────────────────────────────
       // This asset exactly: native by type, an issued one by code AND issuer,
@@ -275,7 +255,8 @@ export default function TokenPage() {
   const visible = history.filter((m) =>
     filter === 'all' ? true : filter === 'received' ? m.dir === 'in' : m.dir === 'out',
   )
-  const contractXlm = contractBalance !== null ? parseFloat(contractBalance) : 0
+  const inWallet = Number(contractBalance) > 0
+  const figure = (is: string | null) => (is === null ? 'Could not be read just now' : `${formatTokenAmount(is)} ${code}`)
   const issuerUrl = issuer ? explorerAddressUrl(issuer) : null
 
   const goBack = () => {
@@ -311,7 +292,7 @@ export default function TokenPage() {
               <div className="skeleton" style={{ width: 180, height: 44, borderRadius: 10 }} />
             ) : (
               <div className="vw-token-hero__balance">
-                {formatTokenAmount(balance ?? '0')}
+                {balance === null ? '—' : formatTokenAmount(balance)}
                 <span className="vw-token-hero__unit">{code}</span>
               </div>
             )}
@@ -344,21 +325,24 @@ export default function TokenPage() {
               right-hand column on a wide screen. */}
           {(isNative || issuer) && (
             <aside className="vw-split__side">
-              {isNative && (contractBalance !== null || feePayerBalance !== null) && (
+              {/* An issued asset is mostly in the spending account alone, and there is nothing to say then. */}
+              {!(loading && balance === null) && (isNative || inWallet || contractBalance === null) && (
                 <div className="vw-panel vw-token-card">
                   <div className="vw-label">Where it is</div>
                   <div className="vw-token-kv">
                     <span>Spending account</span>
-                    <span>{formatTokenAmount(feePayerBalance ?? '0')} XLM</span>
+                    <span>{figure(feePayerBalance)}</span>
                   </div>
                   <div className="vw-token-kv">
                     <span>Your wallet’s own address</span>
-                    <span>{formatTokenAmount(contractBalance ?? '0')} XLM</span>
+                    <span>{figure(contractBalance)}</span>
                   </div>
-                  <p className="vw-token-note">
-                    Your spending account pays the network fees.
-                    {contractXlm > 0 && setup !== 'reading' && setup !== 'unknown' && ` ${onlyUsedElsewhere(setup) ?? 'To spend the XLM in your wallet’s own address, move it to your spending account on Home first.'}`}
-                  </p>
+                  {isNative && <p className="vw-token-note">Your spending account pays the network fees.</p>}
+                  {inWallet && setup !== 'reading' && setup !== 'unknown' && (
+                    <p className="vw-token-note">
+                      {onlyUsedElsewhere(setup) ?? `To spend the ${code} in your wallet’s own address, move it to your spending account on Home first.`}
+                    </p>
+                  )}
                 </div>
               )}
 
