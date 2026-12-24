@@ -34,8 +34,9 @@ import { assembleCall, mostItCosts } from '@veil/testnet-fees'
 import { depositAssets, depositsAreOpen, type DepositAsset } from './depositAddresses'
 import { DEPOSIT_NETWORKS, tooMuchAtOnce, type FeeStats } from './depositNetworks'
 import { CANNOT_PAY, payeeOn } from './depositPayee'
-import { ONE_IN_DOUBT, inDoubt, rememberPaid, settlePaid } from './depositsPaid'
-import { DEPOSITS_CLOSED } from './depositToPay'
+import { ONE_IN_DOUBT, ONE_MEANWHILE, inDoubt, paidMeanwhile, rememberPaid, settlePaid } from './depositsPaid'
+import { contractAddressesWork } from './depositKind'
+import { CONTRACT_KIND_CLOSED, DEPOSITS_CLOSED } from './depositToPay'
 import { EMPTY_TEST_WALLET_MESSAGE } from './horizonError'
 import { NETWORKS, type VeilNetworkName } from './network'
 import { ask, wait } from './rpcAsk'
@@ -365,6 +366,8 @@ export interface DepositPayment extends Money {
   address: string
   /** The account that pays, and signs. The passkey was asked for before this. */
   key: Keypair
+  /** The hashes of the payments to this address that had gone through when this one was approved. */
+  known: readonly string[]
   /** Told the hash just before it is sent: from then on it may go through. */
   onSending: (hash: string) => void
 }
@@ -377,9 +380,10 @@ const needed = (fee: bigint) => (fee > 10_000_000n ? (fee + 9_999_999n) / 10_000
  * when it is in a ledger. Throws an UnconfirmedTransactionError when it may still
  * go through, and otherwise what a person can read, when nothing was paid.
  */
-export async function payDepositAddress({ network, address, key, asset, amount, onSending }: DepositPayment): Promise<string> {
+export async function payDepositAddress({ network, address, key, asset, amount, known, onSending }: DepositPayment): Promise<string> {
   const { passphrase: expected, name, asksFees, realMoney } = DEPOSIT_NETWORKS[network]
   if (!depositsAreOpen(network) || NETWORKS[network].networkPassphrase !== expected) throw new Error(DEPOSITS_CLOSED)
+  if (!contractAddressesWork(network)) throw new Error(`${CONTRACT_KIND_CLOSED} Nothing was paid.`)
   const tooMuch = tooMuchAtOnce(network, asset, amount)
   if (tooMuch) throw new Error(`${tooMuch} Nothing was paid.`)
   const muxed = decodeMuxedContract(address)
@@ -423,6 +427,7 @@ export async function payDepositAddress({ network, address, key, asset, amount, 
   }
   // The last thing before it goes: another tab may have sent one since this one was opened.
   if (inDoubt(address, network)) throw new Error(ONE_IN_DOUBT)
+  if (paidMeanwhile(address, network, known)) throw new Error(ONE_MEANWHILE)
   rememberPaid({ network, address, asset, amount, hash: signed.hash, until: Number(signed.plain.timeBounds!.maxTime) })
   onSending(signed.hash)
   await sendSigned(signed, ({ onLedger, onSending: atOnce, tooLate }) => {

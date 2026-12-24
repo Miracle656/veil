@@ -20,7 +20,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 import { Account, Asset, Horizon, Keypair, Memo, Networks, Operation, Transaction, TransactionBuilder, xdr } from '@stellar/stellar-sdk'
 
 import { depositAssets } from '../depositAddresses'
-import { ONE_IN_DOUBT, depositsPaidIn, depositsPaidText } from '../depositsPaid'
+import { ONE_IN_DOUBT, ONE_MEANWHILE, depositsPaidIn, depositsPaidText } from '../depositsPaid'
 import { NETWORKS } from '../network'
 import { decodeSpendingAddress, encodeSpendingAddress } from '../spendingAddress'
 import { PAYS_ITSELF, accountToPay, cannotTake, checkedPayment, paySpendingAddress, type AskedPayment } from '../spendingPayment'
@@ -72,7 +72,7 @@ beforeEach(() => {
 
 const onSending = jest.fn()
 const pay = (more: Partial<Parameters<typeof paySpendingAddress>[0]> = {}) =>
-  paySpendingAddress({ network: 'testnet', address: M, asset: XLM, amount: 123456789n, key, veilFee: null, onSending, ...more })
+  paySpendingAddress({ network: 'testnet', address: M, asset: XLM, amount: 123456789n, key, veilFee: null, known: [], onSending, ...more })
 /** The transaction that was sent, read from its bytes by `network`'s passphrase. */
 function sent(passphrase: string = Networks.TESTNET): Transaction {
   expect(horizon.submitTransaction).toHaveBeenCalledTimes(1)
@@ -133,10 +133,10 @@ describe('the bytes', () => {
     const veilFee = { amount: '0.0625', assetCode: 'USDC', assetIssuer: issuerOn('mainnet'), destination: VEIL }
     const usdc = { network: 'mainnet', asset: usdcOn('mainnet'), veilFee } as const
     accounts[VEIL] = [native]
-    await pay(usdc)
+    const first = await pay(usdc)
     expect((sent(Networks.PUBLIC).operations as Operation.Payment[]).map((op) => [op.destination, op.amount])).toEqual([[M, '12.3456789'], [VEIL, '0.0625000']])
     horizon.submitTransaction.mockClear()
-    await pay({ ...usdc, amount: 199_500_000n })
+    await pay({ ...usdc, amount: 199_500_000n, known: [first] })
     expect(sent(Networks.PUBLIC).operations).toHaveLength(1)
   })
 })
@@ -226,6 +226,19 @@ describe('twice', () => {
     // Another number is somebody else's payment.
     horizon.submitTransaction.mockResolvedValue({ hash: 'ab'.repeat(32) })
     await pay({ address: encodeSpendingAddress(shop, '7') })
+  })
+
+  it('is not possible when one went through, in another tab, after this one was approved', async () => {
+    const first = await pay()
+    horizon.submitTransaction.mockClear()
+    onSending.mockClear()
+    await expect(pay()).rejects.toThrow(ONE_MEANWHILE)
+    expect(onSending).not.toHaveBeenCalled()
+    expect(horizon.submitTransaction).not.toHaveBeenCalled()
+    expect(depositsPaidIn(depositsPaidText())).toHaveLength(1)
+    // The person knew of that one, and pays again.
+    await pay({ known: [first], amount: 5n })
+    expect(horizon.submitTransaction).toHaveBeenCalledTimes(1)
   })
 
   it('is told to be over when Stellar refused it, so that it can be tried again', async () => {

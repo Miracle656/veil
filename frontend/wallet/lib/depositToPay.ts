@@ -14,12 +14,16 @@
 import { decodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets, depositsAreOpen, payQuery, readAmount, readPayLink, type DepositAsset, type PayRequest, type Refused } from './depositAddresses'
+import { contractAddressesWork } from './depositKind'
 import { getNetworkName, type VeilNetworkName } from './network'
 import { decodeSpendingAddress, looksLikeSpendingAddress } from './spendingAddress'
 import { formatUnits } from './yield/units'
 
 /** Said wherever somebody would pay a deposit address from mainnet. */
 export const DEPOSITS_CLOSED = 'Deposit addresses work on the test network for now, so this one cannot be paid from mainnet.'
+
+/** Said to somebody who may try deposit addresses with real money, of the kind that is not for that (lib/depositKind.ts). */
+export const CONTRACT_KIND_CLOSED = 'A deposit address that starts with W works on the test network only, so this one cannot be paid from mainnet. Ask for a new link.'
 
 const NOT_WHOLE = 'This deposit address is not right. Copy the whole of it again, or ask for its link.'
 const NOT_WHOLE_M = 'This address is not right. Copy the whole of it again.'
@@ -51,13 +55,14 @@ const refuse = (reason: string): Refused => ({ ok: false, reason })
 export function readDepositAddress(text: string, network: VeilNetworkName = getNetworkName()): DepositRequest | Refused | null {
   if (looksLikeSpendingAddress(text)) {
     const to = decodeSpendingAddress(text)
-    return to ? bare(text, network, to.account, to.id) : refuse(NOT_WHOLE_M)
+    return to ? { ...bare(text, network, to.account, to.id), kind: 'account' } : refuse(NOT_WHOLE_M)
   }
   // Its first letter and its length tell it from every other address, and one that is still being typed is not refused.
   if (!/^W[A-Z2-7]*$/.test(text) || text.length < 69) return null
   const muxed = decodeMuxedContract(text)
   if (!muxed || muxed.id === 0n) return refuse(NOT_WHOLE)
   if (!depositsAreOpen(network)) return refuse(DEPOSITS_CLOSED)
+  if (!contractAddressesWork(network)) return refuse(CONTRACT_KIND_CLOSED)
   return bare(text, network, muxed.contract, muxed.id.toString())
 }
 

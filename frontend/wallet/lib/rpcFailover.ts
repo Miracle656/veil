@@ -63,20 +63,22 @@ export function isProviderRefusal(status: number, body: string): boolean {
   }
 }
 
-/** What needs longer: a search through events, and whatever is sent. */
-const SLOW_METHODS = ['getEvents', 'sendTransaction']
+/** The longest that any provider has to answer. */
+const LONGEST_MS = 20_000
 
 /**
- * How long one provider has to answer before the next is asked. The browser
+ * How long one provider has to answer before the next is asked. A deposit page
  * waits 15 seconds for all of it (ANSWER_LIMIT_MS in lib/rpcAsk.ts), so one that
  * hangs must be left before that. A provider works on a search through events for
- * up to 10 seconds, and then says that it was too much. And a transaction is not
+ * up to 10 seconds, and then says that it was too much. But a transaction is not
  * handed to a second provider while the first may only be slow: the second can
- * refuse what the first has taken, and not everybody who sends looks it up then.
+ * refuse what the first has taken, and the Android app and the SDK do not look it
+ * up then. A deposit payment that waits longer than its page does is looked up.
  */
 export function answerLimitMs(payload: unknown): number {
-  const calls = Array.isArray(payload) ? payload : [payload]
-  return calls.some((call) => SLOW_METHODS.includes((call as { method?: string } | null)?.method ?? '')) ? 12_000 : 6_000
+  const methods = (Array.isArray(payload) ? payload : [payload]).map((call) => (call as { method?: string } | null)?.method)
+  if (methods.includes('sendTransaction')) return LONGEST_MS
+  return methods.includes('getEvents') ? 12_000 : 6_000
 }
 
 export type ForwardResult = {
@@ -90,7 +92,8 @@ export type ForwardResult = {
 }
 
 /**
- * POST `body` to each upstream in turn until one answers.
+ * POST `body` to each upstream in turn until one answers. Each has `timeoutMs`,
+ * and the last one the longest there is, as nobody is asked after it.
  *
  * Retrying `sendTransaction` on another provider is safe: a signed transaction
  * has one hash, and the network accepts it at most once. If the first provider
@@ -101,7 +104,7 @@ export async function forwardWithFailover(
   upstreams: readonly string[],
   body: string,
   fetchImpl: typeof fetch = fetch,
-  timeoutMs = 20_000,
+  timeoutMs = LONGEST_MS,
 ): Promise<ForwardResult | null> {
   let lastRefusal: ForwardResult | null = null
   let earlierLost = false
@@ -114,7 +117,7 @@ export async function forwardWithFailover(
         headers: { 'content-type': 'application/json' },
         body,
         cache: 'no-store',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(i === upstreams.length - 1 ? LONGEST_MS : timeoutMs),
       })
     } catch {
       earlierLost = true

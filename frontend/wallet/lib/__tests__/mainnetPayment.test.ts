@@ -8,6 +8,13 @@ import { TextDecoder, TextEncoder } from 'util'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true })
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
+// The kind on a wallet's contract is closed on mainnet behind one line, which is open here to keep it tested.
+const mockKind = { open: true }
+jest.mock('../depositsOpen', () => {
+  const real = jest.requireActual('../depositsOpen')
+  return { ...real, get CONTRACT_ADDRESSES_ON_MAINNET() { return mockKind.open } }
+})
+
 import { Account, Address, Asset, Keypair, Memo, Networks, Operation, StrKey, Transaction, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
@@ -15,8 +22,8 @@ import { depositAssets } from '../depositAddresses'
 import { DEPOSIT_NETWORKS } from '../depositNetworks'
 import { CANNOT_PAY } from '../depositPayee'
 import { readDepositsTry, stopDepositsTry } from '../depositsOpen'
-import { forgetDepositsPaid, inDoubt } from '../depositsPaid'
-import { DEPOSITS_CLOSED } from '../depositToPay'
+import { forgetDepositsPaid, inDoubt, rememberPaid, settlePaid } from '../depositsPaid'
+import { CONTRACT_KIND_CLOSED, DEPOSITS_CLOSED } from '../depositToPay'
 import { checkBytes, payDepositAddress, plainPayment, signPayment, type DepositPayment } from '../muxedPayment'
 import { NETWORKS } from '../network'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
@@ -58,7 +65,7 @@ afterEach(() => {
 })
 
 const pay = (how: Partial<DepositPayment> = {}) =>
-  payDepositAddress({ network: 'mainnet', address: W, key, asset: 'USDC', amount: 12_345_678n, onSending, ...how })
+  payDepositAddress({ network: 'mainnet', address: W, key, asset: 'USDC', amount: 12_345_678n, known: [], onSending, ...how })
 /** Refused with words, and nothing was signed for sending, sent or noted as sent. */
 async function refuses(how: Partial<DepositPayment>, why: RegExp | string) {
   await expect(pay(how)).rejects.toThrow(why)
@@ -68,6 +75,11 @@ async function refuses(how: Partial<DepositPayment>, why: RegExp | string) {
 }
 
 describe('a payment on mainnet', () => {
+  it('to a wallet’s contract is not made while that kind is closed there', async () => {
+    mockKind.open = false
+    try { await refuses({}, CONTRACT_KIND_CLOSED) } finally { mockKind.open = true }
+  })
+
   it.each(depositAssets('mainnet').map(({ code, contract }) => [code, contract] as const))('in %s is one transfer of exactly that, with its number, signed for mainnet alone', async (asset, contract) => {
     const hash = await pay({ asset })
     expect(net.transactions).toHaveLength(1)
@@ -390,6 +402,30 @@ describe('never twice', () => {
     await expect(pay()).rejects.toThrow(/not confirmed yet. Nothing more was paid/)
     expect(net.transactions).toHaveLength(before)
     forgetDepositsPaid()
+  })
+
+  // Breaks: the same payment stands on the review in two tabs. The second is approved while the first is on its way, that one lands, and both are paid.
+  it.each(['sent', 'landed'] as const)('is not sent when another tab’s payment to the address was %s since it was approved', async (is) => {
+    const hash = 'ab'.repeat(32)
+    const real = global.fetch
+    global.fetch = (async (url: string, init: { body: string }) => {
+      if (init.body.includes('simulateTransaction')) {
+        rememberPaid({ network: 'mainnet', address: W, asset: 'USDC', amount: 12_345_678n, hash, until: now / 1000 + 60 })
+        if (is === 'landed') settlePaid(hash, is)
+      }
+      return real(url, init as never)
+    }) as unknown as typeof fetch
+    await expect(pay()).rejects.toThrow(is === 'sent' ? /not confirmed yet. Nothing more was paid/ : /went through while you approved this one. Nothing more was paid/)
+    expect(net.transactions).toEqual([])
+    expect(onSending).not.toHaveBeenCalled()
+  })
+
+  it('is sent once more when the person knew of the one before, or that one never went through', async () => {
+    const [knew, gone] = ['ab', 'cd'].map((byte) => byte.repeat(32))
+    for (const hash of [knew, gone]) rememberPaid({ network: 'mainnet', address: W, asset: 'USDC', amount: 12_345_678n, hash, until: now / 1000 + 60 })
+    settlePaid(knew, 'landed')
+    settlePaid(gone, 'gone')
+    await expect(pay({ known: [knew] })).resolves.toBeTruthy()
   })
 
   it('says so by mainnet’s name when its time ran out', async () => {

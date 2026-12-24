@@ -164,8 +164,9 @@ in its two places. There is no memo, and no Veil fee.
 down in this browser just before it is sent. While nobody knows what became of it, Send
 and the pay page say so, link to it, and do not offer to pay that address again. They look
 it up until it is in a ledger, or until its 90 seconds are over by the network's own
-clock. When a link asks for an amount, Send also looks once whether it came in already.
-It says "This was paid already", or fills in the rest alone.
+clock. When another tab pays the address while a payment stands on the check, or while it is
+being approved, the second one is not sent. When a link asks for an amount, Send also looks
+once whether it came in already. It says "This was paid already", or fills in the rest alone.
 
 **The fee, on testnet.** A payment costs the payer 0.0007 to 0.0163 XLM in the runs below. But what is
 signed allows about 10.1 XLM. What a contract stores on testnet can cost more by the time
@@ -178,6 +179,35 @@ nothing. Send offers to go there, and comes back to the same payment. While main
 closed, Send says there that a deposit address cannot be paid.
 
 The payer's history names the W address, from the number that Horizon gives.
+
+## Paying an address that starts with M
+
+An **M address** is the same idea on an ordinary account (G…): the account and a
+number of 64 bits in one text ([CAP-27](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0027.md)).
+Anybody can give one out, exchanges too. Veil's Send pays them on testnet and on
+mainnet, for everybody: typed, scanned, from the contacts or from the history.
+
+- It is one classic payment with the M address as its destination
+  (`lib/spendingPayment.ts`). Before it is signed the finished bytes are read again:
+  account, number, asset with issuer, amount, sequence, deadline, fee, and nothing beside them.
+- The account must be on Stellar and must be able to hold the asset. Otherwise Send
+  says what is missing and signs nothing: a payment that opens an account cannot carry a number.
+- It takes no memo, as the number says who paid. One that was typed before is taken
+  out, with a word. A memo that came in the same request stops the payment until the person removes it.
+- One that may still go through is not paid again until that is known.
+- A pay link of one (`/pay/M…`) is a deposit address of Veil's, and follows
+  [the same rules](#on-mainnet) as the others.
+
+Paid on testnet on 24 December 2026, from a production build in a browser. The
+account that was paid asks for a memo (SEP-29), and `to_muxed_id` on Horizon has the number:
+
+| Paid by | What | Transaction |
+|---|---|---|
+| Send, typed | 3.1234567 XLM | `8979c430595b154ec747c64c68c2b589daf08c1179c9482273dbc9d57bd5915b` |
+| Send, after a memo was typed | 0.5 USDC | `d7c5c7f40ccf73fe11d3e2783ba221ac7a6292357d31994d3b3b2f9cc0f05c59` |
+| Send, from the pay page | 7 XLM | `8bda73b92f2c3a30ec32cec1359df18ee4db2c69f669d4f30d263923d00b8973` |
+| The pay page's test money | 5 XLM | `2ef73781ba16bdd7fb612327264a8e674a496e1fe90cdef41052d5e10070843b` |
+| The pay page's test money | 1.25 USDC | `15d1161c7f4ab70f7c02c5bf12f1acf067c1261069380c0aa3d20c69c5b972e1` |
 
 ## On mainnet
 
@@ -240,7 +270,9 @@ They were signed with a key that never held anything, and never sent.
 ### When a provider does not answer
 
 - The site's proxy (`/api/rpc/mainnet`) leaves a provider that does not answer after 6
-  seconds, or 12 for events and for what is sent, and asks the next. The browser waits 15 for all of it.
+  seconds, or 12 for events, and asks the next. The page waits 15 for all of it. The last
+  provider has 20 seconds, and so has each one for what is sent, as it always was: the next
+  could refuse what a slow one has taken.
 - **A lost answer is not a refusal.** When a try to send got no answer and the next one is
   refused, the first may have been taken. The proxy says so in a header when it happened
   behind it. The payment is then looked up until its time is over by the network's own clock,

@@ -87,6 +87,19 @@ export function NewWithRealMoney({ fee }: { fee: boolean }) {
   )
 }
 
+/** A payment of this browser to the same address that may still go through. Nothing more is paid to it until that is known. */
+export function OnItsWay({ doubt }: { doubt: PaidDeposit }) {
+  return (
+    <div role="status">
+      <p className="text-[0.9375rem] font-semibold leading-normal">
+        You sent {money(doubt.amount, doubt.asset)} to this address a moment ago, and it is not confirmed yet.
+      </p>
+      <p className="veil-hint">Veil is finding out, which can take two minutes. Until then it does not pay this address again.</p>
+      <p className="mt-2"><TxLink hash={doubt.hash} network={doubt.network} /></p>
+    </div>
+  )
+}
+
 /** A payment of this browser to the same address that went through a moment ago. It can be paid again, but not by mistake. */
 export function JustPaid({ paid }: { paid: PaidDeposit | null }) {
   if (!paid) return null
@@ -156,13 +169,7 @@ export function DepositTo({ to, asked, already, doubt, paid, contact, pays }: {
       )}
       {asked?.noteDropped && <p className="veil-hint m-0!">The note in this link is not shown. It is too long, or has characters that hide.</p>}
       {doubt ? (
-        <div role="status">
-          <p className="text-[0.9375rem] font-semibold leading-normal">
-            You sent {money(doubt.amount, doubt.asset)} to this address a moment ago, and it is not confirmed yet.
-          </p>
-          <p className="veil-hint">Veil is finding out, which can take two minutes. Until then it does not pay this address again.</p>
-          <p className="mt-2"><TxLink hash={doubt.hash} network={doubt.network} /></p>
-        </div>
+        <OnItsWay doubt={doubt} />
       ) : (
         <>
           <JustPaid paid={paid} />
