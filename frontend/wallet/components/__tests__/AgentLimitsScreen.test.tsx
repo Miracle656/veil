@@ -128,6 +128,9 @@ describe('with the assistant', () => {
     // The proof stands with the answer too, and only for what this question led to.
     const proofs = () => screen.getByTestId('assistant-answer').querySelectorAll('.veil-outcome__why')
     expect(proofs()).toHaveLength(1)
+    network.agentBuys.mockResolvedValueOnce({ done: false, refusal: 'not-listed', code: 4203 })
+    await press('Buy for 1 XLM from Bookshop')
+    expect(proofs()).toHaveLength(1)
     expect(chips()).toEqual(['Get me lunch and something to read', 'Buy some fresh fruit'])
 
     holds([cafe.address, bookshop.address])

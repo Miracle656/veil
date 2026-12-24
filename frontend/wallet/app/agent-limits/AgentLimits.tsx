@@ -88,8 +88,6 @@ export function AgentLimits() {
   const [assistantReady, setAssistantReady] = useState<boolean | null>(null)
   const [step, setStep] = useState<AssistantStep | null>(null)
   const [answer, setAnswer] = useState<Answer | null>(null)
-  /** The id of the first entry of the log that the last question led to. */
-  const [askedAt, setAskedAt] = useState(0)
 
   useEffect(() => {
     setHasWalletPasskey(walletPasskey() !== null)
@@ -118,8 +116,11 @@ export function AgentLimits() {
   }, [problem])
 
   const nextId = useRef(0)
-  const record = ({ receipt, ...entry }: Omit<Entry, 'id'> & { receipt?: Receipt }) =>
-    setLog((all) => [{ ...entry, proof: entry.proof ?? (receipt ? proofOf(receipt) : undefined), id: nextId.current++ }, ...all])
+  const record = ({ receipt, ...said }: Omit<Entry, 'id'> & { receipt?: Receipt }) => {
+    const entry: Entry = { ...said, proof: said.proof ?? (receipt ? proofOf(receipt) : undefined), id: nextId.current++ }
+    setLog((all) => [entry, ...all])
+    return entry
+  }
   const nameOf = (address: string) => shopsRef.current.find((s) => s.address === address)?.name ?? shortAddress(address)
 
   async function refresh() {
@@ -265,15 +266,16 @@ export function AgentLimits() {
   /** The assistant decides; each purchase it asks for is made here, with the agent's key. */
   const ask = (asked: string) =>
     run('ask', { who: 'Agent', failed: 'The assistant could not finish' }, async (s) => {
+      const refusals: Entry[] = []
       setAnswer({ question: asked })
-      setAskedAt(nextId.current)
       record({ who: 'You', text: `Asked the assistant: “${asked}”`, tone: 'done' })
       const buyFor = async (name: string) => {
         const shop = shopsRef.current.find((each) => each.name === name)
         if (!shop) throw new Error(`There is no shop called ${name} on this page.`)
         try {
           const bought = await agentBuys(s, shop, window.location.origin)
-          recordBuy(shop, bought)
+          const entry = recordBuy(shop, bought)
+          if (entry.refused) refusals.push(entry)
           return buyOutcome(bought)
         } catch (error: unknown) {
           record({ who: 'Agent', text: `Buying from ${shop.name} failed: ${briefly(error)}`, tone: 'failed', about: shop.address })
@@ -284,7 +286,7 @@ export function AgentLimits() {
       }
       try {
         const reply = await askAssistant(asked, buyFor, { onStep: setStep })
-        setAnswer({ question: asked, reply })
+        setAnswer({ question: asked, reply, refusals })
       } catch (error: unknown) {
         setAnswer({ question: asked, error: briefly(error) })
         throw error
@@ -348,7 +350,6 @@ export function AgentLimits() {
               step={step}
               answer={answer}
               examples={examplesFor(log, shops, list)}
-              refusals={answer?.reply ? log.filter(({ id, refused }) => refused && id >= askedAt) : []}
               onAsk={ask}
             />
           </AgentPanel>

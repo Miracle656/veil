@@ -16,7 +16,8 @@ import { Act, ShopIcon } from './ui'
 
 /** How the agent pays a shop: buying from its paid API over x402, or a plain transfer. */
 export type How = 'x402' | 'direct'
-export type Answer = { question: string; reply?: string; error?: string }
+/** `refusals`: what the wallet refused while the assistant worked on it. */
+export type Answer = { question: string; reply?: string; refusals?: Entry[]; error?: string }
 
 const EXAMPLES = ['Get me lunch and something to read', 'Buy some fresh fruit']
 /** What to ask for once a shop that was refused is on the list. */
@@ -191,7 +192,6 @@ export function Assistant({
   step,
   answer,
   examples = EXAMPLES,
-  refusals = [],
   onAsk,
 }: {
   /** Whether this server runs the assistant: null until it answers. */
@@ -203,8 +203,6 @@ export function Assistant({
   answer: Answer | null
   /** Sentences to ask with, the best first. */
   examples?: readonly string[]
-  /** What the wallet refused while it worked on the last question. */
-  refusals?: readonly Entry[]
   /** Says whether the assistant finished. */
   onAsk: (question: string) => Promise<boolean>
 }) {
@@ -274,7 +272,7 @@ export function Assistant({
               {answer.reply}
             </p>
           )}
-          {refusals.map((entry) => (
+          {answer.refusals?.map((entry) => (
             <Outcome key={entry.id} entry={entry} />
           ))}
           {answer.error && (
