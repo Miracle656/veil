@@ -53,10 +53,12 @@ target was raised, and the same took 0.31 XLM. It is test money, with no value,
 and the pages say so while it is high. Mainnet is not affected.
 
 The work sits behind a **Basic | DeFi switch**, a small pill at the top of the
-wallet's home screen. Basic is the everyday wallet; DeFi adds the tools below, in
-a yellow panel. Ideas we haven't built say "Not built yet" there. On the web, a
-short tour explains the tools the first time you switch to DeFi, and "Show me
-around" starts it again. The switch is merged for the web
+wallet. Basic is the everyday wallet; DeFi adds the tools below, to the menu and
+in a yellow panel on the home screen. Ideas we haven't built say "Not built yet"
+there. A DeFi page opened by its link, as in the steps above, shows the wallet in
+DeFi already. On the web, "Show me around" on Perps and most other DeFi pages
+starts a short tour of that page. The first time you press DeFi on the home
+screen, a tour of all the tools starts by itself. The switch is merged for the web
 ([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
 `integration/release-next` branch, for Android
 ([#1599](https://github.com/Miracle656/veil/pull/1599)).
