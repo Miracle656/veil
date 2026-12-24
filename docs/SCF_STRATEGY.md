@@ -17,7 +17,7 @@
 
 A reviewer can reproduce the build locally and match mainnet bytecode. The reproducible-build claim now *verifies* — on the network that counts.
 
-**Real transactions** (all on Stellar public network, source account `GAE6BEVE…OWUJY`):
+**Real transactions** (all on Stellar's public network):
 
 | # | What it proves | Tx hash | Result |
 |---|---|---|---|
