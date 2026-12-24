@@ -1,5 +1,13 @@
 const path = require("path");
 
+// What Next puts behind the address of every file it made. Known once it builds.
+let assetSuffix = "";
+
+// The page a service worker shows without a connection. Its version is this
+// release's, because it asks for this release's files. next-pwa would take the
+// build's id, and Next gives every build with a deployment id the same one.
+const offlinePage = { url: "/offline", revision: null };
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -65,7 +73,10 @@ const nextConfig = {
       },
     ];
   },
-  webpack: (config, { config: resolved }) => {
+  webpack: (config, { config: resolved, buildId }) => {
+    assetSuffix =
+      resolved.deploymentId && !resolved.supportsImmutableAssets ? `?dpl=${resolved.deploymentId}` : "";
+    offlinePage.revision = resolved.deploymentId || buildId;
     // Vercel gives every deployment an id, and next/font puts it into its styles
     // and into the class names it makes from them. Webpack's cache does not know
     // that. The page and the styles came out of caches of different ages, asked
@@ -108,16 +119,23 @@ const withPWA = require("next-pwa")({
   register: true,
   skipWaiting: true,
   fallbacks: {
-    document: "/offline",
+    document: offlinePage.url,
   },
-  // Everything in public/ is precached on install by default, which for the
-  // Veil-ians art is 7 MB of JPEGs downloaded by every visitor whether or not
-  // they ever open the collection — on the mobile data this wallet is mostly
-  // used over, that is the install, not a detail of it.
-  //
-  // They are still cached, just on demand: a rule in pwa-caching.js keeps a
-  // capped number of them after they have actually been looked at.
-  publicExcludes: ["!masquerade/**/*"],
+  // Fetched beforehand, on a first visit: the offline page and the files it is
+  // made of, no more. By default it is all of public/ and all that the build
+  // makes, 4 MB of the mobile data this wallet is mostly used over. Everything
+  // else is kept when a page has used it (pwa-caching.js).
+  additionalManifestEntries: [offlinePage],
+  chunks: ["main-app", "app/layout", "app/offline/page"],
+  // Fonts for other alphabets: a page asks for them only when it meets one.
+  buildExcludes: [/media\/[^/]*-s\.woff2$/],
+  manifestTransforms: [
+    // On Vercel a page asks for its files with the deployment's id at the end.
+    // Kept without it, none is ever found. No revision: the address says which
+    // version it is, and Workbox then takes the file out of the browser's own
+    // cache, where the page has just put it, instead of downloading it again.
+    (entries) => ({ manifest: entries.map(({ url, size }) => ({ url: url + assetSuffix, size })) }),
+  ],
   runtimeCaching: require("./pwa-caching"),
   // Deletes what earlier workers kept, as soon as this one takes over.
   importScripts: ["/forget-old-caches.js"],
