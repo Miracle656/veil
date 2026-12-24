@@ -1249,7 +1249,7 @@ function BringIn() {
           <>
             <p>
               Sending starts in an EVM wallet, such as MetaMask, and this browser has none. Here is a transfer that Veil
-              brought in within 10 seconds, on 24 December 2026:
+              brought in on 24 December 2026, in about 10 seconds:
             </p>
             <p className="veil-progress__links">
               <a href={`${BASE_SEPOLIA.explorer}/tx/${EXAMPLE.left}`} target="_blank" rel="noreferrer" className="veil-link">
