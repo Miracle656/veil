@@ -46,6 +46,7 @@ import { ModeSplash } from "@/components/ModeSplash";
 import { PhraseKeyLock } from "@/components/PhraseKeyLock";
 import { TestnetMark } from "@/components/TestnetMark";
 import { UnlockReturn } from "@/components/UnlockReturn";
+import { OLD_WORKER_BOOT_SCRIPT } from "@/lib/oldWorker";
 import { SIDEBAR_BOOT_SCRIPT } from "@/lib/sidebarState";
 import { WALLET_MODE_BOOT_SCRIPT } from "@/lib/walletMode";
 
@@ -117,12 +118,13 @@ export default async function RootLayout({
     <html lang="en" className={fontVars} suppressHydrationWarning>
       {/* Inline script runs before first paint to apply the stored theme,
           sidebar width and Basic/DeFi mode, so none of them flashes. Storage
-          can throw when blocked. */}
+          can throw when blocked. First of all it lets go of the old service
+          worker, which may load the page again. */}
       <head>
         <script
           nonce={nonce}
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('veil_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');${SIDEBAR_BOOT_SCRIPT}${WALLET_MODE_BOOT_SCRIPT}}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`,
+            __html: `${OLD_WORKER_BOOT_SCRIPT}(function(){try{var t=localStorage.getItem('veil_theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');${SIDEBAR_BOOT_SCRIPT}${WALLET_MODE_BOOT_SCRIPT}}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`,
           }}
         />
       </head>
