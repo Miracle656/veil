@@ -144,6 +144,8 @@ export default function NFTsScreen() {
 
   const renderBody = () => {
     if (state.kind === 'loading') {
+      // Tiles in the grid's own shape — a square image over collection, name
+      // and contract — so the grid does not reflow when the items arrive.
       return (
         // Tiles in the grid's own shape — image over collection, name and
         // contract — so the grid does not reflow when the items arrive.
@@ -155,6 +157,7 @@ export default function NFTsScreen() {
         >
           {[0, 1, 2, 3].map((i) => (
             <View key={i} style={styles.skeletonCard}>
+              <Skeleton width="100%" height={168} radius={0} style={styles.skeletonFill} />
               <Skeleton width="100%" height={148} radius={0} style={styles.skeletonFill} />
               <View style={styles.cardBody}>
                 <Skeleton width={72} height={10} style={styles.skeletonFill} />
@@ -344,6 +347,9 @@ const createStyles = (colors: ThemeColors) =>
       overflow: 'hidden',
       backgroundColor: colors.surface,
     },
+    // borderStrong, not the Skeleton default or surfaceMd: the default block is
+    // almost invisible on the dark background and surfaceMd is equally faint on
+    // white. This reads as a placeholder in both themes.
     // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
     // placeholder to almost nothing. This still reads as a placeholder but is
     // visible in both themes.

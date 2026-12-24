@@ -250,6 +250,8 @@ export default function ExploreScreen() {
         </View>
 
         {loading && markets.length === 0 ? (
+          // Rows in the shape of the market list — avatar, code over issuer,
+          // price — so nothing moves when the prices land.
           // Rows in the shape of the market list, so nothing moves when the
           // prices land.
           <View
@@ -483,6 +485,10 @@ const createStyles = (colors: ThemeColors) =>
     chipText: { color: colors.textMuted, fontFamily: fontFamily.bodyMedium, fontSize: 13 },
     chipTextActive: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold },
 
+    skeletonRowText: { flex: 1, gap: 4 },
+    // borderStrong, not the Skeleton default or surfaceMd: the default block is
+    // almost invisible on the dark background and surfaceMd is equally faint on
+    // white. This reads as a placeholder in both themes.
     skeletonRowText: { flex: 1, gap: 5 },
     // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
     // placeholder to almost nothing. This still reads as a placeholder but is
