@@ -1,8 +1,13 @@
 /**
- * The deposit addresses a wallet has handed out: one contract, and a number for
- * each person or invoice, in an address of its own that starts with W (CAP-84,
- * sdk/src/muxedContract.ts). The money goes to the wallet itself. Only the
- * number tells one payer from another (lib/muxedDeposits.ts reads it).
+ * The deposit addresses a wallet has handed out: the wallet's own address, and a
+ * number for each person or invoice, in an address of its own. The money goes to
+ * the wallet itself. Only the number tells one payer from another
+ * (lib/muxedDeposits.ts reads it).
+ *
+ * There are two kinds. One stands on the wallet's contract and starts with W
+ * (CAP-84, sdk/src/muxedContract.ts). The other stands on its spending account and
+ * starts with M (CAP-27, lib/spendingAddress.ts). lib/depositKind.ts decides which
+ * one is made, and an address never changes from one to the other.
  *
  * The list is kept on this device alone, for each network and wallet. An address
  * works without it, but nobody else knows which name goes with which number, so
@@ -12,9 +17,11 @@ import { Asset, StrKey } from '@stellar/stellar-sdk'
 import { MAX_MUXED_ID, decodeMuxedContract, encodeMuxedContract } from '@veil/muxed-contract'
 
 import { EURC_TESTNET_ISSUER, getAssetIssuer } from './assets'
+import { contractAddressesWork, type AddressKind } from './depositKind'
 import { keep, putAside, readKept } from './depositsKept'
 import { DEPOSITS_ON_MAINNET, depositsTriedHere } from './depositsOpen'
 import { NETWORKS, getNetworkName, type VeilNetworkName } from './network'
+import { decodeSpendingAddress, encodeSpendingAddress } from './spendingAddress'
 import { formatUnits, parseUnits } from './yield/units'
 
 // ── What can be asked for ──────────────────────────────────────────────────
@@ -24,7 +31,7 @@ export type DepositAsset = (typeof DEPOSIT_ASSETS)[number]
 
 export interface KnownAsset {
   code: DepositAsset
-  /** Its Stellar Asset Contract: the only kind of token that can pay a W address. */
+  /** Its Stellar Asset Contract: the only kind of token that can pay a deposit address. */
   contract: string
   /** How the contract names it in its events: "native", or "CODE:ISSUER". */
   event: string
@@ -62,10 +69,20 @@ export interface AskedFor {
   amount: bigint | null
 }
 
-export interface DepositAddress extends AskedFor {
+/** What an address stands on, which never changes. */
+export interface StandsOn {
+  kind: AddressKind
+  /** The wallet's own contract (C…), or its spending account (G…). */
+  on: string
+}
+
+/** The address itself: W… on a contract, M… on an account. */
+const addressOf = ({ kind, on }: StandsOn, id: string) => (kind === 'account' ? encodeSpendingAddress(on, id) : encodeMuxedContract(on, BigInt(id)))
+
+export interface DepositAddress extends AskedFor, StandsOn {
   /** The number in the address, as decimal text: it can be larger than a JavaScript number holds. */
   id: string
-  /** The address itself, W…. */
+  /** The address itself, W… or M…. */
   address: string
   /** What the owner calls it. Never in the pay link. */
   name: string
@@ -119,12 +136,20 @@ export interface ChangedList {
 
 export type Refused = { ok: false; reason: string }
 
+/**
+ * The first version knows addresses on the wallet's contract alone, and reads
+ * every entry as one. A list with another kind says that it is of the second, so
+ * that a Veil from before leaves it alone and makes no wrong address of it.
+ */
 const VERSION = 1
+const WITH_KINDS = 2
+const versionOf = (list: readonly Pick<DepositAddress, 'kind'>[]) => (list.some(({ kind }) => kind !== 'contract') ? WITH_KINDS : VERSION)
 
-type Written = Omit<DepositAddress, 'address' | 'amount'> & { amount: string | null }
+type Written = Omit<DepositAddress, 'address' | 'amount' | 'kind' | 'on'> & { amount: string | null; kind?: 'account'; account?: string }
 
-/** The address is left out: it is always made from the wallet and the number, so it cannot be changed in the store or in a file. */
+/** The address is left out: it is always made from what it stands on and the number, so it cannot be changed in the store or in a file. */
 const written = (entry: DepositAddress): Written => ({
+  ...(entry.kind === 'account' && { kind: 'account', account: entry.on }),
   id: entry.id,
   name: entry.name,
   asset: entry.asset,
@@ -136,7 +161,11 @@ const written = (entry: DepositAddress): Written => ({
 
 /** One written entry as an address of `wallet`, or null when any part of it is not right. */
 function entryFrom(wallet: string, raw: unknown): DepositAddress | null {
-  const { id, name, asset, amount, note, madeAt, fromLedger } = (raw ?? {}) as Record<string, unknown>
+  const { kind, account, id, name, asset, amount, note, madeAt, fromLedger } = (raw ?? {}) as Record<string, unknown>
+  // From before there were two kinds, an entry says none, and is on the wallet's contract.
+  if (kind !== undefined && kind !== 'account') return null
+  if (kind === 'account' && (typeof account !== 'string' || !StrKey.isValidEd25519PublicKey(account))) return null
+  const stands: StandsOn = kind === 'account' ? { kind, on: account as string } : { kind: 'contract', on: wallet }
   if (!isId(id) || typeof name !== 'string' || typeof note !== 'string') return null
   if (asset !== null && !isDepositAsset(asset, getNetworkName())) return null
   const units = typeof amount === 'string' && /^[1-9]\d{0,18}$/.test(amount) ? BigInt(amount) : null
@@ -146,7 +175,7 @@ function entryFrom(wallet: string, raw: unknown): DepositAddress | null {
   if (fromLedger !== null && !isLedger(fromLedger)) return null
   const shown = { name: tidy(name), note: tidy(note) }
   if (!shown.name || lengthOf(shown.name) > MAX_NAME || lengthOf(shown.note) > MAX_NOTE) return null
-  return { id, address: encodeMuxedContract(wallet, BigInt(id)), ...shown, asset, amount: units, madeAt, fromLedger }
+  return { ...stands, id, address: addressOf(stands, id), ...shown, asset, amount: units, madeAt, fromLedger }
 }
 
 /** The good entries of a written list, each number once. */
@@ -163,7 +192,7 @@ function entriesFrom(wallet: string, raw: unknown[]): DepositAddress[] {
 function listIn(text: string | null): unknown[] | null {
   try {
     const { version, addresses } = JSON.parse(text ?? '') as { version?: unknown; addresses?: unknown }
-    return version === VERSION && Array.isArray(addresses) ? addresses : null
+    return (version === VERSION || version === WITH_KINDS) && Array.isArray(addresses) ? addresses : null
   } catch {
     return null
   }
@@ -178,7 +207,7 @@ export function depositAddresses(wallet: string): DepositAddress[] {
 function save(wallet: string, list: DepositAddress[]): ChangedList {
   const before = readKept('addresses', wallet)
   if (before !== null && listIn(before) === null) putAside('addresses', wallet)
-  return { list, kept: keep('addresses', wallet, JSON.stringify({ version: VERSION, addresses: list.map(written) })) }
+  return { list, kept: keep('addresses', wallet, JSON.stringify({ version: versionOf(list), addresses: list.map(written) })) }
 }
 
 export interface NewAddress {
@@ -189,6 +218,13 @@ export interface NewAddress {
   note?: string
   /** The network's last ledger (latestLedger in lib/muxedDeposits.ts), or null when it could not be read. */
   fromLedger: number | null
+  /**
+   * The spending account (G…) that it stands on, when lib/depositKind.ts says so.
+   * Left out, it stands on the wallet's own contract. Whoever makes one makes sure
+   * first that this browser has the key of the account, and that it can take what
+   * is asked for (components/deposit/NewAddress.tsx).
+   */
+  account?: string
 }
 
 /** The field of the form that a refusal is about, when it is about one. */
@@ -203,6 +239,10 @@ export function makeDepositAddress(wallet: string, wanted: NewAddress): Made {
   const refuse = (reason: string, field?: RefusedField) => ({ ok: false as const, reason, field })
   if (!depositsAreOpen()) return refuse('Deposit addresses work on the test network for now.')
   if (!StrKey.isValidContract(wallet)) return refuse('Open your wallet first. An address is made from your own wallet’s address.')
+  const stands: StandsOn = wanted.account === undefined ? { kind: 'contract', on: wallet } : { kind: 'account', on: wanted.account }
+  if (stands.kind === 'account' ? !StrKey.isValidEd25519PublicKey(stands.on) : !contractAddressesWork(getNetworkName())) {
+    return refuse('Veil does not know your spending account yet. Open Home first, then come back.')
+  }
   const name = tidy(wanted.name)
   if (!name) return refuse('Give it a name, so that you know who paid.', 'name')
   if (lengthOf(name) > MAX_NAME) return refuse(`Use at most ${MAX_NAME} characters for the name.`, 'name')
@@ -219,8 +259,9 @@ export function makeDepositAddress(wallet: string, wanted: NewAddress): Made {
   let id = randomId()
   while (list.some((entry) => entry.id === id)) id = randomId()
   const made: DepositAddress = {
+    ...stands,
     id,
-    address: encodeMuxedContract(wallet, BigInt(id)),
+    address: addressOf(stands, id),
     name,
     note,
     asset,
@@ -248,8 +289,8 @@ export function takeOffDepositAddress(wallet: string, id: string): ChangedList {
 // ── The pay link ───────────────────────────────────────────────────────────
 
 /**
- * The link that shows a payer what to pay: /pay/W…?n=testnet&asset=USDC&amount=12.5&for=…&from=….
- * `n` is there because a W address does not say which network it is for, and
+ * The link that shows a payer what to pay: /pay/W…?n=testnet&asset=USDC&amount=12.5&for=…&from=…,
+ * or /pay/M…. `n` is there because the address does not say which network it is for, and
  * `from` so that the page looks no further back than it must. The owner's own
  * name for it is not in it.
  */
@@ -270,8 +311,11 @@ export function payQuery({ network, asset, amount, note, fromLedger }: Pick<PayR
 export interface PayRequest extends AskedFor {
   ok: true
   network: VeilNetworkName
-  /** The address to pay, W…, and the two things in it. */
+  /** The address to pay, W… or M…, and what is in it. */
   address: string
+  /** Left out, it is on a contract. */
+  kind?: AddressKind
+  /** What it stands on: the contract (C…), or the spending account (G…) when `kind` is 'account'. */
   contract: string
   id: string
   /** The owner's words, for the payer. Empty when there are none, or when they were dropped. */
@@ -294,8 +338,10 @@ export function readPayLink(address: string, query: URLSearchParams | string): P
   const refuse = (reason: string): Refused => ({ ok: false, reason })
   const params = typeof query === 'string' ? new URLSearchParams(query) : query
 
-  const muxed = decodeMuxedContract(address)
-  if (!muxed || muxed.id === 0n) return refuse('The address in this link is not right. Ask for the link again.')
+  const account = decodeSpendingAddress(address)
+  const contract = decodeMuxedContract(address)
+  const muxed = account ? { on: account.account, id: account.id } : contract && { on: contract.contract, id: contract.id.toString() }
+  if (!muxed || muxed.id === '0') return refuse('The address in this link is not right. Ask for the link again.')
 
   // A name that was damaged on the way ("&amp;amount=5", "Amount=5") would be left out, and the payer not told what was asked for.
   if ([...params.keys()].some((name) => !LINK_NAMES.includes(name) && LINK_NAMES.includes(name.toLowerCase().replace(/^(amp;)+/, '')))) {
@@ -309,7 +355,9 @@ export function readPayLink(address: string, query: URLSearchParams | string): P
   const network = params.get('n')
   if (network === null) return refuse('This link does not say which network it is for. Ask for it again.')
   if (network !== 'testnet' && network !== 'mainnet') return refuse('This link is for a network that Veil does not know.')
-  if (!depositsAreOpen(network)) return refuse('Deposit addresses work on the test network for now, and this link is for mainnet. Do not pay it.')
+  if (!depositsAreOpen(network) || (!account && !contractAddressesWork(network))) {
+    return refuse('Deposit addresses work on the test network for now, and this link is for mainnet. Do not pay it.')
+  }
 
   const asset = params.get('asset')
   if (asset !== null && !isDepositAsset(asset, network)) return refuse('This link asks for an asset that Veil does not know. Do not pay it.')
@@ -327,8 +375,9 @@ export function readPayLink(address: string, query: URLSearchParams | string): P
     ok: true,
     network,
     address,
-    contract: muxed.contract,
-    id: muxed.id.toString(),
+    ...(account && { kind: 'account' as const }),
+    contract: muxed.on,
+    id: muxed.id,
     asset,
     amount,
     note: noteFits ? words : '',
@@ -346,10 +395,10 @@ const MAX_FILE = 5_000_000
 /** The list as a file to save: its name and its text. It holds names and numbers, and no key. */
 export function depositListFile(wallet: string): { name: string; text: string } {
   const network = getNetworkName()
-  const addresses = depositAddresses(wallet).map(written)
+  const list = depositAddresses(wallet)
   return {
     name: `veil-deposit-addresses-${network}-${wallet.slice(0, 4)}${wallet.slice(-4)}.json`,
-    text: JSON.stringify({ kind: FILE_KIND, version: VERSION, network, wallet, savedAt: new Date().toISOString(), addresses }, null, 2),
+    text: JSON.stringify({ kind: FILE_KIND, version: versionOf(list), network, wallet, savedAt: new Date().toISOString(), addresses: list.map(written) }, null, 2),
   }
 }
 
@@ -378,7 +427,7 @@ export function readDepositListFile(wallet: string, text: string): ReadBack {
     return refuse(notOne)
   }
   if (file.kind !== FILE_KIND || !Array.isArray(file.addresses)) return refuse(notOne)
-  if (file.version !== VERSION) return refuse('A newer Veil saved this list. Load this page again, then try once more.')
+  if (file.version !== VERSION && file.version !== WITH_KINDS) return refuse('A newer Veil saved this list. Load this page again, then try once more.')
   if (file.network !== getNetworkName()) {
     return refuse(`This list is for ${file.network === 'mainnet' ? 'mainnet' : 'the test network'}, and your wallet is on ${getNetworkName() === 'mainnet' ? 'mainnet' : 'the test network'} now.`)
   }

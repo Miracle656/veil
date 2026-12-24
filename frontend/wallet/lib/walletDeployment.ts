@@ -128,11 +128,18 @@ export async function getDeploymentState(address: string | null): Promise<Deploy
   }
 }
 
-/** The wallet at `address` on mainnet, checked against this browser's passkey. */
+/** What `deploy` writes into a wallet: it takes them from the config, or else from the page (sdk/src/core.ts). */
+const pageSettings = () => ({
+  rpId: walletConfig.rpId ?? window.location.hostname,
+  origin: walletConfig.origin ?? window.location.origin,
+})
+
+/** The wallet at `address`, checked against this browser's passkey. On testnet, against the page it is open on too. */
 export async function getWalletSetup(address: string): Promise<WalletSetup> {
   try {
     const server = new SorobanRpc.Server(getNetwork().rpcUrl, rpcOptions(getNetwork().rpcUrl))
-    return await readWalletSetup(address, server, walletLocal.getItem('invisible_wallet_public_key'))
+    const site = getNetwork().name === 'mainnet' ? undefined : { wasm: null, ...pageSettings() }
+    return await readWalletSetup(address, server, walletLocal.getItem('invisible_wallet_public_key'), site)
   } catch {
     return 'unknown'
   }
@@ -161,10 +168,9 @@ export async function getUsableDeployment(address: string | null): Promise<Deplo
   }
 }
 
-/** Whether `deploy` would write Veil's own settings: it takes them from the config, or else from the page (sdk/src/core.ts). */
+/** Whether `deploy` would write Veil's own settings. */
 function deploysVeilSettings(): boolean {
-  const rpId = walletConfig.rpId ?? window.location.hostname
-  const origin = walletConfig.origin ?? window.location.origin
+  const { rpId, origin } = pageSettings()
   return rpId === VEIL_RP_ID && origin === VEIL_WEB_ORIGIN
 }
 

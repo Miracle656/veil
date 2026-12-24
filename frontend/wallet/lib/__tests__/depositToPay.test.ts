@@ -31,7 +31,7 @@ describe('what is typed, pasted or scanned', () => {
   })
 
   it('is a whole pay link, as the owner’s screen writes it', () => {
-    const entry: DepositAddress = { id: '104', address: W, name: 'Kemi', note: 'Shoes & a bag #2', asset: 'USDC', amount: 125_000_001n, madeAt: 1, fromLedger: 6397499 }
+    const entry: DepositAddress = { kind: 'contract', on: WALLET, id: '104', address: W, name: 'Kemi', note: 'Shoes & a bag #2', asset: 'USDC', amount: 125_000_001n, madeAt: 1, fromLedger: 6397499 }
     expect(read(payLink(entry, SITE))).toMatchObject({ ok: true, address: W, asset: 'USDC', amount: 125_000_001n, note: 'Shoes & a bag #2', network: 'testnet', fromLedger: 6397499 })
   })
 

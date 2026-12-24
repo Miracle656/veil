@@ -134,7 +134,7 @@ describe('one event', () => {
     const event = transfer(42, NEWEST, 2n ** 100n + 1n, { asset: USDC })
     expect(depositIn(event, WALLET, assets)).toEqual({
       eventId: event.id, txHash: event.txHash, ledger: 42, at: event.ledgerClosedAt,
-      from: PAYER, asset: 'USDC', amount: 2n ** 100n + 1n, id: '18446744073709551615',
+      from: PAYER, to: WALLET, asset: 'USDC', amount: 2n ** 100n + 1n, id: '18446744073709551615',
     })
   })
 
@@ -521,7 +521,7 @@ describe('what was seen', () => {
 describe('which address was paid', () => {
   let n = 0
   const came = (id: string, amount: bigint, asset: MuxedDeposit['asset'] = 'XLM'): MuxedDeposit => ({
-    eventId: `${++n}`.padStart(5, '0'), txHash: `${n}`, ledger: n, at: '', from: PAYER, asset, amount, id,
+    eventId: `${++n}`.padStart(5, '0'), txHash: `${n}`, ledger: n, at: '', from: PAYER, to: WALLET, asset, amount, id,
   })
   const ask = (asset: MuxedDeposit['asset'] | null, amount: bigint | null) => ({ id: '7', asset, amount })
 
@@ -554,9 +554,17 @@ describe('which address was paid', () => {
     const twice = came('7', 60n)
     const theirs = came('8', 1n)
     const stray = came('9', 1n)
-    const list = [ask('XLM', 100n), { id: '8', asset: null, amount: null }] as DepositAddress[]
+    const list = [{ ...ask('XLM', 100n), on: WALLET }, { id: '8', on: WALLET, asset: null, amount: null }] as DepositAddress[]
     const sorted = sortDeposits(list, [twice, twice, theirs, stray])
     expect(sorted.addresses.map(({ address, cameIn }) => [address.id, cameIn.state, cameIn.deposits.length])).toEqual([['7', 'part', 1], ['8', 'paid', 1]])
     expect(sorted.unknown).toEqual([stray])
+  })
+
+  // Breaks: a payment to the same number on another account or contract is shown under a name that is not its own.
+  it('goes by what was paid as well as by the number', () => {
+    const elsewhere = { ...came('7', 100n), to: PAYER }
+    const sorted = sortDeposits([{ ...ask('XLM', 100n), on: WALLET }] as DepositAddress[], [elsewhere])
+    expect(sorted.addresses[0].cameIn.state).toBe('waiting')
+    expect(sorted.unknown).toEqual([elsewhere])
   })
 })

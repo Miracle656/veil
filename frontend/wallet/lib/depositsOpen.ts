@@ -9,6 +9,14 @@
  */
 export const DEPOSITS_ON_MAINNET: boolean = false
 
+/**
+ * Whether addresses on a wallet's own contract (W…) work on mainnet too, for
+ * whoever deposit addresses work for there. They do not: on mainnet every address
+ * is on the spending account (M…), which more wallets can pay and whose money can
+ * be used at once. The code for them is kept, and tested, behind this one line.
+ */
+export const CONTRACT_ADDRESSES_ON_MAINNET: boolean = false
+
 /** Kept in a browser that asked to try it. */
 const TRY_KEY = 'veil_deposits_try'
 const listeners = new Set<() => void>()

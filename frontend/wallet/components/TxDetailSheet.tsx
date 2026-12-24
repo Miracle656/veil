@@ -23,6 +23,8 @@ export interface TxRecord {
   memo?: string
   /** What the owner calls the deposit address it was paid to (lib/depositActivity.ts). */
   deposit?: string
+  /** The id of the row for the same payment that this one took the place of (lib/depositActivity.ts). */
+  insteadOf?: string
   // swap-specific
   destAmount?: string
   destAsset?: string
