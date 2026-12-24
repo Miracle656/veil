@@ -55,6 +55,21 @@ export function onlyUsedElsewhere(setup: WalletSetup | 'reading' | null): string
   }
 }
 
+/** The same of one sum, as one sentence: where it is, and what opens it. */
+export function usedElsewhere(amount: string, setup: WalletSetup | 'reading' | null): string | null {
+  const is = `${amount} is in your wallet’s own address, and`
+  switch (setup) {
+    case 'android-app':
+      return `${is} only the Veil app on your phone can move it.`
+    case 'another-passkey':
+      return `${is} only the device that has its passkey can move it.`
+    case 'other-settings':
+      return `${is} it cannot be moved on this website.`
+    default:
+      return null
+  }
+}
+
 /** What is said of an address on the wallet's contract (W…) when this website cannot move money out of that. Null when it can, or when it is not known. */
 export function onlyMovedElsewhere(setup: WalletSetup | 'reading'): string | null {
   switch (setup) {

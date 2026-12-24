@@ -11,7 +11,7 @@ import * as React from 'react'
 
 Object.assign(globalThis, { React })
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { StrKey } from '@stellar/stellar-sdk'
 import { encodeMuxedContract } from '@veil/muxed-contract'
 
@@ -343,13 +343,18 @@ describe("money in the wallet's own address, on mainnet", () => {
     expect(document.body.textContent).not.toContain('phone')
   })
 
-  it('offers nothing until the wallet has been read, and the move when it could not be', async () => {
+  // Breaks: a button for a wallet that perhaps only the Veil app can move money out of.
+  it('offers nothing until the wallet has been read, nor while Stellar does not answer', async () => {
     let answerWith!: (setup: string) => void
     mockSetup = () => new Promise((resolve) => { answerWith = resolve })
     await open(Home)
     expect(moves()).toEqual([])
     expect(document.body.textContent).not.toContain('own address')
     await act(async () => answerWith('unknown'))
+    expect(moves()).toEqual([])
+    cleanup()
+    mockSetup = async () => 'not-set-up'
+    await open(Home)
     expect(moves()).toHaveLength(2)
   })
 

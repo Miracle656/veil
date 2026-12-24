@@ -9,9 +9,11 @@ import { Job, Stage, TxLink, WholeAddress } from '@/components/ui/Job'
 import { Shout } from '@/components/defi/Shout'
 import { AssetMenu } from '@/components/AssetMenu'
 import { useContacts } from '@/components/useContacts'
+import { HeldInWallet } from '@/components/HeldInWallet'
 import { useAlreadyPaid, useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { useAccountToPay } from '@/hooks/useAccountToPay'
 import { useDepositPayee } from '@/hooks/useDepositPayee'
+import { useSessionWallet } from '@/hooks/useSessionWallet'
 import { AccountNote, AskedRows, Careful, DepositElsewhere, DepositTo, JustPaid, NumberedTo, OnItsWay, PayeeNote, PaysYourself, WhoseAccount, WhoseWallet } from '@/components/deposit/SendTo'
 import { figure } from '@/components/deposit/words'
 import { ArrowUpRight, ChevronDown } from 'lucide-react'
@@ -70,7 +72,6 @@ import { ALLOW_DEMO_APP, answer, clearPending, markSent, readPending, writePendi
 import { readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, walletBalanceToOffer, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
-import { howItIsApproved } from '@/lib/phraseSigner'
 // TODO(#1003): remove platform limitation warning when multi-origin contract ships
 import {
   FIRST_SPEND_LIMITATION_MESSAGE,
@@ -383,6 +384,7 @@ function SendPage() {
   // the C wallet cannot be paid from here, so it is offered as a move first.
   // This matters most for a payment another app asked for (Veil Connect),
   // which opens this screen directly.
+  const myWallet = useSessionWallet()
   const [walletHeld, setWalletHeld]   = useState<IssuedWalletAsset[]>([])
   const [isMoving, setIsMoving]       = useState(false)
   const [moveError, setMoveError]     = useState<string | null>(null)
@@ -563,6 +565,8 @@ function SendPage() {
   /** What the spending account lacks for the fee, where that is said before the passkey: the XLM it has free, or null when it has enough. */
   const freeXlm = Number(assets.find((a) => a.code === 'XLM' && !a.issuer)?.spendable ?? 0)
   const depositLacks = wallet && onDeposits().realMoney && unread === null && assets.length > 0 && freeXlm < onDeposits().room ? { free: freeXlm } : null
+  /** The same for an account (M…), which is paid for the network's bid alone. XLM is sent without it (lib/sendable.ts), so this is for any other asset. What is free is worked out with a rounding of one unit. */
+  const feeLacks = account && selectedAsset?.issuer && unread === null && assets.length > 0 && Math.round(freeXlm * 10_000_000) + 1 < Number(inclusionFee())
 
   const walletOffer = walletBalanceToOffer(selectedAsset, walletHeld, amount)
 
@@ -794,7 +798,7 @@ function SendPage() {
     // Veil's own deposit addresses: every W…, and an M… that came in a pay link.
     if (asDeposit && (!known || !depositsAreOpen() || tooMuchAtOnce(getNetworkName(), known, units))) return null
     if (wallet && (paidWallet.is !== 'ready' || depositLacks)) return null
-    if (account && (paidAccount.is === 'reading' || accountWhy)) return null
+    if (account && (paidAccount.is === 'reading' || accountWhy || feeLacks)) return null
     // What was read last time may be old. The network then says whether there is enough.
     if (unread === null && Number(amount) > maxSendable(selectedAsset, setAside)) return null
     return { to: deposit, asked: depositRequest, asset: { code: selectedAsset.code, issuer: selectedAsset.issuer }, amount: units }
@@ -863,6 +867,8 @@ function SendPage() {
         return
       }
       const feePayerKp = Keypair.fromSecret(signerSecret)
+      // Known before the payment goes out: one whose answer is lost can be found later, and the app that asked is told then.
+      setPaidFrom(feePayerKp.publicKey())
 
       const keyId = walletLocal.getItem('invisible_wallet_key_id')
       if (!keyId) throw new Error('No passkey found. Please register the wallet first.')
@@ -898,7 +904,6 @@ function SendPage() {
           if (!takes) throw new Error('A deposit address cannot be paid in this asset. Nothing was paid.')
           hash = await payDepositAddress({ ...payment, asset: takes })
         }
-        setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
         // The spending account paid. The wallet's own contract signed nothing, so nothing was linked to this website.
       } else if (destination.startsWith('G') && destination.length === 56) {
@@ -938,7 +943,6 @@ function SendPage() {
         const tx = builder.build()
         tx.sign(feePayerKp)
         const hash = await submitClassic(horizonServer, tx, sending)
-        setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
@@ -969,7 +973,6 @@ function SendPage() {
         const signed = signCall(assembleCall(tx, sim), feePayerKp)
 
         const hash = await sendAndWait(rpcServer, signed, 'send', sending)
-        setPaidFrom(feePayerKp.publicKey())
         setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))
@@ -1085,22 +1088,8 @@ function SendPage() {
 
       {elsewhere && <DepositElsewhere request={elsewhere} />}
 
-      {walletOffer && (
-        <div className="veil-note grid justify-items-start gap-3">
-          <p>
-            You have {walletOffer.balance} {walletOffer.code} in your wallet address. Move it to your spending wallet to
-            pay with it. {howItIsApproved()}
-          </p>
-          {moveError && <p role="alert" className="veil-error">{moveError}</p>}
-          <button
-            type="button"
-            className="veil-btn veil-btn--sm"
-            onClick={() => void handleMoveFromWallet(walletOffer)}
-            disabled={isMoving}
-          >
-            {isMoving ? 'Moving…' : `Move ${walletOffer.balance} ${walletOffer.code}`}
-          </button>
-        </div>
+      {walletOffer && myWallet && (
+        <HeldInWallet asset={walletOffer} wallet={myWallet} to="pay with it" moving={isMoving} error={moveError} onMove={() => void handleMoveFromWallet(walletOffer)} />
       )}
 
       <div>
@@ -1185,6 +1174,11 @@ function SendPage() {
           <p role="alert" className="veil-error mt-3">
             This payment needs about {onDeposits().room} XLM free for its fee, and what is not used comes back. Your spending account has{' '}
             {depositLacks.free > 0 ? `${formatTxAmount(depositLacks.free.toFixed(7))} XLM free` : 'no XLM free'}. Add some XLM to it first.
+          </p>
+        )}
+        {feeLacks && (
+          <p role="alert" className="veil-error mt-3">
+            You need {bid} XLM for the network fee, and your spending account has {freeXlm >= 0.000001 ? `${formatTxAmount(freeXlm.toFixed(6))} XLM free` : 'no XLM free'}. Add some XLM to it first.
           </p>
         )}
         {overAtOnce && <p role="alert" className="veil-error mt-3">{overAtOnce}</p>}

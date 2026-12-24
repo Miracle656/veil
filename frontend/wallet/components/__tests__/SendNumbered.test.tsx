@@ -37,6 +37,7 @@ import { Account } from '@stellar/stellar-sdk'
 import SendPage from '../../app/send/page'
 import { sendPathFor } from '../../lib/connect'
 import { writePending } from '../../lib/connectWindow'
+import { settlePaid } from '../../lib/depositsPaid'
 import { issuerOf } from '../../lib/depositToPay'
 import { fetchPlatformFee } from '../../lib/platformFee'
 import { encodeSpendingAddress } from '../../lib/spendingAddress'
@@ -339,6 +340,45 @@ describe('an M address', () => {
     await type(to(), encodeSpendingAddress(SHOP, '7'))
     await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
     expect(horizon.submitTransaction).not.toHaveBeenCalled()
+  })
+
+  // Breaks: the order was paid, the app hears that it was cancelled, and asks for it again.
+  it('is told to the app that asked when the answer was lost and it is found later', async () => {
+    const opener = { postMessage: jest.fn(), closed: false }
+    Object.defineProperty(window, 'opener', { configurable: true, value: opener })
+    const told = () => opener.postMessage.mock.calls.map(([message]) => message).filter((message) => message.kind === 'result')
+    horizon.submitTransaction.mockRejectedValue(new Error('Network Error'))
+    const request = { type: 'pay', id: 'request-0004', to: M, amount: '5', asset: 'XLM', reference: 'order10' } as const
+    writePending({ appId: 'santa', origin: 'https://santadrop.xyz', request })
+    await openSend(sendPathFor(request, issuerOf('USDC', 'testnet')!))
+    await pay()
+    await act(async () => { fireEvent.click(button('Confirm & sign')) })
+    await screen.findByRole('heading', { name: 'Sent, not confirmed yet' }, { timeout: 3_000 })
+    expect(told()).toEqual([])
+    const hash = horizon.submitTransaction.mock.calls[0][0].hash().toString('hex')
+    await act(async () => { settlePaid(hash, 'landed') })
+    await screen.findByRole('heading', { name: 'Sent' })
+    expect(told()).toEqual([expect.objectContaining({ id: request.id, result: expect.objectContaining({ ok: true, type: 'pay', hash, reference: 'order10', from: spending.publicKey() }) })])
+    Object.defineProperty(window, 'opener', { configurable: true, value: null })
+  })
+
+  // Breaks: the passkey is asked for a payment that Stellar refuses for its fee.
+  it('is not signed in USDC when there is no XLM free for the fee, and it is said how much there is', async () => {
+    mockOn.name = 'mainnet'
+    accounts[SHOP] = () => [xlm(), usdc()]
+    accounts[spending.publicKey()] = () => [usdc(), xlm('1.5050000')]
+    await openSend()
+    await type(field(/^Amount in USDC/), '5')
+    await type(to(), M)
+    await waitFor(() => expect(text()).toContain('You need 0.01 XLM for the network fee, and your spending account has 0.005 XLM free. Add some XLM to it first.'))
+    expect(button(/^Review/).disabled).toBe(true)
+    cleanup()
+    accounts[spending.publicKey()] = () => [usdc(), xlm('1.5100000')]
+    await openSend()
+    await type(field(/^Amount in USDC/), '5')
+    await type(to(), M)
+    await waitFor(() => expect(button(/^Review/).disabled).toBe(false))
+    expect(text()).not.toContain('for the network fee')
   })
 })
 
