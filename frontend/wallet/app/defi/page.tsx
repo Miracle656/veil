@@ -59,7 +59,7 @@ export default function DefiPage() {
             testnet={
               <>
                 <li>Runs on Stellar’s testnet</li>
-                <li>Test dollars only</li>
+                <li>Test money only</li>
                 <li>Open on mainnet: {OPEN_ON_MAINNET}</li>
               </>
             }
