@@ -12,9 +12,11 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useSyncExternalStore } from 'react'
 
 import { isDefiScreen } from '@/components/navItems'
+import { isDefiOnly } from '@/lib/defiPaths'
 import {
   getWalletMode,
   requestWalletMode,
+  showDefi,
   subscribeWalletMode,
   type WalletMode,
 } from '@/lib/walletMode'
@@ -27,7 +29,13 @@ export function useWalletMode(): WalletMode {
 export function ModeSwitch({ className = '' }: { className?: string }) {
   const mode = useWalletMode()
   const router = useRouter()
-  const leavesForHome = isDefiScreen(usePathname() ?? '')
+  const pathname = usePathname() ?? ''
+  const leavesForHome = isDefiScreen(pathname)
+
+  // Reached from a page in Basic: the switch and the menu follow the page (lib/walletMode.ts).
+  useEffect(() => {
+    if (isDefiOnly(pathname)) showDefi()
+  }, [pathname])
 
   useEffect(() => {
     if (leavesForHome) router.prefetch('/dashboard')

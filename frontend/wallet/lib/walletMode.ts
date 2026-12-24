@@ -13,6 +13,8 @@
  * first paint, so the DeFi links never flash in or out as a page loads.
  */
 
+import { DEFI_ONLY } from './defiPaths'
+
 export type WalletMode = 'basic' | 'defi'
 
 export const WALLET_MODE_STORAGE_KEY = 'veil_wallet_mode'
@@ -20,8 +22,12 @@ export const WALLET_MODE_CHANGE_EVENT = 'veil-wallet-mode-change'
 /** Sent once a change made with the switch is done and its splash has gone. */
 export const WALLET_MODE_SETTLED_EVENT = 'veil-wallet-mode-settled'
 
-/** Run before first paint; see app/layout.tsx. Kept here beside the key it reads. */
-export const WALLET_MODE_BOOT_SCRIPT = `if(localStorage.getItem('${WALLET_MODE_STORAGE_KEY}')==='defi')document.documentElement.setAttribute('data-wallet-mode','defi');`
+/**
+ * Run before first paint; see app/layout.tsx. Kept here beside the key it reads.
+ * Whoever opens a DeFi screen by a link is shown the wallet in DeFi, so that the
+ * switch and the menu agree with the page. The stored choice stays as it was.
+ */
+export const WALLET_MODE_BOOT_SCRIPT = `if(localStorage.getItem('${WALLET_MODE_STORAGE_KEY}')==='defi'||${DEFI_ONLY}.test(location.pathname))document.documentElement.setAttribute('data-wallet-mode','defi');`
 
 function applyAttribute(mode: WalletMode) {
   if (mode === 'defi') document.documentElement.setAttribute('data-wallet-mode', 'defi')
@@ -30,6 +36,13 @@ function applyAttribute(mode: WalletMode) {
 
 export function getWalletMode(): WalletMode {
   return document.documentElement.getAttribute('data-wallet-mode') === 'defi' ? 'defi' : 'basic'
+}
+
+/** Shows the wallet in DeFi, for as long as this page is loaded, without storing it as a choice. */
+export function showDefi(): void {
+  if (getWalletMode() === 'defi') return
+  applyAttribute('defi')
+  window.dispatchEvent(new Event(WALLET_MODE_CHANGE_EVENT))
 }
 
 export function setWalletMode(mode: WalletMode): void {

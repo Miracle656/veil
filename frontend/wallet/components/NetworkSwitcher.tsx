@@ -11,9 +11,11 @@
  * Soroban RPC. Rendering an enabled control that fails on first use would be
  * worse than rendering a disabled one that says why.
  */
+import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
 import { useMainnetReady } from '@/hooks/useMainnetReady'
+import { isTestnetScreen } from '@/lib/defiPaths'
 import {
   NETWORK_NOT_KEPT_MESSAGE,
   getNetworkName,
@@ -33,6 +35,8 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
   const mainnetReady = useMainnetReady()
   const [switching, setSwitching] = useState<VeilNetworkName | null>(null)
   const [failed, setFailed] = useState(false)
+  const router = useRouter()
+  const pathname = usePathname()
 
   useEffect(() => setMounted(true), [])
 
@@ -41,7 +45,9 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
     return <div className={`h-10 ${className}`} aria-hidden="true" />
   }
 
-  const active = getNetworkName()
+  // A screen that is on testnet by itself, with the wallet on mainnet: the switch names the screen's.
+  const onItsOwn = getNetworkName() === 'mainnet' && isTestnetScreen(pathname ?? '')
+  const active = onItsOwn ? 'testnet' : getNetworkName()
 
   return (
     <div className={`veil-network ${className}`}>
@@ -63,6 +69,8 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
               }
               onClick={() => {
                 if (isActive) return
+                // The wallet is on mainnet already. Only this screen is not.
+                if (onItsOwn) return router.push('/dashboard')
                 setSwitching(option.name)
                 // Reloads the page on success; nothing after this runs.
                 if (setActiveNetwork(option.name)) return
@@ -75,6 +83,7 @@ export function NetworkSwitcher({ className = '' }: { className?: string }) {
           )
         })}
       </div>
+      {onItsOwn && <p className="veil-hint">This page is always on testnet.</p>}
       {failed && <p role="alert" className="veil-error">{NETWORK_NOT_KEPT_MESSAGE}</p>}
     </div>
   )
