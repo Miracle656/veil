@@ -103,6 +103,7 @@ describe('per-network SPP config', () => {
       ['publicKeyRegistry', config!.publicKeyRegistry],
       ['verifiers.standard', config!.verifiers.standard],
       ['verifiers.traceable', config!.verifiers.traceable],
+      ['verifiers.viewOnly', config!.verifiers.viewOnly],
     ] as const) {
       expect(`${field}:${StrKey.isValidContract(value)}`).toBe(`${field}:true`)
     }
@@ -122,12 +123,12 @@ describe('per-network SPP config', () => {
     expect(getSppBootnodeUrl('')).toBe('https://bootnode.dev-nethermind.xyz')
   })
 
-  it('keeps the two verifiers distinct', () => {
+  it('keeps the verifiers distinct', () => {
     // One proves a standard withdrawal, the other a traceable one. The same id
     // in both would mean one of them was pasted over the other, and the pool
     // whose anonymity guarantee differs would quietly stop differing.
     const verifiers = getSppConfig('testnet')!.verifiers
-    expect(verifiers.standard).not.toBe(verifiers.traceable)
+    expect(new Set(Object.values(verifiers)).size).toBe(3)
   })
 
   it('pins usable pools, each distinct', () => {
@@ -139,8 +140,14 @@ describe('per-network SPP config', () => {
       expect(StrKey.isValidContract(pool.tokenContractId)).toBe(true)
       expect(pool.policyFlags.length).toBeGreaterThan(0)
       expect(pool.deploymentLedger).toBeGreaterThan(0)
-      expect(pool.assetKind).toBe('native')
+      expect(Boolean(pool.assetCode && pool.assetIssuer)).toBe(pool.assetKind === 'classic')
+      // The SDK refuses a view-key pool without the key it encrypts to.
+      expect(Boolean(pool.gvkAuthorityPubKey)).toBe(Boolean(pool.gvkMode))
     }
+
+    // The wallet's screens take XLM and use the first pool.
+    expect(pools[0].assetKind).toBe('native')
+    expect(pools[0].gvkMode).toBeUndefined()
 
     // A duplicated id would silently halve the pools on offer.
     expect(new Set(pools.map((pool) => pool.id)).size).toBe(pools.length)

@@ -51,7 +51,7 @@ Out of scope by design: the SPP contracts, circuits and trusted setup themselves
 
 ## 4. Key derivation (V132)
 
-SPP derives the note keypair (BN254) and encryption keypair (X25519) from a wallet signature over the fixed message `"Privacy Pool Key Derivation [v1]"` (`sdk/native/src/zk/encryption.rs`). The reference app signs with Freighter's `signMessage`; Veil signs with its PRF-derived spending key. The privacy keys are the root of every other asset on the list, and they are *the same on every device* for a given passkey — so a leak or a drift is permanent, not per-device.
+SPP derives the note keypair (BN254) and encryption keypair (X-Wing: X25519 and ML-KEM-768) from a wallet signature over a message that names the deployment and the network, beginning `Privacy Pool Key Derivation [v1]` (`sdk/native/src/zk/encryption.rs`, since SDK 0.5.0; earlier releases signed that prefix alone). The SDK composes the message, so the web wallet signs whatever the pinned release asks for. The reference app signs with Freighter's `signMessage`; Veil signs with its PRF-derived spending key. The privacy keys are the root of every other asset on the list, and they are *the same on every device* for a given passkey — so a leak or a drift is permanent, not per-device.
 
 | STRIDE | Threat | Impact | Mitigation | Residual |
 |---|---|---|---|---|

@@ -21,6 +21,6 @@ export async function packageHashes(root) {
 }
 
 export async function verifyPackage(root, manifest) {
-  // CI artifacts retain the old npm version: checking package.json's version alone is unsafe.
-  assert.deepEqual(await packageHashes(root), manifest, 'SDK contents differ from the verified upstream CI package');
+  // Upstream has shipped two different builds as 0.4.0: a version alone proves nothing.
+  assert.deepEqual(await packageHashes(root), manifest, 'SDK contents differ from the pinned npm release');
 }

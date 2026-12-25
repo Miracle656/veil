@@ -11,10 +11,15 @@
  * drift apart, which is exactly the failure this file exists to catch.
  */
 
+import installedCircuits from 'stellar-private-payments/circuits/circuits.json'
+
 import { SPP_NETWORKS, type SppNetworkConfig } from './config'
 
 export const SPP_UPSTREAM_DEPLOYMENTS_URL =
   'https://raw.githubusercontent.com/NethermindEth/stellar-private-payments/main/deployments/testnet/deployments.json'
+
+export const SPP_UPSTREAM_CIRCUITS_URL =
+  'https://raw.githubusercontent.com/NethermindEth/stellar-private-payments/main/deployments/testnet/circuits.json'
 
 export interface SppDriftEntry {
   key: string
@@ -50,6 +55,8 @@ export interface UpstreamPool {
  */
 export interface UpstreamDeploymentsJson {
   network?: string
+  kdf_domain?: string
+  kdfDomain?: string
   deployer?: string
   admin?: string
   asp_membership?: string
@@ -61,6 +68,8 @@ export interface UpstreamDeploymentsJson {
     standard?: string
     B_gvk_T?: string
     traceable?: string
+    B_gvk_V?: string
+    viewOnly?: string
     [key: string]: unknown
   }
   public_key_registry?: string
@@ -109,6 +118,7 @@ export function compareSppDeployments(
     }
   }
 
+  compareScalar('kdfDomain', pinned.kdfDomain, upstream.kdf_domain ?? upstream.kdfDomain)
   compareScalar('deployer', pinned.deployer, upstream.deployer)
   compareScalar('admin', pinned.admin, upstream.admin)
   compareScalar(
@@ -130,6 +140,11 @@ export function compareSppDeployments(
     'verifiers.traceable',
     pinned.verifiers.traceable,
     upstream.verifiers?.B_gvk_T ?? upstream.verifiers?.traceable,
+  )
+  compareScalar(
+    'verifiers.viewOnly',
+    pinned.verifiers.viewOnly,
+    upstream.verifiers?.B_gvk_V ?? upstream.verifiers?.viewOnly,
   )
   compareScalar(
     'publicKeyRegistry',
@@ -370,6 +385,79 @@ export async function checkSppSdkFreshness(
   const drift = compareSppSdkFreshness(freshness)
   if (!drift) return { status: 'in-sync', freshness }
   return { status: 'sdk-stale', freshness, drift, summary: formatSdkStaleness(drift) }
+}
+
+/** Hashes of each circuit's files, as in upstream's circuits.json. */
+export type SppCircuitLock = Record<string, unknown>
+
+export type SppCircuitCheck =
+  | { status: 'in-sync' }
+  | { status: 'drift-detected'; drifts: SppDriftEntry[]; summary: string }
+  | { status: 'upstream-unreachable'; error: string }
+
+/**
+ * Do the circuits in the *installed* SDK match the ones upstream deployed?
+ *
+ * {@link checkSppSdkFreshness} asks whether npm has a usable release. This asks
+ * whether the wallet runs one: npm caught up on 2026-10-16, and the wallet
+ * stayed on 0.1.0 for two more months. It compares the files themselves, so
+ * neither a publish date nor a version string can hide a mismatch.
+ */
+export function compareSppCircuits(installed: SppCircuitLock, upstream: SppCircuitLock): SppDriftEntry[] {
+  const drifts: SppDriftEntry[] = []
+  for (const [circuit, files] of Object.entries(upstream)) {
+    if (circuit === 'version' || circuit === 'meta') continue
+    const ours = (installed[circuit] ?? {}) as Record<string, unknown>
+    for (const [file, hash] of Object.entries(files as Record<string, unknown>)) {
+      if (file === 'setup' || ours[file] === hash) continue
+      drifts.push({
+        key: `circuits.${circuit}.${file}`,
+        pinnedValue: String(ours[file] ?? '<not in the installed SDK>'),
+        upstreamValue: String(hash),
+      })
+    }
+  }
+  return drifts
+}
+
+export async function checkSppCircuits(
+  installed: SppCircuitLock = installedCircuits,
+  fetchFn: typeof fetch = globalThis.fetch,
+  timeoutMs = 15_000,
+): Promise<SppCircuitCheck> {
+  let upstream: SppCircuitLock
+  try {
+    const res = await fetchFn(SPP_UPSTREAM_CIRCUITS_URL, {
+      headers: { Accept: 'application/json' },
+      signal: timeoutSignal(timeoutMs),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`)
+    upstream = (await res.json()) as SppCircuitLock
+  } catch (err) {
+    return {
+      status: 'upstream-unreachable',
+      error: `Could not read upstream circuits.json: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+
+  const drifts = compareSppCircuits(installed, upstream)
+  // An answer with no circuits in it compares equal to anything.
+  if (!Object.keys(upstream).some((key) => key.startsWith('policy_tx'))) {
+    return { status: 'upstream-unreachable', error: 'Upstream circuits.json lists no policy circuits' }
+  }
+  if (drifts.length === 0) return { status: 'in-sync' }
+
+  const summary = [
+    `The installed ${SPP_SDK_PACKAGE} does not match the deployed circuits:`,
+    '========================================================================',
+    ...drifts.map((d) => `- ${d.key}:\n    installed: ${d.pinnedValue}\n    upstream:  ${d.upstreamValue}`),
+    '========================================================================',
+    'Proofs the wallet makes cannot verify on chain, so shield, private send and',
+    'unshield fail. Action: install the npm release of the current deployment, and',
+    'update SPP_SDK_VERSION (sdkVersion.ts) and SPP_NETWORKS (config.ts) in',
+    'frontend/wallet/lib/privacy in the same change.',
+  ].join('\n')
+  return { status: 'drift-detected', drifts, summary }
 }
 
 /**

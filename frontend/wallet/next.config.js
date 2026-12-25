@@ -16,6 +16,17 @@ const nextConfig = {
   // page keeps retrying a blocked request. No effect on a production build.
   allowedDevOrigins: ["127.0.0.1"],
   outputFileTracingRoot: path.join(__dirname, "../../"),
+  // The files app/spp/[version]/[...path] serves are read at run time, so the
+  // build does not see that the route needs them. Named one by one: the package
+  // holds 270 MB of circuits, more than a serverless function may weigh.
+  outputFileTracingIncludes: {
+    "/spp/**": [
+      "node_modules/stellar-private-payments/dist/workers/{storage,prover}-worker.js",
+      "node_modules/stellar-private-payments/dist/workers/{storage,prover}-worker-module.js",
+      "node_modules/stellar-private-payments/dist/workers/{storage,prover}-worker-module_bg.wasm",
+      "node_modules/stellar-private-payments/dist/circuits/{policy_tx_2_2_B,keyOwnership}{.r1cs,.graph.bin,_proving_key.bin}",
+    ],
+  },
   // Vercel auto-populates VERCEL_GIT_COMMIT_SHA, but it isn't prefixed
   // NEXT_PUBLIC_ so it never reaches the client bundle on its own. Re-expose it
   // under a NEXT_PUBLIC_ name so the About screen can show which build is

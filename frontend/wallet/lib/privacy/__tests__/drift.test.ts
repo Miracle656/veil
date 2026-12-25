@@ -20,9 +20,11 @@ Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import { SPP_NETWORKS, type SppNetworkConfig } from '../config'
 import {
+  compareSppCircuits,
   compareSppDeployments,
   compareSppSdkFreshness,
   formatDriftDiff,
+  checkSppCircuits,
   checkSppDrift,
   checkSppSdkFreshness,
   SPP_SDK_PACKAGE,
@@ -39,11 +41,12 @@ const ANOTHER_ID = 'C' + 'B'.repeat(55)
 function upstreamFrom(pinned: SppNetworkConfig): UpstreamDeploymentsJson {
   return {
     network: 'testnet',
+    kdf_domain: pinned.kdfDomain,
     deployer: pinned.deployer,
     admin: pinned.admin,
     asp_membership: pinned.aspMembership,
     asp_non_membership: pinned.aspNonMembership,
-    verifiers: { B: pinned.verifiers.standard, B_gvk_T: pinned.verifiers.traceable },
+    verifiers: { B: pinned.verifiers.standard, B_gvk_T: pinned.verifiers.traceable, B_gvk_V: pinned.verifiers.viewOnly },
     public_key_registry: pinned.publicKeyRegistry,
     pools: pinned.pools.map((p) => ({
       poolContractId: p.id,
@@ -80,6 +83,8 @@ describe('compareSppDeployments', () => {
 
   describe('contract and account ids', () => {
     const cases: Array<[string, (u: UpstreamDeploymentsJson) => void]> = [
+      ['kdfDomain', (u) => (u.kdf_domain = OTHER_ID)],
+      ['verifiers.viewOnly', (u) => (u.verifiers!.B_gvk_V = OTHER_ID)],
       ['deployer', (u) => (u.deployer = OTHER_ID)],
       ['admin', (u) => (u.admin = OTHER_ID)],
       ['aspMembership', (u) => (u.asp_membership = OTHER_ID)],
@@ -512,5 +517,31 @@ describe('checkSppSdkFreshness', () => {
 
     const result = await checkSppSdkFreshness(failing)
     expect(result.status).toBe('upstream-unreachable')
+  })
+})
+
+describe('installed SDK against the deployed circuits', () => {
+  const upstream = {
+    version: '0.8',
+    meta: { commit: 'abc' },
+    policy_tx_2_2_B: { setup: 'ceremony', r1cs: '1', 'proving_key.bin': '2' },
+  }
+  const respond = (body: unknown, ok = true) =>
+    (async () => ({ ok, status: ok ? 200 : 503, statusText: '', json: async () => body })) as unknown as typeof fetch
+
+  it('passes when every circuit file matches, whatever the metadata says', async () => {
+    const installed = { ...upstream, version: '0.7', meta: { commit: 'other' } }
+    expect(await checkSppCircuits(installed, respond(upstream))).toEqual({ status: 'in-sync' })
+  })
+
+  it('reports a proving key that differs, and a circuit the SDK lacks', () => {
+    const stale = { policy_tx_2_2_B: { r1cs: '1', 'proving_key.bin': 'old' } }
+    expect(keysOf(compareSppCircuits(stale, upstream))).toEqual(['circuits.policy_tx_2_2_B.proving_key.bin'])
+    expect(compareSppCircuits({}, upstream)).toHaveLength(2)
+  })
+
+  it('does not call an outage or an empty answer in sync', async () => {
+    expect((await checkSppCircuits(upstream, respond({}, false))).status).toBe('upstream-unreachable')
+    expect((await checkSppCircuits(upstream, respond({}))).status).toBe('upstream-unreachable')
   })
 })

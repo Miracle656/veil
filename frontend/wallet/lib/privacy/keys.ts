@@ -38,7 +38,14 @@ import { evaluateFeePayerPrf, type PrfEvaluator } from '@veil/prf'
 import { getFeePayerMode, peekFeePayerKeypair } from '../feePayer'
 import { walletLocal } from '@/lib/walletStorage'
 
-/** The message SPP signs to derive privacy keys. Must match upstream byte-for-byte. */
+/**
+ * The message Veil's stealth keys derive from (`stealthSweep.ts`). Changing it
+ * changes every user's stealth address.
+ *
+ * It is what SPP signed up to 0.4.0. Since 0.5.0 SPP's message also names the
+ * deployment and the network, and the SDK composes it itself: `client.ts` signs
+ * whatever message the SDK hands it, so pool keys do not come from this one.
+ */
 export const KEY_DERIVATION_MESSAGE = 'Privacy Pool Key Derivation [v1]'
 
 /** SEP-53 framing, as in upstream `encryption.rs` (`SEP53_MESSAGE_PREFIX`). */

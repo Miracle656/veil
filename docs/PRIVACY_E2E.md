@@ -1,5 +1,61 @@
 # Browser-driven private payment evidence
 
+## 2026-12-21: the SDK the wallet ships
+
+Issue: [#990](https://github.com/Miracle656/veil/issues/990)
+
+The wallet moved from `stellar-private-payments` 0.1.0 to 0.5.0, together with
+the contracts 0.5.0 was released for (upstream commit
+`95f1e4590b3ef0bec5d836d2f51d2b47b42e290e`). Proofs from 0.1.0 could not verify
+on them, because its proving keys came from an older circuit build.
+
+### The npm package against the deployment
+
+The [live harness](../frontend/wallet/e2e-live/privacy/README.md) ran the npm
+package in Chromium `156.0.8078.4` with two new Friendbot-funded accounts, on
+pool `CCVQ542UHTVJ7IMRH4A4X5IPPY5FTOHONQLFXBKRAOTSQBIIBW7RR3ZI`. The public RPC
+confirmed every transaction as `SUCCESS`, and the harness checked the pool calls
+and the token transfers they made.
+
+| Operation | Ledger | Transaction hash |
+| --- | --- | --- |
+| Sender registration | 6368120 | [`e55c32cbc16d4b08654171b272d1b46d3e1353b28121bb7603171faa8551b156`](https://stellar.expert/explorer/testnet/tx/e55c32cbc16d4b08654171b272d1b46d3e1353b28121bb7603171faa8551b156) |
+| Recipient registration | 6368125 | [`c6253921540038bbc1beedfe3dceb5c94ca23fcfcdf8f963eef179ae43657149`](https://stellar.expert/explorer/testnet/tx/c6253921540038bbc1beedfe3dceb5c94ca23fcfcdf8f963eef179ae43657149) |
+| Shield 5 XLM | 6368137 | [`b2fe3a51dfddf19982181056a6c848d66f5784f68c95c15deb3b357868b6abdc`](https://stellar.expert/explorer/testnet/tx/b2fe3a51dfddf19982181056a6c848d66f5784f68c95c15deb3b357868b6abdc) |
+| Send 2 XLM privately | 6368152 | [`45ba36c4548cb48e29af22a2af443beafaf1c6b502544f8721feefa689f02301`](https://stellar.expert/explorer/testnet/tx/45ba36c4548cb48e29af22a2af443beafaf1c6b502544f8721feefa689f02301) |
+| Unshield 1 XLM | 6368168 | [`2c668b5bf36cb959a919a1f25377d3b64878d4ab8ef27309dbdbe33b1c6d4e45`](https://stellar.expert/explorer/testnet/tx/2c668b5bf36cb959a919a1f25377d3b64878d4ab8ef27309dbdbe33b1c6d4e45) |
+
+[Evidence JSON](privacy-evidence/2026-12-21/evidence.json).
+
+### Veil's own screens
+
+The same day, a script drove `/privacy/shield`, `/privacy/send` and
+`/privacy/unshield` in a production build, as account
+`GBT3MSLP36NWJWBSJSR4B6A34SFFH6MXL5CLKMNZGHLUNY34ZT5H3TD3`. Each page was loaded
+afresh, so each reopened the encrypted database the last one left.
+
+| Operation | Ledger | Transaction hash |
+| --- | --- | --- |
+| Shield 5 XLM | 6372497 | [`39390b14d57cd094112da9a81428b114a0e5a0561597d0b27f9f6dcc38c00ce4`](https://stellar.expert/explorer/testnet/tx/39390b14d57cd094112da9a81428b114a0e5a0561597d0b27f9f6dcc38c00ce4) |
+| Send 2 XLM privately | 6372516 | [`308b8a4d85e8dc195d930bb4f6f2d5784ca0cc43029205cca88ff879b54e8678`](https://stellar.expert/explorer/testnet/tx/308b8a4d85e8dc195d930bb4f6f2d5784ca0cc43029205cca88ff879b54e8678) |
+| Unshield 1 XLM | 6372534 | [`3bf3454fa10fb3cff33c7612938b99ae10a6f863eab51c8518ef92eadb53574d`](https://stellar.expert/explorer/testnet/tx/3bf3454fa10fb3cff33c7612938b99ae10a6f863eab51c8518ef92eadb53574d) |
+
+[Evidence JSON](privacy-evidence/2026-12-21/wallet-ui.json).
+
+Two limits of this run:
+
+- **Timers were stretched.** The SDK allows a proof 30 seconds and a database
+  call 5. The laptop was on battery with its CPU held near 30% speed, and shields
+  failed with `operation timed out`. The script therefore multiplied the page's
+  5 to 60 second timers by ten. The wallet does not do this: on a device that
+  slow, a payment can still time out, before anything is signed. An earlier
+  shield without the change took 29.7 seconds to prove and confirmed:
+  [`c40733d4f531eb9874f46ef04457cf7984636115e5a4c40ec3e47c58db33bbe8`](https://stellar.expert/explorer/testnet/tx/c40733d4f531eb9874f46ef04457cf7984636115e5a4c40ec3e47c58db33bbe8).
+- **The spending key was placed in the session by the script.** No passkey was
+  created or used.
+
+## 2026-11-23: an unpublished SDK build
+
 Issue: [#1203](https://github.com/Miracle656/veil/issues/1203)
 
 On **2026-11-23**, a deliberate Chromium run completed real **shield → private
@@ -47,7 +103,7 @@ hashes are pinned in
 The compatibility pin is a separate commit from the harness and evidence.
 It uses a hash-verified upstream main-branch CI artifact, **not npm `0.4.0`**,
 which predates the X-Wing registry redeployment despite sharing a version string.
-Production package dependencies remain unchanged.
+Production package dependencies remained unchanged at the time.
 
 ## Full transaction hashes
 
@@ -105,11 +161,10 @@ not a promise that a public endpoint will retain it indefinitely.
 ## Reproduce deliberately
 
 Follow the [live harness instructions](../frontend/wallet/e2e-live/privacy/README.md)
-to obtain and verify the pinned SDK, then run from `frontend/wallet`:
+then run from `frontend/wallet`:
 
 ```bash
-SPP_LIVE_TESTNET=1 SPP_SDK_ROOT="/absolute/path/to/verified/package" \
-  node e2e-live/privacy/run.mjs
+SPP_LIVE_TESTNET=1 node e2e-live/privacy/run.mjs
 ```
 
 This creates new disposable identities and submits **new testnet transactions**.

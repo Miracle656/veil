@@ -12,9 +12,9 @@ import { Keypair, Networks, TransactionBuilder, rpc } from '@stellar/stellar-sdk
 
 // Money-moving tests must never be discovered by the ordinary Playwright CI job.
 assert.equal(process.env.SPP_LIVE_TESTNET, '1', 'Set SPP_LIVE_TESTNET=1 to deliberately submit testnet payments');
-assert.ok(process.env.SPP_SDK_ROOT, 'Set SPP_SDK_ROOT to the verified extracted main-branch SDK package');
 const here = path.dirname(fileURLToPath(import.meta.url));
-const sdkRoot = path.resolve(process.env.SPP_SDK_ROOT);
+// The wallet's own dependency by default, so a run tests the release it ships.
+const sdkRoot = path.resolve(process.env.SPP_SDK_ROOT || path.join(here, '../../node_modules/stellar-private-payments'));
 const output = path.resolve(process.env.SPP_EVIDENCE_DIR || path.join(here, 'results', new Date().toISOString().replace(/[:.]/g, '-')));
 await mkdir(path.dirname(output), { recursive: true });
 await mkdir(output);
@@ -31,12 +31,11 @@ assert.equal((await serverRpc.getNetwork()).passphrase, Networks.TESTNET);
 const sender = Keypair.random();
 const recipient = Keypair.random();
 const evidence = {
-  issue: 1203, startedAt: new Date().toISOString(), status: 'running',
+  issue: 990, startedAt: new Date().toISOString(), status: 'running',
   scope: 'Browser SDK integration with disposable testnet signers; does not exercise Veil passkey onboarding or PRF recovery',
-  upstreamCommit: '0ac6da3e171308533b1873155f167a01b69b3aaf',
-  artifactId: 14831881878,
-  artifactSha256: '4055905225a56d2b7522a1e3054241e0f3ecec6d523b2730025f58ce2389c298',
-  packageSha256: '16216bf58241d128997b482a2753b4904fe62d0d68f91902288dca4c27bf565b',
+  package: 'stellar-private-payments@0.5.0',
+  upstreamCommit: '95f1e4590b3ef0bec5d836d2f51d2b47b42e290e',
+  packageSha256: '92ff2c16a833823b15aba5f195ff227f1674f19c79501a02a274a8733e8bb563',
   circuitLockSha256: createHash('sha256').update(expectedLock).digest('hex'),
   network: config.network, rpcUrl: config.rpcUrl, pool: config.pools[0].poolContractId,
   sender: sender.publicKey(), recipient: recipient.publicKey(), events: [], transactions: [],
