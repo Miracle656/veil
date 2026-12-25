@@ -132,12 +132,16 @@
                         "key": {
                           "vec": [
                             {
-                              "symbol": "Origin"
+                              "symbol": "Origins"
                             }
                           ]
                         },
                         "val": {
-                          "bytes": "687474703a2f2f6c6f63616c686f73743a33303030"
+                          "vec": [
+                            {
+                              "bytes": "687474703a2f2f6c6f63616c686f73743a33303030"
+                            }
+                          ]
                         }
                       },
                       {
