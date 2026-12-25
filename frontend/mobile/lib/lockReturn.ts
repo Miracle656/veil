@@ -33,6 +33,29 @@ export function rememberLockReturn(path: string | null | undefined): void {
   lockedFrom = path;
 }
 
+/**
+ * The address of a screen as the router was given it: its path, and what the
+ * path leaves out. Without the second part a claim link comes back from the lock
+ * with no payment in it, and a filled-in Send comes back empty.
+ *
+ * `inPath` holds the names already written into the path (`/token/[id]`).
+ */
+export function hrefOf(
+  pathname: string,
+  params: Record<string, string | string[] | undefined>,
+  inPath: readonly string[] = [],
+): string {
+  const query = Object.entries(params)
+    .filter(([name]) => !inPath.includes(name))
+    .flatMap(([name, value]) =>
+      typeof value === 'string' && value
+        ? [`${encodeURIComponent(name)}=${encodeURIComponent(value)}`]
+        : [],
+    )
+    .join('&');
+  return query ? `${pathname}?${query}` : pathname;
+}
+
 /** Take the remembered route, if any. Returns it once and forgets it. */
 export function takeLockReturn(): string | null {
   const path = lockedFrom;
@@ -45,23 +68,74 @@ export function clearLockReturn(): void {
   lockedFrom = null;
 }
 
+/** How long the app may be away before coming back asks for the phone's lock. */
+export const BACKGROUND_GRACE_MS = 60_000;
+
 /**
  * Whether the app has decided to lock and the lock screen is not up yet. The
  * router moves a moment after it is asked to, and nothing else may navigate in
  * between.
  */
 let lockDue = false;
+/** The lock is on screen: the one at the start, or the /lock route. */
+let lockUp = false;
+/** When the app left the screen with a wallet in it, or null while it is up. */
+let leftAt: number | null = null;
+
+const lockListeners = new Set<() => void>();
+
+/** Hear about every lock, so that whatever lies over the app can step aside. */
+export function subscribeToLock(listener: () => void): () => void {
+  lockListeners.add(listener);
+  return () => {
+    lockListeners.delete(listener);
+  };
+}
+
+function tellLocked(): void {
+  for (const listener of lockListeners) listener();
+}
 
 /** The app is on its way to the lock screen. */
 export function noteLockDue(): void {
   lockDue = true;
+  tellLocked();
 }
 
 /** The lock screen is up; from here on the route itself says so. */
 export function noteLockShown(): void {
   lockDue = false;
+  lockUp = true;
+  tellLocked();
+}
+
+/** The person has passed the lock, or there was nothing to lock. */
+export function noteUnlocked(): void {
+  lockDue = false;
+  lockUp = false;
 }
 
 export function isLockDue(): boolean {
   return lockDue;
+}
+
+/** The app went to the background. Only noted while the lock is armed. */
+export function noteAppLeft(now: number = Date.now()): void {
+  leftAt = now;
+}
+
+/** The app is back. Says whether it was away long enough to ask for the lock. */
+export function noteAppBack(now: number = Date.now()): boolean {
+  const long = leftAt !== null && now - leftAt > BACKGROUND_GRACE_MS;
+  leftAt = null;
+  return long;
+}
+
+/**
+ * Whether the wallet is behind the lock right now, or will be in a moment: the
+ * lock is up, it was asked for, or the app is just coming back from a long time
+ * away. A link can arrive in any of these moments, and it has to wait.
+ */
+export function isLocked(now: number = Date.now()): boolean {
+  return lockDue || lockUp || (leftAt !== null && now - leftAt > BACKGROUND_GRACE_MS);
 }

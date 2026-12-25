@@ -123,14 +123,14 @@ export type ExternalLink = {
 export const EXTERNAL_LINKS: readonly ExternalLink[] = [
   {
     key: 'docs',
-    label: 'Documentation',
+    label: 'The guides',
     description: 'Guides, architecture, and the SDK reference',
     url: 'https://docs.useveilapp.xyz',
   },
   {
     key: 'invest-docs',
-    label: 'Invest rail disclosures',
-    description: 'What tokenized assets are, issuer risks, and what Veil is not',
+    label: 'What can go wrong with coins you buy',
+    description: 'Who stands behind them, and what Veil is not',
     url: 'https://docs.useveilapp.xyz/invest',
   },
   {
@@ -153,13 +153,13 @@ export const EXTERNAL_LINKS: readonly ExternalLink[] = [
   },
   {
     key: 'security',
-    label: 'Security policy',
-    description: 'How to report a vulnerability privately',
+    label: 'Report a weakness in secret',
+    description: 'For people who have found one',
     url: 'https://github.com/Miracle656/veil/security/policy',
   },
   {
     key: 'license',
-    label: 'License',
+    label: 'Licence',
     description: 'MIT, including third-party notices',
     url: 'https://github.com/Miracle656/veil/blob/main/LICENSE',
   },

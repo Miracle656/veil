@@ -28,17 +28,7 @@ tags:
 - tapOn:
     id: "create-wallet-button"
 
-# Creation persists the account before it renders the address row, and the
-# friendbot funding round-trip is the slow part of this screen.
-- extendedWaitUntil:
-    visible:
-      id: "create-wallet-address"
-    timeout: 90000
-
-# Continue replaces the stack with the dashboard; the first-run tutorial
-# mounts over it and has to be dismissed before the dashboard is reachable.
-- tapOn:
-    id: "create-wallet-continue-button"
+# The wallet is made and given test money, and then Home opens with the first tour on it.
 - runFlow: ../subflows/skip-tutorial.yaml
 - extendedWaitUntil:
     visible:
@@ -51,6 +41,7 @@ tags:
 # This is exactly the assertion the old flow said would replace the
 # create-wallet-screen one once registration stored an address.
 - launchApp
+- runFlow: ../subflows/pass-no-phone-lock.yaml
 - runFlow: ../subflows/dismiss-offline.yaml
 - extendedWaitUntil:
     visible:

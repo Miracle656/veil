@@ -1,5 +1,7 @@
 import type { ExpoConfig } from 'expo/config';
 
+import splash from './lib/splash.json';
+
 /**
  * Expo config, replacing `app.json` so the deep-linking surface can carry the
  * reasoning behind it.
@@ -7,6 +9,8 @@ import type { ExpoConfig } from 'expo/config';
  * The values below are duplicated from `lib/deepLinks.ts` rather than imported:
  * Expo transpiles this file on its own and then `require`s it, so a relative
  * import of a sibling TypeScript module fails to resolve at config-load time.
+ * (A JSON file does resolve, which is how the splash takes its size and colour
+ * from `lib/splash.json`, the same file the app's own opening screen reads.)
  * `lib/__tests__/appConfig.test.ts` asserts the two stay in agreement — the
  * config and the resolver drifting apart is exactly how deep links break
  * silently.
@@ -33,6 +37,14 @@ const BUNDLE_IDENTIFIER = 'xyz.veil.wallet';
  * marketing site and docs must keep working as web pages.
  */
 const LINKED_PATHS = ['pay', 'send', 'receive', 'create-wallet', 'link-discord', 'claim'];
+
+/**
+ * A build that is given to people, as opposed to one for development or tests.
+ * EAS sets APP_ENV from the profile in eas.json before it writes the Android
+ * project: `community`, `production` and `preview` are for people. On a computer
+ * it is not set, and the build keeps the emulator's processors and Expo's tools.
+ */
+const FOR_PEOPLE = process.env.APP_ENV === 'production' || process.env.APP_ENV === 'preview';
 
 /**
  * Launcher shortcuts. Mirrors `READ_ONLY_ACTIONS` in `lib/voice/actions.ts`,
@@ -86,12 +98,10 @@ const config: ExpoConfig = {
     edgeToEdgeEnabled: true,
     // The window background beneath React's own views.
     //
-    // Without this it comes from the splash theme, which is #FFFFFF whenever
-    // the OS is in light mode — and edge-to-edge makes the navigation bar
-    // transparent, so that white shows through as a strip at the bottom even
-    // though every screen paints dark. Pinning it dark suits a dark-first
-    // brand: the splash's own dark variant is already this colour, and it
-    // removes the strip whichever view fails to reach the edge.
+    // Without this it follows the phone's light mode, and edge-to-edge makes
+    // the navigation bar transparent, so white shows through as a strip at the
+    // bottom even though every screen paints dark. The splash is this colour
+    // too, so nothing flashes between the two.
     //
     // Native: takes effect on the next build, not on a JS reload.
     backgroundColor: '#0F0F0F',
@@ -144,6 +154,8 @@ const config: ExpoConfig = {
     './plugins/withIosAppShortcuts',
     // Local plugin: static App Shortcuts for the read-only actions.
     ['./plugins/withAndroidShortcuts', { shortcuts: ANDROID_SHORTCUTS }],
+    // Keeps the Android download small: R8, packed libraries, two processors.
+    ['./plugins/withAndroidSmallApk', { forPeople: FOR_PEOPLE }],
     [
       'expo-contacts',
       {
@@ -158,19 +170,20 @@ const config: ExpoConfig = {
     [
       'expo-splash-screen',
       {
-        // Light is the base and dark is the variant, matching THEMES in
-        // lib/theme.ts. The splash is drawn natively before any JavaScript
-        // runs, so it can only follow the OS scheme (via userInterfaceStyle:
-        // 'automatic' above) — it cannot see the in-app preference. A user who
-        // pins dark inside Veil on a light phone will still get a light splash,
-        // which is the platform's behaviour and not worth fighting.
-        backgroundColor: '#FFFFFF',
-        image: './assets/images/splash-icon-light.png',
-        imageWidth: 260,
-        dark: {
-          backgroundColor: '#0F0F0F',
-          image: './assets/images/splash-icon-dark.png',
-        },
+        // One picture on every phone, light or dark: the gold mark on #0F0F0F.
+        // It is drawn natively before any JavaScript runs, so it could only
+        // ever follow the phone's setting and never the choice made inside
+        // Veil. components/BrandSplash.tsx draws the same file at the same
+        // size on the same colour and takes over from it.
+        //
+        // The mark fills 51.6% of the picture, so a width of 93 shows it
+        // about 48 points wide. The picture is opaque on purpose: any
+        // transparency is applied twice when the native files are made.
+        //
+        // Native: takes effect on the next build, not on a JS reload.
+        backgroundColor: splash.background,
+        image: './assets/images/splash-icon.png',
+        imageWidth: splash.imageWidth,
       },
     ],
     'expo-secure-store',
@@ -180,6 +193,12 @@ const config: ExpoConfig = {
       'expo-sqlite',
       {
         useSQLCipher: true,
+        // Not on Android yet: SQLCipher and the OpenSSL it brings are 4 MB of
+        // the download, and no screen keeps private notes so far. The other
+        // database, shared/lib/deviceStore.ts, holds no key. lib/privacy/storage.ts
+        // refuses to open the notes in a build without SQLCipher; when a screen
+        // starts to use it, delete this line.
+        android: { useSQLCipher: false },
       },
     ],
     // Periodic background check for payments, so a notification can arrive

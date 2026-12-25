@@ -60,7 +60,9 @@ export type CreatedWallet = {
 export async function createClassicWallet(): Promise<CreatedWallet> {
   const kp = Keypair.random();
   const address = kp.publicKey();
-  await Promise.all([setSignerSecret(kp.secret()), setWalletAddress(address)]);
+  // The key first: it is refused when the one before it cannot be kept.
+  await setSignerSecret(kp.secret());
+  await setWalletAddress(address);
 
   // Friendbot funding is a testnet-only step. On mainnet, a classic account
   // has no faucet and must be funded externally.
@@ -81,7 +83,9 @@ export async function createClassicWallet(): Promise<CreatedWallet> {
 export async function importClassicWallet(secret: string): Promise<CreatedWallet> {
   const kp = Keypair.fromSecret(secret.trim()); // throws on a malformed seed
   const address = kp.publicKey();
-  await Promise.all([setSignerSecret(kp.secret()), setWalletAddress(address)]);
+  // The key first: it is refused when the one before it cannot be kept.
+  await setSignerSecret(kp.secret());
+  await setWalletAddress(address);
 
   // Friendbot funding is a testnet-only step. On mainnet, existing accounts
   // already have balances or must be funded externally.

@@ -98,23 +98,15 @@ function markSvg({ size, safeRadius, color, opacities, background = null }) {
 // are not always exact about them.
 const TARGETS = [
   {
-    file: 'splash-icon-light.png',
-    size: 1152,
-    safe: 0.3125, // Android 12+ splash: 1/3, kept just inside
-    // A darker gold than the brand value: #FDDA24 on white is barely a colour,
-    // and the two faded bars disappear entirely. The fade still reads as a
-    // fade, it just starts from somewhere legible.
-    color: '#C4A800',
-    opacities: [1, 0.58, 0.32],
-    note: 'Android 12+ splash, light scheme',
-  },
-  {
-    file: 'splash-icon-dark.png',
+    file: 'splash-icon.png',
     size: 1152,
     safe: 0.3125,
     color: '#FDDA24',
     opacities: [1, 0.5, 0.22],
-    note: 'Android 12+ splash, dark scheme',
+    // Opaque: Expo lays this on a larger canvas and applies any transparency
+    // twice, which left the two lower bars nearly invisible.
+    background: '#0F0F0F',
+    note: 'Android 12+ splash, on #0F0F0F, light and dark phones alike',
   },
   {
     file: 'android-icon-foreground.png',

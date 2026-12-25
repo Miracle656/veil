@@ -196,7 +196,7 @@ describe('loadHorizonActivityPage', () => {
 
     expect(builder.cursor).toHaveBeenCalledWith('token-old');
     expect(rpcGetEvents).not.toHaveBeenCalled();
-    expect(page).toEqual({ records: [], nextCursor: null });
+    expect(page).toEqual({ records: [], nextCursor: null, ended: true });
   });
 });
 
@@ -346,5 +346,40 @@ describe('the cursor follows the last row actually shown', () => {
     const ids = [...first.records, ...second.records].map((r) => r.id);
     expect(ids).toEqual(['event-1', 'event-2', 'op-1', 'op-2']);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('what an operation says', () => {
+  const read = async (op: Record<string, unknown>) => {
+    const me = randomAccount();
+    builder.call.mockResolvedValueOnce({ records: [{ ...paymentOp('op-1', 'token-1', me, randomAccount()), ...op }] });
+    return loadHorizonActivityPage(me, 100);
+  };
+
+  it('keeps the number of the deposit address that was paid', async () => {
+    const { records } = await read({ to_muxed_id: '9007199254740993' });
+    expect(records[0]).toMatchObject({ type: 'received', numbered: '9007199254740993' });
+    expect((await read({})).records[0]).not.toHaveProperty('numbered');
+  });
+
+  it('reads both sums of a pool, in and out', async () => {
+    const usdc = `USDC:${randomAccount()}`;
+    const into = await read({ type: 'liquidity_pool_deposit', reserves_deposited: [{ asset: 'native', amount: '1.0000000' }, { asset: usdc, amount: '1.9700000' }] });
+    expect(into.records[0]).toMatchObject({ type: 'sent', pool: 'in', amount: '1', asset: 'XLM', destAmount: '1.97', destAsset: 'USDC' });
+    const out = await read({ type: 'liquidity_pool_withdraw', reserves_received: [{ asset: 'native', amount: '1.0000000' }, { asset: usdc, amount: '1.9700000' }] });
+    expect(out.records[0]).toMatchObject({ type: 'received', pool: 'out' });
+  });
+
+  it('knows when there is nothing older', async () => {
+    expect((await read({})).ended).toBe(true);
+  });
+
+  it('says that it was not read only to whoever asks for that', async () => {
+    builder.call.mockRejectedValue(new Error('Network Error'));
+    expect((await loadHorizonActivityPage(randomAccount(), 25)).records).toEqual([]);
+    await expect(loadHorizonActivityPage(randomAccount(), 25, undefined, { loud: true })).rejects.toThrow('Network Error');
+    // An account nobody has paid yet is not a failure.
+    builder.call.mockRejectedValue(Object.assign(new Error('Not Found'), { response: { status: 404 } }));
+    expect((await loadHorizonActivityPage(randomAccount(), 25, undefined, { loud: true })).records).toEqual([]);
   });
 });

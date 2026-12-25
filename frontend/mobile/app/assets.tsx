@@ -1,589 +1,294 @@
+/**
+ * The coins this wallet can hold. Stellar keeps a little XLM aside for each coin besides
+ * XLM, and gives it back when the coin is taken off. What can be put on is the registry's
+ * list; what an issuer can do to a balance is read from the issuer, never written here.
+ */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, StyleSheet, View } from 'react-native';
 
-import { errorMessage } from '../lib/errorMessage';
-import { AssetRow } from '../components/AssetRow';
-import { Skeleton } from '../components/Skeleton';
-import { TokenIcon } from '../components/TokenIcon';
-import { ScreenScaffold } from '../components/ScreenScaffold';
-import { useTheme } from '../hooks/useTheme';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
+import { Address, Button, Coin, Figure, Head, Line, Note, Reading, Row, Screen, Shape, short, Sheet, Trouble, useGround, Words } from '../components/kit';
+import { Group, Text } from '../components/settings/parts';
 import {
   ASSET_REGISTRY,
   classicAccountExists,
   fetchHeldAssets,
   fetchIssuerFlags,
   getAssetControlDisclosure,
+  verifiedAsset,
   type HeldAsset,
   type RegisteredAsset,
 } from '../lib/assets';
+import { AccountNotFunded, enableTrustline, NonZeroBalanceError, NotEnoughXlm, removeTrustline } from '../lib/enableUsdc';
+import { errorMessage } from '../lib/errorMessage';
 import { fetchPrice, formatUsd, usdValue } from '../lib/fetchPrice';
 import { getNetworkName } from '../lib/network';
-// The one address resolver, network-aware, as the dashboard uses. The local
-// `loadWalletAddress` this screen used instead read a different AsyncStorage
-// key, which on a passkey wallet holds the raw P-256 public key — 130 hex
-// characters that Horizon was then asked about as though it were an account.
+import { calculateSpendableAfterTrustline, TRUSTLINE_RESERVE_COST_XLM } from '../lib/reserves';
 import { ensureCorrectWalletAddress } from '../lib/walletRepair';
-import {
-  enableTrustline,
-  removeTrustline,
-  AccountNotFunded,
-  NotEnoughXlm,
-  NonZeroBalanceError,
-} from '../lib/enableUsdc';
-import {
-  calculateSpendableAfterTrustline,
-  TRUSTLINE_RESERVE_COST_XLM,
-  TRUSTLINE_RESERVE_EXPLANATION,
-} from '../lib/reserves';
-
-/**
- * Trustlines and reserves.
- *
- * This page used to carry one hand-written banner per offerable asset — three
- * of them, each with its own `enabling` flag, its own message state, its own
- * `hasX` memo and its own copy of the same twenty lines. Adding EURC and AQUA
- * would have made five. It is driven from `ASSET_REGISTRY` now: an asset
- * registered as live on the active network and not already held is offered,
- * and adding the next one is a registry entry and nothing here.
- *
- * What the issuer can do to a balance is read from the issuing account rather
- * than written into the copy. The old page stated it for USDT0 only, in prose,
- * which was right for USDT0 and silent about USDY and EURC — whose issuers can
- * also freeze.
- */
-
-type ControlNotes = Record<string, string | null>;
+import { formatUnits, parseUnits, readSend, rounded } from '../services/send';
+import { BLEND_TEST_USDC_LABEL, isBlendTestUsdc } from '../shared/lib/assets';
 
 type State =
-  | { kind: 'loading' }
-  | { kind: 'no-wallet' }
-  | { kind: 'error'; message: string }
+  | { is: 'reading' }
+  | { is: 'none' }
+  | { is: 'failed'; why: string }
   | {
-      kind: 'ready';
-      assets: HeldAsset[];
+      is: 'ready';
+      held: HeldAsset[];
       prices: Record<string, number | null>;
-      xlmBalance: string;
-      control: ControlNotes;
-      /** False when no classic account backs this wallet yet. */
-      accountExists: boolean;
+      /** What can be used of the XLM in the spending account, or null when it was not read. */
+      free: bigint | null;
+      /** By code: what the issuer can do to a balance. Null: nothing, or not known. */
+      issuer: Record<string, string | null>;
+      /** Coins are kept by the spending account. Before it has had any XLM there is none. */
+      account: boolean;
     };
+type Open = { is: 'add'; coin: RegisteredAsset } | { is: 'mine'; coin: HeldAsset };
 
-export default function AssetsScreen() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  const [state, setState] = useState<State>({ kind: 'loading' });
-  const [busyCode, setBusyCode] = useState<string | null>(null);
-  const [removingAsset, setRemovingAsset] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
-  // The page has always advertised a pull-to-refresh it did not have: the old
-  // ScrollView was plain, so the gesture did nothing and the only way to retry
-  // a failed load was to leave the screen and come back.
-  const [refreshing, setRefreshing] = useState(false);
+const ASIDE = `${TRUSTLINE_RESERVE_COST_XLM} XLM`;
+const keyOf = ({ code, issuer }: Pick<HeldAsset, 'code' | 'issuer'>) => `${code.toUpperCase()}:${issuer}`;
+/** "12.5" of "12.5000000". */
+const plain = (balance: string) => {
+  const units = parseUnits(balance);
+  return units === null ? balance.replace(/\.0+$/, '') : rounded(units);
+};
 
+export default function CoinsScreen() {
+  const page = useGround();
   const network = getNetworkName();
-
-  /** Registry assets live on this network, in registry order. */
-  const offerable = useMemo(
-    () =>
-      Object.values(ASSET_REGISTRY).filter(
-        (a) => a.network === undefined || a.network === network,
-      ),
-    [network],
-  );
+  const [state, setState] = useState<State>({ is: 'reading' });
+  const [pulled, setPulled] = useState(false);
+  const [shown, setShown] = useState<{ it: Open | null; visible: boolean }>({ it: null, visible: false });
+  const [busy, setBusy] = useState(false);
+  const [no, setNo] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const address = await ensureCorrectWalletAddress();
-      if (!address) {
-        setState({ kind: 'no-wallet' });
-        return;
-      }
-      const assets = await fetchHeldAssets(address);
-
-      const prices: Record<string, number | null> = {};
-      await Promise.all(
-        assets.map(async (asset) => {
-          prices[`${asset.code}:${asset.issuer}`] = await fetchPrice(asset.code, asset.issuer);
-        }),
-      );
-
-      // What each registry issuer can do to a balance of its asset. Read from
-      // the issuing account, so it is the same answer for every holder, and
-      // null when Horizon cannot say — never a reassurance we did not earn.
-      const control: ControlNotes = {};
-      await Promise.all(
-        Object.values(ASSET_REGISTRY).map(async (a) => {
-          control[a.code] = getAssetControlDisclosure(await fetchIssuerFlags(a.issuer));
-        }),
-      );
-
-      const xlmBalance = assets.find((a) => a.code === 'XLM')?.balance ?? '0';
-      setState({
-        kind: 'ready',
-        assets,
-        prices,
-        xlmBalance,
-        control,
-        accountExists: classicAccountExists(),
-      });
-    } catch (err) {
-      setState({ kind: 'error', message: errorMessage(err) });
+      if (!address) return setState({ is: 'none' });
+      const held = await fetchHeldAssets(address);
+      const [prices, issuer, now] = await Promise.all([
+        Promise.all(held.map(async (coin) => [keyOf(coin), await fetchPrice(coin.code, coin.issuer).catch(() => null)] as const)),
+        Promise.all(Object.values(ASSET_REGISTRY).map(async (coin) => [coin.code, getAssetControlDisclosure(await fetchIssuerFlags(coin.issuer))] as const)),
+        // The same figure as in Send.
+        readSend().catch(() => null),
+      ]);
+      setState({ is: 'ready', held, prices: Object.fromEntries(prices), issuer: Object.fromEntries(issuer), free: now ? now.coins[0].spending : null, account: classicAccountExists() });
+    } catch (error) {
+      setState({ is: 'failed', why: errorMessage(error) });
     }
   }, []);
-
   useEffect(() => {
     void load();
   }, [load]);
 
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
+  const offered = useMemo(() => {
+    if (state.is !== 'ready' || !state.account) return [];
+    // By its issuer too: a coin is its code and its issuer together.
+    const have = new Set(state.held.map(keyOf));
+    return Object.values(ASSET_REGISTRY).filter((coin) => (coin.network === undefined || coin.network === network) && coin.kind !== 'native' && !have.has(keyOf(coin)));
+  }, [state, network]);
+
+  const look = (it: Open) => {
+    setNo(null);
+    setSaid(null);
+    setShown({ it, visible: true });
+  };
+  const shut = () => setShown((now) => ({ ...now, visible: false }));
+
+  const add = async (coin: RegisteredAsset) => {
+    setBusy(true);
+    setNo(null);
     try {
+      await enableTrustline(coin.code);
+      shut();
+      setSaid(`This wallet can hold ${coin.code} now. ${ASIDE} is kept aside for it.`);
       await load();
+    } catch (error) {
+      setNo(
+        error instanceof NotEnoughXlm
+          ? `There is ${error.have} XLM in your spending account. For ${coin.code} it needs about 0.6 XLM, and most of it comes back.`
+          : error instanceof AccountNotFunded
+            ? 'Your spending account is not on the network yet. Bring some XLM into this wallet first.'
+            : errorMessage(error),
+      );
     } finally {
-      setRefreshing(false);
+      setBusy(false);
     }
-  }, [load]);
-
-  const held = useMemo(() => {
-    if (state.kind !== 'ready') return new Set<string>();
-    // Matched on code AND issuer: a trustline to an impostor sharing a
-    // registered code must not read as "you already have this".
-    return new Set(state.assets.map((a) => `${a.code.toUpperCase()}:${a.issuer}`));
-  }, [state]);
-
-  const spendableImpact = useMemo(() => {
-    if (state.kind !== 'ready') return null;
-    return calculateSpendableAfterTrustline(state.xlmBalance, 1);
-  }, [state]);
-
-  const handleEnable = useCallback(
-    async (asset: RegisteredAsset) => {
-      setBusyCode(asset.code);
-      setNotice(null);
-      try {
-        const txHash = await enableTrustline(asset.code);
-        setNotice({
-          text: txHash
-            ? `${asset.code} is on. ${TRUSTLINE_RESERVE_COST_XLM} XLM locked as reserve (tx ${txHash.slice(0, 8)}…).`
-            : `${asset.code} was already enabled.`,
-          tone: 'success',
-        });
-        await load();
-      } catch (err) {
-        if (err instanceof NotEnoughXlm) {
-          setNotice({
-            text: `This account holds ${err.have} XLM. Adding a ${asset.code} trustline needs about 0.6 XLM of refundable reserve.`,
-            tone: 'error',
-          });
-        } else if (err instanceof AccountNotFunded) {
-          setNotice({
-            text: 'This account does not exist on the network yet, so it cannot add a trustline.',
-            tone: 'error',
-          });
-        } else {
-          setNotice({ text: errorMessage(err), tone: 'error' });
-        }
-      } finally {
-        setBusyCode(null);
-      }
-    },
-    [load],
-  );
-
-  const handleRemoveTrustline = useCallback(
-    async (code: string) => {
-      setRemovingAsset(code);
-      setNotice(null);
-      try {
-        const txHash = await removeTrustline(code);
-        setNotice({
-          text: `Removed ${code} and returned ${TRUSTLINE_RESERVE_COST_XLM} XLM to your spendable balance (tx ${txHash.slice(0, 8)}…).`,
-          tone: 'success',
-        });
-        await load();
-      } catch (err) {
-        if (err instanceof NonZeroBalanceError) {
-          setNotice({ text: err.message, tone: 'error' });
-        } else {
-          setNotice({ text: errorMessage(err), tone: 'error' });
-        }
-      } finally {
-        setRemovingAsset(null);
-      }
-    },
-    [load],
-  );
-
-  const renderBody = () => {
-    if (state.kind === 'loading') {
-      // Trustline cards in the shape of the held-asset list — icon, code over
-      // name, two detail lines and a footer — so the page does not jump.
-      return (
-        <View
-          style={styles.body}
-          accessibilityState={{ busy: true }}
-          accessibilityLabel="Loading"
-          testID="assets-loading-state"
-        >
-          {[0, 1, 2].map((i) => (
-            <View key={i} style={styles.assetCard}>
-              <View style={styles.offerHead}>
-                <Skeleton width={38} height={38} radius={19} style={styles.skeletonFill} />
-                <View style={styles.skeletonText}>
-                  <Skeleton width={64} height={15} style={styles.skeletonFill} />
-                  <Skeleton width={98} height={11} style={styles.skeletonFill} />
-                </View>
-              </View>
-              <Skeleton width="72%" height={12} style={styles.skeletonFill} />
-              <Skeleton width="54%" height={12} style={styles.skeletonFill} />
-              <View style={styles.trustlineFooter}>
-                <Skeleton width={88} height={10} style={styles.skeletonFill} />
-                <Skeleton width={62} height={26} radius={13} style={styles.skeletonFill} />
-              </View>
-            </View>
-          ))}
-        </View>
-      );
+  };
+  const takeOff = async (coin: HeldAsset) => {
+    setBusy(true);
+    setNo(null);
+    try {
+      await removeTrustline(coin.code);
+      shut();
+      setSaid(`${coin.code} is off this wallet, and ${ASIDE} is yours to use again.`);
+      await load();
+    } catch (error) {
+      setNo(error instanceof NonZeroBalanceError ? `There is still ${plain(error.balance)} ${coin.code} here. Send or swap it first.` : errorMessage(error));
+    } finally {
+      setBusy(false);
     }
-    if (state.kind === 'no-wallet') {
-      return <Text style={styles.muted}>No wallet found on this device yet.</Text>;
-    }
-    if (state.kind === 'error') {
-      return (
-        <View style={styles.errorBox}>
-          <Text style={styles.errorText}>{state.message}</Text>
-          <Pressable
-            onPress={() => {
-              setState({ kind: 'loading' });
-              void load();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Try again"
-            style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
-          >
-            <Text style={styles.retryText}>Try again</Text>
-          </Pressable>
-        </View>
-      );
-    }
-
-    const available = offerable.filter(
-      (a) => !held.has(`${a.code.toUpperCase()}:${a.issuer}`),
-    );
-
-    return (
-      <View style={styles.body}>
-        {/* Reserve first. Every action below costs some of it. */}
-        <View style={styles.reserveCard}>
-          <Text style={styles.eyebrow}>SPENDABLE</Text>
-          <Text style={styles.reserveValue}>{state.xlmBalance} XLM</Text>
-          <Text style={styles.reserveHint}>{TRUSTLINE_RESERVE_EXPLANATION}</Text>
-        </View>
-
-        {notice ? (
-          <Text style={[styles.notice, notice.tone === 'error' && styles.noticeError]}>
-            {notice.text}
-          </Text>
-        ) : null}
-
-        {/* A trustline is an entry on the CLASSIC account, and a smart wallet
-            can hold XLM in its contract without one existing yet. Saying so
-            beats listing five assets whose Add button can only fail. */}
-        {!state.accountExists ? (
-          <View style={styles.offer}>
-            <Text style={styles.offerCode}>No classic account yet</Text>
-            <Text style={styles.offerMeta}>
-              Trustlines live on a classic Stellar account, and this wallet does not
-              have one on the network yet. Receive any amount of XLM to that address
-              first — then these assets can be added.
-            </Text>
-          </View>
-        ) : null}
-
-        {state.accountExists && available.length > 0 ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Available to add</Text>
-            {available.map((asset) => (
-              <View key={asset.code} style={styles.offer}>
-                <View style={styles.offerHead}>
-                  <TokenIcon code={asset.code} size={38} />
-                  <View style={styles.offerText}>
-                    <Text style={styles.offerCode}>{asset.code}</Text>
-                    <Text style={styles.offerName}>{asset.name}</Text>
-                  </View>
-                </View>
-
-                <Text style={styles.offerMeta}>
-                  Issued by {asset.issuerName}
-                  {asset.homeDomain ? ` · ${asset.homeDomain}` : ''}
-                </Text>
-                <Text style={styles.offerMeta}>
-                  Costs {TRUSTLINE_RESERVE_COST_XLM} XLM of reserve — locked, not spent, and
-                  returned if you remove it
-                  {spendableImpact ? `. Spendable after: ${spendableImpact.projectedSpendable} XLM` : ''}
-                </Text>
-                {state.control[asset.code] ? (
-                  <Text style={styles.offerWarn}>{state.control[asset.code]}</Text>
-                ) : null}
-
-                <Pressable
-                  onPress={() => void handleEnable(asset)}
-                  disabled={busyCode !== null}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Add ${asset.code}`}
-                  style={({ pressed }) => [
-                    styles.enable,
-                    (busyCode !== null || pressed) && styles.pressed,
-                  ]}
-                >
-                  {busyCode === asset.code ? (
-                    <ActivityIndicator size="small" color={colors.onAccent} />
-                  ) : (
-                    <Text style={styles.enableText}>Add {asset.code}</Text>
-                  )}
-                </Pressable>
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Holding</Text>
-          {state.assets.length === 0 ? (
-            <Text style={styles.muted}>
-              Nothing beyond XLM yet. Add an asset above to hold it.
-            </Text>
-          ) : (
-            state.assets.map((asset) => {
-              const key = `${asset.code}:${asset.issuer}`;
-              const formatted = formatUsd(usdValue(asset.balance, state.prices[key] ?? null));
-              const isNonNative = asset.code !== 'XLM';
-              const canRemove = isNonNative && Number(asset.balance) === 0;
-              const isRemoving = removingAsset === asset.code;
-
-              return (
-                <View key={key} style={styles.assetCard}>
-                  <AssetRow
-                    asset={asset}
-                    usdValueFormatted={formatted !== '—' ? formatted : undefined}
-                  />
-                  {isNonNative ? (
-                    <View style={styles.trustlineFooter}>
-                      <Text style={styles.reserveTag}>
-                        {TRUSTLINE_RESERVE_COST_XLM} XLM locked
-                      </Text>
-                      {canRemove ? (
-                        <Pressable
-                          onPress={() => void handleRemoveTrustline(asset.code)}
-                          disabled={isRemoving}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove ${asset.code}`}
-                          style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
-                        >
-                          {isRemoving ? (
-                            <ActivityIndicator size="small" color={colors.danger} />
-                          ) : (
-                            <Text style={styles.removeText}>
-                              Remove, reclaim {TRUSTLINE_RESERVE_COST_XLM} XLM
-                            </Text>
-                          )}
-                        </Pressable>
-                      ) : (
-                        <Text style={styles.refusal}>
-                          Move the balance out first to reclaim the reserve
-                        </Text>
-                      )}
-                    </View>
-                  ) : null}
-                </View>
-              );
-            })
-          )}
-        </View>
-      </View>
-    );
   };
 
+  const { it } = shown;
   return (
-    <ScreenScaffold
-      eyebrow="TRUSTLINES"
-      title="Assets"
-      description="Which assets this wallet can hold, and the XLM each one locks."
+    <Screen
       testID="assets-screen"
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
+      head={<Head title="Coins" />}
+      refresh={
+        <RefreshControl
+          refreshing={pulled}
+          onRefresh={() => {
+            setPulled(true);
+            void load().finally(() => setPulled(false));
+          }}
+          colors={[page.onButton]}
+          progressBackgroundColor={page.button}
+          tintColor={page.text}
+        />
       }
     >
-      {renderBody()}
-    </ScreenScaffold>
+      <View style={styles.page}>
+        <Text>{`XLM is always there. For every other coin Stellar keeps ${ASIDE} of yours aside, and gives it back when you take the coin off.`}</Text>
+        {said ? (
+          <Note tone="good" style={styles.said} testID="assets-said">
+            {said}
+          </Note>
+        ) : null}
+        {state.is === 'reading' ? (
+          <Reading testID="assets-loading-state">
+            <Shape width="40%" height={40} />
+            <Shape height={56} />
+            <Shape height={56} />
+            <Shape height={56} />
+          </Reading>
+        ) : state.is === 'none' ? (
+          <Words muted>There is no wallet on this phone yet.</Words>
+        ) : state.is === 'failed' ? (
+          <Trouble
+            again={() => {
+              setState({ is: 'reading' });
+              void load();
+            }}
+          >
+            {state.why}
+          </Trouble>
+        ) : (
+          <>
+            {state.free === null ? null : (
+              <>
+                <Words as="label" style={styles.free}>
+                  Free to use
+                </Words>
+                <Figure size={64} unit="XLM" testID="assets-free">
+                  {rounded(state.free)}
+                </Figure>
+              </>
+            )}
+
+            <Group>In this wallet</Group>
+            {state.held.length === 0 ? (
+              <Words muted>Only XLM so far.</Words>
+            ) : (
+              state.held.map((coin, i) => {
+                const known = verifiedAsset(coin.code, coin.issuer, network);
+                const blend = isBlendTestUsdc(coin.code, coin.issuer, network);
+                return (
+                  <Row
+                    key={keyOf(coin)}
+                    first={i === 0}
+                    left={known || blend ? <Coin code={coin.code} /> : undefined}
+                    name={blend ? BLEND_TEST_USDC_LABEL : coin.code}
+                    detail={known ? `From ${known.issuerName}` : blend ? 'Test dollars for Yield' : `Not verified by Veil, from ${short(coin.issuer)}`}
+                    sum={plain(coin.balance)}
+                    onPress={() => look({ is: 'mine', coin })}
+                    testID={`coin-${coin.code}`}
+                  />
+                );
+              })
+            )}
+
+            {!state.account ? (
+              <>
+                <Group>More coins</Group>
+                <Words muted>Bring some XLM into this wallet first. Then other coins can be added here.</Words>
+              </>
+            ) : offered.length > 0 ? (
+              <>
+                <Group>You can add</Group>
+                {offered.map((coin, i) => (
+                  <Row key={coin.code} first={i === 0} left={<Coin code={coin.code} />} name={coin.name} detail={`${coin.code}, from ${coin.issuerName}`} onPress={() => look({ is: 'add', coin })} testID={`add-${coin.code}`} />
+                ))}
+              </>
+            ) : null}
+          </>
+        )}
+      </View>
+
+      <Sheet visible={shown.visible && it?.is === 'add'} onClose={shut} held={busy} title={it?.is === 'add' ? `Add ${it.coin.code}` : ''} testID="add-sheet">
+        {it?.is === 'add' && state.is === 'ready' ? (
+          <Adding coin={it.coin} free={state.free} can={state.issuer[it.coin.code]} busy={busy} no={no} onAdd={() => void add(it.coin)} />
+        ) : null}
+      </Sheet>
+      <Sheet visible={shown.visible && it?.is === 'mine'} onClose={shut} held={busy} title={it?.is === 'mine' ? it.coin.code : ''} testID="coin-sheet">
+        {it?.is === 'mine' && state.is === 'ready' ? (
+          <Mine coin={it.coin} worth={network === 'testnet' ? null : usdValue(it.coin.balance, state.prices[keyOf(it.coin)] ?? null)} known={verifiedAsset(it.coin.code, it.coin.issuer, network)} can={state.issuer[it.coin.code]} busy={busy} no={no} onOff={() => void takeOff(it.coin)} />
+        ) : null}
+      </Sheet>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    body: { gap: 20, paddingBottom: 24 },
-    skeletonText: { flexShrink: 1, gap: 5 },
-    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
-    // placeholder to almost nothing. This still reads as a placeholder but is
-    // visible in both themes.
-    skeletonFill: { backgroundColor: colors.borderStrong },
-    muted: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 13.5,
-      lineHeight: 20,
-    },
+function Adding({ coin, free, can, busy, no, onAdd }: { coin: RegisteredAsset; free: bigint | null; can: string | null; busy: boolean; no: string | null; onAdd: () => void }) {
+  const after = free === null ? null : calculateSpendableAfterTrustline(formatUnits(free), 1);
+  return (
+    <>
+      <Line first name="What it is" value={coin.name} />
+      <Line name="Who makes it" value={coin.homeDomain ? `${coin.issuerName}, ${coin.homeDomain}` : coin.issuerName} />
+      <Line name="Kept aside, comes back" value={ASIDE} />
+      {after ? <Line name="Free to use after that" value={`${after.projectedSpendable} XLM`} testID="assets-after" /> : null}
+      {can ? <Words as="detail" style={styles.can}>{can}</Words> : null}
+      <View style={styles.room} />
+      {no ? <Note tone="bad" style={styles.no}>{no}</Note> : null}
+      <Button label={busy ? `Adding ${coin.code}` : `Add ${coin.code}`} busy={busy} onPress={onAdd} testID="add-confirm" />
+    </>
+  );
+}
 
-    errorBox: { gap: 12, paddingTop: 8 },
-    errorText: {
-      color: colors.danger,
-      fontFamily: fontFamily.body,
-      fontSize: 13.5,
-      lineHeight: 20,
-    },
-    retry: {
-      alignSelf: 'flex-start',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 999,
-      paddingHorizontal: 18,
-      paddingVertical: 9,
-    },
-    retryText: {
-      color: colors.accent,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 13,
-    },
+function Mine({ coin, worth, known, can, busy, no, onOff }: { coin: HeldAsset; worth: number | null; known: RegisteredAsset | null; can: string | null; busy: boolean; no: string | null; onOff: () => void }) {
+  const empty = Number(coin.balance) === 0;
+  return (
+    <>
+      <Figure size={96} unit={coin.code}>
+        {plain(coin.balance)}
+      </Figure>
+      {worth !== null && !empty ? <Line first name="Worth about" value={formatUsd(worth)} /> : null}
+      <Line name="Who makes it" value={known ? known.issuerName : 'Not verified by Veil'} />
+      <Line name="Kept aside for it" value={ASIDE} />
+      <Words as="label" muted style={styles.address}>
+        The address it is issued from
+      </Words>
+      <Address label="The issuer's address">{coin.issuer}</Address>
+      {known && can ? <Words as="detail" style={styles.can}>{can}</Words> : null}
+      <View style={styles.room} />
+      {no ? <Note tone="bad" style={styles.no}>{no}</Note> : null}
+      {/* Only what the registry knows can be taken off, because its issuer has to be certain. */}
+      {!known ? null : empty ? (
+        <Button label={busy ? 'Taking it off' : `Take it off, ${ASIDE} comes back`} busy={busy} onPress={onOff} testID="coin-off" />
+      ) : (
+        <Words as="detail" muted>{`To take ${coin.code} off this wallet, send or swap all of it first.`}</Words>
+      )}
+    </>
+  );
+}
 
-    reserveCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 18,
-      padding: 16,
-      gap: 6,
-    },
-    eyebrow: {
-      color: colors.accent,
-      fontFamily: fontFamily.accent,
-      fontSize: 10,
-      letterSpacing: 0.8,
-    },
-    reserveValue: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.address,
-      fontSize: 22,
-    },
-    reserveHint: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 12.5,
-      lineHeight: 19,
-    },
-
-    notice: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 20,
-    },
-    noticeError: { color: colors.danger },
-
-    section: { gap: 12 },
-    sectionTitle: {
-      color: colors.accent,
-      fontFamily: fontFamily.accent,
-      fontSize: 11,
-      letterSpacing: 0.8,
-      textTransform: 'uppercase',
-    },
-
-    offer: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 18,
-      padding: 16,
-      gap: 8,
-    },
-    offerHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    offerText: { flexShrink: 1 },
-    offerCode: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 15,
-    },
-    offerName: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 12.5,
-      marginTop: 1,
-    },
-    offerMeta: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-      lineHeight: 18,
-    },
-    offerWarn: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-      lineHeight: 18,
-    },
-    enable: {
-      marginTop: 4,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.accent,
-      borderRadius: 999,
-      paddingVertical: 11,
-    },
-    enableText: {
-      color: colors.onAccent,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 14,
-    },
-
-    assetCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 18,
-      padding: 14,
-      gap: 10,
-    },
-    trustlineFooter: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      flexWrap: 'wrap',
-      gap: 8,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: colors.border,
-      paddingTop: 10,
-    },
-    reserveTag: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.address,
-      fontSize: 11.5,
-    },
-    remove: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.danger,
-      borderRadius: 999,
-      paddingHorizontal: 14,
-      paddingVertical: 7,
-    },
-    removeText: {
-      color: colors.danger,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 12,
-    },
-    refusal: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.body,
-      fontSize: 11.5,
-      flexShrink: 1,
-    },
-    pressed: { opacity: 0.6 },
-  });
+const styles = StyleSheet.create({
+  page: { paddingHorizontal: 16 },
+  said: { marginVertical: 10 },
+  free: { marginTop: 12 },
+  can: { marginTop: 12 },
+  room: { height: 20 },
+  no: { marginBottom: 12 },
+  address: { marginTop: 14, marginBottom: 6, fontFamily: 'Inter_400Regular' },
+});

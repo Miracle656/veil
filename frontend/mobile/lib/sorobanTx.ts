@@ -4,6 +4,12 @@ import { Horizon, Transaction, TransactionBuilder, Keypair, rpc as SorobanRpc } 
 import './polyfills';
 import { assertRoundTrips, simulationErrorMessage } from './simulationError';
 import { inclusionFee } from './fees';
+import { submitClassic as postClassic } from '../shared/lib/submitClassic';
+import { LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed, withTimeLimit } from '../shared/lib/txUnconfirmed';
+import { applyTxDeadline } from '../shared/lib/txValidity';
+
+/** Told just before it is sent: from then on it may go through. Throws to stop it there. */
+type OnSending = (sent: { hash: string; until: number | null }) => void;
 
 /**
  * Sign and submit a classic (non-Soroban) transaction through Horizon.
@@ -19,6 +25,8 @@ async function submitClassic(
   upstream: Transaction,
   signer: Keypair,
   horizonUrl: string,
+  check?: (tx: Transaction) => void,
+  onSending?: OnSending,
 ): Promise<string> {
   const server = new Horizon.Server(horizonUrl);
   const account = await server.loadAccount(upstream.source);
@@ -31,13 +39,12 @@ async function submitClassic(
     builder.addOperation(op);
   }
   builder.addMemo(upstream.memo);
-  builder.setTimeout(120);
+  await applyTxDeadline(builder, server);
 
   const tx = builder.build();
+  check?.(tx);
   tx.sign(signer);
-
-  const result = await server.submitTransaction(tx);
-  return (result as { hash: string }).hash;
+  return postClassic(server, tx, (hash) => onSending?.({ hash, until: Number(tx.timeBounds!.maxTime) }));
 }
 
 /**
@@ -52,7 +59,11 @@ async function submitClassic(
  * transaction: fresh sequence from the SAME RPC that will receive it, our
  * network-aware inclusion bid, and resources re-simulated from scratch.
  *
- * Resolves with the transaction hash once the network reports success.
+ * `check` is given the transaction as it will be signed, and throws to stop it there.
+ *
+ * Resolves with the transaction hash once the network reports success. Throws an
+ * UnconfirmedTransactionError, with the hash, when it was sent and nobody said what
+ * became of it: it may still go through.
  */
 export async function signAndSubmitSorobanXdr(params: {
   xdr: string;
@@ -62,6 +73,8 @@ export async function signAndSubmitSorobanXdr(params: {
   horizonUrl: string;
   /** What this is, for error messages. Defaults to the first caller, a swap. */
   flow?: string;
+  check?: (tx: Transaction) => void;
+  onSending?: OnSending;
 }): Promise<string> {
   const flow = params.flow ?? 'Swap';
   const rpc = new SorobanRpc.Server(params.rpcUrl);
@@ -88,7 +101,7 @@ export async function signAndSubmitSorobanXdr(params: {
       op.type === 'restoreFootprint',
   );
   if (!isSoroban) {
-    return submitClassic(upstream, signer, params.horizonUrl);
+    return submitClassic(upstream, signer, params.horizonUrl, params.check, params.onSending);
   }
 
   const source = await rpc.getAccount(upstream.source);
@@ -101,7 +114,7 @@ export async function signAndSubmitSorobanXdr(params: {
   for (const op of upstream.toEnvelope().v1().tx().operations()) {
     builder.addOperation(op);
   }
-  builder.setTimeout(120);
+  await applyTxDeadline(builder, new Horizon.Server(params.horizonUrl));
   const built = builder.build();
 
   // The footprint and resource fees have to be assembled before submit; the
@@ -123,25 +136,35 @@ export async function signAndSubmitSorobanXdr(params: {
   }
 
   const assembled = SorobanRpc.assembleTransaction(built, sim).build();
+  params.check?.(assembled);
   assembled.sign(signer);
+  const hash = assembled.hash().toString('hex');
+  const until = Number(assembled.timeBounds!.maxTime);
+  params.onSending?.({ hash, until });
 
-  const sendResult = await rpc.sendTransaction(assembled);
-  if (sendResult.status === 'ERROR') {
+  const lost = () => new UnconfirmedTransactionError('Transaction timed out — check its status manually', hash, until);
+  const sendResult = await withTimeLimit(rpc.sendTransaction(assembled), SEND_LIMIT_MS).catch(() => {
+    throw lost();
+  });
+  // A used sequence number can be this very transaction, taken by another node.
+  const mayBeIn = sendResult.status === 'ERROR' && sequenceUsed(sendResult);
+  if (sendResult.status === 'ERROR' && !mayBeIn) {
     throw new Error(
       rejectionFromResult(sendResult.errorResult)
     );
   }
 
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    const result = await rpc.getTransaction(sendResult.hash);
-    if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
+  for (let attempt = 0; attempt < (mayBeIn ? SEQUENCE_USED_POLLS : 30); attempt += 1) {
+    // A look that failed is not an answer: ask again.
+    const result = await withTimeLimit(rpc.getTransaction(hash), LOOK_LIMIT_MS).catch(() => null);
+    if (result && result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
         throw new Error(`Transaction failed: ${result.status}`);
       }
-      return sendResult.hash;
+      return hash;
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
 
-  throw new Error('Transaction timed out — check its status manually');
+  throw lost();
 }

@@ -37,7 +37,12 @@ def rustTargets = [
   [abi: 'arm64-v8a', triple: 'aarch64-linux-android'],
   [abi: 'armeabi-v7a', triple: 'armv7-linux-androideabi'],
   [abi: 'x86_64', triple: 'x86_64-linux-android'],
-]
+].findAll { target ->
+  // Only for the processors the app itself is built for (gradle.properties, or
+  // -PreactNativeArchitectures). Anything else would be compiled and thrown away.
+  def wanted = (findProperty('reactNativeArchitectures') ?: '').toString().tokenize(',')*.trim()
+  wanted.isEmpty() || wanted.contains(target.abi)
+}
 
 // Toolchain probe at configuration time. If cargo is missing (a bare gradle
 // run on a machine without Rust) the Rust tasks skip with a warning.

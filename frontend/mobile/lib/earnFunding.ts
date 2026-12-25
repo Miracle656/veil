@@ -79,15 +79,16 @@ export async function loadEarnBalances(code: EarnAsset): Promise<EarnBalances> {
 
 /**
  * Make sure the spending account holds `amount` of `code`, moving the
- * difference from the smart wallet when it does not. Throws with a message a
- * user can act on when the wallet as a whole is short.
+ * difference from the smart wallet when it does not. Gives the hash of the move,
+ * or null when none was needed. Throws with a message a user can act on when the
+ * wallet as a whole is short.
  */
 export async function fundDeposit(params: {
   code: EarnAsset;
   amount: number;
   deploy: DeployFn;
   onMoving?: () => void;
-}): Promise<void> {
+}): Promise<string | null> {
   const { code, amount } = params;
   let balances = await loadEarnBalances(code);
 
@@ -99,7 +100,7 @@ export async function fundDeposit(params: {
   }
 
   const plan = planDeposit({ amount, inSpending: balances.inSpending, inWallet: balances.inWallet });
-  if (plan.kind === 'ready') return;
+  if (plan.kind === 'ready') return null;
   if (plan.kind === 'short') {
     throw new Error(`Your wallet has ${plan.available} ${code} available to deposit.`);
   }
@@ -112,17 +113,17 @@ export async function fundDeposit(params: {
   await deployWalletIfNeeded(params.deploy, wallet);
 
   params.onMoving?.();
-  await sendAssetFromContract(wallet, feePayer, plan.amount, code === 'USDC' ? usdcAsset() : undefined);
+  const hash = await sendAssetFromContract(wallet, feePayer, plan.amount, code === 'USDC' ? usdcAsset() : undefined);
 
   // Confirmed on Soroban; Horizon, which the deposit's balance checks read,
-  // can lag a few seconds behind.
+  // can lag a few seconds behind. Not all of it shows as XLM: this account paid
+  // the network for the move. And when it does not show at all, it moved all the same.
+  const most = balances.inSpending + Number(plan.amount) / 2;
   for (let i = 0; i < 10; i++) {
-    if ((await loadEarnBalances(code)).inSpending >= amount) return;
+    if ((await loadEarnBalances(code)).inSpending > most) break;
     await new Promise((r) => setTimeout(r, 1500));
   }
-  throw new Error(
-    `The ${code} moved from your wallet but has not shown up yet. Wait a moment and deposit again — it will not be moved twice.`,
-  );
+  return hash;
 }
 
 /** Stellar's SAC id for an Earn asset on the active network. */

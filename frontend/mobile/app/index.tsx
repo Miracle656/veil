@@ -1,14 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef } from "react";
 import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-import { useTheme } from "../hooks/useTheme";
-import type { ThemeColors } from "../lib/theme";
-import { fontFamily } from "../theme/typography";
-import { VeilLogo } from "../components/VeilLogo";
+import { OpeningGround } from "../components/OpeningGround";
 import { getPendingClaimResumeRoute } from "../lib/claimFlow";
+import { noteBusy } from "../lib/whatsNew";
 import { getWalletAddress, getSignerSecret, getPasskeyId } from "../lib/walletStore";
+import { toTheWalletThereIs } from "../lib/whichWallet";
 
 // Whether the intro has been seen is presentation state, not a secret, so it
 // lives in AsyncStorage. The wallet address itself is read through walletStore,
@@ -43,40 +41,27 @@ async function readEntryState(
 }
 
 /**
- * App entry — the splash (design "4a"). The Drape mark breathes on near-black
- * while the wallet state is read, then routes to the dashboard (wallet exists)
- * or the welcome landing (no wallet yet).
+ * App entry. Reads the wallet state and goes to the dashboard (a wallet
+ * exists) or to the welcome screen (no wallet yet). It lies under the opening
+ * screen (components/BrandSplash.tsx) and shows the same mark in the same
+ * place, so a slow read looks like the same picture held a little longer.
  */
 export default function Index() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   const navigated = useRef(false);
-  const [, setLoading] = useState(true);
-
-  // Slow breathing pulse on the mark while we resolve entry state.
-  const breathe = useRef(new Animated.Value(0.35)).current;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(breathe, { toValue: 1, duration: 950, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(breathe, { toValue: 0.35, duration: 950, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [breathe]);
 
   useEffect(() => {
     (async () => {
       try {
-        const [entry, pendingClaimRoute] = await Promise.all([
-          readEntryState(),
-          getPendingClaimResumeRoute().catch(() => null),
-        ]);
+        const pendingClaimRoute = await getPendingClaimResumeRoute().catch(() => null);
+        // Somebody whose only wallet is for the other money opens on that one, and not on
+        // Welcome as if there were none. A claim may be for a wallet that is yet to be made.
+        if (!pendingClaimRoute) await toTheWalletThereIs().catch(() => undefined);
+        const entry = await readEntryState();
         if (navigated.current) return;
         navigated.current = true;
         if (pendingClaimRoute) {
+          noteBusy();
           router.replace(pendingClaimRoute as never);
           return;
         }
@@ -85,46 +70,9 @@ export default function Index() {
         if (navigated.current) return;
         navigated.current = true;
         router.replace("/welcome");
-      } finally {
-        setLoading(false);
       }
     })();
   }, [router]);
 
-  return (
-    <View style={styles.container}>
-      <Animated.View style={[styles.mark, { opacity: breathe }]}>
-        <VeilLogo size={96} color={colors.accent} />
-      </Animated.View>
-      <Text style={styles.wordmark}>VEIL</Text>
-      <Text style={styles.status}>Securing your session…</Text>
-    </View>
-  );
+  return <OpeningGround />;
 }
-
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: colors.background,
-    },
-    mark: {
-      marginBottom: 4,
-    },
-    wordmark: {
-      fontFamily: fontFamily.accent,
-      fontSize: 30,
-      letterSpacing: 2.4,
-      color: colors.accent,
-      marginTop: 24,
-    },
-    status: {
-      position: "absolute",
-      bottom: 64,
-      fontFamily: fontFamily.address,
-      fontSize: 12,
-      color: colors.textFaint,
-    },
-  });

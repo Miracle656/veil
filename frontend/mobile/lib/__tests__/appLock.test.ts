@@ -27,7 +27,6 @@ import type { AppStateStatus } from 'react-native';
 type AppLockModule = typeof import('../appLock');
 
 const TIMEOUT_KEY = 'veil_idle_lock_minutes';
-const BIOMETRICS_KEY = 'veil_lock_require_biometrics';
 
 const MINUTE = 60_000;
 
@@ -77,10 +76,10 @@ afterEach(() => {
 });
 
 describe('settings', () => {
-  it('defaults to a 5-minute timeout with biometrics off', async () => {
+  it('defaults to a 5-minute timeout', async () => {
     const appLock = await loadAppLock();
 
-    expect(appLock.getLockSettings()).toEqual({ timeout: 5, requireBiometrics: false });
+    expect(appLock.getLockSettings()).toEqual({ timeout: 5 });
     expect(appLock.isLockSettingsHydrated()).toBe(true);
   });
 
@@ -89,13 +88,6 @@ describe('settings', () => {
     const appLock = await loadAppLock();
 
     expect(appLock.getLockSettings().timeout).toBe(30);
-  });
-
-  it('reads a persisted biometric requirement', async () => {
-    mockStorage.set(BIOMETRICS_KEY, 'true');
-    const appLock = await loadAppLock();
-
-    expect(appLock.getLockSettings().requireBiometrics).toBe(true);
   });
 
   it('falls back to the default for an unusable stored timeout', async () => {
@@ -110,7 +102,7 @@ describe('settings', () => {
     mockReadError = new Error('storage unavailable');
     const appLock = await loadAppLock();
 
-    expect(appLock.getLockSettings()).toEqual({ timeout: 5, requireBiometrics: false });
+    expect(appLock.getLockSettings()).toEqual({ timeout: 5 });
     expect(appLock.isLockSettingsHydrated()).toBe(true);
   });
 
@@ -123,20 +115,7 @@ describe('settings', () => {
     expect(appLock.getLockSettings().timeout).toBe(15);
     expect(mockStorage.get(TIMEOUT_KEY)).toBe('15');
 
-    await appLock.setRequireBiometrics(true);
-    expect(appLock.getLockSettings().requireBiometrics).toBe(true);
-    expect(mockStorage.get(BIOMETRICS_KEY)).toBe('true');
-
-    expect(listener).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps the other setting intact when one changes', async () => {
-    const appLock = await loadAppLock();
-
-    await appLock.setRequireBiometrics(true);
-    await appLock.setLockTimeout('never');
-
-    expect(appLock.getLockSettings()).toEqual({ timeout: 'never', requireBiometrics: true });
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it('rejects a timeout that is not on offer', async () => {
@@ -165,8 +144,8 @@ describe('settings', () => {
       appLock.hydrateLockSettings(),
     ]);
 
-    // One read per key at import, and no more however many callers ask.
-    expect(storage.getItem).toHaveBeenCalledTimes(2);
+    // One read at import, and no more however many callers ask.
+    expect(storage.getItem).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -404,5 +383,44 @@ describe('createIdleWatcher', () => {
 
     expect(appState.listenerCount()).toBe(1);
     watcher.stop();
+  });
+});
+
+describe('using the app', () => {
+  it('a touch anywhere starts the countdown again', async () => {
+    const appLock = await loadAppLock();
+    const clock = fakeClock();
+    const onLock = jest.fn();
+    const watcher = appLock.createIdleWatcher({
+      onLock,
+      now: clock.now,
+      subscribeToAppState: fakeAppState().subscribe,
+    });
+    watcher.start();
+
+    for (let i = 0; i < 3; i += 1) {
+      clock.advance(4 * MINUTE);
+      appLock.noteTouch();
+    }
+    expect(onLock).not.toHaveBeenCalled();
+
+    clock.advance(5 * MINUTE);
+    expect(onLock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a touch means nothing to a watcher that was stopped', async () => {
+    const appLock = await loadAppLock();
+    const clock = fakeClock();
+    const onLock = jest.fn();
+    const watcher = appLock.createIdleWatcher({
+      onLock,
+      now: clock.now,
+      subscribeToAppState: fakeAppState().subscribe,
+    });
+    watcher.start();
+    watcher.stop();
+    appLock.noteTouch();
+    clock.advance(60 * MINUTE);
+    expect(onLock).not.toHaveBeenCalled();
   });
 });

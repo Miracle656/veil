@@ -13,14 +13,24 @@
  * cheap to fix at step two and irreversible once naira has been sent.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
+import { Search, X } from 'lucide-react'
 
-import { PageHeader } from '@/components/ui/primitives'
+import { PageHeader, Pending } from '@/components/ui/primitives'
+import { BankMark } from '@/components/BankMark'
+import { HeldInWallet } from '@/components/HeldInWallet'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { NIGERIAN_BANKS, bankName } from '@/lib/nigerianBanks'
+import { POPULAR_BANKS, bankMark, highlight } from '@/lib/bankMarks'
 import { getNetwork, getUsdcIssuer } from '@/lib/network'
+import { readContractAssetBalances } from '@/lib/contractAssets'
+import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
+import { moveAssetToSpending } from '@/lib/moveToSpending'
+import { horizonErrorMessage } from '@/lib/horizonError'
+import { passkeyErrorMessage } from '@/lib/passkeyAuth'
+import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import {
   OfframpUnavailable,
   createOrder,
@@ -74,6 +84,11 @@ function statusLabel(raw: string): string {
   return raw
 }
 
+/** A USDC figure as people read it: two decimals, grouped thousands. */
+function formatUsdc(n: number): string {
+  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
 function errorMessage(err: unknown): string {
   if (err instanceof OfframpUnavailable) {
     return `${err.message} Cash out is not available right now.`
@@ -117,6 +132,46 @@ export default function CashOutPage() {
   const [feePayer, setFeePayer] = useState<string | null>(null)
   /** null means "not known", never "zero" — the two lead to different actions. */
   const [usdcBalance, setUsdcBalance] = useState<number | null>(null)
+  // USDC held by the wallet contract. Money another app pays out lands there,
+  // and cash-out sends from the spending account, so without this a person who
+  // was just paid sees "Available 0.00" with the money one step away.
+  const [walletUsdc, setWalletUsdc] = useState<IssuedWalletAsset | null>(null)
+  const [isMoving, setIsMoving] = useState(false)
+  const [moveError, setMoveError] = useState<string | null>(null)
+  /** Bumped after a move so both balances are read again. */
+  const [balancesNonce, setBalancesNonce] = useState(0)
+
+  useEffect(() => {
+    if (!contractAddress) return
+    let active = true
+    const issuer = getUsdcIssuer()
+    readContractAssetBalances(contractAddress, [])
+      .then((held) => {
+        if (!active) return
+        setWalletUsdc(
+          movableWalletAssets(held).find((a) => a.code === 'USDC' && a.issuer === issuer) ?? null,
+        )
+      })
+      .catch(() => { /* a failed read offers nothing; it never invents a balance */ })
+    return () => { active = false }
+  }, [contractAddress, balancesNonce])
+
+  async function handleMoveFromWallet() {
+    if (!walletUsdc || !contractAddress) return
+    setIsMoving(true)
+    setMoveError(null)
+    try {
+      await moveAssetToSpending(walletUsdc, contractAddress)
+      setBalancesNonce((n) => n + 1)
+    } catch (err: unknown) {
+      // Closing the passkey prompt moved nothing; the offer simply stays.
+      if (!isPasskeyCancellation(err)) {
+        setMoveError(horizonErrorMessage(err) ?? passkeyErrorMessage(err))
+      }
+    } finally {
+      setIsMoving(false)
+    }
+  }
 
   // The refund address must be the CLASSIC account. A Veil wallet is a
   // contract, which cannot hold a trustline, so a refund sent there could never
@@ -169,16 +224,19 @@ export default function CashOutPage() {
     const horizon = getNetwork().horizonUrl.replace(/\/+$/, '')
     fetch(`${horizon}/accounts/${encodeURIComponent(feePayer)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((acct: { balances?: Array<{ asset_code?: string; balance: string }> }) => {
+      .then((acct: { balances?: Array<{ asset_code?: string; asset_issuer?: string; balance: string }> }) => {
         if (cancelled) return
-        const usdc = acct.balances?.find((b) => b.asset_code === 'USDC')
+        // The registered USDC only. Anyone can issue an asset called USDC, and
+        // a look-alike is not something the payout service will take.
+        const issuer = getUsdcIssuer()
+        const usdc = acct.balances?.find((b) => b.asset_code === 'USDC' && b.asset_issuer === issuer)
         setUsdcBalance(usdc ? Number(usdc.balance) : 0)
       })
       .catch(() => !cancelled && setUsdcBalance(null))
     return () => {
       cancelled = true
     }
-  }, [feePayer])
+  }, [feePayer, balancesNonce])
 
   const ngn = Number(amountNGN.replace(/[^0-9.]/g, ''))
   const estimatedUsdc = rate && ngn > 0 ? ngn / rate : null
@@ -315,17 +373,26 @@ export default function CashOutPage() {
   }
 
   const stepNumber = step === 'amount' ? 1 : step === 'bank' ? 2 : 3
+  // The most the spending account can cash out at today's rate, in whole naira.
+  const maxNGN = usdcBalance !== null && rate ? Math.floor(usdcBalance * rate) : null
+  // Grouped as it is typed. The figure shrinks as it grows, so a large amount
+  // stays inside the card on a phone instead of pushing it off the screen.
+  const shownAmount = amountNGN ? Number(amountNGN).toLocaleString('en-NG') : ''
+  const amountSize = shownAmount.length > 11 ? 30 : shownAmount.length > 8 ? 38 : 48
+  const searching = bankQuery.trim().length > 0
+  const statusText = (() => {
+    const label = statusLabel(status)
+    return label.charAt(0).toUpperCase() + label.slice(1)
+  })()
 
   if (probed && !available) {
     return (
       <div className="wallet-shell">
-        <PageHeader eyebrow="Off-ramp" title="Cash out to bank" />
-        <main style={{ padding: '0 1.5rem 3rem', maxWidth: 620 }}>
-          <div style={panel}>
-            <p style={{ margin: 0, color: 'var(--off-white)', fontWeight: 600 }}>
-              Cash out is not available right now.
-            </p>
-            <p style={{ margin: '0.5rem 0 0', color: 'rgba(246,247,248,0.6)', fontSize: '0.875rem', lineHeight: 1.6 }}>
+        <main className="wallet-main wallet-main--wide">
+          <PageHeader title="Cash out to bank" />
+          <div className="vw-panel vw-cashout-card" style={{ marginTop: 20, maxWidth: 640 }}>
+            <p className="vw-cashout-strong">Cash out is not available right now.</p>
+            <p className="vw-cashout-muted" style={{ marginTop: 6 }}>
               The service that converts USDC to naira is not responding. Nothing has been sent and
               no order was created. Your balance is untouched.
             </p>
@@ -337,507 +404,411 @@ export default function CashOutPage() {
 
   return (
     <div className="wallet-shell">
-      <PageHeader
-        eyebrow="Off-ramp"
-        title="Cash out to bank"
-      />
+      <main className="wallet-main wallet-main--wide">
+        <PageHeader title="Cash out to bank" />
 
-      <main style={{ padding: '0 1.5rem 3rem' }}>
-       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 300px', gap: '1.5rem', alignItems: 'start' }} className="cashout-grid">
-        <div style={{ ...panel, padding: '1.5rem' }}>
-        {/* Three segments, filled to the step reached. */}
-        {step !== 'done' && (
-          <div style={{ marginBottom: '1.75rem' }}>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {[1, 2, 3].map((n) => (
-                <div
-                  key={n}
-                  style={{
-                    flex: 1,
-                    height: 3,
-                    borderRadius: 2,
-                    background: stepNumber >= n || step === 'deposit' ? 'var(--gold)' : 'rgba(255,255,255,0.1)',
-                  }}
-                />
-              ))}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
-              {['AMOUNT', 'BANK ACCOUNT', 'CONFIRM'].map((l) => (
-                <span key={l} style={eyebrow}>
-                  {l}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div style={{ ...panel, borderColor: 'var(--danger, #E06A5B)', marginBottom: '1.25rem' }}>
-            <p style={{ margin: 0, fontSize: '0.875rem', lineHeight: 1.6 }}>{error}</p>
-          </div>
-        )}
-
-        {step === 'amount' && (
-          <>
-            <p style={eyebrow}>THEY RECEIVE</p>
-
-            {/* The amount is the subject of the screen, so it gets its own
-                surface and the centre of it. */}
-            <div style={{ ...inset, marginTop: 10, textAlign: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: 2 }}>
-                <span style={{ fontSize: '2rem', color: 'rgba(246,247,248,0.45)', fontWeight: 500 }}>₦</span>
-                <input
-                  value={amountNGN}
-                  onChange={(e) => setAmountNGN(e.target.value.replace(/[^0-9]/g, ''))}
-                  inputMode="numeric"
-                  placeholder="0"
-                  aria-label="Amount in naira"
-                  size={Math.max(1, amountNGN.length || 1)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    outline: 'none',
-                    color: 'var(--off-white)',
-                    fontSize: '3rem',
-                    fontWeight: 600,
-                    letterSpacing: '-0.02em',
-                    padding: 0,
-                    minWidth: '1ch',
-                  }}
-                />
-              </div>
-              <p style={{ margin: '0.5rem 0 0', color: 'rgba(246,247,248,0.5)', fontSize: '0.8125rem' }}>
-                {rate === null
-                  ? rateError
-                    ? 'Rate unavailable right now.'
-                    : 'Fetching the current rate…'
-                  : `You send ≈ ${estimatedUsdc ? estimatedUsdc.toFixed(2) : '0.00'} USDC @ ₦${rate.toLocaleString('en-NG')}`}
-              </p>
-
-              {/* The balance gets its own line. Sharing a row with four chips
-                  forced a wrap that dropped the last one onto a line of its
-                  own, which reads as a broken layout rather than a fourth
-                  option. */}
-              <p style={{ margin: '1.25rem 0 0', fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)' }}>
-                {usdcBalance === null ? 'Balance unknown' : `Available ${usdcBalance.toFixed(2)} USDC`}
-              </p>
-
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                  marginTop: '0.625rem',
-                }}
-              >
-                {QUICK_AMOUNTS.map((v) => (
-                  <button
-                    key={v}
-                    onClick={() => setAmountNGN(String(v))}
-                    style={{
-                      ...chip,
-                      borderColor: ngn === v ? 'rgba(253,218,36,0.5)' : 'rgba(255,255,255,0.1)',
-                      background: ngn === v ? 'rgba(253,218,36,0.1)' : 'rgba(255,255,255,0.04)',
-                      color: ngn === v ? 'var(--gold)' : 'var(--off-white)',
-                    }}
-                  >
-                    ₦{v.toLocaleString('en-NG')}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div style={{ ...panel, marginTop: '1.5rem', display: 'flex', gap: 12 }}>
-              <span style={{ color: 'var(--gold)', fontWeight: 600 }}>i</span>
-              <p style={{ margin: 0, fontSize: '0.8125rem', lineHeight: 1.6, color: 'rgba(246,247,248,0.65)' }}>
-                The rate is locked for 10 minutes once the order is created. Your USDC keeps earning
-                until it leaves.
-              </p>
-            </div>
-
-            <button
-              onClick={() => { setIdempotencyKey(null); setStep('bank') }}
-              disabled={!(ngn > 0) || rate === null}
-              style={ngn > 0 && rate !== null ? { ...primary, marginTop: '1.75rem' } : { ...primaryOff, marginTop: '1.75rem' }}
-            >
-              Continue
-            </button>
-          </>
-        )}
-
-        {step === 'bank' && (
-          <>
-            <p style={eyebrow}>ACCOUNT NUMBER</p>
-            <input
-              value={accountNumber}
-              onChange={(e) => {
-                setAccountNumber(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))
-                clearVerification()
-              }}
-              inputMode="numeric"
-              placeholder="0000000000"
-              aria-label="Account number"
-              style={field}
-            />
-
-            <p style={{ ...eyebrow, marginTop: '1.5rem' }}>BANK</p>
-            {bankCode ? (
-              // Once a bank is chosen the others are noise, and leaving them up
-              // reads as "still choosing".
-              <div style={{ ...row, justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--off-white)' }}>{bankName(bankCode)}</span>
-                <button
-                  onClick={() => {
-                    setBankCode('')
-                    setBankQuery('')
-                    clearVerification()
-                  }}
-                  style={linkBtn}
-                >
-                  Change
-                </button>
-              </div>
-            ) : (
-              <>
-                <input
-                  value={bankQuery}
-                  onChange={(e) => setBankQuery(e.target.value)}
-                  placeholder="Search banks"
-                  aria-label="Search banks"
-                  style={field}
-                />
-                <div style={{ marginTop: 8, maxHeight: 260, overflowY: 'auto' }}>
-                  {filteredBanks.map((b, i) => (
-                    <button
-                      key={b.code}
-                      onClick={() => setBankCode(b.code)}
-                      style={{
-                        ...row,
-                        width: '100%',
-                        textAlign: 'left',
-                        borderTop: i > 0 ? '1px solid rgba(255,255,255,0.06)' : 'none',
-                      }}
+        <div className="vw-split vw-split--main-first">
+          <section className="vw-split__main" aria-label="Cash out">
+            <div className="vw-panel vw-cashout-card">
+              {/* Three segments, filled to the step reached. */}
+              {step !== 'done' && (
+                <ol className="vw-steps">
+                  {['Amount', 'Bank account', 'Confirm'].map((label, i) => (
+                    <li
+                      key={label}
+                      className={stepNumber >= i + 1 || step === 'deposit' ? 'is-reached' : undefined}
+                      aria-current={stepNumber === i + 1 && step !== 'deposit' ? 'step' : undefined}
                     >
-                      {b.name}
-                    </button>
+                      {label}
+                    </li>
                   ))}
+                </ol>
+              )}
+
+              {error && (
+                <div className="vw-cashout-error" role="alert">
+                  {error}
                 </div>
-              </>
-            )}
+              )}
 
-            {verified ? (
-              <div style={{ ...panel, marginTop: '1.25rem', borderColor: 'rgba(0,167,181,0.4)' }}>
-                <p style={{ ...eyebrow, color: 'var(--teal, #00A7B5)' }}>ACCOUNT VERIFIED</p>
-                <p style={{ margin: '4px 0 0', fontWeight: 600, letterSpacing: '0.02em' }}>
-                  {verified.accountName.toUpperCase()}
-                </p>
-                <p style={{ margin: '2px 0 0', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)' }}>
-                  Verified with {verified.bankName || bankName(verified.bankCode)}
-                </p>
-              </div>
-            ) : busy ? (
-              <div style={{ ...panel, marginTop: '1.25rem' }}>
-                <p style={eyebrow}>CHECKING</p>
-                <p style={{ margin: '4px 0 0', fontSize: '0.875rem', color: 'rgba(246,247,248,0.6)' }}>
-                  Asking the bank who owns this account…
-                </p>
-              </div>
-            ) : null}
+              {step === 'amount' && (
+                <>
+                  <label className="vw-label" htmlFor="cashout-amount">They receive</label>
+                  <div className="vw-cashout-amount">
+                    <span className="vw-cashout-amount__cur" aria-hidden="true">₦</span>
+                    <input
+                      id="cashout-amount"
+                      className="vw-cashout-amount__input"
+                      style={{ fontSize: amountSize }}
+                      value={shownAmount}
+                      onChange={(e) => setAmountNGN(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder="0"
+                      aria-label="Amount in naira"
+                    />
+                  </div>
+                  <p className="vw-cashout-muted">
+                    {rate === null
+                      ? rateError
+                        ? 'Rate unavailable right now.'
+                        : <Pending width="17em" label="Fetching the current rate" />
+                      : `You send about ${estimatedUsdc ? formatUsdc(estimatedUsdc) : '0.00'} USDC · ₦${rate.toLocaleString('en-NG')} per USDC`}
+                  </p>
 
-            <div style={{ display: 'flex', gap: 10, marginTop: '1.75rem' }}>
-              <button onClick={() => { setIdempotencyKey(null); setStep('amount') }} style={secondary}>
-                Back
-              </button>
-              <button
-                onClick={() => setStep('review')}
-                disabled={!verified}
-                style={verified ? { ...primary, flex: 1 } : { ...primaryOff, flex: 1 }}
-              >
-                Continue
-              </button>
-            </div>
-          </>
-        )}
+                  <div className="vw-cashout-chips">
+                    {QUICK_AMOUNTS.map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        className="vw-chip"
+                        aria-pressed={ngn === v}
+                        onClick={() => setAmountNGN(String(v))}
+                      >
+                        ₦{v.toLocaleString('en-NG')}
+                      </button>
+                    ))}
+                    {maxNGN !== null && maxNGN > 0 && (
+                      <button
+                        type="button"
+                        className="vw-chip"
+                        aria-pressed={ngn === maxNGN}
+                        onClick={() => setAmountNGN(String(maxNGN))}
+                      >
+                        Max · ₦{maxNGN.toLocaleString('en-NG')}
+                      </button>
+                    )}
+                  </div>
+                  <p className="vw-cashout-muted">
+                    {usdcBalance === null
+                      ? 'Balance unknown'
+                      : `${formatUsdc(usdcBalance)} USDC available in your spending account`}
+                  </p>
 
-        {step === 'review' && verified && (
-          <>
-            <div style={panel}>
-              <p style={eyebrow}>THEY RECEIVE</p>
-              <p style={{ margin: '4px 0 0', fontSize: '2rem', fontWeight: 600 }}>
-                ₦{ngn.toLocaleString('en-NG')}
-              </p>
-              <p style={{ margin: '4px 0 0', fontSize: '0.875rem', color: 'rgba(246,247,248,0.55)' }}>
-                You send ≈ {estimatedUsdc ? estimatedUsdc.toFixed(2) : '—'} USDC
-              </p>
-            </div>
+                  {walletUsdc && contractAddress && (
+                    <div className="vw-cashout-move">
+                      <HeldInWallet asset={walletUsdc} wallet={contractAddress} to="cash it out" moving={isMoving} error={moveError} onMove={() => void handleMoveFromWallet()} />
+                    </div>
+                  )}
 
-            <div style={{ ...panel, marginTop: '1rem', display: 'grid', gap: 10 }}>
-              <DetailRow label="Name" value={verified.accountName.toUpperCase()} />
-              <DetailRow label="Bank" value={verified.bankName || bankName(verified.bankCode)} />
-              <DetailRow label="Account" value={verified.accountNumber} />
-              <DetailRow label="Rate" value={rate ? `₦${rate.toLocaleString('en-NG')} / USDC` : '—'} />
-            </div>
+                  <p className="vw-cashout-note">
+                    The rate is locked for 10 minutes once the order is created.
+                  </p>
 
-            <div style={{ display: 'flex', gap: 10, marginTop: '1.75rem' }}>
-              <button onClick={() => { setIdempotencyKey(null); setStep('bank') }} style={secondary} disabled={busy}>
-                Back
-              </button>
-              <button onClick={handleCreateOrder} disabled={busy} style={{ ...primary, flex: 1 }}>
-                {busy ? 'Creating order…' : 'Create order'}
-              </button>
-            </div>
-          </>
-        )}
+                  <button
+                    type="button"
+                    className="vw-cta"
+                    style={{ marginTop: 22 }}
+                    onClick={() => { setIdempotencyKey(null); setStep('bank') }}
+                    disabled={!(ngn > 0) || rate === null}
+                  >
+                    Continue
+                  </button>
+                </>
+              )}
 
-        {step === 'deposit' && order && (
-          <>
-            <div style={panel}>
-              <p style={eyebrow}>SEND EXACTLY</p>
-              <p style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 600 }}>
-                {order.amountStableCoin} USDC
-              </p>
-              <p style={{ margin: '4px 0 0', fontSize: '0.875rem', color: 'rgba(246,247,248,0.55)' }}>
-                to receive ≈ ₦{order.amountNGN.toLocaleString('en-NG')}
-              </p>
-            </div>
+              {step === 'bank' && (
+                <>
+                  <div className="vw-cashout-field">
+                    <div className="vw-cashout-field__head">
+                      <label className="vw-label" htmlFor="cashout-account">Account number</label>
+                      <span className="vw-cashout-counter">{accountNumber.length} / 10</span>
+                    </div>
+                    <input
+                      id="cashout-account"
+                      className="vw-field"
+                      value={accountNumber}
+                      onChange={(e) => {
+                        setAccountNumber(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))
+                        clearVerification()
+                      }}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder="0000000000"
+                    />
+                  </div>
 
-            <div style={{ ...panel, marginTop: '1rem' }}>
-              <p style={eyebrow}>DEPOSIT ADDRESS</p>
-              <p
-                style={{
-                  margin: '6px 0 0',
-                  fontFamily: 'var(--font-mono, monospace)',
-                  fontSize: '0.8125rem',
-                  wordBreak: 'break-all',
-                  lineHeight: 1.6,
-                }}
-              >
-                {order.walletAddress}
-              </p>
-              <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
-                <button onClick={copyDepositAddress} style={secondary}>
-                  {copied ? 'Copied' : 'Copy address'}
-                </button>
-                <button
-                  onClick={() =>
-                    router.push(
-                      `/send?to=${encodeURIComponent(order.walletAddress)}&amount=${order.amountStableCoin}&asset=USDC&issuer=${getUsdcIssuer()}`,
-                    )
-                  }
-                  style={{ ...primary, flex: 1 }}
-                >
-                  Pay from wallet
-                </button>
-              </div>
-            </div>
+                  <div className="vw-cashout-field">
+                    <span className="vw-label">Bank</span>
+                    {bankCode ? (
+                      // Once a bank is chosen the others are noise, and leaving them up
+                      // reads as "still choosing".
+                      <div className="vw-bank-chosen">
+                        <span className="vw-bank-chosen__name">
+                          <BankMark code={bankCode} name={bankName(bankCode)} size={30} />
+                          {bankName(bankCode)}
+                        </span>
+                        <button
+                          type="button"
+                          className="vw-link"
+                          onClick={() => {
+                            setBankCode('')
+                            setBankQuery('')
+                            clearVerification()
+                          }}
+                        >
+                          Change
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="vw-bank-search">
+                          <Search size={16} strokeWidth={2} aria-hidden="true" />
+                          <input
+                            value={bankQuery}
+                            onChange={(e) => setBankQuery(e.target.value)}
+                            placeholder="Search banks"
+                            aria-label="Search banks"
+                            autoComplete="off"
+                          />
+                          {searching && (
+                            <button type="button" aria-label="Clear search" onClick={() => setBankQuery('')}>
+                              <X size={13} strokeWidth={2.4} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
 
-            <div style={{ ...panel, marginTop: '1rem' }}>
-              <p style={eyebrow}>STATUS</p>
-              <p style={{ margin: '4px 0 0', fontWeight: 600 }}>{statusLabel(status)}</p>
-              {secondsLeft !== null && (
-                <p style={{ margin: '4px 0 0', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)' }}>
-                  {secondsLeft > 0
-                    ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')} left to send`
-                    : 'The deposit window has closed. Any USDC sent now is refunded to your wallet.'}
-                </p>
+                        {searching ? (
+                          <div className="vw-bank-results">
+                            {filteredBanks.length > 0 ? (
+                              filteredBanks.map((b) => (
+                                <button
+                                  key={b.code}
+                                  type="button"
+                                  className="vw-bank-row"
+                                  onClick={() => {
+                                    setBankCode(b.code)
+                                    setBankQuery('')
+                                  }}
+                                >
+                                  <BankMark code={b.code} name={b.name} size={32} />
+                                  <span>
+                                    {highlight(b.name, bankQuery.trim()).map((part, i) =>
+                                      part.hit ? <strong key={i}>{part.text}</strong> : <span key={i}>{part.text}</span>,
+                                    )}
+                                  </span>
+                                </button>
+                              ))
+                            ) : (
+                              <p className="vw-cashout-muted" style={{ padding: '10px 2px' }}>
+                                No bank matches “{bankQuery.trim()}”. Try the short name, like GTBank or UBA.
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            {/* The six most people bank with are one tap; the search box
+                                finds the rest. */}
+                            <p className="vw-cashout-sub">Popular</p>
+                            <div className="vw-bank-chips">
+                              {POPULAR_BANKS.map((b) => (
+                                <button
+                                  key={b.code}
+                                  type="button"
+                                  className="vw-bank-chip"
+                                  aria-label={b.name}
+                                  onClick={() => setBankCode(b.code)}
+                                >
+                                  <BankMark code={b.code} name={b.name} size={24} />
+                                  <span>{bankMark(b.code).short ?? b.name}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* The bank's own answer. It is the one fact on this step the user
+                      did not type, and the only guard against paying a stranger. */}
+                  {verified ? (
+                    <div className="vw-cashout-verified" role="status">
+                      <span className="vw-cashout-verified__label">Account verified</span>
+                      <strong>{verified.accountName.toUpperCase()}</strong>
+                      <span className="vw-cashout-muted">
+                        Verified with {verified.bankName || bankName(verified.bankCode)}
+                      </span>
+                    </div>
+                  ) : busy ? (
+                    <div className="vw-cashout-verified vw-cashout-verified--pending" role="status">
+                      <span className="vw-cashout-verified__label">Checking</span>
+                      <span className="vw-cashout-muted">Asking the bank who owns this account…</span>
+                    </div>
+                  ) : null}
+
+                  <div className="vw-cta-row">
+                    <button
+                      type="button"
+                      className="vw-cta vw-cta--ghost"
+                      onClick={() => { setIdempotencyKey(null); setStep('amount') }}
+                    >
+                      Back
+                    </button>
+                    <button type="button" className="vw-cta" onClick={() => setStep('review')} disabled={!verified}>
+                      Continue
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {step === 'review' && verified && (
+                <>
+                  <div className="vw-cashout-figure">
+                    <span className="vw-label">They receive</span>
+                    <strong className="vw-cashout-figure__big">₦{ngn.toLocaleString('en-NG')}</strong>
+                    <span className="vw-cashout-muted">
+                      You send about {estimatedUsdc ? formatUsdc(estimatedUsdc) : '—'} USDC
+                    </span>
+                  </div>
+
+                  <div className="vw-cashout-section vw-cashout-details">
+                    <DetailRow label="Name" value={verified.accountName.toUpperCase()} />
+                    <DetailRow
+                      label="Bank"
+                      value={
+                        <span className="vw-cashout-row__bank">
+                          <BankMark code={verified.bankCode} name={verified.bankName || bankName(verified.bankCode)} size={20} />
+                          {verified.bankName || bankName(verified.bankCode)}
+                        </span>
+                      }
+                    />
+                    <DetailRow label="Account" value={verified.accountNumber} />
+                    <DetailRow label="Rate" value={rate ? `₦${rate.toLocaleString('en-NG')} per USDC` : '—'} />
+                  </div>
+
+                  <div className="vw-cta-row">
+                    <button
+                      type="button"
+                      className="vw-cta vw-cta--ghost"
+                      onClick={() => { setIdempotencyKey(null); setStep('bank') }}
+                      disabled={busy}
+                    >
+                      Back
+                    </button>
+                    <button type="button" className="vw-cta" onClick={handleCreateOrder} disabled={busy}>
+                      {busy ? 'Creating order…' : 'Create order'}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {step === 'deposit' && order && (
+                <>
+                  <div className="vw-cashout-figure">
+                    <span className="vw-label">Send exactly</span>
+                    <strong className="vw-cashout-figure__big">{order.amountStableCoin} USDC</strong>
+                    <span className="vw-cashout-muted">
+                      to receive about ₦{order.amountNGN.toLocaleString('en-NG')}
+                    </span>
+                  </div>
+
+                  <div className="vw-cashout-section">
+                    <span className="vw-label">Deposit address</span>
+                    <p className="vw-cashout-address">{order.walletAddress}</p>
+                    <div className="vw-cta-row vw-cta-row--stack">
+                      <button type="button" className="vw-cta vw-cta--ghost" onClick={copyDepositAddress}>
+                        {copied ? 'Copied' : 'Copy address'}
+                      </button>
+                      <button
+                        type="button"
+                        className="vw-cta"
+                        onClick={() =>
+                          router.push(
+                            `/send?to=${encodeURIComponent(order.walletAddress)}&amount=${order.amountStableCoin}&asset=USDC&issuer=${getUsdcIssuer()}&lock=asset`,
+                          )
+                        }
+                      >
+                        Pay from wallet
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="vw-cashout-section" role="status" aria-live="polite">
+                    <span className="vw-label">Status</span>
+                    <p className="vw-cashout-strong" style={{ marginTop: 6 }}>{statusText}</p>
+                    {secondsLeft !== null && (
+                      <p className="vw-cashout-muted" style={{ marginTop: 2 }}>
+                        {secondsLeft > 0
+                          ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')} left to send`
+                          : 'The deposit window has closed. Any USDC sent now is refunded to your wallet.'}
+                      </p>
+                    )}
+                  </div>
+
+                  {contractAddress && (
+                    <p className="vw-cashout-note">
+                      Send from any wallet, not only this one. The address above accepts USDC on Stellar.
+                    </p>
+                  )}
+                </>
+              )}
+
+              {step === 'done' && order && (
+                <>
+                  <div className="vw-cashout-figure">
+                    <span className="vw-label">Paid out</span>
+                    <strong className="vw-cashout-figure__big">₦{order.amountNGN.toLocaleString('en-NG')}</strong>
+                  </div>
+                  <div className="vw-cashout-section vw-cashout-details">
+                    <DetailRow label="To" value={verified?.accountName.toUpperCase() ?? '—'} />
+                    <DetailRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : '—'} />
+                    <DetailRow label="Account" value={verified?.accountNumber ?? '—'} />
+                    <DetailRow label="You sent" value={`${order.amountStableCoin} USDC`} />
+                    <DetailRow label="Rate" value={`₦${order.rate.toLocaleString('en-NG')} per USDC`} />
+                  </div>
+                  <button type="button" className="vw-cta" style={{ marginTop: 22 }} onClick={() => router.push('/dashboard')}>
+                    Done
+                  </button>
+                </>
               )}
             </div>
+          </section>
 
-            {contractAddress && (
-              <p style={{ marginTop: '1rem', fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', lineHeight: 1.6 }}>
-                Send from any wallet, not only this one. The address above accepts USDC on Stellar.
-              </p>
-            )}
-          </>
-        )}
-
-        {step === 'done' && order && (
-          <div style={{ ...panel, display: 'grid', gap: 12 }}>
-            <p style={eyebrow}>PAID OUT</p>
-            <p style={{ margin: 0, fontSize: '2rem', fontWeight: 600 }}>
-              ₦{order.amountNGN.toLocaleString('en-NG')}
-            </p>
-            <div style={{ display: 'grid', gap: 8, marginTop: 4 }}>
-              <DetailRow label="To" value={verified?.accountName.toUpperCase() ?? '—'} />
-              <DetailRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : '—'} />
-              <DetailRow label="Account" value={verified?.accountNumber ?? '—'} />
-              <DetailRow label="You sent" value={`${order.amountStableCoin} USDC`} />
-              <DetailRow label="Rate" value={`₦${order.rate.toLocaleString('en-NG')} / USDC`} />
+          {/* Summary rail. Every figure that governs the payout, visible the
+              whole way through, so nothing is only ever seen once on a step the
+              user has already left behind. Dashes until a value is real: an
+              invented placeholder here is a number about somebody's money. */}
+          <aside className="vw-split__side" aria-label="Summary">
+            <div className="vw-panel vw-cashout-summary">
+              <div className="vw-label">Summary</div>
+              <SummaryRow label="They receive" value={ngn > 0 ? `₦${ngn.toLocaleString('en-NG')}` : '—'} />
+              <SummaryRow label="You send" value={estimatedUsdc ? `${formatUsdc(estimatedUsdc)} USDC` : '—'} />
+              <SummaryRow label="Rate" value={rate ? `₦${rate.toLocaleString('en-NG')} per USDC` : '—'} />
+              <SummaryRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : '—'} />
+              <SummaryRow label="Account name" value={verified?.accountName.toUpperCase() ?? '—'} />
+              <SummaryRow
+                label="Deposit window"
+                value={
+                  secondsLeft === null
+                    ? '10 min once created'
+                    : secondsLeft > 0
+                      ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')} left`
+                      : 'Closed'
+                }
+              />
             </div>
-            <button onClick={() => router.push('/dashboard')} style={{ ...primary, marginTop: 8 }}>
-              Done
-            </button>
-          </div>
-        )}
+          </aside>
         </div>
-
-        {/* Summary rail. Every figure that governs the payout, visible the
-            whole way through, so nothing is only ever seen once on a step the
-            user has already left behind. Dashes until a value is real: an
-            invented placeholder here is a number about somebody's money. */}
-        <aside style={{ display: 'grid', gap: '1rem' }}>
-          <div style={{ ...panel, display: 'grid', gap: 12 }}>
-            <p style={eyebrow}>SUMMARY</p>
-            <SummaryRow label="They receive" value={ngn > 0 ? `₦${ngn.toLocaleString('en-NG')}` : '—'} />
-            <SummaryRow
-              label="You send"
-              value={estimatedUsdc ? `${estimatedUsdc.toFixed(2)} USDC` : '—'}
-            />
-            <SummaryRow label="Rate" value={rate ? `₦${rate.toLocaleString('en-NG')} / USDC` : '—'} />
-            <SummaryRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : '—'} />
-            <SummaryRow label="Account name" value={verified?.accountName.toUpperCase() ?? '—'} />
-            <SummaryRow
-              label="Deposit window"
-              value={
-                secondsLeft === null
-                  ? '10 min once created'
-                  : secondsLeft > 0
-                    ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')} left`
-                    : 'Closed'
-              }
-            />
-            <SummaryRow label="Still earning" value={order ? 'No, USDC has left' : 'Yes, until it leaves'} />
-          </div>
-        </aside>
-       </div>
       </main>
     </div>
   )
 }
 
 function SummaryRow({ label, value }: { label: string; value: string }) {
-  const pending = value === '—'
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'baseline' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', flexShrink: 0 }}>{label}</span>
-      <span
-        style={{
-          fontSize: '0.8125rem',
-          fontWeight: pending ? 400 : 600,
-          color: pending ? 'rgba(246,247,248,0.3)' : 'var(--off-white)',
-          textAlign: 'right',
-          wordBreak: 'break-word',
-        }}
-      >
-        {value}
-      </span>
+    <div className="vw-cashout-row">
+      <span>{label}</span>
+      <span className={value === '—' ? 'is-pending' : undefined}>{value}</span>
     </div>
   )
 }
 
-function DetailRow({ label, value }: { label: string; value: string }) {
+function DetailRow({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem' }}>
-      <span style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.45)', flexShrink: 0 }}>{label}</span>
-      <span style={{ fontSize: '0.875rem', textAlign: 'right', wordBreak: 'break-word' }}>{value}</span>
+    <div className="vw-cashout-row vw-cashout-row--detail">
+      <span>{label}</span>
+      <span>{value}</span>
     </div>
   )
-}
-
-const eyebrow: React.CSSProperties = {
-  margin: 0,
-  fontSize: '0.6875rem',
-  letterSpacing: '0.12em',
-  textTransform: 'uppercase',
-  color: 'rgba(246,247,248,0.4)',
-}
-
-const panel: React.CSSProperties = {
-  background: 'var(--surface)',
-  border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: 16,
-  padding: '1.125rem 1.25rem',
-}
-
-/** A surface nested inside a panel: one step lighter, no border. */
-const inset: React.CSSProperties = {
-  background: 'rgba(255,255,255,0.03)',
-  borderRadius: 14,
-  padding: '1.5rem 1.25rem',
-}
-
-const field: React.CSSProperties = {
-  width: '100%',
-  marginTop: 6,
-  background: 'var(--surface)',
-  border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: 12,
-  padding: '0.75rem 0.875rem',
-  color: 'var(--off-white)',
-  fontSize: '1rem',
-  outline: 'none',
-}
-
-const row: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  padding: '0.75rem 0.25rem',
-  background: 'none',
-  border: 'none',
-  color: 'rgba(246,247,248,0.85)',
-  fontSize: '0.9375rem',
-  cursor: 'pointer',
-}
-
-const primary: React.CSSProperties = {
-  background: 'var(--gold)',
-  color: '#0F0F0F',
-  border: 'none',
-  borderRadius: 999,
-  padding: '0.875rem 1.5rem',
-  fontSize: '0.9375rem',
-  fontWeight: 600,
-  cursor: 'pointer',
-  width: '100%',
-}
-
-/**
- * The not-yet state of the primary action.
- *
- * Gold at 45% opacity over a dark ground turns olive, which reads as a
- * differently-coloured button rather than the same button unavailable. A muted
- * surface with muted text says "not yet" without inventing a new colour.
- */
-const primaryOff: React.CSSProperties = {
-  background: 'rgba(255,255,255,0.06)',
-  color: 'rgba(246,247,248,0.35)',
-  border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: 999,
-  padding: '0.875rem 1.5rem',
-  fontSize: '0.9375rem',
-  fontWeight: 600,
-  cursor: 'not-allowed',
-  width: '100%',
-}
-
-const secondary: React.CSSProperties = {
-  background: 'transparent',
-  color: 'var(--off-white)',
-  border: '1px solid rgba(255,255,255,0.15)',
-  borderRadius: 999,
-  padding: '0.875rem 1.25rem',
-  fontSize: '0.9375rem',
-  fontWeight: 500,
-  cursor: 'pointer',
-}
-
-const chip: React.CSSProperties = {
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 999,
-  padding: '0.4375rem 0.75rem',
-  whiteSpace: 'nowrap',
-  color: 'var(--off-white)',
-  fontSize: '0.8125rem',
-  cursor: 'pointer',
-}
-
-const linkBtn: React.CSSProperties = {
-  background: 'none',
-  border: 'none',
-  color: 'var(--gold)',
-  fontSize: '0.8125rem',
-  fontWeight: 600,
-  cursor: 'pointer',
 }

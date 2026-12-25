@@ -1,386 +1,132 @@
 /**
- * Address book.
- *
- * It worked before this rewrite — the storage hook was fine — but it was the
- * last screen still on raw indigo/slate hex values and system font weights, so
- * it read as a different app. Everything here is now theme tokens and brand
- * fonts, same shape as the rest of the flow screens.
- *
- * Tapping a contact sends to them, which is the reason the address book exists;
- * editing moved behind an explicit control so the common action is the easy one.
+ * The address book: people and their addresses, on this phone only. A tap opens one:
+ * send to them, change them, take them out.
  */
-
+import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FlowHeader } from '../components/FlowHeader';
-import { PlusIcon, SendIcon, UsersIcon } from '../components/icons';
-import { Skeleton } from '../components/Skeleton';
-import { useTheme } from '../hooks/useTheme';
-import { Contact, useContacts } from '../hooks/useContacts';
-import { errorMessage } from '../lib/errorMessage';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
+import { Address, Button, Field, Head, Reading, Row, Screen, Shape, Sheet, short, TextLink, useGround, Words } from '../components/kit';
+import { useContacts, type Contact } from '../hooks/useContacts';
 
-/** Up to two initials, so the chip stays a circle rather than a pill. */
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  const letters = parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0];
-  return letters.toUpperCase();
-}
-
-function shortAddress(address: string): string {
-  return `${address.slice(0, 8)}…${address.slice(-8)}`;
-}
+type Open = null | { is: 'new' } | { is: 'one'; who: Contact } | { is: 'change'; who: Contact } | { is: 'remove'; who: Contact };
 
 export default function ContactsScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
   const { contacts, isLoaded, addContact, removeContact, updateContact } = useContacts();
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [showAddForm, setShowAddForm] = useState(false);
+  const [open, setOpen] = useState<Open>(null);
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState<{ name?: string; address?: string }>({});
 
-  const resetForm = () => {
-    setName('');
-    setAddress('');
-    setError(null);
-    setShowAddForm(false);
-    setEditingId(null);
+  const type = (who?: Contact) => {
+    setName(who?.name ?? '');
+    setAddress(who?.address ?? '');
+    setTrouble({});
+    setOpen(who ? { is: 'change', who } : { is: 'new' });
   };
-
-  const startAdd = () => {
-    resetForm();
-    setShowAddForm(true);
-  };
-
-  const startEdit = (contact: Contact) => {
-    setShowAddForm(false);
-    setEditingId(contact.id);
-    setName(contact.name);
-    setAddress(contact.address);
-    setError(null);
-  };
-
-  const handleSubmit = () => {
-    setError(null);
+  const keep = () => {
+    if (!name.trim()) {
+      setTrouble({ name: 'Give them a name.' });
+      return;
+    }
     try {
-      if (editingId) {
-        updateContact(editingId, { name, address });
-      } else {
-        addContact(name, address);
-      }
-      resetForm();
-    } catch (err) {
-      setError(errorMessage(err));
+      if (open?.is === 'change') updateContact(open.who.id, { name, address });
+      else addContact(name, address);
+      setOpen(null);
+    } catch {
+      setTrouble({ address: 'This is not a Stellar address. It starts with G or C and has 56 characters.' });
     }
   };
 
-  const handleDelete = (contact: Contact) => {
-    Alert.alert('Delete contact', `Remove ${contact.name} from your address book?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          removeContact(contact.id);
-          if (editingId === contact.id) resetForm();
-        },
-      },
-    ]);
-  };
-
-  // Deleting a contact does not touch the chain, so this only removes a
-  // shortcut — the money already sent to them is unaffected.
-  const sendTo = (contact: Contact) => router.push(`/send?to=${contact.address}`);
-
-  const isFormOpen = showAddForm || editingId !== null;
-
+  const people = [...contacts].sort((a, b) => a.name.localeCompare(b.name));
+  const typing = open?.is === 'new' || open?.is === 'change';
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.headerRow}>
-        <FlowHeader title="Address book" />
+    <Screen testID="contacts-screen" head={<Head title="Address book" right={null} />} foot={<Button label="Add somebody" onPress={() => type()} testID="contacts-add" />}>
+      <View style={styles.page}>
+        {!isLoaded ? (
+          <View testID="contacts-loading-state">
+            <Reading>
+              <Shape width={220} height={48} />
+              <Shape width={260} height={48} />
+            </Reading>
+          </View>
+        ) : people.length === 0 ? (
+          <>
+            <Words as="heading" style={styles.none}>
+              Nobody yet
+            </Words>
+            <Words muted>Put in the people you pay often. Then you never have to paste an address again. The list stays on this phone.</Words>
+          </>
+        ) : (
+          people.map((who, i) => (
+            <Row key={who.id} first={i === 0} name={who.name} detail={short(who.address)} left={<Letter of={who.name} />} onPress={() => setOpen({ is: 'one', who })} testID={`contact-${who.id}`} />
+          ))
+        )}
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.container}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.subtitle}>
-          Saved addresses, kept on this phone only. Tap one to send to it.
-        </Text>
-
-        {isFormOpen ? (
-          <View style={styles.form}>
-            <Text style={styles.formTitle}>{editingId ? 'Edit contact' : 'New contact'}</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Name"
-              placeholderTextColor={colors.textFaint}
-              value={name}
-              onChangeText={setName}
-              autoFocus
+      <Sheet visible={open?.is === 'one'} onClose={() => setOpen(null)} title={open?.is === 'one' ? open.who.name : ''}>
+        {open?.is === 'one' ? (
+          <>
+            <Address style={styles.address}>{open.who.address}</Address>
+            <Button
+              label={`Send to ${open.who.name}`}
+              onPress={() => {
+                const to = open.who.address;
+                setOpen(null);
+                router.push(`/send?to=${to}` as never);
+              }}
+              testID="contact-send"
             />
-            <TextInput
-              style={[styles.input, styles.inputMono]}
-              placeholder="Stellar address (G… or C…)"
-              placeholderTextColor={colors.textFaint}
-              value={address}
-              onChangeText={(v) => setAddress(v.trim())}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-            <View style={styles.formActions}>
-              <Pressable
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-                onPress={resetForm}
-              >
-                <Text style={styles.secondaryText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
-                onPress={handleSubmit}
-              >
-                <Text style={styles.primaryText}>{editingId ? 'Save changes' : 'Save contact'}</Text>
-              </Pressable>
+            <View style={styles.links}>
+              <TextLink label="Change" onPress={() => type(open.who)} testID="contact-change" />
+              <TextLink label="Take out" onPress={() => setOpen({ is: 'remove', who: open.who })} testID="contact-remove" />
             </View>
-          </View>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.addRow, pressed && styles.pressed]}
-            onPress={startAdd}
-          >
-            <View style={styles.addIcon}>
-              <PlusIcon size={18} color={colors.onAccent} />
-            </View>
-            <Text style={styles.addText}>Add a contact</Text>
-          </Pressable>
-        )}
+          </>
+        ) : null}
+      </Sheet>
 
-        {!isLoaded ? (
-          // Three address-book rows in the shape the real ones take — avatar,
-          // name over address, the edit/delete footer — so nothing shifts.
-          <View
-            style={styles.list}
-            accessibilityState={{ busy: true }}
-            accessibilityLabel="Loading"
-            testID="contacts-loading-state"
-          >
-            {[0, 1, 2].map((i) => (
-              <View key={i} style={styles.item}>
-                <View style={styles.itemMain}>
-                  <Skeleton width={40} height={40} radius={20} style={styles.skeletonFill} />
-                  <View style={styles.itemText}>
-                    <Skeleton width={104} height={14} style={styles.skeletonFill} />
-                    <Skeleton width={148} height={11} style={styles.skeletonFill} />
-                  </View>
-                </View>
-                <View style={styles.itemActions}>
-                  <Skeleton width={26} height={12} style={styles.skeletonFill} />
-                  <Skeleton width={38} height={12} style={styles.skeletonFill} />
-                </View>
-              </View>
-            ))}
-          </View>
-        ) : contacts.length === 0 ? (
-          <View style={styles.empty}>
-            <UsersIcon size={28} color={colors.textFaint} />
-            <Text style={styles.emptyTitle}>No contacts yet</Text>
-            <Text style={styles.emptyText}>
-              Save the addresses you pay often so you never have to paste one again.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.list}>
-            {contacts.map((contact) => (
-              <View key={contact.id} style={styles.item}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Send to ${contact.name}`}
-                  style={({ pressed }) => [styles.itemMain, pressed && styles.pressed]}
-                  onPress={() => sendTo(contact)}
-                >
-                  <View style={styles.avatar}>
-                    <Text style={styles.avatarText}>{initials(contact.name)}</Text>
-                  </View>
-                  <View style={styles.itemText}>
-                    <Text style={styles.contactName} numberOfLines={1}>
-                      {contact.name}
-                    </Text>
-                    <Text style={styles.contactAddress} numberOfLines={1}>
-                      {shortAddress(contact.address)}
-                    </Text>
-                  </View>
-                  <SendIcon size={17} color={colors.textFaint} />
-                </Pressable>
+      <Sheet visible={typing} onClose={() => setOpen(null)} title={open?.is === 'change' ? 'Change it' : 'Somebody new'}>
+        <Field label="Name" value={name} onChange={setName} placeholder="Name" trouble={trouble.name} input={{ autoCapitalize: 'words', autoFocus: open?.is === 'new' }} style={styles.field} testID="contact-name" />
+        <Field label="Address" value={address} onChange={(next) => setAddress(next.trim())} placeholder="Their address" mono trouble={trouble.address} input={{ autoCapitalize: 'characters' }} style={styles.field} testID="contact-address" />
+        <Button label="Keep it" onPress={keep} style={styles.button} testID="contact-keep" />
+      </Sheet>
 
-                <View style={styles.itemActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    hitSlop={8}
-                    onPress={() => startEdit(contact)}
-                    style={({ pressed }) => pressed && styles.pressed}
-                  >
-                    <Text style={styles.edit}>Edit</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    hitSlop={8}
-                    onPress={() => handleDelete(contact)}
-                    style={({ pressed }) => pressed && styles.pressed}
-                  >
-                    <Text style={styles.remove}>Delete</Text>
-                  </Pressable>
-                </View>
-              </View>
-            ))}
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+      <Sheet visible={open?.is === 'remove'} onClose={() => setOpen(null)} title={open?.is === 'remove' ? `Take ${open.who.name} out?` : ''}>
+        <Words style={styles.address}>Only the name and the address on this phone go. What you sent them stays as it is.</Words>
+        <Button
+          label="Take out"
+          onPress={() => {
+            if (open?.is === 'remove') removeContact(open.who.id);
+            setOpen(null);
+          }}
+          testID="contact-remove-yes"
+        />
+        <Button label="Leave it" outline onPress={() => setOpen(null)} style={styles.second} />
+      </Sheet>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    headerRow: { paddingHorizontal: 20, paddingTop: 16 },
-    container: { flexGrow: 1, padding: 20, paddingBottom: 60, gap: 16 },
-    subtitle: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-    },
+/** The first letter of a name, where a coin would stand. */
+function Letter({ of }: { of: string }) {
+  const { pill } = useGround();
+  return (
+    <View style={[styles.letter, { backgroundColor: pill }]}>
+      <Words as="label" maxFontSizeMultiplier={1}>
+        {(of.trim()[0] ?? '?').toUpperCase()}
+      </Words>
+    </View>
+  );
+}
 
-    addRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 14,
-    },
-    addIcon: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.accent,
-    },
-    addText: { color: colors.textPrimary, fontFamily: fontFamily.bodyMedium, fontSize: 15 },
-
-    form: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      gap: 10,
-    },
-    formTitle: { color: colors.textStrong, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    input: {
-      backgroundColor: colors.surfaceMd,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.border,
-      padding: 14,
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 15,
-    },
-    inputMono: { fontFamily: fontFamily.address, fontSize: 13 },
-    error: { color: colors.danger, fontFamily: fontFamily.body, fontSize: 13 },
-    formActions: { flexDirection: 'row', gap: 10, marginTop: 2 },
-    primary: {
-      flex: 1,
-      alignItems: 'center',
-      paddingVertical: 13,
-      borderRadius: 100,
-      backgroundColor: colors.accent,
-    },
-    primaryText: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    secondary: {
-      flex: 1,
-      alignItems: 'center',
-      paddingVertical: 13,
-      borderRadius: 100,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    secondaryText: { color: colors.textPrimary, fontFamily: fontFamily.bodyMedium, fontSize: 15 },
-
-    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
-    // placeholder to almost nothing. This still reads as a placeholder but is
-    // visible in both themes.
-    skeletonFill: { backgroundColor: colors.borderStrong },
-    empty: { alignItems: 'center', gap: 8, paddingVertical: 40, paddingHorizontal: 20 },
-    emptyTitle: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    emptyText: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-      textAlign: 'center',
-    },
-
-    list: { gap: 10 },
-    item: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      gap: 10,
-    },
-    itemMain: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    avatar: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.surfaceMd,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    avatarText: { color: colors.textSecondary, fontFamily: fontFamily.bodySemiBold, fontSize: 14 },
-    itemText: { flex: 1, gap: 3 },
-    contactName: { color: colors.textStrong, fontFamily: fontFamily.bodyMedium, fontSize: 15 },
-    contactAddress: { color: colors.textMuted, fontFamily: fontFamily.address, fontSize: 12 },
-    itemActions: {
-      flexDirection: 'row',
-      justifyContent: 'flex-end',
-      gap: 18,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: colors.border,
-      paddingTop: 10,
-    },
-    edit: { color: colors.textSecondary, fontFamily: fontFamily.bodyMedium, fontSize: 13 },
-    remove: { color: colors.danger, fontFamily: fontFamily.bodyMedium, fontSize: 13 },
-    pressed: { opacity: 0.6 },
-  });
+const styles = StyleSheet.create({
+  page: { paddingHorizontal: 16 },
+  none: { marginTop: 8, marginBottom: 8 },
+  letter: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  address: { marginTop: 12, marginBottom: 20 },
+  links: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 },
+  field: { marginTop: 14 },
+  button: { marginTop: 18 },
+  second: { marginTop: 10 },
+});

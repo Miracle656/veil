@@ -2,11 +2,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { Address, Keypair, StrKey, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Account, Address, Keypair, MuxedAccount, StrKey, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
 
 import {
     LEDGERS_PER_DAY,
+    MAX_ALLOWANCE_RECIPIENTS,
     allowanceGrantArgs,
+    allowanceRecipientArgs,
     authDigest,
     ed25519Signer,
     signAllowanceAuthEntry,
@@ -120,5 +122,50 @@ describe('v2 allowances', () => {
         await expect(signAllowanceAuthEntry(transferEntry(account), { ...base, ruleId: 0 })).rejects.toThrow(/positive/);
         const nested = transferEntry(account, [transferEntry(account).rootInvocation()]);
         await expect(signAllowanceAuthEntry(nested, { ...base, ruleId: 1 })).rejects.toThrow(/nested/);
+    });
+});
+
+describe('v2 allowances with a recipient list', () => {
+    const recipients = fixture.allowlist.recipients as string[];
+    const withList = (policy: string, addresses: string[] = recipients) => grant({ recipients: { policy, addresses } });
+    const policyKeys = (args: xdr.ScVal[]) => args[4].map()!.map((e) => scValToNative(e.key()) as string);
+
+    it('encodes the grant exactly as the contracts were tested against', () => {
+        expect(withList(fixture.allowlist.listPolicy).map((v) => v.toXDR('base64'))).toEqual(fixture.allowlist.grantArgsXdr);
+    });
+
+    it('puts the two policies in the order the network requires', () => {
+        // 04 01 01... sorts before the spending limit's 04 04 04...; 0b 0b... after it.
+        expect(policyKeys(withList(fixture.allowlist.listPolicy))).toEqual([fixture.allowlist.listPolicy, fixture.allowance.policy]);
+        expect(policyKeys(withList(contract(0x0b)))).toEqual([fixture.allowance.policy, contract(0x0b)]);
+    });
+
+    it('keeps the spending limit and lists the recipients in the order given', () => {
+        const entries = withList(contract(0x0b))[4].map()!;
+        expect(scValToNative(entries[0].val())).toEqual({ period_ledgers: 1000, spending_limit: 100n });
+        expect(scValToNative(entries[1].val())).toEqual({ recipients });
+    });
+
+    it('refuses a list the policy would reject', () => {
+        const many = Array.from({ length: MAX_ALLOWANCE_RECIPIENTS + 1 }, (_, i) => contract(0x40 + i));
+        expect(() => withList(contract(0x0b), [])).toThrow(/1 to 20/);
+        expect(() => withList(contract(0x0b), many)).toThrow(/1 to 20/);
+        expect(() => withList(contract(0x0b), many.slice(0, MAX_ALLOWANCE_RECIPIENTS))).not.toThrow();
+        expect(() => withList(contract(0x0b), [recipients[0], recipients[0]])).toThrow(/twice/);
+        expect(() => withList(fixture.allowance.policy)).toThrow(/two different policy contracts/);
+    });
+
+    it('asks for base addresses, since a muxed recipient counts as its base', () => {
+        const muxed = new MuxedAccount(new Account(recipients[1], '0'), '7').accountId();
+        expect(muxed.startsWith('M')).toBe(true);
+        expect(() => withList(contract(0x0b), [muxed])).toThrow(/base address/);
+        expect(() => allowanceRecipientArgs({ recipient: muxed, ruleId: 1, account: fixture.account })).toThrow(/base address/);
+    });
+
+    it('builds the arguments to add or remove one recipient', () => {
+        const args = allowanceRecipientArgs({ recipient: recipients[1], ruleId: 3, account: fixture.account });
+        expect(args.map((v) => scValToNative(v))).toEqual([recipients[1], 3, fixture.account]);
+        expect(args[1].switch().name).toBe('scvU32');
+        expect(() => allowanceRecipientArgs({ recipient: recipients[1], ruleId: 0, account: fixture.account })).toThrow(/positive/);
     });
 });

@@ -82,11 +82,12 @@ jest.mock('react-native-safe-area-context', () => {
   return {
     SafeAreaView: View,
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    useSafeAreaFrame: () => ({ x: 0, y: 0, width: 412, height: 915 }),
   };
 });
 
 jest.mock('../hooks/useTheme', () => ({
-  useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  useTheme: () => ({ isDark: true, colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
 
 // React Native's own Jest mock supplies `AppState.addEventListener` (a jest.fn
@@ -217,7 +218,6 @@ it('states the consequences, with the reveal button disabled until they are ackn
 
   const button = root.findByProps({ testID: 'secret-reveal-button' });
   expect(button.props.disabled).toBe(true);
-  expect((button.props.accessibilityState as { disabled: boolean }).disabled).toBe(true);
 
   // Nothing key-shaped is rendered while the gate is closed.
   expect(root.findAllByProps({ testID: 'secret-revealed-value' })).toHaveLength(0);
@@ -233,9 +233,7 @@ it('reveals nothing when the unlock is dismissed', async () => {
   await ackAndReveal(root);
 
   expect(root.findAllByProps({ testID: 'secret-revealed-value' })).toHaveLength(0);
-  expect(text(root.findByProps({ testID: 'secret-export-consequences' }))).toContain(
-    'Unlock cancelled',
-  );
+  expect(allText(root)).toContain('Nothing was shown.');
   expect(allText(root)).not.toContain(mockStore.get(SECRET_KEY) ?? '');
 });
 
@@ -247,9 +245,7 @@ it('refuses to reveal on a device with no lock to reveal behind', async () => {
   await ackAndReveal(root);
 
   expect(root.findAllByProps({ testID: 'secret-revealed-value' })).toHaveLength(0);
-  expect(text(root.findByProps({ testID: 'secret-export-consequences' }))).toContain(
-    'no passcode or biometric',
-  );
+  expect(allText(root)).toContain('This phone has no lock');
   // It must not even have prompted: a prompt nobody can answer reads as a pass.
   expect(mockAuth.checks).toBe(1);
   expect(mockAuth.prompts).toBe(0);

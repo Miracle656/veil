@@ -7,7 +7,7 @@ import { planDeposit } from './depositPlan';
 import { getNetwork } from './network';
 import { requirePasskey } from './passkey';
 import { fetchPlatformFee, type PlatformFee } from './platformFee';
-import { sendPayment } from './sendPayment';
+import { sendPayment, type OnSending } from './sendPayment';
 import { requireSigner } from './signer';
 import { getWalletAddress } from './walletStore';
 import { assertFeePayerCanCoverFee, feePayerMinimumXlm, FeePayerShort } from './feePayerCheck';
@@ -45,6 +45,9 @@ export class NotEnoughToSend extends Error {
 
 // Removed NeedsXlmForFee (now handled by feePayerCheck)
 
+/** What the network may take for moving XLM out of the wallet, with room to spare. What is not used stays there. */
+const MOVE_ROOM_XLM = 0.05;
+
 function fmt(n: number): string {
   return n.toLocaleString('en-US', { maximumFractionDigits: 7 });
 }
@@ -81,7 +84,7 @@ async function spendingAssetBalance(
 export async function previewSpendFee(params: {
   amount: string;
   asset?: { code: string; issuer: string };
-  /** A payment Veil has chosen to carry free, such as airtime in December. */
+  /** A payment Veil has chosen to carry free, such as airtime until 31 December. */
   noVeilFee?: boolean;
 }): Promise<PlatformFee | null> {
   const { amount, asset } = params;
@@ -120,8 +123,10 @@ export async function spendAsset(params: {
   deploy: DeployFn;
   /** A payment Veil has chosen to carry free. Must match what the preview was told. */
   noVeilFee?: boolean;
+  /** Told just before the payment itself is sent, not before money is moved together for it. */
+  onSending?: OnSending;
 }): Promise<string> {
-  const { to, amount, asset, deploy } = params;
+  const { to, amount, asset, deploy, onSending } = params;
   const amountNumber = Number(amount);
   const code = asset?.code ?? 'XLM';
 
@@ -148,7 +153,7 @@ export async function spendAsset(params: {
     // The passkey prompt raised inside this call IS the security gate — it
     // signs the Soroban authorization entry that __check_auth verifies on
     // chain, rather than merely proving presence.
-    return sendAssetFromContract(contract, to, amount, asset);
+    return sendAssetFromContract(contract, to, amount, asset, onSending);
   }
 
   const readSpending = async (): Promise<number | null> =>
@@ -184,7 +189,9 @@ export async function spendAsset(params: {
       const neededForTwo = 2 * feePayerMinimumXlm();
       if (freeXlm < neededForTwo) throw new FeePayerShort(feePayer, freeXlm, neededForTwo);
       await deployWalletIfNeeded(deploy, contract);
-      await sendAssetFromContract(contract, feePayer, plan.amount, asset);
+      // Moving XLM costs this account some of it, so a little more is moved than is missing.
+      const moved = asset ? plan.amount : Math.min(inWallet, Number(plan.amount) + MOVE_ROOM_XLM).toFixed(7);
+      await sendAssetFromContract(contract, feePayer, moved, asset);
       passkeyShown = true;
 
       // Confirmed on Soroban; Horizon, which the payment below reads, can lag
@@ -240,6 +247,7 @@ export async function spendAsset(params: {
     // Not charged when the balance would not cover both. Losing the thing
     // they came to do, in order to collect ten cents, is a bad trade.
     feeAffordable && fee ? fee : undefined,
+    onSending,
   );
   return result.hash;
 }

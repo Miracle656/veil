@@ -21,28 +21,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  Modal,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Image, RefreshControl, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { FlowHeader } from '../components/FlowHeader';
-import { SlideToConfirm } from '../components/SlideToConfirm';
-import { Skeleton } from '../components/Skeleton';
-import { useTheme } from '../hooks/useTheme';
+import { Button, Figure as Big, Head, Line, Note, Press, Reading, Screen, Shape, Sheet, TextLink, Trouble, useGround, useMeasures, Words } from '../components/kit';
+import { Text } from '../components/settings/parts';
 import { getOwnAddresses, listOwn } from '../lib/ownAddresses';
 import { fetchOwnedVeilIans } from '../lib/veilIansOwned';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
 import { errorMessage } from '../lib/errorMessage';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import {
@@ -67,8 +52,8 @@ type Shelf = 'available' | 'sold' | 'yours';
 
 export default function VeilIansScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const page = useGround();
+  const { width, small } = useMeasures();
   // The smart wallet's `C…` address, which is the buyer: `buy` spends its USDC
   // and `__check_auth` is what authorises the call.
   const [contractAddress, setContractAddress] = useState<string | null>(null);
@@ -85,7 +70,9 @@ export default function VeilIansScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Kept while its sheet goes down.
   const [open, setOpen] = useState<Figure | null>(null);
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [buyError, setBuyError] = useState<string | null>(null);
   const [boughtHash, setBoughtHash] = useState<string | null>(null);
@@ -172,7 +159,8 @@ export default function VeilIansScreen() {
       await load();
     } catch (err: unknown) {
       if (isPasskeyCancellation(err)) {
-        setBuyError('Cancelled. Nothing was charged.');
+        // Who closed the question themselves knows it: no comment.
+        setBuyError(null);
       } else {
         setBuyError(veilIanErrorMessage(err, collectionId) ?? errorMessage(err));
       }
@@ -184,441 +172,143 @@ export default function VeilIansScreen() {
   };
 
   const closeSheet = () => {
-    setOpen(null);
+    if (!busy) setVisible(false);
+  };
+  const look = (figure: Figure) => {
+    setOpen(figure);
     setBuyError(null);
     setBoughtHash(null);
+    setVisible(true);
   };
 
+  const wide = (width - 32 - 12) / 2;
+  // Said only when it was read. A dash or "Unknown" would be a word for nothing.
+  const says = (shelf: Shelf | null) => (shelf === 'available' ? `${price} USDC` : shelf === 'sold' ? 'Taken' : shelf === 'yours' ? 'Yours' : null);
   return (
-    <SafeAreaView style={styles.screen} edges={['top']} testID="veil-ians-screen">
-      <View style={styles.header}>
-        <FlowHeader title="Veil-ians" />
-      </View>
+    <Screen
+      testID="veil-ians-screen"
+      head={<Head title="Veil-ians" />}
+      refresh={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} colors={[page.onButton]} progressBackgroundColor={page.button} tintColor={page.text} />}
+    >
+      <View style={styles.page}>
+        <Text>{`${COLLECTION_SIZE} veiled figures, one of each. ${price} USDC, for people with a Veil name. It stays yours, also when the name ends.`}</Text>
+        {!collectionId ? (
+          <Words as="detail" muted>
+            They are bought with real money. Here you can look at them.
+          </Words>
+        ) : loading ? null : soldReadFailed ? (
+          <Trouble again={() => void onRefresh()}>It could not be read which ones are still there, so none can be bought just now.</Trouble>
+        ) : !contractAddress ? (
+          <Words as="detail" muted>
+            To buy one you need a wallet that opens with a passkey, and a Veil name.
+          </Words>
+        ) : buyer?.hasName === false ? (
+          <Note below={<TextLink label="Take a Veil name" onPress={() => router.push('/names')} />}>You need a Veil name first.</Note>
+        ) : buyer?.hasName === null ? (
+          <Words as="detail" muted>
+            It could not be read whether you have a Veil name. Pull down to try again.
+          </Words>
+        ) : (
+          <Words as="label" testID="veil-ians-left">{available === 1 ? 'One is still there' : `${available} are still there`}</Words>
+        )}
 
-      <ScrollView
-        style={styles.flex}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.body}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
-        }
-      >
-        <View style={styles.field}>
-          <Text style={styles.eyebrow}>TWENTY FIGURES</Text>
-          <Text style={styles.question}>Own a Veil-ian</Text>
-          <Text style={styles.hint}>
-            Each is one of one, kept in your wallet. {price} USDC, to anyone who holds a Veil name.
-          </Text>
-        </View>
-      <View style={styles.facts}>
-        <Fact styles={styles} value={String(COLLECTION_SIZE)} label="Pieces" />
-        <Fact
-          styles={styles}
-          value={!collectionId || sold === null ? '—' : String(available)}
-          label="Available"
-        />
-        <Fact styles={styles} value={`${price} USDC`} label="Each" />
-      </View>
-
-      {!collectionId && (
-        <Notice styles={styles}>
-          The collection is not on sale on this network. Everything below is the real art and the
-          real traits.
-        </Notice>
-      )}
-      {collectionId && soldReadFailed && (
-        <Notice styles={styles} tone="warn">
-          Could not read which pieces are still available, so none are offered. Pull down to try
-          again.
-        </Notice>
-      )}
-      {collectionId && !contractAddress && (
-        <Notice styles={styles}>Open your wallet to buy a piece. You will also need a Veil name.</Notice>
-      )}
-      {collectionId && contractAddress && buyer?.hasName === false && (
-        <Pressable onPress={() => router.push('/names')}>
-          <Notice styles={styles} tone="warn">
-            Veil-ians are for name holders. Tap to get a Veil name first — you keep the piece
-            afterwards even if the name lapses.
-          </Notice>
-        </Pressable>
-      )}
-      {collectionId && contractAddress && buyer?.hasName === null && (
-        <Notice styles={styles}>
-          Could not check whether you hold a Veil name. That is not a statement that you do not
-          have one.
-        </Notice>
-      )}
-
-      {loading ? (
-        // Four tiles at the grid's own proportions — art over title, price and
-        // traits — so the collection lands without the page jumping.
-        <View
-          style={styles.grid}
-          accessibilityState={{ busy: true }}
-          accessibilityLabel="Loading"
-          testID="veil-ians-loading-state"
-        >
-          {[0, 1, 2, 3].map((i) => (
-            <View key={i} style={styles.tile}>
-              <Skeleton width="100%" height={168} radius={0} style={styles.skeletonFill} />
-              <View style={styles.tileBody}>
-                <View style={styles.tileTopRow}>
-                  <Skeleton width={44} height={13} style={styles.skeletonFill} />
-                  <Skeleton width={32} height={11} style={styles.skeletonFill} />
-                </View>
-                <Skeleton width={72} height={12} style={styles.skeletonFill} />
-                <Skeleton width={96} height={10} style={styles.skeletonFill} />
-              </View>
+        {loading ? (
+          <Reading testID="veil-ians-loading-state">
+            <View style={styles.grid}>
+              {[0, 1, 2, 3].map((i) => (
+                <Shape key={i} width={wide} height={wide + 48} round={20} />
+              ))}
             </View>
-          ))}
-        </View>
-      ) : (
-        <View style={styles.grid}>
-          {FIGURES.map((figure) => {
-            const shelf = shelfOf(figure.id);
-            return (
-              <Pressable
-                key={figure.id}
-                onPress={() => {
-                  setOpen(figure);
-                  setBuyError(null);
-                  setBoughtHash(null);
-                }}
-                style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityLabel={`Veil-ian ${pad(figure.id)}, ${figure.crown} crown`}
-              >
-                <Image
-                  source={{ uri: figureImageUrl(figure.id) }}
-                  style={[styles.art, shelf === 'sold' && styles.artSold]}
-                  resizeMode="cover"
-                />
-                <View style={styles.tileBody}>
-                  <View style={styles.tileTopRow}>
-                    <Text style={styles.tileTitle}>#{pad(figure.id)}</Text>
-                    <Text style={styles.oneOfOne}>1 of 1</Text>
+          </Reading>
+        ) : (
+          <View style={styles.grid}>
+            {FIGURES.map((figure) => {
+              const shelf = shelfOf(figure.id);
+              const said = says(shelf);
+              return (
+                <Press key={figure.id} onPress={() => look(figure)} label={[`Veil-ian ${figure.id}`, `${figure.crown} crown`, said].filter(Boolean).join('. ')} style={{ width: wide }}>
+                  <Image source={{ uri: figureImageUrl(figure.id) }} style={[styles.art, { width: wide, height: wide, backgroundColor: page.field }, shelf === 'sold' && styles.taken]} resizeMode="cover" />
+                  <View style={styles.under}>
+                    <Words as="name">{`#${pad(figure.id)}`}</Words>
+                    {said ? (
+                      <Words as="detail" muted lines={1}>
+                        {said}
+                      </Words>
+                    ) : null}
                   </View>
-                  <Text style={styles.tileStatus(shelf)} numberOfLines={1}>
-                    {shelf === 'available'
-                      ? `${price} USDC`
-                      : shelf === 'sold'
-                        ? 'Taken'
-                        : shelf === 'yours'
-                          ? 'In your wallet'
-                          : 'Unknown'}
-                  </Text>
-                  <Text style={styles.tileTraits} numberOfLines={1}>
-                    {figure.crown} · {figure.palette}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-
-      <Modal visible={open !== null} animationType="slide" transparent onRequestClose={closeSheet}>
-        <View style={styles.scrim}>
-          <View style={styles.sheet}>
-            {open && (
-              <ScrollView showsVerticalScrollIndicator={false}>
-                <Image
-                  source={{ uri: figureImageUrl(open.id) }}
-                  style={styles.sheetArt}
-                  resizeMode="contain"
-                />
-                <Text style={styles.eyebrow}>
-                  VEIL-IANS · {pad(open.id)} / {COLLECTION_SIZE}
-                </Text>
-                <Text style={styles.question}>Veil-ian #{pad(open.id)}</Text>
-
-                <View style={styles.rows}>
-                  <Row styles={styles} label="Price" value={`${price} USDC`} />
-                  <Row styles={styles} label="Edition" value="1 of 1" />
-                  <Row styles={styles} label="Crown" value={open.crown} />
-                  <Row styles={styles} label="Aperture" value={open.aperture} />
-                  <Row styles={styles} label="Ornament" value={open.ornament} />
-                  <Row styles={styles} label="Palette" value={open.palette} />
-                  <Row styles={styles} label="Hem" value={open.hem} />
-                  <Row styles={styles} label="Network fee" value="Covered by Veil" />
-                </View>
-
-                {boughtHash ? (
-                  <View style={styles.field}>
-                    <Text style={styles.question}>
-                      {fromSpending
-                        ? 'It is now yours, kept by your spending account next to your Veil name.'
-                        : 'It is now in your Veil wallet, next to your money.'}
-                    </Text>
-                    <Pressable
-                      style={styles.primaryBtn}
-                      onPress={() => {
-                        closeSheet();
-                        router.push('/nfts');
-                      }}
-                    >
-                      <Text style={styles.primaryText}>See it in your wallet</Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <>
-                    {fromSpending && (
-                      <Text style={styles.hint} testID="veil-ians-from-spending">
-                        Your Veil name is on your spending account, so that account buys this
-                        one: the {price} USDC comes from its balance and the piece is kept there.
-                      </Text>
-                    )}
-                    {buyer?.short && (
-                      <Text style={styles.hintWarn}>
-                        Not enough USDC in your {fromSpending ? 'spending account' : 'wallet'} — you
-                        have {formatUsdc(buyer.balanceStroops ?? 0n)}.
-                      </Text>
-                    )}
-                    {openShelf === 'sold' && (
-                      <Text style={styles.hint}>
-                        This one is already taken. The others are still there.
-                      </Text>
-                    )}
-                    {busy ? (
-                      <View style={styles.busyRow}>
-                        <ActivityIndicator color={colors.accent} />
-                        <Text style={styles.centeredHint}>Confirming on Stellar…</Text>
-                      </View>
-                    ) : (
-                      <>
-                        <SlideToConfirm
-                          testID="veil-ians-slide-to-buy"
-                          label={`Slide to buy for ${price} USDC`}
-                          disabled={!canBuy}
-                          onConfirm={() => void handleBuy()}
-                        />
-                        <Text style={styles.centeredHint}>
-                          {fromSpending
-                            ? 'Paid by your spending account'
-                            : 'Then confirm with your passkey'}
-                        </Text>
-                      </>
-                    )}
-                  </>
-                )}
-
-                {buyError && <Text style={styles.errorText}>{buyError}</Text>}
-
-                <Pressable style={styles.secondaryBtn} onPress={closeSheet}>
-                  <Text style={styles.secondaryText}>Back to the collection</Text>
-                </Pressable>
-              </ScrollView>
-            )}
+                </Press>
+              );
+            })}
           </View>
-        </View>
-      </Modal>
-      </ScrollView>
-    </SafeAreaView>
+        )}
+      </View>
+
+      <Sheet visible={visible} onClose={closeSheet} held={busy} title={open ? (boughtHash ? 'It is yours' : `Veil-ian #${pad(open.id)}`) : ''} on={boughtHash ? 'teal' : 'paper'} testID="veil-ian-sheet">
+        {open ? (
+          <>
+            <Image source={{ uri: figureImageUrl(open.id) }} style={[styles.large, { height: small ? 200 : 300 }]} resizeMode="contain" />
+            {boughtHash ? (
+              <>
+                <Words style={styles.said}>{fromSpending ? 'It is in your spending account, beside your Veil name.' : 'It is in your wallet, beside your money.'}</Words>
+                <Button
+                  label="See it there"
+                  onPress={() => {
+                    closeSheet();
+                    router.push('/nfts');
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                {openShelf === 'available' ? (
+                  <Big size={64} unit="USDC">
+                    {price}
+                  </Big>
+                ) : null}
+                <Line first name="Crown" value={open.crown} />
+                <Line name="Opening" value={open.aperture} />
+                <Line name="Ornament" value={open.ornament} />
+                <Line name="Colours" value={open.palette} />
+                <Line name="Hem" value={open.hem} />
+                <View style={styles.said}>
+                  {openShelf === 'sold' ? <Words>Somebody else has this one.</Words> : null}
+                  {openShelf === 'yours' ? <Words>This one is yours.</Words> : null}
+                  {openShelf === 'available' && fromSpending ? (
+                    <Words as="detail" testID="veil-ians-from-spending">{`Your Veil name is on your spending account. So that account pays the ${price} USDC and keeps the figure.`}</Words>
+                  ) : null}
+                  {openShelf === 'available' && buyer?.short ? <Words as="detail">{`You have ${formatUsdc(buyer.balanceStroops ?? 0n)} USDC in your ${fromSpending ? 'spending account' : 'wallet'}.`}</Words> : null}
+                  {openShelf === 'available' ? <Words as="detail" muted>Veil pays the network fee.</Words> : null}
+                </View>
+                {buyError ? (
+                  <Note tone="bad" style={styles.no}>
+                    {buyError}
+                  </Note>
+                ) : null}
+                {openShelf === 'available' && collectionId ? (
+                  <Button
+                    label={busy ? 'Buying it' : buyer?.hasName === false ? 'You need a Veil name first' : buyer?.short ? 'Not enough USDC' : fromSpending ? `Buy it for ${price} USDC` : 'Buy it with your passkey'}
+                    busy={busy}
+                    disabled={!canBuy && !busy}
+                    onPress={() => void handleBuy()}
+                    testID="veil-ians-buy"
+                  />
+                ) : null}
+              </>
+            )}
+          </>
+        ) : null}
+      </Sheet>
+    </Screen>
   );
 }
 
-function Fact({
-  styles,
-  value,
-  label,
-}: {
-  styles: ReturnType<typeof createStyles>;
-  value: string;
-  label: string;
-}) {
-  return (
-    <View style={styles.fact}>
-      <Text style={styles.factValue}>{value}</Text>
-      <Text style={styles.factLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function Row({
-  styles,
-  label,
-  value,
-}: {
-  styles: ReturnType<typeof createStyles>;
-  label: string;
-  value: string;
-}) {
-  return (
-    <View style={styles.row}>
-      <Text style={styles.rowLabel}>{label}</Text>
-      <Text style={styles.rowValue}>{value}</Text>
-    </View>
-  );
-}
-
-function Notice({
-  styles,
-  tone = 'muted',
-  children,
-}: {
-  styles: ReturnType<typeof createStyles>;
-  tone?: 'muted' | 'warn';
-  children: React.ReactNode;
-}) {
-  return (
-    <View style={tone === 'warn' ? styles.errorCard : styles.card}>
-      <Text style={tone === 'warn' ? styles.errorText : styles.hint}>{children}</Text>
-    </View>
-  );
-}
-
-const createStyles = (colors: ThemeColors) => {
-  const base = StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    flex: { flex: 1 },
-    header: { paddingHorizontal: 20, paddingTop: 16 },
-    body: { padding: 20, paddingBottom: 60, gap: 16 },
-
-    card: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      gap: 8,
-    },
-    errorCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.danger,
-      borderRadius: 12,
-      padding: 12,
-      backgroundColor: colors.dangerSurface,
-    },
-    errorText: { color: colors.danger, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-
-    eyebrow: { color: colors.textMuted, fontFamily: fontFamily.accent, fontSize: 11, letterSpacing: 0.8 },
-    question: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 20 },
-    hint: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-    hintWarn: { color: colors.danger, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-    centeredHint: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      textAlign: 'center',
-    },
-
-    field: { gap: 6 },
-    label: { color: colors.textMuted, fontFamily: fontFamily.accent, fontSize: 11, letterSpacing: 0.8 },
-
-    row: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      paddingVertical: 4,
-      gap: 12,
-    },
-    rowLabel: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13, flexShrink: 1 },
-    rowValue: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 13,
-      flexShrink: 1,
-      textAlign: 'right',
-    },
-
-    facts: {
-      flexDirection: 'row',
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    fact: { flex: 1, paddingVertical: 14 },
-    factValue: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.heading,
-      fontSize: 22,
-    },
-    factLabel: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 12, marginTop: 2 },
-
-    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-    tile: {
-      width: '47%',
-      borderRadius: 18,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      overflow: 'hidden',
-    },
-    art: { width: '100%', aspectRatio: 3 / 4, backgroundColor: colors.surfaceMd },
-    artSold: { opacity: 0.4 },
-    tileBody: { padding: 10, gap: 2 },
-    tileTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    tileTitle: { color: colors.textStrong, fontFamily: fontFamily.bodySemiBold, fontSize: 14 },
-    oneOfOne: { color: colors.textMuted, fontFamily: fontFamily.address, fontSize: 11 },
-    tileTraits: { color: colors.textFaint, fontFamily: fontFamily.body, fontSize: 11 },
-
-    // surfaceRaised, not surface: a sheet floats over a scrim, and `surface`
-    // is translucent — over anything but the page background it tints through.
-    scrim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
-    sheet: {
-      backgroundColor: colors.surfaceRaised,
-      borderTopLeftRadius: 28,
-      borderTopRightRadius: 28,
-      padding: 20,
-      maxHeight: '92%',
-      gap: 12,
-    },
-    // Capped, not `aspectRatio: 3/4`.
-    //
-    // At full width that aspect makes the image 549px tall on a 412×860 phone,
-    // which with eight trait rows put the buy slider about 230px below the fold
-    // — you had to scroll an already-scrolled sheet to reach the only control
-    // that does anything. Measured, not guessed.
-    //
-    // `contain` rather than `cover` because these are full-length figures: a
-    // cropped one shows a band of cloth and no crown, which is the half that
-    // tells them apart.
-    sheetArt: {
-      width: '100%',
-      height: 260,
-      borderRadius: 18,
-      backgroundColor: colors.surfaceMd,
-    },
-    rows: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-
-    busyRow: { gap: 10, paddingVertical: 12 },
-
-    primaryBtn: {
-      backgroundColor: colors.accent,
-      borderRadius: 999,
-      paddingVertical: 16,
-      alignItems: 'center',
-    },
-    primaryText: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-    secondaryBtn: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 999,
-      paddingVertical: 16,
-      alignItems: 'center',
-    },
-    secondaryText: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-
-    pressed: { opacity: 0.85 },
-    // borderStrong, not surfaceMd: at 4% black (light) the pulse fades the
-    // placeholder to almost nothing. This still reads as a placeholder but is
-    // visible in both themes.
-    skeletonFill: { backgroundColor: colors.borderStrong },
-  });
-
-  return {
-    ...base,
-    /** Status colour follows the shelf, so it is a function rather than a key. */
-    tileStatus: (shelf: Shelf | null) => ({
-      color:
-        shelf === 'available'
-          ? colors.textStrong
-          : shelf === 'yours'
-            ? colors.accentText
-            : shelf === 'sold'
-              ? colors.textMuted
-              : colors.textFaint,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 13,
-    }),
-  };
-};
+const styles = StyleSheet.create({
+  page: { paddingHorizontal: 16 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 14 },
+  art: { borderRadius: 20 },
+  taken: { opacity: 0.35 },
+  under: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, paddingHorizontal: 4, paddingTop: 6, paddingBottom: 6 },
+  large: { width: '100%', marginTop: 12, marginBottom: 12 },
+  said: { marginTop: 12, marginBottom: 16, gap: 6 },
+  no: { marginBottom: 12 },
+});

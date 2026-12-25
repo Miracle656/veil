@@ -1,9 +1,17 @@
 import type { TextStyle } from "react-native";
 
-import { Lora_600SemiBold_Italic } from "@expo-google-fonts/lora";
-import { Anton_400Regular } from "@expo-google-fonts/anton";
-import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold } from "@expo-google-fonts/inter";
-import { Inconsolata_400Regular } from "@expo-google-fonts/inconsolata";
+// One cut at a time. The index file of a font package brings every cut it has into
+// the app: 35 files and 3.5 MB of download for the eight below.
+import { Lora_500Medium } from "@expo-google-fonts/lora/500Medium";
+import { Lora_600SemiBold_Italic } from "@expo-google-fonts/lora/600SemiBold_Italic";
+
+// The same drawings with Latin letters only, made by scripts/subset-fonts.sh.
+const Anton_400Regular = require("../assets/fonts/Anton_400Regular.ttf");
+const Inter_400Regular = require("../assets/fonts/Inter_400Regular.ttf");
+const Inter_500Medium = require("../assets/fonts/Inter_500Medium.ttf");
+const Inter_600SemiBold = require("../assets/fonts/Inter_600SemiBold.ttf");
+const Inconsolata_400Regular = require("../assets/fonts/Inconsolata_400Regular.ttf");
+const Inconsolata_600SemiBold = require("../assets/fonts/Inconsolata_600SemiBold.ttf");
 
 /**
  * Brand typefaces, loaded once at startup by `app/_layout.tsx` via `useFonts`.
@@ -11,12 +19,14 @@ import { Inconsolata_400Regular } from "@expo-google-fonts/inconsolata";
  * loaded font and the style token can never drift apart.
  */
 export const fontAssets = {
+  Lora_500Medium,
   Lora_600SemiBold_Italic,
   Anton_400Regular,
   Inter_400Regular,
   Inter_500Medium,
   Inter_600SemiBold,
   Inconsolata_400Regular,
+  Inconsolata_600SemiBold,
 };
 
 /**

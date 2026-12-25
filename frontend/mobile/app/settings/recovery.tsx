@@ -24,39 +24,38 @@
  * not overruled by a check that passed before.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-
-import { FlowHeader } from '../../components/FlowHeader';
-import { OldAddressCard } from '../../components/OldAddressCard';
-import { useTheme } from '../../hooks/useTheme';
-import { getLastBackupExportedAt } from '../../lib/backupFile';
+import { useCallback, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Keypair } from '@stellar/stellar-sdk';
-import {
-  deriveRecoveryStatus,
-  isFailedMove,
-  type PrfRecoveryState,
-  type RecoveryStatus,
-} from '../../lib/recoveryStatus';
-import { checkPasskeyRecoveryDetails } from '../../lib/recoveryStatusActions';
+
+import { Address, Button, Icon, Note, Reading, sayBriefly, SmallButton, TextLink, useGround, Words } from '../../components/kit';
+import { OldAddressCard } from '../../components/OldAddressCard';
+import { Go, Group, Page, Text } from '../../components/settings/parts';
+import { getLastBackupExportedAt } from '../../lib/backupFile';
 import { getFeePayerInfo } from '../../lib/feePayerSource';
 import { listRecoveryServerUrls } from '../../lib/recovery';
+import { deriveRecoveryStatus, isStaysBehind, keyIsOnlyHere, prfStateFromSource, type PrfRecoveryState, type RecoveryMechanism, type RecoveryStatus } from '../../lib/recoveryStatus';
+import { checkPasskeyRecoveryDetails } from '../../lib/recoveryStatusActions';
+import { walletKind } from '../../lib/secretExport';
 import { getSignerSecret, getWalletAddress } from '../../lib/walletStore';
-import type { ThemeColors } from '../../lib/theme';
-import { fontFamily } from '../../theme/typography';
+import { say } from '../../services/say';
+
+/** The three ways by the names a person has for them. */
+const WAYS: Record<RecoveryMechanism['key'], string> = { prf: 'Your passkey', backup: 'A recovery file', servers: 'Recovery servers' };
+const ABOUT: Partial<Record<RecoveryMechanism['key'], [ready: string, not: string]>> = {
+  backup: ['A file was saved from this phone. Keep it where you still reach it without this phone.', 'One file, closed with a passphrase, that finds this wallet again.'],
+  servers: ['When every phone is lost, they can let a new passkey in, after seven days.', 'None are known for this wallet. They let a new passkey in when every phone is lost.'],
+};
+const DO: Record<RecoveryMechanism['key'], string> = { prf: 'Check it', backup: 'Save a file', servers: 'I have some' };
 
 export default function RecoverySettingsScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   const [status, setStatus] = useState<RecoveryStatus | null>(null);
   const [prf, setPrf] = useState<PrfRecoveryState>('unverified');
   const [shortfallXlm, setShortfallXlm] = useState<number | undefined>(undefined);
   const [spendingAddress, setSpendingAddress] = useState<string | null>(null);
-  const [copiedAddress, setCopiedAddress] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -65,21 +64,11 @@ export default function RecoverySettingsScreen() {
    * the difference between a hint and a loop.
    */
   const [failedChecks, setFailedChecks] = useState(0);
-  const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
-    };
-  }, []);
-
-  const handleCopySpendingAddress = async () => {
-    if (!spendingAddress) return;
-    await Clipboard.setStringAsync(spendingAddress);
-    setCopiedAddress(true);
-    if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
-    copyTimeoutRef.current = setTimeout(() => setCopiedAddress(false), 2000);
-  };
+  const [kind, setKind] = useState<ReturnType<typeof walletKind> | null>(null);
+  const [wallet, setWallet] = useState<string | null>(null);
+  const [old, setOld] = useState(false);
+  /** The key of the spending account is on this phone alone: a recovery file does not hold it. */
+  const [onlyHere, setOnlyHere] = useState(false);
 
   const refresh = useCallback(async () => {
     const [walletAddress, signerSecret, backupLastExportedAt, servers, feePayer] = await Promise.all([
@@ -89,6 +78,8 @@ export default function RecoverySettingsScreen() {
       listRecoveryServerUrls(),
       getFeePayerInfo().catch(() => null),
     ]);
+    setKind(walletKind(walletAddress));
+    setWallet(walletAddress);
     let addr: string | null = feePayer?.address ?? null;
     if (!addr && signerSecret) {
       try {
@@ -98,11 +89,14 @@ export default function RecoverySettingsScreen() {
       }
     }
     setSpendingAddress(addr);
+    // What was written down when it was made, until it is asked here.
+    const known = prf === 'unverified' ? prfStateFromSource(feePayer?.source) : prf;
+    setOnlyHere(keyIsOnlyHere(known) || failedChecks >= 2);
     setStatus(
       deriveRecoveryStatus({
         walletAddress,
         signerSecret,
-        prf: prf === 'unverified' && feePayer?.source === 'prf' ? 'ready' : prf,
+        prf: known,
         backupLastExportedAt,
         recoveryServerCount: servers.length,
         prfFailedChecks: failedChecks,
@@ -111,9 +105,12 @@ export default function RecoverySettingsScreen() {
     );
   }, [prf, failedChecks, shortfallXlm]);
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  // Also when somebody comes back from saving a file.
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+    }, [refresh]),
+  );
 
   const checkPrf = async () => {
     setChecking(true);
@@ -122,7 +119,8 @@ export default function RecoverySettingsScreen() {
       const outcome = await checkPasskeyRecoveryDetails();
       setPrf(outcome.state);
       setShortfallXlm(outcome.shortfallXlm);
-      setFailedChecks((n) => (outcome.state === 'ready' ? 0 : n + 1));
+      // To take something out first is no failure of the passkey.
+      setFailedChecks((n) => (outcome.state === 'ready' ? 0 : isStaysBehind(outcome.state) ? n : n + 1));
       if (outcome.state === 'destination-reserve') {
         const secret = await getSignerSecret();
         if (secret) {
@@ -135,229 +133,138 @@ export default function RecoverySettingsScreen() {
       }
     } catch (cause) {
       setFailedChecks((n) => n + 1);
-      setError(cause instanceof Error ? cause.message : 'Could not check this passkey.');
+      setError(say(cause));
     } finally {
       setChecking(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <FlowHeader title="Recovery coverage" />
-      </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-        <Text style={styles.summary}>{status?.summary ?? 'Checking wallet recovery…'}</Text>
-        <Text style={styles.body}>
-          Coverage is derived from this device and your configured recovery services. One mechanism
-          is helpful; it is not the same as having all three.
-        </Text>
+    <Page title="Ways back in" testID="recovery-screen">
+      <Text>{kind === 'keypair' ? 'If this phone is lost, this brings you back to your money.' : 'If this phone is lost, one of these brings you back to your money. One is good. Two are better.'}</Text>
+      {!status ? <Reading /> : null}
+      {status?.mechanisms
+        // A bare key comes back with that key and with nothing else.
+        .filter((way) => kind !== 'keypair' || way.key === 'prf')
+        .map((way, i) => {
+        const check = way.key === 'prf' && !!way.needsCheck;
+        const saveKey = way.key === 'prf' && onlyHere;
+        const bare = way.key === 'prf' && kind === 'keypair';
+        const go = () => {
+          if (bare) router.push('/settings/reveal-secret');
+          else if (check) void checkPrf();
+          else if (saveKey) router.push('/settings/reveal-secret?subject=spending');
+          else router.push(way.key === 'servers' ? '/recover' : '/settings/backup');
+        };
+        return (
+          <Way
+            key={way.key}
+            id={way.key}
+            first={i === 0}
+            name={bare ? 'Its secret key' : WAYS[way.key]}
+            ready={way.ready}
+            says={bare ? 'It is on this phone and nowhere else. Write it down where only you find it.' : way.detail ?? `${ABOUT[way.key]?.[way.ready ? 0 : 1] ?? ''}${onlyHere && way.key === 'backup' ? ' The key of your spending account is not in it.' : ''}`}
+            does={bare ? 'Show its key' : check ? (checking ? 'Waiting' : DO.prf) : saveKey ? 'Save its key' : way.key === 'prf' ? DO.backup : DO[way.key]}
+            busy={check && checking}
+            onPress={go}
+            also={check && saveKey ? { does: 'Save its key', onPress: () => router.push('/settings/reveal-secret?subject=spending') } : undefined}
+          />
+        );
+      })}
 
-        {status?.mechanisms.map((mechanism) => (
-          <View key={mechanism.key} style={styles.card} testID={`recovery-${mechanism.key}`}>
-            <View style={styles.copy}>
-              <Text style={styles.label}>{mechanism.label}</Text>
-              <Text testID={`recovery-${mechanism.key}-detail`} style={styles.detail}>
-                {mechanism.detail ?? (mechanism.ready ? 'Ready' : 'Not configured')}
-              </Text>
-            </View>
-            {mechanism.key === 'prf' && mechanism.needsCheck ? (
-              <Pressable
-                onPress={() => void checkPrf()}
-                disabled={checking}
-                accessibilityRole="button"
-                testID="recovery-prf-check"
-                style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-              >
-                {checking ? (
-                  <ActivityIndicator color={colors.onAccent} />
-                ) : (
-                  <Text style={styles.buttonText}>{mechanism.action}</Text>
-                )}
-              </Pressable>
-            ) : !mechanism.ready ? (
-              <Pressable
-                onPress={() => {
-                  if (mechanism.key === 'prf' && isFailedMove(prf)) {
-                    router.push('/settings/reveal-secret?subject=spending');
-                    return;
-                  }
-                  router.push(mechanism.key === 'servers' ? '/recover' : '/settings/backup');
-                }}
-                accessibilityRole="button"
-                testID={`recovery-${mechanism.key}-action`}
-                style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-              >
-                <Text style={styles.buttonText}>{mechanism.action}</Text>
-              </Pressable>
-            ) : (
-              <Text style={styles.ready}>✓</Text>
-            )}
+      {prf === 'destination-reserve' && spendingAddress ? (
+        <View testID="recovery-topup-card" style={styles.more}>
+          <Words as="heading">Send it a little XLM</Words>
+          <Text>{`About ${shortfallXlm ?? 1} more XLM on your spending account, then check again:`}</Text>
+          <Address testID="recovery-spending-address" label="Your spending account">
+            {spendingAddress}
+          </Address>
+          <View style={styles.two}>
+            <SmallButton
+              label="Copy address"
+              outline
+              icon="copy"
+              testID="recovery-copy-address"
+              onPress={() => {
+                void Clipboard.setStringAsync(spendingAddress);
+                sayBriefly('The address is copied.');
+              }}
+            />
+            <SmallButton label="Check again" busy={checking} onPress={() => void checkPrf()} testID="recovery-check-again" />
           </View>
-        ))}
+        </View>
+      ) : null}
 
-        {prf === 'destination-reserve' && !!spendingAddress && (
-          <View style={styles.topUpCard} testID="recovery-topup-card">
-            <Text style={styles.topUpTitle}>Top up spending account</Text>
-            <Text style={styles.topUpBody}>
-              Send about {shortfallXlm ?? 1} more XLM to this spending address, then check again:
-            </Text>
-            <Text
-              style={styles.addressText}
-              selectable
-              testID="recovery-spending-address"
-            >
-              {spendingAddress}
-            </Text>
-            <View style={styles.topUpActions}>
-              <Pressable
-                onPress={() => void handleCopySpendingAddress()}
-                accessibilityRole="button"
-                accessibilityLabel="Copy spending address"
-                testID="recovery-copy-address"
-                style={({ pressed }) => [styles.secondary, pressed && styles.pressed, styles.copyButton]}
-              >
-                <Text style={styles.secondaryText}>
-                  {copiedAddress ? 'Copied' : 'Copy address'}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void checkPrf()}
-                disabled={checking}
-                accessibilityRole="button"
-                testID="recovery-check-again"
-                style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-              >
-                {checking ? (
-                  <ActivityIndicator color={colors.onAccent} />
-                ) : (
-                  <Text style={styles.buttonText}>Check passkey again</Text>
-                )}
-              </Pressable>
-            </View>
-          </View>
-        )}
+      {failedChecks >= 2 ? (
+        <Note style={styles.more} testID="recovery-stop">
+          Asking this passkey again gets the same answer. Save the key of your spending account instead.
+        </Note>
+      ) : null}
+      {error ? (
+        <Note tone="bad" style={styles.more}>
+          {error}
+        </Note>
+      ) : null}
 
-        {failedChecks >= 2 && (
-          <View style={styles.noticeCard}>
-            <Text style={styles.noticeTitle}>Checking again won&apos;t help</Text>
-            <Text style={styles.body}>
-              This passkey isn&apos;t giving us a recovery secret, and asking it again gets the same
-              answer. An encrypted backup covers the same ground and does not depend on it.
-            </Text>
-            <Pressable
-              onPress={() => router.push('/settings/backup')}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Create a backup instead</Text>
-            </Pressable>
-          </View>
-        )}
+      {wallet && kind !== 'keypair' ? (
+        <>
+          <Group>The address of this wallet</Group>
+          <Address testID="recovery-wallet-address" label="The address of this wallet">
+            {wallet}
+          </Address>
+          <Text>You need it to sign in on another phone, and for recovery servers. To be paid, use Receive: that is another address.</Text>
+          <SmallButton
+            label="Copy address"
+            outline
+            icon="copy"
+            testID="recovery-copy-wallet-address"
+            onPress={() => {
+              void Clipboard.setStringAsync(wallet);
+              sayBriefly('The address of your wallet is copied.');
+            }}
+          />
+        </>
+      ) : null}
 
-        {error && <Text style={styles.error}>{error}</Text>}
-
-        <OldAddressCard />
-      </ScrollView>
-    </SafeAreaView>
+      <Group>More</Group>
+      <Go first name="Recovery file" detail="Save one, or bring a wallet back from one" onPress={() => router.push('/settings/backup')} testID="recovery-file" />
+      {old ? null : <TextLink label="I sent money to an old address" onPress={() => setOld(true)} testID="recovery-old" />}
+      {old ? <OldAddressCard /> : null}
+    </Page>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    header: { paddingHorizontal: 20, paddingTop: 16 },
-    content: { gap: 12, padding: 20, paddingBottom: 48 },
-    summary: {
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 18,
-      color: colors.accentText,
-      marginTop: 4,
-    },
-    body: {
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 21,
-      color: colors.textSecondary,
-    },
-    card: {
-      alignItems: 'center',
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderRadius: 16,
-      borderWidth: StyleSheet.hairlineWidth,
-      flexDirection: 'row',
-      gap: 12,
-      padding: 18,
-    },
-    copy: { flex: 1, gap: 5, minWidth: '46%' },
-    label: { fontFamily: fontFamily.bodySemiBold, fontSize: 16, color: colors.textStrong },
-    detail: { fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19, color: colors.textMuted },
-    ready: { fontFamily: fontFamily.bodySemiBold, fontSize: 20, color: colors.accentText },
-    button: {
-      backgroundColor: colors.accent,
-      borderRadius: 100,
-      paddingHorizontal: 16,
-      paddingVertical: 11,
-      minHeight: 40,
-      justifyContent: 'center',
-      // Without this the pill sizes to its label and the detail text beside it
-      // collapses into a column of single words.
-      flexShrink: 1,
-    },
-    buttonText: { fontFamily: fontFamily.bodySemiBold, fontSize: 13, color: colors.onAccent, textAlign: 'center' },
-    noticeCard: {
-      backgroundColor: colors.surface,
-      borderColor: colors.accent,
-      borderRadius: 16,
-      borderWidth: StyleSheet.hairlineWidth,
-      gap: 10,
-      padding: 18,
-    },
-    noticeTitle: { fontFamily: fontFamily.bodySemiBold, fontSize: 16, color: colors.textStrong },
-    secondary: {
-      alignItems: 'center',
-      paddingVertical: 11,
-      borderRadius: 100,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    secondaryText: { fontFamily: fontFamily.bodyMedium, fontSize: 14, color: colors.textPrimary },
-    pressed: { opacity: 0.7 },
-    error: { fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19, color: colors.danger },
-    topUpCard: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderRadius: 16,
-      borderWidth: StyleSheet.hairlineWidth,
-      gap: 10,
-      padding: 18,
-    },
-    topUpTitle: { fontFamily: fontFamily.bodySemiBold, fontSize: 16, color: colors.textStrong },
-    topUpBody: {
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 21,
-      color: colors.textSecondary,
-    },
-    addressText: {
-      fontFamily: fontFamily.address ?? fontFamily.body,
-      fontSize: 12,
-      lineHeight: 18,
-      color: colors.textStrong,
-      backgroundColor: colors.background,
-      borderColor: colors.border,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderRadius: 8,
-      padding: 10,
-    },
-    topUpActions: {
-      flexDirection: 'row',
-      gap: 10,
-      alignItems: 'center',
-      marginTop: 4,
-    },
-    copyButton: {
-      flex: 1,
-    },
-  });
+function Way({ id, name, says, ready, does, busy, first, onPress, also }: { id: string; name: string; says: string; ready: boolean; does: string; busy: boolean; first: boolean; onPress: () => void; also?: { does: string; onPress: () => void } }) {
+  const { line, up } = useGround();
+  return (
+    <View testID={`recovery-${id}`} style={[styles.way, !first && { borderTopWidth: 1, borderTopColor: line }]}>
+      <View style={styles.name}>
+        <Words as="name">{name}</Words>
+        {ready ? (
+          <View style={styles.ready}>
+            <Icon name="check" size={20} weight={2.6} color={up} />
+            <Words as="label" color={up}>
+              Ready
+            </Words>
+          </View>
+        ) : null}
+      </View>
+      <Words as="detail" muted testID={`recovery-${id}-detail`}>
+        {says}
+      </Words>
+      {ready ? null : (
+        <Button label={does} outline busy={busy} onPress={onPress} style={styles.button} testID={busy || does === DO.prf ? 'recovery-prf-check' : `recovery-${id}-action`} />
+      )}
+      {ready || !also ? null : <TextLink label={also.does} onPress={also.onPress} testID={`recovery-${id}-also`} />}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  way: { paddingVertical: 14, gap: 4 },
+  name: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  ready: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  button: { marginTop: 8, minHeight: 48 },
+  more: { marginTop: 14 },
+  two: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
+});

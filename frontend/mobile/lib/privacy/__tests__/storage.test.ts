@@ -31,7 +31,8 @@ describe('SPP State Storage', () => {
       execAsync: jest.fn().mockResolvedValue(undefined),
       runAsync: jest.fn().mockResolvedValue({ lastInsertRowid: 1 }),
       getAllAsync: jest.fn().mockResolvedValue([]),
-      getFirstAsync: jest.fn().mockResolvedValue(null),
+      // Only SQLCipher answers `PRAGMA cipher_version`.
+      getFirstAsync: jest.fn(async (sql: string) => (sql === 'PRAGMA cipher_version' ? { cipher_version: '4.6.1' } : null)),
       closeAsync: jest.fn().mockResolvedValue(undefined),
     };
 
@@ -104,11 +105,23 @@ describe('SPP State Storage', () => {
 
     it('refuses to hand back a database the stored key cannot decrypt', async () => {
       (secureStore.getSecureItem as jest.Mock).mockResolvedValue('0'.repeat(64));
-      mockDb.getFirstAsync.mockRejectedValueOnce(new Error('file is not a database'));
+      mockDb.getFirstAsync
+        .mockResolvedValueOnce({ cipher_version: '4.6.1' })
+        .mockRejectedValueOnce(new Error('file is not a database'));
 
       await expect(storage.getSppDatabase(mockWalletAddress)).rejects.toThrow(
         /could not be decrypted/,
       );
+    });
+
+    it('refuses to open a database in a build that cannot encrypt it', async () => {
+      (secureStore.getSecureItem as jest.Mock).mockResolvedValue('0'.repeat(64));
+      mockDb.getFirstAsync.mockResolvedValue(null);
+
+      await expect(storage.getSppDatabase(mockWalletAddress)).rejects.toThrow(/cannot encrypt/);
+      // Closed again, and nothing was written: one statement, the key.
+      expect(mockDb.closeAsync).toHaveBeenCalledTimes(1);
+      expect(mockDb.execAsync).toHaveBeenCalledTimes(1);
     });
 
     it('does not leak the encryption key when the key pragma fails', async () => {
@@ -295,8 +308,6 @@ describe('SPP State Storage', () => {
     });
 
     it('returns null for sync state of non-existent pool', async () => {
-      mockDb.getFirstAsync.mockResolvedValue(null);
-
       const state = await storage.getSyncState(mockWalletAddress, 'pool_456');
 
       expect(state).toBeNull();

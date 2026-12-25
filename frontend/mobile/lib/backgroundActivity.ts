@@ -83,7 +83,7 @@ export async function checkForNewActivity(): Promise<number> {
     if (seen.has(key)) continue;
     seen.add(key);
     if (tx.type !== 'received' && tx.type !== 'sent') continue;
-    if (isDustRecord(tx)) continue;
+    if (isDustRecord(tx) || tx.pool) continue;
 
     rememberNotifiedEvent(tx.id, key);
     try {

@@ -17,12 +17,15 @@
  * still on the old account would put that balance beyond every future install.
  */
 
+import { Keypair } from '@stellar/stellar-sdk';
+
 import { migrateFeePayerToPasskey } from '../feePayerSweep';
 import { retainedForSweep } from '../feePayerRecovery';
 
-const FROM = 'GC5S3DWEG3E5KJZDEOBKQE5KE4UKOYCZVOH5ZZNR6RTCSJK7QAOSWTLN';
-const FROM_SECRET = 'SBYAGHOUVBAQGNZF2DGXYTRSJZ3GDUDYBXMLEEIGTBMBPWYOOUKDLHMS';
-const TO = 'GA2CDKKI5XY575WCB33XCRCGUZZVA6NODDJWHB7VHXVDRYZ356VI6FNW';
+const old = Keypair.random();
+const FROM = old.publicKey();
+const FROM_SECRET = old.secret();
+const TO = Keypair.random().publicKey();
 
 const TO_SECRET = 'S_DESTINATION_SECRET';
 const params = { from: FROM, fromSecret: FROM_SECRET, to: TO, toSecret: TO_SECRET };
@@ -35,7 +38,6 @@ function deps(
 }
 
 it('moves everything above the reserve to the passkey-derived account', async () => {
-  // The real figures from the account this was written for.
   const send = jest.fn(async () => 'tx-hash');
   const outcome = await migrateFeePayerToPasskey(params, deps({ xlm: 6.865085, subentryCount: 3 }, send));
 

@@ -25,10 +25,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 /** Storage key shared with the web wallet, so the choice means the same thing. */
 const OPT_IN_STORAGE_KEY = 'veil_sentry_opt_in';
 
-// Stellar public key: G + 55 base32 chars; secret key: S + 55 base32 chars.
+// Every kind of Stellar address: G… and C… (56 characters), and M… and W…, which
+// have a number in them and are longer. Secret keys start with S.
 // Written in full here on purpose — an elided pattern would miss the tail of a
 // key strung through a log line.
-const STELLAR_ADDRESS_RE = /\bG[A-Z2-7]{55}\b/g;
+const STELLAR_ADDRESS_RE = /(?<![A-Z0-9])[GCMW][A-Z2-7]{55,}(?![A-Z0-9])/g;
+// A transaction's hash leads to its accounts as surely as an address does.
+const HASH_RE = /\b[0-9a-f]{64,72}\b/gi;
 const STELLAR_SECRET_RE = /\bS[A-Z2-7]{55}\b/g;
 // Amounts followed by a known asset code.
 const AMOUNT_RE = /\b\d+(\.\d+)?\s+(XLM|USDC|BTC|ETH|xlm|usdc|btc|eth)\b/g;
@@ -44,22 +47,35 @@ export function scrubString(value: string): string {
   return value
     .replace(STELLAR_SECRET_RE, '[secret]')
     .replace(STELLAR_ADDRESS_RE, '[address]')
+    .replace(HASH_RE, '[hash]')
     .replace(AMOUNT_RE, '[amount]')
     .replace(ELEVEN_DIGIT_RE, '[redacted]');
 }
 
 type SentryEvent = Parameters<NonNullable<Parameters<typeof Sentry.init>[0]['beforeSend']>>[0];
 
+/** Deeper than any event is. What lies below is left out rather than sent as it is. */
+const DEEPEST = 12;
+
+/** `value` with every text in it scrubbed, however deep it lies. */
+function scrubAll(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return scrubString(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= DEEPEST) return undefined;
+  if (Array.isArray(value)) return value.map((one) => scrubAll(one, depth + 1));
+  return Object.fromEntries(Object.entries(value).map(([key, one]) => [scrubString(key), scrubAll(one, depth + 1)]));
+}
+
+/**
+ * The whole event, with every text in it scrubbed. One that cannot be scrubbed is not
+ * sent.
+ */
 export function scrubEvent(event: SentryEvent): SentryEvent | null {
-  if (event.message) {
-    event.message = scrubString(event.message);
+  try {
+    return scrubAll(event) as SentryEvent;
+  } catch {
+    return null;
   }
-  if (event.exception?.values) {
-    for (const exception of event.exception.values) {
-      if (exception.value) exception.value = scrubString(exception.value);
-    }
-  }
-  return event;
 }
 
 /** The DSN this build was configured with, or null when it was not. */

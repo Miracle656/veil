@@ -1,6 +1,7 @@
 import {
   FALLBACK_ROUTE,
   MAX_DEEP_LINK_LENGTH,
+  carried,
   clearClaimLinkSecret,
   peekClaimLinkSecret,
   resolveDeepLink,
@@ -22,6 +23,11 @@ describe('resolveDeepLink — veil:// custom scheme', () => {
     expect(resolveDeepLink(`veil://pay?to=${DESTINATION}&amount=10`)).toBe(
       `/pay?to=${DESTINATION}&amount=10`,
     );
+  });
+
+  it.each(['perps', 'yield', 'agent-limits', 'pools'])('opens the card on Home for %s, and carries nothing along', (tool) => {
+    expect(resolveDeepLink(`veil://${tool}`)).toBe(`/dashboard?tool=${tool}`);
+    expect(resolveDeepLink(`https://app.useveilapp.xyz/${tool}/?amount=5&tool=other`)).toBe(`/dashboard?tool=${tool}`);
   });
 
   it('accepts the host-less form', () => {
@@ -334,3 +340,19 @@ describe('resolveDeepLink — /claim universal links (#1285)', () => {
   });
 });
 
+
+describe('the pay link of a deposit address', () => {
+  const link = 'https://app.useveilapp.xyz/pay/MAFCHAJF7Q?n=testnet&asset=XLM&amount=5&for=Rent%20for%20May';
+  it('opens Send with the whole of it, in capitals as it was', () => {
+    const target = resolveDeepLink(link);
+    expect(target.startsWith('/send?link=')).toBe(true);
+    expect(carried(decodeURIComponent(target.slice('/send?link='.length)))).toBe(link);
+  });
+  it('keeps what is said twice, so that Send can refuse it', () => {
+    expect(decodeURIComponent(resolveDeepLink('/pay/MAFC?amount=5&amount=50'))).toContain('amount=5&amount=50');
+  });
+  it('takes nothing that is not an address, and no other site', () => {
+    expect(resolveDeepLink('https://app.useveilapp.xyz/pay/../dashboard')).toBe('/');
+    expect(resolveDeepLink('https://evil.example/pay/MAFC')).toBe('/');
+  });
+});

@@ -3,16 +3,28 @@
 import { PageHeader } from '@/components/ui/primitives'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { Keypair } from '@stellar/stellar-sdk'
+import { Asset, Keypair, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk'
+import { signMessage } from '@veil/sdk'
+// The purpose-bound bytes, straight from the source of truth (auth.ts's
+// agentLogin.ts) — not the full agent-core barrel, which would pull the whole
+// agent into this client bundle.
+import { agentLoginMessage } from '@veil/agent-login'
 import { parseInvestIntent } from '../earn/prefill'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { agentChatBody } from '@/lib/agentChatBody'
+import { horizonErrorMessage } from '@/lib/horizonError'
+import { screenButton, type ScreenButton } from '@/lib/assistantScreens'
 import { getNetwork } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { buildSignAuthEntry } from '@/lib/passkeySigner'
+import { submitClassic } from '@/lib/submitClassic'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import {
   proposalRefusal,
   reviewProposedTransaction,
+  shortenAddress,
   type ProposalReview,
 } from '@veil/agent-review'
 
@@ -29,6 +41,10 @@ interface Message {
   /** A swap the agent handed to the Swap screen, which quotes and confirms it. */
   swapIntent?: { from: string; to: string; amount?: string }
   investIntent?: { code?: string; asset?: string; issuer: string; amount?: string; quoteCurrency?: string }
+  /** A wallet screen the assistant pointed to. The route is this app's own, looked up by id. */
+  screen?: ScreenButton
+  /** A cash-out the assistant prepared. The Cash out screen does the rest. */
+  cashOutNgn?: number
 }
 
 /** Link into the Swap screen, pre-filled. The Swap page validates it again. */
@@ -60,6 +76,142 @@ function historyForAgent(messages: Message[]) {
   }))
 }
 
+interface ProposalConfirmation {
+  destination: string
+  amount: string
+  asset: string
+}
+
+function describeAssetCode(asset: Asset): string {
+  return asset.isNative() ? 'XLM' : asset.getCode()
+}
+
+function extractProposalConfirmations(xdr: string): ProposalConfirmation[] {
+  try {
+    const parsed = TransactionBuilder.fromXDR(xdr, network.networkPassphrase)
+    const tx: Transaction =
+      'innerTransaction' in parsed ? (parsed.innerTransaction as Transaction) : parsed
+    const confirmations: ProposalConfirmation[] = []
+    for (const op of tx.operations) {
+      if (op.type === 'payment') {
+        confirmations.push({
+          destination: op.destination,
+          amount: op.amount,
+          asset: describeAssetCode(op.asset),
+        })
+      } else if (op.type === 'pathPaymentStrictSend') {
+        confirmations.push({
+          destination: op.destination,
+          amount: `at least ${op.destMin}`,
+          asset: describeAssetCode(op.destAsset),
+        })
+      } else if (op.type === 'pathPaymentStrictReceive') {
+        confirmations.push({
+          destination: op.destination,
+          amount: op.destAmount,
+          asset: describeAssetCode(op.destAsset),
+        })
+      } else if (op.type === 'createAccount') {
+        confirmations.push({
+          destination: op.destination,
+          amount: op.startingBalance,
+          asset: 'XLM',
+        })
+      }
+    }
+    return confirmations
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The agent session: proof this device holds the wallet's passkey, not a
+ * claimed address. Kept in memory, backed by sessionStorage so a reload does
+ * not re-prompt while the tab lives. Never localStorage — a session token is
+ * a live credential for reading this wallet's agent history.
+ */
+interface AgentSession {
+  token: string
+  walletAddress: string
+  expiresAt: number
+}
+
+function loadAgentSession(walletAddress: string): AgentSession | null {
+  try {
+    const raw = sessionStorage.getItem('veil_agent_session')
+    if (!raw) return null
+    const saved = JSON.parse(raw) as AgentSession
+    if (saved.walletAddress !== walletAddress) return null
+    if (!saved.token || saved.expiresAt <= Date.now()) return null
+    return saved
+  } catch {
+    return null
+  }
+}
+
+function saveAgentSession(session: AgentSession) {
+  try {
+    sessionStorage.setItem('veil_agent_session', JSON.stringify(session))
+  } catch { /* private mode — memory still works for this page */ }
+}
+
+function clearAgentSession() {
+  try {
+    sessionStorage.removeItem('veil_agent_session')
+  } catch { /* ignore */ }
+}
+
+/**
+ * Prove ownership of the wallet to the agent route: fetch a fresh challenge,
+ * sign it with the passkey through the SAME signing path every other Veil
+ * signature uses (VEIL_SIGNED_MESSAGE_V1 domain separation + WebAuthn
+ * ceremony) — over the purpose-bound bytes, so a signature given for any
+ * other Veil operation does not verify as an agent login — and trade the
+ * assertion for a session token. The chat requests that follow carry the
+ * token and no address. If this device cannot complete the ceremony (a
+ * classic G… wallet, cleared storage), the send goes out without a session
+ * and the server's grace path serves it, until enforcement turns on.
+ */
+async function openAgentSession(walletAddress: string): Promise<AgentSession> {
+  const challengeRes = await fetch('/api/agent', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'challenge', walletAddress }),
+  })
+  const challengeData = await challengeRes.json().catch(() => ({}))
+  if (!challengeRes.ok || typeof challengeData.challenge !== 'string') {
+    throw new Error(challengeData?.error ?? 'Could not start agent verification.')
+  }
+
+  const credentialId = walletLocal.getItem('invisible_wallet_key_id')
+  if (!credentialId) {
+    throw new Error('No passkey found on this device. Sign in to the wallet first.')
+  }
+  const signed = await signMessage(
+    agentLoginMessage(challengeData.challenge),
+    buildSignAuthEntry(),
+    credentialId,
+  )
+
+  const verifyRes = await fetch('/api/agent', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'verify', challenge: challengeData.challenge, signed }),
+  })
+  const verifyData = await verifyRes.json().catch(() => ({}))
+  if (!verifyRes.ok || typeof verifyData.sessionToken !== 'string') {
+    throw new Error(verifyData?.error ?? 'Agent verification failed.')
+  }
+  const session: AgentSession = {
+    token: verifyData.sessionToken,
+    walletAddress: verifyData.walletAddress ?? walletAddress,
+    expiresAt: verifyData.expiresAt ?? Date.now() + 12 * 60 * 60 * 1000,
+  }
+  saveAgentSession(session)
+  return session
+}
+
 function decode(xdr: string): ProposalReview | null {
   try {
     return reviewProposedTransaction(xdr, network.networkPassphrase)
@@ -83,32 +235,32 @@ function renderAgentMarkup(content: string): string {
     .replace(/'/g, '&#39;')
   return escaped
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`(.+?)`/g, '<code style="font-family:Inconsolata,monospace;background:rgba(255,255,255,0.08);padding:1px 5px;border-radius:4px;font-size:0.8125rem">$1</code>')
+    .replace(/`(.+?)`/g, '<code style="font-family:Inconsolata,monospace;background:var(--field);padding:1px 5px;border-radius:4px;font-size:0.8125rem">$1</code>')
 }
 
 // ── User roles ───────────────────────────────────────────────────────────────
 const ROLE_ICONS: Record<string, JSX.Element> = {
   trader: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <path d="M7 10l5-5 5 5M17 14l-5 5-5-5" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <path d="M7 10l5-5 5 5M17 14l-5 5-5-5" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
     </svg>
   ),
   investor: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-      <polyline points="16 7 22 7 22 13" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <polyline points="16 7 22 7 22 13" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
     </svg>
   ),
   saver: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0H5m14 0h2m-16 0H3" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-      <path d="M9 7h6M9 11h6M9 15h4" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round"/>
+      <path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0H5m14 0h2m-16 0H3" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <path d="M9 7h6M9 11h6M9 15h4" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round"/>
     </svg>
   ),
   explorer: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <circle cx="11" cy="11" r="8" stroke="var(--gold)" strokeWidth="2"/>
-      <path d="M21 21l-4.35-4.35" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round"/>
+      <circle cx="11" cy="11" r="8" stroke="var(--accent)" strokeWidth="2"/>
+      <path d="M21 21l-4.35-4.35" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round"/>
     </svg>
   ),
 }
@@ -167,7 +319,7 @@ function buildGreeting(profile: UserProfile, notification?: string | null): stri
 
   switch (profile.role) {
     case 'trader':
-      return `Hey${name}! Ready to trade? I can check live prices, find the best swap routes, and execute trades — all with your biometric approval.`
+      return `Hey${name}! Ready to trade? I can check live prices, find the best swap routes, and execute trades — all with your passkey approval.`
     case 'investor':
       return `Hey${name}! I can help you check your portfolio, find the best rates, and manage your positions. What would you like to review?`
     case 'saver':
@@ -238,6 +390,8 @@ export default function AgentPage() {
   const [isThinking, setIsThinking] = useState(false)
   const [pendingTxXdr, setPendingTxXdr] = useState<string | null>(null)
   const [pendingTxSummary, setPendingTxSummary] = useState<string | null>(null)
+  const [confirmingXdr, setConfirmingXdr] = useState<string | null>(null)
+  const [confirmedDetails, setConfirmedDetails] = useState(false)
   const [approving, setApproving] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -266,6 +420,48 @@ export default function AgentPage() {
   // One POST per message to the wallet's own /api/agent route. It used to be a
   // WebSocket to a separate always-on server; the route is serverless, so the
   // recent conversation travels with each request instead.
+  //
+  // The request carries a session token, never a wallet address: the first
+  // message opens a session by signing a server challenge with the passkey,
+  // and the route resolves the address from that session.
+  const sessionRef = useRef<AgentSession | null>(null)
+  const ensureSession = useCallback(async (): Promise<AgentSession> => {
+    const cached = sessionRef.current ?? loadAgentSession(walletAddress)
+    if (cached) {
+      sessionRef.current = cached
+      return cached
+    }
+    const opened = await openAgentSession(walletAddress)
+    sessionRef.current = opened
+    return opened
+  }, [walletAddress])
+
+  const postChat = useCallback(
+    async (text: string, history: { role: 'user' | 'assistant'; content: string }[], sessionToken: string) => {
+      // The token is the authority; the header keeps it out of logged bodies.
+      // An empty token means the grace path — the server accepts the request
+      // without a session while AGENT_REQUIRE_SESSION is off.
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (sessionToken) headers['Authorization'] = `Bearer ${sessionToken}`
+      return fetch('/api/agent', {
+        method: 'POST',
+        headers,
+        // walletAddress is always in the body: see lib/agentChatBody.ts.
+        body: JSON.stringify(
+          agentChatBody({
+            message: text,
+            walletAddress,
+            feePayerAddress,
+            profile: getUserProfile(),
+            history,
+            sessionToken,
+          }),
+        ),
+      })
+    },
+    [walletAddress, feePayerAddress],
+  )
+
   const sendMessage = useCallback(async () => {
     const text = input.trim()
     if (!text || isThinking) return
@@ -281,7 +477,7 @@ export default function AgentPage() {
         {
           role: 'agent',
           content:
-            'Your signing key is missing — this usually happens after clearing browser storage.\n\nGo to the **Dashboard** and tap **Set up fee-payer** to restore it, then come back and try again.',
+            'Veil could not open your spending account in this browser yet.\n\nGo to **Home** and tap **Set up fee-payer**, then come back and try again.',
         },
       ])
       return
@@ -289,17 +485,38 @@ export default function AgentPage() {
 
     setIsThinking(true)
     try {
-      const res = await fetch('/api/agent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          walletAddress,
-          feePayerAddress,
-          profile: getUserProfile(),
-          history,
-        }),
-      })
+      let session: AgentSession | null = null
+      try {
+        session = await ensureSession()
+      } catch (err) {
+        // No session on this device — a dismissed prompt, a classic (G…)
+        // wallet, cleared storage, or a ceremony that could not complete.
+        // While AGENT_REQUIRE_SESSION is off (the default) the server still
+        // accepts session-less requests, so the message goes out anyway: a
+        // dismissed passkey prompt must not eat it. (If enforcement is on,
+        // the server answers 401 and the retry below asks once more.)
+        session = null
+      }
+      let res = await postChat(text, history, session?.token ?? '')
+      if (res.status === 401) {
+        // Enforcement is on and this request needs a session: sign once
+        // more and retry once. Here a dismissed prompt cannot fall back —
+        // the server has said it will only accept a session — so the
+        // message genuinely cannot be sent.
+        clearAgentSession()
+        sessionRef.current = null
+        try {
+          session = await openAgentSession(walletAddress)
+        } catch (err) {
+          if (isPasskeyCancellation(err)) {
+            setMessages((prev) => [...prev, { role: 'agent', content: 'Cancelled — nothing was sent.' }])
+            return
+          }
+          throw err
+        }
+        sessionRef.current = session
+        res = await postChat(text, history, session.token)
+      }
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`)
 
@@ -320,12 +537,18 @@ export default function AgentPage() {
           msg.investIntent = data.investIntent
         }
       }
+      const screen = screenButton(data.screenIntent)
+      if (screen) msg.screen = screen
+      const cashOutNgn = Number(data.cashOutIntent?.amountNGN)
+      if (Number.isFinite(cashOutNgn) && cashOutNgn > 0) msg.cashOutNgn = cashOutNgn
       if (data.pendingTxXdr) {
         msg.pendingTxXdr = data.pendingTxXdr
         msg.pendingTxSummary = data.pendingTxSummary
         msg.review = decode(data.pendingTxXdr)
         setPendingTxXdr(data.pendingTxXdr)
         setPendingTxSummary(data.pendingTxSummary ?? null)
+        setConfirmingXdr(null)
+        setConfirmedDetails(false)
       }
       setMessages((prev) => [...prev, msg])
     } catch (err) {
@@ -336,12 +559,31 @@ export default function AgentPage() {
     } finally {
       setIsThinking(false)
     }
-  }, [input, isThinking, messages, walletAddress, feePayerAddress])
+  }, [input, isThinking, messages, feePayerAddress, ensureSession, postChat, walletAddress])
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       sendMessage()
+    }
+  }
+
+  const declineTransaction = (xdrToDecline: string) => {
+    setMessages((prev) => [
+      ...prev.map((m) =>
+        m.pendingTxXdr === xdrToDecline
+          ? { ...m, pendingTxXdr: undefined, pendingTxSummary: undefined, review: undefined }
+          : m,
+      ),
+      { role: 'agent', content: 'Cancelled — nothing was sent.' },
+    ])
+    if (pendingTxXdr === xdrToDecline) {
+      setPendingTxXdr(null)
+      setPendingTxSummary(null)
+    }
+    if (confirmingXdr === xdrToDecline) {
+      setConfirmingXdr(null)
+      setConfirmedDetails(false)
     }
   }
 
@@ -352,7 +594,8 @@ export default function AgentPage() {
     // Decide from the decoded transaction, never from the agent's summary: the
     // source must be this wallet's fee payer and every operation one we can
     // show. The same rule the mobile app applies (proposalRefusal).
-    const refusal = proposalRefusal(decode(xdrToSubmit), feePayerAddress || null)
+    const decodedReview = decode(xdrToSubmit)
+    const refusal = proposalRefusal(decodedReview, feePayerAddress || null)
     if (refusal) {
       setMessages((prev) => [
         ...prev.map((m) =>
@@ -364,6 +607,14 @@ export default function AgentPage() {
       ])
       setPendingTxXdr(null)
       setPendingTxSummary(null)
+      setConfirmingXdr(null)
+      setConfirmedDetails(false)
+      return
+    }
+
+    const confirmations = extractProposalConfirmations(xdrToSubmit)
+    const requiresExplicitRecipientConfirm = confirmations.length > 0
+    if (confirmingXdr !== xdrToSubmit || (requiresExplicitRecipientConfirm && !confirmedDetails)) {
       return
     }
 
@@ -378,6 +629,8 @@ export default function AgentPage() {
     )
     setPendingTxXdr(null)
     setPendingTxSummary(null)
+    setConfirmingXdr(null)
+    setConfirmedDetails(false)
     try {
       // Require biometric / passkey approval before signing
       await requirePasskey()
@@ -401,13 +654,13 @@ export default function AgentPage() {
       const tx = TransactionBuilder.fromXDR(xdrToSubmit, network.networkPassphrase)
       tx.sign(feePayer)
 
-      const result = await horizonServer.submitTransaction(tx)
+      const hash = await submitClassic(horizonServer, tx)
 
       setMessages((prev) => [
         ...prev,
         {
           role: 'agent',
-          content: `Transaction submitted.\n\nHash: \`${result.hash}\`\n\nSettles in ~5 seconds.`,
+          content: `Transaction submitted.\n\nHash: \`${hash}\`\n\nSettles in ~5 seconds.`,
         },
       ])
     } catch (err: any) {
@@ -419,29 +672,35 @@ export default function AgentPage() {
         ])
         return
       }
-      // Extract detailed Horizon error codes when available
-      let detail = err?.message ?? 'Unknown error'
-      try {
-        const extras = err?.response?.data?.extras
-        if (extras?.result_codes) {
-          const codes = extras.result_codes
-          const opCodes = codes.operations?.join(', ') ?? ''
-          detail = `${codes.transaction ?? 'tx_failed'}${opCodes ? ` — ${opCodes}` : ''}`
-        }
-      } catch { /* use generic message */ }
-      setMessages((prev) => [
-        ...prev,
-        { role: 'agent', content: `Transaction failed: ${detail}` },
-      ])
+      // It may have gone through, so it is not called failed.
+      if (err instanceof UnconfirmedTransactionError) {
+        setMessages((prev) => [
+          ...prev,
+          { role: 'agent', content: `Sent, not confirmed yet. ${err.message}\n\nHash: \`${err.hash}\`` },
+        ])
+        return
+      }
+      const why = horizonErrorMessage(err) ?? (err instanceof Error ? err.message : 'Something went wrong. Check your activity before you try again.')
+      setMessages((prev) => [...prev, { role: 'agent', content: `It did not go through. ${why}` }])
     } finally {
       setApproving(false)
     }
   }
 
-  const clearHistory = () => {
+  const clearHistory = useCallback(() => {
     const profile = getUserProfile()
     setMessages([{ role: 'agent', content: buildGreeting(profile) }])
-  }
+    // The server keeps no per-wallet history, but the acknowledgement is
+    // still session-gated, so a stranger cannot clear someone else's chat.
+    const token = sessionRef.current?.token ?? loadAgentSession(walletAddress)?.token
+    if (token) {
+      fetch('/api/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: 'clear_history', sessionToken: token }),
+      }).catch(() => { /* local clear already happened */ })
+    }
+  }, [walletAddress])
 
   // Finish onboarding → save profile, show greeting, enter chat
   const finishOnboarding = () => {
@@ -464,7 +723,7 @@ export default function AgentPage() {
         <header className="wallet-nav">
           <button
             onClick={() => router.back()}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--warm-grey)', display: 'flex' }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', color: 'var(--muted)', display: 'flex' }}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
               <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
@@ -481,7 +740,7 @@ export default function AgentPage() {
               answering two more questions happened on a screen with no title
               on it, which reads as having fallen out of the app. */}
           <div style={{ marginBottom: '1.25rem' }}>
-            <PageHeader eyebrow="Assistant" title="Agent" />
+            <PageHeader title="Agent" />
           </div>
 
           {/* Progress dots */}
@@ -489,7 +748,7 @@ export default function AgentPage() {
             {[0, 1, 2].map(i => (
               <div key={i} style={{
                 width: '8px', height: '8px', borderRadius: '50%',
-                background: i <= onboardingStep ? 'var(--gold)' : 'var(--border-dim)',
+                background: i <= onboardingStep ? 'var(--gold)' : 'var(--line)',
                 transition: 'background 200ms',
               }} />
             ))}
@@ -498,7 +757,7 @@ export default function AgentPage() {
           {/* Step 0: Name */}
           {onboardingStep === 0 && (
             <>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.6 }}>
                 Your agent will greet you by name and personalize conversations.
               </p>
               <input
@@ -523,10 +782,10 @@ export default function AgentPage() {
           {/* Step 1: Role */}
           {onboardingStep === 1 && (
             <>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', textAlign: 'center' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', textAlign: 'center' }}>
                 How do you use your wallet?
               </h2>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.6 }}>
                 This helps your agent give smarter suggestions when you receive funds or ask for help.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -538,23 +797,23 @@ export default function AgentPage() {
                       display: 'flex', alignItems: 'center', gap: '1rem',
                       padding: '1rem 1.25rem', borderRadius: '0.75rem',
                       cursor: 'pointer', textAlign: 'left',
-                      border: draft.role === r.value ? '1.5px solid var(--gold)' : '1px solid var(--border-dim)',
+                      border: draft.role === r.value ? '1.5px solid var(--accent)' : '1px solid var(--line)',
                       background: draft.role === r.value ? 'rgba(253,218,36,0.06)' : 'transparent',
                       transition: 'all 120ms',
                     }}
                   >
                     <span style={{ flexShrink: 0, display: 'flex' }}>{ROLE_ICONS[r.value]}</span>
                     <div>
-                      <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: draft.role === r.value ? 'var(--gold)' : 'var(--off-white)' }}>
+                      <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: draft.role === r.value ? 'var(--accent)' : 'var(--fg)' }}>
                         {r.label}
                       </div>
-                      <div style={{ fontSize: '0.8125rem', color: 'var(--warm-grey)', marginTop: '0.125rem' }}>
+                      <div style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.125rem' }}>
                         {r.desc}
                       </div>
                     </div>
                     {draft.role === r.value && (
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ marginLeft: 'auto', flexShrink: 0 }}>
-                        <path d="M20 6L9 17l-5-5" stroke="var(--gold)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+                        <path d="M20 6L9 17l-5-5" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
                       </svg>
                     )}
                   </button>
@@ -579,10 +838,10 @@ export default function AgentPage() {
           {/* Step 2: Language */}
           {onboardingStep === 2 && (
             <>
-              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.75rem', textAlign: 'center' }}>
+              <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.75rem', textAlign: 'center' }}>
                 Preferred language
               </h2>
-              <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', textAlign: 'center', lineHeight: 1.6 }}>
                 Your agent will respond in this language.
               </p>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'center' }}>
@@ -596,9 +855,9 @@ export default function AgentPage() {
                       fontSize: '0.8125rem',
                       fontWeight: 500,
                       cursor: 'pointer',
-                      border: draft.language === lang ? '1.5px solid var(--gold)' : '1px solid var(--border-dim)',
-                      background: draft.language === lang ? 'rgba(253,218,36,0.1)' : 'var(--surface-md)',
-                      color: draft.language === lang ? 'var(--gold)' : 'var(--off-white)',
+                      border: draft.language === lang ? '1.5px solid var(--accent)' : '1px solid var(--line)',
+                      background: draft.language === lang ? 'rgba(253,218,36,0.1)' : 'var(--field)',
+                      color: draft.language === lang ? 'var(--accent)' : 'var(--fg)',
                       transition: 'all 120ms',
                     }}
                   >
@@ -644,7 +903,7 @@ export default function AgentPage() {
           <div className="agent-header__avatar">
             {/* Agent sparkle icon */}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-              <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z" stroke="var(--gold)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+              <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
             {/* Online indicator */}
             <span className="agent-header__online" />
@@ -723,55 +982,202 @@ export default function AgentPage() {
                 </div>
               )}
 
-              {/* Transaction approval card — inline, passkey-gated */}
-              {msg.pendingTxXdr && (
+              {/* Cash-out hand-off. The server prepared it; until now the web page dropped it. */}
+              {msg.cashOutNgn !== undefined && (
                 <div className="agent-tx-card">
                   <div className="agent-tx-card__header">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" stroke="var(--gold)" strokeWidth="2"/>
-                      <path d="M7 11V7a5 5 0 0 1 10 0v4" stroke="var(--gold)" strokeWidth="2" strokeLinecap="round"/>
-                    </svg>
-                    <span className="agent-tx-card__label">Transaction ready</span>
+                    <span className="agent-tx-card__label">Cash out</span>
                   </div>
-                  {msg.review ? (
-                    <div className="agent-tx-card__summary">
-                      {msg.review.operations.map((op, j) => (
-                        <div key={j}>{op}</div>
-                      ))}
-                      <div style={{ opacity: 0.6, marginTop: 6 }}>Fee: {Number(msg.review.fee) / 1e7} XLM</div>
-                    </div>
-                  ) : (
-                    <div className="agent-tx-card__summary">
-                      This transaction could not be decoded and cannot be approved.
-                    </div>
-                  )}
-                  {msg.pendingTxSummary && (
-                    <div className="agent-tx-card__summary" style={{ opacity: 0.6 }}>
-                      Agent says: {msg.pendingTxSummary}
-                    </div>
-                  )}
-                  <button
-                    onClick={approveTransaction}
-                    disabled={approving}
-                    className="agent-tx-card__btn"
-                  >
-                    {approving ? (
-                      <>
-                        <span className="spinner" style={{ width: '14px', height: '14px' }} />
-                        Verifying…
-                      </>
-                    ) : (
-                      <>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" stroke="currentColor" strokeWidth="2"/>
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-                        </svg>
-                        Approve &amp; Submit
-                      </>
-                    )}
+                  <div className="agent-tx-card__summary">
+                    ₦{msg.cashOutNgn.toLocaleString('en-US')} to your bank. You choose the bank and confirm on the Cash out screen.
+                  </div>
+                  <button onClick={() => router.push('/cashout')} className="agent-tx-card__btn">
+                    Open Cash out
                   </button>
                 </div>
               )}
+
+              {/* A screen the assistant pointed to. Nothing has been done: the user does it there. */}
+              {msg.screen && (
+                <div className="agent-tx-card">
+                  <div className="agent-tx-card__header">
+                    <span className="agent-tx-card__label">{msg.screen.title}</span>
+                  </div>
+                  <div className="agent-tx-card__summary">
+                    Nothing has been done yet. You do it, and confirm it, on that screen.
+                  </div>
+                  <button onClick={() => router.push(msg.screen!.href)} className="agent-tx-card__btn">
+                    Open {msg.screen.title}
+                  </button>
+                </div>
+              )}
+
+              {/* Transaction approval card — inline, passkey-gated */}
+              {msg.pendingTxXdr && (() => {
+                const refusal = proposalRefusal(msg.review ?? null, feePayerAddress || null)
+                const confirmations = extractProposalConfirmations(msg.pendingTxXdr)
+                const isConfirmStep = confirmingXdr === msg.pendingTxXdr
+                return (
+                  <div className="agent-tx-card" data-testid="agent-proposal-card">
+                    <div className="agent-tx-card__header">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" stroke="var(--accent)" strokeWidth="2"/>
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round"/>
+                      </svg>
+                      <span className="agent-tx-card__label">
+                        {refusal
+                          ? 'Transaction refused'
+                          : isConfirmStep
+                            ? 'Confirm destination and amount'
+                            : 'Transaction ready'}
+                      </span>
+                    </div>
+                    {msg.review ? (
+                      <div className="agent-tx-card__summary">
+                        {msg.review.operations.map((op, j) => (
+                          <div key={j}>{op}</div>
+                        ))}
+                        <div style={{ opacity: 0.6, marginTop: 6 }}>
+                          From: {shortenAddress(msg.review.source)} · Fee: {Number(msg.review.fee) / 1e7} XLM
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="agent-tx-card__summary">
+                        This transaction could not be decoded and cannot be approved.
+                      </div>
+                    )}
+                    {msg.pendingTxSummary && (
+                      <div className="agent-tx-card__summary" style={{ opacity: 0.6 }}>
+                        Agent says: {msg.pendingTxSummary}
+                      </div>
+                    )}
+                    {refusal ? (
+                      <div
+                        className="agent-tx-card__summary"
+                        data-testid="agent-proposal-refusal"
+                        style={{ color: '#f87171', marginTop: 6 }}
+                      >
+                        {refusal}
+                      </div>
+                    ) : !isConfirmStep ? (
+                      <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+                        <button
+                          type="button"
+                          data-testid="review-confirmation-step-button"
+                          onClick={() => {
+                            setConfirmingXdr(msg.pendingTxXdr ?? null)
+                            setConfirmedDetails(confirmations.length === 0)
+                          }}
+                          disabled={approving}
+                          className="agent-tx-card__btn"
+                          style={{ flex: 2 }}
+                        >
+                          Review destination &amp; amount
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="decline-proposal-button"
+                          onClick={() => declineTransaction(msg.pendingTxXdr!)}
+                          disabled={approving}
+                          className="btn-ghost"
+                          style={{ flex: 1 }}
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="agent-explicit-confirmation"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.625rem',
+                          marginTop: '0.5rem',
+                          paddingTop: '0.5rem',
+                          borderTop: '1px solid var(--line)',
+                        }}
+                      >
+                        {confirmations.map((item, idx) => (
+                          <div key={idx} style={{ fontSize: '0.8125rem', lineHeight: 1.5 }}>
+                            <div>
+                              <span style={{ opacity: 0.65 }}>Amount: </span>
+                              <strong data-testid="confirm-amount">
+                                {item.amount} {item.asset}
+                              </strong>
+                            </div>
+                            <div style={{ wordBreak: 'break-all' }}>
+                              <span style={{ opacity: 0.65 }}>Destination: </span>
+                              <code
+                                data-testid="confirm-destination"
+                                style={{ fontFamily: 'Inconsolata, monospace', fontSize: '0.75rem' }}
+                              >
+                                {item.destination}
+                              </code>
+                            </div>
+                          </div>
+                        ))}
+                        {confirmations.length > 0 && (
+                          <label
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                              fontSize: '0.8125rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              data-testid="confirm-destination-amount-checkbox"
+                              checked={confirmedDetails}
+                              onChange={(e) => setConfirmedDetails(e.target.checked)}
+                            />
+                            <span>I confirm the destination address and amount above</span>
+                          </label>
+                        )}
+                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <button
+                            type="button"
+                            data-testid="cancel-confirmation-step-button"
+                            onClick={() => {
+                              setConfirmingXdr(null)
+                              setConfirmedDetails(false)
+                            }}
+                            disabled={approving}
+                            className="btn-ghost"
+                            style={{ flex: 1 }}
+                          >
+                            Back
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="confirm-and-sign-button"
+                            onClick={approveTransaction}
+                            disabled={approving || (confirmations.length > 0 && !confirmedDetails)}
+                            className="agent-tx-card__btn"
+                            style={{ flex: 2 }}
+                          >
+                            {approving ? (
+                              <>
+                                <span className="spinner" style={{ width: '14px', height: '14px' }} />
+                                Verifying…
+                              </>
+                            ) : (
+                              <>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" stroke="currentColor" strokeWidth="2"/>
+                                  <path d="M7 11V7a5 5 0 0 1 10 0v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+                                </svg>
+                                Confirm &amp; Sign
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
             </div>
           </div>
         ))}

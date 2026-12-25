@@ -1,6 +1,10 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import {
+  askForNotificationsOnce,
   assertSafePushBody,
   fireTransferNotification,
+  keepOldNotificationAnswer,
   routeForNotificationResponse,
 } from '../notifications';
 import * as Notifications from 'expo-notifications';
@@ -10,6 +14,8 @@ jest.mock('expo-notifications', () => ({
   scheduleNotificationAsync: jest.fn(),
   getLastNotificationResponseAsync: jest.fn(),
   addNotificationResponseReceivedListener: jest.fn(),
+  getPermissionsAsync: jest.fn(async () => ({ granted: false })),
+  requestPermissionsAsync: jest.fn(async () => ({ granted: true })),
 }));
 jest.mock('../notificationPrefs', () => ({
   hydrateNotifPrefs: jest.fn().mockResolvedValue(undefined),
@@ -147,5 +153,25 @@ describe('routeForNotificationResponse', () => {
     // injected payload cannot send the user somewhere unexpected.
     expect(routeForNotificationResponse(withData({ route: 'https://evil.example' }))).toBeNull();
     expect(routeForNotificationResponse(withData({ route: 42 }))).toBeNull();
+  });
+});
+
+describe('who was asked before', () => {
+  beforeEach(() => AsyncStorage.clear());
+
+  it('is not asked again after the update', async () => {
+    await AsyncStorage.setItem('veil_seen_welcome', '1');
+    await keepOldNotificationAnswer();
+    expect(await askForNotificationsOnce()).toBe(false);
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('and somebody new is asked once, also when the app was opened again since', async () => {
+    await keepOldNotificationAnswer();
+    await AsyncStorage.setItem('veil_seen_welcome', '1');
+    await keepOldNotificationAnswer();
+    expect(await askForNotificationsOnce()).toBe(true);
+    expect(await askForNotificationsOnce()).toBe(false);
+    expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
   });
 });

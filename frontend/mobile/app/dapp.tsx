@@ -25,18 +25,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent, WebViewNavigation } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 
-import { ConfirmModal } from '../components/ConfirmModal';
 import { DappApprovalModal } from '../components/DappApprovalModal';
-import { NoticeModal } from '../components/NoticeModal';
-import { FlowHeader } from '../components/FlowHeader';
-import { useTheme } from '../hooks/useTheme';
+import { Block, Button, Head, Icon, Reading, Screen, Shape, Sheet, Trouble, useGround, Words } from '../components/kit';
 import { openExternalUrl } from '../lib/about';
 import type { PermissionPrompt, PermissionRequest } from '../lib/dappBridge';
 import { handleProviderMessage, type ProviderContext } from '../lib/dappProviderBridge';
@@ -53,8 +49,6 @@ import { getNetwork } from '../lib/network';
 import { hydrateOriginPermissions, isOriginPermissionGranted } from '../lib/permissions';
 import { hasAuthEntrySigner, signAuthEntryPayload, signXdrPayload } from '../lib/walletConnect';
 import { getWalletAddress } from '../lib/walletStore';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
 
 type PendingExternal = { origin: string; url: string };
 
@@ -63,8 +57,7 @@ type QueuedPrompt = { request: PermissionRequest; resolve: (approved: boolean) =
 
 export default function DappBrowserScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const page = useGround();
   const params = useLocalSearchParams<{ origin?: string }>();
   const requested = typeof params.origin === 'string' ? params.origin : '';
 
@@ -190,11 +183,11 @@ export default function DappBrowserScreen() {
         return false;
       }
       setNotice({
-        title: 'Blocked',
+        title: 'Veil stopped this',
         message:
           decision.reason === 'insecure'
-            ? 'This dApp tried to load an insecure http:// address. Veil only browses secure origins.'
-            : 'This dApp tried to navigate to an address Veil cannot open.',
+            ? 'The app wanted to open a page without a private connection. Veil opens only private ones.'
+            : 'The app wanted to open an address that Veil cannot open.',
       });
       return false;
     },
@@ -239,8 +232,8 @@ export default function DappBrowserScreen() {
           return;
         }
         setNotice({
-          title: 'Popup blocked',
-          message: 'This dApp tried to open a window Veil cannot allow.',
+          title: 'Veil stopped a window',
+          message: 'The app wanted to open a second window, and Veil does not allow that.',
         });
         return;
       }
@@ -268,45 +261,26 @@ export default function DappBrowserScreen() {
   // ── Refusal: not on the allow-list ────────────────────────────────────────
   if (!approvedOrigin) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top']} testID="dapp-refused">
-        <View style={styles.header}>
-          <FlowHeader title="Browser" />
-        </View>
-        <View style={styles.refusedBody}>
-          <Text style={styles.refusedTitle}>Not an approved dApp</Text>
-          <Text style={styles.refusedMessage}>
-            Veil can only open dApps from its directory. This address is not on the list:
-          </Text>
-          <Text style={styles.refusedOrigin} numberOfLines={3}>
-            {requested || 'No address supplied'}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.replace('/dapps')}
-            style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
-          >
-            <Text style={styles.primaryText}>Browse the dApp directory</Text>
-          </Pressable>
-        </View>
-      </SafeAreaView>
+      <Screen testID="dapp-refused" head={<Head title="App" />} footOn="sand" foot={<Button label="See the apps on the list" onPress={() => router.replace('/dapps')} testID="dapp-to-list" />}>
+        <Block on="sand" style={styles.refused}>
+          <Words as="heading">Veil does not open this one</Words>
+          <Words>Only apps on Veil’s own list open here. This address is not on it:</Words>
+          <Words as="address" lines={3}>
+            {requested || 'No address came with it'}
+          </Words>
+        </Block>
+      </Screen>
     );
   }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']} testID="dapp-browser">
-      <View style={styles.header}>
-        <FlowHeader title={entry?.name ?? 'Browser'} />
-      </View>
-
-      {/* The origin is shown at all times, by the app's own chrome, updating as
-          the page navigates. Nothing from the page renders here. */}
-      <View style={styles.originBar} testID="dapp-origin-bar">
-        <Text style={styles.lock} accessibilityLabel="Secure connection">
-          {'\u{1F512}'}
-        </Text>
-        <Text style={styles.originText} numberOfLines={1} testID="dapp-origin">
-          {shownOrigin}
-        </Text>
+    <Screen still testID="dapp-browser" head={<Head title={entry?.name ?? 'App'} />}>
+      {/* Where one is, always, said by Veil and never by the page. */}
+      <View style={styles.where} accessible accessibilityLabel={`You are on ${shownOrigin}. The connection is private.`} testID="dapp-origin-bar">
+        <Icon name="link" size={18} weight={2} />
+        <Words as="label" lines={1} style={styles.origin} testID="dapp-origin">
+          {shownOrigin.replace(/^https:\/\//, '')}
+        </Words>
       </View>
 
       <WebView
@@ -333,111 +307,47 @@ export default function DappBrowserScreen() {
         allowsBackForwardNavigationGestures={false}
         startInLoadingState
         renderLoading={() => (
-          <View style={styles.loading}>
-            <ActivityIndicator color={colors.accent} />
-            <Text style={styles.loadingText}>Loading {shownOrigin}…</Text>
+          <View style={[styles.over, { backgroundColor: page.bg }]}>
+            <Reading>
+              <Shape width="70%" height={30} />
+              <Shape height={120} />
+              <Shape />
+              <Shape width="60%" />
+            </Reading>
           </View>
         )}
         renderError={() => (
-          <View style={styles.loading}>
-            <Text style={styles.refusedTitle}>Could not load the page</Text>
-            <Text style={styles.refusedMessage}>
-              Check your connection and try again. Veil did not open anything else.
-            </Text>
+          <View style={[styles.over, { backgroundColor: page.bg }]}>
+            <Trouble again={() => webRef.current?.reload()}>This page did not open. Check your connection.</Trouble>
           </View>
         )}
       />
 
-      <ConfirmModal
-        isOpen={pendingExternal !== null}
-        title="Leave this dApp?"
-        message={
-          pendingExternal
-            ? `This link goes to ${pendingExternal.origin}, a different origin. Veil will open it in your browser, and any permission granted here stays with ${shownOrigin}.`
-            : ''
-        }
-        confirmLabel="Open in browser"
-        cancelLabel="Stay here"
-        onConfirm={confirmExternal}
-        onCancel={() => setPendingExternal(null)}
-      />
+      <Sheet visible={pendingExternal !== null} onClose={() => setPendingExternal(null)} title="Leave this app?">
+        <Words style={styles.body}>{pendingExternal ? `This link leads to ${pendingExternal.origin}. It opens in your browser, and what you allowed ${shownOrigin} stays here.` : ''}</Words>
+        <Button label="Open it in my browser" onPress={confirmExternal} testID="dapp-leave" />
+        <Button label="Stay here" outline onPress={() => setPendingExternal(null)} style={styles.second} />
+      </Sheet>
+      <Sheet visible={notice !== null} onClose={() => setNotice(null)} title={notice?.title ?? ''}>
+        <Words style={styles.body}>{notice?.message ?? ''}</Words>
+        <Button label="Go on" onPress={() => setNotice(null)} />
+      </Sheet>
 
-      <NoticeModal
-        isOpen={notice !== null}
-        title={notice?.title ?? ''}
-        message={notice?.message ?? ''}
-        tone="error"
-        onClose={() => setNotice(null)}
-      />
-
-      {/* The gate: a provider request that needs the user waits here for an
-          answer, and the bridge signs nothing until this resolves true. */}
       <DappApprovalModal
         request={activePrompt?.request ?? null}
         networkName={getNetwork().displayName}
         onDecision={answerActivePrompt}
       />
-    </SafeAreaView>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10 },
-    originBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      marginHorizontal: 20,
-      marginBottom: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 9,
-      borderRadius: 999,
-      backgroundColor: colors.surfaceMd,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    lock: { fontSize: 12 },
-    originText: {
-      flex: 1,
-      color: colors.textSecondary,
-      fontFamily: fontFamily.address,
-      fontSize: 13,
-    },
-    webview: { flex: 1, backgroundColor: colors.background },
-    loading: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 12,
-      padding: 32,
-      backgroundColor: colors.background,
-    },
-    loadingText: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13 },
-    refusedBody: { flex: 1, padding: 24, gap: 12, justifyContent: 'center' },
-    refusedTitle: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 24 },
-    refusedMessage: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 20,
-    },
-    refusedOrigin: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.address,
-      fontSize: 14,
-      backgroundColor: colors.surfaceMd,
-      borderRadius: 12,
-      padding: 12,
-    },
-    primary: {
-      marginTop: 8,
-      alignItems: 'center',
-      paddingVertical: 14,
-      borderRadius: 100,
-      backgroundColor: colors.accent,
-    },
-    primaryText: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    pressed: { opacity: 0.7 },
-  });
+const styles = StyleSheet.create({
+  refused: { gap: 12 },
+  where: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, minHeight: 40 },
+  origin: { flex: 1 },
+  webview: { flex: 1, backgroundColor: 'transparent' },
+  over: { ...StyleSheet.absoluteFillObject, paddingHorizontal: 16, paddingTop: 16 },
+  body: { marginTop: 10, marginBottom: 20 },
+  second: { marginTop: 10 },
+});

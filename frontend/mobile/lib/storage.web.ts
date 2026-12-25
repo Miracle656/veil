@@ -42,6 +42,11 @@ export async function getSecureItem(key: string): Promise<string | null> {
   }
 }
 
+/** Whether something is stored under `key`. */
+export async function hasSecureItem(key: string): Promise<boolean> {
+  return Boolean(store()?.getItem(key));
+}
+
 /** Persist a string. Errors propagate to the caller. */
 export function setSecureItem(key: string, value: string): Promise<void> {
   const s = store();

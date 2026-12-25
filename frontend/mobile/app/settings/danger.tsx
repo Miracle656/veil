@@ -17,349 +17,131 @@
  * ceremony in lib/walletConnect.ts is untouched.
  */
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 
-import { FlowHeader } from '../../components/FlowHeader';
+import { Block, Button, Field, Head, Icon, Line, Note, Press, Screen, short, useGround, Words } from '../../components/kit';
 import { useWallet } from '../../components/WalletProvider';
-import { useTheme } from '../../hooks/useTheme';
-import type { ThemeColors } from '../../lib/theme';
-import { fontFamily } from '../../theme/typography';
-import { getNetworkName, subscribeToNetwork } from '../../lib/network';
+import { useNetwork } from '../../hooks/useNetwork';
+import { waysBack } from '../../lib/settingsFacts';
 import { getWalletAddress, resetWallet } from '../../lib/walletStore';
+import { otherNetwork, toTheWalletThereIs, walletOn } from '../../lib/whichWallet';
 
-/** The word the user must type before the reset button unlocks. */
-export const CONFIRM_WORD = 'RESET';
+/** The word that has to be typed before the button works. */
+export const CONFIRM_WORD = 'REMOVE';
 
-/** Shorten a wallet address for display without ever hiding which wallet it is. */
-function shorten(address: string): string {
-  return address.length > 16 ? `${address.slice(0, 8)}…${address.slice(-8)}` : address;
-}
-
-export default function DangerZoneScreen() {
+/**
+ * "Remove this wallet": what goes, what stays, what it takes to come back, and then a
+ * word to type. It takes the wallet of the money that is on now, and no other.
+ */
+export default function RemoveWalletScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   const { clearSession } = useWallet();
-
-  const networkName = useSyncExternalStore(subscribeToNetwork, getNetworkName, getNetworkName);
-  const onTestnet = networkName === 'testnet';
-
+  const { networkName } = useNetwork();
+  const real = networkName === 'mainnet';
   const [address, setAddress] = useState<string | null>(null);
-  const [confirmText, setConfirmText] = useState('');
-  const [acknowledged, setAcknowledged] = useState(false);
-  const [resetting, setResetting] = useState(false);
+  const [ways, setWays] = useState<string | null>(null);
+  const [other, setOther] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [understood, setUnderstood] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    void getWalletAddress().then((value) => {
-      if (active) setAddress(value);
-    });
+    let gone = false;
+    void getWalletAddress().then((value) => !gone && setAddress(value), () => undefined);
     return () => {
-      active = false;
+      gone = true;
     };
   }, []);
+  // Only a wallet that is there can stay. Where the phone cannot say, nothing is promised.
+  useEffect(() => {
+    let gone = false;
+    void walletOn(otherNetwork(networkName)).then((there) => !gone && setOther(there), () => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [networkName]);
+  // Somebody who has just saved a recovery file comes back to see it counted.
+  useFocusEffect(
+    useCallback(() => {
+      let gone = false;
+      void waysBack().then((n) => !gone && setWays(n));
+      return () => {
+        gone = true;
+      };
+    }, []),
+  );
 
-  const canReset = confirmText === CONFIRM_WORD && acknowledged && !resetting;
-
-  async function handleReset() {
-    if (!canReset) return;
-    setResetting(true);
+  const ready = typed.trim().toUpperCase() === CONFIRM_WORD && understood;
+  const remove = async () => {
+    if (!ready || removing) return;
+    setRemoving(true);
     setError(null);
     try {
-      // Drop the in-memory signer session first, then wipe the persisted wallet
-      // and every cached trace of it. Either half alone leaves a wallet that
-      // looks reset but can still spend.
+      // Both, in this order: the signer in memory, then all that is stored.
       clearSession();
       await resetWallet();
-      router.replace('/welcome');
-    } catch (err) {
-      setResetting(false);
-      setError(
-        err instanceof Error
-          ? `Could not fully reset: ${err.message}`
-          : 'Could not fully reset the wallet. Nothing was sent on-chain; try again.'
-      );
+      if (router.canDismiss?.()) router.dismissAll();
+      // The wallet of the other money, when there is one, is still here and still theirs.
+      router.replace((await toTheWalletThereIs().catch(() => 'none')) === 'none' ? '/welcome' : '/dashboard');
+    } catch {
+      setRemoving(false);
+      setError('It could not be removed completely. Nothing was sent. Try again.');
     }
-  }
+  };
 
   return (
-    // SafeAreaView + FlowHeader, matching app/settings/network.tsx. Pushed
-    // screens render with headerShown:false, so without the top inset the title
-    // sat under the status bar and, with no header, the only visible action on
-    // this screen was Reset wallet — on iOS there was no back affordance at all.
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <FlowHeader title="Danger zone" />
-      </View>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        testID="danger-screen"
-      >
-      <Text style={styles.subtitle}>
-        Irreversible actions for {onTestnet ? 'your testnet wallet' : 'your MAINNET wallet'}.
-      </Text>
-
-      {/* What a reset does, stated before anything destructive is offered. */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>What a reset removes</Text>
-        <Text style={styles.cardBody}>
-          This device’s wallet on the {networkName} network: its address, its passkey credential
-          and its fee-payer signing key, plus the cached state derived from it — pending
-          transactions, connected apps, balances and activity.
-        </Text>
-        {address && (
-          <Text style={styles.address} accessibilityLabel={`Wallet ${address}`}>
-            {shorten(address)}
-          </Text>
-        )}
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>What is kept</Text>
-        <Text style={styles.cardBody}>
-          Your wallet on the other network, your display and notification preferences, and any
-          backup you have already exported. Funds stay on-chain — but without a backup this
-          device will no longer be able to reach them.
-        </Text>
-      </View>
-
-      {/* Backup first. The destructive control below stays disabled until the
-          acknowledgement is ticked, so this is offered before it can be used. */}
-      <View style={[styles.card, styles.backupCard]}>
-        <Text style={styles.cardTitle}>Back up before you reset</Text>
-        <Text style={styles.cardBody}>
-          A backup lets you restore this wallet on this or another device. It takes about a
-          minute and is the difference between starting over and losing access for good.
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Back up wallet"
-          onPress={() => router.push('/settings/backup')}
-          style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.secondaryLabel}>Back up wallet</Text>
-        </Pressable>
-      </View>
-
-      <View style={[styles.card, styles.destructiveCard]}>
-        <Text style={styles.destructiveTitle}>Reset wallet</Text>
-        <Text style={styles.cardBody}>
-          Type <Text style={styles.mono}>{CONFIRM_WORD}</Text> to confirm, then acknowledge that
-          this cannot be undone.
-        </Text>
-
-        <TextInput
-          style={styles.input}
-          placeholder={CONFIRM_WORD}
-          placeholderTextColor={colors.textFaint}
-          value={confirmText}
-          onChangeText={setConfirmText}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          editable={!resetting}
-          accessibilityLabel={`Type ${CONFIRM_WORD} to confirm the reset`}
-        />
-
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: acknowledged }}
-          onPress={() => setAcknowledged((value) => !value)}
-          style={styles.checkboxRow}
-        >
-          <View style={[styles.checkbox, acknowledged && styles.checkboxChecked]}>
-            {acknowledged && <Text style={styles.checkboxTick}>✓</Text>}
-          </View>
-          <Text style={styles.checkboxLabel}>
-            I understand that this action is irreversible and this wallet will be permanently
-            removed from this device.
-          </Text>
-        </Pressable>
-
-        {error && <Text style={styles.error}>{error}</Text>}
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Reset wallet permanently"
-          accessibilityState={{ disabled: !canReset }}
-          disabled={!canReset}
-          onPress={handleReset}
-          style={({ pressed }) => [
-            styles.dangerButton,
-            !canReset && styles.dangerButtonDisabled,
-            pressed && canReset && styles.pressed,
-          ]}
-        >
-          {resetting ? (
-            <ActivityIndicator color={colors.textStrong} />
-          ) : (
-            <Text style={styles.dangerLabel}>Reset wallet</Text>
-          )}
-        </Pressable>
-      </View>
-      </ScrollView>
-    </SafeAreaView>
+    <Screen
+      testID="danger-screen"
+      keyboard
+      head={<Head title="Remove this wallet" right={null} />}
+      footOn="sand"
+      foot={
+        <>
+          {error ? (
+            <Note tone="bad" style={styles.said}>
+              {error}
+            </Note>
+          ) : null}
+          <Button label={removing ? 'Removing it' : ready ? 'Remove it from this phone' : `Type ${CONFIRM_WORD} first`} busy={removing} disabled={!ready} onPress={remove} testID="danger-remove" />
+        </>
+      }
+    >
+      <Words style={styles.lead}>
+        {real ? 'This is your wallet with real money.' : 'This is your wallet with test money.'} The money stays on the ledger. This phone forgets how to reach it.
+      </Words>
+      <Block>
+        {address ? <Line first name="Wallet" value={short(address)} mono /> : null}
+        <Line first={!address} name="Goes" value="Its key, its history, its deposit addresses" />
+        {other ? <Line name="Stays" value={`The other wallet, for ${real ? 'test' : 'real'} money`} /> : null}
+        <Line name="Ways back in" value={ways ?? 'Look'} onPress={() => router.push('/settings/recovery')} testID="danger-ways" />
+        <Words style={styles.warn}>
+          Without a way back nobody can open it again, and Veil cannot either. {ways === 'Its key is only here' ? 'The key of its spending account is only on this phone, and a recovery file does not hold it. Save that key first' : 'Save a recovery file first'}, or send what is in it to another wallet.
+        </Words>
+        <Understood on={understood} onPress={() => setUnderstood((now) => !now)} />
+        <Field label={`Type ${CONFIRM_WORD}`} value={typed} onChange={setTyped} placeholder={CONFIRM_WORD} input={{ autoCapitalize: 'characters', editable: !removing }} testID="danger-word" />
+      </Block>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: {
-      backgroundColor: colors.background,
-      flex: 1,
-    },
-    header: {
-      paddingHorizontal: 20,
-      paddingTop: 16,
-    },
-    content: {
-      gap: 16,
-      padding: 24,
-      paddingBottom: 48,
-    },
-    subtitle: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 20,
-    },
-    card: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderRadius: 16,
-      borderWidth: 1,
-      gap: 8,
-      padding: 16,
-    },
-    backupCard: {
-      borderColor: colors.accent,
-    },
-    destructiveCard: {
-      backgroundColor: colors.dangerSurface,
-      borderColor: colors.danger,
-    },
-    cardTitle: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 15,
-    },
-    cardBody: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    destructiveTitle: {
-      color: colors.danger,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 15,
-    },
-    address: {
-      color: colors.accentText,
-      fontFamily: fontFamily.address,
-      fontSize: 12,
-    },
-    mono: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.address,
-      fontWeight: '700',
-    },
-    input: {
-      backgroundColor: colors.surfaceMd,
-      borderColor: colors.border,
-      borderRadius: 10,
-      borderWidth: 1,
-      color: colors.textPrimary,
-      fontFamily: fontFamily.address,
-      fontSize: 16,
-      letterSpacing: 2,
-      marginTop: 4,
-      padding: 14,
-    },
-    checkboxRow: {
-      alignItems: 'flex-start',
-      flexDirection: 'row',
-      gap: 12,
-      marginTop: 4,
-    },
-    checkbox: {
-      alignItems: 'center',
-      borderColor: colors.border,
-      borderRadius: 6,
-      borderWidth: 1,
-      height: 22,
-      justifyContent: 'center',
-      marginTop: 1,
-      width: 22,
-    },
-    checkboxChecked: {
-      backgroundColor: colors.danger,
-      borderColor: colors.danger,
-    },
-    checkboxTick: {
-      color: colors.textStrong,
-      fontSize: 14,
-      fontWeight: '700',
-    },
-    checkboxLabel: {
-      color: colors.textPrimary,
-      flex: 1,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    error: {
-      color: colors.danger,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    secondaryButton: {
-      alignItems: 'center',
-      borderColor: colors.accent,
-      borderRadius: 10,
-      borderWidth: 1,
-      justifyContent: 'center',
-      marginTop: 4,
-      minHeight: 48,
-      paddingVertical: 14,
-    },
-    secondaryLabel: {
-      color: colors.accentText,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 15,
-    },
-    dangerButton: {
-      alignItems: 'center',
-      backgroundColor: colors.danger,
-      borderRadius: 10,
-      justifyContent: 'center',
-      marginTop: 8,
-      minHeight: 48,
-      paddingVertical: 14,
-    },
-    dangerButtonDisabled: {
-      opacity: 0.4,
-    },
-    dangerLabel: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 15,
-    },
-    pressed: {
-      opacity: 0.7,
-    },
-  });
+function Understood({ on, onPress }: { on: boolean; onPress: () => void }) {
+  const { text, outline, bg } = useGround();
+  return (
+    <Press role="checkbox" label="I have a way back, or I do not need this wallet any more" state={{ checked: on }} haptic onPress={onPress} style={styles.check} testID="danger-understood">
+      <View style={[styles.box, { borderColor: on ? text : outline }, on && { backgroundColor: text }]}>{on ? <Icon name="check" size={20} weight={2.6} color={bg} /> : null}</View>
+      <Words style={styles.grow}>I have a way back, or I do not need this wallet any more.</Words>
+    </Press>
+  );
+}
+
+const styles = StyleSheet.create({
+  lead: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 14 },
+  warn: { marginTop: 14, marginBottom: 6 },
+  said: { marginBottom: 12 },
+  grow: { flex: 1 },
+  check: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 8, marginBottom: 8 },
+  box: { width: 28, height: 28, borderRadius: 9, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+});

@@ -21,6 +21,73 @@
  * web the stellar-sdk wraps it in an axios error and buries it at
  * `response.data`.
  */
+import { refusalCode } from './txUnconfirmed'
+
+/**
+ * Said when the account that pays does not exist on the network, which is what
+ * a wallet that has never received money looks like. Horizon answers 404 and
+ * the SDK's message for that is the two words "Not Found".
+ */
+export const EMPTY_WALLET_MESSAGE =
+  'This wallet has no money in it yet. Add money first, then try again.'
+
+/** The same on testnet, where Veil fills the wallet: components/defi/EmptyTestWallet.tsx has the button. */
+export const EMPTY_TEST_WALLET_MESSAGE =
+  'Your test wallet is empty, so nothing was sent. Fill it with test money first, then try again.'
+
+/** The same, where it is not known whose account it is. */
+export const NO_ACCOUNT_YET_MESSAGE =
+  'This account is not on Stellar yet, because no money has reached it. Add some XLM to it first, then try again.'
+
+/**
+ * Said when it is not known whether the account exists. A person with money in
+ * it must not read that no money has reached it because their connection dropped.
+ */
+export const ACCOUNT_UNREAD_MESSAGE =
+  'Your account could not be read on Stellar just now. Check your connection and try again. If no money has reached this account yet, add some XLM to it first.'
+
+/**
+ * A sentence for the bare words the SDK has when it cannot load an account, or
+ * null for any other. "Not Found" is Horizon's 404. "Account not found: G…" is
+ * what the SDK's Soroban client throws for every failure to read one, a dropped
+ * connection as well.
+ */
+export function noAccountMessage(raw: string, whenEmpty = NO_ACCOUNT_YET_MESSAGE): string | null {
+  if (raw === 'Not Found') return whenEmpty
+  return raw.startsWith('Account not found: ') ? ACCOUNT_UNREAD_MESSAGE : null
+}
+
+/** True when Horizon said the thing asked for does not exist (HTTP 404). */
+export function isHorizonNotFound(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { name?: unknown; response?: { status?: unknown } }
+  return e.response?.status === 404 || e.name === 'NotFoundError'
+}
+
+/** Load the paying account, turning "it does not exist" into a sentence a person can act on. */
+export async function loadPayingAccount<T>(load: () => Promise<T>, whenEmpty = EMPTY_WALLET_MESSAGE): Promise<T> {
+  try {
+    return await load()
+  } catch (err) {
+    if (isHorizonNotFound(err)) throw new Error(whenEmpty)
+    const said = err instanceof Error ? noAccountMessage(err.message, whenEmpty) : null
+    if (said) throw new Error(said)
+    throw bareWords(err) ? new Error(ACCOUNT_UNREAD_MESSAGE) : err
+  }
+}
+
+/** Said when Stellar gave no answer, or one without a reason. */
+export const NO_ANSWER_MESSAGE = 'Stellar did not answer just now. Try again in a moment.'
+
+/**
+ * True when an error has only the words of the code that asked, such as
+ * "Request failed with status code 400". They tell a person nothing.
+ */
+export function bareWords(err: unknown): boolean {
+  const message = (err as { message?: unknown } | null | undefined)?.message
+  return typeof message === 'string'
+    && /status code \d{3}|^network ?error|^timeout of \d+|^no answer in time|^failed to fetch|^load failed/i.test(message.trim())
+}
 
 /** Horizon's failure document, as much of it as matters here. */
 type HorizonFailure = {
@@ -45,11 +112,12 @@ const TRANSACTION_CODES: Record<string, string> = {
   tx_insufficient_balance:
     "This account doesn't have enough XLM. Stellar locks 1 XLM per account plus 0.5 for each trustline, and the balance can't drop below that.",
   tx_insufficient_fee: 'The network fee offered was too low. Try again in a moment.',
-  tx_bad_seq: 'This transaction was built against a stale account state. Try again.',
+  tx_bad_seq: 'Something else was sent from this account at the same moment. Try again.',
   tx_bad_auth: 'This transaction was not signed by a key the account accepts.',
   tx_bad_auth_extra: 'This transaction carried a signature the account does not need.',
   tx_no_source_account: 'The account paying for this transaction does not exist on this network yet.',
-  tx_too_late: 'This transaction expired before it reached the network. Try again.',
+  tx_too_late:
+    'This transaction expired before it reached the network. Nothing was sent. Try again; if it keeps happening, check that your phone’s date and time are set automatically.',
   tx_too_early: 'This transaction was submitted before its valid-from time.',
   tx_failed: 'One of the operations in this transaction failed.',
 }
@@ -92,6 +160,14 @@ function failureDocument(value: unknown): HorizonFailure | null {
   return null
 }
 
+export const REJECTED = 'The network rejected this transaction.'
+
+/** For a code nobody has put in words: it goes to the console, and never on a screen. */
+function unnamed(code: string): string {
+  console.error('[stellar] transaction rejected:', code)
+  return `${REJECTED} Nothing moved. Try again in a moment.`
+}
+
 /**
  * A readable message for a Horizon failure, or null when the value is not one.
  *
@@ -115,15 +191,29 @@ export function horizonErrorMessage(value: unknown): string | null {
 
   const tx = codes.transaction
   if (tx && tx !== 'tx_failed') {
-    return TRANSACTION_CODES[tx] ?? `The network rejected this transaction (${tx}).`
+    return TRANSACTION_CODES[tx] ?? unnamed(tx)
   }
 
-  // `tx_failed` with only unrecognised operation codes: name them rather than
-  // claiming to know what they mean. The code is still searchable, which the
-  // HTTP status never was.
+  // `tx_failed` with only unrecognised operation codes: say no more than is
+  // known, and leave the codes in the console for whoever looks into it.
   if (failedOps.length > 0) {
-    return `The network rejected this transaction (${failedOps.join(', ')}).`
+    return unnamed(failedOps.join(', '))
   }
 
-  return tx ? (TRANSACTION_CODES[tx] ?? `The network rejected this transaction (${tx}).`) : null
+  return tx ? (TRANSACTION_CODES[tx] ?? unnamed(tx)) : null
+}
+
+/**
+ * The same, for a transaction a Soroban node refused when it was sent. The
+ * node gives the code as `txBadAuth`, inside `errorResult`.
+ */
+export function refusedMessage(sent: { errorResult?: unknown }): string {
+  const code = refusalCode(sent)?.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
+  const said = (code && TRANSACTION_CODES[code]) || (code ? unnamed(code) : REJECTED)
+  return said.includes('Nothing was sent') ? said : `Nothing was sent. ${said}`
+}
+
+/** What a screen shows of any failure with Stellar: its reason in words, or `silent` when there is none. */
+export function errorInWords(err: unknown, silent = NO_ANSWER_MESSAGE): string {
+  return horizonErrorMessage(err) ?? (bareWords(err) ? silent : err instanceof Error ? err.message : String(err))
 }

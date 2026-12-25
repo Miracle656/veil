@@ -16,26 +16,13 @@
  * a fingerprint prompt in a wallet otherwise reads as a payment.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
-import { FlowHeader } from '../components/FlowHeader';
-import { Button } from '../components/ui/Button';
-import { useTheme } from '../hooks/useTheme';
+import { Block, Button, Field, Head, Line, Note, Reading, Screen, short, TextLink, Words } from '../components/kit';
 import {
   canLinkOnThisNetwork,
-  formatLinkCode,
   getLinkableAccounts,
   linkDiscord,
   lookUpLinkCode,
@@ -46,17 +33,9 @@ import {
 } from '../lib/discordLink';
 import { errorMessage } from '../lib/errorMessage';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
-
-function short(address: string): string {
-  return `${address.slice(0, 6)}…${address.slice(-6)}`;
-}
 
 export default function LinkDiscordScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   const params = useLocalSearchParams<{ code?: string }>();
 
   const [accounts, setAccounts] = useState<LinkableAccounts | undefined>(undefined);
@@ -79,7 +58,7 @@ export default function LinkDiscordScreen() {
   const lookUp = useCallback(async (raw: string) => {
     const code = normalizeLinkCode(raw);
     if (!code) {
-      setError('That does not look like a code from the Veil bot. It is eight letters and digits.');
+      setError('This is not a code of the Veil bot. It has eight letters and digits.');
       return;
     }
     setBusy(true);
@@ -87,7 +66,7 @@ export default function LinkDiscordScreen() {
     try {
       setInfo(await lookUpLinkCode(code));
     } catch (caught) {
-      setError(errorMessage(caught) || 'That code could not be checked. Try again.');
+      setError(errorMessage(caught) || 'The code could not be checked. Try again.');
     } finally {
       setBusy(false);
     }
@@ -110,9 +89,9 @@ export default function LinkDiscordScreen() {
       setResult(await linkDiscord(info, accounts));
     } catch (caught) {
       if (isPasskeyCancellation(caught)) {
-        setError('Cancelled. Nothing was linked.');
+        setError('You closed the question. Nothing was linked.');
       } else {
-        setError(errorMessage(caught) || 'Could not link. Nothing was changed.');
+        setError(errorMessage(caught) || 'It could not be linked. Nothing has changed.');
       }
     } finally {
       setBusy(false);
@@ -122,232 +101,114 @@ export default function LinkDiscordScreen() {
   const hasWallet = Boolean(accounts?.wallet || accounts?.spending);
   const onMainnet = canLinkOnThisNetwork();
 
+  const done = () => (router.canGoBack() ? router.back() : router.replace('/dashboard'));
+
   let body: ReactNode;
+  let button: { label: string; onPress: () => void; disabled?: boolean } | null = null;
   if (accounts === undefined) {
-    body = <ActivityIndicator style={styles.loading} color={colors.accent} />;
+    body = <Reading />;
   } else if (!hasWallet) {
+    button = { label: 'Make a wallet', onPress: () => router.replace('/create-wallet') };
     body = (
       <>
-        <Text style={styles.lead}>There is no wallet on this phone yet.</Text>
-        <Text style={styles.body}>Create or sign in to your wallet first, then come back to link Discord.</Text>
-        <Button label="Create a wallet" onPress={() => router.replace('/create-wallet')} style={styles.action} />
+        <Words as="heading">No wallet on this phone yet</Words>
+        <Words style={styles.words}>Make one or sign in first, then come back.</Words>
       </>
     );
   } else if (!onMainnet) {
+    button = { label: 'Open Settings', onPress: () => router.replace('/settings') };
     body = (
       <>
-        <Text style={styles.lead}>Roles are for mainnet wallets.</Text>
-        <Text style={styles.body}>
-          This phone is on the test network. Switch to mainnet in Settings, then open the link from Discord again.
-        </Text>
-        <Button label="Open settings" variant="ghost" onPress={() => router.replace('/settings')} style={styles.action} />
+        <Words as="heading">Roles are for real money</Words>
+        <Words style={styles.words}>This phone uses test money now. Change to real money at the top of Settings, then open the link from Discord again.</Words>
       </>
     );
   } else if (result) {
+    button = { label: 'Done', onPress: done };
     body = (
       <>
-        <Text style={styles.lead}>Linked to {info?.discordUsername ?? 'your Discord account'}.</Text>
+        <Words as="heading">{`Linked to ${info?.discordUsername ?? 'your Discord account'}`}</Words>
         {!result.inServer ? (
-          <Text style={styles.body}>
-            That Discord account is not in the Veil server yet. Join the server and your roles will be added at the
-            next daily check, or press Refresh roles there.
-          </Text>
+          <Words style={styles.words}>That account is not in the Veil server yet. Join it, and your roles come with the next daily check.</Words>
         ) : result.roles.length > 0 ? (
-          <>
-            <Text style={styles.sectionLabel}>Your roles</Text>
-            <View style={styles.card}>
-              {result.roles.map((role) => (
-                <Text key={role} style={styles.role}>
-                  {role}
-                </Text>
-              ))}
-            </View>
-          </>
+          result.roles.map((role, i) => <Line key={role} first={i === 0} name={i === 0 ? 'Your roles' : ''} value={role} />)
         ) : (
-          <Text style={styles.body}>
-            No roles yet. They are given for a Veil wallet, a Veil name, a Veil-ian and for using your wallet.
-          </Text>
+          <Words style={styles.words}>No roles yet. They are for a Veil wallet, a Veil name, a Veil-ian, and for using your wallet.</Words>
         )}
-        {result.incomplete ? (
-          <Text style={styles.note}>Some checks could not be finished just now. They will be tried again.</Text>
-        ) : null}
-        <Text style={styles.note}>
-          Your roles are checked again every day. To undo this, use /unlink in the Veil server.
-        </Text>
-        <Button label="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/dashboard'))} style={styles.action} />
+        {result.incomplete ? <Words style={styles.words}>Some of it could not be checked just now. It is tried again.</Words> : null}
+        <Words as="detail" muted style={styles.words}>
+          The roles are checked every day. To undo this, use /unlink in the Veil server.
+        </Words>
       </>
     );
   } else if (info) {
+    button = { label: busy ? 'Waiting for you' : accounts.wallet ? 'Confirm with your passkey' : 'Confirm', onPress: () => void approve() };
     body = (
       <>
-        <Text style={styles.sectionLabel}>Discord account</Text>
-        <View style={styles.card}>
-          <Text style={styles.discordName}>{info.discordUsername}</Text>
-          <Text style={styles.cardHint}>Check this is your own account. If it is not, go back.</Text>
-        </View>
-
-        <Text style={styles.sectionLabel}>What will be linked</Text>
-        <View style={styles.card}>
-          {accounts.wallet ? (
-            <View>
-              <Text style={styles.rowTitle}>Your wallet</Text>
-              <Text style={styles.address}>{short(accounts.wallet)}</Text>
-            </View>
-          ) : null}
-          {accounts.spending ? (
-            <View>
-              <Text style={styles.rowTitle}>Your spending account</Text>
-              <Text style={styles.address}>{short(accounts.spending)}</Text>
-            </View>
-          ) : null}
-        </View>
-
-        <Text style={styles.body}>
-          Approving proves these are yours. Nothing is sent and nothing is spent. Only Veil keeps the link; your
-          address is not posted in Discord.
-        </Text>
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {busy ? (
-          <ActivityIndicator style={styles.loading} color={colors.accent} />
-        ) : (
-          <>
-            <Button
-              label={accounts.wallet ? 'Approve with fingerprint' : 'Approve'}
-              onPress={() => void approve()}
-              style={styles.action}
-            />
-            <Button
-              label="Use a different code"
-              variant="ghost"
-              onPress={() => {
-                setInfo(null);
-                setError(null);
-              }}
-            />
-          </>
-        )}
+        <Words as="heading">Is this you?</Words>
+        <Line first name="On Discord" value={info.discordUsername} />
+        {accounts.wallet ? <Line name="Your wallet" value={short(accounts.wallet)} mono /> : null}
+        {accounts.spending ? <Line name="Spending account" value={short(accounts.spending)} mono /> : null}
+        <Words style={styles.words}>You prove that these are yours. Nothing is sent and nothing is spent. Only Veil keeps the link, and your address is not shown on Discord.</Words>
+        <TextLink
+          label="Use another code"
+          onPress={() => {
+            setInfo(null);
+            setError(null);
+          }}
+        />
       </>
     );
   } else {
+    button = { label: busy ? 'Looking' : 'Look it up', disabled: !typed.trim(), onPress: () => void lookUp(typed) };
     body = (
       <>
-        <Text style={styles.lead}>Get your roles in the Veil Discord server.</Text>
-        <Text style={styles.body}>
-          In Discord, press Verify wallet. The bot gives you a code. Type it here.
-        </Text>
-        <TextInput
+        <Words as="heading">The code from Discord</Words>
+        <Words style={styles.words}>In the Veil server, press “Verify wallet”. The bot gives you a code.</Words>
+        <Field
+          label="Code from the Veil bot"
           value={typed}
-          onChangeText={(value) => {
+          onChange={(value) => {
             setTyped(value);
             setError(null);
           }}
           placeholder="ABCD-2345"
-          placeholderTextColor={colors.textFaint}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          maxLength={12}
-          style={styles.input}
-          accessibilityLabel="Code from the Veil Discord bot"
-          onSubmitEditing={() => void lookUp(typed)}
-          returnKeyType="go"
+          mono
+          input={{ autoCapitalize: 'characters', maxLength: 12, returnKeyType: 'go', onSubmitEditing: () => void lookUp(typed) }}
+          style={styles.words}
+          testID="discord-code"
         />
-        {normalizeLinkCode(typed) ? (
-          <Text style={styles.note}>Code {formatLinkCode(normalizeLinkCode(typed) as string)}</Text>
-        ) : null}
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {busy ? (
-          <ActivityIndicator style={styles.loading} color={colors.accent} />
-        ) : (
-          <Button label="Continue" onPress={() => void lookUp(typed)} disabled={!typed.trim()} style={styles.action} />
-        )}
-        <Text style={styles.note}>
-          Veil will never message you first, and will never ask for a key, a recovery code or a payment.
-        </Text>
+        <Words as="detail" muted style={styles.words}>
+          Veil never writes to you first, and never asks for a key, a recovery code or a payment.
+        </Words>
       </>
     );
   }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <FlowHeader title="Link Discord" />
-          {body}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+    <Screen
+      testID="link-discord-screen"
+      keyboard
+      head={<Head title="Our Discord" right={null} />}
+      footOn="sand"
+      foot={
+        button ? (
+          <>
+            {error ? (
+              <Note tone="bad" style={styles.said}>
+                {error}
+              </Note>
+            ) : null}
+            <Button label={button.label} busy={busy} disabled={button.disabled} onPress={button.onPress} testID="discord-next" />
+          </>
+        ) : undefined
+      }
+    >
+      <Block>
+        <View>{body}</View>
+      </Block>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { backgroundColor: colors.background, flex: 1 },
-    flex: { flex: 1 },
-    content: { gap: 8, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 48 },
-    loading: { marginTop: 24 },
-    lead: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.heading,
-      fontSize: 22,
-      lineHeight: 29,
-      marginTop: 24,
-    },
-    body: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 21,
-      marginTop: 10,
-    },
-    note: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 12.5,
-      lineHeight: 18,
-      marginTop: 12,
-    },
-    sectionLabel: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 11,
-      letterSpacing: 1.4,
-      marginTop: 20,
-      textTransform: 'uppercase',
-    },
-    card: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderRadius: 16,
-      borderWidth: 1,
-      gap: 12,
-      marginTop: 8,
-      padding: 16,
-    },
-    cardHint: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 12.5, lineHeight: 18 },
-    discordName: { color: colors.textStrong, fontFamily: fontFamily.bodySemiBold, fontSize: 18 },
-    rowTitle: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 12.5 },
-    address: { color: colors.textPrimary, fontFamily: fontFamily.address, fontSize: 15, marginTop: 3 },
-    role: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    input: {
-      backgroundColor: colors.surface,
-      borderColor: colors.borderStrong,
-      borderRadius: 14,
-      borderWidth: 1,
-      color: colors.textStrong,
-      fontFamily: fontFamily.address,
-      fontSize: 22,
-      letterSpacing: 3,
-      marginTop: 18,
-      paddingHorizontal: 16,
-      paddingVertical: 14,
-      textAlign: 'center',
-    },
-    error: {
-      color: colors.danger,
-      fontFamily: fontFamily.body,
-      fontSize: 13.5,
-      lineHeight: 20,
-      marginTop: 12,
-    },
-    action: { marginTop: 20 },
-  });
+const styles = StyleSheet.create({ words: { marginTop: 12 }, said: { marginBottom: 12 } });

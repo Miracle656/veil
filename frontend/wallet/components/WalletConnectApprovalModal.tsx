@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { TransactionBuilder } from '@stellar/stellar-sdk'
+import { SetUpElsewhere } from '@/components/SetUpElsewhere'
+import { useSessionWallet } from '@/hooks/useSessionWallet'
+import { useWalletSetup } from '@/hooks/useWalletSetup'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import {
   getWalletConnectClient,
@@ -9,6 +12,7 @@ import {
   handleSignXdrRequest,
 } from '@/lib/walletConnect'
 import { getNetwork } from '@/lib/network'
+import { isNotFromHere } from '@/lib/walletSetup'
 
 type ParsedRequestDetails = {
   operationType: 'payment' | 'contract' | 'unknown'
@@ -89,6 +93,10 @@ export function WalletConnectApprovalModal() {
   const [request, setRequest] = useState<any | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const wallet = useSessionWallet()
+  // Before the passkey: only the wallet's own contract approves for an app, and it may take no approval from this website.
+  const setup = useWalletSetup(isOpen ? wallet : null)
+  const elsewhere = isNotFromHere(setup) ? setup : null
 
   useEffect(() => {
     void getWalletConnectClient().catch(() => {})
@@ -191,7 +199,7 @@ export function WalletConnectApprovalModal() {
           overflowY: 'auto',
         }}
       >
-        <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.25rem', marginBottom: '1rem' }}>
+        <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.25rem', marginBottom: '1rem' }}>
           Transaction approval
         </h3>
 
@@ -205,11 +213,11 @@ export function WalletConnectApprovalModal() {
                 width: 40,
                 height: 40,
                 borderRadius: '999px',
-                border: '1px solid var(--border-dim)',
+                border: '1px solid var(--line)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: 'var(--gold)',
+                color: 'var(--accent)',
                 fontWeight: 700,
               }}>
                 {dappName.slice(0, 1).toUpperCase()}
@@ -217,7 +225,7 @@ export function WalletConnectApprovalModal() {
             )}
             <div>
               <p style={{ fontSize: '0.95rem', fontWeight: 600 }}>{dappName}</p>
-              <p style={{ fontSize: '0.8rem', color: 'rgba(246,247,248,0.5)' }}>
+              <p style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
                 WalletConnect request
               </p>
             </div>
@@ -225,7 +233,7 @@ export function WalletConnectApprovalModal() {
         </div>
 
         <div className="card-md" style={{ marginBottom: '1rem' }}>
-          <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)', marginBottom: '0.5rem' }}>
+          <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginBottom: '0.5rem' }}>
             Operation type
           </p>
           <p style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.875rem' }}>
@@ -234,9 +242,9 @@ export function WalletConnectApprovalModal() {
 
           {details.operationType === 'payment' && (
             <>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)' }}>Amount</p>
+              <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Amount</p>
               <p style={{ fontSize: '0.9rem', marginBottom: '0.625rem' }}>{details.amount || 'Unknown'}</p>
-              <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)' }}>Destination</p>
+              <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Destination</p>
               <p className="mono" style={{ fontSize: '0.8125rem', wordBreak: 'break-all' }}>
                 {details.destination || 'Unknown'}
               </p>
@@ -247,7 +255,7 @@ export function WalletConnectApprovalModal() {
             <>
               {details.contractAddress ? (
                 <>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)' }}>Contract address</p>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Contract address</p>
                   <p className="mono" style={{ fontSize: '0.8125rem', marginBottom: '0.625rem', wordBreak: 'break-all' }}>
                     {details.contractAddress}
                   </p>
@@ -255,11 +263,11 @@ export function WalletConnectApprovalModal() {
               ) : null}
               {details.functionName ? (
                 <>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.45)' }}>Function name</p>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Function name</p>
                   <p style={{ fontSize: '0.9rem' }}>{details.functionName}</p>
                 </>
               ) : (
-                <p style={{ fontSize: '0.85rem', color: 'rgba(246,247,248,0.65)' }}>
+                <p style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
                   Contract interaction — review carefully
                 </p>
               )}
@@ -267,23 +275,31 @@ export function WalletConnectApprovalModal() {
           )}
 
           {details.operationType === 'unknown' && (
-            <p style={{ fontSize: '0.85rem', color: 'rgba(246,247,248,0.65)' }}>
+            <p style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
               Contract interaction — review carefully
             </p>
           )}
         </div>
 
+        {elsewhere && (
+          <div style={{ marginBottom: '1rem' }}>
+            <SetUpElsewhere setup={elsewhere} cannot="this cannot be approved on this website" />
+          </div>
+        )}
+
         <div style={{ display: 'grid', gap: '0.625rem' }}>
-          <button className="btn-gold" onClick={handleApprove} disabled={isSubmitting}>
-            {isSubmitting ? 'Approving...' : 'Approve'}
-          </button>
+          {!elsewhere && (
+            <button className="btn-gold" onClick={handleApprove} disabled={isSubmitting || (wallet !== null && setup === 'reading')}>
+              {isSubmitting ? 'Approving...' : 'Approve'}
+            </button>
+          )}
           <button className="btn-ghost" onClick={handleReject} disabled={isSubmitting}>
             Reject
           </button>
         </div>
 
         {error && (
-          <p style={{ marginTop: '0.875rem', color: 'var(--teal)', fontSize: '0.8125rem' }}>
+          <p style={{ marginTop: '0.875rem', color: 'var(--up)', fontSize: '0.8125rem' }}>
             {error}
           </p>
         )}

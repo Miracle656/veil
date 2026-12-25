@@ -19,8 +19,8 @@ env:
     visible:
       id: "send-screen"
     timeout: 20000
-- assertVisible: ${RECIPIENT}
-- assertVisible: "7.25"
+- assertVisible: "To GAAA…AWHF"
+- assertVisible: "Amount: 7.25 XLM"
 
 - openLink: "veil://receive"
 - extendedWaitUntil:
@@ -36,8 +36,8 @@ env:
     visible:
       id: "send-screen"
     timeout: 30000
-- assertVisible: ${RECIPIENT}
-- assertVisible: "7.25"
+- assertVisible: "To GAAA…AWHF"
+- assertVisible: "Amount: 7.25 XLM"
 
 - stopApp
 - openLink: "veil://create-wallet"
@@ -56,8 +56,8 @@ env:
     visible:
       id: "send-screen"
     timeout: 30000
-- assertVisible: ${RECIPIENT}
-- assertVisible: "3.5"
+- assertVisible: "To GAAA…AWHF"
+- assertVisible: "Amount: 3.5 XLM"
 
 # ── Unrecognised links fall back home ─────────────────────────────────────────
 # An unknown path must not leave the app on a blank or wrong screen. The

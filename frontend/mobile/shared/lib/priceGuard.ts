@@ -1,0 +1,135 @@
+// Copied from frontend/wallet/lib/priceGuard.ts by scripts/copy-shared.mjs. Change it there, then run the script.
+/**
+ * Veil's price guard, read from the wallet.
+ *
+ * The guard (contracts-defi/price-guard, docs/adr/0010-price-guard.md) is a
+ * SEP-40 price feed that answers only when independent oracles agree: for
+ * each asset it reads Reflector, RedStone and Chainlink and gives their median,
+ * or nothing when they disagree or are out of date.
+ *
+ * Reading it is a simulation: no transaction, no fee and no key. The guard is
+ * deployed on testnet only. It is read as any SEP-40 feed is (lib/sep40.ts).
+ */
+import { scValToNative, xdr } from '@stellar/stellar-sdk'
+
+import { parseSep40PriceData, readSep40LastPrice, sep40AssetKey, simulateCall, type Sep40Asset } from './sep40'
+
+/**
+ * The guard on testnet, from contracts-defi/deployments.json: the instance
+ * deployed from the attested (SEP-55) build on 17 December 2026.
+ */
+export const TESTNET_PRICE_GUARD = 'CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD'
+/** Every guard price is in US dollars with this many decimals. SEP-40 decimals never change. */
+export const GUARD_DECIMALS = 14
+
+export interface GuardPrice {
+  /** US dollars, with GUARD_DECIMALS decimals. */
+  price: bigint
+  /** The start of the guard's current five-minute period, in Unix seconds. */
+  timestamp: number
+}
+
+/** What the guard prices: an asset on Stellar, by its contract, or one that is not, by its symbol. */
+export type GuardAsset = Sep40Asset
+
+/** The guard's key for an asset: SEP-40 `Asset::Stellar(contract)` or `Asset::Other(symbol)`. */
+export function guardAssetKey(asset: GuardAsset): xdr.ScVal {
+  return sep40AssetKey(asset)
+}
+
+/** The guard's `Option<PriceData>`, as a price; null for None or anything else. */
+export function parseGuardPrice(retval: xdr.ScVal): GuardPrice | null {
+  return parseSep40PriceData(retval)
+}
+
+/**
+ * The guarded US-dollar price of a Stellar asset, by its contract id. Null
+ * when the guard has no agreed price for it right now: it does not know the
+ * asset, too few of its oracles are up to date, or they disagree.
+ */
+export async function readGuardPrice(
+  assetContract: string,
+  network: { rpcUrl: string; networkPassphrase: string; guard?: string },
+): Promise<GuardPrice | null> {
+  return readSep40LastPrice(network.guard ?? TESTNET_PRICE_GUARD, { stellar: assetContract }, network)
+}
+
+/** What one of the guard's sources said, as `inspect` reports it. */
+export type ReadingState = 'Fresh' | 'Outlier' | 'Stale' | 'Missing'
+
+export interface GuardReading {
+  /** The source's name, from the guard's configuration order. */
+  source: string
+  state: ReadingState
+  /** US dollars with GUARD_DECIMALS decimals; null when the source gave nothing. */
+  price: bigint | null
+  /** When the reading is from, in Unix seconds; null when the source gave nothing. */
+  time: number | null
+}
+
+export type GuardVerdict = 'Accepted' | 'TooFewFreshFeeds' | 'FeedsDisagree' | 'UnknownAsset'
+
+/** The guard's answer for an asset with its working shown: what each source said, and the decision. */
+export interface GuardInspection {
+  verdict: GuardVerdict
+  /** The agreed price, or null when the guard has none. */
+  price: bigint | null
+  timestamp: number
+  readings: GuardReading[]
+}
+
+const VERDICTS: readonly string[] = ['Accepted', 'TooFewFreshFeeds', 'FeedsDisagree', 'UnknownAsset']
+const STATES: readonly string[] = ['Fresh', 'Outlier', 'Stale', 'Missing']
+
+/** The guard's `inspect` answer. Throws when it is not the shape the guard gives. */
+export function parseInspection(retval: xdr.ScVal, sources: readonly string[]): GuardInspection {
+  const bad = (what: string) => new Error(`The price guard answered in an unexpected shape (${what}).`)
+  const value = scValToNative(retval) as Record<string, unknown> | null
+  if (!value || typeof value !== 'object') throw bad('inspection')
+  // A unit enum variant arrives as a one-element list: ['Accepted'].
+  const verdict = Array.isArray(value.verdict) ? value.verdict[0] : value.verdict
+  if (typeof verdict !== 'string' || !VERDICTS.includes(verdict)) throw bad('verdict')
+  if (typeof value.timestamp !== 'bigint') throw bad('timestamp')
+  if (!Array.isArray(value.readings)) throw bad('readings')
+  const readings = value.readings.map((raw, i): GuardReading => {
+    // Fresh(price, time), Outlier(…), Stale(…), or Missing.
+    const parts: unknown[] = Array.isArray(raw) ? raw : [raw]
+    const state = parts[0]
+    if (typeof state !== 'string' || !STATES.includes(state)) throw bad('reading')
+    return {
+      source: sources[i] ?? `Source ${i + 1}`,
+      state: state as ReadingState,
+      price: typeof parts[1] === 'bigint' ? parts[1] : null,
+      time: typeof parts[2] === 'bigint' ? Number(parts[2]) : null,
+    }
+  })
+  return {
+    verdict: verdict as GuardVerdict,
+    price: typeof value.price === 'bigint' && value.price > 0n ? value.price : null,
+    timestamp: Number(value.timestamp),
+    readings,
+  }
+}
+
+/**
+ * The guard's working for an asset: each source's reading and the decision. A
+ * simulation, like readGuardPrice. `sources` names the readings, in the guard's
+ * configuration order for that asset.
+ */
+export async function readGuardInspection(
+  { guard, asset, sources }: { guard: string; asset: GuardAsset; sources: readonly string[] },
+  network: { rpcUrl: string; networkPassphrase: string },
+): Promise<GuardInspection> {
+  const retval = await simulateCall(guard, 'inspect', [guardAssetKey(asset)], network)
+  if (!retval) throw new Error('The price guard did not answer.')
+  return parseInspection(retval, sources)
+}
+
+/** A guard price as dollars for people, to `digits` decimals: 107004096129339n → "1.0700". */
+export function formatGuardPrice(price: bigint, digits = 4): string {
+  const scale = 10n ** BigInt(GUARD_DECIMALS - digits)
+  const rounded = (price + scale / 2n) / scale
+  const whole = rounded / 10n ** BigInt(digits)
+  const frac = (rounded % 10n ** BigInt(digits)).toString().padStart(digits, '0')
+  return digits > 0 ? `${whole}.${frac}` : `${whole}`
+}

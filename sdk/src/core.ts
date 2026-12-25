@@ -55,6 +55,8 @@ import {
 import { createSep43Wallet, type Sep43Wallet } from './sep43';
 import { signMessage } from './signMessage';
 import { buildWebAuthnSignatureVector } from './signatureVector';
+import { latestLedgerSequence } from './latestLedger';
+import { assembleCall, ownFeeBump, tooDearMessage } from './testnetFees';
 import {
     forgetAdditionalSigner,
     guardPrimaryBinding,
@@ -142,10 +144,12 @@ export type WalletConfig = {
      */
     sponsorSigner?: TransactionSigner;
     /**
-     * @deprecated Use {@link WalletConfig.sponsorSigner}. A sponsor secret in the
-     * client config means a funded account's key ships in your bundle.
+     * Optional: what signs authorization entries for a wallet that has no
+     * passkey on this device, such as one recovered from a phrase whose key the
+     * contract lists as a signer. Asked before every signature. Return null,
+     * without waiting, for a wallet that has a passkey: it is then prompted.
      */
-    sponsorSecret?: string;
+    signerWithoutPasskey?: () => ((signaturePayload: Uint8Array) => Promise<WebAuthnSignature>) | null;
     /** Base fee used by the outer fee-bump transaction. Defaults to BASE_FEE. */
     feeBumpBaseFee?: string;
 };
@@ -254,12 +258,37 @@ export type AddSignerResult = {
     signerIndex: number;
 };
 
+/**
+ * The wallet's contract would write a new signer over one that is there.
+ *
+ * The contract that is live on mainnet gives a new signer the number of signers
+ * as its index. Once one that was not the last is removed, that index can be in
+ * use, and `add_signer` then replaces that key without a word. Such a wallet
+ * takes a new key only in the place of another (`replaces`).
+ */
+export class SignerSlotTakenError extends Error {
+    constructor() {
+        super(
+            'This wallet has no free place for one more key: a new one would take the place of a key that opens it now. ' +
+                'If it has a key you no longer need, replace that one instead. If it has none, only a new wallet can have one more key. Nothing was sent.',
+        );
+        this.name = 'SignerSlotTakenError';
+    }
+}
+
 /** Optional knobs for registerAdditionalSigner(). */
 export type RegisterAdditionalSignerOptions = {
     /** Display name for the new credential in the passkey manager. */
     username?: string;
     /** Ask for a roaming key (`cross-platform`) or this device (`platform`). */
     authenticatorAttachment?: AuthenticatorAttachment;
+    /**
+     * Public key (hex) of a signer the new passkey takes the place of, such as a
+     * lost phone's. The contract swaps the two in one transaction, so the key
+     * lands in the old one's slot and every other signer stays. Not the key this
+     * device signs with: rotateSigner() is for that one.
+     */
+    replaces?: string;
 };
 
 /** Result returned by registerAdditionalSigner(). */
@@ -426,6 +455,9 @@ export type InvisibleWalletActions = {
      * Follows the simulate → build → sign → submit → poll pattern.
      *
      * @param signer    A TransactionSigner for the account that pays the fee (a Keypair is deprecated).
+     * Throws {@link SignerSlotTakenError}, before anything is signed, when the
+     * wallet's contract would write the new key over one it already has.
+     *
      * @param newPublicKeyBytes The uncompressed P-256 public key (65 bytes) to add.
      * @returns The index of the newly added signer.
      */
@@ -634,14 +666,26 @@ async function waitForTransaction(
     throw new Error(`Transaction ${hash} not confirmed after ${POLL_MAX_ATTEMPTS} attempts`);
 }
 
+/** What a node's refusal of a sent transaction becomes. */
+function rejected(
+    sent: SorobanRpc.Api.SendTransactionResponse,
+    tx: Transaction | FeeBumpTransaction,
+): Error {
+    return new Error(
+        tooDearMessage(sent, tx) ??
+            `Transaction rejected: ${sent.errorResult?.toXDR('base64') ?? 'unknown error'}`
+    );
+}
+
 function resolveSponsor(config: WalletConfig): ResolvedSigner | null {
     if (config.sponsorSigner) return resolveSigner(config.sponsorSigner);
-    return config.sponsorSecret ? resolveSigner(config.sponsorSecret) : null;
+    return null;
 }
 
 /**
  * Sign `tx` as `signer` (a callback signer, or a deprecated Keypair/secret) and,
- * when a sponsor is configured, wrap it in a fee-bump signed by the sponsor.
+ * when a sponsor is configured, wrap it in a fee-bump signed by the sponsor. On
+ * testnet a fee too large for `tx` itself goes out in a fee-bump of the signer's own.
  */
 export async function signForSubmission(
     tx: Transaction,
@@ -658,7 +702,10 @@ export async function signForSubmission(
     }
 
     const sponsor = resolveSponsor(config);
-    if (!sponsor) return signed;
+    if (!sponsor) {
+        const bump = ownFeeBump(signed, resolved.publicKey);
+        return bump ? signWith(bump, resolved, config.networkPassphrase) : signed;
+    }
 
     const feeBump = TransactionBuilder.buildFeeBumpTransaction(
         sponsor.publicKey,
@@ -742,29 +789,6 @@ function resolveUserId(store: StorageAdapter): Uint8Array | Promise<Uint8Array> 
         return existing.then((value) => (value ? hexToUint8Array(value) : mint()));
     }
     return existing ? hexToUint8Array(existing) : mint();
-}
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/**
- * Default label for a new passkey, as the platform's own chooser shows it.
- *
- * Every Veil passkey used to be called the same thing. A device holding two
- * then showed two identical rows, which is not a cosmetic problem: a user who
- * reinstalled and created a second wallet by accident could not tell which row
- * opened the funded one, and Android, given two indistinguishable candidates,
- * skipped the chooser and went straight to biometrics with whichever it liked.
- * Recovering that wallet meant renaming the entries by hand in Google Password
- * Manager.
- *
- * The wallet address would be the ideal label and cannot be used: it is derived
- * from the public key this very registration is about to return, so at this
- * point it does not exist. The date does, and a short tag off the user handle
- * separates two made on the same day.
- */
-export function defaultPasskeyLabel(userId: Uint8Array, now: Date = new Date()): string {
-    const tag = bufferToHex(userId.subarray(0, 2));
-    return `Veil ${now.getUTCDate()} ${MONTHS[now.getUTCMonth()]} ${now.getUTCFullYear()} (${tag})`;
 }
 
 /**
@@ -959,6 +983,7 @@ export class InvisibleWalletCore {
         try {
             const challenge = crypto.getRandomValues(new Uint8Array(32));
             const normalizedUsername = username ? username.normalize('NFC') : undefined;
+            const name   = normalizedUsername || 'Veil User';
             // Both of these stay synchronous on a localStorage-backed store, and
             // are only awaited when the adapter genuinely returned a promise.
             // An unconditional `await` here — even on an already-resolved value
@@ -968,9 +993,6 @@ export class InvisibleWalletCore {
             const userId = isThenable<Uint8Array>(pendingUserId)
                 ? await pendingUserId
                 : pendingUserId;
-            // The label is derived from the user id, so it has to be computed
-            // after it — the two sides of this merge each had half of this.
-            const name   = normalizedUsername || defaultPasskeyLabel(userId);
 
             const resolvedRpId = this.resolveRpId();
 
@@ -1156,14 +1178,12 @@ export class InvisibleWalletCore {
                 );
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -1321,6 +1341,9 @@ export class InvisibleWalletCore {
                 throw new Error('signaturePayload must be exactly 32 bytes');
             }
 
+            const withoutPasskey = this.config.signerWithoutPasskey?.();
+            if (withoutPasskey) return await withoutPasskey(signaturePayload);
+
             const challenge = signaturePayload.buffer.slice(
                 signaturePayload.byteOffset,
                 signaturePayload.byteOffset + signaturePayload.byteLength
@@ -1411,7 +1434,7 @@ export class InvisibleWalletCore {
                 nonces.set(contractAddress, nonce);
             }
 
-            latestLedger ??= (await server.getLatestLedger()).sequence;
+            latestLedger ??= await latestLedgerSequence(server);
             const expiration = cappedExpiration(addrCred.signatureExpirationLedger(), latestLedger);
 
             const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
@@ -1526,14 +1549,12 @@ export class InvisibleWalletCore {
             throw new Error(`Simulation failed: ${enforce.error}`);
         }
 
-        const assembled = SorobanRpc.assembleTransaction(signed, enforce).build();
+        const assembled = assembleCall(signed, enforce);
         const submissionTx = await signForSubmission(assembled, signer, this.config);
 
         const sendResult = await server.sendTransaction(submissionTx);
         if (sendResult.status === 'ERROR') {
-            throw new Error(
-                `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-            );
+            throw rejected(sendResult, submissionTx);
         }
         onSubmitted?.();
 
@@ -1627,6 +1648,7 @@ export class InvisibleWalletCore {
             'add_signer',
             nativeToScVal(newPublicKeyBytes, { type: 'bytes' })
         );
+        await this.assertFreeSignerSlot(address, operation);
         const txResult = await this.submitSelfAuthorizedCall(signer, operation, onSubmitted);
 
         let signerIndex = 0;
@@ -1638,6 +1660,52 @@ export class InvisibleWalletCore {
             }
         }
         return { signerIndex };
+    }
+
+    /**
+     * Asks the contract, without sending anything, which index `add_signer`
+     * would give, and throws when a signer is there already. It answers for
+     * itself, as the wallets on chain do not all number their signers one way.
+     */
+    private async assertFreeSignerSlot(address: string, addSigner: xdr.Operation): Promise<void> {
+        const taken = await this.readSignerList(address);
+        const sim = await this.tryOut(addSigner);
+        if (SorobanRpc.Api.isSimulationError(sim)) {
+            throw new Error(`Simulation failed: ${sim.error}`);
+        }
+        const retval = (sim as SorobanRpc.Api.SimulateTransactionSuccessResponse).result?.retval;
+        const index = retval ? scValToNative(retval) : undefined;
+        if (typeof index !== 'number' && typeof index !== 'bigint') {
+            throw new Error('Could not tell where the wallet would put the new key. Nothing was sent.');
+        }
+        if (taken.some((s) => s.index === Number(index))) throw new SignerSlotTakenError();
+    }
+
+    /** What the network says a call would do. Nothing is signed or sent. */
+    private async tryOut(operation: xdr.Operation): Promise<SorobanRpc.Api.SimulateTransactionResponse> {
+        const tx = new TransactionBuilder(new Account(Keypair.random().publicKey(), '0'), {
+            fee: BASE_FEE,
+            networkPassphrase: this.config.networkPassphrase,
+        })
+            .addOperation(operation)
+            .setTimeout(30)
+            .build();
+        return new SorobanRpc.Server(this.config.rpcUrl).simulateTransaction(tx);
+    }
+
+    /** `rotate_signer(old, new)` for a key other than this device's, authorised by this device's. */
+    private async submitReplaceSigner(
+        signer: SignerInput,
+        oldPublicKeyBytes: Uint8Array,
+        newPublicKeyBytes: Uint8Array,
+        onSubmitted?: () => void,
+    ): Promise<void> {
+        const operation = new Contract(this.requireAddress()).call(
+            'rotate_signer',
+            nativeToScVal(oldPublicKeyBytes, { type: 'bytes' }),
+            nativeToScVal(newPublicKeyBytes, { type: 'bytes' }),
+        );
+        await this.submitSelfAuthorizedCall(signer, operation, onSubmitted);
     }
 
     // ── registerAdditionalSigner ──────────────────────────────────────────────
@@ -1660,6 +1728,33 @@ export class InvisibleWalletCore {
                 throw new Error(
                     'This device has no primary passkey for the wallet, so it cannot authorise a new signer.'
                 );
+            }
+
+            // Before a passkey is made, so that a refusal leaves none behind.
+            const replaces = options?.replaces?.toLowerCase();
+            const probe = new Uint8Array(65).fill(1);
+            probe[0] = 4;
+            const probeKey = nativeToScVal(probe, { type: 'bytes' });
+            if (replaces !== undefined) {
+                if (replaces === primaryBefore.publicKey.toLowerCase()) {
+                    throw new Error('This is the key this device signs with. Use rotateSigner() to replace it.');
+                }
+                if (!(await this.readSignerList(walletAddress)).some((s) => s.publicKey.toLowerCase() === replaces)) {
+                    throw new Error('The key to replace is not on this wallet any more. Nothing was sent.');
+                }
+                const sim = await this.tryOut(
+                    new Contract(walletAddress).call('rotate_signer', nativeToScVal(hexToUint8Array(replaces), { type: 'bytes' }), probeKey),
+                );
+                if (SorobanRpc.Api.isSimulationError(sim)) {
+                    // The first wallets on testnet were made before their contract had this call.
+                    throw new Error(
+                        /MissingValue/.test(sim.error)
+                            ? 'This wallet cannot swap one key for another. Add the new passkey first, and then remove the old one. Nothing was sent.'
+                            : `Simulation failed: ${sim.error}`,
+                    );
+                }
+            } else {
+                await this.assertFreeSignerSlot(walletAddress, new Contract(walletAddress).call('add_signer', probeKey));
             }
 
             // Exclude every credential this wallet already knows, so an
@@ -1713,13 +1808,13 @@ export class InvisibleWalletCore {
             await saveAdditionalSigner(store, pending, primaryBefore);
 
             let submitted = false;
-            let signerIndex: number;
             try {
-                ({ signerIndex } = await this.submitAddSigner(
-                    signer,
-                    created.publicKeyBytes,
-                    () => { submitted = true; },
-                ));
+                const onSubmitted = () => { submitted = true; };
+                if (replaces !== undefined) {
+                    await this.submitReplaceSigner(signer, hexToUint8Array(replaces), created.publicKeyBytes, onSubmitted);
+                } else {
+                    await this.submitAddSigner(signer, created.publicKeyBytes, onSubmitted);
+                }
             } catch (err) {
                 // Never reached the network: it definitely did not happen, so the
                 // record would only describe a key that is not a signer.
@@ -1734,7 +1829,9 @@ export class InvisibleWalletCore {
             if (!match) {
                 return { walletAddress, credentialId: created.credentialId, publicKeyBytes: created.publicKeyBytes, status: 'pending' };
             }
-            signerIndex = match.index;
+            const signerIndex = match.index;
+            const replaced = saved.find((s) => s.publicKey === replaces);
+            if (replaced) await forgetAdditionalSigner(store, replaced.credentialId);
             await saveAdditionalSigner(store, { ...pending, status: 'active', signerIndex }, primaryBefore);
 
             return {
@@ -1894,7 +1991,7 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
 
             await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
 
@@ -1902,9 +1999,7 @@ export class InvisibleWalletCore {
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -1948,8 +2043,8 @@ export class InvisibleWalletCore {
             //    is to enrol a replacement credential for this wallet.
             const challenge = crypto.getRandomValues(new Uint8Array(32));
             const normalizedUsername = username ? username.normalize('NFC') : undefined;
+            const name   = normalizedUsername || 'Veil User';
             const userId = await resolveUserId(store);
-            const name   = normalizedUsername || defaultPasskeyLabel(userId);
             const resolvedRpId = this.resolveRpId();
 
             const {
@@ -2011,7 +2106,7 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
 
             // 3. Authorize the rotation with the CURRENT passkey. signAuthEntry reads
             //    the still-current credential from storage, so this must run before we
@@ -2022,9 +2117,7 @@ export class InvisibleWalletCore {
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2104,14 +2197,12 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${errMsg}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2179,14 +2270,12 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${errMsg}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
             const submissionTx = await signForSubmission(assembled, signer, this.config);
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2308,16 +2397,14 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
 
             await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
 
             const submissionTx = await signForSubmission(assembled, signer, this.config);
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2426,7 +2513,7 @@ export class InvisibleWalletCore {
                 throw new Error(`Simulation failed: ${sim.error}`);
             }
 
-            const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+            const assembled = assembleCall(tx, sim);
 
             await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
 
@@ -2434,9 +2521,7 @@ export class InvisibleWalletCore {
 
             const sendResult = await server.sendTransaction(submissionTx);
             if (sendResult.status === 'ERROR') {
-                throw new Error(
-                    `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`
-                );
+                throw rejected(sendResult, submissionTx);
             }
 
             const txResult = await waitForTransaction(server, sendResult.hash);
@@ -2468,17 +2553,7 @@ export class InvisibleWalletCore {
         if (this.cipher) return this.cipher;
         const credentialId = await this.store.getItem('invisible_wallet_key_id');
         if (!credentialId) throw new Error('No passkey credential found. Please register first.');
-        this.cipher = await createLocalCipher({
-            credentialId,
-            rpId: this.config.rpId,
-            storage: this.store,
-            // Stated here rather than inferred inside the cipher. Plenty of
-            // Android authenticators have no PRF at all, and refusing them
-            // would lock those users out of their own encrypted data, so the
-            // fallback stays on for this caller - but it is now a visible
-            // choice, and `encryptionMode()` reports which key is in use.
-            allowPlaintextFallback: true,
-        });
+        this.cipher = await createLocalCipher({ credentialId, rpId: this.config.rpId, storage: this.store });
         return this.cipher;
     }
 
@@ -2517,7 +2592,7 @@ export class InvisibleWalletCore {
                     throw new Error(`Simulation failed: ${sim.error}`);
                 }
                 await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, rpc, inner);
-                const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
+                const assembled = assembleCall(tx, sim);
                 return assembled.toXDR();
             },
             signAuthPayload: async (payloadHash: Uint8Array) => {
@@ -2531,14 +2606,12 @@ export class InvisibleWalletCore {
                 }
             },
             signMessage: async (message: string) => {
-                // Still read, still a precondition: signing needs a registered
-                // passkey. It is no longer passed on, because the result of
-                // this call goes to whichever site asked for it.
                 const keyId = await this.store.getItem('invisible_wallet_key_id');
                 if (!keyId) throw new Error('No passkey registered.');
                 const signed = await signMessage(
                     new TextEncoder().encode(message),
-                    this.signAuthEntry
+                    this.signAuthEntry,
+                    keyId
                 );
                 return JSON.stringify(signed);
             },

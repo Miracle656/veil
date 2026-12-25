@@ -143,8 +143,11 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
         const topic = ev.topic;
         const from = String(scValToNative(topic[1]!));
         const to = String(scValToNative(topic[2]!));
-        const stroops = scValToNative(ev.value) as bigint;
-        const amountNum = Number(stroops) / 10_000_000;
+        // A transfer to an address with a number (M…, W…) carries the amount and the number together.
+        const value = scValToNative(ev.value) as bigint | { amount: bigint; to_muxed_id?: unknown };
+        const numbered = typeof value === 'object' && value.to_muxed_id != null ? String(value.to_muxed_id) : undefined;
+        const amountNum = Number(typeof value === 'object' ? value.amount : value) / 10_000_000;
+        if (!Number.isFinite(amountNum)) continue;
         const sent = mine.has(from);
         fresh.push({
           id: ev.id,
@@ -158,6 +161,7 @@ async function loadContractSacActivity(addresses: string[], limit: number): Prom
           counterparty: sent ? to : from,
           timestamp: ev.ledgerClosedAt ? Math.floor(new Date(ev.ledgerClosedAt).getTime() / 1000) : 0,
           hash: ev.txHash,
+          ...(numbered && { numbered }),
         });
       } catch {
         // skip malformed event
@@ -237,6 +241,25 @@ export function invocationToRecord(
   return null; // nothing of ours moved (e.g. a pure read, or a deploy)
 }
 
+type Reserve = { asset?: string; amount?: string };
+
+/** Putting two tokens into one of Stellar's own pools, or taking them out: one row, with both sums. */
+function poolMove(op: Record<string, unknown>, pool: 'in' | 'out', base: Pick<TxRecord, 'id' | 'timestamp' | 'hash'>): TxRecord | null {
+  const sums = (op[pool === 'in' ? 'reserves_deposited' : 'reserves_received'] as Reserve[] | undefined) ?? [];
+  const [first, second] = sums.map(({ asset = 'native', amount }) => ({ amount: fmt(amount), asset: asset === 'native' ? 'XLM' : asset.split(':')[0]! }));
+  if (!first || !second) return null;
+  return {
+    ...base,
+    type: pool === 'in' ? 'sent' : 'received',
+    pool,
+    ...first,
+    isDust: false,
+    counterparty: String(op['liquidity_pool_id'] ?? 'unknown'),
+    destAmount: second.amount,
+    destAsset: second.asset,
+  };
+}
+
 /**
  * One page of history and the token that asks Horizon for the page before it.
  *
@@ -247,6 +270,8 @@ export function invocationToRecord(
 export type HorizonActivityPage = {
   records: TxRecord[];
   nextCursor: string | null;
+  /** There is nothing before these: the account has no older operation. */
+  ended?: boolean;
 };
 
 /**
@@ -272,9 +297,11 @@ async function loadClassicActivity(
   mine: Set<string>,
   limit: number,
   cursor?: string,
+  loud = false,
 ): Promise<ClassicActivityPage> {
   const server = new Horizon.Server(getNetwork().horizonUrl);
   let records: Array<Record<string, unknown>>;
+  const asked = Math.min(200, Math.max(limit, limit * 4));
   try {
     // Over-fetch: many operation types (manage_data breadcrumbs, change_trust,
     // contract deploys) yield no feed row, so asking for exactly `limit` ops
@@ -283,7 +310,7 @@ async function loadClassicActivity(
       .operations()
       .forAccount(account)
       .order('desc')
-      .limit(Math.min(200, Math.max(limit, limit * 4)));
+      .limit(asked);
     // Older pages are addressed by the paging token of the last operation the
     // user has already seen. In `desc` order that asks for the operations
     // immediately before it, so consecutive pages never overlap.
@@ -294,8 +321,10 @@ async function loadClassicActivity(
     // A first load degrades to an empty feed. An explicitly requested older
     // page must fail loudly instead: the screen keeps its rows and offers a
     // retry, rather than pretending the history ends here.
-    if (cursor) throw error;
-    return { records: [], nextCursor: null, rowTokens: new Map() };
+    // `loud`: whoever asked can say that it was not read, instead of "nothing yet".
+    const missing = (error as { response?: { status?: number } })?.response?.status === 404;
+    if (cursor || (loud && !missing)) throw error;
+    return { records: [], nextCursor: null, ended: true, rowTokens: new Map() };
   }
 
   const out: TxRecord[] = [];
@@ -340,7 +369,12 @@ async function loadClassicActivity(
           counterparty: String((sent ? r['to'] : r['from']) ?? 'unknown'),
           timestamp,
           hash,
+          // The number in the address that was paid: which of the person's deposit addresses it was.
+          ...(r['to_muxed_id'] != null && { numbered: String(r['to_muxed_id']) }),
         });
+      } else if (type === 'liquidity_pool_deposit' || type === 'liquidity_pool_withdraw') {
+        const record = poolMove(r, type === 'liquidity_pool_deposit' ? 'in' : 'out', { id, timestamp, hash });
+        if (record) out.push(record);
       } else if (type === 'create_account') {
         const sent = r['funder'] === account;
         out.push({
@@ -387,10 +421,12 @@ async function loadClassicActivity(
   // page that stopped early ends at the operation of the last row shown.
   const cursorIndex = exhausted ? records.length - 1 : lastShownIndex;
   const cursorRecord = cursorIndex >= 0 ? records[cursorIndex] : undefined;
+  // Fewer than were asked for: the account has no operation before these.
+  const ended = exhausted && records.length < asked;
   const nextCursor =
     cursorRecord && cursorRecord['paging_token'] ? String(cursorRecord['paging_token']) : null;
 
-  return { records: out, nextCursor, rowTokens };
+  return { records: out, nextCursor, ended, rowTokens };
 }
 
 /**
@@ -409,10 +445,11 @@ export async function loadHorizonActivityPage(
   address: string,
   limit = 25,
   cursor?: string,
+  { loud = false }: { loud?: boolean } = {},
 ): Promise<HorizonActivityPage> {
   if (!StrKey.isValidContract(address)) {
-    const page = await loadClassicActivity(address, new Set([address]), limit, cursor);
-    return { records: page.records, nextCursor: page.nextCursor };
+    const page = await loadClassicActivity(address, new Set([address]), limit, cursor, loud);
+    return { records: page.records, nextCursor: page.nextCursor, ended: page.ended };
   }
 
   const feePayer = await getFeePayerAddress();
@@ -420,19 +457,19 @@ export async function loadHorizonActivityPage(
 
   if (cursor) {
     // No fee payer means no Horizon feed to page through for this wallet.
-    if (!feePayer) return { records: [], nextCursor: null };
+    if (!feePayer) return { records: [], nextCursor: null, ended: true };
     const page = await loadClassicActivity(feePayer, mine, limit, cursor);
-    return { records: page.records, nextCursor: page.nextCursor };
+    return { records: page.records, nextCursor: page.nextCursor, ended: page.ended };
   }
 
   const [contractRecords, classic] = await Promise.all([
     loadContractSacActivity([...mine], limit),
     feePayer
-      ? loadClassicActivity(feePayer, mine, limit)
-      : Promise.resolve<ClassicActivityPage>({ records: [], nextCursor: null, rowTokens: new Map() }),
+      ? loadClassicActivity(feePayer, mine, limit, undefined, loud)
+      : Promise.resolve<ClassicActivityPage>({ records: [], nextCursor: null, ended: true, rowTokens: new Map() }),
   ]);
 
-  if (contractRecords.length === 0) return { records: classic.records, nextCursor: classic.nextCursor };
+  if (contractRecords.length === 0) return { records: classic.records, nextCursor: classic.nextCursor, ended: classic.ended };
   // Merge classic + contract records, deduped by tx hash. Horizon is the
   // richer source (a swap arrives as one 'swapped' row rather than a bare
   // outgoing transfer), so where both describe the same transaction Horizon's
@@ -465,7 +502,8 @@ export async function loadHorizonActivityPage(
       break;
     }
   }
-  return { records: kept, nextCursor };
+  const ended = classic.ended && classic.records.every((r) => kept.includes(r));
+  return { records: kept, nextCursor, ended };
 }
 
 /**

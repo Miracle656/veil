@@ -1,30 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import * as Clipboard from 'expo-clipboard';
 
-import { FlowHeader } from '../components/FlowHeader';
-import { useTheme } from '../hooks/useTheme';
+import { BankMark } from '../components/BankMark';
+import { Address, Block, Button, Field, Figure, Hairline, Head, Icon, Line, Note, Row, Screen, Sheet, SmallButton, TextLink, useMeasures, Words } from '../components/kit';
+import { clock, coins, copy, naira, Rate, RealMoneyOnly, State, TypedNaira } from '../components/naira/parts';
+import { useBack } from '../components/naira/useBack';
+import { SavedRecipients, SaveRecipientSwitch } from '../components/SavedRecipients';
+import { useWallet } from '../components/WalletProvider';
 import { useNetwork } from '../hooks/useNetwork';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
+import { useSavedRecipients } from '../hooks/useSavedRecipients';
 import {
   NIGERIAN_BANKS,
   POPULAR_BANKS,
   bankName,
   bankSlug,
-  highlight,
 } from '../lib/nigerianBanks';
 import {
   OfframpTimeout,
@@ -54,17 +44,11 @@ import {
   orderSecondsLeft,
   payDisabledReason,
 } from '../lib/cashOutOrderState';
-import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
+import { NotEnoughToSend, orderNoted, paidOnLedger, payOrder, previewSpendFee, settleOrder } from '../services/orderPay';
 import { consumeCashOutHandoff } from '../lib/cashOutHandoff';
 import { saveNairaOrder } from '../lib/nairaOrders';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
-import { useWallet } from '../components/WalletProvider';
-import { BankMark } from '../components/BankMark';
-import { SavedRecipients, SaveRecipientSwitch } from '../components/SavedRecipients';
-import { useSavedRecipients } from '../hooks/useSavedRecipients';
-import { CloseIcon, SearchIcon } from '../components/icons';
-
 /** Circle's USDC on mainnet — the only asset Linq's Stellar leg credits. */
 const USDC_MAINNET_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
@@ -95,19 +79,17 @@ const POLL_MS = 6_000;
  */
 function describeStatus(status: string): string {
   const s = status.toLowerCase();
-  if (s.includes('wallet worker') || s === 'initiated') {
-    return 'Waiting for your USDC to arrive';
-  }
-  if (s.includes('bank queue')) return 'Deposit received — sending to the bank';
-  if (s.includes('disbursed')) return 'Naira sent to the bank account';
-  if (s.includes('settled')) return 'Complete';
+  if (s.includes('wallet worker') || s === 'initiated') return 'Waiting for your USDC to come in.';
+  if (s.includes('bank queue')) return 'Your USDC is there. The naira goes to the bank now.';
+  if (s.includes('disbursed')) return 'The naira is on its way into the account.';
+  if (s.includes('settled')) return 'The naira is in the account.';
   // Before `failed`: the backend sends a refund as "refunded (failed)" so older
   // builds can finish the order, and a refund is not the same as a failed payout.
-  if (s.includes('refund')) return 'Refunded — the USDC was sent back to your spending account';
-  if (s.includes('timeout') || s.includes('expire')) return 'Expired — no deposit arrived in time';
-  if (s.includes('cancel') || s.includes('revers')) return 'Cancelled — any USDC that arrived is returned';
-  if (s.includes('failed')) return 'The bank payout failed';
-  return status;
+  if (s.includes('refund')) return 'Your USDC was sent back to your spending account.';
+  if (s.includes('timeout') || s.includes('expire')) return 'No USDC came in time, so the order is over.';
+  if (s.includes('cancel') || s.includes('revers')) return 'It was cancelled. USDC that came in is sent back.';
+  if (s.includes('failed')) return 'The bank did not take it.';
+  return 'It is under way.';
 }
 
 /**
@@ -122,8 +104,7 @@ const CASH_OUT_COIN: OfframpCoin = 'usdc';
 
 export default function CashOutScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { small } = useMeasures();
 
   // Linq's Stellar leg is mainnet only. Their deposit wallets are mainnet
   // accounts and the asset they credit is Circle's mainnet USDC
@@ -172,7 +153,6 @@ export default function CashOutScreen() {
   const [createdAt, setCreatedAt] = useState<number | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [status, setStatus] = useState<string>('initiated');
-  const [copied, setCopied] = useState(false);
   const [bankQuery, setBankQuery] = useState('');
   const [payHash, setPayHash] = useState<string | null>(null);
   /** Whether a status read has succeeded for the current order. */
@@ -187,6 +167,60 @@ export default function CashOutScreen() {
    */
   const [sendableInstead, setSendableInstead] = useState<number | null>(null);
   const { wallet } = useWallet();
+  /**
+   * Why it is not known whether this order is paid: its answer got lost, or it is
+   * resumed and has no payment written down. Nothing is offered to pay, and nothing
+   * is called unpaid, until the network has said.
+   */
+  const [asking, setAsking] = useState<null | 'lost' | 'resumed'>(null);
+
+  /** Saves the paid state beside the order, so leaving the screen, or closing the app, cannot offer Pay for the same deposit a second time. */
+  const notePaid = useCallback(async (paid: OfframpOrder, hash: string) => {
+    setPayHash(hash);
+    setAsking(null);
+    void saveNairaOrder({
+      kind: 'cashout',
+      orderId: paid.id,
+      amountNGN: paid.amountNGN,
+      amountCrypto: paid.amountStableCoin,
+      asset: (paid.coin || 'usdc').toLowerCase(),
+      status: paid.status,
+      txHash: hash,
+      readToken: paid.accessToken,
+    });
+    await rememberActiveOrder(paid.id, paid.accessToken, hash);
+    await orderNoted('cashout', hash);
+  }, []);
+
+  useEffect(() => {
+    if (!asking || !order) return;
+    let here = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      try {
+        const found = await settleOrder('cashout');
+        if (!here) return;
+        if (found.is === 'went-through' && found.orderId === order.id) return void notePaid(order, found.hash);
+        if (found.is !== 'not-yet') {
+          // A payment that is not written down here is looked for in the ledger.
+          const mine = (await Promise.all([getFeePayerAddress(), getWalletAddress()])).filter((one): one is string => !!one);
+          const hash = order.walletAddress ? await paidOnLedger(order.walletAddress, mine, createdAt ?? 0) : null;
+          if (!here) return;
+          if (hash) return void notePaid(order, hash);
+          if (asking === 'lost') setError('Your payment did not go through, and nothing left your wallet. You can pay again.');
+          return setAsking(null);
+        }
+      } catch {
+        // No answer: nobody knows yet.
+      }
+      if (here) timer = setTimeout(() => void ask(), 4_000);
+    };
+    void ask();
+    return () => {
+      here = false;
+      clearTimeout(timer);
+    };
+  }, [asking, order, createdAt, notePaid]);
 
   /**
    * Pay the deposit without leaving the screen.
@@ -203,26 +237,17 @@ export default function CashOutScreen() {
     setSendableInstead(null);
     setBusy(true);
     try {
-      const hash = await spendAsset({
+      const paid = await payOrder({
+        kind: 'cashout',
+        orderId: order.id,
+        network: 'mainnet',
         to: order.walletAddress,
         amount: String(amountOverride ?? order.amountStableCoin),
         asset: { code: 'USDC', issuer: USDC_MAINNET_ISSUER },
         deploy: wallet.deploy,
       });
-      setPayHash(hash);
-      // Save the paid state beside the order so leaving the screen, or closing
-      // the app, cannot offer Pay for the same deposit a second time.
-      await rememberActiveOrder(order.id, order.accessToken, hash);
-      void saveNairaOrder({
-        kind: 'cashout',
-        orderId: order.id,
-        amountNGN: order.amountNGN,
-        amountCrypto: order.amountStableCoin,
-        asset: (order.coin || 'usdc').toLowerCase(),
-        status,
-        txHash: hash,
-        readToken: order.accessToken,
-      });
+      if (paid.is === 'not-yet') setAsking('lost');
+      else await notePaid(order, paid.hash);
     } catch (err) {
       if (isPasskeyCancellation(err)) {
         // Dismissing the passkey leaves the order where it was, unpaid and
@@ -258,6 +283,7 @@ export default function CashOutScreen() {
     setOrder(null);
     setStatus('initiated');
     setPayHash(null);
+    setAsking(null);
     setSendableInstead(null);
     setCreatedAt(null);
     setSecondsLeft(null);
@@ -311,6 +337,7 @@ export default function CashOutScreen() {
       // Restore the saved deposit hash even before the status read returns, so
       // a paid order never offers Pay again on return.
       if (saved.payHash) setPayHash(saved.payHash);
+      else setAsking('resumed');
       try {
         const live = await getOrderStatus(saved.id, saved.token);
         if (!alive) return;
@@ -359,8 +386,7 @@ export default function CashOutScreen() {
           void forgetActiveOrder();
           if (alive) {
             setError(
-              'A cash-out from an earlier version of the app can no longer be tracked here. ' +
-                'It still completes — check Activity, or your bank alerts.',
+              'Veil cannot follow an earlier cash-out here any more. It still completes: look at Activity, or at the messages of your bank.',
             );
           }
           return;
@@ -396,7 +422,7 @@ export default function CashOutScreen() {
   const estimatedUsdc = rate && ngn > 0 ? ngn / rate : null;
 
   // Disclosed on review, before the passkey. Decided by the same function
-  // `spendAsset` uses, so what is shown is what is taken. Null means nothing
+  // `payOrder` uses, so what is shown is what is taken. Null means nothing
   // will be charged — the usual case, since paying from the Veil smart wallet
   // is free and only the spending account carries a fee.
   const [veilFee, setVeilFee] = useState<PlatformFee | null>(null);
@@ -499,6 +525,7 @@ export default function CashOutScreen() {
       setStatus(created.status);
       setCreatedAt(Date.now());
       setPayHash(null);
+      setAsking(null);
       setSendableInstead(null);
       setStatusReadSucceeded(true);
       setStatusRefreshFailed(false);
@@ -525,8 +552,7 @@ export default function CashOutScreen() {
             ? // Both the request and its automatic repeat ran out of time, so we
               // genuinely do not know whether the order exists. Say that, rather
               // than inviting a tap that might create a second one.
-              "This is taking longer than usual. Your cash-out may still have been created " +
-              '\u2014 check Activity before starting another one.'
+              'This takes longer than usual. Your cash-out may have been made all the same, so look at Activity before you start another.'
             : errorMessage(err),
       );
     } finally {
@@ -582,8 +608,7 @@ export default function CashOutScreen() {
           if (timer) clearInterval(timer);
           if (alive) {
             setError(
-              'We can no longer check this cash-out from this device. It still completes — ' +
-                'your bank alert is the receipt.',
+              'Veil cannot follow this cash-out on this phone any more. It still completes: the message of your bank is the receipt.',
             );
           }
           return;
@@ -612,15 +637,6 @@ export default function CashOutScreen() {
     return () => clearInterval(id);
   }, [step, createdAt]);
 
-  const copyDeposit = async () => {
-    if (!order) return;
-    await Clipboard.setStringAsync(order.walletAddress);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
-  };
-
-
-  const stepNumber = step === 'amount' ? 1 : step === 'bank' ? 2 : 3;
   // Searching, as a state rather than a side effect of a non-empty box: it is
   // what swaps the POPULAR chips for the results panel.
   const query = bankQuery.trim().toLowerCase();
@@ -630,24 +646,29 @@ export default function CashOutScreen() {
   // here, but the provider's status shows that it arrived.
   const paidRef =
     payHash ?? (/bank queue|disbursed|settled/i.test(status) ? 'deposit-seen' : null);
-  const expired = isOrderExpired(secondsLeft, paidRef);
-  const payDisabled = payDisabledReason({
+  const unknown = asking !== null && paidRef === null;
+  const expired = !unknown && isOrderExpired(secondsLeft, paidRef);
+  const payDisabled = unknown && !busy ? 'checking' : payDisabledReason({
     busy,
     payHash: paidRef,
     secondsLeft,
     statusReadSucceeded,
   });
-  const statusText = expired
-    ? 'Expired — no deposit arrived in time'
+  const statusText = unknown
+    ? asking === 'lost'
+      ? 'Your payment was sent, and nobody has confirmed it yet. Do not pay again: Veil keeps asking.'
+      : 'Veil is looking whether this order was paid already. If you have sent the USDC, it still completes.'
+    : expired
+    ? 'No USDC came in time, so the order is over.'
     : payHash !== null &&
         (status === 'initiated' ||
           status.toLowerCase().includes('wallet worker') ||
           isFailure(status))
-      ? 'USDC sent — processing your payout'
+      ? 'Your USDC is sent. The naira goes to the bank next.'
       : describeStatus(status);
   // Matched on the short name too, so typing "kuda" finds "Kuda Microfinance
   // Bank" and "gt" finds GTBank.
-  const filteredBanks = searching
+  const found = searching
     ? NIGERIAN_BANKS.filter(
         (b) =>
           b.name.toLowerCase().includes(query) ||
@@ -655,870 +676,302 @@ export default function CashOutScreen() {
       )
     : [];
 
-  return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <FlowHeader title="Cash out" />
-        {/* A three-step line under the title. The flow leaves the screen to
-            send, so knowing where you are in it — and that there is an end —
-            is worth the two lines it costs. */}
-        {!mainnetOnly && step !== 'deposit' && step !== 'done' ? (
-          <View style={styles.progressRow}>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { flex: stepNumber }]} />
-              <View style={{ flex: 3 - stepNumber }} />
-            </View>
-            <Text style={styles.progressLabel}>{stepNumber} / 3</Text>
-          </View>
-        ) : null}
-      </View>
+  const leave = useCallback(() => (router.canGoBack?.() ? router.back() : router.replace('/')), [router]);
+  const toAmount = useCallback(() => setStep('amount'), []);
+  const toBank = useCallback(() => setStep('bank'), []);
+  const before = step === 'bank' ? toAmount : step === 'review' && !busy ? toBank : null;
+  useBack(before);
+  const [elsewhere, setElsewhere] = useState(false);
+  const rateWords = (per: number) => `${naira(per)} for 1 USDC`;
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={16}
+  if (mainnetOnly) {
+    return (
+      <RealMoneyOnly title="Cash out" shout="Naira come from real money" testID="cash-out-real-money">
+        There is no test naira. On the main network you send USDC from here, and naira come into any Nigerian bank account.
+      </RealMoneyOnly>
+    );
+  }
+
+  if (step === 'bank') {
+    return (
+      <Screen
+        testID="cash-out-bank"
+        keyboard
+        head={<Head title="Cash out" onBack={toAmount} />}
+        footOn="sand"
+        foot={
+          <View style={styles.foot}>
+            {error ? <Note tone="bad" testID="cash-out-error">{error}</Note> : null}
+            <Button label={busy ? 'Asking the bank' : 'Go on'} busy={busy} disabled={!verified} onPress={() => setStep('review')} testID="cash-out-to-review" />
+          </View>
+        }
       >
-        <ScrollView
-          style={styles.flex}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.body}
-          keyboardShouldPersistTaps="handled"
-        >
-        {mainnetOnly ? (
-          <View style={styles.hairlineCard}>
-            <Text style={styles.eyebrow}>MAINNET ONLY</Text>
-            <Text style={styles.question}>Switch to mainnet to cash out</Text>
-            <Text style={styles.hint}>
-              Payouts settle in real naira against real USDC, so this only works on
-              mainnet — there is no test mode. Switch network in Settings, then come back.
-            </Text>
-          </View>
-        ) : null}
-
-        {!mainnetOnly && step === 'amount' && (
-          <>
-            <View style={styles.hairlineCard}>
-              <Text style={styles.eyebrow}>AVAILABLE TO CASH OUT</Text>
-              <Text style={styles.money}>
-                {usdcBalance === null ? '—' : `${usdcBalance.toFixed(2)} USDC`}
-              </Text>
-              {maxNGN !== null ? (
-                <Text style={styles.hint}>up to ₦{maxNGN.toLocaleString('en-US')}</Text>
-              ) : null}
-            </View>
-
-            <Text style={styles.question}>How much do you want to receive?</Text>
-
-            <View style={styles.amountRow}>
-              <Text style={styles.currency}>₦</Text>
-              <TextInput
-                style={styles.amountValue}
-                value={amountNGN}
-                onChangeText={(t) => setAmountNGN(t.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
-                keyboardType="decimal-pad"
-                placeholder="0"
-                placeholderTextColor={colors.textFaint}
-                numberOfLines={1}
-                accessibilityLabel="Amount in naira"
-              />
-            </View>
-
-            <View style={styles.underAmount}>
-              <Text style={styles.hint}>
-                {estimatedUsdc !== null ? `≈ ${estimatedUsdc.toFixed(2)} USDC` : ' '}
-              </Text>
-              {maxNGN !== null && maxNGN > 0 ? (
-                <Pressable
-                  onPress={() => setAmountNGN(String(maxNGN))}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.maxPill, pressed && styles.pressed]}
-                >
-                  <Text style={styles.maxPillText}>Max · ₦{maxNGN.toLocaleString('en-US')}</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {rateState === 'failed' ? (
-              <Pressable onPress={loadRate} accessibilityRole="button">
-                <Text style={styles.error}>
-                  Couldn&apos;t reach the rate service. Tap to try again.
-                </Text>
-              </Pressable>
-            ) : rateState === 'loading' ? (
-              <Text style={styles.hint}>Fetching the current rate…</Text>
-            ) : (
-              <Text style={styles.hint}>
-                Rate ₦{rate?.toLocaleString('en-US')} per USDC — indicative. The rate is
-                fixed when the order is created.
-              </Text>
-            )}
-
-            {overBalance ? (
-              <Text style={styles.error}>
-                That is more than this wallet holds. The most you can cash out is ₦
-                {maxNGN?.toLocaleString('en-US')}.
-              </Text>
-            ) : null}
-
-
-            <Pressable
-              onPress={() => setStep('bank')}
-              disabled={!(ngn > 0) || overBalance}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.primary,
-                (!(ngn > 0) || overBalance) && styles.primaryDisabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.primaryText}>Continue</Text>
-            </Pressable>
-          </>
-        )}
-
-        {!mainnetOnly && step === 'bank' && (
-          <>
-            <Text style={styles.question}>Which account should we pay?</Text>
-            <SavedRecipients
-              choices={savedBanks.recipients.map((item) => ({
-                key: `${item.bankCode}:${item.accountNumber}`,
-                label: item.bankName,
-                detail: item.accountNumber,
-              }))}
-              onPick={(key) => {
-                const item = savedBanks.recipients.find(
-                  (entry) => `${entry.bankCode}:${entry.accountNumber}` === key
-                );
-                if (!item) return;
-                clearVerification();
-                setBankCode(item.bankCode);
-                setAccountNumber(item.accountNumber);
-                setLookup((n) => n + 1);
-              }}
-              onRemove={(key) => {
-                const item = savedBanks.recipients.find(
-                  (entry) => `${entry.bankCode}:${entry.accountNumber}` === key
-                );
-                if (item) void savedBanks.remove(item).catch(() => undefined);
-              }}
-            />
-
-            <View style={styles.field}>
-              <View style={styles.fieldHead}>
-                <Text style={styles.eyebrow}>ACCOUNT NUMBER</Text>
-                <Text style={styles.counter}>{accountNumber.trim().length} / 10</Text>
-              </View>
-              <TextInput
-                style={styles.fieldInput}
-                value={accountNumber}
-                onChangeText={(t) => {
-                  setAccountNumber(t);
+        <Block on="sand">
+          <Words as="heading">Which account?</Words>
+          <SavedRecipients
+            choices={savedBanks.recipients.map((item) => ({ key: `${item.bankCode}:${item.accountNumber}`, label: item.bankName, detail: item.accountNumber }))}
+            onPick={(key) => {
+              const item = savedBanks.recipients.find((entry) => `${entry.bankCode}:${entry.accountNumber}` === key);
+              if (!item) return;
+              clearVerification();
+              setBankCode(item.bankCode);
+              setAccountNumber(item.accountNumber);
+              setLookup((n) => n + 1);
+            }}
+            onRemove={(key) => {
+              const item = savedBanks.recipients.find((entry) => `${entry.bankCode}:${entry.accountNumber}` === key);
+              if (item) void savedBanks.remove(item).catch(() => undefined);
+            }}
+          />
+          <Field
+            label="Account number, ten digits"
+            placeholder="Account number"
+            value={accountNumber}
+            onChange={(t) => {
+              setAccountNumber(t.replace(/[^0-9]/g, ''));
+              clearVerification();
+            }}
+            input={{ keyboardType: 'number-pad', maxLength: 10 }}
+            after={<Words as="detail" muted num style={styles.counter}>{`${accountNumber.length} of 10`}</Words>}
+            style={styles.field}
+            testID="cash-out-account"
+          />
+          {bankCode ? (
+            <View style={styles.bank}>
+              <BankMark bank={{ name: bankName(bankCode), slug: bankSlug(bankCode) }} size={32} />
+              <Words as="name" style={styles.grow}>{bankName(bankCode)}</Words>
+              <TextLink
+                label="Change"
+                hint="Choose another bank"
+                onPress={() => {
+                  setBankCode('');
+                  setBankQuery('');
                   clearVerification();
                 }}
-                keyboardType="number-pad"
-                maxLength={10}
-                placeholder="0000000000"
-                placeholderTextColor={colors.textFaint}
-                accessibilityLabel="Account number"
+                testID="cash-out-change-bank"
               />
             </View>
-
-            <View style={styles.field}>
-              <Text style={styles.eyebrow}>BANK</Text>
-              {bankCode ? (
-                // Once a bank is chosen the other fourteen are noise — and
-                // worse, leaving them on screen reads as "still choosing".
-                // The answer stays visible; changing it is one tap away.
-                <View style={styles.bankChosen}>
-                  <View style={styles.bankChosenLeft}>
-                    <BankMark
-                      bank={{ name: bankName(bankCode), slug: bankSlug(bankCode) }}
-                      size={28}
-                    />
-                    <Text style={styles.bankName}>{bankName(bankCode)}</Text>
-                  </View>
-                  <Pressable
+          ) : (
+            <>
+              <Field label="Search for the bank" placeholder="Which bank?" value={bankQuery} onChange={setBankQuery} before={<Icon name="search" size={20} />} testID="cash-out-bank-search" />
+              {searching && !found.length ? (
+                <Words muted style={styles.above}>{`No bank is called “${bankQuery.trim()}”. Try its short name, like GTBank or UBA.`}</Words>
+              ) : (
+                (searching ? found : POPULAR_BANKS).map((b, i) => (
+                  <Row
+                    key={b.code}
+                    first={!i}
+                    high={56}
+                    left={<BankMark bank={b} size={32} />}
+                    name={searching ? b.name : (b.short ?? b.name)}
+                    label={b.name}
                     onPress={() => {
-                      setBankCode('');
+                      setBankCode(b.code);
                       setBankQuery('');
-                      clearVerification();
                     }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Change bank"
-                    style={({ pressed }) => [styles.changeHit, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.changeLink}>Change</Text>
-                  </Pressable>
-                </View>
-              ) : (
-                <>
-                  {/* Six chips, and a search box for the rest.
-                      Almost everyone banks with one of the six, so the common
-                      case is one tap and no typing. Listing all fifteen as rows
-                      made the common case a scan, and listing nothing until you
-                      type made it a guess. */}
-                  <View style={styles.searchRow}>
-                    <SearchIcon size={18} color={colors.textFaint} />
-                    <TextInput
-                      style={styles.searchInput}
-                      value={bankQuery}
-                      onChangeText={setBankQuery}
-                      placeholder="Search banks"
-                      placeholderTextColor={colors.textFaint}
-                      accessibilityLabel="Search banks"
-                      autoCorrect={false}
-                      autoCapitalize="none"
-                    />
-                    {searching ? (
-                      <Pressable
-                        onPress={() => setBankQuery('')}
-                        accessibilityRole="button"
-                        accessibilityLabel="Clear search"
-                        hitSlop={8}
-                        style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}
-                      >
-                        <CloseIcon size={11} color={colors.textSecondary} strokeWidth={2.4} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-
-                  {searching ? (
-                    /* The design floats this over the chips. Here it takes
-                       their place instead — they are mutually exclusive, so
-                       nothing is covered, and an absolutely-positioned panel
-                       inside a ScrollView gets clipped on Android for no gain. */
-                    <View style={styles.results}>
-                      {filteredBanks.length > 0 ? (
-                        filteredBanks.map((b) => (
-                          <Pressable
-                            key={b.code}
-                            onPress={() => {
-                              setBankCode(b.code);
-                              setBankQuery('');
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel={b.name}
-                            style={({ pressed }) => [styles.resultRow, pressed && styles.resultOn]}
-                          >
-                            <BankMark bank={b} size={32} />
-                            <Text style={styles.resultName} numberOfLines={1}>
-                              {highlight(b.name, query).map((part, i) => (
-                                <Text key={i} style={part.hit ? styles.resultHit : undefined}>
-                                  {part.text}
-                                </Text>
-                              ))}
-                            </Text>
-                          </Pressable>
-                        ))
-                      ) : (
-                        <Text style={styles.noMatch}>
-                          No bank matches “{bankQuery.trim()}”. Try the short name, like GTBank or
-                          UBA.
-                        </Text>
-                      )}
-                    </View>
-                  ) : (
-                    <>
-                      <Text style={styles.popularEyebrow}>POPULAR</Text>
-                      <View style={styles.chipGrid}>
-                        {POPULAR_BANKS.map((b) => (
-                          <Pressable
-                            key={b.code}
-                            onPress={() => setBankCode(b.code)}
-                            accessibilityRole="button"
-                            accessibilityLabel={b.name}
-                            style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
-                          >
-                            <BankMark bank={b} size={22} />
-                            <Text style={styles.chipLabel} numberOfLines={1}>
-                              {b.short ?? b.name}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    </>
-                  )}
-                </>
+                    testID={`bank-${b.code}`}
+                  />
+                ))
               )}
-            </View>
+            </>
+          )}
+          {/* Whose account it is, by the bank's own answer. */}
+          {verified ? (
+            <Note tone="good" style={styles.above} testID="cash-out-owner">{`The bank says this account belongs to ${verified.accountName}.`}</Note>
+          ) : null}
+        </Block>
+      </Screen>
+    );
+  }
 
-            {/* The bank's own answer, in teal. This is the one fact on the
-                screen the user did not supply, and the only guard against
-                paying a stranger — so it is confirmed here, not buried. */}
-            {verified ? (
-              <View style={styles.verifiedBox}>
-                <Text style={styles.verifiedEyebrow}>ACCOUNT VERIFIED</Text>
-                <Text style={styles.verifiedName}>{verified.accountName.toUpperCase()}</Text>
-              </View>
-            ) : busy ? (
-              // The lookup is silent otherwise, and a silent pause after the
-              // last digit is indistinguishable from nothing happening.
-              <View style={styles.verifiedBox}>
-                <Text style={styles.verifiedEyebrow}>CHECKING</Text>
-                <Text style={styles.checkingName}>Asking the bank who owns this account…</Text>
-              </View>
-            ) : null}
-
-            <Pressable
-              onPress={() => setStep('review')}
-              disabled={!verified}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.primary,
-                !verified && styles.primaryDisabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.primaryText}>Continue</Text>
-            </Pressable>
-          </>
-        )}
-
-        {!mainnetOnly && step === 'review' && verified && (
-          <>
-            <View style={styles.hairlineCard}>
-              <Text style={styles.eyebrow}>THEY RECEIVE</Text>
-              <Text style={styles.moneyLarge}>₦{ngn.toLocaleString('en-US')}</Text>
-              <Text style={styles.hint}>
-                You send {estimatedUsdc !== null ? `≈ ${estimatedUsdc.toFixed(2)} USDC` : '—'}
-              </Text>
-            </View>
-
-            <View style={styles.rows}>
-              <Row label="To" value={verified.accountName} />
-              <Row label="Bank" value={verified.bankName || bankName(verified.bankCode)} />
-              <Row label="Account" value={verified.accountNumber} mono />
-              <Row label="Rate" value={`₦${order?.rate?.toLocaleString('en-US') ?? rate?.toLocaleString('en-US')} / USDC`} />
-              {/* True, and worth saying: the fee payer covers it, so the amount
-                  the user sends is the amount that counts. */}
-              <Row label="Network fee" value="Under 0.01 XLM" />
-              {veilFee ? (
-                <Row label="Veil fee" value={`${veilFee.amount} ${veilFee.assetCode}`} />
-              ) : null}
-            </View>
-
-            <Text style={styles.hint}>
-              The exact USDC amount is fixed when the order is created, and you have 10
-              minutes to send it.
-            </Text>
-
-            <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
-
-            <Pressable
-              onPress={handleCreateOrder}
-              disabled={busy}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.primary, busy && styles.primaryDisabled, pressed && styles.pressed]}
-            >
-              {busy ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.primaryText}>Create order</Text>
-              )}
-            </Pressable>
-          </>
-        )}
-
-        {!mainnetOnly && step === 'deposit' && order && (
-          <>
-            <Text style={styles.eyebrow}>SEND THIS USDC NOW</Text>
-
-            <View style={styles.depositHead}>
-              <View>
-                <Text style={styles.moneyLarge}>{order.amountStableCoin}</Text>
-                <Text style={styles.hint}>USDC</Text>
-              </View>
-              {/* A ring, not a line of text. The window is the one thing on
-                  this screen that runs out, and it should look like it is. */}
-              <View style={styles.ring}>
-                <Text style={[styles.ringTime, (expired || (secondsLeft !== null && secondsLeft < 120)) && styles.ringUrgent]}>
-                  {secondsLeft === null
-                    ? '—'
-                    : `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`}
-                </Text>
-                <Text style={styles.ringLabel}>{expired ? 'expired' : 'left'}</Text>
-              </View>
-            </View>
-
-            <Text style={styles.hint}>The order expires if nothing arrives in time.</Text>
-
-            <View style={styles.field}>
-              <Text style={styles.eyebrow}>TO · ON STELLAR</Text>
-              <View style={styles.addressChip}>
-                <Text style={styles.address} numberOfLines={2}>
-                  {order.walletAddress}
-                </Text>
-                <Pressable onPress={copyDeposit} accessibilityRole="button" hitSlop={8}>
-                  <Text style={styles.copy}>{copied ? 'Copied' : 'Copy'}</Text>
-                </Pressable>
-              </View>
-            </View>
-
-            <View style={styles.rows}>
-              <Row label="They receive" value={`≈ ₦${order.amountNGN.toLocaleString('en-US')}`} />
-              <Row label="Rate" value={`₦${order.rate.toLocaleString('en-US')} / USDC`} />
-              <Row label="Status" value={statusText} accent />
-            </View>
-
-            {statusRefreshFailed ? (
-              <Text style={styles.hint}>
-                We cannot refresh this order&apos;s status right now. We will keep trying.
-              </Text>
-            ) : null}
-
-            {expired ? (
-              <Text style={styles.error}>
-                This order has expired. No deposit arrived in time.
-              </Text>
-            ) : null}
-
-            <Text style={styles.hint}>
-              Send less and the payout follows what actually arrives, proportionally.
-            </Text>
-
-            {/* Paying from the wallet is the path — the passkey is the whole
-                point of this app. Sending from elsewhere stays available, but
-                as the quiet alternative rather than the only option. */}
-            <Pressable
-              onPress={() => payFromWallet()}
-              disabled={payDisabled !== null}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.primary,
-                payDisabled !== null && styles.primaryDisabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              {busy ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.primaryText}>
-                  {payDisabled === 'paid'
-                    ? 'Sent — processing your payout'
-                    : payDisabled === 'expired'
-                      ? 'Order expired'
-                      : payDisabled === 'checking'
-                        ? 'Checking order status…'
-                        : `Pay ${order.amountStableCoin} USDC from this wallet`}
-                </Text>
-              )}
-            </Pressable>
-
-            {expired ? (
-              <Pressable
-                onPress={cancelOrder}
-                disabled={busy}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.primary, busy && styles.primaryDisabled, pressed && styles.pressed]}
-              >
-                <Text style={styles.primaryText}>Start a new cash-out</Text>
-              </Pressable>
-            ) : null}
-
-            {sendableInstead !== null && paidRef === null && !expired ? (
-              <Pressable
-                onPress={() => payFromWallet(sendableInstead)}
-                disabled={busy}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.primary, busy && styles.primaryDisabled, pressed && styles.pressed]}
-              >
-                <Text style={styles.primaryText}>Send all {sendableInstead} USDC instead</Text>
-              </Pressable>
-            ) : null}
-
-            {!expired ? (
-              <Pressable onPress={copyDeposit} accessibilityRole="button" style={styles.secondary}>
-                <Text style={styles.secondaryText}>I&apos;ll send it from elsewhere</Text>
-              </Pressable>
-            ) : null}
-
-            {paidRef === null && !expired ? (
-              <Pressable
-                onPress={cancelOrder}
-                disabled={busy}
-                accessibilityRole="button"
-                style={styles.secondary}
-              >
-                <Text style={styles.secondaryText}>Cancel order</Text>
-              </Pressable>
-            ) : null}
-          </>
-        )}
-
-        {!mainnetOnly && step === 'done' && (
-          <>
-            <View style={styles.hairlineCard}>
-              <Text style={styles.eyebrow}>
-                {!isFailure(status)
-                  ? 'PAID OUT'
-                  : status.toLowerCase().includes('refund')
-                    ? 'REFUNDED'
-                    : payHash !== null
-                      ? 'BEING CHECKED'
-                      : 'NOT COMPLETED'}
-              </Text>
-              <Text style={[styles.moneyLarge, isFailure(status) ? styles.failed : styles.settled]}>
-                {isFailure(status) ? '—' : `₦${(order?.amountNGN ?? 0).toLocaleString('en-US')}`}
-              </Text>
-              <Text style={styles.hint}>
-                {payHash !== null && isFailure(status) && !status.toLowerCase().includes('refund')
-                  ? 'Your deposit was sent. We are checking the payout — check Activity or your bank alerts.'
-                  : describeStatus(status)}
-              </Text>
-            </View>
-
-            {/* A bare figure is not a receipt. This is the last thing the user
-                sees of a payment they cannot reverse, so it says who was paid,
-                where, and what it cost — the details they would otherwise go
-                looking for in a bank app to confirm it was the right account. */}
-            <View style={styles.rows}>
-              {verified ? (
-                <>
-                  <Row label="To" value={verified.accountName} />
-                  <Row label="Bank" value={verified.bankName || bankName(verified.bankCode)} />
-                  <Row label="Account" value={verified.accountNumber} mono />
-                </>
-              ) : null}
-              {order ? (
-                <>
-                  <Row label="You sent" value={`${order.amountStableCoin} USDC`} />
-                  <Row label="Rate" value={`₦${order.rate.toLocaleString('en-US')} / USDC`} />
-                </>
-              ) : null}
-              <Row label="Network fee" value="Under 0.01 XLM" />
-            </View>
-
-            {isFailure(status) ? (
-              <Text style={styles.hint}>
-                Any USDC that arrived is refunded to your classic address.
-              </Text>
-            ) : null}
-
-            <Pressable
-              onPress={() => router.back()}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Done</Text>
-            </Pressable>
-          </>
-        )}
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
-  );
-}
-
-function Row({
-  label,
-  value,
-  mono,
-  accent,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-  accent?: boolean;
-}) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  return (
-    <View style={styles.row}>
-      <Text style={styles.rowLabel}>{label}</Text>
-      <Text
-        style={[styles.rowValue, mono && styles.rowValueMono, accent && styles.rowValueAccent]}
-        numberOfLines={1}
+  if (step === 'review' && verified) {
+    return (
+      <Screen
+        testID="cash-out-review"
+        head={<Head title="Cash out" onBack={busy ? leave : toBank} />}
+        footOn="sand"
+        foot={
+          <View style={styles.foot}>
+            {error ? <Note tone="bad" testID="cash-out-error">{error}</Note> : null}
+            <Button label={busy ? 'Making the order' : 'Make the order'} busy={busy} onPress={() => void handleCreateOrder()} testID="cash-out-create" />
+          </View>
+        }
       >
-        {value}
-      </Text>
-    </View>
+        <Block on="sand">
+          <Words as="heading">They get</Words>
+          <Figure size={small ? 84 : 120} testID="cash-out-gets">{naira(ngn)}</Figure>
+          <View style={styles.above}>
+            <Line name="To" value={verified.accountName} />
+            <Line name="Bank" value={verified.bankName || bankName(verified.bankCode)} />
+            <Line name="Account" value={verified.accountNumber} />
+            {estimatedUsdc !== null ? <Line name="You send, about" value={`${coins(estimatedUsdc, 'usdc')} USDC`} /> : null}
+            {rate ? <Line name="Rate" value={rateWords(order?.rate || rate)} /> : null}
+            <Line name="Network fee" value="Under 0.01 XLM" />
+            {veilFee ? <Line name="Veil fee" value={`${veilFee.amount} ${veilFee.assetCode}`} /> : null}
+          </View>
+          <Hairline />
+          <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
+          <Words as="detail" muted>Nothing is paid yet. The order fixes the exact USDC, and then you have ten minutes to pay it.</Words>
+        </Block>
+      </Screen>
+    );
+  }
+
+  if (step === 'deposit' && order) {
+    const paid = paidRef !== null;
+    if (expired) {
+      return (
+        <State
+          title="Cash out"
+          onBack={leave}
+          testID="cash-out-expired"
+          shout="This order is over"
+          words="No USDC came in time. Nothing left this wallet."
+          foot={
+            <>
+              <Button label="Start a new cash-out" disabled={busy} onPress={cancelOrder} testID="cash-out-new" />
+              <Button outline label="Back to Home" onPress={leave} />
+            </>
+          }
+        />
+      );
+    }
+    return (
+      <Screen
+        testID="cash-out-deposit"
+        head={<Head title="Cash out" onBack={leave} />}
+        footOn="sand"
+        foot={
+          <View style={styles.foot}>
+            {error ? <Note tone="bad" testID="cash-out-error">{error}</Note> : null}
+            {paid ? (
+              <Button label="Back to Home" onPress={leave} testID="cash-out-home" />
+            ) : (
+              <>
+                {sendableInstead !== null ? (
+                  <Button label={busy ? 'Waiting for your passkey' : `Send all ${sendableInstead} USDC`} busy={busy} onPress={() => void payFromWallet(sendableInstead)} testID="cash-out-send-all" />
+                ) : (
+                  <Button
+                    label={busy ? 'Waiting for your passkey' : payDisabled === 'checking' ? 'Asking how it stands' : `Pay ${order.amountStableCoin} USDC`}
+                    busy={busy}
+                    disabled={!busy && payDisabled !== null}
+                    onPress={() => void payFromWallet()}
+                    testID="cash-out-pay"
+                  />
+                )}
+                {busy || unknown ? null : <Button outline label="Cancel the order" onPress={cancelOrder} testID="cash-out-cancel" />}
+              </>
+            )}
+          </View>
+        }
+      >
+        <Block on="sand">
+          <View style={styles.bank}>
+            <Words as="heading" style={styles.grow}>{paid ? 'On its way' : unknown ? 'Not known yet' : 'Pay this now'}</Words>
+            {paid || unknown || secondsLeft === null ? null : <Words as="label" num testID="cash-out-left">{`${clock(secondsLeft)} left`}</Words>}
+          </View>
+          <Figure size={small ? 84 : 120} unit="USDC" testID="cash-out-amount">{String(order.amountStableCoin)}</Figure>
+          <View style={styles.above}>
+            <Line name="They get, about" value={naira(order.amountNGN)} />
+            {order.rate ? <Line name="Rate" value={rateWords(order.rate)} /> : null}
+          </View>
+          <Words live style={styles.above} testID="cash-out-status">{statusText}</Words>
+          {statusRefreshFailed ? <Words as="detail" muted live>Veil cannot ask how it stands just now. It keeps trying.</Words> : null}
+          {paid ? (
+            <Words as="detail" muted>You can close the app. It goes on by itself.</Words>
+          ) : unknown ? null : (
+            <>
+              <Words as="detail" muted>If less arrives, the naira are as much less.</Words>
+              <TextLink label="Pay it from another wallet" onPress={() => setElsewhere(true)} testID="cash-out-elsewhere" />
+            </>
+          )}
+        </Block>
+        <Sheet visible={elsewhere} onClose={() => setElsewhere(false)} title="Pay it from another wallet" testID="cash-out-address-sheet">
+          <Words muted style={styles.above}>{`Send ${order.amountStableCoin} USDC, on Stellar, to this address before the time is over. No memo.`}</Words>
+          <Address label="Where the USDC goes" style={styles.address}>{order.walletAddress}</Address>
+          <Button label="Copy address" onPress={() => copy(order.walletAddress, 'The address is copied.')} testID="cash-out-copy" />
+        </Sheet>
+      </Screen>
+    );
+  }
+
+  if (step === 'done') {
+    const refunded = status.toLowerCase().includes('refund');
+    const failed = isFailure(status);
+    // It was paid and the provider says "failed": what became of the money is not known here.
+    const unsure = failed && !refunded && payHash !== null;
+    return (
+      <State
+        title="Cash out"
+        on={failed ? 'sand' : 'teal'}
+        onBack={leave}
+        testID="cash-out-done"
+        shout={!failed ? 'It is paid out' : refunded ? 'It came back' : unsure ? 'It is looked into' : 'It did not work out'}
+        words={unsure ? 'Your USDC was sent, and the payout is being checked. Look at Activity, or at the messages of your bank.' : describeStatus(status)}
+        foot={<Button label="Done" onPress={leave} testID="cash-out-home" />}
+      >
+        {!failed && order ? <Figure size={small ? 84 : 120}>{naira(order.amountNGN)}</Figure> : null}
+        <View>
+          {verified ? (
+            <>
+              <Line name="To" value={verified.accountName} />
+              <Line name="Bank" value={verified.bankName || bankName(verified.bankCode)} />
+              <Line name="Account" value={verified.accountNumber} />
+            </>
+          ) : null}
+          {order && payHash !== null ? <Line name="You sent" value={`${order.amountStableCoin} USDC`} /> : null}
+          {order?.rate ? <Line name="Rate" value={rateWords(order.rate)} /> : null}
+        </View>
+        {failed && !refunded ? <Words as="detail" muted>USDC that came in is sent back to your spending account.</Words> : null}
+      </State>
+    );
+  }
+
+  return (
+    <Screen
+      testID="cash-out-form"
+      keyboard
+      head={<Head title="Cash out" />}
+      footOn="sand"
+      foot={
+        <View style={styles.foot}>
+          {error ? <Note tone="bad" testID="cash-out-error">{error}</Note> : null}
+          <Button label={ngn > 0 ? 'Go on' : 'Type an amount'} disabled={!(ngn > 0) || overBalance} onPress={() => setStep('bank')} testID="cash-out-continue" />
+        </View>
+      }
+    >
+      <Block on="sand">
+        <Words as="heading">They get</Words>
+        <TypedNaira
+          value={amountNGN}
+          onChange={(t) => setAmountNGN(t.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
+          input={{ keyboardType: 'decimal-pad' }}
+          label="Amount in naira"
+          testID="cash-out-typed"
+        />
+        {overBalance && maxNGN !== null ? (
+          <Note tone="bad" testID="cash-out-too-much">{`That is more than this wallet holds. The most is ${naira(maxNGN)}.`}</Note>
+        ) : null}
+        {maxNGN !== null && maxNGN > 0 ? <SmallButton outline label={`All of it, ${naira(maxNGN)}`} onPress={() => setAmountNGN(String(maxNGN))} style={styles.start} testID="cash-out-max" /> : null}
+        <View style={styles.above}>
+          {/* Not read: no figure, and no line that pretends to one. */}
+          {usdcBalance === null ? null : <Line name="In this wallet" value={`${coins(usdcBalance, 'usdc')} USDC`} testID="cash-out-has" />}
+          <Rate state={rateState} words={rate ? rateWords(rate) : ''} again={loadRate} />
+          {estimatedUsdc !== null ? <Line name="You send, about" value={`${coins(estimatedUsdc, 'usdc')} USDC`} testID="cash-out-costs" /> : null}
+        </View>
+        <Words as="detail" muted style={styles.above}>The rate is fixed when the order is made, not before.</Words>
+      </Block>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    flex: { flex: 1 },
-    header: { paddingHorizontal: 20, paddingTop: 16, gap: 12 },
-    body: { padding: 20, paddingBottom: 60, gap: 18 },
-
-    progressRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    progressTrack: {
-      flex: 1,
-      height: 2,
-      flexDirection: 'row',
-      backgroundColor: colors.border,
-      borderRadius: 2,
-      overflow: 'hidden',
-    },
-    progressFill: { backgroundColor: colors.accent },
-    progressLabel: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.address,
-      fontSize: 12,
-    },
-
-    // Hairlines, not grey blocks. A filled card on a light ground reads as a
-    // second surface competing with the page; a rule says "these belong
-    // together" and costs nothing.
-    hairlineCard: {
-      borderTopWidth: 1,
-      borderBottomWidth: 1,
-      borderColor: colors.border,
-      paddingVertical: 16,
-      gap: 6,
-    },
-
-    eyebrow: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.accent,
-      fontSize: 11,
-      letterSpacing: 1.4,
-      textTransform: 'uppercase',
-    },
-    eyebrowSub: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.accent,
-      fontSize: 10,
-      letterSpacing: 1.2,
-      marginTop: 12,
-      marginBottom: 2,
-    },
-    question: { color: colors.textStrong, fontFamily: fontFamily.bodySemiBold, fontSize: 17 },
-    hint: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-    error: { color: colors.danger, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-
-    // Lora carries the money — it is the one thing on every screen the user is
-    // actually deciding about.
-    money: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 26 },
-    moneyLarge: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 40 },
-    settled: { color: colors.positive },
-    failed: { color: colors.danger },
-
-    amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-    currency: { color: colors.textFaint, fontFamily: fontFamily.heading, fontSize: 30 },
-    amountValue: { flex: 1, color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 44 },
-    underAmount: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-
-    maxPill: {
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    maxPillText: { color: colors.accentText, fontFamily: fontFamily.bodySemiBold, fontSize: 12 },
-
-    field: { gap: 8 },
-    fieldHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    counter: { color: colors.textFaint, fontFamily: fontFamily.address, fontSize: 12 },
-    fieldInput: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.address,
-      fontSize: 16,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.border,
-      paddingVertical: 10,
-    },
-
-    searchRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingTop: 10,
-      paddingBottom: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.border,
-    },
-    searchInput: {
-      flex: 1,
-      minWidth: 0,
-      padding: 0,
-      color: colors.textStrong,
-      fontFamily: fontFamily.body,
-      fontSize: 15,
-    },
-    clearBtn: {
-      width: 22,
-      height: 22,
-      borderRadius: 11,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.surfaceMd,
-    },
-
-    // The raised panel from the design, in the chips' place.
-    results: {
-      marginTop: 8,
-      backgroundColor: colors.surfaceRaised,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 6,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 18 },
-      shadowOpacity: 0.14,
-      shadowRadius: 40,
-      elevation: 6,
-    },
-    resultRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      padding: 10,
-      borderRadius: 12,
-    },
-    resultOn: { backgroundColor: colors.surfaceMd },
-    resultName: {
-      flex: 1,
-      minWidth: 0,
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-    },
-    // What you typed, inside the name you were looking for.
-    resultHit: { color: colors.textStrong, fontFamily: fontFamily.bodySemiBold },
-    noMatch: {
-      paddingVertical: 14,
-      paddingHorizontal: 10,
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 20,
-    },
-
-    popularEyebrow: {
-      marginTop: 22,
-      color: colors.textFaint,
-      fontFamily: fontFamily.address,
-      fontSize: 12,
-      letterSpacing: 1,
-    },
-    chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-    chip: {
-      // Three to a row, as the design's grid does, minus the two gaps.
-      width: '31.5%',
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingLeft: 5,
-      paddingRight: 10,
-      paddingVertical: 5,
-      borderRadius: 100,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    chipLabel: {
-      flexShrink: 1,
-      minWidth: 0,
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-    },
-
-    bankRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      paddingVertical: 13,
-    },
-    bankRowDivider: { borderTopWidth: 1, borderTopColor: colors.border },
-    bankName: { color: colors.textPrimary, fontFamily: fontFamily.body, fontSize: 15 },
-    bankChosen: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingVertical: 14,
-    },
-    bankChosenLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 },
-    changeHit: { paddingVertical: 4, paddingHorizontal: 6, marginRight: -6 },
-    changeLink: {
-      color: colors.accentText,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 13,
-    },
-    checkingName: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      marginTop: 2,
-    },
-
-    // Teal, because this is a confirmation from outside the app — the bank's
-    // own answer — and it should not look like the gold the user has been
-    // tapping.
-    verifiedBox: {
-      backgroundColor: colors.positiveSurface,
-      borderRadius: 14,
-      paddingHorizontal: 16,
-      paddingVertical: 14,
-      gap: 4,
-    },
-    verifiedEyebrow: {
-      color: colors.positive,
-      fontFamily: fontFamily.accent,
-      fontSize: 10,
-      letterSpacing: 1.2,
-    },
-    verifiedName: { color: colors.positive, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-
-    rows: { borderTopWidth: 1, borderColor: colors.border },
-    row: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      gap: 12,
-      paddingVertical: 13,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.border,
-    },
-    rowLabel: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13 },
-    rowValue: { color: colors.textPrimary, fontFamily: fontFamily.bodyMedium, fontSize: 14, flexShrink: 1 },
-    rowValueMono: { fontFamily: fontFamily.address },
-    rowValueAccent: { color: colors.accentText },
-
-    depositHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
-    ring: {
-      width: 84,
-      height: 84,
-      borderRadius: 42,
-      borderWidth: 2,
-      borderColor: colors.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    ringTime: { color: colors.textStrong, fontFamily: fontFamily.address, fontSize: 18 },
-    ringUrgent: { color: colors.danger },
-    ringLabel: { color: colors.textFaint, fontFamily: fontFamily.body, fontSize: 11 },
-
-    addressChip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-    },
-    address: { flex: 1, color: colors.textPrimary, fontFamily: fontFamily.address, fontSize: 12, lineHeight: 18 },
-    copy: { color: colors.accentText, fontFamily: fontFamily.bodySemiBold, fontSize: 13 },
-
-    primary: {
-      backgroundColor: colors.accent,
-      borderRadius: 999,
-      paddingVertical: 16,
-      paddingHorizontal: 20,
-      alignItems: 'center',
-      marginTop: 4,
-    },
-    primaryDisabled: { opacity: 0.35 },
-    primaryText: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-
-    secondary: { paddingVertical: 12, alignItems: 'center' },
-    secondaryText: { color: colors.textMuted, fontFamily: fontFamily.bodyMedium, fontSize: 14 },
-
-    pressed: { opacity: 0.6 },
-  });
+const styles = StyleSheet.create({
+  foot: { gap: 12 },
+  above: { marginTop: 8 },
+  field: { marginTop: 8, marginBottom: 12 },
+  counter: { marginRight: 8 },
+  bank: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
+  grow: { flex: 1 },
+  start: { alignSelf: 'flex-start', marginTop: 8 },
+  address: { marginVertical: 16 },
+});

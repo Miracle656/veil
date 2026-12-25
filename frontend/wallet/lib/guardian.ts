@@ -9,9 +9,13 @@ import {
   rpc as SorobanRpc,
   xdr,
 } from '@stellar/stellar-sdk'
+import type { FeeBumpTransaction, Transaction } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 import { inclusionFee } from './fees'
+import { assembleCall, signCall } from '@veil/testnet-fees'
+import { failedOnLedger, notSent, refused } from './txFailed'
 import { walletContractErrorMessage } from './walletContractError'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 /**
  * Guardian recovery (#1174) — the on-chain mechanism the wallet contract has
@@ -104,7 +108,7 @@ export async function readPendingRecovery(
     const dummy = new Account(Keypair.random().publicKey(), '0')
     const tx = new TransactionBuilder(dummy, { fee: inclusionFee(), networkPassphrase })
       .addOperation(new Contract(walletAddress).call('get_pending_recovery'))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
     const sim = await rpc.simulateTransaction(tx)
     if (SorobanRpc.Api.isSimulationError(sim)) return null
@@ -141,19 +145,15 @@ export function isGuardianRecoveryUnlocked(
 
 async function sendAndConfirm(
   rpc: SorobanRpc.Server,
-  assembled: ReturnType<ReturnType<typeof SorobanRpc.assembleTransaction>['build']>,
+  signed: Transaction | FeeBumpTransaction,
 ): Promise<string> {
-  const sendResult = await rpc.sendTransaction(assembled)
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
-    )
-  }
+  const sendResult = await rpc.sendTransaction(signed)
+  if (sendResult.status === 'ERROR') throw refused(sendResult, signed)
   for (let i = 0; i < 30; i++) {
     const result = await rpc.getTransaction(sendResult.hash)
     if (result.status !== SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       if (result.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Transaction failed on-chain: ${result.status}`)
+        throw failedOnLedger(result, result.status)
       }
       return sendResult.hash
     }
@@ -181,7 +181,7 @@ function namedSimulationError(error: string): Error {
     return new Error('The 3-day waiting period has not elapsed yet.')
   }
   const named = walletContractErrorMessage(error)
-  return new Error(named ?? `Simulation failed: ${error}`)
+  return named ? new Error(named) : notSent(error)
 }
 
 /**
@@ -219,9 +219,8 @@ export async function initiateRecoveryAsGuardian(params: {
   const sim = await rpc.simulateTransaction(tx)
   if (SorobanRpc.Api.isSimulationError(sim)) throw namedSimulationError(sim.error)
 
-  const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
-  assembled.sign(guardian)
-  const txHash = await sendAndConfirm(rpc, assembled)
+  const signed = signCall(assembleCall(tx, sim), guardian)
+  const txHash = await sendAndConfirm(rpc, signed)
   return { txHash }
 }
 
@@ -246,9 +245,8 @@ export async function completeRecoveryPermissionless(params: {
   const sim = await rpc.simulateTransaction(tx)
   if (SorobanRpc.Api.isSimulationError(sim)) throw namedSimulationError(sim.error)
 
-  const assembled = SorobanRpc.assembleTransaction(tx, sim).build()
-  assembled.sign(payer)
-  const txHash = await sendAndConfirm(rpc, assembled)
+  const signed = signCall(assembleCall(tx, sim), payer)
+  const txHash = await sendAndConfirm(rpc, signed)
   return { txHash }
 }
 
@@ -277,7 +275,7 @@ export async function cancelPendingRecovery(params: {
     const dummy = new Account(Keypair.random().publicKey(), '0')
     const probe = new TransactionBuilder(dummy, { fee: inclusionFee(), networkPassphrase })
       .addOperation(new Contract(walletAddress).call('get_nonce'))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
     const probeSim = await rpc.simulateTransaction(probe)
     if (!SorobanRpc.Api.isSimulationError(probeSim)) {
@@ -369,8 +367,7 @@ export async function cancelPendingRecovery(params: {
   const sim2 = await rpc.simulateTransaction(signedTx)
   if (SorobanRpc.Api.isSimulationError(sim2)) throw namedSimulationError(sim2.error)
 
-  const assembled = SorobanRpc.assembleTransaction(signedTx, sim2).build()
-  assembled.sign(feePayer)
-  const txHash = await sendAndConfirm(rpc, assembled)
+  const signed = signCall(assembleCall(signedTx, sim2), feePayer)
+  const txHash = await sendAndConfirm(rpc, signed)
   return { txHash }
 }

@@ -15,7 +15,7 @@ use soroban_sdk::{
         ReadXdr, ScVal, SorobanAddressCredentials, SorobanAuthorizationEntry,
         SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials, WriteXdr,
     },
-    Address, Bytes, BytesN, Env, IntoVal, Map, String, TryFromVal, Val, Vec,
+    Address, Bytes, BytesN, Env, IntoVal, Map, MuxedAddress, String, TryFromVal, Val, Vec,
 };
 use std::vec::Vec as StdVec;
 
@@ -35,7 +35,7 @@ pub struct SpendingLimitAccountParams {
 /// A wallet on a ledger that is not near zero. The policy's window is "the last
 /// `period_ledgers` ledgers"; in a brand-new test host the ledger number is 0,
 /// which is inside no real network's range and makes every entry look expired.
-fn world() -> World {
+pub(crate) fn world() -> World {
     let e = Env::default();
     e.ledger().with_mut(|l| l.sequence_number = 500_000);
     let webauthn = e.register(webauthn_verifier::WASM, ());
@@ -52,27 +52,33 @@ fn world() -> World {
     )
 }
 
-const LIMIT: i128 = 100;
-const PERIOD: u32 = 1_000;
+pub(crate) const LIMIT: i128 = 100;
+pub(crate) const PERIOD: u32 = 1_000;
 
-struct Allowance<'a> {
-    w: &'a World,
-    ed25519_verifier: Address,
-    policy: Address,
-    key: SigningKey,
-    rule_id: u32,
+pub(crate) struct Allowance<'a> {
+    pub(crate) w: &'a World,
+    pub(crate) ed25519_verifier: Address,
+    pub(crate) policy: Address,
+    pub(crate) key: SigningKey,
+    pub(crate) rule_id: u32,
 }
 
 impl<'a> Allowance<'a> {
     /// The owner, with both keys, gives `key` an allowance on the test token.
-    fn grant(w: &'a World, valid_until: Option<u32>) -> Self {
-        let mut a = Self {
+    /// An allowance not granted yet: its key, the key's verifier and the
+    /// spending-limit policy, registered in `w`.
+    pub(crate) fn unsigned(w: &'a World) -> Self {
+        Self {
             w,
             ed25519_verifier: w.e.register(ed25519_verifier::WASM, ()),
             policy: w.e.register(spending_limit_policy::WASM, ()),
             key: SigningKey::from_bytes(&[33; 32]),
             rule_id: 0,
-        };
+        }
+    }
+
+    fn grant(w: &'a World, valid_until: Option<u32>) -> Self {
+        let mut a = Self::unsigned(w);
         let args = a.grant_args(valid_until);
         w.e.set_auths(&[w.entry(&w.account, "add_context_rule", args.clone(), Who::Both, 900)]);
         let rule: account::ContextRule = w.e.invoke_contract(
@@ -85,7 +91,7 @@ impl<'a> Allowance<'a> {
         a
     }
 
-    fn signer(&self) -> Signer {
+    pub(crate) fn signer(&self) -> Signer {
         Signer::External(
             self.ed25519_verifier.clone(),
             Bytes::from_slice(&self.w.e, self.key.verifying_key().as_bytes()),
@@ -115,7 +121,7 @@ impl<'a> Allowance<'a> {
 
     /// An entry for `contract.fn_name(args)` signed by the allowance key alone,
     /// under the allowance rule.
-    fn entry(
+    pub(crate) fn entry(
         &self,
         contract: &Address,
         fn_name: &str,
@@ -168,6 +174,24 @@ impl<'a> Allowance<'a> {
             }),
             root_invocation: invocation,
         }
+    }
+
+    /// Try to send `amount` of `token` to `to` with the allowance key.
+    pub(crate) fn spend_to(
+        &self,
+        token: &Address,
+        to: &MuxedAddress,
+        amount: i128,
+        nonce: i64,
+    ) -> bool {
+        let e = &self.w.e;
+        let args: Vec<Val> = (self.w.account.clone(), to.clone(), amount).into_val(e);
+        e.set_auths(&[self.entry(token, "transfer", args, nonce)]);
+        let ok = TokenClient::new(e, token)
+            .try_transfer(&self.w.account, to, &amount)
+            .is_ok();
+        e.set_auths(&[]);
+        ok
     }
 
     /// Try to send `amount` of `token` with the allowance key.

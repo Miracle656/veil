@@ -1,9 +1,7 @@
 import React from 'react';
 import { Animated, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
-import * as Haptics from 'expo-haptics';
 
 import { Skeleton } from '../Skeleton';
-import { SuccessAnimation } from '../SuccessAnimation';
 import { VeilLogoAnimated } from '../VeilLogoAnimated';
 import { BottomSheet } from '../BottomSheet';
 import { useReduceMotion, useReduceMotionState } from '../../hooks/useReduceMotion';
@@ -119,69 +117,6 @@ describe('Reduce motion support across animated components', () => {
         tree = renderer.create(<Skeleton width={100} reduceMotion />);
       });
       expect(loopSpy).not.toHaveBeenCalled();
-      renderer.act(() => {
-        tree.unmount();
-      });
-    });
-  });
-
-  describe('SuccessAnimation', () => {
-    it('shows finished state immediately and still fires success haptic when reduce motion is on', () => {
-      mockUseReduceMotion.mockReturnValue(true);
-      const springSpy = jest.spyOn(Animated, 'spring');
-      const loopSpy = jest.spyOn(Animated, 'loop');
-
-      let tree!: ReturnType<Renderer['create']>;
-      renderer.act(() => {
-        tree = renderer.create(<SuccessAnimation title="Sent" subtitle="All done" />);
-      });
-
-      expect(springSpy).not.toHaveBeenCalled();
-      expect(loopSpy).not.toHaveBeenCalled();
-      expect(Haptics.impactAsync).not.toHaveBeenCalled();
-      expect(Haptics.notificationAsync).toHaveBeenCalledWith(
-        Haptics.NotificationFeedbackType.Success,
-      );
-
-      renderer.act(() => {
-        tree.unmount();
-      });
-    });
-
-    it('holds animation and launch haptic until the reduce-motion check resolves', () => {
-      mockUseReduceMotionState.mockReturnValue({ reduceMotion: false, resolved: false });
-      const springSpy = jest.spyOn(Animated, 'spring');
-      const loopSpy = jest.spyOn(Animated, 'loop');
-
-      let tree!: ReturnType<Renderer['create']>;
-      renderer.act(() => {
-        tree = renderer.create(<SuccessAnimation title="Sent" />);
-      });
-
-      expect(springSpy).not.toHaveBeenCalled();
-      expect(loopSpy).not.toHaveBeenCalled();
-      expect(Haptics.impactAsync).not.toHaveBeenCalled();
-      expect(Haptics.notificationAsync).not.toHaveBeenCalled();
-
-      renderer.act(() => {
-        tree.unmount();
-      });
-    });
-
-    it('runs the buzz and springs when reduce motion is off', () => {
-      mockUseReduceMotion.mockReturnValue(false);
-      const springSpy = jest.spyOn(Animated, 'spring');
-      const loopSpy = jest.spyOn(Animated, 'loop');
-
-      let tree!: ReturnType<Renderer['create']>;
-      renderer.act(() => {
-        tree = renderer.create(<SuccessAnimation title="Sent" />);
-      });
-
-      expect(springSpy).toHaveBeenCalled();
-      expect(loopSpy).toHaveBeenCalled();
-      expect(Haptics.impactAsync).toHaveBeenCalled();
-
       renderer.act(() => {
         tree.unmount();
       });

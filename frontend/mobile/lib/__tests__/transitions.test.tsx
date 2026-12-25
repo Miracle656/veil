@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+
 import React from 'react';
 import { AccessibilityInfo } from 'react-native';
 
@@ -43,6 +46,15 @@ describe('transitions', () => {
         tab: 'none',
       });
       expect(result.stack).not.toContain('slide');
+    });
+  });
+
+  describe('the root stack', () => {
+    // The opening screen makes one movement. Home and the welcome screen take
+    // its place, so they fade in: a slide would be a second movement.
+    it.each(['(tabs)', '(onboarding)'])('fades %s in instead of sliding it', (name) => {
+      const layout = fs.readFileSync(path.join(__dirname, '../../app/_layout.tsx'), 'utf8');
+      expect(layout).toContain(`<Stack.Screen name="${name}" options={{ animation: transitions.cover }} />`);
     });
   });
 

@@ -18,7 +18,7 @@ import { SDK_ADDRESS, SDK_KEY_ID, SDK_PUBLIC_KEY, getSdkItem, setSdkItems } from
 import { readSigners, WalletContractNotFoundError, type WalletSigner } from './signers';
 import { recoverWalletFromAssertion } from './recoverPasskeyKey';
 import { readBreadcrumbs, writeBreadcrumbs } from './walletBreadcrumbs';
-import { getPasskeyId, getPasskeyPublicKey, getSignerSecret, getWalletAddress, setPasskeyCredential, setPasskeyId, setSignerSecret, setWalletAddress } from './walletStore';
+import { getPasskeyId, getPasskeyPublicKey, getSignerSecret, getWalletAddress, readSignerSecret, readWalletAddress, setPasskeyCredential, setPasskeyId, setSignerSecret, setWalletAddress } from './walletStore';
 import { hexToUint8Array } from './webauthn';
 
 /** Same PRF salt the fee-payer was derived with at creation (SDK constant). */
@@ -149,10 +149,9 @@ export async function recoverStoredWalletFeePayer(): Promise<SweepOutcome> {
 
 export async function loginWithPasskey(): Promise<LoginResult> {
   // ── Same-device fast path ──────────────────────────────────────────────────
-  const [storedAddress, storedSecret] = await Promise.all([
-    getWalletAddress().catch(() => null),
-    getSignerSecret().catch(() => null),
-  ]);
+  // This says so when the phone could not read them: a wallet that is here is not
+  // looked for as if it were not.
+  const [storedAddress, storedSecret] = await Promise.all([readWalletAddress(), readSignerSecret()]);
   if (storedAddress && storedSecret) {
     // The stranded case reaches here, not the ceremony below: somebody whose
     // fee-payer was replaced on a previous sign-in is already "logged in", so
@@ -175,9 +174,9 @@ export async function loginWithPasskey(): Promise<LoginResult> {
     const prf = await nativePrfEvaluator(sdkKeyId)(FEE_PAYER_PRF_SALT);
     if (prf && prf.length >= 32) {
       const feePayer = Keypair.fromRawEd25519Seed(Buffer.from(prf.subarray(0, 32)));
+      await setSignerSecret(feePayer.secret());
       await Promise.all([
         setWalletAddress(sdkAddress),
-        setSignerSecret(feePayer.secret()),
         recordFeePayerSource(feePayer.publicKey(), 'prf'),
         sdkPubKey ? setPasskeyCredential(sdkKeyId, sdkPubKey) : setPasskeyId(sdkKeyId),
       ]);
@@ -233,9 +232,9 @@ export async function loginWithPasskey(): Promise<LoginResult> {
   const feePayer = prfFeePayer ?? Keypair.random();
 
   // Persist to the app's secure store…
+  await setSignerSecret(feePayer.secret());
   await Promise.all([
     setWalletAddress(resolved.address),
-    setSignerSecret(feePayer.secret()),
     recordFeePayerSource(feePayer.publicKey(), prfFeePayer ? 'prf' : 'random'),
     resolved.publicKey
       ? setPasskeyCredential(picked.credentialId, toHex(resolved.publicKey))
@@ -342,9 +341,9 @@ export async function loginWithAddress(rawAddress: string): Promise<AddressLogin
     : Keypair.random();
   const recoverable = prfSeed !== null;
 
+  await setSignerSecret(feePayer.secret());
   await Promise.all([
     setWalletAddress(address),
-    setSignerSecret(feePayer.secret()),
     recordFeePayerSource(feePayer.publicKey(), recoverable ? 'prf' : 'random'),
     setPasskeyCredential(picked.credentialId, publicKeyHex),
   ]);

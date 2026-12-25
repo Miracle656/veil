@@ -4,6 +4,10 @@
  *   VEIL_V2_FACTORY=C... VEIL_V2_WEBAUTHN=C... VEIL_V2_ED25519=C... VEIL_V2_MLDSA=C... \
  *     npm run v2:e2e                    (from sdk/)
  *
+ * With VEIL_V2_SPENDING_LIMIT set it also runs an allowance, and with
+ * VEIL_V2_RECIPIENT_ALLOWLIST set as well, an allowance that may pay listed
+ * recipients only.
+ *
  * It creates one main account (passkey + ML-DSA-65) and one private account
  * (per-account Ed25519 + ML-DSA-65), funds each, and has each pay a third
  * party. Every transaction is submitted and paid for by a throwaway "relayer"
@@ -21,8 +25,9 @@ import {
     Address, Asset, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr,
 } from '@stellar/stellar-sdk';
 
+import { assembleCall, signCall } from '../src/testnetFees';
 import {
-    allowanceGrantArgs, deriveQuantumSeedFromPrf, ed25519Signer, nobleMlDsa65, passkeySigner, predictAccountAddress, privateAccountKeys,
+    LEDGERS_PER_DAY, allowanceGrantArgs, allowanceRecipientArgs, deriveQuantumSeedFromPrf, ed25519Signer, nobleMlDsa65, passkeySigner, predictAccountAddress, privateAccountKeys,
     privateAccountSigners, quantumKeyFromSeed, quantumSigner, signAllowanceAuthEntry, signHybridAuthEntry, signPrivateAuthEntry, signerToScVal,
     type ExternalSigner,
 } from '../src/v2';
@@ -40,6 +45,8 @@ const webauthnVerifier = env('VEIL_V2_WEBAUTHN');
 const ed25519Verifier = env('VEIL_V2_ED25519');
 /** Optional: with it set, the run also grants, uses, exceeds and revokes an allowance. */
 const spendingLimitPolicy = process.env.VEIL_V2_SPENDING_LIMIT;
+/** Optional, with VEIL_V2_SPENDING_LIMIT: an allowance that may pay listed recipients only. */
+const recipientAllowlistPolicy = process.env.VEIL_V2_RECIPIENT_ALLOWLIST;
 const mldsaVerifier = env('VEIL_V2_MLDSA');
 
 const server = new rpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith('http://') });
@@ -85,8 +92,7 @@ async function invoke(
         if (rpc.Api.isSimulationError(sim)) throw new Error(`Simulation with signatures failed: ${sim.error}`);
     }
 
-    const prepared = rpc.assembleTransaction(tx, sim).build();
-    prepared.sign(relayer);
+    const prepared = signCall(assembleCall(tx, sim), relayer);
     const sent = await server.sendTransaction(prepared);
     if (sent.status !== 'PENDING') throw new Error(`Not accepted: ${sent.status} ${sent.errorResult?.toXDR('base64') ?? ''}`);
     const done = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });
@@ -98,6 +104,16 @@ async function invoke(
         txBytes: prepared.toEnvelope().toXDR().length,
         returnValue: done.returnValue,
     };
+}
+
+/** True when `run` fails: the network refused what it tried. */
+async function refused(run: () => Promise<unknown>): Promise<boolean> {
+    try {
+        await run();
+        return false;
+    } catch {
+        return true;
+    }
 }
 
 async function read(relayer: Keypair, contract: string, fn: string, args: xdr.ScVal[]): Promise<unknown> {
@@ -154,6 +170,8 @@ function softwarePasskey() {
 async function main(): Promise<void> {
     let allowanceOk = true;
     let allowancePaidXlm = 0;
+    let listOk = true;
+    let listPaidMerchantXlm = 0;
     const relayer = Keypair.random();
     const merchant = Keypair.random();
     await Promise.all([friendbot(relayer.publicKey()), friendbot(merchant.publicKey())]);
@@ -237,6 +255,49 @@ async function main(): Promise<void> {
         allowancePaidXlm = 20;
     }
 
+    // ---- Allowance with a recipient list: 15 XLM a day, to listed recipients only ----
+    if (spendingLimitPolicy && recipientAllowlistPolicy) {
+        const helper = Keypair.random();
+        const helperSigner = ed25519Signer(ed25519Verifier, new Uint8Array(helper.rawPublicKey()));
+        const cafe = Keypair.random();
+        await friendbot(cafe.publicKey());
+        const grant = await invoke(relayer, {
+            contract: main, fn: 'add_context_rule', args: allowanceGrantArgs({
+                token: xlm, signer: helperSigner, policy: spendingLimitPolicy, limit: 150_000_000n, periodLedgers: LEDGERS_PER_DAY, name: 'shopping',
+                recipients: { policy: recipientAllowlistPolicy, addresses: [merchant.publicKey()] },
+            }),
+        }, signMain);
+        const ruleId = (scValToNative(grant.returnValue!) as { id: number }).id;
+        const signHelper: AuthSigner = (entry, expiration) =>
+            signAllowanceAuthEntry(entry, {
+                networkPassphrase, account: main, signatureExpirationLedger: expiration, ruleId, signer: helperSigner,
+                sign: (digest) => new Uint8Array(helper.sign(Buffer.from(digest))),
+            });
+        const payTo = (to: string, amount: number) => ({
+            contract: xlm, fn: 'transfer', args: [Address.fromString(main).toScVal(), Address.fromString(to).toScVal(), stroops(amount)],
+        });
+        const listed = await invoke(relayer, payTo(merchant.publicKey(), 5), signHelper);
+        const unlistedRefused = await refused(() => invoke(relayer, payTo(cafe.publicKey(), 5), signHelper));
+        // The helper must not be able to put the cafe on its own list.
+        const addArgs = allowanceRecipientArgs({ recipient: cafe.publicKey(), ruleId, account: main });
+        const selfAddRefused = await refused(() => invoke(relayer, { contract: recipientAllowlistPolicy, fn: 'add_recipient', args: addArgs }, signHelper));
+        // The owner adds it, and then the helper can pay it.
+        const ownerAdd = await invoke(relayer, { contract: recipientAllowlistPolicy, fn: 'add_recipient', args: addArgs }, signMain);
+        const cafePay = await invoke(relayer, payTo(cafe.publicKey(), 5), signHelper);
+        const recipients = await read(relayer, recipientAllowlistPolicy, 'get_recipients', [nativeToScVal(ruleId, { type: 'u32' }), Address.fromString(main).toScVal()]) as string[];
+        const revoke = await invoke(relayer, { contract: main, fn: 'remove_context_rule', args: [nativeToScVal(ruleId, { type: 'u32' })] }, signMain);
+        const cafeGotXlm = (await balance(relayer, cafe.publicKey())) - 10000;
+        report.recipientList = {
+            ruleId, grant: grant.hash, grantFeeXlm: grant.feeXlm,
+            pay: listed.hash, payFeeXlm: listed.feeXlm, payInstructions: listed.instructions, payTxBytes: listed.txBytes,
+            unlistedRefused, selfAddRefused, ownerAdd: ownerAdd.hash, ownerAddFeeXlm: ownerAdd.feeXlm,
+            payAfterAdd: cafePay.hash, recipientsAfterAdd: recipients, revoke: revoke.hash, cafeGotXlm,
+        };
+        listOk = unlistedRefused && selfAddRefused && cafeGotXlm === 5
+            && recipients.length === 2 && recipients.includes(merchant.publicKey()) && recipients.includes(cafe.publicKey());
+        listPaidMerchantXlm = 5;
+    }
+
     // ---- Private account: its own Ed25519 + ML-DSA-65, no G account ----
     const verifiers = { ed25519Verifier, mldsaVerifier };
     const keys = await privateAccountKeys(mlDsa, new Uint8Array(randomBytes(32)));
@@ -261,7 +322,8 @@ async function main(): Promise<void> {
     report.merchantReceivedXlm = (await balance(relayer, merchant.publicKey())) - 10000;
 
     console.log(JSON.stringify(report, null, 2));
-    const ok = report.storedSignerDataInCommon === 0 && wrongKeyRefused && allowanceOk && report.merchantReceivedXlm === 20 + allowancePaidXlm;
+    const ok = report.storedSignerDataInCommon === 0 && wrongKeyRefused && allowanceOk && listOk
+        && report.merchantReceivedXlm === 20 + allowancePaidXlm + listPaidMerchantXlm;
     if (!ok) throw new Error('End-to-end checks did not all pass.');
     console.log('OK');
 }

@@ -1,4 +1,6 @@
-import { Asset, Operation, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk';
+import { Asset, Networks, Operation, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk';
+
+import { verifiedAsset } from './assets';
 
 /**
  * The agent conversation's data model: what the assistant can say, and what a
@@ -49,6 +51,8 @@ export type ProposalReview = {
   operations: string[];
   /** True when the transaction contains an operation this app cannot describe. */
   hasUnknownOperation: boolean;
+  /** Coins in it that are not on Veil's own list, each with its whole issuer. */
+  unknownAssets: string[];
 };
 
 export type AgentMessage =
@@ -141,6 +145,21 @@ function describeAsset(asset: Asset): string {
   return asset.isNative() ? 'XLM' : asset.getCode();
 }
 
+/** The coins an operation names, to be looked up by their issuers. */
+function assetsOf(operation: Operation): Asset[] {
+  switch (operation.type) {
+    case 'payment':
+      return [operation.asset];
+    case 'pathPaymentStrictSend':
+    case 'pathPaymentStrictReceive':
+      return [operation.sendAsset, operation.destAsset];
+    case 'changeTrust':
+      return operation.line instanceof Asset ? [operation.line] : [];
+    default:
+      return [];
+  }
+}
+
 /** One line per operation, in the terms the user cares about. */
 function describeOperation(operation: Operation): { text: string; known: boolean } {
   switch (operation.type) {
@@ -195,6 +214,8 @@ export function reviewProposedTransaction(
     'innerTransaction' in parsed ? (parsed.innerTransaction as Transaction) : parsed;
 
   const described = tx.operations.map(describeOperation);
+  const network = networkPassphrase === Networks.PUBLIC ? 'mainnet' : 'testnet';
+  const unknown = tx.operations.flatMap(assetsOf).filter((asset) => !asset.isNative() && !verifiedAsset(asset.getCode(), asset.getIssuer(), network));
 
   return {
     source: tx.source,
@@ -202,6 +223,7 @@ export function reviewProposedTransaction(
     memo: tx.memo?.value ? String(tx.memo.value) : null,
     operations: described.map((operation) => operation.text),
     hasUnknownOperation: described.some((operation) => !operation.known),
+    unknownAssets: [...new Set(unknown.map((asset) => `${asset.getCode()} from ${asset.getIssuer()}`))],
   };
 }
 

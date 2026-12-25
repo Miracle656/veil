@@ -16,8 +16,9 @@ import * as Crypto from 'expo-crypto';
 // this module can be imported there without crashing (see lib/passkey.ts). A
 // ceremony throws a clear error only when actually invoked.
 import type * as PasskeysModule from 'react-native-passkeys';
-import { getNetwork, type VeilNetwork } from './network';
+import { getNetwork, type VeilNetwork, type VeilNetworkName } from './network';
 import { setPasskeyCredential, setWalletAddress } from './walletStore';
+import { askingOverTheApp } from './cover';
 import { base64UrlToUint8Array, uint8ArrayToBase64Url } from './webauthn';
 
 let cachedPasskeys: typeof PasskeysModule | null | undefined;
@@ -36,7 +37,7 @@ function passkeys(): typeof PasskeysModule {
         'react-native-passkeys native module — use a development build.',
     );
   }
-  return cachedPasskeys;
+  return askingOverTheApp(cachedPasskeys);
 }
 
 /**
@@ -619,6 +620,8 @@ export const PENDING_RECOVERY_KEY = 'veil_pending_recovery_v1';
  * says it is one.
  */
 export type PendingRecovery = {
+  /** The money it is for. Left out when that is not known. */
+  network?: VeilNetworkName;
   walletAddress: string;
   recoveryAddress: string;
   credentialId: string;
@@ -704,6 +707,7 @@ export async function requestSignerRebind(params: {
   const requestedAt = submitted.closedAt ?? Math.floor(Date.now() / 1000);
 
   const pending: PendingRecovery = {
+    network: network.name,
     walletAddress: params.walletAddress,
     recoveryAddress: params.recoveryAddress,
     credentialId: params.signer.credentialId,

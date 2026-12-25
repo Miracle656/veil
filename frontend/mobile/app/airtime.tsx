@@ -32,54 +32,37 @@
  * this wallet.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import * as Clipboard from 'expo-clipboard';
-import { ContactIcon } from '../components/icons';
-import { pickContactNumber } from '../lib/pickContact';
-import { FlowHeader } from '../components/FlowHeader';
-import { SlideToConfirm } from '../components/SlideToConfirm';
+import { Block, Button, Field, Figure, Head, Hairline, IconButton, Line, Note, Pill, Row, Screen, SmallButton, useMeasures, Words } from '../components/kit';
+import { coins, copy, naira, Quick, Rate, RealMoneyOnly, State, TypedNaira } from '../components/naira/parts';
+import { useBack } from '../components/naira/useBack';
+import { when } from '../components/money/words';
+import { plainOrderStatus } from '../components/NairaOrderHistory';
 import { SavedRecipients, SaveRecipientSwitch } from '../components/SavedRecipients';
-import { useSavedRecipients } from '../hooks/useSavedRecipients';
 import { useWallet } from '../components/WalletProvider';
-import { useTheme } from '../hooks/useTheme';
 import { useNetwork } from '../hooks/useNetwork';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
+import { useSavedRecipients } from '../hooks/useSavedRecipients';
+import { pickContactNumber } from '../lib/pickContact';
 import { errorMessage } from '../lib/errorMessage';
 import { getAssetIssuer } from '../lib/assets';
 import { getFeePayerAddress } from '../lib/activity';
-import { NotEnoughToSend, previewSpendFee, spendAsset } from '../lib/spendAsset';
-import { AIRTIME_CAMPAIGN, isAirtimeFeeFree } from '../lib/festive';
+import { NotEnoughToSend, orderNoted, payOrder, previewSpendFee, settleOrder } from '../services/orderPay';
+import { AIRTIME_FEE_FREE_LINE, AIRTIME_FEE_FREE_VALUE, isAirtimeFeeFree } from '../lib/airtimeFee';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import type { PlatformFee } from '../lib/platformFee';
 import {
-  getBillStatus,
   getCustomerRef,
   isNairaVerified,
   getOnrampRate,
   payBill,
   type NairaCoin,
-  classifyBillStatus,
 } from '../lib/onramp';
 import {
-  getCategoryDeclaration,
   validateIdentifierBeforeConfirm,
 } from '../lib/billCategories';
-import { RecentBillOrders } from '../components/RecentBillOrders';
 import {
   getBillOrders,
   recheckPendingBillOrders,
@@ -87,10 +70,9 @@ import {
   updateBillOrderStatus,
   type PersistedBillOrder,
 } from '../lib/billOrders';
-import { classifyBillPollStatus } from '../lib/billFlow';
 import { BillPoller, MAX_CONSECUTIVE_POLL_ERRORS } from '../lib/billPolling';
 
-type Step = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed';
+type Step = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed' | 'lost';
 
 const QUICK_AMOUNTS = [200, 500, 1000, 2000];
 
@@ -109,6 +91,8 @@ const PREFIXES: Record<string, string[]> = {
 };
 
 const NETWORKS = Object.keys(PREFIXES);
+/** The same, as they are written. */
+const NETWORK_NAMES = ['MTN', 'Airtel', 'Glo', '9mobile'] as const;
 
 function detectNetwork(phone: string): string | null {
   const p = phone.replace(/\D/g, '');
@@ -120,14 +104,9 @@ function detectNetwork(phone: string): string | null {
   return null;
 }
 
-function naira(n: number): string {
-  return `₦${n.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
-}
-
 export default function AirtimeScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { small } = useMeasures();
   const { wallet } = useWallet();
 
   const { networkName } = useNetwork();
@@ -155,17 +134,16 @@ export default function AirtimeScreen() {
   const [payHash, setPayHash] = useState<string | null>(null);
   const [accountHolderName, setAccountHolderName] = useState<string | null>(null);
   const [prepaidToken, setPrepaidToken] = useState<string | null>(null);
-  const [tokenCopied, setTokenCopied] = useState(false);
   const [recentOrders, setRecentOrders] = useState<PersistedBillOrder[]>([]);
   const [isRechecking, setIsRechecking] = useState(false);
   // Shown before the passkey, never after. A charge a user only finds in
   // their history is a surprise, not a fee — and `previewSpendFee` decides it
-  // exactly the way `spendAsset` will, so the number shown is the number
+  // exactly the way `payOrder` will, so the number shown is the number
   // taken. Null when nothing will be charged, which is the usual case: money
   // spent from the Veil smart wallet is free.
   const [veilFee, setVeilFee] = useState<PlatformFee | null>(null);
-  // December: Veil's own fee on airtime is waived. Decided once per visit so
-  // the preview and the payment cannot disagree across midnight.
+  // Veil's own fee on airtime is waived until 31 December 2026. Decided once
+  // per visit so the preview and the payment cannot disagree across midnight.
   const feeFree = useRef(isAirtimeFeeFree()).current;
   const [spent, setSpent] = useState<number | null>(null);
   const [waitingForPasskey, setWaitingForPasskey] = useState(false);
@@ -300,7 +278,7 @@ export default function AirtimeScreen() {
     return () => {
       cancelled = true;
     };
-  }, [step, cost, coin]);
+  }, [step, cost, coin, feeFree]);
   const phoneDigits = phone.replace(/\D/g, '');
 
   /**
@@ -353,7 +331,49 @@ export default function AirtimeScreen() {
     });
   }, [router, ngn, phone, provider]);
 
-  const phoneValid = phoneDigits.length === 11 && phoneDigits.startsWith('0');
+  /** Goes on with an order that is paid: its payment was confirmed late, or after the app was closed. */
+  const goOn = useCallback(async (paidOrder: string, hash: string) => {
+    const kept = (await getBillOrders()).find((one) => one.orderId === paidOrder);
+    if (kept) {
+      setProviderTouched(true);
+      setProvider(kept.provider);
+      setPhone(kept.identifier);
+      setAmountNGN(String(kept.amount));
+      if (kept.asset === 'usdc' || kept.asset === 'xlm') setCoin(kept.asset);
+      if (kept.amountCrypto !== undefined) setSpent(kept.amountCrypto);
+    }
+    setError(null);
+    setWaitingForPasskey(false);
+    setOrderId(paidOrder);
+    setPayHash(hash);
+    setStep('paying');
+    void orderNoted('airtime', hash);
+  }, []);
+
+  // A payment that was sent and not confirmed, here or before the app was closed: nothing else is offered until it is known.
+  useEffect(() => {
+    if (mainnetOnly || (step !== 'lost' && step !== 'form')) return;
+    let here = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      const found = await settleOrder('airtime').catch(() => null);
+      if (!here) return;
+      if (found?.is === 'went-through') return void goOn(found.orderId, found.hash);
+      if (found?.is === 'not-yet') setStep('lost');
+      if (step !== 'lost') return;
+      if (found?.is === 'did-not') {
+        setError('Your payment did not go through, and nothing left your wallet. You can pay again.');
+        return setStep('form');
+      }
+      if (found?.is === 'nothing') return setStep('form');
+      timer = setTimeout(() => void ask(), 4_000);
+    };
+    void ask();
+    return () => {
+      here = false;
+      clearTimeout(timer);
+    };
+  }, [step, mainnetOnly, goOn]);
 
   const pay = useCallback(async () => {
     if (!customerRef || !refundAddress || !rate) return;
@@ -362,6 +382,10 @@ export default function AirtimeScreen() {
     setPollErrorCount(0);
     setUnconfirmedReason(null);
     try {
+      // Before another order is made: what became of the last one.
+      const before = await settleOrder('airtime');
+      if (before.is === 'not-yet') return setStep('lost');
+      if (before.is === 'went-through') return void goOn(before.orderId, before.hash);
       // Reserve first, spend second. A reservation that fails costs nothing;
       // a spend with no order behind it is money sent to an address that was
       // never expecting it.
@@ -399,7 +423,10 @@ export default function AirtimeScreen() {
 
       setWaitingForPasskey(true);
       const issuer = coin === 'usdc' ? getAssetIssuer('USDC', 'mainnet') : null;
-      const hash = await spendAsset({
+      const paid = await payOrder({
+        kind: 'airtime',
+        orderId: order.id,
+        network: 'mainnet',
         to: order.wallet,
         // From the order, not from the screen: Linq settles at whatever
         // arrives, so an amount that drifted would quietly buy less airtime.
@@ -409,7 +436,9 @@ export default function AirtimeScreen() {
         noVeilFee: feeFree,
       });
       setWaitingForPasskey(false);
-      setPayHash(hash);
+      if (paid.is === 'not-yet') return setStep('lost');
+      setPayHash(paid.hash);
+      void orderNoted('airtime', paid.hash);
       if (saveForNextTime) {
         void savePhoneRecipient({ kind: 'phone', phoneNumber: phoneDigits, network: provider }).catch(
           () => undefined
@@ -446,6 +475,9 @@ export default function AirtimeScreen() {
     code,
     saveForNextTime,
     savePhoneRecipient,
+    feeFree,
+    refreshOrders,
+    goOn,
   ]);
 
   // Stop polling on unmount
@@ -458,530 +490,166 @@ export default function AirtimeScreen() {
     };
   }, []);
 
-  const stepNumber = step === 'form' ? 1 : 2;
+  const money = (amount: number) => `${coins(amount, coin)} ${code}`;
+  const reference = orderId ? orderId.slice(0, 8).toUpperCase() : null;
+  const leave = () => (router.canGoBack?.() ? router.back() : router.replace('/'));
+  const startAgain = () => {
+    setStep('form');
+    setAmountNGN('');
+    setOrderId(null);
+    setPayHash(null);
+    setSpent(null);
+    setPrepaidToken(null);
+    setError(null);
+    setPollErrorCount(0);
+    setUnconfirmedReason(null);
+    void loadRate();
+    void refreshOrders();
+  };
+  const toForm = useCallback(() => setStep('form'), []);
+  useBack(step === 'confirm' ? toForm : null);
 
-  const tokenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  if (mainnetOnly) {
+    return (
+      <RealMoneyOnly title="Airtime" shout="Airtime is bought with real money" testID="airtime-real-money">
+        There is no airtime for test money. On the main network you type a Nigerian number and an amount, and pay with your USDC or XLM.
+      </RealMoneyOnly>
+    );
+  }
 
-  useEffect(() => {
-    return () => {
-      if (tokenTimeoutRef.current) clearTimeout(tokenTimeoutRef.current);
-    };
-  }, []);
-
-  const copySuccessToken = useCallback(async () => {
-    if (!prepaidToken) return;
-    await Clipboard.setStringAsync(prepaidToken);
-    setTokenCopied(true);
-    if (tokenTimeoutRef.current) clearTimeout(tokenTimeoutRef.current);
-    tokenTimeoutRef.current = setTimeout(() => setTokenCopied(false), 2500);
-  }, [prepaidToken]);
-
-  return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <FlowHeader title="Airtime" />
-        {!mainnetOnly && (step === 'form' || step === 'confirm') ? (
-          <View style={styles.progressRow}>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { flex: stepNumber }]} />
-              <View style={{ flex: 2 - stepNumber }} />
-            </View>
-            <Text style={styles.progressLabel}>{stepNumber} / 2</Text>
+  if (step === 'confirm' || step === 'paying') {
+    const paying = step === 'paying';
+    return (
+      <Screen
+        head={<Head title="Airtime" onBack={paying ? leave : toForm} />}
+        footOn="sand"
+        foot={
+          <View style={styles.foot}>
+            {error ? <Note tone="bad" testID="airtime-error">{error}</Note> : null}
+            <Button
+              label={!paying ? 'Pay with your passkey' : waitingForPasskey ? 'Waiting for your passkey' : payHash ? 'Waiting for the top-up' : 'Preparing the order'}
+              busy={paying}
+              onPress={() => void pay()}
+              testID="airtime-pay"
+            />
           </View>
-        ) : null}
-      </View>
-
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={16}
+        }
       >
-        <ScrollView
-          style={styles.flex}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.body}
-          keyboardShouldPersistTaps="handled"
-        >
-        {mainnetOnly ? (
-          <View style={styles.card}>
-            <Text style={styles.eyebrow}>MAINNET ONLY</Text>
-            <Text style={styles.question}>Switch to mainnet to buy airtime</Text>
-            <Text style={styles.hint}>
-              Top-ups are vended against real crypto, so this only works on mainnet — there is
-              no test mode. Switch network in Settings, then come back.
-            </Text>
+        <Block on="sand" testID={paying ? 'airtime-paying' : 'airtime-confirm'}>
+          <Words as="heading">{paying ? 'On its way' : 'Check it'}</Words>
+          <Words style={styles.above}>{`${naira(ngn)} airtime to ${phoneDigits} costs`}</Words>
+          <Figure size={small ? 84 : 120} unit={code} testID="airtime-cost">
+            {coins(spent ?? cost, coin)}
+          </Figure>
+          <View style={styles.lines}>
+            <Line name="Phone" value={phoneDigits} />
+            <Line name="Network" value={provider} />
+            {accountHolderName ? <Line name="Account holder" value={accountHolderName} /> : null}
+            <Line name="Paid from" value={`Your ${code}`} />
+            <Line name="Network fee" value="A little XLM" />
+            {feeFree ? <Line name="Veil fee" value={AIRTIME_FEE_FREE_VALUE} /> : veilFee ? <Line name="Veil fee" value={`${veilFee.amount} ${veilFee.assetCode}`} /> : null}
           </View>
-        ) : null}
+          {paying ? (
+            <Words as="detail" muted live testID="airtime-wait-text" style={styles.above}>
+              {waitingForPasskey
+                ? 'Your face, finger or phone’s PIN.'
+                : pollErrorCount > 0
+                  ? `Veil could not ask how it stands. It tries again (${pollErrorCount} of ${MAX_CONSECUTIVE_POLL_ERRORS}).`
+                  : payHash
+                    ? `It is paid. ${provider} is putting ${naira(ngn)} on ${phoneDigits}.`
+                    : 'Nothing is paid yet.'}
+            </Words>
+          ) : (
+            <>
+              <Hairline />
+              <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
+              <Words as="detail" muted>{`If ${provider} cannot complete it, the whole amount comes back to this wallet.`}</Words>
+            </>
+          )}
+        </Block>
+      </Screen>
+    );
+  }
 
-        {feeFree && !mainnetOnly && step === 'form' ? (
-          <View style={styles.campaignCard} testID="airtime-campaign">
-            <Text style={styles.campaignEyebrow}>{AIRTIME_CAMPAIGN.eyebrow}</Text>
-            <Text style={styles.campaignTitle}>{AIRTIME_CAMPAIGN.title}</Text>
-            <Text style={styles.hint}>{AIRTIME_CAMPAIGN.body}</Text>
-            <Text style={styles.hint}>{AIRTIME_CAMPAIGN.reward}</Text>
-          </View>
-        ) : null}
-
-        {error ? (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
-
-        {/* ── b1 · form ─────────────────────────────────────────────────── */}
-        {!mainnetOnly && step === 'form' && (
+  if (step === 'done') {
+    return (
+      <State
+        title="Airtime"
+        on="teal"
+        testID="airtime-done-screen"
+        shout="Airtime sent"
+        words={`${naira(ngn)} is on ${phoneDigits}. It usually shows on the phone within a minute.`}
+        foot={
           <>
-            <SavedRecipients
-              choices={savedPhones.recipients.map((item) => ({
-                key: item.phoneNumber,
-                label: item.network,
-                detail: item.phoneNumber,
-              }))}
-              onPick={(key) => {
-                const item = savedPhones.recipients.find((entry) => entry.phoneNumber === key);
-                if (!item) return;
-                setPhone(item.phoneNumber);
-                setProvider(item.network);
-                setProviderTouched(true);
-              }}
-              onRemove={(key) => {
-                const item = savedPhones.recipients.find((entry) => entry.phoneNumber === key);
-                if (item) void savedPhones.remove(item).catch(() => undefined);
-              }}
-            />
-            <Text style={styles.label}>NETWORK</Text>
-            <View style={styles.networkRow}>
-              {NETWORKS.map((n) => (
-                <Pressable
-                  key={n}
-                  onPress={() => {
-                    setProvider(n);
-                    setProviderTouched(true);
-                  }}
-                  style={[styles.networkChip, provider === n && styles.networkChipActive]}
-                >
-                  <Text style={[styles.networkText, provider === n && styles.networkTextActive]}>
-                    {n}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <View style={styles.field}>
-              <Text style={styles.label}>PHONE NUMBER</Text>
-              <View style={styles.phoneRow}>
-                <TextInput
-                  testID="airtime-phone-input"
-                  style={styles.phoneInput}
-                  value={phone}
-                  onChangeText={(t) => setPhone(t.replace(/[^\d]/g, '').slice(0, 11))}
-                  keyboardType="number-pad"
-                  placeholder="0803 512 4471"
-                  placeholderTextColor={colors.textMuted}
-                />
-                {/* Nobody remembers the number they are topping up. It is
-                    almost always someone else's, which is the whole reason
-                    this screen exists. */}
-                <Pressable
-                  onPress={() => void chooseContact()}
-                  accessibilityRole="button"
-                  accessibilityLabel="Choose from contacts"
-                  hitSlop={8}
-                  style={({ pressed }) => [styles.contactBtn, pressed && styles.pressed]}
-                >
-                  <ContactIcon size={17} color={colors.textSecondary} />
-                </Pressable>
-              </View>
-              {detected ? (
-                <Text style={styles.hint}>
-                  {detected} number, detected from {phoneDigits.slice(0, 4)}
-                  {providerTouched && provider !== detected ? ` — sending to ${provider}` : ''}
-                </Text>
-              ) : (
-                <Text style={styles.hint}>
-                  Numbers get ported, so check the network above matches.
-                </Text>
-              )}
-            </View>
-
-            <Text style={styles.label}>AMOUNT</Text>
-            <View style={styles.amountRow}>
-              <Text style={styles.currency}>₦</Text>
-              <TextInput
-                testID="airtime-amount-input"
-                style={styles.amountInput}
-                value={amountNGN}
-                onChangeText={(t) => setAmountNGN(t.replace(/[^\d]/g, ''))}
-                keyboardType="number-pad"
-                placeholder="0"
-                placeholderTextColor={colors.textMuted}
-              />
-            </View>
-            <View style={styles.quickRow}>
-              {QUICK_AMOUNTS.map((q) => (
-                <Pressable key={q} onPress={() => setAmountNGN(String(q))} style={styles.quickChip}>
-                  <Text style={styles.quickText}>₦{q.toLocaleString('en-NG')}</Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <View style={styles.segment}>
-              {(['xlm', 'usdc'] as NairaCoin[]).map((c) => (
-                <Pressable
-                  key={c}
-                  onPress={() => setCoin(c)}
-                  style={[styles.segmentItem, coin === c && styles.segmentActive]}
-                >
-                  <Text style={[styles.segmentText, coin === c && styles.segmentTextActive]}>
-                    {c.toUpperCase()}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Costs</Text>
-                <Text style={styles.rowValueStrong}>
-                  {rateState === 'ready' && cost > 0
-                    ? `${cost.toFixed(coin === 'xlm' ? 4 : 2)} ${code}`
-                    : rateState === 'loading'
-                      ? 'Checking…'
-                      : '—'}
-                </Text>
-              </View>
-              {rateState === 'failed' ? (
-                <Pressable onPress={() => void loadRate()}>
-                  <Text style={styles.linkText}>Rate unavailable — try again</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            <Pressable
-              testID="airtime-continue-btn"
-              onPress={() => void continueFromForm()}
-              disabled={!phone.trim() || ngn <= 0 || rateState !== 'ready'}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                (!phone.trim() || ngn <= 0 || rateState !== 'ready') && styles.disabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.primaryText}>Continue</Text>
-            </Pressable>
-
-            <RecentBillOrders
-              orders={recentOrders}
-              onRecheck={handleRecheckOrders}
-              isRechecking={isRechecking}
-            />
+            <Button label="Done" onPress={leave} testID="airtime-done" />
+            <Button outline label="Buy again" onPress={startAgain} testID="airtime-again" />
           </>
-        )}
+        }
+      >
+        <View style={styles.lines}>
+          <Line name="Network" value={provider} />
+          <Line name="You spent" value={money(spent ?? cost)} />
+          {reference ? <Line name="Reference" value={reference} /> : null}
+          {prepaidToken ? <Line name="Token" value={prepaidToken} mono icon="copy" onPress={() => copy(prepaidToken, 'The token is copied.')} testID="success-prepaid-token-card" /> : null}
+        </View>
+      </State>
+    );
+  }
 
-        {/* ── b2 · confirm ──────────────────────────────────────────────── */}
-        {!mainnetOnly && step === 'confirm' && (
+  if (step === 'failed') {
+    return (
+      <State
+        title="Airtime"
+        testID="airtime-failed-screen"
+        shout="No airtime came"
+        words={`${provider} did not complete it. Your ${money(spent ?? cost)} is on its way back to this wallet, usually within a few minutes. There is nothing you have to do.`}
+        foot={
           <>
-            <View style={styles.card}>
-              <Text style={styles.question}>
-                {naira(ngn)} airtime to {phoneDigits} costs
-              </Text>
-              <Text style={styles.money}>
-                {cost.toFixed(coin === 'xlm' ? 4 : 2)} {code}
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Network</Text>
-                <Text style={styles.rowValue}>{provider}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Phone</Text>
-                <Text style={styles.rowValue}>{phoneDigits}</Text>
-              </View>
-              {accountHolderName ? (
-                <View style={styles.row}>
-                  <Text style={styles.rowLabel}>Account holder</Text>
-                  <Text style={styles.rowValue}>{accountHolderName}</Text>
-                </View>
-              ) : null}
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Paid from</Text>
-                <Text style={styles.rowValue}>{code} balance</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Network fee</Text>
-                <Text style={styles.rowValue}>Sponsored</Text>
-              </View>
-              {feeFree ? (
-                <View style={styles.row}>
-                  <Text style={styles.rowLabel}>Veil fee</Text>
-                  <Text style={styles.rowValue}>{AIRTIME_CAMPAIGN.feeRow}</Text>
-                </View>
-              ) : veilFee ? (
-                <View style={styles.row}>
-                  <Text style={styles.rowLabel}>Veil fee</Text>
-                  <Text style={styles.rowValue}>
-                    {veilFee.amount} {veilFee.assetCode}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.noteCard}>
-              <Text style={styles.hint}>
-                If {provider} can&apos;t complete the top-up, the full amount comes straight back
-                to this wallet.
-              </Text>
-            </View>
-
-            <SaveRecipientSwitch value={saveForNextTime} onChange={setSaveForNextTime} />
-
-            <SlideToConfirm
-              testID="slide-to-confirm-btn"
-              label="Slide to pay"
-              onConfirm={() => void pay()}
-            />
-            <Text style={styles.centeredHint}>Then confirm with your passkey</Text>
-
-            <Pressable onPress={() => setStep('form')}>
-              <Text style={styles.linkText}>Back</Text>
-            </Pressable>
+            <Button label="Try again" onPress={startAgain} testID="airtime-try-again" />
+            <Button outline label="Back to Home" onPress={leave} />
           </>
-        )}
+        }
+      >
+        <View style={styles.lines}>
+          <Line name="Phone" value={phoneDigits} />
+          {reference ? <Line name="Reference" value={reference} /> : null}
+        </View>
+      </State>
+    );
+  }
 
-        {/* ── b3 · passkey / in flight ──────────────────────────────────── */}
-        {!mainnetOnly && step === 'paying' && (
+  if (step === 'lost') {
+    return (
+      <State
+        title="Airtime"
+        testID="airtime-lost-screen"
+        shout="Not known yet"
+        words="Your payment was sent, and nobody has confirmed it yet. Do not pay again: Veil keeps asking, and goes on by itself."
+        foot={<Button label="Back to Home" onPress={leave} />}
+      />
+    );
+  }
+
+  if (step === 'unconfirmed') {
+    return (
+      <State
+        title="Airtime"
+        testID="airtime-unconfirmed-screen"
+        shout="Not known yet"
+        words={
+          unconfirmedReason === 'error'
+            ? `Veil asked ${MAX_CONSECUTIVE_POLL_ERRORS} times and got no answer. Your top-up may already have arrived.`
+            : `${provider} is taking longer than usual to confirm it. Your top-up may already have arrived.`
+        }
+        foot={
           <>
-            <View style={styles.card}>
-              <Text style={styles.question}>
-                {waitingForPasskey ? 'Confirm with your passkey' : 'Sending your top-up'}
-              </Text>
-              <Text style={styles.hint}>
-                {waitingForPasskey
-                  ? 'Face ID, fingerprint or device PIN, whichever this phone uses.'
-                  : pollErrorCount > 0
-                    ? `Checking status failed — retrying (${pollErrorCount}/${MAX_CONSECUTIVE_POLL_ERRORS})…`
-                    : `${provider} is vending ${naira(ngn)} to ${phoneDigits}.`}
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Airtime</Text>
-                <Text style={styles.rowValue}>
-                  {naira(ngn)} · {provider} {phoneDigits}
-                </Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>You spend</Text>
-                <Text style={styles.rowValue}>
-                  {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.waitRow}>
-              <ActivityIndicator color={colors.accent} />
-              <Text style={styles.hint} testID="airtime-wait-text">
-                {waitingForPasskey ? 'Waiting for your passkey…' : 'Waiting for the top-up…'}
-              </Text>
-            </View>
-          </>
-        )}
-
-        {/* ── b4 · done ─────────────────────────────────────────────────── */}
-        {!mainnetOnly && step === 'done' && (
-          <>
-            <View style={styles.card} testID="airtime-done-screen">
-              <Text style={styles.question}>Airtime sent</Text>
-              <Text style={styles.hint}>
-                {naira(ngn)} is on {phoneDigits}. It usually shows on the phone within a minute.
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Network</Text>
-                <Text style={styles.rowValue}>{provider}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>You spent</Text>
-                <Text style={styles.rowValue}>
-                  {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code}
-                </Text>
-              </View>
-              {orderId ? (
-                <View style={styles.row}>
-                  <Text style={styles.rowLabel}>Reference</Text>
-                  <Text style={styles.rowValue}>{orderId.slice(0, 8).toUpperCase()}</Text>
-                </View>
-              ) : null}
-            </View>
-
-            {prepaidToken ? (
-              <View style={styles.card} testID="success-prepaid-token-card">
-                <Text style={styles.label}>PREPAID TOKEN</Text>
-                <Text style={styles.tokenDisplay} selectable>
-                  {prepaidToken}
-                </Text>
-                <Pressable
-                  onPress={() => void copySuccessToken()}
-                  accessibilityRole="button"
-                  accessibilityLabel="Copy prepaid token"
-                  style={({ pressed }) => [styles.copyTokenBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.copyTokenText}>
-                    {tokenCopied ? 'Copied to clipboard' : 'Copy Token'}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            <Pressable
-              onPress={() => {
-                setStep('form');
-                setAmountNGN('');
-                setOrderId(null);
-                setPayHash(null);
-                setSpent(null);
-                setPrepaidToken(null);
-                setTokenCopied(false);
-                setPollErrorCount(0);
-                setUnconfirmedReason(null);
-                void loadRate();
-                void refreshOrders();
-              }}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Buy again</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Done</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── b5 · failed, refunding ────────────────────────────────────── */}
-        {!mainnetOnly && step === 'failed' && (
-          <>
-            <View style={styles.card} testID="airtime-failed-screen">
-              <Text style={styles.question}>Payment failed</Text>
-              <Text style={styles.hint}>
-                Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} is being returned to
-                this wallet. No airtime was added to {phoneDigits}.
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>{provider} didn&apos;t complete the top-up</Text>
-                <Text style={styles.rowValue}>—</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Refund on its way back</Text>
-                <Text style={styles.rowValue}>Usually a few minutes</Text>
-              </View>
-            </View>
-
-            <Text style={styles.hint}>
-              Nothing for you to do. It returns to this wallet and will show in your activity.
-            </Text>
-
-            <Pressable
-              onPress={() => {
-                setStep('form');
-                setOrderId(null);
-                setPayHash(null);
-                setError(null);
-                setPollErrorCount(0);
-                setUnconfirmedReason(null);
-                void loadRate();
-              }}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Try again</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Back to home</Text>
-            </Pressable>
-            {orderId ? (
-              <Text style={styles.centeredHint}>Ref {orderId.slice(0, 8).toUpperCase()}</Text>
-            ) : null}
-          </>
-        )}
-
-        {/* ── b6 · unconfirmed (bounded wait ended or consecutive poll errors) */}
-        {!mainnetOnly && step === 'unconfirmed' && (
-          <>
-            <View style={styles.card} testID="airtime-unconfirmed-screen">
-              <Text style={styles.question}>
-                {unconfirmedReason === 'error'
-                  ? "Couldn't confirm status"
-                  : 'Delivery taking longer than usual'}
-              </Text>
-              <Text style={styles.hint}>
-                {unconfirmedReason === 'error'
-                  ? `Checking status failed after ${MAX_CONSECUTIVE_POLL_ERRORS} attempts. The network service could not be reached, but your top-up may already have arrived.`
-                  : `Confirmation from ${provider} is taking longer than usual. Your top-up may already have arrived.`}
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Network</Text>
-                <Text style={styles.rowValue}>{provider}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Recipient</Text>
-                <Text style={styles.rowValue}>{phoneDigits}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Payment</Text>
-                <Text style={styles.rowValue}>
-                  {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} sent
-                </Text>
-              </View>
-              {orderId ? (
-                <View style={styles.row}>
-                  <Text style={styles.rowLabel}>Reference</Text>
-                  <Text style={styles.rowValue}>{orderId.slice(0, 8).toUpperCase()}</Text>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.noteCard}>
-              <Text style={styles.eyebrow}>WHAT IS KNOWN</Text>
-              <Text style={styles.hint}>
-                • Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} left this wallet.
-              </Text>
-              <Text style={styles.hint}>
-                • The {naira(ngn)} airtime may already have arrived on {phoneDigits}.
-              </Text>
-              <Text style={styles.hint}>
-                • Check the recipient&apos;s phone balance (dial your network&apos;s balance code) or ask them directly.
-              </Text>
-              <Text style={styles.hint}>
-                • If the airtime has not arrived, contact support with reference{' '}
-                <Text style={styles.linkText}>
-                  {orderId ? orderId.slice(0, 8).toUpperCase() : 'above'}
-                </Text>.
-              </Text>
-            </View>
-
-            <Pressable
-              testID="airtime-check-again-btn"
-              disabled={isRechecking}
+            <Button
+              label={isRechecking ? 'Asking' : 'Ask again'}
+              busy={isRechecking}
               onPress={() => {
                 if (!pollerRef.current || isRechecking) return;
                 setIsRechecking(true);
-                pollerRef.current.manualCheck().then((result) => {
+                void pollerRef.current.manualCheck().then((result) => {
                   setIsRechecking(false);
                   if (result === 'done') setStep('done');
                   else if (result === 'failed') setStep('failed');
@@ -989,213 +657,129 @@ export default function AirtimeScreen() {
                   else setUnconfirmedReason('timeout');
                 });
               }}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>
-                {isRechecking ? 'Checking status…' : 'Check status again'}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Back to home</Text>
-            </Pressable>
+              testID="airtime-check-again-btn"
+            />
+            <Button outline label="Back to Home" onPress={leave} />
           </>
-        )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        }
+      >
+        <View style={styles.lines}>
+          <Line name="Left this wallet" value={money(spent ?? cost)} />
+          <Line name="For" value={`${naira(ngn)} on ${phoneDigits}`} />
+          <Line name="Network" value={provider} />
+          {reference ? <Line name="Reference" value={reference} /> : null}
+        </View>
+        <Words as="detail" muted>
+          Do not pay again yet. Look at the balance of that phone, or ask its owner. If nothing came, write to support with the reference.
+        </Words>
+      </State>
+    );
+  }
+
+  return (
+    <Screen
+      testID="airtime-form"
+      keyboard
+      head={<Head title="Airtime" />}
+      footOn="sand"
+      foot={
+        <View style={styles.foot}>
+          {error ? <Note tone="bad" testID="airtime-error">{error}</Note> : null}
+          <Button
+            label={ngn <= 0 ? 'Type an amount' : !phone.trim() ? 'Type the number' : 'Go on'}
+            disabled={!phone.trim() || ngn <= 0 || rateState !== 'ready'}
+            onPress={() => void continueFromForm()}
+            testID="airtime-continue-btn"
+          />
+        </View>
+      }
+    >
+      <Block on="sand">
+        <TypedNaira value={amountNGN} onChange={(t) => setAmountNGN(t.replace(/[^\d]/g, ''))} label="Amount in naira" testID="airtime-amount-input" />
+        <Quick amounts={QUICK_AMOUNTS} onPick={(q) => setAmountNGN(String(q))} />
+        <Field
+          label="Phone number"
+          placeholder="0803 512 4471"
+          value={phone}
+          onChange={(t) => setPhone(t.replace(/[^\d]/g, '').slice(0, 11))}
+          input={{ keyboardType: 'number-pad', maxLength: 16 }}
+          before={<Words muted>To</Words>}
+          // Nobody remembers the number they are topping up. It is almost always somebody else's.
+          after={<IconButton icon="person" label="Choose from your contacts" onPress={() => void chooseContact()} testID="airtime-contacts" />}
+          style={styles.phone}
+          testID="airtime-phone-input"
+        />
+        <SavedRecipients
+          choices={savedPhones.recipients.map((item) => ({ key: item.phoneNumber, label: item.network, detail: item.phoneNumber }))}
+          onPick={(key) => {
+            const item = savedPhones.recipients.find((entry) => entry.phoneNumber === key);
+            if (!item) return;
+            setPhone(item.phoneNumber);
+            setProvider(item.network);
+            setProviderTouched(true);
+          }}
+          onRemove={(key) => {
+            const item = savedPhones.recipients.find((entry) => entry.phoneNumber === key);
+            if (item) void savedPhones.remove(item).catch(() => undefined);
+          }}
+        />
+        <Pill
+          fill
+          options={NETWORK_NAMES}
+          value={NETWORK_NAMES[Math.max(0, NETWORKS.indexOf(provider))]}
+          onChange={(name) => {
+            setProvider(NETWORKS[NETWORK_NAMES.indexOf(name)]);
+            setProviderTouched(true);
+          }}
+          label="Mobile network"
+          testID="airtime-network"
+        />
+        <Words as="detail" muted style={styles.above}>
+          {detected
+            ? `${detected} number, by its first digits.${providerTouched && provider !== detected ? ` It is sent to ${provider}.` : ''}`
+            : 'Numbers move between networks, so look that it is the right one.'}
+        </Words>
+        <View style={styles.across}>
+          <Words as="label" style={styles.grow}>Pay with</Words>
+          <Pill options={['USDC', 'XLM'] as const} value={code as 'USDC' | 'XLM'} onChange={(next) => setCoin(next.toLowerCase() as NairaCoin)} label="Pay with" testID="airtime-coin" />
+        </View>
+        <Rate state={rateState} words={rate ? `${naira(rate)} for 1 ${code}` : ''} again={() => void loadRate()} />
+        {rateState === 'ready' && cost > 0 ? <Line name="It costs" value={money(cost)} testID="airtime-costs" /> : null}
+        {feeFree ? (
+          <Words as="detail" muted testID="airtime-fee-free" style={styles.above}>
+            {AIRTIME_FEE_FREE_LINE}
+          </Words>
+        ) : null}
+        <Recent orders={recentOrders} asking={isRechecking} onAsk={() => void handleRecheckOrders()} />
+      </Block>
+    </Screen>
   );
 }
 
-function createStyles(colors: ThemeColors) {
-  return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    flex: { flex: 1 },
-    header: { paddingHorizontal: 20, paddingTop: 16 },
-    body: { padding: 20, paddingBottom: 60, gap: 16 },
-
-    progressRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
-    progressTrack: { flex: 1, flexDirection: 'row', height: 3, borderRadius: 2, backgroundColor: colors.border },
-    progressFill: { backgroundColor: colors.accent, borderRadius: 2 },
-    progressLabel: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 12 },
-
-    card: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      gap: 8,
-    },
-    campaignCard: {
-      backgroundColor: colors.surfaceRaised,
-      borderColor: colors.accent,
-      borderWidth: 1,
-      borderRadius: 18,
-      padding: 16,
-      gap: 6,
-    },
-    campaignEyebrow: { color: colors.accent, fontFamily: fontFamily.accent, fontSize: 11, letterSpacing: 0.8 },
-    campaignTitle: { color: colors.textPrimary, fontFamily: fontFamily.heading, fontSize: 20 },
-    noteCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      backgroundColor: colors.surface,
-    },
-    errorCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.danger,
-      borderRadius: 12,
-      padding: 12,
-      backgroundColor: colors.dangerSurface,
-    },
-    errorText: { color: colors.danger, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-
-    eyebrow: { color: colors.textMuted, fontFamily: fontFamily.accent, fontSize: 11, letterSpacing: 0.8 },
-    question: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 20 },
-    hint: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-    centeredHint: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      textAlign: 'center',
-    },
-    money: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 28 },
-
-    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, gap: 12 },
-    rowLabel: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13, flexShrink: 1 },
-    rowValue: { color: colors.textPrimary, fontFamily: fontFamily.body, fontSize: 13 },
-    rowValueStrong: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-
-    field: { gap: 6 },
-    label: { color: colors.textMuted, fontFamily: fontFamily.accent, fontSize: 11, letterSpacing: 0.8 },
-    // The artboard draws the number on a single underline with the contact
-    // button on the right, not inside a boxed field.
-    phoneRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      paddingTop: 8,
-      paddingBottom: 10,
-      borderBottomWidth: 1.5,
-      borderBottomColor: colors.accent,
-    },
-    phoneInput: {
-      flex: 1,
-      minWidth: 0,
-      padding: 0,
-      color: colors.textStrong,
-      fontFamily: fontFamily.address,
-      fontSize: 21,
-      letterSpacing: 0.8,
-    },
-    contactBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    input: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 12,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 16,
-    },
-
-    networkRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-    networkChip: {
-      paddingHorizontal: 14,
-      paddingVertical: 10,
-      borderRadius: 12,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    networkChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-    networkText: { color: colors.textMuted, fontFamily: fontFamily.bodySemiBold, fontSize: 13 },
-    networkTextActive: { color: colors.onAccent },
-
-    amountRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    currency: { color: colors.textMuted, fontFamily: fontFamily.heading, fontSize: 30 },
-    amountInput: { flex: 1, color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 34, paddingVertical: 4 },
-
-    quickRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-    quickChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 999,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    quickText: { color: colors.textPrimary, fontFamily: fontFamily.body, fontSize: 13 },
-
-    segment: { flexDirection: 'row', gap: 8 },
-    segmentItem: {
-      flex: 1,
-      alignItems: 'center',
-      paddingVertical: 10,
-      borderRadius: 12,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    segmentActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-    segmentText: { color: colors.textMuted, fontFamily: fontFamily.bodySemiBold, fontSize: 14 },
-    segmentTextActive: { color: colors.onAccent },
-
-    waitRow: { flexDirection: 'row', alignItems: 'center', gap: 10, justifyContent: 'center', paddingVertical: 8 },
-
-    // A pill, not a rounded rectangle. Every other primary action in the app
-    // is fully rounded, and the artboard's is `--pill, 100px`.
-    primaryBtn: {
-      backgroundColor: colors.accent,
-      borderRadius: 999,
-      paddingVertical: 16,
-      alignItems: 'center',
-    },
-    primaryText: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-    secondaryBtn: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 999,
-      paddingVertical: 16,
-      alignItems: 'center',
-    },
-    secondaryText: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-    linkText: { color: colors.accent, fontFamily: fontFamily.body, fontSize: 13, paddingTop: 6, textAlign: 'center' },
-
-    tokenDisplay: {
-      color: colors.accent,
-      fontFamily: fontFamily.address,
-      fontSize: 16,
-      fontWeight: '700',
-      letterSpacing: 1.2,
-      marginVertical: 6,
-    },
-    copyTokenBtn: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderRadius: 8,
-      paddingVertical: 10,
-      alignItems: 'center',
-      marginTop: 8,
-    },
-    copyTokenText: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 13,
-    },
-
-    disabled: { opacity: 0.4 },
-    pressed: { opacity: 0.85 },
-  });
+/** What was bought before, and how it stands. One that is still under way can be asked for again. */
+function Recent({ orders, asking, onAsk }: { orders: PersistedBillOrder[]; asking: boolean; onAsk: () => void }) {
+  const mine = orders.filter((order) => order.category === 'airtime').slice(0, 5);
+  if (!mine.length) return null;
+  const open = mine.some((order) => plainOrderStatus(order.status).tone === 'pending');
+  return (
+    <View style={styles.recent} testID="airtime-recent">
+      <View style={styles.across}>
+        <Words as="heading" style={styles.grow}>Bought before</Words>
+        {open ? <SmallButton outline label={asking ? 'Asking' : 'Ask again'} busy={asking} onPress={onAsk} testID="airtime-recheck" /> : null}
+      </View>
+      {mine.map((order, i) => (
+        <Row key={order.orderId} first={!i} name={`${order.provider} ${order.identifier}`} detail={`${plainOrderStatus(order.status).label}, ${when(order.time)}`} sum={naira(order.amount)} />
+      ))}
+    </View>
+  );
 }
+
+const styles = StyleSheet.create({
+  foot: { gap: 12 },
+  phone: { marginTop: 14, marginBottom: 12 },
+  above: { marginTop: 8 },
+  lines: { marginTop: 8 },
+  across: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, marginTop: 4 },
+  grow: { flex: 1 },
+  recent: { marginTop: 20 },
+});

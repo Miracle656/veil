@@ -18,9 +18,8 @@ import { Account, Contract, Keypair, TransactionBuilder, rpc as SorobanRpc, xdr 
 import { getFeePayerAddress } from './activity';
 import { inclusionFee } from './fees';
 import { getNetwork } from './network';
-import { rejectionFromResult } from './networkErrors';
 import { registerPasskeySigner } from './passkey';
-import { pollForResult } from './sendPayment';
+import { submitSoroban, type OnSending } from './sendPayment';
 import { signAndSubmitSorobanXdr } from './sorobanTx';
 import { signXdrPayload } from './walletConnect';
 import { getSignerSecret } from './walletStore';
@@ -30,12 +29,15 @@ import { getSignerSecret } from './walletStore';
  *
  * Resolves with the transaction hash. Prompts for the passkey, so never call it
  * speculatively — a prompt the user did not ask for teaches them to dismiss
- * prompts.
+ * prompts. Throws an UnconfirmedTransactionError when it was sent and nobody said
+ * what became of it.
  */
 export async function invokeAsWallet(
   contractId: string,
   method: string,
   args: xdr.ScVal[],
+  /** Told the hash and the last moment (Unix seconds) just before it is sent: from then on it may go through. */
+  onSending?: OnSending,
 ): Promise<string> {
   const network = getNetwork();
   const server = new SorobanRpc.Server(network.rpcUrl);
@@ -56,11 +58,7 @@ export async function invokeAsWallet(
   try {
     const signedXdr = await signXdrPayload(unsigned.toXDR());
     const signedTx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
-    const sendResult = await server.sendTransaction(signedTx);
-    if (sendResult.status === 'ERROR') {
-      throw new Error(rejectionFromResult(sendResult.errorResult));
-    }
-    return await pollForResult(server, sendResult.hash);
+    return await submitSoroban(server, signedTx, onSending);
   } finally {
     unregister();
   }

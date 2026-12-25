@@ -36,7 +36,7 @@ describe('horizonErrorMessage', () => {
 
   it('accepts a bare failure document too', () => {
     expect(horizonErrorMessage({ extras: { result_codes: { transaction: 'tx_bad_seq' } } }))
-      .toBe('This transaction was built against a stale account state. Try again.')
+      .toBe('Something else was sent from this account at the same moment. Try again.')
   })
 
   // The whole point: the status code is not the message.
@@ -58,11 +58,14 @@ describe('horizonErrorMessage', () => {
       .toBe('The destination has not opted in to this asset yet.')
   })
 
-  it('names an unrecognised code rather than inventing a meaning for it', () => {
+  it('keeps an unrecognised code off the screen, and in the console', () => {
+    const said = jest.spyOn(console, 'error').mockImplementation(() => {})
     expect(horizonErrorMessage(sdkError({ transaction: 'tx_failed', operations: ['op_something_new'] })))
-      .toBe('The network rejected this transaction (op_something_new).')
+      .toBe('The network rejected this transaction. Nothing moved. Try again in a moment.')
     expect(horizonErrorMessage(sdkError({ transaction: 'tx_not_a_real_code' })))
-      .toBe('The network rejected this transaction (tx_not_a_real_code).')
+      .toBe('The network rejected this transaction. Nothing moved. Try again in a moment.')
+    expect(said.mock.calls.flat()).toEqual(expect.arrayContaining(['op_something_new', 'tx_not_a_real_code']))
+    said.mockRestore()
   })
 
   // Returning null is what makes this safe to chain ahead of the existing

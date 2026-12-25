@@ -10,8 +10,8 @@
  *   - Availability comes from `./config` — {@link isPrivacyEnabled} and
  *     {@link getSppConfig} — never from a local copy of the flag, so the
  *     mainnet lockout here is the same one every other privacy surface obeys.
- *   - An option the mobile app cannot act on yet is still listed, with a label
- *     saying why, rather than hidden or given a switch that does nothing.
+ *   - An option the mobile app cannot act on is still listed, with a label
+ *     saying where it stands, rather than given a switch that does nothing.
  */
 
 import { getNetworkName, type VeilNetworkName } from '../network';
@@ -23,11 +23,11 @@ export type PrivacyOptionStatus =
   | 'unavailable-network'
   /** The network has SPP, but this build did not opt in to the feature flag. */
   | 'disabled-build'
-  /** Enabled for this build and network, but the mobile app cannot act on it yet. */
-  | 'unavailable-mobile';
+  /** Enabled for this build and network, but only the web wallet can act on it. */
+  | 'web-only';
 
 export type PrivacyOption = {
-  key: 'private-payments' | 'crash-reports';
+  key: 'private-payments';
   /** Section heading, as the web screen's uppercase labels. */
   section: string;
   title: string;
@@ -39,8 +39,8 @@ export type PrivacyOption = {
   statusDetail: string;
   /**
    * Whether the screen may render a working control. False for every option
-   * today — no privacy action is implemented on mobile yet — and false on
-   * mainnet whatever mobile later gains, because it is gated on the shared flag.
+   * today, because no privacy action is implemented on mobile, and false on
+   * mainnet whatever mobile gains, because it is gated on the shared flag.
    */
   toggleable: boolean;
 };
@@ -64,9 +64,9 @@ function privatePaymentsOption(network: VeilNetworkName): PrivacyOption {
     const policy = getPolicyMetadata();
     return {
       ...base,
-      status: 'unavailable-mobile',
-      statusLabel: 'Not yet available on mobile',
-      statusDetail: `Enabled for this build on ${network} (${policy.name}), but the mobile app cannot make shielded transfers yet. Use the web wallet for now.`,
+      status: 'web-only',
+      statusLabel: 'In the web wallet',
+      statusDetail: `Shielded transfers on ${network} (${policy.name}) are made in the Veil web wallet, not in this app.`,
       toggleable: MOBILE_SUPPORTS_PRIVATE_PAYMENTS,
     };
   }
@@ -91,23 +91,9 @@ function privatePaymentsOption(network: VeilNetworkName): PrivacyOption {
   };
 }
 
-function crashReportsOption(): PrivacyOption {
-  return {
-    key: 'crash-reports',
-    section: 'ERROR REPORTING',
-    title: 'Send crash reports',
-    description:
-      'On the web wallet you can opt in to anonymous crash reports, with addresses and amounts stripped out.',
-    status: 'unavailable-mobile',
-    statusLabel: 'Not yet available on mobile',
-    statusDetail: 'The mobile app does not send crash reports at all, so there is nothing to opt in to.',
-    toggleable: false,
-  };
-}
-
 /** The privacy screen's options for `network`, defaulting to the active network. */
 export function getPrivacySettingsOptions(
   network: VeilNetworkName = getNetworkName()
 ): PrivacyOption[] {
-  return [privatePaymentsOption(network), crashReportsOption()];
+  return [privatePaymentsOption(network)];
 }

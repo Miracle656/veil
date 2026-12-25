@@ -20,7 +20,7 @@ Evidence, reproducible from the repo:
 | Check | Result |
 |---|---|
 | `grep -rn "update_current_contract_wasm\|fn upgrade" contracts --include=*.rs` | **no matches** |
-| Factory public functions (`contracts/factory/src/lib.rs`) | `__constructor(admin)`, `init(wasm_hash)`, `deploy(public_key, rp_id, origin)` — nothing else |
+| Factory public functions (`contracts/factory/src/lib.rs`) | `__constructor(admin)`, `init(wasm_hash)`, `deploy(public_key, rp_id, origin)` — nothing else. Still true of the **deployed** factory (built from `ccebd01a9b71c9857e6cd1e05dbdf6d45ea38ba2`). Source on `main` has since added a fourth, `set_wasm_hash`, which is not deployed; see §6. |
 | `init` | sets the wallet Wasm hash **once**; a second call fails `AlreadyInitialized` |
 | Wallet salt in `deploy` | `SHA-256(public_key)` only; a second deploy for the same key fails `AlreadyDeployed` |
 
@@ -29,13 +29,15 @@ docs.useveilapp.xyz — documents two upgrade paths:
 
 | Documented | Exists |
 |---|---|
-| Factory `set_wasm_hash` (new wallets use new code) | ❌ |
+| Factory `set_wasm_hash` (new wallets use new code) | ❌ on mainnet, and it can never be added there. ✅ **Written in source, not deployed**: commit `d93abe5cb66391d0aa4435bb1207a13444ae86c5` (#1171) added an admin-gated `set_wasm_hash` to `contracts/factory/src/lib.rs`. It only takes effect in a factory deployed from that source, and only for wallets deployed after the call. |
 | Wallet `upgrade(new_wasm_hash)` via `update_current_contract_wasm` | ❌ |
 
 ## 2. What it means
 
 - **The mainnet factory is permanent.** `CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK`
-  will deploy the wallet code it was initialised with (`b485f817…`) for as long as the apps point at it.
+  will deploy the wallet code it was initialised with (wallet WASM SHA-256
+  `b485f817469402ba4ccc24ea30077308f69589cbe0897db49087b15f58659ea5`) for as long as the apps point at it.
+  It has no `set_wasm_hash`, so that hash can never change.
 - **Every wallet already on mainnet runs that code forever.** A bug fix in the wallet contract
   reaches only wallets deployed afterwards, from a new factory. Existing users would have to
   move their funds.
@@ -115,8 +117,13 @@ funded by the award.
       key.** The current docs say to submit upgrades "using stellar CLI as operator" — building
       that would let whoever holds our admin key replace the code of every wallet and take the
       funds. That is the self-custody question reviewers will ask first.
-- [ ] **Factory `set_wasm_hash(new_hash)`, admin-gated** (the admin is already fixed at
-      construction). Affects only wallets deployed afterwards.
+- [x] **Factory `set_wasm_hash(new_hash)`, admin-gated** (the admin is already fixed at
+      construction). Affects only wallets deployed afterwards. **Written, not deployed:**
+      added to `contracts/factory/src/lib.rs` in commit
+      `d93abe5cb66391d0aa4435bb1207a13444ae86c5` (#1171). It refuses to run before `init`,
+      never touches an existing wallet and does not change any wallet address. It reaches
+      mainnet only with the v2 factory redeploy above. The mainnet factory
+      (`CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK`) does not have it and never will.
 - [x] **Spend limits keyed per `(key_id, token contract)`** instead of one asset-blind sum.
       Shipped in the contract: each `(key, token)` pair carries its own cap, its own running
       total and its own rolling 24-hour window, and the amount is read per selector from the
@@ -282,3 +289,98 @@ contracts' WASM hashes. **Independently of this decision:** ship V150 — no con
 
 If adopted, §6 is superseded: the upgrade, spend-limit and multi-wallet items become
 configuration (rules and policies) rather than contract code, and the factory items go away.
+
+## 10. Quantum-safe signer
+
+**Status:** built and deployed on testnet since 2026-12-08 as part of the §9 decision
+(PR #1571); not on mainnet. This section records how the signer works and answers the
+questions the v2 design had to settle: how two signer algorithms coexist, which ML-DSA
+parameter set, what verification costs, and whether adding a signer keeps the address.
+Implementation detail and current status live in `contracts-v2/README.md`.
+
+### How a v2 wallet holds two signer algorithms
+
+The account is OpenZeppelin's smart account (`contracts-v2/account/src/contract.rs`).
+Its `__check_auth` delegates to the library's `do_check_auth`, which checks the
+signatures presented against the wallet's context rules. The owner's rule (id 0,
+created in the constructor) holds two external signers and no policy, and a rule with
+no policy requires **every** signer — so both keys must sign every payment, signer
+change and upgrade:
+
+- `External(webauthn_verifier, 65-byte P-256 public key)` — the passkey, checked by
+  OpenZeppelin's WebAuthn verifier.
+- `External(mldsa_verifier, SHA-256 of the ML-DSA-65 public key)` — the post-quantum
+  key, checked by Veil's own verifier (`contracts-v2/mldsa-verifier/src/contract.rs`,
+  not covered by OpenZeppelin's audit).
+
+The ML-DSA signer is stored as a hash because a signer holds at most 256 bytes of key
+data and the public key is 1,952 bytes. The key therefore travels with each signature
+(alongside the 3,309-byte signature); the verifier hashes the supplied key, refuses it
+if it does not match the registered hash, and only then calls the Protocol 30 host
+function `ml_dsa_65_verify` (CAP-87), so verification runs in Stellar Core rather than
+in contract code. Both keys sign the same 32-byte auth digest, which binds the network,
+the wallet address, the call and the context rules; the ML-DSA signature is additionally
+made under the fixed FIPS 204 context string `veil-smart-account/ml-dsa-65/v1`, so a
+signature made for any other purpose with the same key does not verify here.
+
+Requiring both is deliberate: if a quantum computer breaks P-256, the ML-DSA key still
+stands; if ML-DSA or the young libraries around it turn out to be flawed, the passkey
+still stands. It protects authorisation inside the contract only — the transaction
+envelope is still signed by an Ed25519 account, which Stellar cannot protect until a
+later protocol stage.
+
+### Which parameter set, and why
+
+**ML-DSA-65** (FIPS 204 security category 3). CAP-87 added host functions for all three
+parameter sets (`ml_dsa_44_verify`, `ml_dsa_65_verify`, `ml_dsa_87_verify`), so any of
+them can be verified in Stellar Core. The choice is security against size.
+
+| Parameter set | Category | Public key | Signature | Host verification |
+|---|---|---|---|---|
+| ML-DSA-44 | 2 | 1,312 B | 2,420 B | Yes (CAP-87) |
+| **ML-DSA-65** | **3** | **1,952 B** | **3,309 B** | **Yes (CAP-87)** |
+| ML-DSA-87 | 5 | 2,592 B | 4,627 B | Yes (CAP-87) |
+
+Category 3 is also the middle of the range: a step above the minimum category NIST
+standardised, without paying -87's larger keys and signatures on every spend. Since the
+public key and signature travel with each authorisation, their size is a per-spend fee
+cost, which is the reason not to reach for -87 by default.
+
+### What verification costs, measured
+
+Measured on testnet on 2026-12-08 (`contracts-v2/README.md`, "Measured"). These are
+whole hybrid payments — passkey verification, ML-DSA verification, the token transfer
+and the envelope together — not an isolated ML-DSA verification, which has not been
+measured separately:
+
+| Measurement | Instructions | Fee |
+|---|---|---|
+| Hybrid token transfer, test host | ≈ 8.3 M (limit 400 M) | — |
+| Payment from the main account, testnet | 9.1 M | 0.064 XLM |
+| Payment from a private account, testnet | 6.2 M | 0.062 XLM |
+
+So the quantum-safe signer does not make a spend unaffordable: a two-key payment costs
+about six hundredths of an XLM in fees on testnet. An isolated per-verification figure
+should be measured before mainnet if the fee budget ever needs it; until then, quote the
+whole-payment numbers above and say that is what they are.
+
+### Does the address survive adding a signer?
+
+**For a v1 wallet: no.** The deployed wallet verifies P-256 passkeys and cannot be
+upgraded (§1, §2), so there is no way to add an ML-DSA signer to it. Moving to v2 means
+a new contract at a new address, with funds moved across by ordinary passkey-signed
+transfers. Veil cannot promise existing mainnet users a quantum-safe signer at the
+address they already hold money at, and should not imply otherwise.
+
+**For a v2 wallet: yes.** Signers are storage in the account contract, not part of its
+address. `batch_add_signer` (`contracts-v2/account/src/contract.rs`) adds signers to an
+existing context rule in place; it requires the wallet's own authorisation
+(`e.current_contract_address().require_auth()`), so under the owner's rule both current
+keys must approve the change, and no operator key can add a signer to someone else's
+wallet. The contract is not redeployed and the address does not change. A signer added
+to the owner's rule becomes one more key that must sign everything, because that rule has
+no policy. So a second device is added as a second context rule with its own two keys
+(`add_context_rule`), and a key is replaced by adding the new one and then removing the
+old one (`remove_signer`). A future algorithm needs only a new verifier contract. Each of
+these needs the wallet's own authorisation, and none of them changes the address. That is
+the property SDF is promising enterprises, and v2 has it; v1 never will.

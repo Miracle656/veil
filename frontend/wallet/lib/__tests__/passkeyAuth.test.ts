@@ -42,6 +42,20 @@ describe('passkeyErrorMessage', () => {
     expect(passkeyErrorMessage(err)).toMatch(/same address/i)
   })
 
+  // Breaks: a sentence that says what is wrong is replaced by a wrong one, because it holds the words a browser would use.
+  it.each([
+    'This passkey cannot derive keys. The browser or password manager that stores it does not support that yet.',
+    'This wallet was created for a different domain, so it cannot be signed here. Open it in the app you created it with.',
+    'No passkey found. Please register the wallet first.',
+    'Only XLM can be swept; USDC is not supported.',
+  ])("keeps Veil's own sentence as it was written: %s", (sentence) => {
+    expect(passkeyErrorMessage(new Error(sentence))).toBe(sentence)
+  })
+
+  it('still explains a refusal whose name only its text carries', () => {
+    expect(passkeyErrorMessage(new Error('NotSupportedError: Passkeys are not supported here.'))).toMatch(/does not support passkeys/i)
+  })
+
   it('keeps a non-passkey error readable without injecting unlock copy', () => {
     expect(passkeyErrorMessage(new Error('Simulation failed: panic'))).toBe('Simulation failed: panic')
   })
@@ -129,6 +143,16 @@ describe('requirePasskey', () => {
       )
       expect(mockCredentialsGet).not.toHaveBeenCalled()
     })
+  })
+
+  // Breaks: a wallet that has no passkey here is told, every time, that the person cancelled.
+  it('says in words that a wallet recovered from its phrase has no passkey, and asks for none', async () => {
+    localStorageMock.setItem('invisible_wallet_key_id', 'recovery')
+    mockCredentialsGet.mockRejectedValue(new DOMException('Not allowed.', 'NotAllowedError'))
+    const err = await requirePasskey().catch((e: unknown) => e)
+    expect(err).toMatchObject({ outcome: 'refused' })
+    expect((err as Error).message).toMatch(/recovered from its 12 words and has no passkey here/)
+    expect(mockCredentialsGet).not.toHaveBeenCalled()
   })
 
   describe('successful biometric authentication', () => {

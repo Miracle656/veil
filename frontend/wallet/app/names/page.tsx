@@ -18,8 +18,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useInvisibleWallet } from '@veil/sdk'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { walletConfig } from '@/lib/network'
 import { walletSession } from '@/lib/walletStorage'
+import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { buildSignAuthEntry, getFeePayerKeypair } from '@/lib/passkeySigner'
 import {
   type ChainAvailability,
@@ -28,6 +31,7 @@ import {
   foreignPlatformOrigin,
   formatUsdc,
   nameErrorMessage,
+  namesContractId,
   planFunding,
   registerName,
   registerNameAsFeePayer,
@@ -75,12 +79,12 @@ const TRY_NAMES = ['chioma', 'ada', 'tunde_ng']
 
 /** Pill colours per availability state, from the design's own table. */
 const PILL_STYLE: Record<Availability, { bg: string; fg: string }> = {
-  checking: { bg: 'rgba(255,255,255,0.06)', fg: 'rgba(246,247,248,0.5)' },
+  checking: { bg: 'var(--field)', fg: 'var(--muted)' },
   available: { bg: '#FDDA24', fg: '#0F0F0F' },
   taken: { bg: '#262626', fg: '#D6D2C4' },
   yours: { bg: '#FDDA24', fg: '#0F0F0F' },
   reserved: { bg: 'rgba(183,172,232,0.16)', fg: '#B7ACE8' },
-  unknown: { bg: 'rgba(255,255,255,0.06)', fg: 'rgba(246,247,248,0.5)' },
+  unknown: { bg: 'var(--field)', fg: 'var(--muted)' },
 }
 
 function NamePill({ name, layer }: { name: string; layer: 0 | 1 | 2 }) {
@@ -88,24 +92,25 @@ function NamePill({ name, layer }: { name: string; layer: 0 | 1 | 2 }) {
   return (
     <div
       aria-hidden
-      className="absolute flex items-center gap-2 rounded-pill border border-border-dim bg-[#141414] px-3 py-2 whitespace-nowrap"
+      className="absolute flex items-center gap-2 rounded-pill border border-line bg-[#141414] px-3 py-2 whitespace-nowrap"
       style={{
         transform: `scale(${d.scale})`,
         filter: d.blur ? `blur(${d.blur}px)` : undefined,
         opacity: d.opacity,
       }}
     >
-      <span className="grid h-6 w-6 place-items-center rounded-full bg-gold/20 text-[11px] font-semibold text-gold">
+      <span className="grid h-6 w-6 place-items-center rounded-full bg-gold/20 text-[11px] font-semibold text-accent">
         {name.charAt(0).toUpperCase()}
       </span>
-      <span className="text-sm font-semibold text-off-white">{name}</span>
-      <span className="font-mono text-xs text-off-white/40">{SUFFIX}</span>
+      <span className="text-sm font-semibold text-fg">{name}</span>
+      <span className="font-mono text-xs text-muted">{SUFFIX}</span>
     </div>
   )
 }
 
 export default function NamesPage() {
   useInactivityLock()
+  const { deploy } = useInvisibleWallet(walletConfig)
 
   const [walletAddress, setWalletAddress] = useState<string | null>(null)
   const [checkedWallet, setCheckedWallet] = useState(false)
@@ -206,8 +211,13 @@ export default function NamesPage() {
   // its owner had just paid for. The contract refused with NameTaken, so no
   // second charge landed, but the offer should never have been made.
   const alreadySettled = Boolean(boughtHash) || chainState === 'taken' || chainState === 'yours'
+  // A wallet that cannot sign here buys from its spending account, so that has to
+  // hold all of it, and the registry has to have answered as for any other wallet.
+  const spendingPays =
+    chainState === 'available' ||
+    (chainState === 'insufficient_funds' && funding !== null && funding.feePayerStroops >= funding.priceStroops)
   const canBuy =
-    (chainState === 'available' || needsTopUp || lockedOrigin !== null) &&
+    (lockedOrigin !== null ? spendingPays : chainState === 'available' || needsTopUp) &&
     !alreadySettled &&
     !isBuying &&
     Boolean(walletAddress)
@@ -233,15 +243,17 @@ export default function NamesPage() {
         return
       }
 
-      // Move the shortfall into the contract first. Two transactions, one
-      // button: nobody should have to learn that their wallet keeps money in
-      // two places before they can buy a name.
+      // Move the shortfall into the contract first, which also sets the
+      // contract up if it is not there yet. One button: nobody should have to
+      // learn that their wallet keeps money in two places before they can buy
+      // a name.
       if (needsTopUp && funding && funding.topUpStroops > 0n) {
         setTopUpStage(true)
         await topUpWalletUsdc({
           walletAddress,
           feePayerKeypair: getFeePayerKeypair(),
           amountStroops: funding.topUpStroops,
+          deploy,
         })
         setTopUpStage(false)
       }
@@ -260,7 +272,7 @@ export default function NamesPage() {
       const raw = err instanceof Error ? err.message : String(err)
       // A dismissed passkey prompt is not a failure worth a red error about a
       // broken purchase — nothing was charged and nothing was signed.
-      if (/cancelled|NotAllowedError/i.test(raw)) {
+      if (isPasskeyCancellation(err) || /WebAuthn signing was cancelled/i.test(raw)) {
         setBuyError('Passkey verification was cancelled. Nothing was charged.')
       } else {
         setBuyError(nameErrorMessage(err) ?? raw)
@@ -282,10 +294,10 @@ export default function NamesPage() {
   const pickTry = useCallback((n: string) => setQuery(n), [])
 
   return (
-    <main className="min-h-screen bg-near-black text-off-white">
+    <main className="min-h-screen bg-near-black text-fg">
       {/* ── Hero ──────────────────────────────────────────────────────── */}
       <section className="relative overflow-hidden px-4 pb-16 pt-14 sm:pt-20">
-        <div className="pointer-events-none absolute inset-0 hidden lg:block" aria-hidden>
+        <div className="pointer-events-none absolute inset-0 hidden min-[1700px]:block" aria-hidden>
           {CLOUD.map((p) => (
             <div key={p.name} className="absolute" style={{ top: p.top, left: p.left }}>
               <NamePill name={p.name} layer={p.layer} />
@@ -295,13 +307,14 @@ export default function NamesPage() {
         </div>
 
         <div className="relative mx-auto max-w-[760px] text-center">
-          <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-gold">
+          <p className="text-[14px] font-semibold text-accent">
             Veil Names
           </p>
-          {/* Lora italic 600 for the whole line, not just the highlighted word:
-              the display face *is* the design here, and setting only "name" in
-              it left the headline reading as ordinary bold sans. */}
-          <h1 className="mt-5 font-lora text-[clamp(48px,7.2vw,86px)] font-semibold italic leading-[1.02] tracking-[-0.025em] text-balance">
+          {/* Lora 600 for the whole line, not just the highlighted word: the
+              display face *is* the design here, and setting only "name" in it
+              left the headline reading as ordinary bold sans. Upright, as on
+              the website. */}
+          <h1 className="mt-5 font-lora text-[clamp(48px,7.2vw,86px)] font-semibold leading-[1.02] tracking-[-0.025em] text-balance">
             Get paid by{' '}
             {/* A highlighter band across the lower half of the word rather than
                 a rule under it. As a background gradient it needs no stacking
@@ -335,10 +348,10 @@ export default function NamesPage() {
                 lying about the behaviour. */}
             <label
               htmlFor="name-search"
-              className="flex h-[76px] cursor-text items-center gap-[14px] rounded-pill border border-border-dim bg-[#161616] pl-6 pr-[14px] transition-colors focus-within:border-gold/50"
+              className="flex h-[76px] cursor-text items-center gap-[14px] rounded-pill border border-line bg-[#161616] pl-6 pr-[14px] transition-colors focus-within:border-gold/50"
             >
               <svg
-                className="h-[22px] w-[22px] shrink-0 text-off-white/50"
+                className="h-[22px] w-[22px] shrink-0 text-muted"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -367,7 +380,7 @@ export default function NamesPage() {
                   spellCheck={false}
                   maxLength={MAX_NAME_LENGTH}
                   style={{ width: `${Math.max(query.length || 8, 1)}ch` }}
-                  className="shrink-0 border-0 bg-transparent p-0 font-[inherit] text-off-white caret-gold outline-none placeholder:text-off-white/30"
+                  className="shrink-0 border-0 bg-transparent p-0 font-[inherit] text-fg caret-gold outline-none placeholder:text-faint"
                 />
                 <span aria-hidden className="whitespace-nowrap text-off-white/[0.38]">
                   {SUFFIX}
@@ -375,20 +388,20 @@ export default function NamesPage() {
               </span>
             </label>
 
-            <p className="mt-3 text-sm text-off-white/50" aria-live="polite">
+            <p className="mt-3 text-sm text-muted" aria-live="polite">
               {problem
                 ? VALIDATION_MESSAGES[problem]
                 : `${MIN_NAME_LENGTH} to ${MAX_NAME_LENGTH} characters: lowercase letters, numbers and underscores.`}
             </p>
 
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <span className="text-sm text-off-white/40">Try</span>
+              <span className="text-sm text-muted">Try</span>
               {TRY_NAMES.map((n) => (
                 <button
                   key={n}
                   type="button"
                   onClick={() => pickTry(n)}
-                  className="rounded-pill border border-border-dim bg-surface px-3 py-1.5 font-mono text-sm text-off-white/80 transition-colors hover:border-gold/40 hover:text-gold"
+                  className="rounded-pill border border-line bg-card px-3 py-1.5 font-mono text-sm text-fg transition-colors hover:border-gold/40 hover:text-accent"
                 >
                   {n}
                 </button>
@@ -401,18 +414,18 @@ export default function NamesPage() {
       {/* ── Result ────────────────────────────────────────────────────── */}
       {result && availability && (
         <section className="px-4 pb-16">
-          <div className="mx-auto max-w-2xl rounded-3xl border border-border-dim bg-surface p-6">
+          <div className="mx-auto max-w-2xl rounded-3xl border border-line bg-card p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gold/20 font-semibold text-gold">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gold/20 font-semibold text-accent">
                   {name.charAt(0).toUpperCase()}
                 </span>
                 <div className="min-w-0">
                   <p className="truncate font-mono text-lg font-semibold">
                     {name}
-                    <span className="text-off-white/40">{SUFFIX}</span>
+                    <span className="text-muted">{SUFFIX}</span>
                   </p>
-                  <p className="mt-0.5 text-sm text-off-white/60">{result.meta}</p>
+                  <p className="mt-0.5 text-sm text-muted">{result.meta}</p>
                 </div>
               </div>
               <span
@@ -424,17 +437,17 @@ export default function NamesPage() {
             </div>
 
             {result.claimable && (
-              <div className="mt-6 border-t border-border-dim pt-6">
+              <div className="mt-6 border-t border-line pt-6">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <p className="text-sm text-off-white/60">Register for</p>
+                    <p className="text-sm text-muted">Register for</p>
                     <div className="mt-2 flex items-center gap-3">
                       <button
                         type="button"
                         aria-label="Fewer years"
                         disabled={years <= MIN_TERM_YEARS}
                         onClick={() => setYears((y) => clampTerm(y - 1))}
-                        className="h-9 w-9 rounded-full border border-border-dim text-lg leading-none text-off-white disabled:opacity-30"
+                        className="h-9 w-9 rounded-full border border-line text-lg leading-none text-fg disabled:opacity-30"
                       >
                         −
                       </button>
@@ -446,16 +459,16 @@ export default function NamesPage() {
                         aria-label="More years"
                         disabled={years >= MAX_TERM_YEARS}
                         onClick={() => setYears((y) => clampTerm(y + 1))}
-                        className="h-9 w-9 rounded-full border border-border-dim text-lg leading-none text-off-white disabled:opacity-30"
+                        className="h-9 w-9 rounded-full border border-line text-lg leading-none text-fg disabled:opacity-30"
                       >
                         +
                       </button>
                     </div>
-                    <p className="mt-2 text-sm text-off-white/50">Until {until}</p>
+                    <p className="mt-2 text-sm text-muted">Until {until}</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-mono text-2xl font-semibold text-gold">{total} USDC</p>
-                    <p className="text-sm text-off-white/50">{perYear} USDC per year</p>
+                    <p className="font-mono text-2xl font-semibold text-accent">{total} USDC</p>
+                    <p className="text-sm text-muted">{perYear} USDC per year</p>
                   </div>
                 </div>
               </div>
@@ -474,7 +487,7 @@ export default function NamesPage() {
                   type="button"
                   disabled={!canBuy}
                   onClick={() => void handleBuy()}
-                  className="w-full rounded-pill bg-gold px-6 py-3 font-semibold text-near-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-surface-md disabled:text-off-white/40"
+                  className="w-full rounded-pill bg-gold px-6 py-3 font-semibold text-near-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-field disabled:text-muted"
                 >
                   {isBuying
                     ? topUpStage
@@ -482,19 +495,19 @@ export default function NamesPage() {
                       : lockedOrigin
                         ? 'Registering…'
                         : 'Confirm with your passkey…'
-                    : lockedOrigin
-                      ? `Claim to your fee-payer for ${total} USDC`
-                      : needsTopUp
+                    : lockedOrigin && availability !== 'unknown' && (spendingPays || chainState !== 'insufficient_funds')
+                      ? `Claim with your spending account for ${total} USDC`
+                      : needsTopUp && !lockedOrigin
                       ? `Top up and claim for ${total} USDC`
                       : chainState === 'insufficient_funds'
                         ? `Not enough USDC — ${total} needed`
                         : availability === 'unknown'
-                          ? 'Could not check'
+                          ? namesContractId() ? 'Could not check' : 'Not live yet'
                           : `Claim for ${total} USDC`}
                 </button>
               )}
               {boughtHash && (
-                <p className="mt-3 text-center text-sm text-gold">
+                <p className="mt-3 text-center text-sm text-accent">
                   {name}{SUFFIX} is yours until {until}.
                 </p>
               )}
@@ -507,23 +520,26 @@ export default function NamesPage() {
                   but the fee-payer is an ordinary Stellar account and can buy
                   the name outright. */}
               {boughtHash && lockedOrigin && (
-                <p className="mt-3 text-center text-sm text-off-white/50">
-                  It points at your fee-payer account, not your wallet contract — moving it is a
-                  one-way step for now, so it stays here until names work in the mobile app.
+                <p className="mt-3 text-center text-sm text-muted">
+                  It points to your spending account, where you can use what comes in at once.
                 </p>
               )}
-              {lockedOrigin && !boughtHash && (
-                <p className="mt-3 text-center text-sm text-off-white/50">
-                  This wallet was first used in the mobile app, so it can only be signed there.
-                  Your fee-payer account can buy the name instead — it will point at your
-                  fee-payer, and you can move it to your wallet later from mobile.
+              {lockedOrigin && !boughtHash && result?.claimable && (
+                <p className="mt-3 text-center text-sm text-muted">
+                  This wallet was set up by the Veil app on your phone, so this website cannot buy with
+                  it. Your spending account buys the name instead, and the name points to that account.
                 </p>
               )}
               {needsTopUp && funding && !lockedOrigin && !buyError && (
-                <p className="mt-3 text-center text-sm text-off-white/50">
-                  {formatUsdc(funding.topUpStroops)} USDC will move from your fee-payer into your
+                <p className="mt-3 text-center text-sm text-muted">
+                  {formatUsdc(funding.topUpStroops)} USDC will move from your spending account into your
                   wallet first — your wallet holds {formatUsdc(funding.walletStroops)} of the{' '}
                   {total} needed.
+                </p>
+              )}
+              {chainState === 'insufficient_funds' && lockedOrigin && !spendingPays && !buyError && funding !== null && (
+                <p className="mt-3 text-center text-sm text-muted">
+                  Your spending account holds {formatUsdc(funding.feePayerStroops)} of the {total} USDC needed.
                 </p>
               )}
               {chainState === 'insufficient_funds' && !needsTopUp && !lockedOrigin && !buyError && (
@@ -531,30 +547,30 @@ export default function NamesPage() {
                    on a wallet the owner knows is funded is unarguable and
                    undiagnosable; the balance beside it turns a dead end into
                    something checkable. */
-                <p className="mt-3 text-center text-sm text-off-white/50">
+                <p className="mt-3 text-center text-sm text-muted">
                   This wallet needs {total} USDC to claim {name}{SUFFIX} for {years}{' '}
                   {years === 1 ? 'year' : 'years'}
                   {funding !== null
-                    ? ` — it holds ${formatUsdc(funding.walletStroops)}, and your fee-payer ${formatUsdc(funding.feePayerStroops)}.`
+                    ? `. It holds ${formatUsdc(funding.walletStroops)}, and your spending account ${formatUsdc(funding.feePayerStroops)}.`
                     : '.'}
                 </p>
               )}
               {chainState === 'in_recovery' && (
-                <p className="mt-3 text-center text-sm text-off-white/50">
+                <p className="mt-3 text-center text-sm text-muted">
                   That name lapsed recently. For 90 days only its previous holder can take it
                   back.
                 </p>
               )}
               {availability === 'unknown' && !walletAddress && (
-                <p className="mt-3 text-center text-sm text-off-white/50">
+                <p className="mt-3 text-center text-sm text-muted">
                   Sign in to check whether a name is free and claim it.
                 </p>
               )}
               {/* Signed in and still unanswered. Saying "not available yet"
                   here claimed something about the name; this says what is
                   actually true, which is that we do not know. */}
-              {availability === 'unknown' && walletAddress && (
-                <p className="mt-3 text-center text-sm text-off-white/50">
+              {availability === 'unknown' && walletAddress && namesContractId() && (
+                <p className="mt-3 text-center text-sm text-muted">
                   Could not check this name just now. Try again in a moment — nothing has been
                   charged.
                 </p>
@@ -570,7 +586,7 @@ export default function NamesPage() {
           otherwise fill, so the comparison is the control itself rather than
           two flat swatches of text beside each other. */}
       <section
-        className="border-t border-border-dim px-[clamp(20px,5vw,72px)] py-[clamp(88px,10vw,140px)]"
+        className="border-t border-line px-[clamp(20px,5vw,72px)] py-[clamp(88px,10vw,140px)]"
         style={{
           background:
             'radial-gradient(900px 520px at 88% 50%, rgba(253,218,36,0.05), rgba(253,218,36,0) 70%), #0F0F0F',
@@ -578,10 +594,10 @@ export default function NamesPage() {
       >
         <div className="mx-auto grid max-w-[1200px] items-center gap-[clamp(48px,6vw,96px)] [grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))]">
           <div className="flex max-w-[520px] flex-col gap-[22px]">
-            <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-gold">
+            <p className="text-[14px] font-semibold text-accent">
               What a name does
             </p>
-            <h2 className="font-lora text-[clamp(36px,4.2vw,56px)] font-semibold italic leading-[1.06] tracking-[-0.02em] text-balance">
+            <h2 className="font-lora text-[clamp(36px,4.2vw,56px)] font-semibold leading-[1.06] tracking-[-0.02em] text-balance">
               Send to a name instead of an address.
             </h2>
             <p className="text-[17px] leading-[1.65] text-off-white/[0.64] text-pretty">
@@ -591,16 +607,16 @@ export default function NamesPage() {
           </div>
 
           <div
-            className="flex flex-col gap-5 rounded-[28px] border border-white/[0.08] bg-[#141414] p-[clamp(20px,2.4vw,28px)]"
+            className="flex flex-col gap-5 rounded-[28px] border border-line bg-[#141414] p-[clamp(20px,2.4vw,28px)]"
             style={{
               boxShadow: '0 34px 80px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.06)',
             }}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="font-anton text-[13px] uppercase tracking-[0.14em] text-off-white/[0.58]">
+              <p className="text-[13px] font-semibold text-off-white/[0.58]">
                 Send
               </p>
-              <div role="tablist" aria-label="Send to an address or a name" className="flex gap-[2px] rounded-pill border border-white/[0.08] bg-[#0F0F0F] p-1">
+              <div role="tablist" aria-label="Send to an address or a name" className="flex gap-[2px] rounded-pill border border-line bg-[#0F0F0F] p-1">
                 {(['address', 'name'] as const).map((mode) => (
                   <button
                     key={mode}
@@ -611,7 +627,7 @@ export default function NamesPage() {
                     className={`h-8 rounded-pill px-[14px] text-[13px] font-semibold capitalize transition-colors ${
                       demoMode === mode
                         ? 'bg-off-white text-near-black'
-                        : 'bg-transparent text-off-white/60 hover:text-off-white'
+                        : 'bg-transparent text-muted hover:text-fg'
                     }`}
                   >
                     {mode}
@@ -625,8 +641,8 @@ export default function NamesPage() {
               {/* Both states occupy the same grid cell so the card never
                   changes height when the toggle flips. */}
               <div
-                className={`grid min-h-[118px] items-center rounded-[18px] border bg-[#0F0F0F] px-5 py-[18px] transition-colors duration-500 ${
-                  demoMode === 'name' ? 'border-gold/40' : 'border-white/[0.08]'
+                className={`grid min-h-[118px] grid-cols-[minmax(0,1fr)] items-center rounded-[18px] border bg-[#0F0F0F] px-5 py-[18px] transition-colors duration-500 ${
+                  demoMode === 'name' ? 'border-gold/40' : 'border-line'
                 }`}
               >
                 <p
@@ -635,7 +651,7 @@ export default function NamesPage() {
                     demoMode === 'address' ? 'opacity-100 blur-0' : 'opacity-0 blur-[6px]'
                   }`}
                 >
-                  CDUS5S3AENE5QREEHCIEHGKMP6LMBDELUYB35ZSFYETXETN2674MXQHK
+                  CBINQWHATBPMY73AIGFK6DGFVNMH6QWCK4FIQQEVVHUMZLGQ6ZKFZWWK
                 </p>
                 <div
                   aria-hidden={demoMode !== 'name'}
@@ -643,12 +659,12 @@ export default function NamesPage() {
                     demoMode === 'name' ? 'opacity-100 blur-0' : 'opacity-0 blur-[6px]'
                   }`}
                 >
-                  <span className="flex h-[46px] w-[46px] flex-none items-center justify-center rounded-full bg-gold/20 font-semibold text-gold">
+                  <span className="flex h-[46px] w-[46px] flex-none items-center justify-center rounded-full bg-gold/20 font-semibold text-accent">
                     A
                   </span>
                   <span className="flex flex-wrap items-baseline text-[clamp(24px,2.6vw,32px)]">
                     <span className="font-semibold tracking-[-0.01em]">ada</span>
-                    <span className="font-mono text-[0.86em] text-off-white/50">{SUFFIX}</span>
+                    <span className="font-mono text-[0.86em] text-muted">{SUFFIX}</span>
                   </span>
                 </div>
               </div>
@@ -667,7 +683,7 @@ export default function NamesPage() {
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <path d="M20 6 9 17l-5-5" />
                   </svg>
-                  <span className="font-mono text-[14px]">CDUS5S…4MXQHK</span>
+                  <span className="font-mono text-[14px]">CBINQW…KFZWWK</span>
                 </span>
               </div>
             </div>
@@ -675,7 +691,7 @@ export default function NamesPage() {
             {/* USDC is what the registry actually charges and what the wallet
                 actually sends, so it is the figure shown. A local-currency
                 headline would be a conversion this page cannot make. */}
-            <div className="flex flex-wrap items-end justify-between gap-3 border-t border-white/[0.07] pt-[18px]">
+            <div className="flex flex-wrap items-end justify-between gap-3 border-t border-line pt-[18px]">
               <span className="flex flex-col gap-[6px]">
                 <span className="text-[13px] text-off-white/[0.58]">Amount</span>
                 <span className="text-[clamp(26px,2.6vw,32px)] font-semibold tracking-[-0.02em] tabular-nums">
@@ -699,19 +715,19 @@ export default function NamesPage() {
           because six to ten characters is where real first names sit and
           therefore where demand is. The headline states that instead, so the
           table below cannot read as a mistake. */}
-      <section className="border-t border-border-dim px-[clamp(20px,5vw,72px)] py-[clamp(88px,10vw,140px)]">
+      <section className="border-t border-line px-[clamp(20px,5vw,72px)] py-[clamp(88px,10vw,140px)]">
         <div className="mx-auto flex max-w-[1200px] flex-col gap-12">
           <div className="flex flex-wrap items-end justify-between gap-6">
             <div className="flex flex-col gap-5">
-              <p className="font-anton text-[14px] uppercase tracking-[0.14em] text-gold">Pricing</p>
-              <h2 className="font-lora text-[clamp(36px,4.2vw,56px)] font-semibold italic leading-[1.06] tracking-[-0.02em]">
+              <p className="text-[14px] font-semibold text-accent">Pricing</p>
+              <h2 className="font-lora text-[clamp(36px,4.2vw,56px)] font-semibold leading-[1.06] tracking-[-0.02em]">
                 Mid-length names cost the most.
               </h2>
             </div>
             <p className="max-w-[430px] text-[16px] leading-[1.6] text-off-white/[0.64] text-pretty">
               Length sets the price, but not in a straight line: six to ten characters cost
-              the most, because that is where real first names sit. Prices are set in USDC. You
-              pay from your Veil wallet with your passkey, and Veil covers the network fee.
+              the most, because that is where real first names sit. Prices are set in USDC.{' '}
+              {lockedOrigin ? 'You pay from your spending account.' : 'You pay from your Veil wallet with your passkey, and Veil covers the network fee.'}
             </p>
           </div>
 
@@ -719,14 +735,14 @@ export default function NamesPage() {
             {priceTable().map((row) => (
               <div
                 key={row.label}
-                className="flex flex-col gap-[34px] rounded-[26px] border border-white/[0.08] bg-[#141414] p-7"
+                className="flex flex-col gap-[34px] rounded-[26px] border border-line bg-[#141414] p-7"
                 style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05)' }}
               >
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-anton text-[13px] uppercase tracking-[0.12em] text-gold">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span className="whitespace-nowrap text-[13px] font-semibold text-accent">
                     {row.label}
                   </span>
-                  <span className="truncate font-mono text-[15px] text-off-white/[0.55]">
+                  <span className="min-w-0 truncate font-mono text-[15px] text-off-white/[0.55]">
                     {row.example}
                     {SUFFIX}
                   </span>
@@ -743,7 +759,7 @@ export default function NamesPage() {
             ))}
           </div>
 
-          <p className="max-w-[760px] text-sm leading-relaxed text-off-white/50">
+          <p className="max-w-[760px] text-sm leading-relaxed text-muted">
             Names are {MIN_NAME_LENGTH} to {MAX_NAME_LENGTH} characters: lowercase letters, numbers
             and underscores. Names that could be used to pose as Veil or its team are reserved. If a
             name expires it stops working immediately, and only its previous holder can take it back

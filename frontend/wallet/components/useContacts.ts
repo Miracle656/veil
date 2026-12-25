@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react'
 import { StrKey } from '@stellar/stellar-sdk'
 
+import { isSpendingAddress } from '@/lib/spendingAddress'
+
 export interface Contact {
   id: string
   name: string
@@ -37,7 +39,7 @@ export function useContacts() {
 
   const addContact = (name: string, address: string) => {
     if (!name.trim()) throw new Error('Name is required')
-    if (!StrKey.isValidEd25519PublicKey(address) && !StrKey.isValidContract(address)) {
+    if (!StrKey.isValidEd25519PublicKey(address) && !StrKey.isValidContract(address) && !isSpendingAddress(address)) {
       throw new Error('Invalid Stellar address')
     }
 

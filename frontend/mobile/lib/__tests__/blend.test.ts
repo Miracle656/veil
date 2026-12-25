@@ -26,6 +26,10 @@ jest.mock('@stellar/stellar-sdk', () => ({
   },
   Account: class {},
   BASE_FEE: '100',
+  StrKey: {
+    isValidContract: (value: string) => value.startsWith('C'),
+    isValidEd25519PublicKey: (value: string) => value.startsWith('G'),
+  },
   TransactionBuilder: class {},
   xdr: { Operation: { fromXDR: () => ({}) } },
   rpc: {
@@ -48,7 +52,7 @@ jest.mock('@blend-capital/blend-sdk', () => ({
   RequestType: { Supply: 2, Withdraw: 3 },
 }));
 
-import { loadBlendPools, loadBlendPositions, withdrawAllAmount } from '../blend';
+import { loadBlendPools } from '../blend';
 
 type ReserveStub = { assetId: string; supply: bigint; apy: number };
 
@@ -193,52 +197,6 @@ describe('blend', () => {
       const [pool] = await loadBlendPools();
 
       expect(pool.reserves[0].supplyApy).toBe(0);
-    });
-  });
-
-  describe('loadBlendPositions', () => {
-    it('keeps only reserves the user actually supplied, valued in the underlying asset', async () => {
-      process.env['EXPO_PUBLIC_BLEND_POOL_IDS'] = 'CPOOL1';
-      mockPoolV2Load.mockResolvedValue(
-        poolStub({
-          id: 'CPOOL1',
-          reserves: [
-            { assetId: 'CUSDC', supply: 1_000n, apy: 0.04 },
-            { assetId: 'CXLM', supply: 500n, apy: 0.06 },
-          ],
-          supply: { CUSDC: { bTokens: 100n, deposited: 130n } },
-        })
-      );
-
-      const positions = await loadBlendPositions('GUSER');
-
-      expect(positions).toEqual([
-        {
-          poolId: 'CPOOL1',
-          asset: 'CUSDC',
-          code: 'USDC',
-          deposited: '130',
-          bTokenBalance: '100',
-        },
-      ]);
-    });
-
-    it('returns an empty list for an unreachable pool', async () => {
-      process.env['EXPO_PUBLIC_BLEND_POOL_IDS'] = 'CPOOL1';
-      mockPoolV2Load.mockRejectedValue(new Error('rpc down'));
-      mockPoolV1Load.mockRejectedValue(new Error('rpc down'));
-
-      await expect(loadBlendPositions('GUSER')).resolves.toEqual([]);
-    });
-  });
-
-  describe('withdrawAllAmount', () => {
-    it('asks for more than the position, so interest accrued since the read is included', () => {
-      expect(withdrawAllAmount(1_000_000_000n)).toBe(1_100_000_001n);
-    });
-
-    it('is never zero', () => {
-      expect(withdrawAllAmount(0n)).toBe(1n);
     });
   });
 });

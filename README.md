@@ -1,45 +1,795 @@
 # Veil
 
 [![CI](https://github.com/Miracle656/veil/actions/workflows/ci.yml/badge.svg)](https://github.com/Miracle656/veil/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Stellar](https://img.shields.io/badge/Stellar-Soroban-black)](https://stellar.org)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![codecov](https://codecov.io/gh/Miracle656/veil/branch/main/graph/badge.svg)](https://codecov.io/gh/Miracle656/veil)
+[![DeFi contracts CI](https://github.com/Miracle656/veil/actions/workflows/contracts-defi.yml/badge.svg)](https://github.com/Miracle656/veil/actions/workflows/contracts-defi.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A passkey-powered smart wallet on the Stellar Soroban blockchain. Users authenticate with their device biometrics (Face ID, fingerprint, Windows Hello) instead of seed phrases or private keys.
+Veil is a Stellar wallet you open with a passkey: the face, fingerprint or PIN
+that already unlocks your phone or laptop. There is no seed phrase to write
+down. Each wallet is a Soroban smart account that checks the passkey's
+signature on chain, and Veil can pay the network fees, so a new user needs no
+XLM to start.
 
-## Live on Stellar mainnet
+It is for people who want to hold and send digital dollars without learning
+crypto first. New in the hackathon below, it is also for the AI agents they let
+spend for them: the wallet itself holds an agent to a daily limit and a list of
+shops. Veil runs on the web at [app.useveilapp.xyz](https://app.useveilapp.xyz)
+and as an Android app, and its first contracts are live on Stellar mainnet.
 
-Veil's contracts are deployed and transacting on Stellar **mainnet**, not only testnet.
+**For Stellar Hacks: Full Orbit.** [What we built during the hackathon](#built-for-full-orbit)
+and [how to run it](#how-to-run) come first. What Veil had before 14 December
+2026 is listed apart, under [Before the hackathon](#before-the-hackathon), and
+is not part of the entry.
+
+## Built for Full Orbit
+
+Everything in this section was built from 14 December 2026 on, runs on Stellar
+testnet unless it says mainnet, and is merged into `main`. Each idea gives what
+to try, the proof on chain, the code and the pull requests.
+
+**Try it, on the live site.** You need a browser with a passkey, and no wallet
+or money first.
+
+1. Open [app.useveilapp.xyz/perps](https://app.useveilapp.xyz/perps) and press
+   **Try it with test money**. That switches this browser to Stellar's testnet.
+2. Press **Create wallet** and approve it with your passkey. You come back to
+   Perps with a new wallet, which testnet's Friendbot fills with 10,000 XLM.
+   With a Veil wallet on mainnet already, you unlock instead, and that wallet
+   stays as it is.
+3. Press "Get 10 test USDC", open a position, and close it.
+
+[/yield](https://app.useveilapp.xyz/yield) works the same way, and
+[/agent-limits](https://app.useveilapp.xyz/agent-limits) makes its own test
+wallet, with a passkey that [supports PRF](#how-to-run). "Testnet" at the top of every page leads back to
+mainnet. What Veil's server pays for (buying over x402, on `/agent-limits` and
+`/pay-per-use`, and delivering from another chain) works on the live site only
+while that server has its testnet keys, and anywhere if you
+[run it yourself](#how-to-run).
+
+**If testnet's fees look high,** that is testnet. On 22 December 2026 it stored
+more than its target size, and above it Stellar raises the price of storing data
+steeply: opening a perps position took up to 283 XLM in fees. That evening the
+target was raised, and the same took 0.31 XLM. It is test money, with no value,
+and the pages say so while it is high. Mainnet is not affected.
+
+The work sits behind a **Basic | DeFi switch**, a small pill at the top of the
+wallet. Basic is the everyday wallet; DeFi adds the tools below, to the menu and
+in a yellow panel on the home screen. Ideas we haven't built say "Not built yet"
+there. A DeFi page opened by its link, as in the steps above, shows the wallet in
+DeFi already. On the web, "Show me around" on Perps and most other DeFi pages
+starts a short tour of that page. The first time you press DeFi on the home
+screen, a tour of all the tools starts by itself. The switch is merged for the web
+([#1598](https://github.com/Miracle656/veil/pull/1598)) and, on the
+`integration/release-next` branch, for Android
+([#1599](https://github.com/Miracle656/veil/pull/1599)).
+
+| Idea, as named on the Ideas tab | Level | Where it stands | Try it |
+|---|---|---|---|
+| [Price guard](#price-guard) | Mild | Done, and live on Stellar mainnet | One read from the terminal |
+| [Deposit from any chain](#deposit-from-any-chain) | Mild | Done, from Base Sepolia to Stellar testnet. On mainnet too, from Base alone, tried with real money on 22 December 2026, and open while the server has its mainnet delivery key and enough XLM to deliver | `/receive/other-chain` |
+| [No seed phrase, no fees](#no-seed-phrase-no-fees) | Mild | Done for Veil's v2 wallet, on testnet | `/v2-test` |
+| [Paid API, your choice of dollar](#paid-api-your-choice-of-dollar) | Mild | Done with EURC, on testnet | `/pay-per-use` |
+| [Name it and prove it](#name-it-and-prove-it) | Mild | Done for the price guard, with a SEP-55 build attestation, and for the perps markets | `contracts-defi/scripts/verify.sh` |
+| [Agent wallet with real limits](#agent-wallet-with-real-limits) | Medium | Done over x402 (not MPP), on testnet | `/agent-limits` |
+| [Yield router](docs/YIELD_ROUTER.md) | Medium | Built on testnet: test USDC in two Blend pools and a DeFindex vault, side by side, each label with its read. A move is two transactions, approved with the passkey once. Built for mainnet too, lending 1 to 100 USDC a deposit through Blend's Fixed v2.1 pool, on Yield and on Earn, and closed to the public there for now. Taking money out is always open. Tried with real money on 22 December 2026 with 1 USDC, in and out again; not tried: a part taken out, a move, a deposit from Earn, or a larger amount | `/yield` |
+| [One contract, a million deposit addresses](#deposit-addresses) | Spicy | Done on testnet: a wallet hands out an address for each customer or invoice, and says which one was paid. The one contract is the person's own wallet, so Veil holds nobody's money. Closed to the public on mainnet for now | `/receive/addresses` |
+| [A market Stellar lacks](#a-market-stellar-lacks-perps) | Wild | Built as perps on XLM, BTC and ETH, on testnet. Perps already run on Stellar mainnet | `/perps` |
+| [Quantum-safe account](#quantum-safe-account-not-entered) | Spicy | Not entered: Veil had it before 14 December | |
+| [The other seven](#not-started) | | Not started | |
+
+### Price guard
+
+A small contract, [`contracts-defi/price-guard`](contracts-defi/price-guard/src/lib.rs),
+that speaks SEP-40, so a lending app can read it wherever it would read one
+oracle. For each asset it reads two or three oracles live (Reflector, RedStone
+and Chainlink on testnet), sets aside readings that are stale or too far from
+the rest, and answers with the median when more than half agree, or with the
+mean when its two sources agree. With fewer than two fresh readings it gives no
+price at all. Its sources are fixed when it is deployed, and it has no admin.
+
+**On mainnet.** Version 0.4.0 has run on Stellar mainnet since 19 December, as
+[`CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ`](https://stellar.expert/explorer/public/contract/CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ),
+deployed in
+[`dad56af3c575cfa48f906a6881721c9ca29b9122f454d46d009580e78e4ea395`](https://stellar.expert/explorer/public/tx/dad56af3c575cfa48f906a6881721c9ca29b9122f454d46d009580e78e4ea395).
+It reads Reflector, RedStone and Chainlink for XLM, USDC, EURC, BTC and ETH,
+three sources each ([`mainnet-feeds.json`](contracts-defi/scripts/mainnet-feeds.json)),
+and on deployment it accepted all five, each from three fresh readings. It is
+named `veil-price-guard` in the mainnet Stellar Registry, and
+`scripts/verify.sh mainnet` ends in "All match". Nothing in Veil reads it yet;
+the perps markets stay on testnet. To read it, with no account and nothing sent:
+
+```bash
+stellar contract invoke --rpc-url https://mainnet.sorobanrpc.com \
+  --network-passphrase "Public Global Stellar Network ; September 2015" \
+  --source GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --send=no \
+  --id CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ \
+  -- inspect --asset '{"Other":"BTC"}'
+```
+On testnet it prices XLM, USDC, EURC, BTC and ETH.
+
+**Try it.** A read is a simulation: it is free, and nothing is sent.
+
+```bash
+stellar keys generate judge --network testnet --fund   # or use any testnet identity you have
+stellar contract invoke --network testnet --source judge \
+  --id CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M \
+  -- inspect --asset '{"Stellar":"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"}'
+```
+
+It prints each oracle's reading for XLM, the guard's price, and its verdict,
+such as `"verdict":"Accepted"`. Prices are in US dollars with 14 decimals, so
+`11868885656126` is $0.1187. The readings come in the order of the asset's
+sources in `testnet-feeds.json`: Reflector, RedStone, then Chainlink. For USDC, use
+`CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`; for EURC,
+`CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ`, which has two
+sources, Reflector and Chainlink. For BTC and ETH, use `{"Other":"BTC"}` and
+`{"Other":"ETH"}`; their RedStone reading comes from RedStone's own contract
+for each asset. The refusals, such
+as a wild feed being outvoted or no two feeds agreeing, are covered by
+`cargo test` in `contracts-defi/`.
+
+**Proof.** The guard, version 0.4.0,
+[`CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M`](https://stellar.expert/explorer/testnet/contract/CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M),
+deployed on 19 December in
+[`f95950fc070dc4d3b1b0065b2073e5ccecc4556661969cb1eb10c028ecabcab1`](https://stellar.expert/explorer/testnet/tx/f95950fc070dc4d3b1b0065b2073e5ccecc4556661969cb1eb10c028ecabcab1),
+from the build that CI attests ([Name it and prove it](#name-it-and-prove-it)).
+It asks Chainlink for its full 18 decimals, so Chainlink cannot drop out by
+no longer serving a lower precision, and it answered exactly as 0.3.0 for all
+five assets. Version 0.3.0,
+[`CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`](https://stellar.expert/explorer/testnet/contract/CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55),
+deployed on 18 December in
+[`206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf`](https://stellar.expert/explorer/testnet/tx/206088fbae018db84d8a7585d67192ea2491bc099abb35d0d057d512a3af4ddf),
+added BTC and ETH, and still prices the BTC and ETH markets, which read it for
+good. The 17 December guard, [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD),
+deployed in [`ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92`](https://stellar.expert/explorer/testnet/tx/ba4b0068bf2a0a8cbf02aabc7cba9a32b3929e7acb86a9e5b1badb5e426aac92),
+reads XLM, USDC and EURC, and still prices the XLM market, which reads it for good.
+The first guard, [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5), deployed on 16 December in
+[`0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f`](https://stellar.expert/explorer/testnet/tx/0da56ddec3a238cbb8ddd544e7c8db5492120cdd7a876f93d32619bfaa31427f),
+is the 17 December one built without SEP-55 metadata, and still answers. The sources are listed in [`testnet-feeds.json`](contracts-defi/scripts/testnet-feeds.json),
+and the design and limits in [ADR 0010](docs/adr/0010-price-guard.md).
+
+**Pull requests.** [#1602](https://github.com/Miracle656/veil/pull/1602), merged 17 December, and
+[#1615](https://github.com/Miracle656/veil/pull/1615), which deployed it again from the attested build, and
+[#1622](https://github.com/Miracle656/veil/pull/1622), which added BTC and ETH,
+[#1626](https://github.com/Miracle656/veil/pull/1626), which prepared mainnet, and
+[#1627](https://github.com/Miracle656/veil/pull/1627), version 0.4.0, deployed on mainnet.
+
+**Not done.** A screen for the guard's USDC and EURC prices. Its readings for
+XLM, BTC and ETH show on [the perps screen](#a-market-stellar-lacks-perps),
+beside each market it prices.
+
+### Deposit from any chain
+
+[`/receive/other-chain`](frontend/wallet/app/receive/other-chain), linked from
+Receive (on mainnet only while Veil delivers there) and from Cross-chain in the
+DeFi panel. Connect an EVM wallet such
+as MetaMask and send USDC from Base Sepolia through Circle's CCTP. Circle burns
+it there. Veil brings Circle's attestation to Stellar and pays the Stellar fee,
+so the wallet needs no XLM, and Circle's forwarder contract pays the wallet in
+that same transaction, so Veil never holds the USDC. A transfer sent some other
+way can be pasted in by its hash and delivered.
+
+**Try it.** Be on testnet: a local run starts there, and on the live site
+[Perps](https://app.useveilapp.xyz/perps) or Settings switches to it. Without a
+wallet, the page has you make one first. To send, you need an EVM wallet on Base
+Sepolia holding test USDC ([faucet.circle.com](https://faucet.circle.com)) and
+a little Base Sepolia ETH for gas. Without them, paste
+`0x7349296eb332d0f83d78ddf58978609ec8659690c9e495d13263290be402fe27` into
+"Sent it, but it isn't here?", under "I have the transaction instead". That is
+an earlier 15 USDC transfer, so the page answers that it was already delivered:
+15.000001 USDC to `GAQMLQ…2JDYLG`.
+
+**Proof.** Two live deposits on 17 December. Each sent 1 USDC from Base Sepolia
+and delivered 0.99987 USDC on Stellar; Circle kept 0.00013 as its fee.
+
+- From the terminal, delivered in
+  [`2ff4f699cc6a089cf0f44a45123976a1801162bf152c127b6a1a880986abf595`](https://stellar.expert/explorer/testnet/tx/2ff4f699cc6a089cf0f44a45123976a1801162bf152c127b6a1a880986abf595),
+  15 seconds after the burn.
+- Through the page, delivered in
+  [`27026a792f0573c50569055cc81939eb4d8ce4618c4948b237add2f88ce03261`](https://stellar.expert/explorer/testnet/tx/27026a792f0573c50569055cc81939eb4d8ce4618c4948b237add2f88ce03261),
+  25 seconds after the burn.
+
+Veil's delivery account, which paid both Stellar fees, is
+[`GBUJ3VEVGKXFRZ6RXKFMU3D2EJHJ7YE4XXUEIWBXDEHPC7P2XEOO5OLH`](https://stellar.expert/explorer/testnet/account/GBUJ3VEVGKXFRZ6RXKFMU3D2EJHJ7YE4XXUEIWBXDEHPC7P2XEOO5OLH).
+The burns on Base Sepolia and every step are in [CCTP_DEPOSIT.md](docs/CCTP_DEPOSIT.md).
+
+**Code.** [`lib/cctp.ts`](frontend/wallet/lib/cctp.ts),
+[`lib/cctpDeposit.ts`](frontend/wallet/lib/cctpDeposit.ts) and the delivery route,
+[`app/api/cctp/deliver`](frontend/wallet/app/api/cctp/deliver).
+
+**Pull requests.** [#1606](https://github.com/Miracle656/veil/pull/1606) (the page),
+[#1608](https://github.com/Miracle656/veil/pull/1608) (the proof) and
+[#1609](https://github.com/Miracle656/veil/pull/1609) (the Cross-chain tile),
+merged 17 December.
+
+**On mainnet.** Tried with real money on 22 December 2026, through the live page:
+1 USDC from Base reached a Veil wallet in 12 seconds, and a second one a spending
+account in 14 seconds. The owner keeps the transaction hashes. The page is open
+on mainnet while the server has its own mainnet delivery key and the delivery
+account holds at least 5 XLM. It starts with Base alone. Eight more chains
+are built in. The owner opens them one at a time with a setting
+(`CCTP_MAINNET_CHAINS`), makes one real transfer of 1 USDC from each straight
+after, and takes it out again if that fails. It works only at
+https://app.useveilapp.xyz, takes 1 to 100 USDC a
+transfer, pays at most 0.2 XLM for a delivery, and reads each burn back before
+the EVM wallet is asked to sign it. It delivers only for Veil wallets that are on
+Stellar with Veil's own settings. A deposit goes to the wallet's spending account
+(G…), which Send, Swap and Pay use, when that account takes Circle's USDC and its
+key can be had again from the passkey or the recovery phrase. Otherwise it goes to
+the wallet's own address (C…). A new wallet is set up there
+first, and Veil pays for it, at most 0.15 XLM. The setup and the test plan are in
+[CCTP_DEPOSIT.md](docs/CCTP_DEPOSIT.md#mainnet).
+
+**Not done.** Android, a real Standard transfer and a deposit to a brand-new
+wallet on mainnet, and real transfers from any chain but Base and Base Sepolia.
+
+### No seed phrase, no fees
+
+**Before the hackathon,** Veil already signed people up with a passkey, and paid
+some of their fees, for its v1 wallet. It also had a quantum-ready v2 wallet on
+OpenZeppelin's smart accounts, which needs both a passkey and an ML-DSA-65 key
+to sign ([#1571](https://github.com/Miracle656/veil/pull/1571), 8 December),
+and a page to test it, `/v2-test` ([#1575](https://github.com/Miracle656/veil/pull/1575),
+9 December).
+
+**New: Veil's fee payer for v2 wallets.** [`/api/v2/relay`](frontend/wallet/app/api/v2/relay)
+submits a v2 wallet's transactions and pays their fees, from creating the
+wallet on, so its owner never needs XLM for fees. It pays only for a v2
+wallet's own calls: creating it, changing its signers, allowances or list of
+recipients, and transfers of XLM, USDC or EURC that the wallet signs. It
+refuses any other contract, and anything that would use its own signature for
+more than the fee.
+
+**Try it.** On `/v2-test`, make a test passkey and run steps 1 to 3. Step 2
+creates a wallet and step 3 pays from it. Each shows its network fee as paid by
+Veil, and the wallet's balance goes down by exactly what it sent.
+
+**Proof** (16 December). A wallet created in
+[`58b660325c088c53a36d445ef5affe8cb83d0988d4c242cc61fefedc80edfee3`](https://stellar.expert/explorer/testnet/tx/58b660325c088c53a36d445ef5affe8cb83d0988d4c242cc61fefedc80edfee3),
+and its payment of 1 XLM,
+[`736242806f6d9c486107817313ad99837cf9bef560ccbf8204098101fe7dbfe8`](https://stellar.expert/explorer/testnet/tx/736242806f6d9c486107817313ad99837cf9bef560ccbf8204098101fe7dbfe8).
+In both, the account that paid the fee is Veil's fee payer,
+[`GAFKJMDQKILSZXEPPGEIYRV4ZX6HJ6VGNSTB4GN4GFFJLULWXZNBQKGV`](https://stellar.expert/explorer/testnet/account/GAFKJMDQKILSZXEPPGEIYRV4ZX6HJ6VGNSTB4GN4GFFJLULWXZNBQKGV),
+not the wallet. The refusals were tried against testnet too; see
+[V2_FEE_RELAY.md](docs/V2_FEE_RELAY.md).
+
+**Code.** [`lib/v2/relayPolicy.ts`](frontend/wallet/lib/v2/relayPolicy.ts) decides
+what is paid for; [`lib/v2/relay.ts`](frontend/wallet/lib/v2/relay.ts) and
+[`lib/v2/feePayer.ts`](frontend/wallet/lib/v2/feePayer.ts) submit and pay.
+
+**Pull request.** [#1605](https://github.com/Miracle656/veil/pull/1605), merged 17 December.
+
+**Not done.** Veil's main sign-up still makes v1 wallets. v2 wallets, and this
+fee payer, are on testnet only.
+
+### Paid API, your choice of dollar
+
+**Before the hackathon,** Veil's wallet could pay x402 APIs in USDC, with a demo
+API and a page to try it, `/pay-per-use`
+([#1530](https://github.com/Miracle656/veil/pull/1530) and
+[#1531](https://github.com/Miracle656/veil/pull/1531), 29 November).
+
+**New:** the demo API also takes EURC. Its price is set in US dollars and
+converted at the euro rate from Veil's price guard, so it takes EURC only while
+the guard's oracles agree. When they don't, it asks for USDC alone.
+
+**Try it.** Open `/pay-per-use`, on the live site press "Try it with test money",
+make a wallet if you have none, and choose "EURC (euros)". The wallet's spending account needs an EURC trustline, which the page
+offers to add, and test EURC from [faucet.circle.com](https://faucet.circle.com)
+(Stellar Testnet). Testnet has no market that sells EURC.
+
+**Proof.**
+[`59f52ff19018727e7d5c68f24e7ffdf6bc1080a6b01e8752b0d28400eb29b479`](https://stellar.expert/explorer/testnet/tx/59f52ff19018727e7d5c68f24e7ffdf6bc1080a6b01e8752b0d28400eb29b479)
+(17 December) paid 0.0009357 EURC at 1 EURC = 1.0687 USD. Sent again, the same
+payment was refused, and nothing was charged. Details are in
+[X402_PAYER.md](docs/X402_PAYER.md).
+
+**Code.** [`lib/priceGuard.ts`](frontend/wallet/lib/priceGuard.ts) reads the
+guard; [`lib/x402Seller.ts`](frontend/wallet/lib/x402Seller.ts) and
+[`app/api/x402/demo`](frontend/wallet/app/api/x402/demo) set the price.
+
+**Pull request.** [#1603](https://github.com/Miracle656/veil/pull/1603), merged 17 December.
+
+**Not done.** Mainnet stays USDC only.
+
+### Name it and prove it
+
+**New:** the price guard is published in the Stellar Registry, on testnet and on
+mainnet, and named
+`veil-price-guard`, under the Registry's open `unverified` namespace. One
+script, [`contracts-defi/scripts/verify.sh`](contracts-defi/scripts/verify.sh),
+rebuilds the guard from this source and checks that four SHA-256 hashes match:
+its own build, the hash recorded in
+[`expected-hashes.json`](contracts-defi/expected-hashes.json), the wasm the
+guard runs on testnet or mainnet, and the wasm that network's Registry holds
+under that name. A CI
+job tests and rebuilds the guard on every change, on GitHub's Linux machines,
+and gets the same hash as the build that was deployed.
+
+The wasm also names this repository in its metadata, as
+[SEP-55](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0055.md)
+asks (`source_repo=github:Miracle656/veil`), and CI attests each build that
+lands on `main` with GitHub's build provenance. So the contract on chain leads
+to the commit and the run that built it. verify.sh checks that too.
+
+**Try it.** From `contracts-defi/`, with the toolchain recorded in
+`expected-hashes.json` (Rust 1.100.1 with the `wasm32v1-none` target, Stellar
+CLI 30.0.1), run `scripts/verify.sh`. It needs no account, only reads and sends nothing.
+Its last line says whether everything matches. The attestation alone, with no
+toolchain:
+
+```bash
+stellar contract info build --network testnet --contract-id CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M
+```
+
+More in [contracts-defi/README.md](contracts-defi/README.md#prove-it).
+
+**New:** the [perps markets](#a-market-stellar-lacks-perps) are built, recorded
+and checked the same way. `scripts/verify-perps.sh judge` rebuilds their wasm, compares
+its hash with `expected-hashes.json` and with the wasm each of the three markets runs on
+testnet, `fe3b13ebe5002a530cecbdd06e220c9405feccd1ea1fb24613915c90a937ce0a`,
+checks that each market reads the guard and the settings recorded for it, and checks the attestation. CI
+attests it with the guard's when it lands on `main`. The markets are not in the Registry.
+
+**Proof.** The Registry holds `veil-price-guard` version 0.4.0, published on 19 December in
+[`7fa99ca26488e7259170ab6f4d36c6e0f3532e1d2f425d7938d8239395d6183a`](https://stellar.expert/explorer/testnet/tx/7fa99ca26488e7259170ab6f4d36c6e0f3532e1d2f425d7938d8239395d6183a),
+and its name points to guard 0.4.0 since
+[`9d130ed8e4540a2bd6767b4c4b7462cb4c066858703b7625f465d2a7669c2bcf`](https://stellar.expert/explorer/testnet/tx/9d130ed8e4540a2bd6767b4c4b7462cb4c066858703b7625f465d2a7669c2bcf).
+Version 0.3.0 was published on 18 December in
+[`8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257`](https://stellar.expert/explorer/testnet/tx/8ceec1d2f42bc159ecaff27243ef82c20721b66b68fdf68d1afb229616708257)
+and named in
+[`524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3`](https://stellar.expert/explorer/testnet/tx/524610310c1dbf48cfc744006b779aa6fae2ad6ebeaf60c51ec4ca13851680d3).
+Version 0.2.0 was published on 17 December in
+[`6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86`](https://stellar.expert/explorer/testnet/tx/6ce687421263f130f25e057d6aa2d5a4521a3022fc0fa4ee521a77be474f6b86)
+and named in
+[`7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91`](https://stellar.expert/explorer/testnet/tx/7ca31f35897329b4b982c4af711d3133238e4b0efdbbe48b00940a266a1ddc91).
+Version 0.1.0 and the name were first set on 16 December, in
+[`9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097`](https://stellar.expert/explorer/testnet/tx/9241d6d83d945d2d26544be4320a2dff8315f5c7338ab7120832da9add4b9097)
+and
+[`ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a`](https://stellar.expert/explorer/testnet/tx/ec5c0486e7a275ee3a1856712ce799aafa1e0a92e8649f65a6e2dab1c107b87a).
+For 0.2.0, CI's Linux build gave the deployed hash,
+`4531e4b9fce0c33dd318a5e55b75d40cced2d2154e3e5b6d75a04dc35b83cc43`, in run
+[50045710276](https://github.com/Miracle656/veil/actions/runs/50045710276).
+GitHub's attestation for that hash comes from run
+[50051778226](https://github.com/Miracle656/veil/actions/runs/50051778226), on
+`main` at commit `bf734104c843eb43e55af513f21b640bb9e7abb5`, on a GitHub-hosted
+runner. On 17 December, verify.sh passed all five checks. For 0.3.0, CI's Linux
+build gave the deployed hash,
+`0ccd56cce4bf7aa98da61e82ad0e32b5866bc62cd95e04ad9be6d9aa07a6db49`, in run
+[50188427997](https://github.com/Miracle656/veil/actions/runs/50188427997) on
+#1622, and on 18 December verify.sh found the four hashes and the Registry's name
+in agreement. GitHub's attestation for 0.3.0 comes from run
+[50191948394](https://github.com/Miracle656/veil/actions/runs/50191948394), on
+`main` at commit `0b933977a696305db958b350972a2e2b5712ef1a`; with it,
+verify.sh and verify-perps.sh both end in "All match".
+For 0.4.0, CI's Linux build gave the deployed hash,
+`9a06ebebee72b0277c3937597a205bea199f3840dcda61149991a48ac4cebe5d`, in run
+[50505630171](https://github.com/Miracle656/veil/actions/runs/50505630171) on
+#1627, and GitHub's attestation comes from run
+[50506247368](https://github.com/Miracle656/veil/actions/runs/50506247368), on
+`main` at commit `12f34ced867e58b21bae78316580c0fc3fe168c1`. On 19 December,
+verify.sh ended in "All match" on testnet and then on mainnet, where the Registry
+([`CDGXRABY27IUZ5Q5TCA3ALKMJL3QQYUHSD2K5M3APXPSJLCDPVZBZ6OJ`](https://stellar.expert/explorer/public/contract/CDGXRABY27IUZ5Q5TCA3ALKMJL3QQYUHSD2K5M3APXPSJLCDPVZBZ6OJ))
+holds `veil-price-guard` 0.4.0, published in
+[`18439cd111e7681495a1338df2b3f9128357ac96d35f9753cca446fc1bf177e6`](https://stellar.expert/explorer/public/tx/18439cd111e7681495a1338df2b3f9128357ac96d35f9753cca446fc1bf177e6),
+and the name was registered in
+[`82fad170f2a13795bd23d3932a64249e858c7a3a29f5cbc9411c027c4d97a6c8`](https://stellar.expert/explorer/public/tx/82fad170f2a13795bd23d3932a64249e858c7a3a29f5cbc9411c027c4d97a6c8).
+
+**Pull requests.** [#1604](https://github.com/Miracle656/veil/pull/1604) (the
+Registry and verify.sh) and [#1607](https://github.com/Miracle656/veil/pull/1607)
+(CI), merged 17 December, [#1615](https://github.com/Miracle656/veil/pull/1615)
+(SEP-55), [#1622](https://github.com/Miracle656/veil/pull/1622) (0.3.0),
+[#1626](https://github.com/Miracle656/veil/pull/1626) (the mainnet scripts) and
+[#1627](https://github.com/Miracle656/veil/pull/1627) (0.4.0).
+
+**Not done.** The scripts and the attestation cover the price guard and the
+perps markets, not the v2 wallet's contracts. Only the guard is in the Registry.
+
+### Agent wallet with real limits
+
+**Before the hackathon,** a v2 wallet could give a second key an allowance with
+a daily spending limit ([#1573](https://github.com/Miracle656/veil/pull/1573),
+9 December), and Veil's v1 assistant could spend from an allowance that the
+wallet contract enforces ([#1519](https://github.com/Miracle656/veil/pull/1519),
+27 November).
+
+**New,** all merged on 17 December:
+
+- **A list of who the agent may pay.** A policy contract,
+  [`contracts-v2/recipient-allowlist-policy`](contracts-v2/recipient-allowlist-policy):
+  the agent's key may pay only the addresses on its list, and only the owner's
+  passkey can change the list ([#1597](https://github.com/Miracle656/veil/pull/1597)).
+- **A screen to set it up.** [`/agent-limits`](frontend/wallet/app/agent-limits),
+  opened with Agent limits in the DeFi panel, gives an agent its own key,
+  with a daily limit and a list of shops
+  ([#1610](https://github.com/Miracle656/veil/pull/1610)).
+- **Buying over x402.** The agent buys from each shop's paid API, signing with
+  its own key, with no prompt. The reference x402 facilitator can't settle a
+  payment from a smart account that pays under an allowance, so Veil runs its
+  own, and Veil's fee payer pays the fees
+  ([#1612](https://github.com/Miracle656/veil/pull/1612),
+  [X402_FACILITATOR.md](docs/X402_FACILITATOR.md)).
+- **An assistant that shops with the key.** Veil's assistant, running on Claude,
+  turns a request in words, such as "get me lunch and something to read", into
+  purchases, which the page pays with the agent's key. The key stays in the
+  browser. Claude isn't told the limit or the list, so every refusal comes from
+  the chain ([#1613](https://github.com/Miracle656/veil/pull/1613),
+  [AGENT_ASSISTANT.md](docs/AGENT_ASSISTANT.md)).
+
+**Try it.** On `/agent-limits`, make a test wallet, give the agent its key with
+a limit and one shop, and have it buy. A shop that isn't on the list, or a
+purchase over the limit, is refused by the wallet contract. Add the shop with
+your passkey, and the agent can buy there. Without Veil's fee payer, choose "Pays
+directly": the test wallet's own account pays. "Ask Veil's assistant to shop" needs
+`ANTHROPIC_API_KEY`; see [How to run](#how-to-run).
+
+**Proof.**
+
+- The policy contract,
+  [`CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC`](https://stellar.expert/explorer/testnet/contract/CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC),
+  deployed on 15 December in
+  [`c92d0e4875297a57c3d3cffb815e6f4ed1c9b0eb4f1845497d636de7a8369e29`](https://stellar.expert/explorer/testnet/tx/c92d0e4875297a57c3d3cffb815e6f4ed1c9b0eb4f1845497d636de7a8369e29).
+- A purchase over x402, 1 XLM to a shop, settled by Veil's facilitator:
+  [`26370144fb936b2b57472d1494d9b2272b69d39bfc04b8800876b8a03cc45057`](https://stellar.expert/explorer/testnet/tx/26370144fb936b2b57472d1494d9b2272b69d39bfc04b8800876b8a03cc45057).
+- A purchase Claude chose, 1 XLM to a shop:
+  [`bf727d5b8159057c3d82c173bf60048143540806783d47f271596401b6566f6b`](https://stellar.expert/explorer/testnet/tx/bf727d5b8159057c3d82c173bf60048143540806783d47f271596401b6566f6b).
+- Every step of each run, refusals included, with its transaction:
+  [ADR 0009](docs/adr/0009-recipient-allowlist.md) (under "Through the screen
+  on testnet"), [X402_FACILITATOR.md](docs/X402_FACILITATOR.md) and
+  [AGENT_ASSISTANT.md](docs/AGENT_ASSISTANT.md).
+
+**Code.** [`lib/v2/agentLimits.ts`](frontend/wallet/lib/v2/agentLimits.ts),
+[`lib/x402Facilitator.ts`](frontend/wallet/lib/x402Facilitator.ts),
+[`lib/agentAssistant.ts`](frontend/wallet/lib/agentAssistant.ts) and
+[`app/api/agent-limits/assistant`](frontend/wallet/app/api/agent-limits/assistant).
+
+**Not done.** MPP, the screen on Android, and mainnet. Veil's main chat
+assistant doesn't hold such a key; only this screen's assistant does.
+
+### Deposit addresses
+
+Give each customer or invoice an address of its own, and see which one was paid.
+Since Protocol 30 a contract can have 2^64 addresses (W…, CAP-84), and a Veil
+wallet is a contract. So the "one contract" here is **the person's own wallet**: the
+money lands in it, and nothing is deployed. One shared Veil contract would make
+Veil hold other people's money, so we did not build that.
+
+**A wallet that the Android app set up** gets the same thing on its spending account (M…,
+CAP-27), because this website cannot move money out of that wallet's contract. The page
+decides which kind it is, and what an M address is paid can be used at once.
+
+**No wallet?** Open [this pay page](https://app.useveilapp.xyz/pay/WBHAKQDDK3FBOHL7BUK7QNGCUOOASQBZZVT25AAI642TP6GPZAE62QS563TXEHXCMODGK?n=testnet&asset=XLM&for=A+try+from+the+README&from=6397499)
+and press **Pay with test money**. It takes about 15 seconds. It asks for no set
+amount, so it can be paid again and again.
+
+**Try it all in a minute.** Open
+[app.useveilapp.xyz/receive/addresses](https://app.useveilapp.xyz/receive/addresses).
+
+1. Press **Try it with test money**, then **Create wallet**, and approve it with your
+   passkey. You come back to the same page. If you have a test wallet already, from
+   Perps for example, or you run Veil yourself, there is no such button: unlock or
+   create the wallet, and open the page again.
+2. Write a name, "Kemi", press **XLM**, write 5, and press **Make address**.
+3. Press **Pay page**. It is public: open its link in another browser if you like, no
+   wallet is needed. Press **Pay with test money**. After about 15 seconds it says
+   Paid, and so does the wallet, by itself.
+
+Or pay it from a Veil wallet: **Pay with Veil** on the pay page opens Send with it all
+filled in, and makes you a test wallet first if you have none. Send takes a pasted pay
+link too.
+
+Or pay it with your own key: the pay page has the Stellar CLI command filled in.
+
+**Proof.** On testnet, on 23 December, in a browser with a new wallet,
+[`CCIUJN53FOEYBGZTSEPD3NT2Y26C6IG7SGR3GSU6FJRE5P2XYNIF3YLU`](https://stellar.expert/explorer/testnet/contract/CCIUJN53FOEYBGZTSEPD3NT2Y26C6IG7SGR3GSU6FJRE5P2XYNIF3YLU):
+- 5 XLM to "Ada", with the button on the pay page, Paid 13.4 s after the press:
+  [`7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c`](https://stellar.expert/explorer/testnet/tx/7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c)
+- 2.5 USDC to "Bola", with the pay page's command in the Stellar CLI:
+  [`8456fc85428b8665a3d64694d5a504d2e973e5a7f314b18dd7884ecaba6da60b`](https://stellar.expert/explorer/testnet/tx/8456fc85428b8665a3d64694d5a504d2e973e5a7f314b18dd7884ecaba6da60b)
+- 8 of 20 XLM to "Chidi", Part paid:
+  [`89a5a9342f0544e9c7d07e32ac07288c76364affa4641b63204084b2bda009ec`](https://stellar.expert/explorer/testnet/tx/89a5a9342f0544e9c7d07e32ac07288c76364affa4641b63204084b2bda009ec)
+- 3 XLM to a number on nobody's list. It is in the wallet, and has no name:
+  [`a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc`](https://stellar.expert/explorer/testnet/tx/a75a307f53d1834471ac85442806d39fc2868a50532318d55a6fc3371cf859fc)
+- From Veil's own Send, to another new wallet: 5 XLM to "Kemi", from the pay link and
+  a wallet made on the way, [`b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7`](https://stellar.expert/explorer/testnet/tx/b3c763134bb93bee26f99e48f825a65227f7aa1ad8f86e01f1407333c5c88db7),
+  and 2.5 USDC to "Bola", from the pasted link,
+  [`6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07`](https://stellar.expert/explorer/testnet/tx/6f9e5666067080c320ccbaaccb0cbcaf55f92dc92deefb55f83284c186d05b07)
+
+Horizon names the address that was paid, with no part of Veil in between:
+
+```bash
+curl -s https://horizon-testnet.stellar.org/transactions/7cb86638a23a1a4fb62b6fc376ebc32dbd8db065930446e362528f145990ad8c/effects | grep contract_muxed
+```
+
+**Code.** [`sdk/src/muxedContract.ts`](sdk/src/muxedContract.ts),
+[`lib/muxedDeposits.ts`](frontend/wallet/lib/muxedDeposits.ts),
+[`lib/muxedPayment.ts`](frontend/wallet/lib/muxedPayment.ts),
+[`app/receive/addresses`](frontend/wallet/app/receive/addresses/page.tsx) and
+[`app/pay`](frontend/wallet/app/pay/[address]/page.tsx). The whole run, and who can pay
+such an address today: [docs/DEPOSIT_ADDRESSES.md](docs/DEPOSIT_ADDRESSES.md). Why it
+is built this way: [ADR 0014](docs/adr/0014-deposit-addresses.md).
+
+**Pull requests.** [#1715](https://github.com/Miracle656/veil/pull/1715), and
+[#1726](https://github.com/Miracle656/veil/pull/1726) for paying one from Veil's own Send.
+
+**Not done.** Mainnet. Few wallets can pay a W address yet. Veil's own Send does, on the
+test network. A match is a label: anybody can pay any address any amount. To spend what
+came in, the owner first moves it to the spending account on Home, with the passkey.
+Veil reads which address was paid from Stellar's RPC, which keeps it for about 7 days,
+so the wallet has to be opened once a week. The names are kept in one browser, and can
+be saved to a file.
+
+### A market Stellar lacks: perps
+
+Perps already run on Stellar: [Zenex](https://zenex-docs.pages.dev/) has an
+XLM-USD market on mainnet, and testnet projects such as Polaris have them too.
+So this is not a market Stellar lacks. We built it because the
+[price guard](#price-guard) needed a market to price. What is new is the
+pricing and the wallet: every trade uses a price that three oracles agree on,
+and it trades from a passkey wallet, with no seed phrase and one passkey
+confirmation per trade.
+
+[`/perps`](frontend/wallet/app/perps/page.tsx), opened with Perps in the DeFi
+panel, lets you go long or short on XLM, BTC or ETH in US dollars, from 1x to
+10x, with test USDC as collateral. A contract,
+[`contracts-defi/perps`](contracts-defi/perps/src/lib.rs), holds the money, one
+contract per market, each on testnet. Traders trade against each market's pool,
+which Veil funded with 300 test USDC. The guard prices every open, close and
+liquidation; when it has no agreed price, nothing trades. A trade costs 0.10%
+to open and again to close, and 0.03% a day while it is open. When a
+position's value falls to 1% of its size (2% on BTC, 3% on ETH), anyone can
+liquidate it. The contract has no admin and cannot be
+upgraded. Its design and limits are in [ADR 0011](docs/adr/0011-perps.md).
+
+**Try it.** Open [`/perps`](https://app.useveilapp.xyz/perps) on the live site and
+press "Try it with test money", or [run the wallet](#how-to-run), which starts on
+testnet. Make a wallet with your passkey, and you are back on Perps. "Get 10 test USDC" buys test USDC on the testnet
+exchange with your spending account's test XLM. Then open a position and close
+it; each asks for your passkey, and the screen links each transaction. The
+markets can be read from the terminal, for free:
+
+```bash
+stellar contract invoke --network testnet --source judge \
+  --id CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26 -- market   # XLM
+stellar contract invoke --network testnet --source judge \
+  --id CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC -- market   # BTC
+stellar contract invoke --network testnet --source judge \
+  --id CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR -- market   # ETH
+```
+
+Each prints the pool, what the pool holds back for open positions, the settings,
+and the guard's price of the market's asset, with 14 decimals.
+
+**Proof.**
+- The XLM market, [`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`](https://stellar.expert/explorer/testnet/contract/CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26),
+  deployed on 17 December in
+  [`9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d`](https://stellar.expert/explorer/testnet/tx/9db95bd5e633b5557fdae3fdfecbbff53283ba58079e6023b170e94aa4342c4d).
+  Its pool was funded in
+  [`3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999`](https://stellar.expert/explorer/testnet/tx/3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999).
+- Through the screen, with a new passkey wallet on 17 December: a 5x long of 2
+  USDC opened in
+  [`37b17fddc93f8a41b116329fafc1b50c5056b88ec593b532374a75ba8ab75e6d`](https://stellar.expert/explorer/testnet/tx/37b17fddc93f8a41b116329fafc1b50c5056b88ec593b532374a75ba8ab75e6d)
+  and closed for 1.98 USDC in
+  [`77c852caf589604a38d79fec95cb02a09865a11d4307855d248c2fafc1de6c38`](https://stellar.expert/explorer/testnet/tx/77c852caf589604a38d79fec95cb02a09865a11d4307855d248c2fafc1de6c38);
+  a 10x short of 1 USDC opened in
+  [`116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f`](https://stellar.expert/explorer/testnet/tx/116f2f65a485af2898f92270e7d5155ee07767fcb73b401d6ed7c6a400d4148f)
+  and closed for 0.98 USDC in
+  [`60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848`](https://stellar.expert/explorer/testnet/tx/60f2e370ff57ae7108856a0e07bb1eedcdeb233c526d4ddc66931472dafe6848).
+- The BTC market, [`CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC`](https://stellar.expert/explorer/testnet/contract/CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC), and the ETH market,
+  [`CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR`](https://stellar.expert/explorer/testnet/contract/CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR),
+  deployed on 18 December in
+  [`cdbc19e3cef66d65b445aad8404d50fb4a3a153d0129695e6824b81a012d85b5`](https://stellar.expert/explorer/testnet/tx/cdbc19e3cef66d65b445aad8404d50fb4a3a153d0129695e6824b81a012d85b5)
+  and
+  [`f0bd2695c690b01ecfa2dd75c4e860b05461ab88cf7f97d9b62a9d160735384d`](https://stellar.expert/explorer/testnet/tx/f0bd2695c690b01ecfa2dd75c4e860b05461ab88cf7f97d9b62a9d160735384d),
+  are priced by guard 0.3.0. Their pools were funded with 300 test USDC each in
+  [`0609931cc83c09becbe7617810555f94ff4e8856ba598e30d352cea7c2a62ea2`](https://stellar.expert/explorer/testnet/tx/0609931cc83c09becbe7617810555f94ff4e8856ba598e30d352cea7c2a62ea2)
+  and
+  [`2d090d6576eaa51025ec66924298d396cf609685e95f14059e7c57787c1d6d1f`](https://stellar.expert/explorer/testnet/tx/2d090d6576eaa51025ec66924298d396cf609685e95f14059e7c57787c1d6d1f).
+- From the terminal on 18 December: on BTC, a 5x long of 5 USDC opened in
+  [`ff1616b7fce01bbeea8ead45a0ebdf8d97674698635461a4a55c54d5c65b11a6`](https://stellar.expert/explorer/testnet/tx/ff1616b7fce01bbeea8ead45a0ebdf8d97674698635461a4a55c54d5c65b11a6)
+  and closed for 4.95 USDC in
+  [`a6d7918bcb74b5f0ffa888e2019252adebc46f6eff21f87163a8f51b4f878c6f`](https://stellar.expert/explorer/testnet/tx/a6d7918bcb74b5f0ffa888e2019252adebc46f6eff21f87163a8f51b4f878c6f);
+  on ETH, a 5x short of 5 USDC opened in
+  [`4c62e751f9bee712aedcbf638e201ea4d9d0d99241ca43a1b0baea68f2a71dae`](https://stellar.expert/explorer/testnet/tx/4c62e751f9bee712aedcbf638e201ea4d9d0d99241ca43a1b0baea68f2a71dae)
+  and closed for 4.95 USDC in
+  [`9b2894fb3d07a0fd461a245ae159023da4b2e3a843ada36590f07d76a7739161`](https://stellar.expert/explorer/testnet/tx/9b2894fb3d07a0fd461a245ae159023da4b2e3a843ada36590f07d76a7739161).
+- `cargo test` in `contracts-defi/` runs the market's 30 tests. One is a random
+  walk of 300 trades and price moves that checks after every step that the
+  books balance and the pool can pay every open position.
+
+**Code.** [`contracts-defi/perps`](contracts-defi/perps/src/lib.rs),
+[`lib/perps.ts`](frontend/wallet/lib/perps.ts) and
+[`app/perps`](frontend/wallet/app/perps/page.tsx).
+
+**Pull requests.** [#1616](https://github.com/Miracle656/veil/pull/1616),
+[#1622](https://github.com/Miracle656/veil/pull/1622) for the BTC and ETH markets, and
+[#1623](https://github.com/Miracle656/veil/pull/1623) for them on the screen.
+
+**Not done.** Mainnet. No closing part of a position,
+no funding payments between longs and shorts, no shares for people who add to
+the pool, and no bot that liquidates. Prices can be minutes old, which a real
+market would have to deal with ([ADR 0011](docs/adr/0011-perps.md#what-it-does-not-do)).
+Not audited.
+
+### Quantum-safe account: not entered
+
+Veil's v2 wallet already verified ML-DSA-65 signatures, alongside the passkey,
+before the hackathon ([#1571](https://github.com/Miracle656/veil/pull/1571),
+8 December). The fee payer and the agent's key above run on that wallet, but we
+don't enter this idea.
+
+### Not started
+
+Checkout for the CLI, Put tokenized assets to work, Agent payments dashboard,
+Confidential token wallet, One update whole fleet, and the other two Wild ideas.
+
+## How to run
+
+The quickest way is the live site, with nothing to install: see "Try it, on the
+live site" under [Built for Full Orbit](#built-for-full-orbit). To run the wallet
+yourself, with every testnet page working, you need Node.js 20.9 or later and
+Chrome. The contract checks also need
+[Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli) 30 and
+Rust.
+
+```bash
+git clone https://github.com/Miracle656/veil.git
+cd veil/frontend/wallet
+npm install
+npm run setup:testnet
+npm run dev
+```
+
+Then open http://localhost:3000. The wallet starts on testnet.
+
+`npm run setup:testnet` makes two throwaway testnet accounts, funds each with
+Friendbot, and writes their secret keys to `frontend/wallet/.env.local`, which
+git ignores. It never replaces a key that is already set, and it prints no
+secret. These are the only settings the pages above need on testnet:
+
+| Variable | Set by | What it does | Without it |
+|---|---|---|---|
+| `V2_RELAYER_SECRET_KEY` | `setup:testnet` | Veil's fee payer: pays v2 wallets' fees on `/v2-test` and `/agent-limits`, and the fees of Veil's x402 facilitator | `/api/v2/relay` answers 503, and `/v2-test` pays from a throwaway account instead |
+| `CCTP_RELAYER_SECRET_KEY` | `setup:testnet` | Pays the Stellar fee to deliver USDC sent from Base Sepolia | Deliveries are off, and the page says so |
+| `ANTHROPIC_API_KEY` | you, if you want it | "Ask Veil's assistant to shop" on `/agent-limits` | That section says the assistant isn't set up |
+
+To check the server side, open these. Each should answer with an account
+address, not a 503:
+
+- http://localhost:3000/api/v2/relay
+- http://localhost:3000/api/x402/facilitator/supported
+- http://localhost:3000/api/cctp/deliver
+
+http://localhost:3000/api/agent-limits/assistant answers `"ready":true` once
+`ANTHROPIC_API_KEY` is set.
+
+**Passkeys.** The v2 wallet derives its second key from the passkey, through the
+WebAuthn PRF extension, so `/v2-test` and `/agent-limits` need a passkey that
+supports PRF. Step 1 of `/v2-test` checks yours. Our recorded runs used Chrome
+with a virtual passkey that supports PRF (the DevTools Protocol's
+`WebAuthn.addVirtualAuthenticator` with `hasPrf: true`).
+
+**No passkey with PRF?** The same contracts run from the terminal, with a
+software key in place of the passkey. From the repository root:
+
+```bash
+cd sdk && npm install
+VEIL_V2_FACTORY=CC3GFER4VCPVFK6E6BHJRO3WTKYFI4E2NBOUPABL47R65ST6SLPLOOIJ \
+VEIL_V2_WEBAUTHN=CCVDH26B5FAZJZ6AOLTJN3IQ73VJC4I3LXUCJIEH3MNHHEYAH4R7FXUO \
+VEIL_V2_ED25519=CCBOPMTDGUKCQLVJHOL4KVAH6PID4AYM7GZ4JLKKEEJUKTBBLJHEYNPD \
+VEIL_V2_MLDSA=CAWZUF7MHV7BFP4ALC6XE2R3BODOXHAVSHNDNKVRQFOVS7JZERYU2RBF \
+VEIL_V2_SPENDING_LIMIT=CBG7FI7SAMPTGHHDPELVBXX5WGKABBOGVFUZIQPMGIX5U3UXRMIN6WG6 \
+VEIL_V2_RECIPIENT_ALLOWLIST=CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC \
+npm run v2:e2e
+```
+
+It creates wallets, an allowance and a list of recipients on testnet, funds
+them with Friendbot, and prints a report that ends in `OK`. Its
+`recipientList` block shows `unlistedRefused: true` and `selfAddRefused: true`:
+the agent's key couldn't pay an address off its list, or add one to it.
+
+**The live site.** The same pages are deployed at
+[app.useveilapp.xyz](https://app.useveilapp.xyz). "Try it with test money", or the
+network switch in Settings, takes you to testnet. The steps where Veil pays fees
+work there only when https://app.useveilapp.xyz/api/v2/relay answers with an
+address. If it answers 503, `/v2-test` and "Pays directly" on `/agent-limits`
+still work, paid by a throwaway test account. For the rest, run the wallet
+locally as above.
+
+### Tests
+
+Each line starts from the repository root.
+
+```bash
+cd frontend/wallet && npm run typecheck && npm test   # the web wallet
+cd contracts-defi && cargo test                       # the price guard and the perps market
+cd contracts-v2 && stellar contract build && cargo test   # the v2 contracts; the tests load the built wasm
+cd contracts && cargo test --workspace                # the v1 contracts
+```
+
+CI runs the web wallet's and the v1 contracts' tests on every pull request to
+`main`, and the DeFi contracts' on every change to them. The v2 contracts' tests
+run locally only, for now.
+
+## Testnet contracts and accounts
+
+| What | Address | Since |
+|---|---|---|
+| Price guard 0.4.0, named in the Registry | [`CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M`](https://stellar.expert/explorer/testnet/contract/CAPZZTJ7X76JX4MOBT64UROAM4G4T5MASW33EBOWUP4OMYR7AL4PGR4M) | 19 Dec, new |
+| Perps market, BTC/USD | [`CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC`](https://stellar.expert/explorer/testnet/contract/CB4HQA33YHLCW57ELDOY6X2UJ7OXOYEVKUQLAA7BRYGIESWRF57SZYHC) | 18 Dec, new |
+| Perps market, ETH/USD | [`CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR`](https://stellar.expert/explorer/testnet/contract/CASV6TODLODPBEQQ2HUSG272YJ2M7GFXHQMWATRKQIDOBOZQXNLIC2HR) | 18 Dec, new |
+| Price guard 0.3.0, read by the BTC and ETH markets | [`CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55`](https://stellar.expert/explorer/testnet/contract/CANIGO3GGLPI2M4QKTLII65ZDZUM2VNQY2XXANZBRFGNHVCGXL2U5C55) | 18 Dec, new |
+| Perps market, XLM/USD | [`CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26`](https://stellar.expert/explorer/testnet/contract/CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26) | 17 Dec, new |
+| Price guard 0.2.0, read by the XLM market | [`CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD`](https://stellar.expert/explorer/testnet/contract/CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD) | 17 Dec, new |
+| Price guard, first deployment | [`CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5`](https://stellar.expert/explorer/testnet/contract/CDZZ23UU32XXYBBHALJFZ2DVNLMDJ4XFNMTNROXNYTOYYR75KO7NIGC5) | 16 Dec, new |
+| Recipient allowlist policy | [`CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC`](https://stellar.expert/explorer/testnet/contract/CCPLZA6467XVIBGTDUYOML7C7ADGOEZYPSOIH45ZO5M7WER66M5RDGSC) | 15 Dec, new |
+| Veil's fee payer for v2 wallets | [`GAFKJMDQKILSZXEPPGEIYRV4ZX6HJ6VGNSTB4GN4GFFJLULWXZNBQKGV`](https://stellar.expert/explorer/testnet/account/GAFKJMDQKILSZXEPPGEIYRV4ZX6HJ6VGNSTB4GN4GFFJLULWXZNBQKGV) | 16 Dec, new |
+| Veil's account for CCTP deliveries | [`GBUJ3VEVGKXFRZ6RXKFMU3D2EJHJ7YE4XXUEIWBXDEHPC7P2XEOO5OLH`](https://stellar.expert/explorer/testnet/account/GBUJ3VEVGKXFRZ6RXKFMU3D2EJHJ7YE4XXUEIWBXDEHPC7P2XEOO5OLH) | 16 Dec, new |
+| v2 wallet factory | [`CC3GFER4VCPVFK6E6BHJRO3WTKYFI4E2NBOUPABL47R65ST6SLPLOOIJ`](https://stellar.expert/explorer/testnet/contract/CC3GFER4VCPVFK6E6BHJRO3WTKYFI4E2NBOUPABL47R65ST6SLPLOOIJ) | 8 Dec, before |
+| WebAuthn verifier | [`CCVDH26B5FAZJZ6AOLTJN3IQ73VJC4I3LXUCJIEH3MNHHEYAH4R7FXUO`](https://stellar.expert/explorer/testnet/contract/CCVDH26B5FAZJZ6AOLTJN3IQ73VJC4I3LXUCJIEH3MNHHEYAH4R7FXUO) | 8 Dec, before |
+| Ed25519 verifier | [`CCBOPMTDGUKCQLVJHOL4KVAH6PID4AYM7GZ4JLKKEEJUKTBBLJHEYNPD`](https://stellar.expert/explorer/testnet/contract/CCBOPMTDGUKCQLVJHOL4KVAH6PID4AYM7GZ4JLKKEEJUKTBBLJHEYNPD) | 8 Dec, before |
+| ML-DSA-65 verifier | [`CAWZUF7MHV7BFP4ALC6XE2R3BODOXHAVSHNDNKVRQFOVS7JZERYU2RBF`](https://stellar.expert/explorer/testnet/contract/CAWZUF7MHV7BFP4ALC6XE2R3BODOXHAVSHNDNKVRQFOVS7JZERYU2RBF) | 8 Dec, before |
+| Spending limit policy | [`CBG7FI7SAMPTGHHDPELVBXX5WGKABBOGVFUZIQPMGIX5U3UXRMIN6WG6`](https://stellar.expert/explorer/testnet/contract/CBG7FI7SAMPTGHHDPELVBXX5WGKABBOGVFUZIQPMGIX5U3UXRMIN6WG6) | 9 Dec, before |
+
+The records are [`contracts-v2/deployments.json`](contracts-v2/deployments.json)
+and [`contracts-defi/deployments.json`](contracts-defi/deployments.json).
+
+## Before the hackathon
+
+Veil was a working wallet before 14 December 2026. None of this is part of the
+entry.
+
+- **The v1 wallet.** Passkey smart-wallet contracts ([`contracts/`](contracts)),
+  the web wallet, the Android app and a TypeScript SDK ([SDK.md](docs/SDK.md)),
+  live on Stellar mainnet. How they fit together is in
+  [V1_OVERVIEW.md](docs/V1_OVERVIEW.md).
+- **Services.** Lens, a price feed behind x402;
+  [Wraith](https://github.com/gloam-labs/wraith), an indexer for incoming
+  Soroban transfers; and Veil's chat assistant ([`packages/agent`](packages/agent)).
+- **The v2 wallet, on testnet.** OpenZeppelin smart accounts with a passkey and
+  an ML-DSA-65 key ([#1571](https://github.com/Miracle656/veil/pull/1571),
+  8 December), allowances with a spending limit
+  ([#1573](https://github.com/Miracle656/veil/pull/1573), 9 December), and
+  `/v2-test` ([#1575](https://github.com/Miracle656/veil/pull/1575), 9 December).
+- **x402.** Paying x402 APIs from the wallet, with `/pay-per-use` in USDC
+  ([#1530](https://github.com/Miracle656/veil/pull/1530) and
+  [#1531](https://github.com/Miracle656/veil/pull/1531), 29 November), and the
+  assistant's allowance ([#1519](https://github.com/Miracle656/veil/pull/1519),
+  27 November).
+
+Also merged during the hackathon, but not part of any idea: Next.js security
+upgrades, a design pass and a test fix (#1591, #1592 and #1594 to #1596), and two small fixes on
+the Android branch (#1600 and #1601).
+
+### Live on Stellar mainnet
+
+Veil's v1 contracts are deployed and transacting on mainnet, and the price
+guard and the [deposits from Base](docs/CCTP_DEPOSIT.md#mainnet) built for Full
+Orbit run there too. [Yield](docs/YIELD_ROUTER.md#mainnet) is built for mainnet
+and closed to the public there for now. Neither Yield nor the deposits add a
+contract of Veil's.
 
 | | |
 | --- | --- |
 | Factory contract | [`CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK`](https://stellar.expert/explorer/public/contract/CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK) |
-| Passkey-authorized payment | [`626e110b61b709afb2d85c14517e7678b95b07e4d49c34a6caff8ee51148ebcc`](https://stellar.expert/explorer/public/tx/626e110b61b709afb2d85c14517e7678b95b07e4d49c34a6caff8ee51148ebcc) — a WebAuthn assertion verified on-chain by `__check_auth` |
-| Soroswap aggregator swap | [`5e29e3d8cdd27ba25f510e5dbf412e9e6592dabdf761508266a8752bfd096f4f`](https://stellar.expert/explorer/public/tx/5e29e3d8cdd27ba25f510e5dbf412e9e6592dabdf761508266a8752bfd096f4f) — 1 XLM to Circle USDC through a live third-party DEX |
-| Web wallet | [app.useveilapp.xyz](https://app.useveilapp.xyz) — passkeys bound to an owned domain, not a preview host |
+| Passkey-authorized payment | [`626e110b61b709afb2d85c14517e7678b95b07e4d49c34a6caff8ee51148ebcc`](https://stellar.expert/explorer/public/tx/626e110b61b709afb2d85c14517e7678b95b07e4d49c34a6caff8ee51148ebcc): a WebAuthn assertion verified on chain by `__check_auth` |
+| Soroswap aggregator swap | [`5e29e3d8cdd27ba25f510e5dbf412e9e6592dabdf761508266a8752bfd096f4f`](https://stellar.expert/explorer/public/tx/5e29e3d8cdd27ba25f510e5dbf412e9e6592dabdf761508266a8752bfd096f4f): 1 XLM to Circle USDC through a live third-party DEX |
+| Web wallet | [app.useveilapp.xyz](https://app.useveilapp.xyz): passkeys bound to an owned domain |
+| Price guard 0.4.0, from Full Orbit | [`CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ`](https://stellar.expert/explorer/public/contract/CAL4YMA6R5H5BJDJEKESMOW3TYNH2AJRCEV3OHUBYOCW2YQ26YGJIOBJ): named `veil-price-guard` in the Stellar Registry, checked by `contracts-defi/scripts/verify.sh mainnet` ([Name it and prove it](#name-it-and-prove-it)) |
 
-The first of those is the claim that matters: a payment on mainnet whose only
-authorization was a device biometric. No seed phrase, no exported key — the
-contract verified the challenge binding and the P-256 signature itself, in
-`__check_auth`, before the transfer moved.
-
-### Verify it yourself
-
-The deployed bytecode matches this repository byte for byte, and you do not have
-to take that on faith. `contracts/expected-hashes.json` records the SHA-256 of
-each artifact from a reproducible Docker build (`rust:1.85.0-bookworm`), and the
-same hash is readable from the ledger:
+The deployed bytecode matches this repository byte for byte.
+`contracts/expected-hashes.json` records the SHA-256 of each artifact from a
+reproducible Docker build (`rust:1.85.0-bookworm`), and the same hash can be
+read from the ledger:
 
 ```bash
-# 1. Pull the bytecode that is actually running on mainnet, and hash it.
+# 1. Pull the bytecode running on mainnet, and hash it.
 #    Mainnet has no free public Soroban RPC, so name a provider explicitly.
 stellar contract fetch \
   --id CCZ3JLRESNLDADGXWNEH4YQ4NXUUAHRJNCWZHYG6QB4KTDYHOH6OQ7BK \
   --rpc-url https://mainnet.sorobanrpc.com \
   --network-passphrase "Public Global Stellar Network ; September 2015" \
   --out-file factory.wasm
-
 sha256sum factory.wasm
 # 3a6756d28de795177be28c2359347e57ea4c244cbe609b86facec00ef1abb853
 
@@ -51,562 +801,38 @@ git checkout ccebd01a9b71c9857e6cd1e05dbdf6d45ea38ba2
 Both produce `3a6756d28de795177be28c2359347e57ea4c244cbe609b86facec00ef1abb853`.
 The wallet contract the factory deploys verifies the same way, as
 `b485f817469402ba4ccc24ea30077308f69589cbe0897db49087b15f58659ea5`.
-
-Deployed contracts cannot be upgraded, so once contract changes land, `main`
-builds different hashes from the ones on mainnet. `contracts/expected-hashes.json`
-tracks the current build (checked on every PR); `contracts/deployments.json`
-records what is actually deployed and the commit that built it. To check the
-ledger against that record in one step:
-
-```bash
-npm ci && npm run verify:deployed
-```
-
-It reads the factory's executable hash, re-hashes the bytecode stored on chain,
-reads the wallet WASM hash the factory deploys from, and checks both against
-`expected-hashes.json` at the deployed commit. A weekly workflow
+`npm ci && npm run verify:deployed`, from the repository root, checks the ledger
+against `contracts/deployments.json` in one step, and a weekly workflow
 (`.github/workflows/deployed-hashes.yml`) runs the same check.
 
-A source-verified contract is the difference between "here is our code" and
-"here is the code that is running."
+Mainnet activity so far is our own verification transactions, not users. The
+contracts, the web wallet and the mobile app are real and working; the traction
+is not there yet.
 
-### What is and isn't live
-
-Being honest about the stage, because a deployed contract is not the same as a
-used one: **mainnet activity so far is our own verification transactions, not
-users.** The contracts, the web wallet and the mobile app are real and working;
-the traction is not there yet. Testnet remains the default for development —
-flip `NEXT_PUBLIC_NETWORK=mainnet` to point the wallet at production.
-
-## How it works
-
-Veil combines WebAuthn (the browser passkey standard) with a Soroban custom account contract. When a user registers, a P-256 keypair is created on their device and the public key is stored in the wallet contract. To authorize a transaction, the user's device signs the Soroban authorization payload with their passkey. The contract verifies the full WebAuthn assertion on-chain — including the challenge binding and the ECDSA signature — before approving any action.
+## Repository map
 
 ```
-User device                        Stellar network
-──────────────────────────────     ─────────────────────────────
-1. register()
-   └─ WebAuthn credential create
-   └─ extract P-256 public key ──► deploy wallet contract
-                                        └─ store public key
-
-2. signAuthEntry(payload)
-   └─ WebAuthn assertion
-   └─ DER → raw sig conversion
-   └─ return {pubkey, authData,
-      clientDataJSON, sig}    ────► __check_auth()
-                                        └─ verify challenge in clientDataJSON == payload
-                                        └─ compute SHA256(authData || SHA256(clientDataJSON))
-                                        └─ verify P-256 ECDSA signature
-                                        └─ approve / reject
+contracts/          the v1 wallet and factory (Soroban, Rust), on mainnet
+contracts-v2/       the v2 wallet: OpenZeppelin smart account, verifiers, spending limit, recipient list (testnet)
+contracts-defi/     the price guard and the perps market (testnet)
+frontend/wallet/    the web wallet (Next.js); every page named above lives here
+frontend/mobile/    the mobile app (Expo); Android
+frontend/website/   useveilapp.xyz
+frontend/docs/      docs.useveilapp.xyz
+sdk/                invisible-wallet-sdk, the TypeScript SDK (docs/SDK.md)
+packages/agent/     Veil's chat assistant
+docs/               one document per feature, and design records in docs/adr/
+examples/           starter apps for the SDK
 ```
 
-## Architecture
-
-```mermaid
-graph TD
-    subgraph Browser["Browser (WebAuthn)"]
-        UA["User Agent\n(Face ID / Fingerprint)"]
-        SDK["invisible-wallet-sdk\n(React hook / Vue composable)"]
-    end
-
-    subgraph Wallet["Veil Wallet PWA (Next.js)"]
-        UI["Dashboard / Send / Swap UI"]
-        FP["Fee-Payer G… account\n(HKDF-derived from passkey)"]
-    end
-
-    subgraph Stellar["Stellar Network (Soroban)"]
-        CONTRACT["Smart Wallet Contract C…\n(__check_auth: P-256 ECDSA verify)"]
-        FACTORY["Factory Contract\n(deploy wallet instances)"]
-        SAC["Native XLM SAC\n(token balances)"]
-    end
-
-    subgraph Services["Backend Services"]
-        LENS["Lens\nPrice oracle (x402 gated)\nGET /price/:assetA/:assetB"]
-        WRAITH["Wraith\nSAC event indexer\nGET /transfers/:address"]
-        AGENT["Veil AI Agent\n(Claude + WebSocket)"]
-        PG[("Postgres")]
-    end
-
-    UA -->|"biometric gesture"| SDK
-    SDK -->|"passkey credential"| UA
-    SDK -->|"WebAuthn signature Vec[5]"| CONTRACT
-    UI -->|"sign envelope"| FP
-    FP -->|"submit tx"| CONTRACT
-    CONTRACT -->|"deploy"| FACTORY
-    CONTRACT -->|"balance query"| SAC
-
-    UI -->|"price fetch"| LENS
-    UI -->|"transfer history"| WRAITH
-    UI -->|"chat / approve tx"| AGENT
-    AGENT -->|"get_price"| LENS
-    AGENT -->|"get_balance"| SAC
-    LENS --- PG
-    WRAITH --- PG
-```
-
-> See [docs/adr/0001-two-account-model.md](docs/adr/0001-two-account-model.md) for the design rationale behind the `C…` + `G…` two-account model.
-> See [docs/adr/0002-webauthn-signature-verification.md](docs/adr/0002-webauthn-signature-verification.md) for the full WebAuthn on-chain verification pipeline.
-
-## Project structure
-
-```
-veil/
-├── contracts/
-│   ├── invisible_wallet/          # Soroban smart contract (Rust)
-│   │   ├── src/
-│   │   │   ├── lib.rs             # Contract entry points + __check_auth
-│   │   │   ├── auth.rs            # WebAuthn ES256 verification logic
-│   │   │   └── storage.rs         # Signer and guardian storage
-│   │   └── Cargo.toml
-│   └── factory/                   # Factory contract — deploys wallet instances
-│       ├── src/
-│       │   ├── lib.rs             # init(wasm_hash) + deploy(pubkey, rp_id, origin)
-│       │   ├── storage.rs         # WasmHash/Admin (instance) + Deployed(salt) markers (persistent)
-│       │   └── validation.rs      # P-256 public key validation
-│       └── Cargo.toml
-├── sdk/
-│   ├── src/
-│   │   ├── core.ts                # Framework-agnostic wallet core — register, deploy, login, signAuthEntry, sendPayment, addSigner, removeSigner, setGuardian, initiateRecovery, completeRecovery
-│   │   ├── useInvisibleWallet.ts  # React hook — binds the core to useSyncExternalStore
-│   │   ├── vue/                   # Vue 3 composable — binds the same core to refs (invisible-wallet-sdk/vue)
-│   │   ├── angular/               # Angular DI service + provideVeil — standalone-compatible (invisible-wallet-sdk/angular)
-│   │   ├── webauthn.ts            # WebAuthn provider interface + web/browser implementation
-│   │   ├── webauthn.native.ts     # React Native implementation (react-native-passkeys) — Metro auto-resolves
-│   │   ├── utils.ts               # Crypto utilities (DER→raw, pubkey extraction, SHA256, computeWalletAddress)
-│   │   └── index.ts               # Package exports
-│   └── package.json
-├── packages/
-│   └── agent/                     # Veil AI Agent (Node.js / TypeScript)
-│       └── src/
-│           ├── agent.ts           # Claude tool-use loop (get_price, get_balance, build_swap, build_payment, request_user_approval)
-│           ├── server.ts          # Express + WebSocket server — handles chat messages, conversation history
-│           ├── txBuilder.ts       # Builds unsigned Stellar XDR transactions (swap, payment)
-│           └── x402Client.ts      # x402 micropayment client — auto-pays Lens price endpoint calls
-└── frontend/
-    ├── website/                   # Next.js 14 marketing site (useveilapp.xyz)
-    │   └── app/
-    │       ├── page.tsx           # Homepage — Hero, HowItWorks, WhyVeil, DevQuickstart
-    │       └── products/          # /products listing + /wallet /lens /wraith /agent detail pages
-    ├── docs/                      # Nextra 3 documentation (docs.useveilapp.xyz)
-    └── wallet/                    # Veil wallet app (Next.js 14, app.useveilapp.xyz)
-        ├── app/
-        │   ├── dashboard/         # Balance, all token assets with logos, activity feed + filters (All/Transfers/Swaps)
-        │   ├── send/              # Send XLM or tokens — passkey-gated
-        │   ├── swap/              # SDEX path payment swap — passkey-gated
-        │   ├── agent/             # AI chat UI — WebSocket to Agent server
-        │   ├── token/[code]/      # Individual token page: sparkline chart, balance, filtered txn history, actions
-        │   ├── contacts/          # Address book
-        │   ├── settings/          # App settings
-        │   ├── recover/           # Guardian recovery flow
-        │   └── lock/              # Inactivity lock screen — biometric re-auth
-        ├── components/            # VeilLogo, TxDetailSheet, ContactPicker, QrScanner
-        ├── hooks/                 # useInactivityLock
-        └── lib/                   # txState.ts (mid-tx lock guard), passkeyAuth.ts (shared biometric gate)
-```
-
-## Services
-
-| Service    | Description                                               | Deployed                           |
-| ---------- | --------------------------------------------------------- | ---------------------------------- |
-| **Lens**   | Price oracle — SDEX + AMM prices, x402 micropayment gated | <https://lens-ldtu.onrender.com>   |
-| **Wraith** | SAC event indexer — transfer history for Soroban wallets  | <https://wraith-0jo1.onrender.com> |
-| **Agent**  | Claude AI agent — chat, swap, payments, balance queries   | <https://veil-agent.onrender.com>  |
-
-### Lens (unified\_price\_api)
-
-Fastify/Prisma/Postgres oracle that ingests SDEX trades and AMM pool snapshots from Stellar. Exposes `GET /price/:assetA/:assetB` gated behind x402 micropayments (auto-paid by the agent). Deployed on Render, data stored in Supabase PostgreSQL.
-
-### Wraith
-
-Express/Prisma/Postgres indexer for Stellar Soroban contract events. Fills the Horizon gap for incoming SAC token transfers that classic payment endpoints miss.
-
-Key endpoint: `GET /transfers/address/:address?direction=incoming|outgoing|both&limit=N`
-
-Additional endpoints: `GET /summary/:address`, `GET /transfers/address/:address` with `fromDate`/`toDate`/`eventType` filters.
-
-### Agent (packages/agent)
-
-Claude-powered AI agent embedded in the Veil wallet. Connects via WebSocket. Tools:
-
-| Tool                    | Description                                                       |
-| ----------------------- | ----------------------------------------------------------------- |
-| `get_price`             | Fetches live SDEX/AMM price via Lens (x402 auto-paid)             |
-| `get_wallet_balance`    | Fetches XLM + token balances via Horizon; issued assets are classified verified / unverified / unlisted by issuer |
-| `get_asset_info`        | Verified issuer (and clawback/freeze properties) for USDT0 / USDC |
-| `get_transfer_history`  | Fetches transfer history via Wraith + Horizon payments            |
-| `build_swap`            | Builds unsigned path payment XDR (auto-adds trustline if missing) |
-| `build_payment`         | Builds unsigned payment XDR                                       |
-| `request_user_approval` | Sends transaction to wallet UI for passkey biometric approval     |
-
-All transactions built by the agent are returned unsigned to the frontend, where the user approves with Face ID / fingerprint before the transaction is signed and submitted.
-
-## Tech stack
-
-| Layer          | Technology                                                        |
-| -------------- | ----------------------------------------------------------------- |
-| Smart contract | Rust, Soroban SDK, p256 crate (ECDSA), sha2                       |
-| Authentication | WebAuthn / FIDO2 (ES256 / P-256)                                  |
-| Client SDK     | TypeScript, React hooks, @stellar/stellar-sdk v15, Web Crypto API |
-| Wallet app     | Next.js 14 App Router, next-pwa                                   |
-| AI Agent       | Node.js, Claude claude-sonnet-4-6, Anthropic SDK, WebSocket       |
-| Price oracle   | Fastify, Prisma, Postgres (Supabase), x402 micropayments          |
-| Indexer        | Express, Prisma, Postgres (Render managed), stellar-sdk v15       |
-| Blockchain     | Stellar (Soroban smart contracts, testnet)                        |
-
-## Getting started
-
-### Prerequisites
-
-- [Rust](https://rustup.rs/) with the `wasm32-unknown-unknown` target
-- [Stellar CLI](https://developers.stellar.org/docs/tools/stellar-cli)
-- Node.js 18+
-
-### Build the contract
-
-```bash
-cd contracts/invisible_wallet
-cargo build --target wasm32-unknown-unknown --release
-```
-
-### Run contract tests
-
-```bash
-cd contracts/invisible_wallet
-cargo test
-```
-
-### Build the SDK
-
-```bash
-cd sdk
-npm install
-npm run build
-```
-
-### SDK bundle size budget
-
-The SDK's public entry points are protected by a [`size-limit`](https://github.com/ai/size-limit) budget so accidental dependency bloat is caught before it ships to integrators. CI runs `npm run size` on every push and pull request and fails the build if any entry point exceeds its limit.
-
-```bash
-cd sdk
-npm run size
-```
-
-Current budgets (brotli-compressed, includes all transitive deps):
-
-| Entry point       | Limit  |
-| ----------------- | ------ |
-| `dist/index.js`   | 230 KB |
-| `dist/vanilla.js` | 225 KB |
-
-If you legitimately need more headroom, raise the relevant `limit` in the `size-limit` block of `sdk/package.json` in the same PR that introduces the growth, and call out the increase in the PR description so reviewers can sanity-check the cause.
-
-### React Native / Expo
-
-The SDK ships a platform-split WebAuthn layer.  Metro automatically resolves
-`webauthn.native.ts` over `webauthn.ts` when bundling for iOS/Android.
-
-**Platform requirements:** iOS 16+, Android 13+ (physical device required).
-
-#### Install peer dependencies
-
-```bash
-npm install react-native-passkeys @react-native-async-storage/async-storage
-# iOS only — re-run pod install after adding the native module:
-npx pod-install
-```
-
-#### Usage
-
-```tsx
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useInvisibleWallet } from 'invisible-wallet-sdk';
-
-const wallet = useInvisibleWallet({
-  factoryAddress:    'CABC...',
-  rpcUrl:            'https://soroban-testnet.stellar.org',
-  networkPassphrase: 'Test SDF Network ; September 2015',
-  rpId:   'your-domain.com',     // required for React Native (no window.location)
-  origin: 'https://your-domain.com',
-  storage: AsyncStorage,         // replaces localStorage
-});
-```
-
-`rpId` and `origin` must match your app's associated domain
-(`apple-app-site-association` on iOS / `assetlinks.json` on Android).
-
-#### Expo example
-
-```bash
-cd examples/expo
-cp .env.example .env.local   # fill in factory address + RP details
-npm install
-npx expo run:ios              # physical device
-```
-
-See [`examples/expo/README.md`](examples/expo/README.md) for full setup instructions.
-
-#### Metro resolution
-
-The `react-native` field in `sdk/package.json` points to the TypeScript source
-so Metro can apply its `.native.ts` extension resolution:
-
-```json
-"react-native": "src/index.ts"
-```
-
-No extra Babel plugins are needed when using Expo (which handles TypeScript
-via `babel-preset-expo`) or standard `@react-native/metro-config`.
-
-### Run the agent locally
-
-```bash
-cd packages/agent
-cp .env.example .env  # fill in AGENT_KEYPAIR_SECRET, ANTHROPIC_API_KEY, ORACLE_URL, WRAITH_URL
-npm install
-npm run build
-npm start
-```
-
-The agent exposes:
-
-- `GET /health` — health check
-- `WS /` — WebSocket chat endpoint (expects `{ type: 'chat', walletAddress, feePayerAddress, message }`)
-
-## Usage
-
-### With React
-
-```tsx
-import { useInvisibleWallet } from 'invisible-wallet-sdk';
-
-function App() {
-  const wallet = useInvisibleWallet({
-    factoryAddress: FACTORY_CONTRACT_ID,
-    rpcUrl: 'https://soroban-testnet.stellar.org',
-    networkPassphrase: Networks.TESTNET,
-  });
-
-  // Register a passkey and deploy a wallet contract
-  await wallet.register('alice');
-  const { walletAddress } = await wallet.deploy();
-
-  // Sign a Soroban authorization entry
-  const sig = await wallet.signAuthEntry(signaturePayload); // Uint8Array (32 bytes)
-  // sig = { publicKey, authData, clientDataJSON, signature }
-  // Encode sig as Vec<Val> and attach to the Soroban auth entry
-
-  // Multi-signer management
-  await wallet.addSigner(newPublicKey);
-  await wallet.removeSigner(signerIndex);
-
-  // Guardian recovery
-  await wallet.setGuardian(guardianPublicKey);
-  await wallet.initiateRecovery(newPublicKey);
-  await wallet.completeRecovery(); // after 3-day timelock
-}
-```
-
-### With Vue 3
-
-```vue
-<script setup lang="ts">
-import { useInvisibleWallet } from 'invisible-wallet-sdk/vue';
-
-// Same actions as the React hook — both wrap the same framework-agnostic core.
-// State comes back as refs instead of React state.
-const { address, isPending, error, register, deploy, login, sendPayment } =
-  useInvisibleWallet({
-    factoryAddress: FACTORY_CONTRACT_ID,
-    rpcUrl: 'https://soroban-testnet.stellar.org',
-    networkPassphrase: Networks.TESTNET,
-  });
-</script>
-
-<template>
-  <p v-if="address">Wallet: {{ address }}</p>
-  <button v-else :disabled="isPending" @click="register('alice')">Create wallet</button>
-</template>
-```
-
-`vue` is an optional peer dependency, so React apps never install it — and the
-Vue entry point pulls in no React. See [`examples/vue/`](examples/vue/) for a
-Vite starter covering register, login and send, and [`examples/nuxt/`](examples/nuxt/)
-for the SSR flavour.
-
-### With Svelte
-
-```ts
-import { createWalletStore } from 'invisible-wallet-sdk/svelte';
-
-const wallet = createWalletStore({
-  factoryAddress: FACTORY_CONTRACT_ID,
-  rpcUrl: 'https://soroban-testnet.stellar.org',
-  networkPassphrase: 'Test SDF Network ; September 2015',
-});
-
-// $wallet reactively reflects { address, isDeployed, isPending, error }
-await wallet.register('alice');
-await wallet.deploy(feePayerSigner); // a TransactionSigner, see sdk/README.md
-const sig = await wallet.signAuthEntry(signaturePayload);
-await wallet.sendPayment(feePayerSigner, to, amountInStroops);
-```
-
-The store binds the same `InvisibleWalletCore` the React hook and the Vue
-composable do, so all three adapters expose an identical set of actions.
-
-See [`sdk/src/svelte`](sdk/src/svelte) for the adapter and
-[`examples/sveltekit`](examples/sveltekit) for a full register/dashboard/send
-example.
-
-### With Solid
-
-```tsx
-import { useInvisibleWallet } from 'invisible-wallet-sdk/solid';
-
-function App() {
-  const wallet = useInvisibleWallet({
-    factoryAddress: FACTORY_CONTRACT_ID,
-    rpcUrl: 'https://soroban-testnet.stellar.org',
-    networkPassphrase: 'Test SDF Network ; September 2015',
-  });
-
-  return (
-    <Show when={wallet.address()} fallback={
-      <button disabled={wallet.isPending()} onClick={() => wallet.register('alice')}>
-        Create wallet
-      </button>
-    }>
-      <p>Wallet: {wallet.address()}</p>
-    </Show>
-  );
-}
-```
-
-State arrives as Solid accessors — `wallet.address()`, `wallet.isDeployed()`,
-`wallet.isPending()`, `wallet.error()` — over the same `InvisibleWalletCore`
-the React, Vue and Svelte adapters bind, so the actions are identical across
-all four. Called inside a component it hydrates on mount and detaches on
-cleanup, which keeps it safe through a solid-start server render.
-
-See [`sdk/src/solid`](sdk/src/solid) for the adapter and
-[`examples/solid`](examples/solid) for a Vite starter covering register,
-dashboard and send.
-
-### With Angular
-
-Configure the wallet once at bootstrap with `provideVeil` — standalone-component
-compatible:
-
-```ts
-import { bootstrapApplication } from '@angular/platform-browser';
-import { provideVeil } from 'invisible-wallet-sdk/angular';
-
-bootstrapApplication(AppComponent, {
-  providers: [
-    provideVeil({
-      factoryAddress: FACTORY_CONTRACT_ID,
-      rpcUrl: 'https://soroban-testnet.stellar.org',
-      networkPassphrase: Networks.TESTNET,
-    }),
-  ],
-});
-```
-
-Components and services then inject the DI singleton:
-
-```ts
-import { Component, inject } from '@angular/core';
-import { VeilService } from 'invisible-wallet-sdk/angular';
-
-@Component({
-  standalone: true,
-  template: `
-    @if (wallet.address(); as address) {
-      <p>Wallet: {{ address }}</p>
-    } @else {
-      <button (click)="wallet.register('alice')">Create wallet</button>
-    }
-  `,
-})
-export class WalletComponent {
-  readonly wallet = inject(VeilService);
-}
-```
-
-State arrives as signals — `wallet.address()`, `wallet.isPending()`, etc. — over
-the same `InvisibleWalletCore` every other adapter binds, so the actions are
-identical across all five. Standalone apps use `provideVeil`; NgModule-based
-apps import `VeilModule.forRoot(config)`.
-
-See [`sdk/src/angular`](sdk/src/angular) for the adapter and
-[`examples/angular`](examples/angular) for a standalone starter covering
-register, login and send.
-
-### Without a framework
-
-```js
-import { createInvisibleWallet } from 'invisible-wallet-sdk/vanilla';
-
-// Initialize wallet
-const wallet = createInvisibleWallet({
-  factoryAddress: FACTORY_CONTRACT_ID,
-  rpcUrl: 'https://soroban-testnet.stellar.org',
-  networkPassphrase: 'Test SDF Network ; September 2015',
-});
-
-// Register a passkey and deploy a wallet contract
-const { walletAddress } = await wallet.register('alice');
-await wallet.deploy(feePayerSigner); // a TransactionSigner, see sdk/README.md
-
-// Sign a Soroban authorization entry
-const sig = await wallet.signAuthEntry(signaturePayload);
-
-// All methods return Promises - no React hooks or JSX required
-```
-
-## Signature format
-
-The contract's `__check_auth` expects the signature field to be a `Vec<Val>` with four elements:
-
-| Index | Type         | Description                                                                          |
-| ----- | ------------ | ------------------------------------------------------------------------------------ |
-| 0     | `BytesN<65>` | Uncompressed P-256 public key (`0x04 \|\| x \|\| y`)                                 |
-| 1     | `Bytes`      | WebAuthn `authenticatorData`                                                         |
-| 2     | `Bytes`      | WebAuthn `clientDataJSON` (must contain `base64url(signature_payload)` as challenge) |
-| 3     | `BytesN<64>` | Raw P-256 ECDSA signature (`r \|\| s`)                                               |
-
-## Roadmap
-
-- [x] Phase 1 — Contract compiles, error types, ECDSA verification, unit tests
-- [x] Phase 2 — Full WebAuthn pipeline (DER→raw, real pubkey extraction, challenge binding)
-- [x] Phase 3 — Factory contract + deterministic wallet deployment
-- [x] Phase 4 — RP ID / origin verification, testnet integration (smoke test)
-- [x] Phase 5 — Guardian recovery, multi-signer, nonce/replay protection
-- [x] Wallet app — Dashboard, send, swap, contacts, lock screen, PWA, onboarding tutorial
-- [x] Token pages — Individual asset pages with sparkline chart, filtered txn history, actions
-- [x] Lens oracle — Live SDEX + AMM prices, x402 micropayment gated
-- [x] Wraith indexer — Soroban SAC transfer history (combined endpoint PR #6 merged)
-- [x] Agent — Claude AI assistant: balance, prices, swaps, payments — all passkey-gated
-- [x] Marketing website — Products section with individual pages for all 4 products
-- [x] Mainnet — contracts deployed and source-verified; passkey-authorized payment and Soroswap swap settled on-chain
-
-## Security
-
-See the [Security docs](https://docs.useveilapp.xyz/security) and the [Threat Model](https://docs.useveilapp.xyz/threat-model) for the full STRIDE analysis, trust assumptions, and residual risks.
-
-### Verifying contract builds
-
-The Soroban contracts build reproducibly, so you can confirm a deployed contract
-hash was produced from this source. With Docker installed, run
-`scripts/reproducible-build.sh` to rebuild and compare against the committed
-`contracts/expected-hashes.json`. See [docs/reproducible-build.md](docs/reproducible-build.md).
+## More
+
+- [AGENTS.md](AGENTS.md): the same map, with the commands and conventions, for
+  coding agents.
+- [docs/adr/](docs/adr): design records, one per decision.
+- [SECURITY.md](SECURITY.md) and the
+  [contracts' threat model](docs/CONTRACTS_THREAT_MODEL.md).
 
 ## License
 
-MIT
-
-<br />
-
-Thank you
+[MIT](LICENSE)

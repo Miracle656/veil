@@ -1098,7 +1098,7 @@ export async function createWalletAndClaim(params: {
 
   // If the wallet was already created in an earlier attempt before interruption,
   // resume straight into funding & claiming without re-registering a second passkey.
-  if (await hasUsableWallet().catch(() => false)) {
+  if (await hasUsableWallet()) {
     return submitClaimWithCheckpoints({
       balanceId: params.balanceId,
       ephemeralSecret: params.ephemeralSecret,

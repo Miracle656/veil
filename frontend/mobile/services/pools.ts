@@ -1,0 +1,180 @@
+/**
+ * Stellar's own liquidity pools, for the screens. The app shows them on both
+ * networks; putting money in works on testnet (services/open.ts), taking it out on
+ * both.
+ */
+import { inclusionFee } from '../shared/lib/fees';
+import { readPoolAccount, type PoolAccount } from '../shared/lib/pools/account';
+import {
+  exactly,
+  mostIn,
+  pairFor,
+  partOf,
+  putInOutcome,
+  showAmount,
+  showLargeFiat,
+  showPrice,
+  showShare,
+  takeOutOutcome,
+  type Pair,
+  type PutInOutcome,
+} from '../shared/lib/pools/amounts';
+import { closedToDeposits, putInProblem, takeOutProblem, toPutIn, xlmForPutIn, type XlmNeeded } from '../shared/lib/pools/checks';
+import { listPools, pairName, poolPrice, poolsIn, readPools as readPoolsById, unsizedPools, verifiedPoolIds, type Pool, type Prices } from '../shared/lib/pools/list';
+import { putIntoPool, takeOutOfPool } from '../shared/lib/pools/send';
+import { forgetSentPoolTx, poolTxOutcome, sentPoolTx, type SentPoolTx } from '../shared/lib/pools/unconfirmed';
+import { parseUnits } from '../shared/lib/yield/units';
+import { act, type Ended, type Ticket, type Told } from './act';
+import { closed, mustBeOpen } from './open';
+import { reading, ready, spendingAccount } from './read';
+
+export { showAmount, showLargeFiat, showPrice, showShare };
+export type { Pair, Pool, PoolAccount, SentPoolTx };
+
+/** One pool, and what the person has in it. */
+export interface PoolNow {
+  id: string;
+  /** "XLM and USDC". */
+  name: string;
+  pool: Pool;
+  /** All it holds, in US dollars. Null when no price could be read. */
+  sizeUsd: number | null;
+  /** How many of the second token one of the first is worth in it. */
+  price: number;
+  /** What a swap pays the people in the pool: 0.003 is 0.30%. */
+  fee: number;
+  /** What the person has in it. Null for nothing, or while there is no wallet. */
+  mine: { shares: bigint; amounts: Pair; /** 0 to 1. */ part: number } | null;
+  /** Why nothing can be put in now, or null. Taking out is never closed. */
+  closed: string | null;
+}
+
+export interface PoolsNow {
+  network: Ticket['network'];
+  /** Null when there is no wallet on this phone for this network. */
+  account: string | null;
+  /** What the account has to put in. Null with no wallet. Undefined when it could not be read: say so. */
+  has: PoolAccount | null | undefined;
+  /** Largest first. */
+  pools: PoolNow[];
+  /** How many could not be read, or have no price to be judged by. Say so when it is not 0. */
+  unread: number;
+  prices: Prices;
+  /** A transaction that is not confirmed yet. Until settlePools says what became of it, nothing else is sent. */
+  waiting: SentPoolTx | null;
+}
+
+/** The pools of tokens Veil verifies, and any other that the person is in, so that they can take their money out. */
+export function readPools(): Promise<PoolsNow> {
+  return reading(async (network) => {
+    mustBeOpen('pools', network.name);
+    const account = await spendingAccount();
+    const has = account ? await readPoolAccount(account, network).catch(() => undefined) : null;
+    const held = Object.keys(has?.shares ?? {});
+    const { answers, prices } = await readPoolsById([...verifiedPoolIds(network.name), ...held], network);
+    const found = poolsIn(answers, network.name);
+    const pools = listPools(found, prices, held, network.name).map(({ pool, sizeUsd }): PoolNow => {
+      const shares = has?.shares[pool.id] ?? 0n;
+      return {
+        id: pool.id,
+        name: pairName(pool),
+        pool,
+        sizeUsd,
+        price: poolPrice(pool),
+        fee: pool.feeBp / 10_000,
+        mine: shares > 0n ? { shares, amounts: takeOutOutcome(pool, shares), part: Number(shares) / Number(pool.totalShares) } : null,
+        closed: closed('pools-put-in', network.name) ?? closedToDeposits(pool, prices, network.name),
+      };
+    });
+    const unread = Object.values(answers).filter(({ status }) => status === 'error').length + unsizedPools(found, prices, held, network.name).length;
+    return { network: network.name, account, has, pools, unread, prices, waiting: account ? sentPoolTx(account, network.name) : null };
+  });
+}
+
+export interface PutInQuote extends Ticket {
+  pool: Pool;
+  /** The most that will be taken of each, in the pool's order. */
+  most: Pair;
+  /** What the network takes for it now, and the shares it gives. */
+  outcome: PutInOutcome;
+  /** "40 XLM and 4.4578 USDC". */
+  words: string;
+  /** Fees, and what the network locks while the person is in the pool. */
+  xlm: XlmNeeded;
+}
+
+/** The most the person could put in, leaving XLM for fees and locks. */
+export function mostToPutIn(now: PoolNow, pools: PoolsNow): Pair | null {
+  return pools.has ? mostIn(now.pool, toPutIn(now.pool, pools.has, BigInt(inclusionFee()))) : null;
+}
+
+/** Both amounts from the one that was typed, or why it cannot go in. Asks no network. */
+export function quotePutIn(args: { now: PoolNow; pools: PoolsNow; side: 'a' | 'b'; typed: string }): { ok: true; quote: PutInQuote } | { ok: false; why: string; most: Pair | null } {
+  const { now, pools, side, typed } = args;
+  const no = (why: string, most: Pair | null = null) => ({ ok: false as const, why, most });
+  if (now.closed) return no(now.closed);
+  if (!pools.account) return no('Open or make a wallet first.');
+  if (!pools.has) return no('Your spending account could not be read just now. Try again in a moment.');
+  if (pools.waiting) return no(WAITING);
+  const units = parseUnits(typed);
+  if (units === null) return no('Enter an amount, with up to 7 decimals.');
+  const bid = BigInt(inclusionFee());
+  const most = pairFor(now.pool, side, units, toPutIn(now.pool, pools.has, bid));
+  const problem = putInProblem(now.pool, most, pools.has, bid);
+  if (problem) return no(problem, most);
+  const outcome = putInOutcome(now.pool, most);
+  return {
+    ok: true,
+    quote: { network: pools.network, account: pools.account, pool: now.pool, most, outcome, words: exactly(now.pool, most), xlm: xlmForPutIn(now.pool, pools.has, bid) },
+  };
+}
+
+export interface TakeOutQuote extends Ticket {
+  pool: Pool;
+  shares: bigint | 'all';
+  /** What comes back, about: the network rounds down, and the price may move by half a percent. */
+  back: Pair;
+  words: string;
+}
+
+/** What a part of the person's share gives back, typed in percent ("50"), or why it cannot be taken out. */
+export function quoteTakeOut(args: { now: PoolNow; pools: PoolsNow; percent: string }): { ok: true; quote: TakeOutQuote } | { ok: false; why: string } {
+  const { now, pools, percent } = args;
+  const no = (why: string) => ({ ok: false as const, why });
+  if (!pools.account || !pools.has) return no('Your spending account could not be read just now. Try again in a moment.');
+  if (pools.waiting) return no(WAITING);
+  const all = pools.has.shares[now.id] ?? 0n;
+  const shares = partOf(all, percent);
+  if (shares === null) return no('Choose how much to take out, up to 100%.');
+  const back = takeOutOutcome(now.pool, shares);
+  const problem = takeOutProblem(shares, back, pools.has, now.id, BigInt(inclusionFee()));
+  if (problem) return no(problem);
+  return { ok: true, quote: { network: pools.network, account: pools.account, pool: now.pool, shares: shares === all ? 'all' : shares, back, words: exactly(now.pool, back) } };
+}
+
+export const WAITING = 'Your last transaction is not confirmed yet. Wait for its answer before you send another.';
+
+/** Puts in what was quoted. Refused, with nothing sent, when the pool's price has moved since. */
+export function putIn(quote: PutInQuote, told: Told): Promise<Ended> {
+  return act(quote, told, async () => {
+    mustBeOpen('pools-put-in', quote.network);
+    return { hash: await putIntoPool(quote.pool, quote.most), value: undefined };
+  });
+}
+
+/** Takes out what was quoted. Works on both networks. */
+export function takeOut(quote: TakeOutQuote, told: Told): Promise<Ended> {
+  return act(quote, told, async () => ({ hash: await takeOutOfPool(quote.pool, quote.shares), value: undefined }));
+}
+
+/** Asks what became of the transaction that is `waiting`. 'not-yet': ask again in a few seconds. */
+export async function settlePools(ticket: Ticket): Promise<'went-through' | 'did-not' | 'not-yet' | 'nothing'> {
+  const network = await ready();
+  if (network.name !== ticket.network) return 'nothing';
+  const sent = sentPoolTx(ticket.account, ticket.network);
+  if (!sent) return 'nothing';
+  const outcome = await poolTxOutcome(sent, network);
+  if (outcome !== 'went-through' && outcome !== 'did-not') return 'not-yet';
+  forgetSentPoolTx(ticket.account, sent.hash, ticket.network);
+  return outcome;
+}

@@ -66,7 +66,8 @@ const defaultDeps: OldAddressDeps = {
       getCredentialId().catch(() => null),
       getSdkItem(SDK_KEY_ID).catch(() => null),
     ]),
-  retiredSecrets: () => getRetiredFeePayerSecrets().catch(() => []),
+  // Not read is not "not there": the check then says that it could not finish.
+  retiredSecrets: getRetiredFeePayerSecrets,
   currentIsPasskeyBuilt: async () => (await getFeePayerInfo().catch(() => null))?.source === 'prf',
   passkeySecretSeed: async (passkeyId) => {
     const evaluated = await evaluatePrf(passkeyId, FEE_PAYER_PRF_SALT);

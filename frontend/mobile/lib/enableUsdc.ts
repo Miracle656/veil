@@ -24,6 +24,7 @@ import {
   Keypair,
 } from '@stellar/stellar-sdk';
 
+import { buildInTime } from './networkTime';
 import { getNetwork, getNetworkName } from './network';
 import { getSignerSecret } from './walletStore';
 import { usdcIssuerFor } from './receiveReadiness';
@@ -121,13 +122,14 @@ export async function enableTrustline(assetCode: string): Promise<string | null>
   const xlm = Number(native?.balance ?? '0');
   if (!(xlm >= MIN_XLM_FOR_TRUSTLINE)) throw new NotEnoughXlm(xlm, kp.publicKey(), upperCode);
 
-  const tx = new TransactionBuilder(account, {
+  const tx = await buildInTime(
+    new TransactionBuilder(account, {
     fee: BASE_FEE,
     networkPassphrase: network.networkPassphrase,
   })
-    .addOperation(Operation.changeTrust({ asset }))
-    .setTimeout(60)
-    .build();
+    .addOperation(Operation.changeTrust({ asset })),
+    server,
+  );
 
   tx.sign(kp);
   const res = await server.submitTransaction(tx);
@@ -216,13 +218,14 @@ export async function removeTrustline(assetCode: string): Promise<string> {
     );
   }
 
-  const tx = new TransactionBuilder(account, {
+  const tx = await buildInTime(
+    new TransactionBuilder(account, {
     fee: BASE_FEE,
     networkPassphrase: network.networkPassphrase,
   })
-    .addOperation(Operation.changeTrust({ asset, limit: '0' }))
-    .setTimeout(60)
-    .build();
+    .addOperation(Operation.changeTrust({ asset, limit: '0' })),
+    server,
+  );
 
   tx.sign(kp);
   const res = await server.submitTransaction(tx);

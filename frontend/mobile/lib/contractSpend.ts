@@ -125,9 +125,9 @@ export async function sendAssetFromContract(
   destination: string,
   amount: string,
   asset?: SpendAsset,
+  onSending?: (sent: { hash: string; until: number | null }) => void,
 ): Promise<string> {
   const network = getNetwork();
-  const server = new SorobanRpc.Server(network.rpcUrl);
 
   const feePayer = await getFeePayerAddress();
   if (!feePayer) throw new Error('No fee-payer key on this device.');
@@ -145,7 +145,7 @@ export async function sendAssetFromContract(
     nativeToScVal(contractAddress, { type: 'address' }),
     nativeToScVal(destination, { type: 'address' }),
     nativeToScVal(toStroops(amount), { type: 'i128' }),
-  ]);
+  ], onSending);
 }
 
 /**

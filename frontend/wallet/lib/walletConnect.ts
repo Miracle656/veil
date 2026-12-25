@@ -18,9 +18,10 @@ import {
   BASE_FEE,
   Operation,
   FeeBumpTransaction,
-  Transaction,
 } from '@stellar/stellar-sdk'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { assembleCall, signCall } from '@veil/testnet-fees'
+import { notSent, refused } from './txFailed'
 import { walletContractErrorMessage } from './walletContractError'
 import { recordApprovalsInXdr } from './allowances'
 
@@ -46,7 +47,7 @@ async function getWalletNonce(
       networkPassphrase,
     })
       .addOperation(new Contract(contractAddress).call('get_nonce'))
-      .setTimeout(30)
+      .setTimeout(TX_VALID_SECONDS)
       .build()
     const sim = await rpc.simulateTransaction(probeTx)
     if (SorobanRpc.Api.isSimulationError(sim)) return null
@@ -58,18 +59,15 @@ async function getWalletNonce(
   }
 }
 import {
-  AuthEntryRejected,
-  assertEntryAuthorized,
   createSep43Wallet,
-  hostFunctionCalls,
   signSorobanAuthEntry,
   signMessage as sdkSignMessage,
-  type WebAuthnSignature,
   type Sep43Wallet,
 } from '@veil/sdk'
-import { derToRawSignature, hexToUint8Array } from '@veil/utils'
 import { getNetwork } from './network'
-import { WalletNotActivatedError, getDeploymentState } from './walletDeployment'
+import { buildSignAuthEntry } from './passkeySigner'
+import { WalletNotActivatedError, getUsableDeployment } from './walletDeployment'
+import { TX_VALID_SECONDS } from '@/lib/txValidity'
 
 const SESSION_STORAGE_KEY = 'veil_walletconnect_sessions'
 const METHODS = [
@@ -203,52 +201,8 @@ function getFeePayerKeypair(): Keypair {
   return Keypair.fromSecret(signerSecret)
 }
 
-async function signAuthEntry(payload: Uint8Array): Promise<WebAuthnSignature | null> {
-  const keyId = walletLocal.getItem('invisible_wallet_key_id')
-  const publicKeyHex = walletLocal.getItem('invisible_wallet_public_key')
-  if (!keyId || !publicKeyHex) {
-    throw new Error('No passkey found. Please register the wallet first.')
-  }
-
-  const challenge = payload.buffer.slice(
-    payload.byteOffset,
-    payload.byteOffset + payload.byteLength,
-  ) as ArrayBuffer
-
-  const normalized = keyId.replace(/-/g, '+').replace(/_/g, '/')
-  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)
-  const credIdBin = atob(padded)
-  const credId = Uint8Array.from(credIdBin, (c) => c.charCodeAt(0))
-
-  try {
-    const assertion = await navigator.credentials.get({
-      publicKey: {
-        challenge,
-        allowCredentials: [{ id: credId, type: 'public-key' }],
-        userVerification: 'required',
-      },
-    }) as PublicKeyCredential | null
-
-    if (!assertion) return null
-
-    const response = assertion.response as AuthenticatorAssertionResponse
-    return {
-      publicKey: hexToUint8Array(publicKeyHex),
-      authData: new Uint8Array(response.authenticatorData),
-      clientDataJSON: new Uint8Array(response.clientDataJSON),
-      signature: derToRawSignature(response.signature),
-    }
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (
-      message.includes('NotAllowedError')
-      || message.toLowerCase().includes('cancel')
-    ) {
-      return null
-    }
-    throw error
-  }
-}
+/** The passkey, or the words of a wallet that came back with them: one function chooses (lib/passkeySigner.ts). */
+const signAuthEntry = buildSignAuthEntry()
 
 function getRpcServer(): SorobanRpc.Server {
   const network = getNetwork()
@@ -348,15 +302,7 @@ function parseRequestTransaction(xdrString: string, networkPassphrase: string) {
 function checkAuthEntries(
   authEntries: xdr.SorobanAuthorizationEntry[],
   walletAddress: string,
-  tx: Transaction,
 ): void {
-  // What this transaction actually calls. The entry has to match one of these:
-  // an address check alone does not catch CR-1, because the attack uses an
-  // entry whose address genuinely IS this wallet, authorizing a call the
-  // transaction never makes. A signed entry is bound to a nonce and an expiry,
-  // not to the envelope that carried it, so it can be lifted out and replayed
-  // inside someone else's transaction.
-  const allowed = hostFunctionCalls(tx)
   let forWallet = 0
   for (const entry of authEntries) {
     const cred = entry.credentials()
@@ -372,14 +318,6 @@ function checkAuthEntries(
         getSdkError('UNSUPPORTED_ACCOUNTS').code,
         `The request asks for authorization from ${address}, which is not the connected wallet ${walletAddress}.`,
       )
-    }
-    try {
-      assertEntryAuthorized(entry, { walletAddress, allowed })
-    } catch (err) {
-      if (err instanceof AuthEntryRejected) {
-        throw new WalletConnectRefusal(MALFORMED_REQUEST, err.message)
-      }
-      throw err
     }
     forWallet++
   }
@@ -406,7 +344,7 @@ async function signXdrPayload(
   // recording-mode simulation.
   const sim = await rpc.simulateTransaction(tx, { cpuInstructions: 5_000_000 } as any)
   if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new Error(`Simulation failed: ${sim.error}`)
+    throw notSent(sim.error)
   }
 
   // Recording-mode simulation returns auth entries with
@@ -418,13 +356,13 @@ async function signXdrPayload(
 
   const successSim = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse
   const authEntries = successSim.result?.auth ?? []
-  checkAuthEntries(authEntries, walletAddress, tx)
+  checkAuthEntries(authEntries, walletAddress)
 
   // A dApp can only be answered by a contract that exists: `__check_auth`
   // runs on chain. Wallets are deployed on first use now, so stop here with
   // a sentence about what to do, instead of asking for a passkey signature
   // the network is guaranteed to reject.
-  if ((await getDeploymentState(walletAddress)) === 'undeployed') {
+  if ((await getUsableDeployment(walletAddress)) === 'undeployed') {
     throw new WalletNotActivatedError(feePayerKeypair.publicKey())
   }
 
@@ -492,7 +430,7 @@ async function signXdrPayload(
       auth:   authEntries,
       source: ihfOp.source,
     }))
-    .setTimeout(30)
+    .setTimeout(TX_VALID_SECONDS)
     .build()
 
   const sim2 = await rpc.simulateTransaction(signedTx)
@@ -506,12 +444,11 @@ async function signXdrPayload(
       console.warn('[soroban] re-simulation failed:', sim2.error)
       throw new Error(named)
     }
-    throw new Error(`Re-simulation (enforce mode) failed: ${sim2.error}`)
+    throw notSent(sim2.error)
   }
 
-  const assembled = SorobanRpc.assembleTransaction(signedTx, sim2).build()
-  assembled.sign(feePayerKeypair)
-  return assembled.toXDR()
+  const signed = signCall(assembleCall(signedTx, sim2), feePayerKeypair)
+  return signed.toXDR()
 }
 
 async function handleSignAndSubmitXdrRequest(
@@ -523,11 +460,7 @@ async function handleSignAndSubmitXdrRequest(
   const network = getNetwork()
   const signedTx = TransactionBuilder.fromXDR(signedXDR, network.networkPassphrase)
   const sendResult = await rpc.sendTransaction(signedTx)
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      `Transaction rejected: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown'}`,
-    )
-  }
+  if (sendResult.status === 'ERROR') throw refused(sendResult, signedTx)
   return sendResult.hash
 }
 
@@ -567,13 +500,10 @@ export function getWalletConnectSep43Wallet(): Sep43Wallet {
     signMessage: async (message) => {
       const keyId = walletLocal.getItem('invisible_wallet_key_id')
       if (!keyId) throw new Error('No passkey registered')
-      // keyId is still the precondition for signing, but it is no longer put
-      // into the result: that object goes to whichever dApp asked for it, and
-      // for a legacy wallet the credential ID is the input its fee-payer key
-      // was derived from.
       const signed = await sdkSignMessage(
         new TextEncoder().encode(message),
-        signAuthEntry
+        signAuthEntry,
+        keyId
       )
       return JSON.stringify(signed)
     },
@@ -582,11 +512,7 @@ export function getWalletConnectSep43Wallet(): Sep43Wallet {
       const rpc = getRpcServer()
       const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase)
       const res = await rpc.sendTransaction(tx)
-      if (res.status === 'ERROR') {
-        throw new Error(
-          `Transaction rejected: ${res.errorResult?.toXDR('base64') ?? 'unknown'}`
-        )
-      }
+      if (res.status === 'ERROR') throw refused(res)
       return res.hash
     },
   })

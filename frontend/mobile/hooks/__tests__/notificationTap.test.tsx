@@ -1,5 +1,5 @@
 /**
- * When a tap on a notification may move the app. The auto-lock runs next to it
+ * When a tap on a notification, or a link, may move the app. The auto-lock runs next to it
  * here, as it does in app/_layout.tsx, because the two decide together.
  */
 type Tap = { notification: { request: { identifier: string; content: { data: object } } } };
@@ -10,6 +10,9 @@ const mockTapListeners = new Set<(tap: Tap) => void>();
 let mockAppState = 'active';
 let mockSegments: string[] = [];
 let mockLastTap: Tap | null = null;
+let mockPath = '/dashboard';
+let mockParams: Record<string, string> = {};
+let mockHasWallet = true;
 
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios' },
@@ -33,7 +36,8 @@ jest.mock('expo-notifications', () => ({
 jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
   useSegments: () => mockSegments,
-  usePathname: () => '/dashboard',
+  usePathname: () => mockPath,
+  useGlobalSearchParams: () => mockParams,
 }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -47,7 +51,7 @@ jest.mock('expo-local-authentication', () => ({
 jest.mock('../../lib/appLock', () => ({
   createIdleWatcher: () => ({ start: () => undefined, stop: () => undefined }),
 }));
-jest.mock('../../lib/walletStore', () => ({ getWalletAddress: async () => 'wallet' }));
+jest.mock('../../lib/walletStore', () => ({ hasStoredWallet: async () => mockHasWallet }));
 jest.mock('../../lib/notificationPrefs', () => ({}));
 jest.mock('../../lib/notifiedMovements', () => ({
   loadNotifiedMovements: async () => true,
@@ -56,7 +60,8 @@ jest.mock('../../lib/notifiedMovements', () => ({
 }));
 jest.mock('../../lib/activityFeed', () => ({ subscribeActivityFeed: () => () => undefined }));
 
-import { noteLockShown } from '../../lib/lockReturn';
+import { redirectSystemPath } from '../../app/+native-intent';
+import { noteUnlocked, takeLockReturn } from '../../lib/lockReturn';
 import { clearPendingRoute } from '../../lib/pendingRoute';
 import { useInactivityLock } from '../useInactivityLock';
 import { useNotifications } from '../useNotifications';
@@ -137,11 +142,15 @@ beforeEach(() => {
   const now = Date.now.bind(Date);
   clock = jest.spyOn(Date, 'now').mockImplementation(() => now() + skipped);
   clearPendingRoute();
-  noteLockShown();
+  mockPath = '/dashboard';
+  mockParams = {};
+  mockHasWallet = true;
+  noteUnlocked();
+  takeLockReturn();
 });
 
-afterEach(() => {
-  tree.unmount();
+afterEach(async () => {
+  await act(async () => tree.unmount());
   clock.mockRestore();
 });
 
@@ -207,4 +216,101 @@ it('waits while the offline screen is up', async () => {
 
   await goTo('(tabs)', 'dashboard');
   expect(mockRouter.push.mock.calls).toEqual([[route]]);
+});
+
+describe('a link that reaches the running app', () => {
+  const LINK = 'https://app.useveilapp.xyz/claim/0000000012345678#s=x';
+  const TARGET = '/claim?id=0000000012345678';
+  const arrives = () => redirectSystemPath({ path: LINK, initial: false });
+
+  it('opens at once while the wallet is open', async () => {
+    await start('(tabs)', 'dashboard');
+    expect(arrives()).toBe(TARGET);
+  });
+
+  it('opens at once after a short time away', async () => {
+    await start('(tabs)', 'dashboard');
+    await appStateIs('background');
+    skipped = 30_000;
+    expect(arrives()).toBe(TARGET);
+  });
+
+  it.each(['before', 'after'])(
+    'waits for the unlock when it arrives %s a return that locks',
+    async (order) => {
+      await start('(tabs)', 'dashboard');
+      await appStateIs('background');
+      skipped = 61_000;
+      if (order === 'before') expect(arrives()).toBe('');
+      await appStateIs('active');
+      if (order === 'after') expect(arrives()).toBe('');
+
+      await goTo('lock');
+      expect(mockRouter.push).not.toHaveBeenCalled();
+
+      noteUnlocked();
+      await goTo('(tabs)', 'dashboard');
+      expect(mockRouter.push.mock.calls).toEqual([[TARGET]]);
+    },
+  );
+
+  it('waits while the lock screen is up', async () => {
+    await start('lock');
+    expect(arrives()).toBe('');
+  });
+
+  it('is not held up on a phone without a wallet', async () => {
+    mockHasWallet = false;
+    await start('welcome');
+    await appStateIs('background');
+    skipped = 61_000;
+    expect(arrives()).toBe(TARGET);
+    await appStateIs('active');
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe('the lock after a time away', () => {
+  const goAwayFor = async (ms: number) => {
+    await appStateIs('background');
+    skipped += ms;
+    await appStateIs('active');
+  };
+
+  it('comes back to the same payment, not to an empty form', async () => {
+    mockPath = '/send';
+    mockParams = { to: 'GABC', amount: '5' };
+    await start('send');
+    await goAwayFor(61_000);
+    expect(mockRouter.replace.mock.calls).toEqual([['/lock']]);
+    expect(takeLockReturn()).toBe('/send?to=GABC&amount=5');
+  });
+
+  it('does not repeat what the path already says', async () => {
+    mockPath = '/token/XLM';
+    mockParams = { id: 'XLM' };
+    await start('token', '[id]');
+    await goAwayFor(61_000);
+    expect(takeLockReturn()).toBe('/token/XLM');
+  });
+
+  it('is on from the moment the first wallet is made', async () => {
+    mockHasWallet = false;
+    mockPath = '/create-wallet';
+    await start('create-wallet');
+    mockHasWallet = true;
+    mockPath = '/dashboard';
+    await goTo('(tabs)', 'dashboard');
+    await goAwayFor(61_000);
+    expect(mockRouter.replace.mock.calls).toEqual([['/lock']]);
+  });
+
+  it('is off again once the wallet is removed', async () => {
+    await start('(tabs)', 'dashboard');
+    mockHasWallet = false;
+    mockPath = '/welcome';
+    await goTo('(onboarding)', 'welcome');
+    await goAwayFor(61_000);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
 });

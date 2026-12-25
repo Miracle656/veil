@@ -23,6 +23,8 @@
 
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
+import { whilePhoneAsks } from './cover';
+
 export type ContactPick =
   | { ok: true; phone: string; name: string | null }
   | { ok: false; reason: 'unavailable' | 'denied' | 'cancelled' | 'no-number'; message: string };
@@ -65,7 +67,7 @@ export async function pickContactNumber(): Promise<ContactPick> {
   }
 
   try {
-    const { status } = await Contacts.requestPermissionsAsync();
+    const { status } = await whilePhoneAsks(() => Contacts.requestPermissionsAsync());
     if (status !== 'granted') {
       return {
         ok: false,

@@ -4,8 +4,18 @@
  * Exposes VeilModule implementing ModuleInterface and SEP-43 for Stellar dApps
  * using @creit-tech/stellar-wallets-kit.
  *
- * When inside Veil's in-app dApp browser, detects `window.veil`.
- * When in standard desktop/mobile browsers, bridges via popup to https://wallet.useveilapp.xyz.
+ * Inside Veil's in-app dApp browser it uses the injected `window.veil` and
+ * works as it is.
+ *
+ * On an ordinary website it does NOT work by default. An earlier version
+ * opened a popup at an address that was never deployed, so every call failed
+ * on a blank page. Veil has no hosted page that speaks this module's popup
+ * protocol. For a website, use Veil Connect instead: it connects a wallet,
+ * takes a payment and calls an allow-listed contract, but by design does not
+ * sign an arbitrary transaction. See https://docs.useveilapp.xyz/veil-connect
+ *
+ * The popup bridge is still here for a page that implements the protocol:
+ * pass its address as `url` (only Veil's own origin or localhost is opened).
  */
 
 export const VEIL_ID = 'veil';
@@ -77,7 +87,11 @@ const VEIL_NETWORKS: Record<string, { id: string; name: string }> = {
 
 const VEIL_UNSENT = ['offline', 'unsent', 'locked', 'moved', 'handOver'];
 const VEIL_PROTOCOL = 1;
-const VEIL_URL = 'https://wallet.useveilapp.xyz/?connect';
+/** The only non-local origin a popup may be opened at, and only when `url` names it. */
+const VEIL_ORIGIN = 'https://app.useveilapp.xyz';
+export const VEIL_CONNECT_DOCS = 'https://docs.useveilapp.xyz/veil-connect';
+/** Thrown, as `ext`, when the module is used on a website with no `url` configured. */
+export const VEIL_NOT_AVAILABLE = 'not_available';
 const VEIL_REUSE_MS = 1_500;
 const VEIL_READY_MS = 10_000;
 const VEIL_TIMEOUT_MS = 60_000;
@@ -103,7 +117,8 @@ export class VeilModule implements ModuleInterface {
     const win = typeof globalThis.window !== 'undefined' ? (globalThis.window as any) : undefined;
     if (!win) return false;
     if (win.veil && typeof win.veil.getAddress === 'function') return true;
-    return typeof win.open === 'function';
+    // On a plain website there is nothing to open unless a page was configured.
+    return typeof this.page.url === 'string' && this.page.url.length > 0 && typeof win.open === 'function';
   }
 
   async isPlatformWrapper(): Promise<boolean> {
@@ -259,16 +274,24 @@ function veilId(): string {
 }
 
 function veilPageUrl(url?: string): URL {
+  if (!url) {
+    throw {
+      code: -1,
+      message:
+        'Veil has no hosted signing window for this adapter, so it only works inside the Veil app. ' +
+        `From a website, use Veil Connect: ${VEIL_CONNECT_DOCS}`,
+      ext: VEIL_NOT_AVAILABLE,
+    };
+  }
   let parsed: URL;
   try {
-    parsed = new URL(url ?? VEIL_URL);
+    parsed = new URL(url);
   } catch {
     throw { code: -3, message: `"${String(url)}" is not a URL` };
   }
-  const defaultUrl = new URL(VEIL_URL);
-  if (parsed.origin === defaultUrl.origin || parsed.origin === 'https://useveilapp.xyz') return parsed;
+  if (parsed.origin === VEIL_ORIGIN) return parsed;
   if (parsed.hostname === 'localhost' && parsed.protocol === 'http:') return parsed;
-  throw { code: -3, message: `Veil is at ${defaultUrl.origin}. A copy at ${parsed.origin} is not opened` };
+  throw { code: -3, message: `Veil is at ${VEIL_ORIGIN}. A copy at ${parsed.origin} is not opened` };
 }
 
 function veilRequest<T>(req: any): Promise<T> {
@@ -276,7 +299,12 @@ function veilRequest<T>(req: any): Promise<T> {
   if (!win || typeof win.open !== 'function') {
     return Promise.reject({ code: -1, message: 'This environment cannot open a popup', ext: 'popup_blocked' });
   }
-  const page = veilPageUrl(req.url);
+  let page: URL;
+  try {
+    page = veilPageUrl(req.url);
+  } catch (err) {
+    return Promise.reject(err);
+  }
   const origin = page.origin;
   const timeoutMs = req.timeoutMs ?? VEIL_TIMEOUT_MS;
 

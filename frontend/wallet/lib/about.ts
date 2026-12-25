@@ -4,8 +4,9 @@
  * drift from the running build. Mirrors frontend/mobile/lib/about.ts.
  */
 import { StrKey } from '@stellar/stellar-sdk'
-import { getNetwork } from './network'
+import { getNetwork, type VeilNetworkName } from './network'
 import { redactEndpoint } from './redactEndpoint'
+import { decodeSpendingAddress } from './spendingAddress'
 
 export function getBuildId(): string {
   const sha = process.env.NEXT_PUBLIC_COMMIT_SHA?.trim()
@@ -34,7 +35,7 @@ export function getContractEntries(walletAddress: string | null): AboutFact[] {
   const network = getNetwork()
   const entries: AboutFact[] = []
   if (walletAddress && StrKey.isValidContract(walletAddress)) {
-    entries.push({ key: 'wallet', label: 'Your wallet', value: walletAddress })
+    entries.push({ key: 'wallet', label: 'Your wallet’s own address', value: walletAddress })
   }
   if (StrKey.isValidContract(network.factoryContractId)) {
     entries.push({ key: 'factory', label: 'Wallet factory', value: network.factoryContractId })
@@ -58,18 +59,25 @@ export const EXTERNAL_LINKS: ExternalLink[] = [
   { key: 'license', label: 'License', description: 'MIT, including third-party notices', url: 'https://github.com/Miracle656/veil/blob/main/LICENSE' },
 ]
 
-export function explorerNetworkSegment(): 'public' | 'testnet' {
-  return getNetwork().name === 'mainnet' ? 'public' : 'testnet'
+export function explorerNetworkSegment(network: VeilNetworkName = getNetwork().name): 'public' | 'testnet' {
+  return network === 'mainnet' ? 'public' : 'testnet'
 }
 
 export function explorerAddressUrl(address: string): string | null {
   if (StrKey.isValidContract(address)) {
     return `https://stellar.expert/explorer/${explorerNetworkSegment()}/contract/${address}`
   }
-  if (StrKey.isValidEd25519PublicKey(address)) {
-    return `https://stellar.expert/explorer/${explorerNetworkSegment()}/account/${address}`
+  // An address with a number in it (M…) is a page of its account.
+  const account = decodeSpendingAddress(address)?.account ?? address
+  if (StrKey.isValidEd25519PublicKey(account)) {
+    return `https://stellar.expert/explorer/${explorerNetworkSegment()}/account/${account}`
   }
   return null
+}
+
+/** On the network the wallet is on, unless the transaction was sent on another. */
+export function explorerTxUrl(hash: string, network?: VeilNetworkName): string {
+  return `https://stellar.expert/explorer/${explorerNetworkSegment(network)}/tx/${hash}`
 }
 
 export function shortAddress(address: string): string {

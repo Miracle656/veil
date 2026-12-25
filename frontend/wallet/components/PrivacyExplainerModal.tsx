@@ -30,7 +30,7 @@ export function PrivacyExplainerModal({ isOpen, onClose }: PrivacyExplainerModal
         className="modal-content"
         style={{
           background: 'var(--surface-md, #16181b)',
-          border: '1px solid var(--border-dim, rgba(246, 247, 248, 0.12))',
+          border: '1px solid var(--line)',
           borderRadius: '16px',
           maxWidth: '520px',
           width: '100%',
@@ -46,7 +46,7 @@ export function PrivacyExplainerModal({ isOpen, onClose }: PrivacyExplainerModal
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
             <span style={{ fontSize: '1.25rem' }}>🛡️</span>
-            <h2 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 600, color: 'var(--off-white)' }}>
+            <h2 style={{ margin: 0, fontSize: '1.125rem', fontWeight: 600, color: 'var(--fg)' }}>
               What &quot;Private&quot; Means in Veil
             </h2>
           </div>
@@ -56,7 +56,7 @@ export function PrivacyExplainerModal({ isOpen, onClose }: PrivacyExplainerModal
             style={{
               background: 'none',
               border: 'none',
-              color: 'var(--color-muted, rgba(246,247,248,0.5))',
+              color: 'var(--muted)',
               fontSize: '1.25rem',
               cursor: 'pointer',
               padding: '0.25rem',
@@ -116,7 +116,7 @@ export function PrivacyExplainerModal({ isOpen, onClose }: PrivacyExplainerModal
           <h3 style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.5rem', color: 'var(--gold, #c5a059)' }}>
             2. Why Shield and Unshield are Visible
           </h3>
-          <p style={{ fontSize: '0.8125rem', color: 'rgba(246, 247, 248, 0.75)', lineHeight: 1.5, margin: 0 }}>
+          <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5, margin: 0 }}>
             Moving funds into or out of the pool bridges Stellar&apos;s public ledger with the pool smart contract. However, outside observers cannot link which deposit corresponds to which withdrawal.
           </p>
         </div>
@@ -126,7 +126,7 @@ export function PrivacyExplainerModal({ isOpen, onClose }: PrivacyExplainerModal
           <h3 style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.5rem', color: 'var(--gold, #c5a059)' }}>
             3. Selective Disclosure (&quot;Prove this Payment&quot;) — coming soon
           </h3>
-          <p style={{ fontSize: '0.8125rem', color: 'rgba(246, 247, 248, 0.75)', lineHeight: 1.5, margin: 0 }}>
+          <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5, margin: 0 }}>
             Not available yet. Once it ships, you will be able to generate a single cryptographic proof for a specific transaction (e.g. for tax reporting or paying rent) without revealing your overall balance or other transactions.
           </p>
         </div>
@@ -136,7 +136,7 @@ export function PrivacyExplainerModal({ isOpen, onClose }: PrivacyExplainerModal
           <h3 style={{ fontSize: '0.9375rem', fontWeight: 600, marginBottom: '0.5rem', color: 'var(--gold, #c5a059)' }}>
             4. Compliance &amp; Operator Controls
           </h3>
-          <p style={{ fontSize: '0.8125rem', color: 'rgba(246, 247, 248, 0.75)', lineHeight: 1.5, margin: 0 }}>
+          <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.5, margin: 0 }}>
             Pools use Association Set Providers (ASPs) with allow/block-lists. The pool operator has the authority to freeze listed keys or notes associated with sanctioned addresses.
           </p>
         </div>

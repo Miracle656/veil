@@ -13,6 +13,7 @@ import {
   isTxHash,
   type PayoutRow,
 } from '../bulkPayout';
+import { UnconfirmedTransactionError } from '../../shared/lib/txUnconfirmed';
 
 const A = 'GDTPMJKU2WUR2JQUJSIF6GN5SQRTJVRJGJJ7PI3ZWIENYYGJ33MVETQO';
 const B = 'GACXZYIBHOK5EGU6CTXOT7EQ24JANLH5C6QNWFGV5BUWLDTOZCP3BTNM';
@@ -118,6 +119,16 @@ describe('executeRowByRow', () => {
     expect(result.notAttempted).toEqual([2]);
     expect(result.outcomes[1]).toEqual({ index: 1, status: 'failed', error: 'op_underfunded' });
     expect(bulkView(result, 3)).toBe('partial');
+  });
+
+  it('a row whose answer got lost is not called failed, and the list is not offered again as it was', async () => {
+    const send = jest.fn(async () => {
+      throw new UnconfirmedTransactionError('timed out', HASH(9), 1);
+    });
+    const result = await executeRowByRow([row(A), row(B)], send);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(result.outcomes).toEqual([{ index: 0, status: 'unknown', txHash: HASH(9) }, { index: 1, status: 'not_attempted' }]);
+    expect(bulkView(result, 2)).toBe('partial');
   });
 
   it('a cancelled passkey prompt on the first row submits nothing', async () => {

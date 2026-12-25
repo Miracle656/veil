@@ -166,7 +166,7 @@ export default function UnshieldScreen() {
           {/* Private balance is unknown until a pool scanner exists. */}
           <View style={styles.balanceRow}>
             <Text style={styles.balanceLabel}>Private balance</Text>
-            <Text style={styles.balanceValue}>Not available yet</Text>
+            <Text style={styles.balanceValue}>Not available</Text>
           </View>
 
           {/* Amount input */}

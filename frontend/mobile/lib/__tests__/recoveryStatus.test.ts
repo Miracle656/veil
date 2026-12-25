@@ -29,7 +29,7 @@ describe('deriveRecoveryStatus', () => {
       });
     }
   });
-  it('does not retry an unsupported passkey and offers the backup repair path', () => {
+  it('does not retry an unsupported passkey and asks to save the key of the spending account', () => {
     const status = deriveRecoveryStatus({
       ...wallet,
       prf: 'unsupported',
@@ -39,9 +39,9 @@ describe('deriveRecoveryStatus', () => {
     expect(status.mechanisms[0]).toMatchObject({
       ready: false,
       needsCheck: false,
-      action: 'Create an encrypted backup',
+      action: 'Save spending key',
     });
-    expect(status.mechanisms[0].detail).toContain('does not support PRF');
+    expect(status.mechanisms[0].detail).toContain('cannot give the part that finds this wallet');
   });
   it('reports partial cover when only a backup exists', () => {
     const status = deriveRecoveryStatus({
@@ -115,8 +115,8 @@ describe('deriveRecoveryStatus', () => {
       recoveryServerCount: 0,
     });
     expect(status.mechanisms[0]).toMatchObject({ ready: true, needsCheck: false });
-    expect(status.mechanisms[0].detail).toContain('credential ID');
-    expect(status.mechanisms[0].detail).toContain('fee money');
+    expect(status.mechanisms[0].detail).toContain('somebody else could work out');
+    expect(status.mechanisms[0].detail).toContain('Keep only a little money');
   });
 
   it('gives a keypair-mode wallet no passkey path and points at the backup', () => {
@@ -131,7 +131,7 @@ describe('deriveRecoveryStatus', () => {
       needsCheck: false,
       action: 'Create an encrypted backup',
     });
-    expect(status.mechanisms[0].detail).toContain('no passkey to recover from');
+    expect(status.mechanisms[0].detail).toContain('has no passkey');
   });
 
   it('explains a funded, unrepairable fee payer in consequences and offers saving key', () => {
@@ -182,7 +182,7 @@ describe('deriveRecoveryStatus', () => {
     ],
     [
       'funded',
-      'Save its key from the warning on the home screen or settings. An encrypted backup does not include that key.',
+      'Save its key here. A recovery file does not include that key.',
     ],
   ])(
     'gives %s its own tested sentence and offers saving the key',
@@ -250,13 +250,13 @@ describe('after the screen has given up on the passkey', () => {
 
     expect(prf.needsCheck).toBe(false);
     expect(prf.detail).not.toContain('Try again');
-    expect(prf.action).toBe('Create an encrypted backup');
+    expect(prf.action).toBe('Save spending key');
   });
 
   it('points at the thing that does not depend on the passkey', () => {
     const prf = deriveRecoveryStatus(failedTwice).mechanisms[0];
 
-    expect(prf.detail).toContain('encrypted backup');
+    expect(prf.detail).toContain('recovery file');
   });
 
   it('still offers one retry after a single failure', () => {
@@ -275,5 +275,24 @@ describe('after the screen has given up on the passkey', () => {
 
     expect(prf.needsCheck).toBe(true);
     expect(prf.detail).toContain('Try again');
+  });
+});
+
+describe('a spending key that is on this phone alone', () => {
+  const said = (prf: 'random' | 'unsupported' | 'missing' | 'lent-out' | 'open-position' | 'soroswap-shares' | 'deposit-addresses' | 'not-read') =>
+    deriveRecoveryStatus({ walletAddress: 'C', signerSecret: 'S', prf, backupLastExportedAt: null, recoveryServerCount: 0 }).mechanisms[0];
+
+  it('is never said to be in a recovery file', () => {
+    for (const prf of ['unsupported', 'missing'] as const) {
+      expect(said(prf).detail).toContain('Save the key of your spending account first');
+      expect(said(prf).action).toBe('Save spending key');
+    }
+  });
+
+  it('stays where it is while something would be left behind: what to take out is said, and the same check is offered again', () => {
+    expect(said('lent-out').detail).toContain('Open Yield in DeFi');
+    for (const prf of ['lent-out', 'open-position', 'soroswap-shares', 'deposit-addresses', 'not-read'] as const) {
+      expect(said(prf)).toMatchObject({ needsCheck: true, ready: false, detail: expect.stringMatching(/check again/i) });
+    }
   });
 });

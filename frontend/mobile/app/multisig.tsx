@@ -13,24 +13,10 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { RefreshControl, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { SafeAreaView } from 'react-native-safe-area-context';
-
-import { FlowHeader } from '../components/FlowHeader';
-import { useTheme } from '../hooks/useTheme';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
+import { Block, Button, Field, Figure, Head, Hairline, Line, Note, Reading, Screen, short, Tag, TextLink, Words } from '../components/kit';
 import {
   approvalBlocker,
   approveProposal,
@@ -48,30 +34,22 @@ import {
   type Proposal,
 } from '../lib/multisig';
 
+import { say } from '../services/say';
+
 /** AsyncStorage key holding this device's signer secret, mirroring the web wallet's. */
 const SIGNER_SECRET_KEY = 'veil_signer_secret';
 
 const STATUS_LABEL = {
-  executed: 'Executed',
-  ready: 'Threshold met',
-  pending: 'Awaiting approvals',
+  executed: 'Sent',
+  ready: 'Enough have approved',
+  pending: 'Waiting',
 } as const;
 
-/** `GABC…WXYZ` — middle-truncate an address so a full row still fits on a phone. */
-function truncate(address: string): string {
-  return address.length <= 16 ? address : `${address.slice(0, 8)}…${address.slice(-6)}`;
-}
-
 function describe(error: unknown): string {
-  if (error instanceof MultisigError) return error.message;
-  if (error instanceof Error) return error.message;
-  return 'Something went wrong.';
+  return error instanceof MultisigError ? error.message : say(error);
 }
 
 export default function MultisigScreen() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
   const [contractId, setContractId] = useState<string | null>(null);
   const [contractDraft, setContractDraft] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -164,7 +142,7 @@ export default function MultisigScreen() {
       await proposeTransfer({ contractId, proposerSecret: signerSecret, to, amountXlm: amount });
       setTo('');
       setAmount('');
-      setNotice('Proposal raised. It needs approvals before it executes.');
+      setNotice('It is proposed. The others have to approve it now.');
       await load(contractId);
     } catch (error) {
       setProposeError(describe(error));
@@ -185,8 +163,8 @@ export default function MultisigScreen() {
         await approveProposal({ contractId, proposalId: proposal.id, signerSecret });
         setNotice(
           decisive
-            ? `Proposal #${proposal.id} reached its threshold and the transfer was executed.`
-            : `Approved proposal #${proposal.id}.`
+            ? `Number ${proposal.id} had enough approvals, and the money was sent.`
+            : `You approved number ${proposal.id}.`
         );
         await load(contractId);
       } catch (error) {
@@ -198,432 +176,152 @@ export default function MultisigScreen() {
     [contractId, details, load, signerSecret]
   );
 
+  const head = <Head title="Several approve" right={<Tag />} />;
   if (!loaded) {
     return (
-      <View style={[styles.screen, styles.centered]}>
-        <ActivityIndicator color={colors.accent} />
-      </View>
+      <Screen head={head}>
+        <Reading />
+      </Screen>
     );
   }
 
-  // ── No wallet connected yet ──────────────────────────────────────────────────
+  // Nothing is connected yet.
   if (!contractId) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'bottom']} testID="multisig-screen">
-      <ScrollView showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
+      <Screen
+        testID="multisig-screen"
+        keyboard
+        head={head}
+        footOn="sand"
+        foot={<Button label="Open it" disabled={!contractDraft.trim()} onPress={() => void connectWallet()} testID="multisig-connect" />}
       >
-        <FlowHeader title="Multisig" />
-        <Text style={styles.subtitle}>
-          Connect a deployed M-of-N wallet to propose transfers and collect approvals from its
-          owners.
-        </Text>
-
-        <Text style={styles.label}>Multisig contract address</Text>
-        <TextInput
-          style={[styles.input, styles.mono]}
-          placeholder="C…"
-          placeholderTextColor={colors.textFaint}
-          value={contractDraft}
-          onChangeText={setContractDraft}
-          autoCapitalize="characters"
-          autoCorrect={false}
-        />
-        <Pressable
-          accessibilityRole="button"
-          disabled={!contractDraft.trim()}
-          onPress={connectWallet}
-          style={[styles.primaryButton, !contractDraft.trim() && styles.disabled]}
-        >
-          <Text style={styles.primaryButtonLabel}>Connect wallet</Text>
-        </Pressable>
-      </ScrollView>
-      </SafeAreaView>
+        <Words style={styles.lead}>A wallet that belongs to several people: money leaves it only when enough of them have approved.</Words>
+        <Block>
+          <Words as="heading">Its address</Words>
+          <Field label="Address of the shared wallet" value={contractDraft} onChange={setContractDraft} placeholder="It starts with C" mono input={{ autoCapitalize: 'characters' }} style={styles.gap} testID="multisig-address" />
+          <Words as="detail" muted style={styles.gap}>
+            Such a wallet is made on the website, at app.useveilapp.xyz. Here you propose and approve.
+          </Words>
+        </Block>
+      </Screen>
     );
   }
 
-  const canPropose =
-    !proposing &&
-    signerAddress !== null &&
-    to.trim().length > 0 &&
-    amount.trim().length > 0 &&
-    (details === null || details.owners.includes(signerAddress));
-
+  const mine = details && signerAddress ? details.owners.includes(signerAddress) : null;
+  const canPropose = signerAddress !== null && to.trim().length > 0 && amount.trim().length > 0 && mine !== false;
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']} testID="multisig-screen">
-    <ScrollView showsVerticalScrollIndicator={false}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => void load(contractId)}
-          tintColor={colors.accent}
-        />
+    <Screen
+      testID="multisig-screen"
+      keyboard
+      head={head}
+      refresh={<RefreshControl refreshing={refreshing} onRefresh={() => void load(contractId)} />}
+      footOn="sand"
+      foot={
+        <>
+          {notice ? (
+            <Note tone="good" style={styles.said}>
+              {notice}
+            </Note>
+          ) : null}
+          {proposeError ? (
+            <Note tone="bad" style={styles.said}>
+              {proposeError}
+            </Note>
+          ) : null}
+          <Button label={proposing ? 'Sending' : 'Propose it'} busy={proposing} disabled={!canPropose} onPress={() => void handlePropose()} testID="multisig-propose" />
+        </>
       }
     >
-      <FlowHeader title="Multisig" />
-      <Text style={[styles.mono, styles.contractId]}>{contractId}</Text>
+      <View style={styles.page}>
+        <Line first name="Shared wallet" value={short(contractId)} mono />
+        {loadError ? (
+          <Note tone="bad" below={<TextLink label="Try again" onPress={() => void load(contractId)} />}>
+            {loadError}
+          </Note>
+        ) : null}
+        {!details && !loadError ? <Reading /> : null}
+        {details ? (
+          <>
+            <Figure size={64} unit="XLM">
+              {formatStroopsAsXlm(details.balance)}
+            </Figure>
+            <Line first name="To send, there have to approve" value={`${details.threshold} of ${details.owners.length}`} />
+            {details.owners.map((owner, i) => (
+              <Line key={owner} name={owner === signerAddress ? 'You' : `Owner ${i + 1}`} value={short(owner)} mono />
+            ))}
+          </>
+        ) : null}
 
-      {loadError && <Text style={styles.error}>{loadError}</Text>}
-
-      {details && (
-        <View style={styles.card}>
-          <View style={styles.statRow}>
-            <View style={styles.stat}>
-              <Text style={styles.statLabel}>BALANCE</Text>
-              <Text style={styles.statValue}>{formatStroopsAsXlm(details.balance)} XLM</Text>
-            </View>
-            <View style={styles.stat}>
-              <Text style={styles.statLabel}>THRESHOLD</Text>
-              <Text style={styles.statValue}>
-                {details.threshold} of {details.owners.length}
-              </Text>
-            </View>
-          </View>
-
-          <Text style={styles.statLabel}>OWNERS</Text>
-          {details.owners.map((owner) => (
-            <Text key={owner} style={[styles.mono, styles.owner]}>
-              {truncate(owner)}
-              {owner === signerAddress ? '  (you)' : ''}
-            </Text>
-          ))}
-        </View>
-      )}
-
-      {/* ── Signing key ──────────────────────────────────────────────────────── */}
-      <Text style={styles.sectionTitle}>Signing as</Text>
-      <TextInput
-        style={[styles.input, styles.mono]}
-        placeholder="Owner secret key (S…)"
-        placeholderTextColor={colors.textFaint}
-        value={signerSecret}
-        onChangeText={setSignerSecret}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
-      {signerAddress ? (
-        <Text style={styles.hint}>
-          {truncate(signerAddress)}
-          {details && !details.owners.includes(signerAddress)
-            ? ' — not an owner of this wallet'
-            : ''}
-        </Text>
-      ) : (
-        signerSecret.length > 0 && <Text style={styles.error}>That is not a valid secret key.</Text>
-      )}
-
-      {/* ── Propose ──────────────────────────────────────────────────────────── */}
-      <Text style={styles.sectionTitle}>Propose a transfer</Text>
-      <TextInput
-        style={[styles.input, styles.mono]}
-        placeholder="Destination (G… or C…)"
-        placeholderTextColor={colors.textFaint}
-        value={to}
-        onChangeText={setTo}
-        autoCapitalize="characters"
-        autoCorrect={false}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="Amount in XLM"
-        placeholderTextColor={colors.textFaint}
-        value={amount}
-        onChangeText={setAmount}
-        keyboardType="decimal-pad"
-      />
-      {proposeError && <Text style={styles.error}>{proposeError}</Text>}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Raise proposal"
-        disabled={!canPropose}
-        onPress={handlePropose}
-        style={[styles.primaryButton, !canPropose && styles.disabled]}
-      >
-        {proposing ? (
-          <ActivityIndicator color={colors.onAccent} />
-        ) : (
-          <Text style={styles.primaryButtonLabel}>Raise proposal</Text>
-        )}
-      </Pressable>
-
-      {notice && <Text style={styles.notice}>{notice}</Text>}
-
-      {/* ── Queue ────────────────────────────────────────────────────────────── */}
-      <Text style={styles.sectionTitle}>Proposals</Text>
-
-      {refreshing && proposals.length === 0 && <ActivityIndicator color={colors.accent} />}
-
-      {!refreshing && proposals.length === 0 && !loadError && (
-        <Text style={styles.hint}>No proposals yet. Raise one above.</Text>
-      )}
-
-      {details &&
-        proposals.map((proposal) => {
-          const status = proposalStatus(proposal, details.threshold);
-          const blocker = approvalBlocker(proposal, details, signerAddress);
-          const decisive = willExecuteOnApproval(proposal, details.threshold);
-          const remaining = remainingApprovals(proposal, details.threshold);
-          const busy = approvingId === proposal.id;
-
-          return (
-            <View
-              key={proposal.id}
-              style={[styles.card, status === 'executed' && styles.cardExecuted]}
-            >
-              <View style={styles.proposalHeader}>
-                <Text style={styles.proposalId}>Proposal #{proposal.id}</Text>
-                <Text
-                  style={[
-                    styles.status,
-                    status === 'executed' && styles.statusExecuted,
-                    status === 'ready' && styles.statusReady,
-                  ]}
-                >
-                  {STATUS_LABEL[status]}
-                </Text>
-              </View>
-
-              <Text style={styles.statLabel}>TO</Text>
-              <Text style={[styles.mono, styles.owner]}>{truncate(proposal.to)}</Text>
-
-              <Text style={styles.statLabel}>AMOUNT</Text>
-              <Text style={styles.statValue}>{formatStroopsAsXlm(proposal.amount)} XLM</Text>
-
-              <Text style={styles.statLabel}>
-                APPROVALS ({proposal.approvals.length}/{details.threshold})
-              </Text>
-              {proposal.approvals.length === 0 ? (
-                <Text style={styles.hint}>None yet.</Text>
-              ) : (
-                proposal.approvals.map((approver) => (
-                  <Text key={approver} style={[styles.mono, styles.owner]}>
-                    ✓ {truncate(approver)}
-                  </Text>
-                ))
-              )}
-
-              {status !== 'executed' && (
-                <>
-                  {decisive && !blocker && (
-                    <Text style={styles.decisive}>
-                      Yours is the last approval needed — approving sends{' '}
-                      {formatStroopsAsXlm(proposal.amount)} XLM immediately.
-                    </Text>
-                  )}
-                  {!decisive && !blocker && (
-                    <Text style={styles.hint}>
-                      {remaining} more {remaining === 1 ? 'approval' : 'approvals'} needed after
-                      yours.
-                    </Text>
-                  )}
-                  {blocker && <Text style={styles.hint}>{blocker}</Text>}
-                  {approveErrors[proposal.id] ? (
-                    <Text style={styles.error}>{approveErrors[proposal.id]}</Text>
+        {details && proposals.length > 0 ? (
+          <Words as="heading" style={styles.group}>
+            Waiting and sent
+          </Words>
+        ) : null}
+        {details
+          ? proposals.map((proposal) => {
+              const status = proposalStatus(proposal, details.threshold);
+              const blocker = approvalBlocker(proposal, details, signerAddress);
+              const last = willExecuteOnApproval(proposal, details.threshold);
+              const left = remainingApprovals(proposal, details.threshold);
+              const sum = `${formatStroopsAsXlm(proposal.amount)} XLM`;
+              return (
+                <View key={proposal.id} style={styles.proposal}>
+                  <Line first name={`Number ${proposal.id}`} value={STATUS_LABEL[status]} />
+                  <Line name={sum} value={short(proposal.to)} mono />
+                  <Line name="Approved" value={`${proposal.approvals.length} of ${details.threshold}`} />
+                  {status !== 'executed' ? (
+                    <>
+                      <Words as="detail" muted style={styles.gap}>
+                        {blocker ?? (last ? `Yours is the last one. When you approve, ${sum} leaves at once.` : `After yours, ${left} more ${left === 1 ? 'has' : 'have'} to approve.`)}
+                      </Words>
+                      {approveErrors[proposal.id] ? <Note tone="bad">{approveErrors[proposal.id]}</Note> : null}
+                      {blocker ? null : (
+                        <Button
+                          label={approvingId === proposal.id ? 'Sending' : last ? 'Approve and send' : 'Approve'}
+                          outline
+                          busy={approvingId === proposal.id}
+                          disabled={approvingId !== null && approvingId !== proposal.id}
+                          onPress={() => void handleApprove(proposal)}
+                          style={styles.gap}
+                        />
+                      )}
+                    </>
                   ) : null}
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      decisive
-                        ? `Approve and execute proposal ${proposal.id}`
-                        : `Approve proposal ${proposal.id}`
-                    }
-                    disabled={blocker !== null || approvingId !== null}
-                    onPress={() => handleApprove(proposal)}
-                    style={[
-                      styles.primaryButton,
-                      (blocker !== null || approvingId !== null) && styles.disabled,
-                    ]}
-                  >
-                    {busy ? (
-                      <ActivityIndicator color={colors.onAccent} />
-                    ) : (
-                      <Text style={styles.primaryButtonLabel}>
-                        {decisive ? 'Approve and execute' : 'Approve'}
-                      </Text>
-                    )}
-                  </Pressable>
-                </>
-              )}
-            </View>
-          );
-        })}
-
-      <Pressable
-        accessibilityRole="button"
-        onPress={disconnectWallet}
-        style={[styles.ghostButton, styles.disconnect]}
-      >
-        <Text style={styles.ghostButtonLabel}>Use a different multisig wallet</Text>
-      </Pressable>
-    </ScrollView>
-    </SafeAreaView>
+                  <Hairline style={styles.gap} />
+                </View>
+              );
+            })
+          : null}
+      </View>
+      <Block>
+        <Words as="heading">Propose a payment</Words>
+        <Field label="To which address" value={to} onChange={(next) => setTo(next.trim())} placeholder="To which address" mono input={{ autoCapitalize: 'characters' }} style={styles.gap} testID="multisig-to" />
+        <Field label="How much" value={amount} onChange={setAmount} placeholder="How much" after={<Words as="label">XLM</Words>} input={{ keyboardType: 'decimal-pad' }} style={styles.gap} testID="multisig-amount" />
+        <Field
+          label="Secret key of an owner"
+          value={signerSecret}
+          onChange={(next) => setSignerSecret(next.trim())}
+          placeholder="Secret key of an owner"
+          mono
+          trouble={signerSecret.length > 0 && !signerAddress ? 'This is not a secret key. It starts with S.' : mine === false ? 'This key is not one of the owners.' : null}
+          input={{ secureTextEntry: true }}
+          style={styles.gap}
+          testID="multisig-key"
+        />
+        <Words as="detail" muted style={styles.gap}>
+          Owners sign with their own key, not with a passkey. It stays on this page and is not kept.
+        </Words>
+        <TextLink label="Open another shared wallet" onPress={() => void disconnectWallet()} testID="multisig-other" />
+      </Block>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: {
-      backgroundColor: colors.background,
-      flex: 1,
-    },
-    centered: {
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    content: {
-      gap: 10,
-      paddingHorizontal: 24,
-      paddingTop: 16,
-      paddingBottom: 64,
-    },
-    subtitle: {
-      color: colors.textSecondary,
-      fontSize: 14,
-      lineHeight: 21,
-    },
-    contractId: {
-      color: colors.accentText,
-      fontSize: 12,
-      marginBottom: 6,
-    },
-    sectionTitle: {
-      color: colors.textStrong,
-      fontSize: 17,
-      fontFamily: fontFamily.bodySemiBold,
-      marginTop: 20,
-    },
-    label: {
-      color: colors.textMuted,
-      fontSize: 13,
-      fontFamily: fontFamily.bodySemiBold,
-      marginTop: 8,
-    },
-    card: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderRadius: 12,
-      borderWidth: 1,
-      gap: 4,
-      marginTop: 8,
-      padding: 16,
-    },
-    cardExecuted: {
-      opacity: 0.75,
-    },
-    statRow: {
-      flexDirection: 'row',
-      gap: 24,
-      marginBottom: 8,
-    },
-    stat: {
-      gap: 2,
-    },
-    statLabel: {
-      color: colors.textFaint,
-      fontSize: 11,
-      letterSpacing: 0.8,
-      marginTop: 8,
-    },
-    statValue: {
-      color: colors.textPrimary,
-      fontSize: 17,
-      fontFamily: fontFamily.bodySemiBold,
-    },
-    owner: {
-      color: colors.textMuted,
-      fontSize: 12,
-    },
-    proposalHeader: {
-      alignItems: 'center',
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-    },
-    proposalId: {
-      color: colors.textPrimary,
-      fontSize: 15,
-      fontFamily: fontFamily.bodySemiBold,
-    },
-    status: {
-      color: colors.textMuted,
-      fontSize: 12,
-      fontFamily: fontFamily.bodySemiBold,
-    },
-    statusReady: {
-      color: colors.accentText,
-    },
-    statusExecuted: {
-      color: colors.textFaint,
-    },
-    decisive: {
-      color: colors.accentText,
-      fontSize: 13,
-      lineHeight: 19,
-      marginTop: 10,
-    },
-    input: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderRadius: 10,
-      borderWidth: 1,
-      color: colors.textPrimary,
-      fontSize: 15,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-    },
-    mono: {
-      fontFamily: 'Inconsolata_400Regular',
-    },
-    hint: {
-      color: colors.textMuted,
-      fontSize: 12,
-      lineHeight: 18,
-    },
-    notice: {
-      color: colors.accentText,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    error: {
-      color: colors.danger,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    primaryButton: {
-      alignItems: 'center',
-      backgroundColor: colors.accent,
-      borderRadius: 12,
-      justifyContent: 'center',
-      marginTop: 10,
-      minHeight: 48,
-      paddingHorizontal: 20,
-    },
-    primaryButtonLabel: {
-      color: colors.onAccent,
-      fontSize: 15,
-      fontFamily: fontFamily.bodySemiBold,
-    },
-    ghostButton: {
-      alignItems: 'center',
-      borderColor: colors.border,
-      borderRadius: 12,
-      borderWidth: 1,
-      justifyContent: 'center',
-      minHeight: 48,
-      paddingHorizontal: 20,
-    },
-    ghostButtonLabel: {
-      color: colors.textMuted,
-      fontSize: 14,
-    },
-    disconnect: {
-      marginTop: 28,
-    },
-    disabled: {
-      opacity: 0.5,
-    },
-  });
+const styles = StyleSheet.create({
+  lead: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 14 },
+  page: { paddingHorizontal: 16, paddingBottom: 16 },
+  gap: { marginTop: 12 },
+  group: { marginTop: 22 },
+  said: { marginBottom: 12 },
+  proposal: { marginTop: 6 },
+});

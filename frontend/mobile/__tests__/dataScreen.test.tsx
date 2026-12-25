@@ -8,7 +8,7 @@
  *   2. Empty bundle list reported gracefully (not as a failure)
  *   3. Fee shown before the passkey prompt (confirm step)
  *   4. End-to-end purchase flow against a mocked provider
- *   5. Dashboard tile stays 'soon' until the backend accepts a bundle (PayForGrid)
+ *   5. Nothing lists it until the backend accepts a bundle (lib/services.ts)
  */
 
 import React from 'react';
@@ -111,7 +111,7 @@ jest.mock('react-native-safe-area-context', () => ({
 // ── Top-level imports (after mocks, matching feePayerScreen pattern) ──────────
 
 import DataScreen from '../app/data';
-import { BILL_SERVICES } from '../components/PayForGrid';
+import { SERVICES } from '../lib/services';
 
 // ── Test renderer (no @types, minimal slice used) ─────────────────────────────
 
@@ -312,9 +312,7 @@ it('calls payBill with the phone as customerId and the bundle id alongside it, t
   expect(mockSpendAsset).toHaveBeenCalled();
 });
 
-it('BILL_SERVICES data tile stays soon until the backend route exists', () => {
-  const dataTile = BILL_SERVICES.find((s) => s.id === 'data');
-  expect(dataTile).toBeDefined();
-  expect(dataTile?.status).toBe('soon');
-  expect(dataTile?.route).toBeUndefined();
+it('is no row of Services, and none of them leads here, until the backend route exists', () => {
+  expect(SERVICES.some((s) => (s.id as string) === 'data')).toBe(false);
+  expect(SERVICES.some((s) => s.route === '/data')).toBe(false);
 });

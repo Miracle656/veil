@@ -13,12 +13,13 @@ Maestro drives a real app on a real (or virtual) device instead of a browser.
     create-wallet.yaml     onboarding through to a created wallet
     send.yaml              send form, validation, and prefill from a link
     receive.yaml           address, QR, copy and share
-    dashboard.yaml         first-run tutorial skip and the quick actions
+    dashboard.yaml         closing the first tour and the quick actions
     deep-link.yaml         cold-start and warm-resume routing for every scheme
     passkey-smoke.yaml     real-device only; tagged `device`
   subflows/                shared fragments pulled in with `runFlow`
     launch-fresh.yaml      cold start from wiped state
     dismiss-offline.yaml   get past the offline screen if the network is not up
+    pass-no-phone-lock.yaml  the one-time word about a phone without a lock
     skip-tutorial.yaml     dismiss the first-run tutorial (backlog #27)
     create-testnet-wallet.yaml  onboard a real testnet keypair wallet
     open-dashboard.yaml    reach the dashboard from a wiped install
@@ -65,7 +66,7 @@ routes it to the welcome screen — that is the fixed starting point.
 forwards only pay/send/receive/create-wallet). So `open-dashboard.yaml`
 onboards through the UI: `create-testnet-wallet.yaml` takes the keypair path
 (not the passkey one — an emulator has no enrolled biometric), persists a real
-testnet account, and dismisses the first-run tutorial on the way in.
+testnet account, and closes the first tour on the way in.
 
 **The offline screen is defended against.** `ConnectivityGate` pushes `/offline`
 whenever NetInfo positively reports no usable connection, and a freshly booted
@@ -108,7 +109,7 @@ logic lands:
 | `create-wallet` | welcome entry points, the testnet keypair creation path, the persisted wallet surviving a relaunch | the passkey creation path (device-tagged, as in `passkey-smoke`) |
 | `send` | route, recipient validation, the slide-to-confirm gating, link-driven prefill | fee estimation, signing, submission |
 | `receive` | address, copy confirmation, share/save affordances, warm and cold re-entry | requested-amount rendering in the SEP-7 QR |
-| `dashboard` | tutorial skip and its persistence, the balance card's routes to send/receive | balance and activity feed once the wallet is wired |
+| `dashboard` | the first tour and that it comes once, the balance card's routes to send/receive | balance and activity feed once the wallet is wired |
 | `deep-link` | routing for all three schemes, both launch paths, fallback | SEP-7 validation and confirmation (backlog #38) |
 | `passkey-smoke` | prompt raised, app recovers | unlock-with-passkey after a cold restart |
 

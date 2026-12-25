@@ -170,4 +170,9 @@ describe('NairaOrderHistory', () => {
       tree!.unmount();
     });
   });
+
+  it('keeps the token that a meter is loaded with on the receipt, to be copied', () => {
+    const [bill] = buildNairaHistory([], [{ orderId: 'e1', customerRef: 'c', category: 'electricity', provider: 'IKEDC', identifier: '1', amount: 5000, asset: 'usdc', status: 'completed', time: 1, token: '12345678901234567890', units: '34.5 kWh' }]);
+    expect(bill).toMatchObject({ token: '12345678901234567890', units: '34.5 kWh' });
+  });
 });

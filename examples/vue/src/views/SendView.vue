@@ -2,6 +2,8 @@
 import { computed, ref } from 'vue'
 import { appConfig } from '../lib/config'
 import { readFeePayerSecret } from '../lib/feePayer'
+import { Keypair } from '@stellar/stellar-sdk'
+import { createKeypairSigner } from 'invisible-wallet-sdk'
 import { wallet } from '../lib/wallet'
 
 const { address, isPending, sendPayment } = wallet
@@ -46,7 +48,7 @@ async function handleSend() {
     // authorization entry (this is the biometric prompt), then submits and
     // polls for confirmation.
     const result = await sendPayment(
-      feePayerSecret,
+      createKeypairSigner(Keypair.fromSecret(feePayerSecret)),
       recipient.value.trim(),
       BigInt(Math.round(parsed * 10_000_000)), // XLM → stroops
       undefined,                               // native XLM; pass a C… address for a token

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Buffer } from 'buffer';
 
 import { computeWalletAddress } from '../../../sdk/src/utils';
-import { getNetwork } from './network';
+import { NETWORKS, getNetwork } from './network';
 import { getPasskeyPublicKey, getSignerSecret, getWalletAddress, setWalletAddress } from './walletStore';
 import { writeBreadcrumbs } from './walletBreadcrumbs';
 
@@ -13,6 +13,12 @@ import { writeBreadcrumbs } from './walletBreadcrumbs';
  * from the testnet factory + passphrase. The passkey and fee-payer are fine —
  * only the address label is wrong — so recompute it from the stored passkey
  * public key against the LIVE factory/passphrase and re-persist everywhere.
+ *
+ * Only that case. The key on this phone says what the address is only when it is the
+ * wallet's FIRST passkey: a wallet opened with another of its passkeys, or brought
+ * back, has an address that comes from a key this phone never saw. So the stored
+ * address has to be the very one that this key gives with the other network's
+ * parameters; whatever else it is, it is left alone.
  *
  * Returns the correct address (repaired or already-correct), or null when the
  * wallet/pubkey isn't available.
@@ -32,8 +38,10 @@ export async function ensureCorrectWalletAddress(): Promise<string | null> {
 
     const net = getNetwork();
     if (!net.factoryContractId) return stored;
-    const correct = computeWalletAddress(net.factoryContractId, new Uint8Array(Buffer.from(pkHex, 'hex')), net.networkPassphrase);
-    if (correct === stored) return stored;
+    const key = new Uint8Array(Buffer.from(pkHex, 'hex'));
+    const other = net.name === 'mainnet' ? NETWORKS.testnet : NETWORKS.mainnet;
+    if (!other.factoryContractId || stored !== computeWalletAddress(other.factoryContractId, key, other.networkPassphrase)) return stored;
+    const correct = computeWalletAddress(net.factoryContractId, key, net.networkPassphrase);
 
     // Re-persist: secure store, the SDK's AsyncStorage mirror, and the
     // on-chain breadcrumbs (so sign-in finds the corrected address).
@@ -41,7 +49,7 @@ export async function ensureCorrectWalletAddress(): Promise<string | null> {
     await AsyncStorage.setItem('invisible_wallet_address', correct).catch(() => undefined);
     const secret = await getSignerSecret().catch(() => null);
     if (secret) {
-      void writeBreadcrumbs(secret, correct, new Uint8Array(Buffer.from(pkHex, 'hex'))).catch(() => undefined);
+      void writeBreadcrumbs(secret, correct, key).catch(() => undefined);
     }
     console.warn(`[walletRepair] corrected wallet address ${stored.slice(0, 8)}… → ${correct.slice(0, 8)}…`);
     return correct;

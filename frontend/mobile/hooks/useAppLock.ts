@@ -4,7 +4,6 @@ import {
   getLockSettings,
   isLockSettingsHydrated,
   setLockTimeout as setStoredLockTimeout,
-  setRequireBiometrics as setStoredRequireBiometrics,
   subscribeToLockSettings,
   type LockSettings,
   type LockTimeout,
@@ -15,8 +14,6 @@ export type UseAppLock = LockSettings & {
   isHydrated: boolean;
   /** Choose how long the app may sit idle before locking. */
   selectTimeout: (timeout: LockTimeout) => void;
-  /** Choose whether unlocking must present a biometric factor. */
-  selectRequireBiometrics: (required: boolean) => void;
 };
 
 /**
@@ -46,12 +43,8 @@ export function useAppLock(): UseAppLock {
     void setStoredLockTimeout(timeout).catch(() => undefined);
   }, []);
 
-  const selectRequireBiometrics = useCallback((required: boolean) => {
-    void setStoredRequireBiometrics(required).catch(() => undefined);
-  }, []);
-
   return useMemo(
-    () => ({ ...settings, isHydrated, selectTimeout, selectRequireBiometrics }),
-    [settings, isHydrated, selectTimeout, selectRequireBiometrics]
+    () => ({ ...settings, isHydrated, selectTimeout }),
+    [settings, isHydrated, selectTimeout]
   );
 }

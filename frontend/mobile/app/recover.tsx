@@ -1,16 +1,8 @@
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
 
-import { Button, Card, Screen } from '../components/ui';
+import { Block, Button, Field, Head, Line, Note, Row, Screen, short, TextLink, Words } from '../components/kit';
 import {
   RECOVERY_TIMELOCK_SECONDS,
   createRecoverySigner,
@@ -31,11 +23,10 @@ import {
   type RecoveryServer,
   type ResolvedRecoveryServers,
 } from '../lib/recovery';
+import { getNetworkName, setNetwork, type VeilNetworkName } from '../lib/network';
 import { hexToUint8Array } from '../lib/webauthn';
 import { setPasskeyCredential, setWalletAddress } from '../lib/walletStore';
-import { useTheme } from '../hooks/useTheme';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily, typography } from '../theme/typography';
+import { otherNetwork, walletOn } from '../lib/whichWallet';
 
 /**
  * Recovery screen (`/recover`) — the way back in after losing the device that
@@ -61,9 +52,6 @@ type ServerDraft = { baseUrl: string; authToken: string };
 
 export default function RecoverScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
   const [stage, setStage] = useState<Stage>('wallet');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,11 +106,11 @@ export default function RecoverScreen() {
   function handleCheckWallet() {
     const walletAddress = walletInput.trim();
     if (!isValidWalletAddress(walletAddress)) {
-      setError('Enter the wallet contract address. It starts with C.');
+      setError('This is not the address of a wallet. It starts with C and has 56 characters.');
       return;
     }
 
-    void run('Reading the wallet', async () => {
+    void run('Looking for it', async () => {
       const signers = await fetchWalletSigners(walletAddress);
       setSignerCount(signers.length);
       setStage('servers');
@@ -134,7 +122,7 @@ export default function RecoverScreen() {
   function handleAddServer() {
     const baseUrl = newServerUrl.trim().replace(/\/+$/, '');
     if (!baseUrl.startsWith('https://')) {
-      setError('A recovery server URL must start with https://');
+      setError('The address of a server starts with https://');
       return;
     }
     if (drafts.some((draft) => draft.baseUrl === baseUrl)) {
@@ -148,11 +136,11 @@ export default function RecoverScreen() {
 
   function handleResolveServers() {
     if (drafts.length === 0) {
-      setError('Add at least one recovery server to continue.');
+      setError('Put in one server at least.');
       return;
     }
 
-    void run('Contacting recovery servers', async () => {
+    void run('Asking them', async () => {
       const result = await resolveRecoveryServers(
         walletInput.trim(),
         drafts.map((draft) => ({
@@ -163,7 +151,7 @@ export default function RecoverScreen() {
       setResolved(result);
 
       if (result.servers.length === 0) {
-        setError('No recovery server could vouch for this wallet. See the details below.');
+        setError('None of these servers knows this wallet. What each said stands above.');
         return;
       }
       // With one server the wallet's recovery key is that server's own signer;
@@ -177,7 +165,7 @@ export default function RecoverScreen() {
 
   function handleContinue() {
     if (!isValidRecoveryAddress(recoveryAddress)) {
-      setError("The wallet's recovery key must be a Stellar account address starting with G.");
+      setError('The recovery key is a Stellar address. It starts with G.');
       return;
     }
     setError(null);
@@ -191,18 +179,18 @@ export default function RecoverScreen() {
   function handleRequestRecovery() {
     const servers = resolved?.servers ?? [];
     if (servers.length === 0) {
-      setError('No recovery server is available. Go back and check the servers again.');
+      setError('No server answered. Go back and ask them again.');
       return;
     }
 
-    void run('Creating the passkey', async () => {
+    void run('Your phone is making it', async () => {
       const signer = await createRecoverySigner(walletInput.trim());
       if (!signer) {
-        setNotice('Passkey creation was dismissed. Nothing was submitted.');
+        setNotice('No passkey was made. Nothing was sent.');
         return;
       }
 
-      setBusy('Requesting recovery');
+      setBusy('Asking the servers');
       const started = await requestSignerRebind({
         walletAddress: walletInput.trim(),
         recoveryAddress: recoveryAddress.trim(),
@@ -222,13 +210,15 @@ export default function RecoverScreen() {
     const servers: RecoveryServer[] = resolved?.servers ?? [];
     if (servers.length === 0) {
       setError(
-        'Re-authenticate with your recovery servers to finalize. Tap "Check servers" above.'
+        'Ask your servers once more, then finish.'
       );
       setStage('servers');
       return;
     }
 
-    void run('Finalizing recovery', async () => {
+    void run('Finishing', async () => {
+      // It is finished on the money it was asked for.
+      if (pending.network) await setNetwork(pending.network);
       const result = await finalizeSignerRebind({ pending, servers });
 
       // The contract is the authority on whether the rotation took effect, so ask
@@ -239,7 +229,7 @@ export default function RecoverScreen() {
       );
       if (!bound) {
         throw new Error(
-          'The transaction succeeded but the wallet does not list the new signer yet. Wait a moment and check again.'
+          'It went through, but the wallet does not list the new passkey yet. Wait a moment and try again.'
         );
       }
 
@@ -263,396 +253,194 @@ export default function RecoverScreen() {
       setSignerCount(null);
       setResolved(null);
       setStage('wallet');
-      setNotice('The pending recovery was removed from this device. It is still on-chain.');
+      setNotice('This phone has forgotten it. On the ledger it still runs.');
     });
   }
 
-  // ── Render ────────────────────────────────────────────────────────────────
+  // While one waits, the app stays on the money it is for. A wallet for the other money is a press away.
+  const [other, setOther] = useState<VeilNetworkName | null>(null);
+  useEffect(() => {
+    let here = true;
+    const next = otherNetwork(getNetworkName());
+    void walletOn(getNetworkName())
+      .then(async (has) => !has && (await walletOn(next)) && here && setOther(next))
+      .catch(() => undefined);
+    return () => {
+      here = false;
+    };
+  }, []);
+  const goToOther = (to: VeilNetworkName) =>
+    void run('One moment', async () => {
+      await setNetwork(to);
+      router.replace('/');
+    });
+
+  const days = Math.round(RECOVERY_TIMELOCK_SECONDS / 86_400);
+  const working = busy !== null;
+  const answered = resolved !== null && resolved.servers.length > 0;
+  const back = () => {
+    if (stage === 'signer') setStage('servers');
+    else if (stage === 'servers') setStage(pending ? 'pending' : 'wallet');
+    else if (router.canGoBack()) router.back();
+    else router.replace('/');
+  };
+
+  const next: Record<Stage, { label: string; disabled: boolean; go: () => void }> = {
+    wallet: { label: 'Look for it', disabled: walletInput.length === 0, go: handleCheckWallet },
+    servers: answered ? { label: 'Go on', disabled: false, go: handleContinue } : { label: 'Ask them', disabled: drafts.length === 0, go: handleResolveServers },
+    signer: { label: 'Make a new passkey', disabled: false, go: handleRequestRecovery },
+    pending: pending && isRecoveryUnlocked(pending) ? { label: 'Finish', disabled: false, go: handleFinalize } : { label: 'It has to wait', disabled: true, go: handleFinalize },
+    done: { label: 'Open my wallet', disabled: false, go: () => router.replace('/') },
+  };
+  const { label, disabled, go } = next[stage];
 
   return (
-    <Screen>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={[typography.heading, styles.title]}>Recover wallet</Text>
-        <Text style={styles.subtitle}>
-          Bind a new passkey to your wallet with help from your recovery servers.
-        </Text>
-
-        {stage === 'wallet' && (
-          <Card style={styles.card}>
-            <Text style={styles.label}>WALLET ADDRESS</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="C..."
-              placeholderTextColor={colors.textFaint}
+    <Screen
+      testID="recover-screen"
+      keyboard
+      head={<Head title="Recovery servers" right={null} onBack={back} />}
+      footOn="sand"
+      foot={
+        <>
+          {error || notice ? (
+            <Note tone={error ? 'bad' : 'quiet'} style={styles.said} testID="recover-said">
+              {error ?? notice}
+            </Note>
+          ) : null}
+          <Button label={busy ?? label} busy={working} disabled={disabled} onPress={go} testID="recover-next" />
+        </>
+      }
+    >
+      <Words style={styles.lead}>
+        {stage === 'done'
+          ? 'It is yours again.'
+          : `Services you chose while the wallet was well can let a new passkey in. It takes ${days} days, so that you can stop it from a phone that still has access, if it was not you.`}
+      </Words>
+      <Block>
+        {stage === 'wallet' ? (
+          <>
+            <Words as="heading">Which wallet?</Words>
+            <Field
+              label="Address of the wallet"
               value={walletInput}
-              onChangeText={(value) => {
+              onChange={(value) => {
                 setWalletInput(value.trim());
                 setError(null);
               }}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              spellCheck={false}
-              editable={!busy}
+              placeholder="It starts with C"
+              mono
+              input={{ autoCapitalize: 'characters', editable: !working }}
+              style={styles.field}
+              testID="recover-wallet"
             />
-            <Text style={styles.hint}>
-              Find this on another device where the wallet is open, or in a backup file. It starts
-              with C.
-            </Text>
-            <Button
-              label="Continue"
-              onPress={handleCheckWallet}
-              disabled={!!busy || walletInput.length === 0}
-            />
-          </Card>
-        )}
+            <Words as="detail" muted style={styles.under}>
+              You find it on another phone where the wallet is open, in Settings under Ways back in, or in a recovery file.
+            </Words>
+          </>
+        ) : null}
 
-        {stage === 'servers' && (
+        {stage === 'servers' ? (
           <>
-            <Card style={styles.card}>
-              <Text style={styles.label}>WALLET</Text>
-              <Text style={styles.address}>{walletInput}</Text>
-              {signerCount !== null && (
-                <Text style={styles.hint}>
-                  {signerCount} signer{signerCount === 1 ? '' : 's'} registered on-chain today.
-                </Text>
-              )}
-            </Card>
-
-            <Card style={styles.card}>
-              <Text style={styles.label}>RECOVERY SERVERS</Text>
-              <Text style={styles.hint}>
-                The servers you registered with while the wallet was healthy. Paste the session
-                token each one issued after you re-authenticated your identity with it.
-              </Text>
-
-              {drafts.map((draft, index) => (
-                <View key={draft.baseUrl} style={styles.serverRow}>
-                  <Text style={styles.serverUrl}>{draft.baseUrl}</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Session token (optional)"
-                    placeholderTextColor={colors.textFaint}
+            <Line first name="Wallet" value={short(walletInput)} mono />
+            {signerCount !== null ? <Line name="Passkeys on it now" value={String(signerCount)} /> : null}
+            <Words as="heading" style={styles.more}>
+              Your servers
+            </Words>
+            {drafts.length === 0 ? <Words muted>Put in the address of each server you signed up with.</Words> : null}
+            {drafts.map((draft, index) => {
+              const ready = resolved?.servers.find((server) => server.baseUrl === draft.baseUrl);
+              const failed = resolved?.failures.find((failure) => failure.baseUrl === draft.baseUrl);
+              return (
+                <View key={draft.baseUrl}>
+                  <Row first={index === 0} name={draft.baseUrl.replace(/^https:\/\//, '')} detail={ready ? 'It knows this wallet' : failed ? failed.message : 'Not asked yet'} />
+                  <Field
+                    label={`Pass from ${draft.baseUrl}`}
                     value={draft.authToken}
-                    onChangeText={(value) =>
-                      setDrafts((current) =>
-                        current.map((item, i) =>
-                          i === index ? { ...item, authToken: value } : item
-                        )
-                      )
-                    }
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    spellCheck={false}
-                    secureTextEntry
-                    editable={!busy}
+                    onChange={(value) => setDrafts((current) => current.map((item, i) => (i === index ? { ...item, authToken: value } : item)))}
+                    placeholder="The pass it gave you, if any"
+                    input={{ secureTextEntry: true, editable: !working }}
                   />
                 </View>
-              ))}
-
-              <TextInput
-                style={styles.input}
-                placeholder="https://recovery.example.com"
-                placeholderTextColor={colors.textFaint}
-                value={newServerUrl}
-                onChangeText={setNewServerUrl}
-                autoCapitalize="none"
-                autoCorrect={false}
-                spellCheck={false}
-                keyboardType="url"
-                editable={!busy}
-              />
-              <Button
-                label="Add server"
-                variant="ghost"
-                onPress={handleAddServer}
-                disabled={!!busy || newServerUrl.trim().length === 0}
-              />
-              <Button
-                label="Check servers"
-                onPress={handleResolveServers}
-                disabled={!!busy || drafts.length === 0}
-              />
-            </Card>
-
-            {resolved && (
-              <Card variant="md" style={styles.card}>
-                <Text style={styles.label}>RESULT</Text>
-                {resolved.servers.map((server) => (
-                  <View key={server.baseUrl} style={styles.resultRow}>
-                    <Text style={styles.resultOk}>Ready</Text>
-                    <View style={styles.resultText}>
-                      <Text style={styles.serverUrl}>{server.baseUrl}</Text>
-                      <Text style={styles.address}>{server.signerKey}</Text>
-                    </View>
-                  </View>
-                ))}
-                {resolved.failures.map((failure) => (
-                  <View key={failure.baseUrl} style={styles.resultRow}>
-                    <Text style={styles.resultFailed}>Failed</Text>
-                    <View style={styles.resultText}>
-                      <Text style={styles.serverUrl}>{failure.baseUrl}</Text>
-                      <Text style={styles.hint}>{failure.message}</Text>
-                    </View>
-                  </View>
-                ))}
-              </Card>
-            )}
-
-            {resolved && resolved.servers.length > 0 && (
-              <Card style={styles.card}>
-                <Text style={styles.label}>RECOVERY KEY</Text>
-                <Text style={styles.hint}>
-                  The address your wallet authorises to rotate its signer. The servers sign as this
-                  account.
-                </Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="G..."
-                  placeholderTextColor={colors.textFaint}
+              );
+            })}
+            <Field
+              label="Address of another server"
+              value={newServerUrl}
+              onChange={setNewServerUrl}
+              placeholder="https://"
+              input={{ keyboardType: 'url', editable: !working }}
+              style={styles.field}
+              testID="recover-server"
+            />
+            <TextLink label="Add this server" onPress={handleAddServer} testID="recover-add" />
+            {answered ? (
+              <>
+                <Field
+                  label="Recovery key"
                   value={recoveryAddress}
-                  onChangeText={(value) => {
+                  onChange={(value) => {
                     setRecoveryAddress(value.trim());
                     setError(null);
                   }}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  editable={!busy}
+                  placeholder="It starts with G"
+                  mono
+                  input={{ autoCapitalize: 'characters', editable: !working }}
+                  style={styles.field}
+                  testID="recover-key"
                 />
-                <Button
-                  label={pending ? 'Back to pending recovery' : 'Continue'}
-                  onPress={handleContinue}
-                  disabled={!!busy}
-                />
-              </Card>
-            )}
-          </>
-        )}
-
-        {stage === 'signer' && (
-          <Card style={styles.card}>
-            <Text style={styles.label}>NEW SIGNER</Text>
-            <Text style={styles.body}>
-              This device will create a new passkey and ask your recovery servers to bind it to the
-              wallet. The wallet contract then waits{' '}
-              {Math.round(RECOVERY_TIMELOCK_SECONDS / 86_400)} days before the new passkey can
-              sign — time for you to cancel from a device that still has access, if this was not
-              you.
-            </Text>
-            <Text style={styles.hint}>
-              Nothing is stored on this device as your wallet credential until the wait is over and
-              the contract confirms the change.
-            </Text>
-            <Button
-              label="Create passkey and request recovery"
-              onPress={handleRequestRecovery}
-              disabled={!!busy}
-            />
-            <Button
-              label="Back"
-              variant="ghost"
-              onPress={() => setStage('servers')}
-              disabled={!!busy}
-            />
-          </Card>
-        )}
-
-        {stage === 'pending' && pending && (
-          <>
-            <Card style={styles.card}>
-              <Text style={styles.label}>RECOVERY REQUESTED</Text>
-              <Text style={styles.body}>
-                Your recovery servers have asked the wallet to accept the new passkey. It can be
-                finalized {formatUnlock(pending.unlockAt)}.
-              </Text>
-              <Text style={styles.hint}>Wallet</Text>
-              <Text style={styles.address}>{pending.walletAddress}</Text>
-              <Text style={styles.hint}>Request transaction</Text>
-              <Text style={styles.address}>{pending.txHash}</Text>
-              <Button
-                label={isRecoveryUnlocked(pending) ? 'Finalize recovery' : 'Waiting for timelock'}
-                onPress={handleFinalize}
-                disabled={!!busy || !isRecoveryUnlocked(pending)}
-              />
-              <Button
-                label="Check servers again"
-                variant="ghost"
-                onPress={() => setStage('servers')}
-                disabled={!!busy}
-              />
-            </Card>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={handleDiscardPending}
-              disabled={!!busy}
-              style={styles.discard}
-            >
-              <Text style={styles.discardText}>Forget this pending recovery</Text>
-            </Pressable>
-          </>
-        )}
-
-        {stage === 'done' && (
-          <Card style={styles.card}>
-            <Text style={styles.label}>WALLET RECOVERED</Text>
-            <Text style={styles.body}>
-              The new passkey on this device is now the wallet&apos;s signer. Your previous device
-              can no longer sign for it.
-            </Text>
-            {finalizedHash && (
-              <>
-                <Text style={styles.hint}>Finalize transaction</Text>
-                <Text style={styles.address}>{finalizedHash}</Text>
+                <Words as="detail" muted style={styles.under}>
+                  The address your wallet lets change its passkeys. The servers sign as this account.
+                </Words>
               </>
-            )}
-            <Button label="Open wallet" onPress={() => router.replace('/')} />
-          </Card>
-        )}
+            ) : null}
+          </>
+        ) : null}
 
-        {busy && (
-          <View style={styles.busy}>
-            <ActivityIndicator color={colors.accent} />
-            <Text style={styles.hint}>{busy}…</Text>
-          </View>
-        )}
+        {stage === 'signer' ? (
+          <>
+            <Words as="heading">A new passkey</Words>
+            <Line name="Now" value="This phone makes it" />
+            <Line name="Then" value="Your servers ask for it" />
+            <Line name={`After ${days} days`} value="It opens the wallet" />
+            <Words as="detail" muted style={styles.under}>
+              Until then nothing changes on this phone, and the old passkey still works.
+            </Words>
+          </>
+        ) : null}
 
-        {notice && <Text style={styles.notice}>{notice}</Text>}
+        {stage === 'pending' && pending ? (
+          <>
+            <Words as="heading">It is on its way</Words>
+            <Line name="Wallet" value={short(pending.walletAddress)} mono />
+            <Line name="Ready on" value={formatUnlock(pending.unlockAt)} />
+            <Line name="Transaction" value={short(pending.txHash)} mono />
+            {other ? <TextLink label={other === 'testnet' ? 'Use my test money meanwhile' : 'Use my real money meanwhile'} onPress={() => goToOther(other)} testID="recover-other" /> : null}
+            <TextLink label="Ask the servers again" onPress={() => setStage('servers')} testID="recover-again" />
+            <TextLink label="Forget it on this phone" onPress={handleDiscardPending} testID="recover-forget" />
+          </>
+        ) : null}
 
-        {error && (
-          <Card variant="md" style={styles.errorCard}>
-            <Text style={styles.errorText}>{error}</Text>
-          </Card>
-        )}
-      </ScrollView>
+        {stage === 'done' ? (
+          <>
+            <Words as="heading">Your new passkey opens it</Words>
+            <Words style={styles.field}>The phone you had before cannot sign for this wallet any more.</Words>
+            {finalizedHash ? <Line name="Transaction" value={short(finalizedHash)} mono /> : null}
+          </>
+        ) : null}
+      </Block>
     </Screen>
   );
 }
 
-/** "on 5 August 2026" — the date the timelock expires, in the device's locale. */
+/** "1 Jan 2027, 14:05", as this phone writes it. */
 function formatUnlock(unlockAt: number): string {
-  const date = new Date(unlockAt * 1_000);
-  return `on ${date.toLocaleDateString()} at ${date.toLocaleTimeString()}`;
+  return new Date(unlockAt * 1_000).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-// Theme-derived, like every other screen. This was the last file (with
-// OnboardingTutorial) still importing the fixed dark palette from theme/colors,
-// which meant near-white text on a near-white background in light mode: the
-// screen rendered correctly and was simply unreadable.
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    content: {
-      gap: 16,
-      paddingVertical: 24,
-    },
-    title: {
-      color: colors.textPrimary,
-    },
-    subtitle: {
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 20,
-      color: colors.textMuted,
-      marginTop: -8,
-    },
-    card: {
-      padding: 16,
-      gap: 12,
-    },
-    label: {
-      fontFamily: fontFamily.accent,
-      fontSize: 12,
-      letterSpacing: 1,
-      color: colors.textFaint,
-    },
-    body: {
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 21,
-      color: colors.textPrimary,
-    },
-    hint: {
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-      lineHeight: 18,
-      color: colors.textMuted,
-    },
-    address: {
-      fontFamily: fontFamily.address,
-      fontSize: 12,
-      lineHeight: 18,
-      color: colors.accentText,
-    },
-    input: {
-      fontFamily: fontFamily.address,
-      fontSize: 13,
-      color: colors.textPrimary,
-      backgroundColor: colors.surfaceMd,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 12,
-      paddingVertical: 12,
-      paddingHorizontal: 14,
-    },
-    serverRow: {
-      gap: 8,
-    },
-    serverUrl: {
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 13,
-      color: colors.textPrimary,
-    },
-    resultRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: 10,
-    },
-    resultText: {
-      flex: 1,
-      gap: 2,
-    },
-    resultOk: {
-      fontFamily: fontFamily.accent,
-      fontSize: 11,
-      letterSpacing: 1,
-      color: colors.positive,
-      marginTop: 2,
-    },
-    resultFailed: {
-      fontFamily: fontFamily.accent,
-      fontSize: 11,
-      letterSpacing: 1,
-      color: colors.danger,
-      marginTop: 2,
-    },
-    busy: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-    },
-    notice: {
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-      color: colors.textMuted,
-    },
-    errorCard: {
-      padding: 16,
-      borderColor: colors.danger,
-    },
-    errorText: {
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-      color: colors.danger,
-    },
-    discard: {
-      alignSelf: 'center',
-      paddingVertical: 8,
-    },
-    discardText: {
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 13,
-      color: colors.textMuted,
-    },
-    });
+const styles = StyleSheet.create({
+  lead: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 14 },
+  said: { marginBottom: 12 },
+  field: { marginTop: 14 },
+  under: { marginTop: 10 },
+  more: { marginTop: 18 },
+});

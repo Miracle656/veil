@@ -20,6 +20,8 @@ import { Keypair } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 import { derToRawSignature, hexToUint8Array } from '@veil/utils'
 
+import { isPasskeyCancellation } from './passkeyOutcome'
+import { phraseSigner } from './phraseSigner'
 import { walletLocal, walletSession } from './walletStorage'
 
 /** Thrown when the wallet cannot sign, with text meant for a user to read. */
@@ -64,7 +66,9 @@ export function canSignAsWallet(): boolean {
 }
 
 /**
- * Build the function that signs a Soroban auth entry with the wallet's passkey.
+ * Build the function that signs a Soroban auth entry for the wallet: with its
+ * passkey, or, for a wallet that came back with its 12 words and has none here,
+ * with their key (./phraseSigner.ts, which says when that is).
  *
  * Returns null when the user dismisses the prompt — a cancellation is not an
  * error, and callers distinguish the two so a dismissed prompt does not read
@@ -75,6 +79,9 @@ export function canSignAsWallet(): boolean {
  */
 export function buildSignAuthEntry(): (payload: Uint8Array) => Promise<WebAuthnSignature | null> {
   return async (payload: Uint8Array): Promise<WebAuthnSignature | null> => {
+    const words = phraseSigner()
+    if (words) return words(payload)
+
     const keyId = walletLocal.getItem('invisible_wallet_key_id')
     const publicKeyHex = walletLocal.getItem('invisible_wallet_public_key')
     if (!keyId || !publicKeyHex) {
@@ -96,16 +103,24 @@ export function buildSignAuthEntry(): (payload: Uint8Array) => Promise<WebAuthnS
     const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)
     const credId = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0))
 
-    const assertion = (await navigator.credentials.get({
-      publicKey: {
-        challenge,
-        allowCredentials: [{ id: credId, type: 'public-key' }],
-        // `__check_auth` checks the user-verified flag in authenticatorData,
-        // so a silent assertion would be rejected on-chain after the user had
-        // already been through the prompt.
-        userVerification: 'required',
-      },
-    })) as PublicKeyCredential | null
+    let assertion: PublicKeyCredential | null
+    try {
+      assertion = (await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          allowCredentials: [{ id: credId, type: 'public-key' }],
+          // `__check_auth` checks the user-verified flag in authenticatorData,
+          // so a silent assertion would be rejected on-chain after the user had
+          // already been through the prompt.
+          userVerification: 'required',
+        },
+      })) as PublicKeyCredential | null
+    } catch (err: unknown) {
+      if (isPasskeyCancellation(err)) {
+        return null
+      }
+      throw err
+    }
 
     if (!assertion) return null
 

@@ -21,9 +21,13 @@ export interface TxRecord {
   contractId?: string;
   /** True when the raw amount is too small to display at 4-decimal precision. */
   isDust?: boolean;
-  // swap-specific
+  // What a swap gave, or the second of the two tokens of a pool.
   destAmount?: string;
   destAsset?: string;
+  /** Both sums went into one of Stellar's pools, or came back out of it. */
+  pool?: 'in' | 'out';
+  /** The number in the address that was paid (M…, W…), as decimal text: which deposit address it was. */
+  numbered?: string;
 }
 
 type ActivityListener = (records: TxRecord[]) => void;

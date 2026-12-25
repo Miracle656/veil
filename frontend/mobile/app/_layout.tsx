@@ -4,8 +4,8 @@
 // the shims cannot go missing if the entry point is ever changed back.
 import '../lib/polyfills';
 
-import { useEffect, useRef } from 'react';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { useEffect } from 'react';
+import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
@@ -20,38 +20,48 @@ import { fontAssets } from '../theme/typography';
 import { useTheme } from '../hooks/useTheme';
 import { useInactivityLock } from '../hooks/useInactivityLock';
 import { useNotifications } from '../hooks/useNotifications';
+import { usePushRegistration } from '../hooks/usePushRegistration';
 import { useOutboxReplay } from '../hooks/useOutboxReplay';
-import { ConnectivityProvider, useConnectivity } from '../lib/connectivity';
+import { ConnectivityProvider } from '../lib/connectivity';
 import { hydrateNetwork } from '../lib/network';
 import { registerActivityCheck } from '../lib/backgroundActivity';
-import { hydrateLockSettings } from '../lib/appLock';
-import { scheduleSeasonalGreetings } from '../lib/seasonalGreetings';
+import { hydrateLockSettings, noteTouch } from '../lib/appLock';
+import { cancelOldGreetings } from '../lib/oldGreetings';
 import {
   configureNotificationChannel,
   configureNotificationHandler,
-  requestNotificationPermissions,
+  keepOldNotificationAnswer,
 } from '../lib/notifications';
+import { ConnectivityGate } from '../components/ConnectivityGate';
+import { StartGate } from '../components/StartGate';
 import { WalletConnectApprovalModal } from '../components/WalletConnectApprovalModal';
 import { BrandSplash } from '../components/BrandSplash';
+import { readAhead } from '../components/home/useHome';
+import { LAYER, useLowest } from '../components/kit/lowest';
+import { afterDrawing } from '../components/start/clocks';
+import { WhatsNew } from '../components/whatsnew/WhatsNew';
 import { WalletProvider } from '../components/WalletProvider';
-import { BootnodeBanner } from '../components/BootnodeBanner';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { initSentry } from '../lib/sentry';
 import { useTransitions } from '../lib/transitions';
+import { noteOpened } from '../lib/whatsNew';
 
 // Hold the native splash screen until the brand fonts are ready, so the UI
 // never flashes a system font on first paint.
 SplashScreen.preventAutoHideAsync();
+// The app draws the same mark in the same place, so Android's picture goes at once: a fade
+// would leave its mark standing while ours is already on its way to the corner.
+SplashScreen.setOptions({ duration: 0, fade: false });
 
 export default function RootLayout() {
   const { colors, isDark } = useTheme();
   const transitions = useTransitions();
+  useLowest('page', LAYER.app);
   const [fontsLoaded, fontError] = useFonts(fontAssets);
 
   useEffect(() => {
-    if (fontsLoaded || fontError) {
-      SplashScreen.hideAsync();
-    }
+    if (!fontsLoaded && !fontError) return;
+    return afterDrawing(() => void SplashScreen.hideAsync());
   }, [fontsLoaded, fontError]);
 
   // Paint the native window background to match the in-app theme.
@@ -77,17 +87,18 @@ export default function RootLayout() {
     // defaults and a saved lock timeout only takes effect once re-picked.
     void hydrateLockSettings();
     // Configure local notifications: the handler decides how they appear when
-    // the app is in the foreground; permissions are requested once per install.
+    // the app is in the foreground. Permission is NOT requested here: a prompt
+    // on first launch, before the user has a wallet, is one that gets refused.
+    // usePushRegistration (in NotificationGate) asks once a wallet exists, for
+    // local and remote notifications alike (#1273).
     configureNotificationHandler();
     // Android takes heads-up behaviour from the channel, so it has to exist
     // before the first notification is posted.
     void configureNotificationChannel();
-    // A greeting on Christmas Day and New Year's Day, scheduled on the phone
-    // ahead of time. After the permission answer, never before: it does not
-    // ask for permission itself.
-    void requestNotificationPermissions()
-      .catch(() => false)
-      .then(() => scheduleSeasonalGreetings());
+    // Earlier versions left greetings waiting on the phone. Taken back at the
+    // first start of this one; nothing new is scheduled.
+    void cancelOldGreetings();
+    void keepOldNotificationAnswer();
     // Check for payments while the app is closed, so a notification does not
     // wait for the next time the user opens it.
     void registerActivityCheck();
@@ -111,7 +122,10 @@ export default function RootLayout() {
     // is the app's own outermost view: painting it means the dark screen
     // reaches the bottom of the display even if the native window beneath is
     // still light, which is belt-and-braces alongside the SystemUI call above.
-    <GestureHandlerRootView style={[styles.root, { backgroundColor: colors.background }]}>
+    <GestureHandlerRootView
+      style={[styles.root, { backgroundColor: colors.background }]}
+      onStartShouldSetResponderCapture={seeTouch}
+    >
       {/* The app's global error boundary (#442). Outermost stateful component
           on purpose: it sits above the providers as well as the navigator, so a
           throw from either becomes the fallback instead of a white screen — and
@@ -126,10 +140,11 @@ export default function RootLayout() {
             which is the only thing that still tells the truth once the window
             stops changing size. */}
         <KeyboardProvider>
+        {/* Nothing below this exists until the phone's lock has been answered. */}
+        <StartGate whileLocked={readAhead}>
         <BottomSheetModalProvider>
           <ConnectivityProvider>
             <WalletProvider>
-              <BootnodeBanner />
               <ConnectivityGate />
               <OutboxReplayGate />
               <InactivityLockGate />
@@ -143,25 +158,33 @@ export default function RootLayout() {
                   contentStyle: { backgroundColor: colors.background },
                 }}
               >
+                {/* Home and the welcome screen take the opening screen's place, so
+                    they fade in. Everything after them slides. */}
+                <Stack.Screen name="(tabs)" options={{ animation: transitions.cover }} />
+                <Stack.Screen name="(onboarding)" options={{ animation: transitions.cover }} />
                 {/* Privacy sub-navigator — shield / private-send / unshield. */}
                 <Stack.Screen name="privacy" />
-                <Stack.Screen name="lock" options={{ animation: transitions.lock }} />
+                <Stack.Screen
+                  name="lock"
+                  options={{ animation: transitions.lock, gestureEnabled: false }}
+                />
                 <Stack.Screen name="offline" options={{ animation: transitions.cover }} />
               </Stack>
               {/* Mounted once at the root so a dApp request is presented for approval
               no matter which screen the user is on. */}
               <WalletConnectApprovalModal />
-              <StatusBar style={isDark ? 'light' : 'dark'} />
+              {/* Over Home, once for each release (lib/whatsNew.ts). Under the cover. */}
+              <WhatsNew />
             </WalletProvider>
           </ConnectivityProvider>
         </BottomSheetModalProvider>
+        </StartGate>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         </KeyboardProvider>
-        {/* The opening screen: the mark, the name, "from Divinity Labs". It sits
-            over the app while the app starts underneath, and removes itself
-            after about a second. It is here, last, so it paints above
-            everything, and inside SafeAreaProvider because it reads the
-            bottom inset. */}
-        <BrandSplash />
+        {/* The opening: the mark on #0F0F0F, until the first screen is there; then
+            it goes to its corner while that screen comes up. It is here, last,
+            so it paints above everything. */}
+        <BrandSplash onDone={noteOpened} />
       </SafeAreaProvider>
       </ErrorBoundary>
     </GestureHandlerRootView>
@@ -171,6 +194,12 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
 });
+
+/** Sees every touch before the screen does, for the idle lock, and takes none. */
+function seeTouch(): boolean {
+  noteTouch();
+  return false;
+}
 
 /**
  * Arms the inactivity/background auto-lock. Rendered as a sibling of the
@@ -188,14 +217,12 @@ function InactivityLockGate() {
  */
 function NotificationGate() {
   useNotifications();
+  // Asks for notification permission and registers for remote push, but only
+  // once the user is in the tabs with a wallet — never on first launch (#1273).
+  usePushRegistration();
   return null;
 }
 
-/**
- * Pushes the offline screen when connectivity drops and pops it again when it
- * returns, so the route the user was on is preserved underneath. Rendered as a
- * sibling of the navigator rather than around it, so it can use the router.
- */
 /**
  * Replays the SDK's Stellar transaction outbox when connectivity returns.
  *
@@ -207,38 +234,5 @@ function NotificationGate() {
  */
 function OutboxReplayGate() {
   useOutboxReplay();
-  return null;
-}
-
-function ConnectivityGate() {
-  const { isOnline } = useConnectivity();
-  const router = useRouter();
-  const segments = useSegments();
-
-  // Only pop the offline screen if this gate is what pushed it.
-  const pushedRef = useRef(false);
-  const isOnOfflineRoute = segments[0] === 'offline';
-
-  useEffect(() => {
-    if (!isOnline) {
-      if (!isOnOfflineRoute && !pushedRef.current) {
-        pushedRef.current = true;
-        router.push('/offline');
-      }
-      return;
-    }
-
-    // Leave whenever the screen is showing, not only when this gate pushed it
-    // and there is somewhere to go back to. On a cold start while offline there
-    // is no history, so `back()` did nothing and the screen stayed up for good.
-    if (pushedRef.current || isOnOfflineRoute) {
-      pushedRef.current = false;
-      if (isOnOfflineRoute) {
-        if (router.canGoBack()) router.back();
-        else router.replace('/');
-      }
-    }
-  }, [isOnOfflineRoute, isOnline, router]);
-
   return null;
 }

@@ -113,6 +113,21 @@ export function isPasskeyCancellation(error: unknown): boolean {
   return USER_DECISION_MARKERS.some((marker) => text.includes(marker))
 }
 
+/** The DOMException names of a refusal. */
+const REFUSAL_ERROR_NAMES = ['notsupportederror', 'securityerror', 'invalidstateerror'] as const
+
+/**
+ * Whether the browser itself refused, by the name on the error or at the start
+ * of its text. A screen catches errors of every kind, and a sentence of Veil's
+ * own can hold the same words ("does not support", "no passkey"): that one says
+ * what is wrong already, and must not be replaced.
+ */
+export function refusedByBrowser(error: unknown): boolean {
+  const name = errorName(error).toLowerCase()
+  const text = passkeyRawMessage(error).toLowerCase()
+  return REFUSAL_ERROR_NAMES.some((candidate) => name === candidate || text.startsWith(candidate))
+}
+
 export function classifyPasskeyError(error: unknown): PasskeyOutcome {
   if (error instanceof PasskeyCeremonyError) return error.outcome
   if (isPasskeyCancellation(error)) return 'cancelled'

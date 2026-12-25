@@ -32,6 +32,8 @@ jest.mock('../passkey', () => ({
 jest.mock('../walletStore', () => ({
   getSignerSecret: jest.fn(async () => null),
   getWalletAddress: jest.fn(async () => null),
+  readSignerSecret: jest.fn(async () => null),
+  readWalletAddress: jest.fn(async () => null),
   // Read by the stranded-fee-payer recovery. Null here means there is no
   // credential id to derive a legacy account from, so the sweep declines
   // without touching the network — which is what these cases want.

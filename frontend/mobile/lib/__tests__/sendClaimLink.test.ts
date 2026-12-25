@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Account, Horizon, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
+import { Account, Horizon, Keypair, Networks, Operation, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk';
 
 import { ASSOCIATED_DOMAINS } from '../deepLinks';
 import { reclaimEscrowSafely } from '../escrow';
@@ -204,11 +204,13 @@ describe('createSenderClaimLink — idempotency, zero AsyncStorage secret, and e
     ]);
 
     expect(submitSpy).toHaveBeenCalledTimes(1);
-    expect(first.balanceId).toBe(BALANCE_ID);
-    expect(second.balanceId).toBe(BALANCE_ID);
+    // Worked out from the transaction itself, before it is sent.
+    const balanceId = (submitSpy.mock.calls[0][0] as Transaction).getClaimableBalanceId(0);
+    expect(first.balanceId).toBe(balanceId);
+    expect(second.balanceId).toBe(balanceId);
     expect(first.claimUrl).toBe(second.claimUrl);
     expect(
-      first.claimUrl.startsWith(`https://${ASSOCIATED_DOMAINS[0]}/claim/${BALANCE_ID}?network=testnet`),
+      first.claimUrl.startsWith(`https://${ASSOCIATED_DOMAINS[0]}/claim/${balanceId}?network=testnet`),
     ).toBe(true);
 
     const fragment = first.claimUrl.split('#')[1] ?? '';

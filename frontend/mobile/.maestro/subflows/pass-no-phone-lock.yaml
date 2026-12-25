@@ -1,0 +1,20 @@
+appId: xyz.veil.wallet
+---
+# Get past the one-time word about a phone without a lock.
+#
+# With a wallet on the phone, a fresh start asks for the phone's own lock
+# (components/StartGate.tsx). An emulator has none, so the first start after the
+# wallet was made says that instead, once. On a phone with a lock nothing here
+# matches, and the flow goes on.
+- extendedWaitUntil:
+    visible:
+      id: "no-phone-lock-screen"
+    timeout: 20000
+    optional: true
+- runFlow:
+    when:
+      visible:
+        id: "no-phone-lock-screen"
+    commands:
+      - tapOn:
+          id: "no-phone-lock-continue"

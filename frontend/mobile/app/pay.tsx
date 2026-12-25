@@ -6,10 +6,10 @@ import { Redirect, useLocalSearchParams } from "expo-router";
  * which `lib/deepLinks.ts` normalises onto this route.
  *
  * It deliberately holds no UI of its own — it hands the request to the send
- * screen so the form arrives prefilled. Full SEP-7 validation of the original
- * URI (address checksums, amount ranges, callback safety) is the job of the
- * handler in backlog #38, which will read the raw `uri` parameter forwarded
- * here and can then replace this redirect with a confirmation step.
+ * screen so the form arrives prefilled. A SEP-7 request goes there whole, as the
+ * URI it came as: Send reads it the way it reads a scanned one, with the network
+ * it names, and takes all of it or none (services/send.ts). What comes here is
+ * passed on as it is, because Send turns it back (`carried`).
  */
 export default function Pay() {
   const params = useLocalSearchParams<{
@@ -21,10 +21,15 @@ export default function Pay() {
     // SEP-7 memo kind (text/id/hash/return): the send flow validates the memo
     // against it before submit (#704).
     memo_type?: string;
+    network?: string;
+    n?: string;
+    uri?: string;
   }>();
 
+  if (typeof params.uri === "string" && params.uri) return <Redirect href={{ pathname: "/send", params: { link: params.uri } }} />;
+
   const forwarded: Record<string, string> = {};
-  for (const key of ["to", "amount", "asset", "issuer", "memo", "memo_type"] as const) {
+  for (const key of ["to", "amount", "asset", "issuer", "memo", "memo_type", "network", "n"] as const) {
     const value = params[key];
     if (typeof value === "string" && value) forwarded[key] = value;
   }

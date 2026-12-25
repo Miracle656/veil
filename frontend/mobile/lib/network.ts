@@ -130,10 +130,13 @@ export function getNetwork(): VeilNetwork {
 // ── Hydration ────────────────────────────────────────────────────────────────────
 
 let hydration: Promise<VeilNetworkName> | null = null;
+/** Whether the person's own choice, or that there is none, was read or made. */
+let known = false;
 
 async function readOverride(): Promise<VeilNetworkName | null> {
   try {
     const stored = await AsyncStorage.getItem(NETWORK_OVERRIDE_KEY);
+    known = true;
     return isNetworkName(stored) ? stored : null;
   } catch {
     // Storage being unavailable is not worth failing the app over — the
@@ -157,9 +160,95 @@ export function hydrateNetwork(): Promise<VeilNetworkName> {
   return hydration;
 }
 
+/**
+ * Whether {@link getNetworkName} is the person's choice, and not the build's
+ * default for want of an answer from storage. Anything that sends money asks this.
+ */
+export function networkIsKnown(): boolean {
+  return known;
+}
+
+/** Hydrate, and read the choice again when it could not be read before. */
+export async function learnNetwork(): Promise<VeilNetworkName> {
+  await hydrateNetwork();
+  if (!known) {
+    hydration = null;
+    await hydrateNetwork();
+  }
+  return activeName;
+}
+
 // Kick hydration off at import so `getNetwork()` settles on the user's choice
 // without every call site having to remember to await it first.
 void hydrateNetwork();
+
+// ── Holding it ───────────────────────────────────────────────────────────────────
+
+/** Said when somebody would change network while a payment is on its way. */
+export const NETWORK_HELD_MESSAGE =
+  'A payment is on its way. Wait until it is done, then change network.';
+/** Said when a payment would start while the network is being changed. */
+export const NETWORK_CHANGING_MESSAGE = 'The network is being changed. Nothing was sent. Try again in a moment.';
+
+/** Said when a reading does not end in time, so the network stays as it is. */
+export const NETWORK_READING_MESSAGE = 'Veil is still waiting for an answer from this network. Try again in a moment.';
+/** How long a reading has to end once it is told to. */
+const READING_ENDS_MS = 10_000;
+
+export type NetworkHold = {
+  /** Aborted when somebody wants to change network: end what you are doing, then release. */
+  signal: AbortSignal;
+  release: () => void;
+};
+
+type Held = { kind: 'payment' | 'reading'; stop: AbortController; ended: Promise<void> };
+const holds = new Set<Held>();
+let changing = false;
+
+/**
+ * Keep the app on its network until released.
+ *
+ * What is built, signed and sent for one network must never meet the other, so
+ * while a `payment` is held a change is refused. A `reading` that writes down
+ * what it found is told to stop, and the change waits for it.
+ */
+export function holdNetwork(kind: Held['kind']): NetworkHold {
+  if (changing) throw new Error(NETWORK_CHANGING_MESSAGE);
+  let end = () => {};
+  const held: Held = {
+    kind,
+    stop: new AbortController(),
+    ended: new Promise((resolve) => {
+      end = resolve;
+    }),
+  };
+  holds.add(held);
+  return {
+    signal: held.stop.signal,
+    release: () => {
+      holds.delete(held);
+      end();
+    },
+  };
+}
+
+/** Runs `change` once nothing holds the network. Refuses while a payment does. */
+async function changeNetwork(change: () => Promise<void>): Promise<void> {
+  if (changing) throw new Error(NETWORK_CHANGING_MESSAGE);
+  if ([...holds].some(({ kind }) => kind === 'payment')) throw new Error(NETWORK_HELD_MESSAGE);
+  changing = true;
+  try {
+    for (const { stop } of holds) stop.abort();
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const tooLate = new Promise<never>((_, reject) => {
+      late = setTimeout(() => reject(new Error(NETWORK_READING_MESSAGE)), READING_ENDS_MS);
+    });
+    await Promise.race([Promise.all([...holds].map(({ ended }) => ended)), tooLate]).finally(() => clearTimeout(late));
+    await change();
+  } finally {
+    changing = false;
+  }
+}
 
 // ── Switching ────────────────────────────────────────────────────────────────────
 
@@ -175,22 +264,28 @@ export async function setNetwork(name: VeilNetworkName): Promise<boolean> {
   if (!isNetworkName(name)) throw new Error(`Unknown network: ${name}`);
   if (name === activeName) return false;
 
-  await AsyncStorage.setItem(NETWORK_OVERRIDE_KEY, name);
-  // Ensure a later hydrate cannot resurrect the previous value.
-  hydration = Promise.resolve(name);
-  activeName = name;
+  await changeNetwork(async () => {
+    await AsyncStorage.setItem(NETWORK_OVERRIDE_KEY, name);
+    // Ensure a later hydrate cannot resurrect the previous value.
+    hydration = Promise.resolve(name);
+    known = true;
+    activeName = name;
+  });
   notify();
   return true;
 }
 
 /** Drop the override and fall back to the network the build was configured for. */
 export async function clearNetworkOverride(): Promise<void> {
-  await AsyncStorage.removeItem(NETWORK_OVERRIDE_KEY);
-  hydration = Promise.resolve(getBuildTimeNetworkName());
-  if (activeName !== getBuildTimeNetworkName()) {
+  let changed = false;
+  await changeNetwork(async () => {
+    await AsyncStorage.removeItem(NETWORK_OVERRIDE_KEY);
+    hydration = Promise.resolve(getBuildTimeNetworkName());
+    known = true;
+    changed = activeName !== getBuildTimeNetworkName();
     activeName = getBuildTimeNetworkName();
-    notify();
-  }
+  });
+  if (changed) notify();
 }
 
 // ── Derived helpers ──────────────────────────────────────────────────────────────

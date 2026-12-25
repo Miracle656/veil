@@ -125,19 +125,6 @@ export function ScreenScaffold({
   );
 }
 
-// ── Coming-soon badge ────────────────────────────────────────────────────
-export function ComingSoonBadge({ note }: { note?: string }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  return (
-    <View style={styles.comingSoon}>
-      <Text style={styles.comingSoonDot}>•</Text>
-      <Text style={styles.comingSoonLabel}>Coming soon</Text>
-      {note ? <Text style={styles.comingSoonNote}>{note}</Text> : null}
-    </View>
-  );
-}
-
 // ── Link row used to satisfy "every route is reachable via navigation" ───
 export function NavRow({
   href,
@@ -231,35 +218,6 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textMuted,
       fontSize: 14,
       lineHeight: 20,
-    },
-    comingSoon: {
-      marginTop: 24,
-      paddingVertical: 10,
-      paddingHorizontal: 14,
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderRadius: 999,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      alignSelf: 'flex-start',
-    },
-    comingSoonDot: {
-      color: colors.accent,
-      fontSize: 22,
-      marginTop: -4,
-    },
-    comingSoonLabel: {
-      color: colors.accent,
-      fontSize: 12,
-      fontWeight: '700',
-      letterSpacing: 1.4,
-      textTransform: 'uppercase',
-    },
-    comingSoonNote: {
-      color: colors.textMuted,
-      fontSize: 12,
     },
     navRow: {
       flexDirection: 'row',

@@ -12,6 +12,7 @@ import { inclusionFee } from './fees';
 import { getNetwork, getNetworkName } from './network';
 import { classicAsset, quoteMismatch, type SwapAsset } from './swapAssets';
 import { assertFeePayerCanCoverFee } from './feePayerCheck';
+import { applyTxDeadline } from '../shared/lib/txValidity';
 
 const SOROSWAP_API_KEY = process.env['EXPO_PUBLIC_SOROSWAP_API_KEY']?.trim() || '';
 
@@ -192,13 +193,12 @@ export async function ensureSwapOutTrustline(signerSecret: string, to: SwapAsset
   );
   if (trusted) return;
 
-  const tx = new TransactionBuilder(account, {
+  const builder = new TransactionBuilder(account, {
     fee: inclusionFee(),
     networkPassphrase: network.networkPassphrase,
-  })
-    .addOperation(Operation.changeTrust({ asset }))
-    .setTimeout(60)
-    .build();
+  }).addOperation(Operation.changeTrust({ asset }));
+  await applyTxDeadline(builder, server);
+  const tx = builder.build();
   tx.sign(kp);
   await server.submitTransaction(tx);
 }

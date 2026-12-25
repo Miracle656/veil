@@ -1,3 +1,5 @@
+import { act, draw, type Tree } from '../components/kit/testing';
+
 import { Keypair } from '@stellar/stellar-sdk';
 
 import ClaimScreen from '../app/claim';
@@ -39,15 +41,25 @@ let mockSearchParams: Record<string, string> = {
   note: 'Lunch split',
 };
 
-jest.mock('expo-router', () => ({
-  useLocalSearchParams: () => mockSearchParams,
-  useRouter: () => ({
-    push: mockPush,
-    replace: mockReplace,
-    back: mockBack,
+jest.mock('expo-router', () => {
+  const { useEffect } = jest.requireActual('react');
+  const router = {
+    push: (...a: unknown[]) => mockPush(...a),
+    replace: (...a: unknown[]) => mockReplace(...a),
+    back: () => mockBack(),
     canGoBack: () => false,
-  }),
-}));
+  };
+  return {
+    useLocalSearchParams: () => mockSearchParams,
+    useRouter: () => router,
+    useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
+  };
+});
+jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
+jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
+jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
+
 jest.mock('expo-linking', () => ({
   useURL: () => null,
   getInitialURL: jest.fn(async () => null),
@@ -63,13 +75,8 @@ jest.mock('expo-secure-store', () => ({
     mockSecureStore.delete(key);
   }),
 }));
-jest.mock('react-native-safe-area-context', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { View } = require('react-native');
-  return { SafeAreaView: View };
-});
 jest.mock('../hooks/useTheme', () => ({
-  useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  useTheme: () => ({ isDark: true, colors: {} }),
 }));
 jest.mock('../components/WalletProvider', () => ({
   useWallet: () => ({
@@ -79,22 +86,6 @@ jest.mock('../components/WalletProvider', () => ({
     wallet: { register: mockWalletRegister },
   }),
 }));
-jest.mock('../components/FlowHeader', () => ({ FlowHeader: () => null }));
-jest.mock('../components/SuccessAnimation', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const React = require('react');
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { Text, View } = require('react-native');
-  return {
-    SuccessAnimation: ({ title, subtitle }: { title: string; subtitle?: string }) =>
-      React.createElement(
-        View,
-        { testID: 'success-animation' },
-        React.createElement(Text, { testID: 'success-title' }, title),
-        subtitle ? React.createElement(Text, { testID: 'success-subtitle' }, subtitle) : null,
-      ),
-  };
-});
 jest.mock('../components/TokenIcon', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const React = require('react');
@@ -141,32 +132,35 @@ jest.mock('../lib/claimFlow', () => {
   };
 });
 
-type Instance = { props: Record<string, unknown>; children: (Instance | string)[] };
-type TestNode = Instance & {
-  findByProps: (p: object) => Instance;
-  findAllByProps: (p: object) => Instance[];
+/** Finds by test name: the element with the words, and what the finger would press. */
+type Found = { props: Record<string, any>; words: string };
+const look = (tree: Tree) => {
+  const findAllByProps = ({ testID }: { testID: string }) => tree.root.findAll((n) => n.props.testID === testID && typeof n.type === 'string');
+  return {
+    findAllByProps,
+    findByProps: ({ testID }: { testID: string }): Found => {
+      const all = tree.root.findAll((n) => n.props.testID === testID);
+      if (!all.length) throw new Error(`Not on the screen: ${testID}`);
+      const pressed = all.filter((n) => typeof n.props.onPress === 'function').pop();
+      const words: string[] = [];
+      const walk = (n: unknown) => {
+        if (typeof n === 'string') words.push(n);
+        else for (const child of (n as { children?: unknown[] }).children ?? []) walk(child);
+      };
+      walk(all[all.length - 1]);
+      return { props: (pressed ?? all[all.length - 1]).props, words: words.join(' ') };
+    },
+  };
 };
-type Tree = { root: TestNode; unmount: () => void };
-type Renderer = {
-  act: (fn: () => Promise<void>) => Promise<void>;
-  create: (el: unknown) => Tree;
-};
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const renderer: Renderer = require('react-test-renderer');
-
-function text(node: Instance): string {
-  return node.children.map((c) => (typeof c === 'string' ? c : text(c))).join('');
-}
+const text = (found: Found): string => found.words;
 
 async function renderScreen() {
   let tree!: Tree;
-  await renderer.act(async () => {
-    tree = renderer.create(<ClaimScreen />);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+  await act(async () => {
+    tree = draw(<ClaimScreen />);
   });
-  return tree.root;
+  for (let i = 0; i < 4; i++) await act(async () => new Promise((ok) => setTimeout(ok, 2)));
+  return look(tree);
 }
 
 describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#1285 / #1284)', () => {
@@ -227,15 +221,15 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
 
     const root = await renderScreen();
 
-    expect(text(root.findByProps({ testID: 'claim-asset-badge' }))).toContain('Verified asset');
+    expect(text(root.findByProps({ testID: 'claim-asset-badge' }))).toContain('Known asset');
     expect(root.findAllByProps({ testID: 'claim-verified-icon' }).length).toBeGreaterThan(0);
     expect(text(root.findByProps({ testID: 'claim-verified-amount' }))).toBe('15 USDC');
-    expect(text(root.findByProps({ testID: 'claim-verified-sender' }))).toBe(
+    expect(text(root.findByProps({ testID: 'claim-verified-sender' })).replace(/ /g, '')).toBe(
       mockSender.publicKey(),
     );
     expect(text(root.findByProps({ testID: 'claim-sender-note' }))).toBe('Lunch split');
 
-    await renderer.act(async () => {
+    await act(async () => {
       await (root.findByProps({ testID: 'claim-submit' }).props.onPress as () => Promise<void>)();
     });
 
@@ -284,13 +278,13 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     });
 
     const root = await renderScreen();
-    await renderer.act(async () => {
+    await act(async () => {
       await (root.findByProps({ testID: 'claim-submit' }).props.onPress as () => Promise<void>)();
     });
 
     // Warning shown, secret retained in memory so retry can run without reopening the link.
     expect(text(root.findByProps({ testID: 'claim-reserve-release-warning' }))).toContain(
-      '1 XLM sponsor reserve',
+      'The network kept 1 XLM aside',
     );
     expect(text(root.findByProps({ testID: 'claim-reserve-release-error' }))).toContain(
       'Horizon timeout on accountMerge',
@@ -298,7 +292,7 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     expect(peekClaimLinkSecret('cb_mobile_1')).toBe(mockEphemeral.secret());
 
     // Tap retry button -> releases reserve, hides warning, and clears secret.
-    await renderer.act(async () => {
+    await act(async () => {
       await (
         root.findByProps({ testID: 'claim-retry-reserve-release' }).props
           .onPress as () => Promise<void>
@@ -312,7 +306,7 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     );
     expect(root.findAllByProps({ testID: 'claim-reserve-release-warning' })).toHaveLength(0);
     expect(text(root.findByProps({ testID: 'claim-reserve-released-ok' }))).toContain(
-      '1 XLM sponsor reserve released',
+      'is given back',
     );
     expect(peekClaimLinkSecret('cb_mobile_1')).toBeNull();
   });
@@ -334,11 +328,11 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
 
     const root = await renderScreen();
 
-    expect(text(root.findByProps({ testID: 'claim-asset-badge' }))).toBe('Unverified asset');
+    expect(text(root.findByProps({ testID: 'claim-asset-badge' }))).toBe('Not a known asset');
     expect(root.findAllByProps({ testID: 'claim-verified-icon' })).toHaveLength(0);
     expect(root.findAllByProps({ testID: 'token-icon-USDC' })).toHaveLength(0);
     expect(text(root.findByProps({ testID: 'claim-unverified-warning' }))).toMatch(
-      /not in Veil’s verified registry/i,
+      /Veil does not know who issued this one/,
     );
   });
 
@@ -417,17 +411,17 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     // Passive link open must NOT save a checkpoint.
     expect(await loadPendingClaimCheckpoint()).toBeNull();
     expect(text(root.findByProps({ testID: 'claim-asset-badge' }))).toBe(
-      'Verified asset · Circle',
+      'Known asset, from Circle',
     );
     expect(root.findAllByProps({ testID: 'claim-verified-icon' }).length).toBeGreaterThan(0);
     expect(text(root.findByProps({ testID: 'claim-origin-binding-notice' }))).toBe(
       WALLET_CREATION_LIMITATION_MESSAGE,
     );
     expect(text(root.findByProps({ testID: 'claim-create-and-claim' }))).toBe(
-      'Create wallet & claim 25 USDC',
+      'Make a wallet and claim 25 USDC',
     );
 
-    await renderer.act(async () => {
+    await act(async () => {
       await (
         root.findByProps({ testID: 'claim-create-and-claim' }).props.onPress as () => Promise<void>
       )();
@@ -460,11 +454,11 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
 
     const root = await renderScreen();
 
-    expect(text(root.findByProps({ testID: 'claim-asset-badge' }))).toBe('Unverified asset');
+    expect(text(root.findByProps({ testID: 'claim-asset-badge' }))).toBe('Not a known asset');
     expect(root.findAllByProps({ testID: 'claim-verified-icon' })).toHaveLength(0);
     expect(root.findAllByProps({ testID: 'token-icon-USDC' })).toHaveLength(0);
     expect(text(root.findByProps({ testID: 'claim-create-and-claim' }))).toBe(
-      'Create wallet & claim 50 unverified USDC',
+      'Make a wallet and claim 50 unverified USDC',
     );
   });
 
@@ -505,7 +499,7 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
       CLAIM_MAINNET_SPONSOR_UNAVAILABLE_MESSAGE,
     );
 
-    await renderer.act(async () => {
+    await act(async () => {
       await (
         root.findByProps({ testID: 'claim-sign-in-and-claim' }).props.onPress as () => Promise<void>
       )();
@@ -548,7 +542,7 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     });
 
     const root = await renderScreen();
-    await renderer.act(async () => {
+    await act(async () => {
       await (
         root.findByProps({ testID: 'claim-create-and-claim' }).props.onPress as () => Promise<void>
       )();
@@ -557,7 +551,7 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     expect(root.findAllByProps({ testID: 'claim-prf-refused' }).length).toBeGreaterThan(0);
     expect(root.findAllByProps({ testID: 'claim-open-create-wallet' }).length).toBeGreaterThan(0);
 
-    await renderer.act(async () => {
+    await act(async () => {
       (root.findByProps({ testID: 'claim-open-create-wallet' }).props.onPress as () => void)();
     });
     expect(mockPush).toHaveBeenCalledWith('/create-wallet');
@@ -650,18 +644,18 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     });
 
     const root = await renderScreen();
-    await renderer.act(async () => {
+    await act(async () => {
       await (root.findByProps({ testID: 'claim-submit' }).props.onPress as () => Promise<void>)();
     });
 
     expect(text(root.findByProps({ testID: 'success-title' }))).toBe(
-      'Funds delivered — reserve still held',
+      'It is yours, 1 XLM still waits',
     );
     expect(peekClaimLinkSecret('cb_mobile_1')).toBe(mockEphemeral.secret());
     expect(await loadPendingClaimCheckpoint()).not.toBeNull();
 
     // Pressing Done while the reserve is unreleased must preserve BOTH checkpoint and secret.
-    await renderer.act(async () => {
+    await act(async () => {
       (root.findByProps({ testID: 'claim-done-dismiss' }).props.onPress as () => void)();
     });
 
@@ -711,7 +705,7 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
 
     // Also handle a thrown Horizon error without swallowing it into "already claimed".
     mockResumeInterruptedClaim.mockRejectedValueOnce(new Error('Horizon 504 timeout'));
-    await renderer.act(async () => {
+    await act(async () => {
       await (
         root.findByProps({ testID: 'claim-retry-load' }).props.onPress as () => Promise<void>
       )();
@@ -760,16 +754,16 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     expect(
       root.findAllByProps({ testID: 'claim-reserve-release-pending-card' }).length,
     ).toBeGreaterThan(0);
-    expect(text(root.findByProps({ testID: 'claim-release-reserve' }))).toBe('Release reserve');
+    expect(text(root.findByProps({ testID: 'claim-release-reserve' }))).toBe('Get the 1 XLM back');
 
     // Closing before releasing must preserve the secret.
-    await renderer.act(async () => {
+    await act(async () => {
       (root.findByProps({ testID: 'claim-leave' }).props.onPress as () => void)();
     });
     expect(peekClaimLinkSecret('cb_mobile_1')).toBe(mockEphemeral.secret());
 
     // Pressing "Release reserve" releases the reserve, clears the secret, and shows accurate wording.
-    await renderer.act(async () => {
+    await act(async () => {
       await (
         root.findByProps({ testID: 'claim-release-reserve' }).props.onPress as () => Promise<void>
       )();
@@ -781,13 +775,13 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
       }),
     );
     expect(peekClaimLinkSecret('cb_mobile_1')).toBeNull();
-    expect(text(root.findByProps({ testID: 'success-title' }))).toBe('Reserve released');
+    expect(text(root.findByProps({ testID: 'success-title' }))).toBe('The 1 XLM is back');
     expect(text(root.findByProps({ testID: 'success-subtitle' }))).toMatch(
-      /already delivered in the earlier transaction/i,
+      /came into your spending account earlier/,
     );
     expect(text(root.findByProps({ testID: 'success-subtitle' }))).not.toContain('0.0000000');
     expect(text(root.findByProps({ testID: 'claim-tx-hash-label' }))).toBe(
-      'Reserve release transaction hash',
+      'The transaction that gave it back',
     );
     expect(text(root.findByProps({ testID: 'claim-tx-hash' }))).toBe(mergeHash);
   });
@@ -849,14 +843,14 @@ describe('ClaimScreen — mobile universal-link claim & one-tap onboarding (#128
     });
 
     const root = await renderScreen();
-    await renderer.act(async () => {
+    await act(async () => {
       await (root.findByProps({ testID: 'claim-submit' }).props.onPress as () => Promise<void>)();
     });
 
-    expect(text(root.findByProps({ testID: 'success-title' }))).toBe('Reserve released');
+    expect(text(root.findByProps({ testID: 'success-title' }))).toBe('The 1 XLM is back');
     expect(text(root.findByProps({ testID: 'success-subtitle' }))).not.toContain('0.0000000');
     expect(text(root.findByProps({ testID: 'claim-tx-hash-label' }))).toBe(
-      'Reserve release transaction hash',
+      'The transaction that gave it back',
     );
     expect(text(root.findByProps({ testID: 'claim-tx-hash' }))).toBe(mergeHash);
     expect(peekClaimLinkSecret('cb_mobile_1')).toBeNull();

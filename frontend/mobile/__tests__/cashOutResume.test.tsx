@@ -3,12 +3,20 @@
  * and an unpaid order must stop offering Pay at 0:00 without waiting for a poll.
  * All offramp network calls are mocked.
  */
+import { act, byId, draw, press, wordsOf, type Tree } from '../components/kit/testing';
+
 import CashOutScreen from '../app/cash-out';
 import * as offramp from '../lib/offramp';
 
-jest.mock('expo-router', () => ({
-  useRouter: () => ({ back: jest.fn() }),
-}));
+jest.mock('expo-router', () => {
+  const { useEffect } = jest.requireActual('react');
+  const router = { back: jest.fn(), canGoBack: () => true, push: jest.fn(), replace: jest.fn() };
+  return { useRouter: () => router, useFocusEffect: (effect: () => void) => useEffect(effect, [effect]) };
+});
+jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
+jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
+jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 jest.mock('../hooks/useSavedRecipients', () => ({
   useSavedRecipients: () => ({
     // Made-up placeholder, not a real account.
@@ -36,40 +44,36 @@ jest.mock('../components/SavedRecipients', () => {
 jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => undefined),
 }));
-jest.mock('react-native-safe-area-context', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const React = require('react');
-  return {
-    SafeAreaView: ({ children }: { children: unknown }) =>
-      React.createElement(React.Fragment, null, children),
-  };
-});
 jest.mock('../hooks/useTheme', () => ({
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }), isDark: true }),
 }));
+let mockNetwork = 'mainnet';
 jest.mock('../hooks/useNetwork', () => ({
-  useNetwork: () => ({ networkName: 'mainnet' }),
+  useNetwork: () => ({ networkName: mockNetwork }),
 }));
-jest.mock('../components/FlowHeader', () => ({ FlowHeader: () => null }));
 jest.mock('../components/BankMark', () => ({ BankMark: () => null }));
-jest.mock('../components/icons', () => ({ CloseIcon: () => null, SearchIcon: () => null }));
 jest.mock('../lib/nigerianBanks', () => ({
   NIGERIAN_BANKS: [],
   POPULAR_BANKS: [],
   bankName: () => 'Test Bank',
   bankSlug: () => 'test-bank',
-  highlight: (name: string) => [{ text: name, hit: false }],
 }));
 jest.mock('../lib/errorMessage', () => ({
   errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)),
 }));
-jest.mock('../lib/spendAsset', () => ({
+const mockPay = jest.fn();
+const mockSettle = jest.fn();
+const mockOnLedger = jest.fn();
+jest.mock('../services/orderPay', () => ({
   NotEnoughToSend: class extends Error {
     available = 0;
     requested = 0;
   },
   previewSpendFee: jest.fn(async () => null),
-  spendAsset: jest.fn(),
+  payOrder: (...args: unknown[]) => mockPay(...args),
+  settleOrder: (...args: unknown[]) => mockSettle(...args),
+  paidOnLedger: (...args: unknown[]) => mockOnLedger(...args),
+  orderNoted: jest.fn(async () => undefined),
 }));
 jest.mock('../lib/activity', () => ({
   getFeePayerAddress: jest.fn(async () => 'GFEEPAYER'),
@@ -107,69 +111,31 @@ jest.mock('../lib/offramp', () => ({
   verifyBankAccount: jest.fn(),
 }));
 
-type Instance = {
-  props: Record<string, unknown>;
-  children: (Instance | string)[];
-};
-type Tree = {
-  root: {
-    findAll: (predicate: (node: Instance) => boolean) => Instance[];
-  };
-  unmount: () => void;
-};
-type Renderer = {
-  act: (fn: () => Promise<void> | void) => Promise<void> | void;
-  create: (el: unknown) => Tree;
-};
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const renderer: Renderer = require('react-test-renderer');
-
 const mockGetOrderStatus = offramp.getOrderStatus as jest.Mock;
 const mockActiveOrder = offramp.activeOrder as jest.Mock;
 
-function textOf(node: Instance | string): string {
-  if (typeof node === 'string') return node;
-  return (node.children || []).map(textOf).join('');
-}
-
-function buttons(tree: Tree): Instance[] {
-  return tree.root.findAll(
-    (node) => node.props?.accessibilityRole === 'button' && typeof node.props?.onPress === 'function',
-  );
-}
-
-function buttonWithText(tree: Tree, text: string): Instance {
-  const found = buttons(tree).find((node) => textOf(node).includes(text));
-  if (!found) throw new Error(`No button with text ${text}`);
-  return found;
-}
-
-function allText(tree: Tree): string {
-  return tree.root.findAll(() => true).map(textOf).join(' ');
-}
+const allText = (tree: Tree): string => wordsOf(tree).join(' ');
+const disabled = (tree: Tree, id: string) => byId(tree, id)?.props.accessibilityState?.disabled;
 
 jest.setTimeout(60_000);
 
 async function flush(): Promise<void> {
   for (let i = 0; i < 5; i += 1) {
-    await renderer.act(async () => {
+    await act(async () => {
       await Promise.resolve();
     });
   }
 }
 
 async function renderScreen(): Promise<Tree> {
-  let tree!: Tree;
-  await renderer.act(async () => {
-    tree = renderer.create(<CashOutScreen />);
-  });
+  const tree = draw(<CashOutScreen />);
   await flush();
   await flush();
   return tree;
 }
 
 async function unmount(tree: Tree): Promise<void> {
-  await renderer.act(async () => {
+  await act(async () => {
     tree.unmount();
   });
 }
@@ -179,17 +145,20 @@ const liveOrder = (createdAt: string) => ({
   status: 'initiated',
   amountStableCoin: 5,
   amountNGN: 7500,
-  depositAddress: 'GDEPOSITADDRESS',
+  depositAddress: `G${'D'.repeat(55)}`,
   rate: 1500,
   createdAt,
 });
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockNetwork = 'mainnet';
+  mockSettle.mockReset().mockResolvedValue({ is: 'nothing' });
+  mockOnLedger.mockReset().mockResolvedValue(null);
 });
 
 describe('cash-out screen resume and expiry', () => {
-  it('restores a saved deposit hash and keeps Pay disabled as sent', async () => {
+  it('restores a saved deposit hash and does not offer to pay again', async () => {
     mockActiveOrder.mockResolvedValue({
       id: 'ofr_test_order',
       token: 'token_test',
@@ -199,25 +168,65 @@ describe('cash-out screen resume and expiry', () => {
 
     const tree = await renderScreen();
 
-    const pay = buttonWithText(tree, 'Sent — processing your payout');
-    expect(pay.props.disabled).toBe(true);
-    expect(allText(tree)).not.toContain('Pay 5 USDC from this wallet');
+    expect(byId(tree, 'cash-out-pay')).toBeUndefined();
+    expect(byId(tree, 'cash-out-cancel')).toBeUndefined();
+    expect(allText(tree)).toContain('Your USDC is sent. The naira goes to the bank next.');
 
     await unmount(tree);
   });
 
-  it('disables Pay at 0:00 for an unpaid resumed order and offers a new one', async () => {
+  it('takes the way to pay away at 0:00 for an unpaid resumed order and offers a new one', async () => {
     const tenMinutesAgo = new Date(Date.now() - 11 * 60 * 1000).toISOString();
     mockActiveOrder.mockResolvedValue({ id: 'ofr_test_order', token: 'token_test' });
     mockGetOrderStatus.mockResolvedValue(liveOrder(tenMinutesAgo));
 
     const tree = await renderScreen();
 
-    const pay = buttonWithText(tree, 'Order expired');
-    expect(pay.props.disabled).toBe(true);
-    expect(allText(tree)).toContain('This order has expired');
-    expect(buttonWithText(tree, 'Start a new cash-out').props.disabled).toBeFalsy();
+    expect(byId(tree, 'cash-out-pay')).toBeUndefined();
+    expect(byId(tree, 'cash-out-expired')).toBeTruthy();
+    expect(allText(tree)).toContain('Nothing left this wallet.');
+    press(tree, 'cash-out-new');
+    await flush();
+    expect(byId(tree, 'cash-out-form')).toBeTruthy();
 
+    await unmount(tree);
+  });
+
+  it('finds the payment of an order that has none written down, and does not offer to pay again', async () => {
+    mockActiveOrder.mockResolvedValue({ id: 'ofr_test_order', token: 'token_test' });
+    mockGetOrderStatus.mockResolvedValue(liveOrder(new Date(Date.now() - 11 * 60 * 1000).toISOString()));
+    mockOnLedger.mockResolvedValue('tx_from_ledger');
+    const tree = await renderScreen();
+    expect(byId(tree, 'cash-out-expired')).toBeUndefined();
+    expect(byId(tree, 'cash-out-pay')).toBeUndefined();
+    expect(allText(tree)).toContain('Your USDC is sent.');
+    expect(offramp.rememberActiveOrder).toHaveBeenCalledWith('ofr_test_order', 'token_test', 'tx_from_ledger');
+    await unmount(tree);
+  });
+
+  it('says that it may be paid, while the ledger does not answer', async () => {
+    mockActiveOrder.mockResolvedValue({ id: 'ofr_test_order', token: 'token_test' });
+    mockGetOrderStatus.mockResolvedValue(liveOrder(new Date(Date.now() - 11 * 60 * 1000).toISOString()));
+    mockOnLedger.mockRejectedValue(new Error('no answer'));
+    const tree = await renderScreen();
+    expect(byId(tree, 'cash-out-expired')).toBeUndefined();
+    expect(allText(tree)).toContain('If you have sent the USDC, it still completes.');
+    expect(disabled(tree, 'cash-out-pay')).toBe(true);
+    await unmount(tree);
+  });
+
+  it('a payment that nobody confirmed is not offered again until it is known', async () => {
+    mockActiveOrder.mockResolvedValue({ id: 'ofr_test_order', token: 'token_test' });
+    mockGetOrderStatus.mockResolvedValue(liveOrder(new Date().toISOString()));
+    const tree = await renderScreen();
+    expect(disabled(tree, 'cash-out-pay')).toBe(false);
+    mockPay.mockResolvedValue({ is: 'not-yet', hash: 'tx_lost' });
+    mockSettle.mockResolvedValue({ is: 'not-yet', orderId: 'ofr_test_order', hash: 'tx_lost' });
+    press(tree, 'cash-out-pay');
+    await flush();
+    expect(allText(tree)).toContain('Do not pay again');
+    expect(disabled(tree, 'cash-out-pay')).toBe(true);
+    expect(byId(tree, 'cash-out-cancel')).toBeUndefined();
     await unmount(tree);
   });
 
@@ -231,9 +240,9 @@ describe('cash-out screen resume and expiry', () => {
 
     const tree = await renderScreen();
 
-    const pay = buttonWithText(tree, 'Sent — processing your payout');
-    expect(pay.props.disabled).toBe(true);
-    expect(allText(tree)).not.toContain('This order has expired');
+    expect(byId(tree, 'cash-out-pay')).toBeUndefined();
+    expect(byId(tree, 'cash-out-expired')).toBeUndefined();
+    expect(allText(tree)).toContain('Your USDC is there.');
 
     await unmount(tree);
   });
@@ -247,16 +256,15 @@ describe('cash-out screen resume and expiry', () => {
 
       const tree = await renderScreen();
       for (let i = 0; i < 2; i += 1) {
-        await renderer.act(async () => {
+        await act(async () => {
           jest.advanceTimersByTime(6000);
         });
         await flush();
       }
 
-      expect(allText(tree)).toContain('We cannot refresh this order');
-      const pay = buttonWithText(tree, 'Pay 5 USDC from this wallet');
-      expect(pay.props.disabled).toBe(false);
-      expect(allText(tree)).not.toContain('NOT COMPLETED');
+      expect(allText(tree)).toContain('Veil cannot ask how it stands just now.');
+      expect(disabled(tree, 'cash-out-pay')).toBe(false);
+      expect(byId(tree, 'cash-out-done')).toBeUndefined();
 
       await unmount(tree);
     } finally {
@@ -282,29 +290,60 @@ describe('cash-out saved accounts (#1428)', () => {
         node.props?.accessibilityLabel === 'Amount in naira' &&
         typeof node.props?.onChangeText === 'function',
     )[0];
-    await renderer.act(async () => {
-      (amount.props.onChangeText as (text: string) => void)('1000');
+    await act(async () => {
+      amount.props.onChangeText('1000');
     });
-    await renderer.act(async () => {
-      (buttonWithText(tree, 'Continue').props.onPress as () => void)();
+    await act(async () => {
+      press(tree, 'cash-out-continue');
     });
 
     const tapSaved = async () => {
       const saved = tree.root.findAll((node) => typeof node.props?.onPick === 'function')[0];
-      await renderer.act(async () => {
-        (saved.props.onPick as (key: string) => void)('001:0000000001');
+      await act(async () => {
+        saved.props.onPick('001:0000000001');
       });
       await flush();
     };
 
     await tapSaved();
     expect(verify).toHaveBeenCalledTimes(1);
-    expect(buttonWithText(tree, 'Continue').props.disabled).toBe(false);
+    expect(disabled(tree, 'cash-out-to-review')).toBe(false);
 
     await tapSaved();
     expect(verify).toHaveBeenCalledTimes(2);
-    expect(buttonWithText(tree, 'Continue').props.disabled).toBe(false);
+    expect(disabled(tree, 'cash-out-to-review')).toBe(false);
 
+    await unmount(tree);
+  });
+});
+
+describe('cash-out in words', () => {
+  it('has no form for test money', async () => {
+    mockNetwork = 'testnet';
+    mockActiveOrder.mockResolvedValue(null);
+    const tree = await renderScreen();
+    expect(byId(tree, 'cash-out-real-money')).toBeTruthy();
+    expect(byId(tree, 'cash-out-form')).toBeUndefined();
+    await unmount(tree);
+  });
+
+  it('shows no balance that was not read, and no zero in its place', async () => {
+    mockActiveOrder.mockResolvedValue(null);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require('../lib/holdings').loadHoldings as jest.Mock).mockRejectedValueOnce(new Error('no answer'));
+    const tree = await renderScreen();
+    expect(byId(tree, 'cash-out-form')).toBeTruthy();
+    expect(byId(tree, 'cash-out-has')).toBeUndefined();
+    await unmount(tree);
+  });
+
+  it('says whose account it is before anything is made, and turns teal when it is paid out', async () => {
+    mockActiveOrder.mockResolvedValue({ id: 'ofr_test_order', token: 't', payHash: 'h' });
+    mockGetOrderStatus.mockResolvedValueOnce(liveOrder(new Date().toISOString()));
+    mockGetOrderStatus.mockResolvedValue({ ...liveOrder(new Date().toISOString()), status: 'settled' });
+    const tree = await renderScreen();
+    expect(allText(tree)).toContain('It is paid out');
+    expect(allText(tree)).toContain('₦7,500');
     await unmount(tree);
   });
 });

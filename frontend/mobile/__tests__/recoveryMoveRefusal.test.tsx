@@ -10,16 +10,17 @@ const mockSpendingKeypair = Keypair.random();
 const mockSpendingSecret = mockSpendingKeypair.secret();
 const mockSpendingAddress = mockSpendingKeypair.publicKey();
 
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }),
+  useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
 }));
 jest.mock('expo-clipboard', () => ({
   setStringAsync: (val: string) => mockSetStringAsync(val),
 }));
 jest.mock('../hooks/useTheme', () => ({
-  useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  useTheme: () => ({ isDark: true, colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
-jest.mock('../components/FlowHeader', () => ({ FlowHeader: () => null }));
 jest.mock('../lib/feePayerSource', () => ({
   getFeePayerInfo: (...a: unknown[]) => mockGetFeePayerInfo(...a),
 }));
@@ -94,7 +95,7 @@ describe('RecoverySettingsScreen — move refusal and shortfall handling', () =>
 
     // 2. Card action button says "Save spending key"
     const actionBtn = root.findByProps({ testID: 'recovery-prf-action' });
-    expect(text(actionBtn)).toBe('Save spending key');
+    expect(text(actionBtn)).toBe('Save its key');
 
     // 3. Pressing the failed card button routes to /settings/reveal-secret?subject=spending
     await renderer.act(async () => {
@@ -104,7 +105,7 @@ describe('RecoverySettingsScreen — move refusal and shortfall handling', () =>
 
     // 4. Dedicated top-up card is shown with spending address
     const topUpCard = root.findByProps({ testID: 'recovery-topup-card' });
-    expect(text(topUpCard)).toContain('Send about 2 more XLM to this spending address');
+    expect(text(topUpCard)).toContain('About 2 more XLM on your spending account');
 
     const addressNode = root.findByProps({ testID: 'recovery-spending-address' });
     expect(text(addressNode)).toBe(mockSpendingAddress);
@@ -140,7 +141,7 @@ describe('RecoverySettingsScreen — move refusal and shortfall handling', () =>
     expect(detail).not.toMatch(/try again later/i);
 
     const actionBtn = root.findByProps({ testID: 'recovery-prf-action' });
-    expect(text(actionBtn)).toBe('Save spending key');
+    expect(text(actionBtn)).toBe('Save its key');
 
     await renderer.act(async () => {
       actionBtn.props.onPress();

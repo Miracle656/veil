@@ -2,7 +2,7 @@ appId: xyz.veil.wallet
 ---
 # Get past the offline screen if it is covering the app.
 #
-# `ConnectivityGate` in app/_layout.tsx pushes /offline whenever NetInfo
+# `components/ConnectivityGate.tsx` pushes /offline whenever NetInfo
 # positively reports no usable connection, and a freshly booted CI emulator
 # often has not finished bringing up its network when the first flow launches.
 # The previous run of this suite failed every flow on exactly this: nothing past

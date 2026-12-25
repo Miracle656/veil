@@ -17,6 +17,7 @@ import { assertFeePayerCanCoverFee } from './feePayerCheck';
 import { fetchPlatformFee } from './platformFee';
 import { spendableNativeXlm } from './reserves';
 import { canAffordSdexSwapFee } from './sdexSwapFeeAttach';
+import { applyTxDeadline } from '../shared/lib/txValidity';
 
 // Assets arrive as registry-checked code:issuer pairs (lib/swapAssets). This
 // module used to keep its own code → issuer table — a third, unsynced copy of
@@ -71,6 +72,10 @@ export async function sdexSwap(params: {
   amountIn: string;
   to: SwapAsset;
   slippageBps: number;
+  /** The least to accept, as it was shown. Left out, it is worked out from the price as it is sent. */
+  least?: string;
+  /** Told the hash just before it is sent: from then on it may go through. */
+  onSending?: (sent: { hash: string; until: number | null }) => void;
 }): Promise<string> {
   const src = classicAsset(params.from);
   const dst = classicAsset(params.to);
@@ -85,14 +90,17 @@ export async function sdexSwap(params: {
   const best = bestPathTo(paths.records, params.to);
   if (!best) throw new Error('No DEX path for this pair — there is no liquidity bridging it.');
 
-  const destMin = (Number(best.destination_amount) * (1 - params.slippageBps / 10_000)).toFixed(7);
+  if (params.least && Number(best.destination_amount) < Number(params.least)) {
+    throw new Error('The price has moved since this was shown, so nothing was sent. Look at the new price, then try again.');
+  }
+  const destMin = params.least ?? (Number(best.destination_amount) * (1 - params.slippageBps / 10_000)).toFixed(7);
   const path = (best.path ?? []).map(hopToAsset);
 
   const account = await server.loadAccount(kp.publicKey());
   const builder = new TransactionBuilder(account, {
     fee: inclusionFee(),
     networkPassphrase: network.networkPassphrase,
-  }).setTimeout(60);
+  });
 
   // The order book pays out `dst`, so the account must trust it first.
   const addsTrustline = !trustsAsset(account.balances as unknown as Array<Record<string, unknown>>, dst);
@@ -130,7 +138,10 @@ export async function sdexSwap(params: {
       nativeAmountIn: params.amountIn,
       feeAmount: platformFee.amount,
       perOpBidStroops: Number(inclusionFee()),
-      opsWithoutFee: builder.build().operations.length,
+      // Counted, never built: build() moves the account's sequence number
+      // on, so building here and again below sent a number the network
+      // had not reached and every such swap came back tx_bad_seq.
+      opsWithoutFee: addsTrustline ? 2 : 1,
       addsTrustline,
     })
   ) {
@@ -144,9 +155,12 @@ export async function sdexSwap(params: {
     );
   }
 
+  await applyTxDeadline(builder, server);
   const tx = builder.build();
 
   tx.sign(kp);
+  const maxTime = Number(tx.timeBounds?.maxTime);
+  params.onSending?.({ hash: tx.hash().toString('hex'), until: maxTime > 0 ? maxTime : null });
   const res = await server.submitTransaction(tx);
   return res.hash;
 }

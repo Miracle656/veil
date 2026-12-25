@@ -167,7 +167,7 @@ describe('resolveSecretExport', () => {
   });
 });
 
-describe('the entry point’s own test (app/(tabs)/settings.tsx)', () => {
+describe('the entry point’s own test (app/settings/recovery.tsx)', () => {
   /** What the settings row asks, exactly: the stored address, classified. */
   const offered = async () => walletKind(await getWalletAddress()) === 'keypair';
 

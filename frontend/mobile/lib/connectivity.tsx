@@ -30,7 +30,10 @@ import {
  */
 
 export type ConnectivityValue = {
-  /** True unless NetInfo positively reports no usable connection. */
+  /**
+   * True until NetInfo reports no usable connection, and then false until it
+   * reports one again. A check that is still running changes nothing.
+   */
   isOnline: boolean;
   /** Raw NetInfo link state — null until the first update arrives. */
   isConnected: boolean | null;
@@ -45,7 +48,7 @@ export type ConnectivityValue = {
   pendingActions: OutboxAction[];
   /** Queue an action to run once the device is back online. */
   enqueue: (type: string, payload: unknown) => Promise<OutboxAction>;
-  /** Re-probe the network immediately, e.g. from a "Try again" button. */
+  /** Check the network now, e.g. from a "Try again" button, and wait for the answer. */
   refresh: () => Promise<boolean>;
   /** Run the outbox now. Resolves with what happened to each queued action. */
   flush: () => Promise<FlushSummary>;
@@ -54,14 +57,39 @@ export type ConnectivityValue = {
 const ConnectivityContext = createContext<ConnectivityValue | null>(null);
 
 /**
- * NetInfo reports `isInternetReachable: null` while it is still probing, and
- * `isConnected: null` before the first event. Treat unknown as online so the
- * offline screen only ever appears on a positive "no connection" signal.
+ * What one report says: online, offline, or null while NetInfo is still finding
+ * out. It goes back to null before every new check, also after a failed one.
  */
-function resolveIsOnline(state: Pick<NetInfoState, 'isConnected' | 'isInternetReachable'>): boolean {
-  if (state.isConnected === false) return false;
-  if (state.isInternetReachable === false) return false;
-  return true;
+function readReport(
+  state: Pick<NetInfoState, 'isConnected' | 'isInternetReachable'>,
+): boolean | null {
+  if (state.isConnected === false || state.isInternetReachable === false) return false;
+  return state.isInternetReachable === true ? true : null;
+}
+
+/** How long "Try again" waits for the check to end before it says no. */
+const RETRY_WAIT_MS = 8_000;
+
+/** The first clear answer from NetInfo, or false when none comes in time. */
+function clearAnswer(): Promise<boolean> {
+  return new Promise((resolve) => {
+    let unsubscribe: (() => void) | undefined;
+    let done = false;
+    const finish = (online: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsubscribe?.();
+      resolve(online);
+    };
+    const timer = setTimeout(() => finish(false), RETRY_WAIT_MS);
+    unsubscribe = NetInfo.addEventListener((state) => {
+      const online = readReport(state);
+      if (online !== null) finish(online);
+    });
+    // The listener can answer before it has been handed back.
+    if (done) unsubscribe();
+  });
 }
 
 /**
@@ -80,12 +108,14 @@ export function ConnectivityProvider({ children }: { children: ReactNode }) {
 
   const wasOnlineRef = useRef(true);
 
-  const isOnline = resolveIsOnline({ isConnected, isInternetReachable });
+  const [isOnline, setIsOnline] = useState(true);
 
   const applyState = useCallback((state: NetInfoState) => {
     setIsConnected(state.isConnected);
     setIsInternetReachable(state.isInternetReachable);
     setConnectionType(state.type);
+    const online = readReport(state);
+    if (online !== null) setIsOnline(online);
   }, []);
 
   useEffect(() => {
@@ -112,7 +142,7 @@ export function ConnectivityProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     const state = await NetInfo.refresh();
     applyState(state);
-    return resolveIsOnline(state);
+    return readReport(state) ?? clearAnswer();
   }, [applyState]);
 
   const value = useMemo<ConnectivityValue>(

@@ -28,27 +28,14 @@
  * plainly not to send.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import * as Clipboard from 'expo-clipboard';
 
-import { FlowHeader } from '../components/FlowHeader';
-import { useTheme } from '../hooks/useTheme';
+import { Block, Button, Figure, Head, Hairline, Line, Note, Pill, Press, Screen, useMeasures, Words, Icon } from '../components/kit';
+import { clock, coins, copy, naira, Quick, Rate, RealMoneyOnly, State, TypedNaira } from '../components/naira/parts';
+import { useBack } from '../components/naira/useBack';
 import { useNetwork } from '../hooks/useNetwork';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
 import { errorMessage } from '../lib/errorMessage';
 import {
   getNairaOrder,
@@ -106,20 +93,9 @@ type Step = OnrampStep;
 
 const QUICK_AMOUNTS = [2000, 5000, 10000, 20000];
 
-function naira(n: number): string {
-  return `₦${n.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-function clock(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
 export default function BuyWithNairaScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { small, width } = useMeasures();
 
   // Linq has no sandbox. A G-address is valid on both networks, so a testnet
   // order would take real naira and deliver to an address this build never
@@ -145,8 +121,7 @@ export default function BuyWithNairaScreen() {
   const [order, setOrder] = useState<OnrampOrder | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [lateSecondsLeft, setLateSecondsLeft] = useState<number | null>(null);
-  const [status, setStatus] = useState<string>('initiated');
-  const [copied, setCopied] = useState<string | null>(null);
+  const [, setStatus] = useState<string>('initiated');
   const [checkingFinal, setCheckingFinal] = useState(false);
 
   // Set when Linq says this reference has not completed KYC, after the
@@ -445,14 +420,6 @@ export default function BuyWithNairaScreen() {
   const code = coin.toUpperCase();
   const youGet = rate && ngn > 0 ? ngn / rate : 0;
 
-  const copy = useCallback(async (value: string, label: string) => {
-    await Clipboard.setStringAsync(value);
-    setCopied(label);
-    setTimeout(() => setCopied(null), 1600);
-  }, []);
-
-  // ── Verification: one time, ever ──────────────────────────────────────────
-
   // ── Create the order ──────────────────────────────────────────────────────
   const getPaymentDetails = useCallback(async () => {
     if (!customerRef || !deliveryAddress) return;
@@ -512,716 +479,282 @@ export default function BuyWithNairaScreen() {
     }
   }, [customerRef, deliveryAddress, ngn, coin]);
 
-  const stepNumber = step === 'amount' ? 1 : step === 'confirm' ? 2 : 3;
-  const showProgress = step === 'amount' || step === 'confirm' || step === 'pay';
+  const leave = useCallback(() => (router.canGoBack?.() ? router.back() : router.replace('/')), [router]);
+  const toAmount = useCallback(() => setStep('amount'), []);
+  useBack(step === 'confirm' && !busy ? toAmount : null);
+  const bank = order ? `${order.bankName} ··${order.accountNumber.slice(-4)}` : '';
+  const claim = (paidClaimed: boolean) => {
+    if (!order) return;
+    const updated: OnrampOrder = { ...order, paidClaimed };
+    setOrder(updated);
+    void rememberOnrampOrder(updated);
+    setStep(paidClaimed ? 'waiting' : 'pay');
+  };
+
+  if (mainnetOnly) {
+    return (
+      <RealMoneyOnly title="Buy with naira" shout="Naira buys real money" testID="buy-real-money">
+        There is no test naira. On the main network you send naira from any Nigerian bank app, and XLM comes into this wallet.
+      </RealMoneyOnly>
+    );
+  }
+
+  if (kycMismatch) {
+    return (
+      <State
+        title="Buy with naira"
+        testID="buy-stranded"
+        shout="Support has to help here"
+        words="Your NIN is verified, but for another reference, most likely one from before this wallet. A NIN can verify only one, so nothing you do in the app changes that."
+        foot={<Button label={retrying ? 'Starting over' : 'Support has done it'} busy={retrying} onPress={() => void retryVerification()} testID="buy-retry-verify" />}
+      >
+        {customerRef ? <Line name="Your reference" value={customerRef} mono icon="copy" onPress={() => copy(customerRef, 'The reference is copied.')} testID="buy-reference" /> : null}
+        <Words as="detail" muted>Send this reference to support. They connect it to your NIN, and then you can go on here.</Words>
+      </State>
+    );
+  }
+
+  if (step === 'pay' && order) {
+    return (
+      <Screen
+        testID="buy-pay"
+        head={<Head title="Buy with naira" onBack={leave} />}
+        footOn="sand"
+        foot={<Button label="I have sent the transfer" onPress={() => claim(true)} testID="buy-paid" />}
+      >
+        <Block on="sand">
+          <View style={styles.across}>
+            <Words as="heading" style={styles.grow}>Send exactly this</Words>
+            {secondsLeft === null ? null : <Words as="label" num label={`${clock(secondsLeft)} left`} testID="buy-left">{`${clock(secondsLeft)} left`}</Words>}
+          </View>
+          <Press label={`Copy ${naira(order.amountNgn)}`} onPress={() => copy(String(order.amountNgn), 'The amount is copied.')} style={styles.copied} testID="buy-copy-amount">
+            <Figure size={small ? 72 : 104} room={width - 88} silent>{naira(order.amountNgn)}</Figure>
+            <Icon name="copy" />
+          </Press>
+          <Hairline />
+          <Words as="detail" muted style={styles.above}>To this account</Words>
+          <Press label={`Copy the account number ${order.accountNumber.split('').join(' ')}`} onPress={() => copy(order.accountNumber, 'The account number is copied.')} style={styles.copied} testID="buy-copy-account">
+            <Figure size={small ? 48 : 60} room={width - 88} silent>{order.accountNumber}</Figure>
+            <Icon name="copy" />
+          </Press>
+          <Line name="Bank" value={order.bankName} />
+          <Line name="Account name" value={order.accountName} />
+          <Note style={styles.above}>
+            {`Your bank will show the name ${order.accountName}. That is right: it takes this transfer in for your order.`}
+          </Note>
+          <Words as="detail" muted style={styles.above}>
+            You can leave Veil to make the transfer. The order stays open until it is paid or its time is over. After that, do not send to this account.
+          </Words>
+        </Block>
+      </Screen>
+    );
+  }
+
+  if (step === 'waiting' && order) {
+    return (
+      <State
+        title="Buy with naira"
+        onBack={leave}
+        testID="buy-waiting"
+        shout="Waiting for your transfer"
+        words={`Veil sees it as soon as it is there, usually a minute or two after you send. You can close the app: your ${code} comes into your balance by itself.`}
+        foot={
+          <>
+            <Button label="Back to Home" onPress={leave} testID="buy-home" />
+            <Button outline label="I have not paid yet" onPress={() => claim(false)} testID="buy-not-paid" />
+          </>
+        }
+      >
+        <View>
+          <Line name="Waiting for" value={naira(order.amountNgn)} />
+          <Line name="To" value={bank} />
+          {secondsLeft === null ? null : <Line name="The order is open for" value={clock(secondsLeft)} />}
+        </View>
+      </State>
+    );
+  }
+
+  if (step === 'waiting_late' && order) {
+    return (
+      <State
+        title="Buy with naira"
+        onBack={leave}
+        testID="buy-late"
+        shout="Not seen yet"
+        words={`The time of the order is over, but a bank transfer can take a few minutes more. Veil still looks for your ${naira(order.amountNgn)}.`}
+        foot={<Button label="Back to Home" onPress={leave} testID="buy-home" />}
+      >
+        <View>
+          <Line name="Looking for" value={naira(order.amountNgn)} />
+          <Line name="To" value={bank} />
+          {checkingFinal ? <Line name="Now" value="Looking one last time" /> : lateSecondsLeft === null ? null : <Line name="For another" value={clock(lateSecondsLeft)} />}
+        </View>
+        <Words as="detail" muted>{`Do not send it again. Your ${code} comes into your balance when it arrives.`}</Words>
+      </State>
+    );
+  }
+
+  if (step === 'unconfirmed' && order) {
+    return (
+      <State
+        title="Buy with naira"
+        onBack={leave}
+        testID="buy-unconfirmed"
+        shout="Not confirmed yet"
+        words={`Your ${naira(order.amountNgn)} has not shown up, so Veil stopped looking by itself. This does not mean that your transfer failed.`}
+        foot={
+          <>
+            <Button label="Back to Home" onPress={leave} testID="buy-home" />
+            <Button outline label="Start a new order" onPress={resetOrder} testID="buy-new" />
+          </>
+        }
+      >
+        <View>
+          <Line name="To" value={bank} />
+          <Line name="Reference" value={order.orderId.length > 16 ? `${order.orderId.slice(0, 8)}…${order.orderId.slice(-4)}` : order.orderId} mono icon="copy" onPress={() => copy(order.orderId, 'The reference is copied.')} testID="buy-reference" />
+        </View>
+        <Words as="detail" muted>
+          {`Do not send it again. Look in your bank app whether it went out or came back. If it went out and no ${code} comes, write to support with the reference.`}
+        </Words>
+      </State>
+    );
+  }
+
+  if (step === 'done' && order) {
+    return (
+      <State
+        title="Buy with naira"
+        on="teal"
+        testID="buy-done"
+        shout="It has arrived"
+        foot={<Button label="Done" onPress={leave} testID="buy-home" />}
+      >
+        <Figure size={small ? 84 : 120} unit={code}>{coins(order.amountStableCoin, coin)}</Figure>
+        <View>
+          <Line name="You paid" value={naira(order.amountNgn)} />
+          {rate ? <Line name="Rate" value={`${naira(rate)} for 1 ${code}`} /> : null}
+        </View>
+      </State>
+    );
+  }
+
+  if (step === 'expired' && order) {
+    return (
+      <State
+        title="Buy with naira"
+        onBack={leave}
+        testID="buy-expired"
+        shout="This order is over"
+        words="No transfer came in time. Nothing was charged."
+        foot={
+          <>
+            <Button label="Start a new order" onPress={resetOrder} testID="buy-new" />
+            <Button outline label="Back to Home" onPress={leave} testID="buy-home" />
+          </>
+        }
+      >
+        {/* The account is still among the last ones in their bank app. */}
+        <Note tone="bad" testID="buy-do-not-send">{`Do not send money to ${order.accountNumber}, ${order.bankName}, any more.`}</Note>
+        <Words as="detail" muted>Did you send it already? It is not lost. Start a new order, and it is matched to it or sent back.</Words>
+      </State>
+    );
+  }
+
+  if (step === 'failed') {
+    return (
+      <State
+        title="Buy with naira"
+        onBack={leave}
+        testID="buy-failed"
+        shout="This order did not work out"
+        words={
+          order?.paidClaimed
+            ? 'It is closed. If you sent the transfer already, your money is not lost: write to support with the reference.'
+            : 'It is closed, and its account is not used any more. You can start a new one when you like.'
+        }
+        foot={
+          <>
+            <Button label="Start a new order" onPress={resetOrder} testID="buy-new" />
+            <Button outline label="Back to Home" onPress={leave} testID="buy-home" />
+          </>
+        }
+      >
+        {order?.paidClaimed ? (
+          <View>
+            <Line name="Amount" value={naira(order.amountNgn)} />
+            <Line name="To" value={bank} />
+            <Line name="Reference" value={order.orderId.length > 16 ? `${order.orderId.slice(0, 8)}…${order.orderId.slice(-4)}` : order.orderId} mono icon="copy" onPress={() => copy(order.orderId, 'The reference is copied.')} testID="buy-reference" />
+          </View>
+        ) : null}
+      </State>
+    );
+  }
+
+  if (step === 'confirm') {
+    return (
+      <Screen
+        testID="buy-confirm"
+        head={<Head title="Buy with naira" onBack={toAmount} />}
+        footOn="sand"
+        foot={
+          <View style={styles.foot}>
+            {error ? <Note tone="bad" testID="buy-error">{error}</Note> : null}
+            {deliveryAddress ? null : <Words as="detail" muted align="center">Veil does not know yet where the XLM should go.</Words>}
+            <Button label={busy ? 'Opening the order' : 'Show me where to pay'} busy={busy} disabled={!busy && !deliveryAddress} onPress={() => void getPaymentDetails()} testID="buy-get-details" />
+          </View>
+        }
+      >
+        <Block on="sand">
+          <Words as="heading">You get</Words>
+          <Figure size={small ? 84 : 120} unit={code} testID="buy-gets">{coins(youGet, coin)}</Figure>
+          <View style={styles.above}>
+            <Line name="You send" value={naira(ngn)} />
+            {rate ? <Line name="Rate" value={`${naira(rate)} for 1 ${code}`} /> : null}
+            <Line name="Into" value="Your spending account" />
+          </View>
+          <Words as="detail" muted style={styles.above}>
+            Next you see a bank account to send the naira to. The rate holds until the order’s time is over.
+          </Words>
+        </Block>
+      </Screen>
+    );
+  }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <FlowHeader title="Buy" />
-        {!mainnetOnly && showProgress ? (
-          <View style={styles.progressRow}>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { flex: stepNumber }]} />
-              <View style={{ flex: 3 - stepNumber }} />
-            </View>
-            <Text style={styles.progressLabel}>{stepNumber} / 3</Text>
-          </View>
+    <Screen
+      testID="buy-form"
+      keyboard
+      head={<Head title="Buy with naira" />}
+      footOn="sand"
+      foot={
+        <View style={styles.foot}>
+          {error ? <Note tone="bad" testID="buy-error">{error}</Note> : null}
+          <Button label={ngn > 0 ? 'Go on' : 'Type an amount'} disabled={rateState !== 'ready' || ngn <= 0} onPress={() => setStep('confirm')} testID="buy-continue" />
+        </View>
+      }
+    >
+      <Block on="sand">
+        <Words as="heading">You pay</Words>
+        <TypedNaira value={amountNGN} onChange={(t) => setAmountNGN(t.replace(/[^\d]/g, ''))} label="Amount in naira" testID="buy-amount" />
+        <Quick amounts={QUICK_AMOUNTS} onPick={(q) => setAmountNGN(String(q))} />
+        {/* One coin needs no choice. */}
+        {BUYABLE_COINS.length > 1 ? (
+          <Pill options={BUYABLE_COINS.map((c) => c.toUpperCase())} value={code} onChange={(next) => setCoin(next.toLowerCase() as NairaCoin)} label="What you get" style={styles.above} />
         ) : null}
-      </View>
-
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={16}
-      >
-        <ScrollView
-          style={styles.flex}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.body}
-          keyboardShouldPersistTaps="handled"
-        >
-        {mainnetOnly ? (
-          <View style={styles.card}>
-            <Text style={styles.eyebrow}>MAINNET ONLY</Text>
-            <Text style={styles.question}>Switch to mainnet to buy</Text>
-            <Text style={styles.hint}>
-              Buying converts real naira into real crypto, so this only works on mainnet —
-              there is no test mode. Switch network in Settings, then come back.
-            </Text>
-          </View>
-        ) : null}
-
-        {error ? (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
-
-        {kycMismatch ? (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorText}>
-              This wallet&apos;s customer reference has not completed identity
-              verification.
-            </Text>
-            <Text style={styles.hint}>
-              Your NIN is verified, but against a different reference — most
-              likely one created before this wallet. A NIN can only verify one
-              reference, so it cannot be re-used here, and nothing you can do in
-              the app will change that.
-            </Text>
-            <Text style={styles.hint}>Reference: {customerRef}</Text>
-            <Text style={styles.hint}>
-              Send that reference to support and we will re-bind it.
-            </Text>
-            <Pressable
-              onPress={() => void retryVerification()}
-              disabled={retrying}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                retrying && styles.disabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.primaryText}>
-                {retrying ? 'Starting over…' : 'Support has re-bound it — try again'}
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {/* ── Verify, once ──────────────────────────────────────────────── */}
-        {/* ── a1 · amount ───────────────────────────────────────────────── */}
-        {!mainnetOnly && !kycMismatch && step === 'amount' && (
-          <>
-            {/* One buyable coin needs no chooser, and a segment control with a
-                single item reads as a broken one. */}
-            {BUYABLE_COINS.length > 1 ? (
-              <View style={styles.segment}>
-                {BUYABLE_COINS.map((c) => (
-                  <Pressable
-                    key={c}
-                    onPress={() => setCoin(c)}
-                    style={[styles.segmentItem, coin === c && styles.segmentActive]}
-                  >
-                    <Text style={[styles.segmentText, coin === c && styles.segmentTextActive]}>
-                      {c.toUpperCase()}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-
-            <Text style={styles.question}>You pay</Text>
-            <View style={styles.amountRow}>
-              <Text style={styles.currency}>₦</Text>
-              <TextInput
-                style={styles.amountInput}
-                value={amountNGN}
-                onChangeText={(t) => setAmountNGN(t.replace(/[^\d]/g, ''))}
-                keyboardType="number-pad"
-                placeholder="0"
-                placeholderTextColor={colors.textMuted}
-              />
-            </View>
-
-            <View style={styles.quickRow}>
-              {QUICK_AMOUNTS.map((q) => (
-                <Pressable key={q} onPress={() => setAmountNGN(String(q))} style={styles.quickChip}>
-                  <Text style={styles.quickText}>₦{q.toLocaleString('en-NG')}</Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.eyebrow}>YOU GET, IN THIS WALLET</Text>
-              <Text style={styles.money}>
-                {rateState === 'ready' && youGet > 0 ? `${youGet.toFixed(coin === 'xlm' ? 4 : 2)} ${code}` : '—'}
-              </Text>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Rate</Text>
-                <Text style={styles.rowValue}>
-                  {rateState === 'loading'
-                    ? 'Checking…'
-                    : rateState === 'failed'
-                      ? 'Unavailable'
-                      : `₦${rate?.toLocaleString('en-NG', { maximumFractionDigits: 2 })} per ${code}`}
-                </Text>
-              </View>
-              {rateState === 'failed' ? (
-                <Pressable onPress={() => void loadRate()}>
-                  <Text style={styles.linkText}>Try again</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            <Text style={styles.hint}>
-              You&apos;ll pay by bank transfer from any Nigerian bank app.
-            </Text>
-
-            <Pressable
-              onPress={() => setStep('confirm')}
-              disabled={rateState !== 'ready' || ngn <= 0}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                (rateState !== 'ready' || ngn <= 0) && styles.disabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.primaryText}>Continue</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── a2 · confirm ──────────────────────────────────────────────── */}
-        {!mainnetOnly && !kycMismatch && step === 'confirm' && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.eyebrow}>YOU RECEIVE</Text>
-              <Text style={styles.money}>
-                {youGet.toFixed(coin === 'xlm' ? 4 : 2)} {code}
-              </Text>
-              <Text style={styles.hint}>into this wallet</Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Rate</Text>
-                <Text style={styles.rowValue}>
-                  ₦{rate?.toLocaleString('en-NG', { maximumFractionDigits: 2 })} per {code}
-                </Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Total to transfer</Text>
-                <Text style={styles.rowValueStrong}>{naira(ngn)}</Text>
-              </View>
-            </View>
-
-            <Text style={styles.hint}>
-              Next you&apos;ll get a bank account to send {naira(ngn)} to. The order holds this
-              rate until it expires.
-            </Text>
-
-            <Pressable
-              onPress={getPaymentDetails}
-              disabled={busy || !deliveryAddress}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                (busy || !deliveryAddress) && styles.disabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              {busy ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.primaryText}>Get payment details</Text>
-              )}
-            </Pressable>
-            <Pressable onPress={() => setStep('amount')}>
-              <Text style={styles.linkText}>Back</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── a3 · pay this account ─────────────────────────────────────── */}
-        {!mainnetOnly && step === 'pay' && order && (
-          <>
-            <View style={styles.countdownCard}>
-              <Text style={styles.eyebrow}>ORDER EXPIRES IN</Text>
-              <Text style={styles.countdown}>{secondsLeft === null ? '—' : clock(secondsLeft)}</Text>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.eyebrow}>TRANSFER EXACTLY</Text>
-              <Pressable onPress={() => void copy(String(order.amountNgn), 'amount')}>
-                <Text style={styles.money}>{naira(order.amountNgn)}</Text>
-                <Text style={styles.linkText}>{copied === 'amount' ? 'Copied' : 'Tap to copy'}</Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.eyebrow}>ACCOUNT NUMBER</Text>
-              <Pressable onPress={() => void copy(order.accountNumber, 'account')}>
-                <Text style={styles.account}>{order.accountNumber}</Text>
-                <Text style={styles.linkText}>{copied === 'account' ? 'Copied' : 'Tap to copy'}</Text>
-              </Pressable>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Bank</Text>
-                <Text style={styles.rowValue}>{order.bankName}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Account name</Text>
-                <Text style={styles.rowValue}>{order.accountName}</Text>
-              </View>
-            </View>
-
-            {/* Said before the bank app says it, so the unfamiliar name on the
-                transfer screen reads as expected rather than as a scam. */}
-            <View style={styles.noteCard}>
-              <Text style={styles.noteTitle}>Your bank will show {order.accountName}</Text>
-              <Text style={styles.hint}>
-                That&apos;s expected. It is Veil&apos;s payment partner, and it receives this
-                transfer for your order.
-              </Text>
-            </View>
-
-            <Text style={styles.hint}>
-              You can leave Veil to make the transfer. This order stays open until it&apos;s paid
-              or expires.
-            </Text>
-
-            <Pressable
-              onPress={() => {
-                const updated: OnrampOrder = { ...order, paidClaimed: true };
-                setOrder(updated);
-                void rememberOnrampOrder(updated);
-                setStep('waiting');
-              }}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>I&apos;ve sent the transfer</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── a4 · waiting ──────────────────────────────────────────────── */}
-        {!mainnetOnly && step === 'waiting' && order && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.eyebrow}>WAITING FOR YOUR TRANSFER</Text>
-              <Text style={styles.question}>
-                Buying {youGet.toFixed(coin === 'xlm' ? 4 : 2)} {code}
-              </Text>
-              <Text style={styles.hint}>
-                We pick it up as soon as it reaches the account, usually a minute or two after
-                you send.
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Order open for</Text>
-                <Text style={styles.rowValue}>{secondsLeft === null ? '—' : clock(secondsLeft)}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Waiting for</Text>
-                <Text style={styles.rowValue}>{naira(order.amountNgn)}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>To</Text>
-                <Text style={styles.rowValue}>
-                  {order.bankName} ··{order.accountNumber.slice(-4)}
-                </Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Status</Text>
-                <Text style={styles.rowValue}>{status}</Text>
-              </View>
-            </View>
-
-            <Text style={styles.hint}>
-              You can close Veil. Your {code} will appear in your balance when it arrives.
-            </Text>
-
-            <Pressable
-              onPress={() => {
-                const updated: OnrampOrder = { ...order, paidClaimed: false };
-                setOrder(updated);
-                void rememberOnrampOrder(updated);
-                setStep('pay');
-              }}
-            >
-              <Text style={styles.linkText}>Haven&apos;t paid yet? Show the account again</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Back to home</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── a4b · waiting past window (bounded extra check) ──────────── */}
-        {!mainnetOnly && step === 'waiting_late' && order && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.eyebrow}>STILL CHECKING</Text>
-              <Text style={styles.question}>We haven&apos;t seen your transfer yet</Text>
-              <Text style={styles.hint}>
-                The payment window closed, but bank transfers can take a few extra minutes to
-                arrive. We are still checking for your {naira(order.amountNgn)} transfer.
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Still checking for</Text>
-                <Text style={styles.rowValue}>
-                  {checkingFinal
-                    ? 'Checking one last time…'
-                    : lateSecondsLeft === null
-                      ? '—'
-                      : clock(lateSecondsLeft)}
-                </Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Amount</Text>
-                <Text style={styles.rowValue}>{naira(order.amountNgn)}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>To</Text>
-                <Text style={styles.rowValue}>
-                  {order.bankName} ··{order.accountNumber.slice(-4)}
-                </Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Status</Text>
-                <Text style={styles.rowValue}>{status}</Text>
-              </View>
-            </View>
-
-            <Text style={styles.hint}>
-              Do not send the transfer again. You can close Veil and come back — your {code} will
-              appear in your balance as soon as it arrives.
-            </Text>
-
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Back to home</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── a5 · unconfirmed after bounded extra check ────────────────── */}
-        {!mainnetOnly && step === 'unconfirmed' && order && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.eyebrow}>NOT CONFIRMED YET</Text>
-              <Text style={styles.question}>We couldn&apos;t confirm your transfer yet</Text>
-              <Text style={styles.hint}>
-                Your {naira(order.amountNgn)} transfer has not appeared after our extra checking
-                window, so we stopped checking automatically. This does not mean your transfer
-                failed.
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Amount</Text>
-                <Text style={styles.rowValue}>{naira(order.amountNgn)}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>To</Text>
-                <Text style={styles.rowValue}>
-                  {order.bankName} ··{order.accountNumber.slice(-4)}
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => void copy(order.orderId, 'reference')}
-                style={styles.row}
-              >
-                <Text style={styles.rowLabel}>Order reference</Text>
-                <Text style={styles.rowValue}>
-                  {copied === 'reference' ? 'Copied' : order.orderId}
-                </Text>
-              </Pressable>
-            </View>
-
-            <Text style={styles.hint}>
-              Do not send the transfer again. Check your bank app to see whether the payment went
-              through or was reversed. If your account was debited and your {code} does not appear
-              shortly, contact support with the order reference above.
-            </Text>
-
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Back to home</Text>
-            </Pressable>
-            <Pressable
-              onPress={resetOrder}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Start a new order</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── a6 · done ─────────────────────────────────────────────────── */}
-        {!mainnetOnly && step === 'done' && order && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.question}>
-                {youGet.toFixed(coin === 'xlm' ? 4 : 2)} {code} is in your wallet
-              </Text>
-              <Text style={styles.hint}>Your {naira(order.amountNgn)} transfer arrived.</Text>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>You paid</Text>
-                <Text style={styles.rowValue}>{naira(order.amountNgn)}</Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Rate</Text>
-                <Text style={styles.rowValue}>
-                  ₦{rate?.toLocaleString('en-NG', { maximumFractionDigits: 2 })} per {code}
-                </Text>
-              </View>
-              <View style={styles.row}>
-                <Text style={styles.rowLabel}>Received</Text>
-                <Text style={styles.rowValueStrong}>
-                  {youGet.toFixed(coin === 'xlm' ? 4 : 2)} {code}
-                </Text>
-              </View>
-            </View>
-
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Done</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── f1 · expired ──────────────────────────────────────────────── */}
-        {!mainnetOnly && step === 'expired' && order && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.question}>This order expired</Text>
-              <Text style={styles.hint}>
-                The window ran out before a transfer arrived. Nothing was charged.
-              </Text>
-            </View>
-
-            {/* The loudest thing on the screen, because the account number is
-                still in their bank app's recents. */}
-            <View style={styles.dangerCard}>
-              <Text style={styles.dangerTitle}>DON&apos;T SEND MONEY TO THIS ACCOUNT</Text>
-              <Text style={styles.accountMuted}>{order.accountNumber}</Text>
-              <Text style={styles.hint}>
-                {order.bankName} · {order.accountName} · {naira(order.amountNgn)}
-              </Text>
-            </View>
-
-            <Text style={styles.hint}>
-              Already sent it? It isn&apos;t lost — start a new order and we&apos;ll match it or
-              send it back.
-            </Text>
-
-            <Pressable
-              onPress={resetOrder}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Start a new order</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Back to home</Text>
-            </Pressable>
-          </>
-        )}
-
-        {/* ── f2 · failed ───────────────────────────────────────────────── */}
-        {!mainnetOnly && step === 'failed' && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.eyebrow}>ORDER DID NOT COMPLETE</Text>
-              <Text style={styles.question}>This order could not be completed</Text>
-              <Text style={styles.hint}>
-                {order?.paidClaimed
-                  ? 'This payment order is no longer active. If you already sent the transfer, your money is not lost.'
-                  : 'This payment order is no longer active and the account details have been cleared. You can start a new order whenever you\u2019re ready.'}
-              </Text>
-            </View>
-
-            {order?.paidClaimed ? (
-              <>
-                <View style={styles.card}>
-                  <View style={styles.row}>
-                    <Text style={styles.rowLabel}>Amount</Text>
-                    <Text style={styles.rowValue}>{naira(order.amountNgn)}</Text>
-                  </View>
-                  <View style={styles.row}>
-                    <Text style={styles.rowLabel}>To</Text>
-                    <Text style={styles.rowValue}>
-                      {order.bankName} ··{order.accountNumber.slice(-4)}
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={() => void copy(order.orderId, 'reference')}
-                    style={styles.row}
-                  >
-                    <Text style={styles.rowLabel}>Order reference</Text>
-                    <Text style={styles.rowValue}>
-                      {copied === 'reference' ? 'Copied' : order.orderId}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                <Text style={styles.hint}>
-                  Do not send the transfer again. Check your bank app to see whether the payment
-                  went through or was reversed. If your account was debited, contact support with
-                  the order reference above.
-                </Text>
-              </>
-            ) : null}
-
-            <Pressable
-              onPress={resetOrder}
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Start a new order</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Back to home</Text>
-            </Pressable>
-          </>
-        )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        <View style={styles.above}>
+          <Rate state={rateState} words={rate ? `${naira(rate)} for 1 ${code}` : ''} again={() => void loadRate()} />
+          {rateState === 'ready' && youGet > 0 ? <Line name="You get" value={`${coins(youGet, coin)} ${code}`} testID="buy-you-get" /> : null}
+        </View>
+        <Words as="detail" muted style={styles.above}>You pay by bank transfer, from any Nigerian bank app.</Words>
+      </Block>
+    </Screen>
   );
 }
 
-function createStyles(colors: ThemeColors) {
-  return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    flex: { flex: 1 },
-    header: { paddingHorizontal: 20, paddingTop: 16 },
-    body: { padding: 20, paddingBottom: 60, gap: 16 },
-
-    progressRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
-    progressTrack: { flex: 1, flexDirection: 'row', height: 3, borderRadius: 2, backgroundColor: colors.border },
-    progressFill: { backgroundColor: colors.accent, borderRadius: 2 },
-    progressLabel: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 12 },
-
-    card: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      gap: 8,
-    },
-    noteCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      gap: 6,
-      backgroundColor: colors.surface,
-    },
-    dangerCard: {
-      borderWidth: 1,
-      borderColor: colors.danger,
-      borderRadius: 16,
-      padding: 16,
-      gap: 8,
-    },
-    errorCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.danger,
-      borderRadius: 12,
-      padding: 12,
-      backgroundColor: colors.dangerSurface,
-    },
-    errorText: { color: colors.danger, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-
-    countdownCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      alignItems: 'center',
-      gap: 4,
-    },
-    countdown: { color: colors.accent, fontFamily: fontFamily.accent, fontSize: 34 },
-
-    eyebrow: { color: colors.textMuted, fontFamily: fontFamily.accent, fontSize: 11, letterSpacing: 0.8 },
-    question: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 20 },
-    hint: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-    money: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 28 },
-    account: { color: colors.textPrimary, fontFamily: fontFamily.address, fontSize: 24, letterSpacing: 1 },
-    accountMuted: { color: colors.textMuted, fontFamily: fontFamily.address, fontSize: 20, letterSpacing: 1 },
-
-    noteTitle: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 14 },
-    dangerTitle: { color: colors.danger, fontFamily: fontFamily.accent, fontSize: 12, letterSpacing: 0.8 },
-
-    row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
-    rowLabel: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13 },
-    rowValue: { color: colors.textPrimary, fontFamily: fontFamily.body, fontSize: 13 },
-    rowValueStrong: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-
-    field: { gap: 6 },
-    label: { color: colors.textMuted, fontFamily: fontFamily.accent, fontSize: 11, letterSpacing: 0.8 },
-    input: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 12,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 16,
-    },
-
-    segment: { flexDirection: 'row', gap: 8 },
-    segmentItem: {
-      flex: 1,
-      alignItems: 'center',
-      paddingVertical: 10,
-      borderRadius: 12,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    segmentActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-    segmentText: { color: colors.textMuted, fontFamily: fontFamily.bodySemiBold, fontSize: 14 },
-    segmentTextActive: { color: colors.onAccent },
-
-    amountRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    currency: { color: colors.textMuted, fontFamily: fontFamily.heading, fontSize: 30 },
-    amountInput: { flex: 1, color: colors.textPrimary, fontFamily: fontFamily.heading, fontSize: 34, paddingVertical: 4 },
-
-    quickRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-    quickChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 999,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    quickText: { color: colors.textPrimary, fontFamily: fontFamily.body, fontSize: 13 },
-
-    // A pill, matching every other primary action and the artboard's
-    // `--pill, 100px`.
-    primaryBtn: {
-      backgroundColor: colors.accent,
-      borderRadius: 999,
-      paddingVertical: 16,
-      alignItems: 'center',
-    },
-    primaryText: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-    secondaryBtn: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 999,
-      paddingVertical: 16,
-      alignItems: 'center',
-    },
-    secondaryText: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-    linkText: { color: colors.accent, fontFamily: fontFamily.body, fontSize: 13, paddingTop: 6 },
-
-    disabled: { opacity: 0.4 },
-    pressed: { opacity: 0.85 },
-  });
-}
+const styles = StyleSheet.create({
+  foot: { gap: 12 },
+  above: { marginTop: 8 },
+  across: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  grow: { flex: 1 },
+  copied: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 56 },
+});

@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { Keypair, Horizon } from '@stellar/stellar-sdk'
-import { useInvisibleWallet } from 'invisible-wallet-sdk'
+import { createKeypairSigner, useInvisibleWallet } from 'invisible-wallet-sdk'
 import { walletConfig, network } from '@/lib/network'
 import { setWalletCookie, clearWalletCookie } from '@/lib/clientCookies'
 
@@ -52,7 +52,7 @@ export default function HomePage() {
 
       // 3. Deploy the wallet contract via the factory
       setStep('deploying')
-      const { walletAddress } = await wallet.deploy(feePayer.secret())
+      const { walletAddress } = await wallet.deploy(createKeypairSigner(feePayer))
       localStorage.setItem('invisible_wallet_address', walletAddress)
       setWalletCookie(walletAddress)
       setAddress(walletAddress)

@@ -1,0 +1,521 @@
+/**
+ * Send, for the screen: what there is to send and where it is, reading whom it goes
+ * to, checking a payment before it is put before the person, and paying it once.
+ *
+ * A Veil wallet can hold the same coin in two places: the wallet's own contract
+ * (C…) and the spending account (G…). One payment leaves one of them. The contract
+ * pays with the passkey itself, and only for a wallet that was set up by the app.
+ * An address with a number in it (M…), a memo, and an account that is not open yet
+ * are paid from the spending account alone, because a payment by a contract has no
+ * place for any of them.
+ */
+import { Asset, Contract, Horizon, Keypair, Operation, StrKey, TransactionBuilder, nativeToScVal, rpc as SorobanRpc } from '@stellar/stellar-sdk';
+
+import { isFederatedAddress } from '../lib/address';
+import { verifiedAsset } from '../lib/assets';
+import { sendAssetFromContract } from '../lib/contractSpend';
+import { deployWalletIfNeeded, type DeployFn } from '../lib/deployWallet';
+import { lookupName } from '../lib/nameLookup';
+import { friendlyHostError } from '../lib/networkErrors';
+import { buildInTime } from '../lib/networkTime';
+import { WRONG_PLATFORM_ERROR_MESSAGE, fetchContractOrigin, isFirstSpend, isWebOrigin, markFirstSpendCompleted } from '../lib/platformLimitation';
+import { resolveRequestedAsset } from '../lib/requestedAsset';
+import { buildStellarMemo, parseSep7Uri, validateMemo } from '../lib/sep7';
+import { getWalletAddress } from '../lib/walletStore';
+import { inDoubt, rememberPaid, settlePaid } from '../shared/lib/depositsPaid';
+import { asDepositAsset, issuerOf } from '../shared/lib/depositToPay';
+import { freeForCall, inclusionFee } from '../shared/lib/fees';
+import { isHorizonNotFound, loadPayingAccount } from '../shared/lib/horizonError';
+import { requirePasskey } from '../shared/lib/passkeyAuth';
+import { getFeePayerKeypair } from '../shared/lib/passkeySigner';
+import { signAndSubmitSorobanXdr } from '../shared/lib/sorobanTx';
+import { cannotTake, type PaidAsset } from '../shared/lib/spendingPayment';
+import { NEEDS_MEMO_MESSAGE, submitClassic } from '../shared/lib/submitClassic';
+import { LOOK_LIMIT_MS, UnconfirmedTransactionError, withTimeLimit } from '../shared/lib/txUnconfirmed';
+import { TX_VALID_SECONDS, applyTxDeadline } from '../shared/lib/txValidity';
+import { balanceUnits, freeXlm, type HorizonAccount } from '../shared/lib/yield/spending';
+import { formatUnits, parseUnits } from '../shared/lib/yield/units';
+import { act, type Ended, type Ticket, type Told } from './act';
+import { pay, quotePay, readPayable, settlePayment, toPay, type DepositRequest, type PayQuote } from './deposits';
+import { readPrices } from './home';
+import { reading, ready, spendingAccount } from './read';
+import { NO_ANSWER, SOMETHING_WRONG, say } from './say';
+import { whatBecame, type Became } from './unconfirmed';
+
+export { formatUnits, parseUnits };
+export type { PaidAsset };
+
+const UNIT = 10_000_000n;
+const LEAST_TO_OPEN = UNIT;
+/** In XLM. A payment to a contract took 0.0007 to 0.0163 XLM on testnet. */
+const LEAST_CALL_ROOM = 0.05;
+
+/** "1,250.5": every digit there is, in groups of three. */
+export function figure(units: bigint): string {
+  const [whole, after] = formatUnits(units).split('.');
+  return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${after ? `.${after}` : ''}`;
+}
+/** The same for a balance beside other words: four decimals from 1 up, cut and never rounded up. */
+export const rounded = (units: bigint): string => figure(units >= UNIT ? units - (units % 1_000n) : units);
+
+// ── What there is ────────────────────────────────────────────────────────────────
+
+export interface Held extends PaidAsset {
+  name: string;
+  /** In the spending account, all of it. */
+  account: bigint;
+  /** What the spending account can send of it now: without what the network locks, open offers hold, and the fee. */
+  spending: bigint;
+  /** In the wallet's own contract. */
+  wallet: bigint;
+  /** What one is worth in dollars, or null without a price. */
+  usd: number | null;
+}
+
+export interface SendNow extends Ticket {
+  /** XLM first. */
+  coins: Held[];
+  /** The wallet's contract (C…), or null for a wallet that is only an account. */
+  wallet: string | null;
+  /** Why the app cannot move what is in the contract, or null when it can. */
+  walletShut: string | null;
+  /** False when the contract did not answer: what is in it is then not known. */
+  walletRead: boolean;
+  /** The fee for one payment, in units of XLM. */
+  fee: bigint;
+  /** What has to stay free in XLM while a contract is called. What is not used comes back at once. */
+  callRoom: bigint;
+}
+
+export const coinKey = ({ code, issuer }: PaidAsset): string => (issuer ? `${code}:${issuer}` : code);
+
+type Line = { asset_type: string; asset_code?: string; asset_issuer?: string; balance: string; selling_liabilities?: string };
+
+/** Everything that can be sent, and where it is. Null when there is no wallet on this phone for this network. */
+export function readSend(): Promise<SendNow | null> {
+  return reading(async (network) => {
+    const account = await spendingAccount();
+    if (!account) return null;
+    const stored = await getWalletAddress();
+    const wallet = stored && StrKey.isValidContract(stored) ? stored : null;
+    const found = await new Horizon.Server(network.horizonUrl).loadAccount(account).catch((error: unknown) => {
+      if (isHorizonNotFound(error)) return null;
+      throw error;
+    });
+    const fee = BigInt(inclusionFee());
+    const lines = (found?.balances ?? []) as unknown as Line[];
+    const free = found ? freeXlm(found as unknown as HorizonAccount) : 0n;
+    const coins: Omit<Held, 'usd' | 'name' | 'wallet'>[] = [
+      { code: 'XLM', issuer: null, account: balanceUnits(lines.find((one) => one.asset_type === 'native')?.balance), spending: free > fee ? free - fee : 0n },
+      ...lines.flatMap((one) => {
+        if (!one.asset_code || !one.asset_issuer) return [];
+        const all = balanceUnits(one.balance);
+        const free = all - balanceUnits(one.selling_liabilities);
+        return [{ code: one.asset_code, issuer: one.asset_issuer, account: all, spending: free > 0n ? free : 0n }];
+      }),
+    ];
+    // The contract can hold dollars that the account was never told to hold.
+    const usdc = issuerOf('USDC', network.name);
+    if (wallet && usdc && !coins.some(({ issuer }) => issuer === usdc)) coins.push({ code: 'USDC', issuer: usdc, account: 0n, spending: 0n });
+
+    let walletRead = true;
+    const server = new SorobanRpc.Server(network.rpcUrl);
+    const inWallet = await Promise.all(
+      coins.map(async ({ code, issuer }) => {
+        if (!wallet) return 0n;
+        try {
+          const { balanceEntry } = await server.getSACBalance(wallet, issuer ? new Asset(code, issuer) : Asset.native(), network.networkPassphrase);
+          return BigInt(balanceEntry?.amount ?? 0);
+        } catch {
+          walletRead = false;
+          return 0n;
+        }
+      }),
+    );
+    const origin = inWallet.some((units) => units > 0n) ? await fetchContractOrigin(network.rpcUrl, wallet) : null;
+    // The same prices as on Home. A dollar of Circle's is a dollar, also when it is a test one; nothing else of the test network has a price.
+    const prices = await readPrices(network.name, coins.map(({ code, issuer }) => ({ code, issuer, units: 0n })));
+    const worth = (coin: PaidAsset) => prices[coinKey(coin)] ?? (network.name === 'testnet' && usdc && coin.issuer === usdc ? 1 : null);
+    return {
+      network: network.name,
+      account,
+      wallet,
+      walletShut: origin && isWebOrigin(origin) ? WRONG_PLATFORM_ERROR_MESSAGE : null,
+      walletRead,
+      fee,
+      callRoom: BigInt(Math.ceil(Math.max(freeForCall(), LEAST_CALL_ROOM) * 1e7)),
+      coins: coins
+        .map((coin, i) => ({ ...coin, name: coin.issuer ? (verifiedAsset(coin.code, coin.issuer, network.name)?.name ?? coin.code) : 'Stellar Lumens', wallet: inWallet[i], usd: worth(coin) }))
+        .filter((coin, i) => i === 0 || coin.account > 0n || coin.wallet > 0n),
+    };
+  });
+}
+
+/** Where a payment leaves from. */
+export type Source =
+  | { from: 'wallet' | 'spending' }
+  /** There is enough in all, in two places: this much has to come from the wallet to the spending account first. */
+  | { move: bigint }
+  | { most: bigint };
+
+/** `alone`: only the spending account can pay it. */
+export function sourceOf(now: Pick<SendNow, 'walletShut'>, coin: Held, amount: bigint, alone: boolean): Source {
+  const wallet = now.walletShut ? 0n : coin.wallet;
+  if (!alone && wallet > 0n && wallet >= amount) return { from: 'wallet' };
+  if (coin.spending >= amount) return { from: 'spending' };
+  if (coin.spending + wallet >= amount && canMove(coin)) return { move: amount - coin.spending };
+  return { most: mostOf(now, coin, alone) };
+}
+
+/** What the spending account can send to `to`: a contract is paid by a call, whose fee needs more room. */
+export function spendable(now: Pick<SendNow, 'callRoom'>, coin: Held, to: Recipient | null): bigint {
+  const calls = to?.kind === 'contract' || to?.address.startsWith('W');
+  if (coin.issuer || !calls) return coin.spending;
+  return coin.spending > now.callRoom ? coin.spending - now.callRoom : 0n;
+}
+
+/** What can be sent at once, without moving anything first. */
+export const mostOf = (now: Pick<SendNow, 'walletShut'>, coin: Held, alone: boolean): bigint =>
+  !alone && !now.walletShut && coin.wallet > coin.spending ? coin.wallet : coin.spending;
+
+/** Moving from the wallet to the spending account knows these two (services/money.ts). */
+export const canMove = (coin: PaidAsset): coin is { code: 'XLM' | 'USDC'; issuer: string | null } => coin.code === 'XLM' ? !coin.issuer : coin.code === 'USDC';
+
+// ── To whom ──────────────────────────────────────────────────────────────────────
+
+export interface Recipient {
+  /** What is paid: G…, C…, M… or W…. */
+  address: string;
+  kind: 'account' | 'contract' | 'numbered';
+  /** name*domain, when that was typed. */
+  name: string | null;
+  /** For one with a number in it: all that its link says. */
+  request: DepositRequest | null;
+  /** The account or wallet that such an address pays. */
+  behind: string | null;
+}
+
+/** What came with an address in a link or a code. */
+export interface Asked {
+  amount: string | null;
+  /** Null: the request names none. */
+  asset: PaidAsset | null;
+  memo: Memo | null;
+}
+export interface Memo {
+  text: string;
+  /** text, id, hash or return. */
+  type: string;
+}
+
+export type To = { is: 'ready'; to: Recipient; asked: Asked } | { is: 'no'; why: string } | { is: 'unfinished' };
+
+const NOT_RIGHT = 'This address is not right. Copy the whole of it again.';
+export const NO_MEMO_FOR_M = 'An address that starts with M has a number in it that says who paid, so it takes no memo.';
+export const NO_MEMO_FOR_W = 'A payment to a deposit address (W…) cannot carry a memo. The address itself says who paid.';
+export const NO_MEMO_FOR_C = 'A payment to a contract address (C…) cannot carry a memo.';
+
+const nothingAsked: Asked = { amount: null, asset: null, memo: null };
+
+/** Reads what was typed, pasted, scanned or opened: an address, a name, a pay link, a payment request. Only a name asks the network. */
+export async function readTo(text: string): Promise<To> {
+  const typed = text.trim();
+  if (!typed) return { is: 'unfinished' };
+  try {
+    const payable = await readPayable(typed);
+    if (payable) {
+      if (!payable.ok) return { is: 'no', why: payable.why };
+      const { request, behind } = payable;
+      const units = toPay(request);
+      return {
+        is: 'ready',
+        to: { address: request.address, kind: 'numbered', name: null, request, behind },
+        asked: {
+          amount: units === null ? null : formatUnits(units),
+          asset: request.asset ? { code: request.asset, issuer: issuerOf(request.asset, request.network) } : null,
+          memo: null,
+        },
+      };
+    }
+    if (/^web\+stellar:/i.test(typed)) return await readRequest(typed);
+    const kind = StrKey.isValidEd25519PublicKey(typed) ? 'account' : StrKey.isValidContract(typed) ? 'contract' : null;
+    if (kind) return { is: 'ready', to: { address: typed, kind, name: null, request: null, behind: null }, asked: nothingAsked };
+    if (isFederatedAddress(typed)) {
+      const found = await lookupName(typed);
+      if (found.status === 'not-found') return { is: 'no', why: `No wallet is registered for ${typed}.` };
+      if (found.status !== 'resolved') return { is: 'no', why: `Could not look up ${typed} just now. The name server did not answer.` };
+      const behind = await readTo(found.accountId);
+      return behind.is === 'ready' ? { ...behind, to: { ...behind.to, name: typed } } : { is: 'no', why: `${typed} does not point to an address that can be paid.` };
+    }
+  } catch (error) {
+    return { is: 'no', why: say(error) };
+  }
+  if (typed.startsWith('S') && StrKey.isValidEd25519SecretSeed(typed)) return { is: 'no', why: 'This is a secret key, not an address. Never give it to anybody.' };
+  return typed.length >= 56 || /\s/.test(typed) ? { is: 'no', why: NOT_RIGHT } : { is: 'unfinished' };
+}
+
+const forAnother = (name: string) => `This request is for another network, and the app is on ${name === 'mainnet' ? 'mainnet' : 'the test network'} now.`;
+
+/** Why a link that names a network ("mainnet", "testnet") cannot be used now, or null when it names this one. */
+export async function forOtherNetwork(named: string): Promise<string | null> {
+  const { name } = await ready();
+  const meant = named.trim().toLowerCase();
+  return (meant === 'public' ? 'mainnet' : meant) === name ? null : forAnother(name);
+}
+
+/** A payment request of SEP-7: web+stellar:pay?destination=…. All of it is taken, or none. */
+async function readRequest(uri: string): Promise<To> {
+  const said = parseSep7Uri(uri);
+  if (!said?.destination) return { is: 'no', why: 'This code is not a payment request that Veil can read.' };
+  const { name, networkPassphrase } = await ready();
+  const meant = /[?&]network_passphrase=([^&]*)/.exec(uri)?.[1];
+  if (meant && decodeURIComponent(meant.replace(/\+/g, ' ')) !== networkPassphrase) {
+    return { is: 'no', why: forAnother(name) };
+  }
+  const read = await readTo(said.destination);
+  if (read.is !== 'ready') return { is: 'no', why: NOT_RIGHT };
+  return withAsked(read, { amount: said.amount, code: said.assetCode, issuer: said.assetIssuer, memo: said.memo, memoType: said.memoType });
+}
+
+/** `to` with what a link says beside it, or why the whole of it is refused. An asset is known by its code and its issuer, never by its code alone. */
+export async function withAsked(read: Extract<To, { is: 'ready' }>, said: { amount?: string; code?: string; issuer?: string; memo?: string; memoType?: string }): Promise<To> {
+  const { name } = await ready();
+  const amount = said.amount?.trim() || null;
+  if (amount !== null && parseUnits(amount) === null) return { is: 'no', why: 'The amount in this request is not right. Ask for it again.' };
+  let asset: PaidAsset | null = null;
+  if (said.code || said.issuer) {
+    const known = resolveRequestedAsset(said.code, said.issuer, name);
+    if (!known.ok) return { is: 'no', why: `Payment request refused. ${known.reason}` };
+    asset = known.asset ?? { code: 'XLM', issuer: null };
+  }
+  const memo = said.memo?.trim() ? { text: said.memo.trim(), type: typeOf(said.memoType) } : null;
+  if (memo) {
+    const no = memoTrouble(memo, read.to);
+    if (no) return { is: 'no', why: no };
+  }
+  return { ...read, asked: { amount: amount ?? read.asked.amount, asset: asset ?? read.asked.asset, memo } };
+}
+
+const typeOf = (type: string | undefined) => (type?.trim().toLowerCase().replace(/^memo_/, '') || 'text');
+
+/** Why a payment to `to` cannot carry `memo`, or null when it can. */
+export function memoTrouble(memo: Memo | null, to: Recipient | null): string | null {
+  if (!memo?.text.trim()) return null;
+  if (to?.kind === 'numbered') return `${to.address.startsWith('W') ? NO_MEMO_FOR_W : NO_MEMO_FOR_M} If you were told to use this memo, ask for the address again.`;
+  if (to?.kind === 'contract') return NO_MEMO_FOR_C;
+  return validateMemo(memo.text, memo.type);
+}
+
+// ── The check ────────────────────────────────────────────────────────────────────
+
+export interface SendQuote extends Ticket {
+  to: Recipient;
+  asset: PaidAsset;
+  amount: bigint;
+  memo: Memo | null;
+  from: 'wallet' | 'spending';
+  /** The network's fee, as it is said: exact for a payment between accounts, the most it usually is for a contract. */
+  fee: string;
+  /** What stays of this coin, in both places. */
+  keeps: bigint;
+  /** This payment opens the account it goes to. */
+  opens: boolean;
+  /** Something to know before it is signed, or null. */
+  note: string | null;
+  /** For an address with a number in it. */
+  numbered: PayQuote | null;
+  wallet: string | null;
+}
+
+export type Quoted = { ok: true; quote: SendQuote } | { ok: false; why: string; /** This much of the coin has to be moved from the wallet first. */ move?: bigint; /** It cannot be paid without a memo. */ memo?: true };
+
+const together = (...notes: (string | null)[]): string | null => notes.filter(Boolean).join(' ') || null;
+
+const CONTRACT_FEE = 'Usually less than 0.02 XLM';
+
+/** Looks whether it can be paid, before the person is asked. Asks the network about the address. */
+export function quoteSend({ now, coin, typed, to, memo }: { now: SendNow; coin: Held; typed: string; to: Recipient; memo: Memo | null }): Promise<Quoted> {
+  const no = (why: string, more: { move?: bigint; memo?: true } = {}): Quoted => ({ ok: false, why, ...more });
+  return reading(async (network): Promise<Quoted> => {
+    if (network.name !== now.network) return no('The app is on another network than this was for. Go back and look at it again.');
+    const amount = parseUnits(typed);
+    if (amount === null) return no('Write the amount in numbers, like 12.5, with at most 7 decimals.');
+    const wrong = memoTrouble(memo, to);
+    if (wrong) return no(wrong);
+    const asset = { code: coin.code, issuer: coin.issuer };
+    // One that nobody confirmed may be settled by now, also when the app was closed since.
+    const before = inDoubt(to.address, network.name);
+    const became = before ? await settlePayment(to.address) : 'nothing';
+    if (became === 'not-yet') return no('You sent a payment to this address a moment ago, and it is not confirmed yet. Wait until Veil knows what became of it.');
+
+    let opens = false;
+    if (to.kind === 'account' && to.address !== now.account) {
+      const server = new Horizon.Server(network.horizonUrl);
+      const there = await withTimeLimit(server.loadAccount(to.address), LOOK_LIMIT_MS).catch((error: unknown) => (isHorizonNotFound(error) ? ('missing' as const) : null));
+      if (there === 'missing') {
+        if (asset.issuer) return no('This account is not on Stellar yet, so it has to receive XLM first before it can hold anything else.');
+        if (amount < LEAST_TO_OPEN) return no('This account is not on Stellar yet. The first payment to it opens it, and has to be at least 1 XLM.');
+        opens = true;
+      } else if (there) {
+        const why = cannotTake(network.name, { is: 'there', account: to.address, balances: there.balances }, asset, amount);
+        if (why) return no(why.replace('The account behind this address', 'This account'));
+        const wants = (there as unknown as { data_attr?: Record<string, string> }).data_attr?.['config.memo_required'];
+        if (wants === 'MQ==' && !memo?.text.trim()) return no(NEEDS_MEMO_MESSAGE.replace(' Add it, then try again.', ' Whoever gave you the address has given you one too.'), { memo: true });
+      }
+    }
+
+    const alone = to.kind === 'numbered' || !!memo?.text.trim() || opens;
+    const source = sourceOf(now, { ...coin, spending: spendable(now, coin, to) }, amount, alone);
+    if ('move' in source) return no(`${rounded(source.move)} ${coin.code} of this is still in your wallet. Move it first, then send.`, { move: source.move });
+    if ('most' in source) return no('That is more than you can send.');
+    // The spending account pays every fee, also when the money itself comes from the contract.
+    const xlm = now.coins[0];
+    if (source.from === 'wallet' || coin.issuer) {
+      if (xlm.spending <= (source.from === 'wallet' || to.kind === 'contract' ? now.callRoom : 0n)) return no(`You need a little XLM in your spending account for the network fee, and it has too little free. Add some XLM to it first.`);
+    }
+
+    const all = coin.account + coin.wallet;
+    const mine = to.address === now.account || to.behind === now.account || (to.address === now.wallet && source.from === 'spending');
+    const earlier = before && became === 'went-through' ? `Your payment of ${figure(before.amount)} ${before.asset} to this address a moment ago went through. This is another one.` : null;
+    const quote: SendQuote = {
+      network: network.name,
+      account: now.account,
+      wallet: now.wallet,
+      to,
+      asset,
+      amount,
+      memo: memo?.text.trim() ? { ...memo, text: memo.text.trim() } : null,
+      from: source.from,
+      fee: source.from === 'wallet' || to.kind === 'contract' ? CONTRACT_FEE : `${formatUnits(now.fee)} XLM`,
+      keeps: all - (mine ? 0n : amount),
+      opens,
+      note: together(earlier, mine ? 'This address is your own. The money goes out and comes straight back, so only the network fee is spent.' : opens ? 'This account is not on Stellar yet. Your payment opens it.' : null),
+      numbered: null,
+    };
+    if (to.kind === 'numbered') {
+      const numbered = await quotePay({ request: to.request!, asset, typed });
+      if (!numbered.ok) return no(numbered.why);
+      return { ok: true, quote: { ...quote, numbered: numbered.quote, fee: to.address.startsWith('W') ? CONTRACT_FEE : quote.fee } };
+    }
+    if (source.from === 'wallet' && (await isFirstSpend(now.wallet).catch(() => false))) {
+      return { ok: true, quote: { ...quote, note: together(earlier, 'This first payment links your wallet to this app for good. The website can then no longer move what is in the wallet.') } };
+    }
+    return { ok: true, quote };
+  });
+}
+
+// ── The payment ──────────────────────────────────────────────────────────────────
+
+/** Pays what was checked, once. */
+export function send(quote: SendQuote, deploy: DeployFn, told: Told): Promise<Ended> {
+  if (quote.numbered) return pay(quote.numbered, told);
+  const ticket = { network: quote.network, account: quote.account };
+  return act(ticket, told, async () => ({ hash: quote.from === 'wallet' ? await fromWallet(quote, deploy, told) : await fromSpending(quote), value: undefined }), words);
+}
+
+const words = (error: unknown): string => friendlyHostError(error instanceof Error ? error.message : String(error)) ?? say(error);
+
+const assetOf = ({ code, issuer }: PaidAsset): Asset => (issuer ? new Asset(code, issuer) : Asset.native());
+
+/** Keeps the payment on this phone until it is known what became of it, so that it is not made twice. */
+function keeping({ network, to, asset, amount }: SendQuote) {
+  let sent: string | null = null;
+  return {
+    sending(hash: string, until: number | null) {
+      rememberPaid({ network, address: to.address, asset: asset.code, amount, hash, until: until ?? Math.floor(Date.now() / 1000) + TX_VALID_SECONDS });
+      sent = hash;
+    },
+    landed: (hash: string) => settlePaid(hash, 'landed'),
+    failed(error: unknown) {
+      if (sent && !(error instanceof UnconfirmedTransactionError)) settlePaid(sent, 'gone');
+    },
+    hash: () => sent,
+  };
+}
+
+async function fromSpending(quote: SendQuote): Promise<string> {
+  const { to, asset, amount, memo, opens } = quote;
+  await requirePasskey();
+  const key: Keypair = getFeePayerKeypair();
+  const network = await ready();
+  const keep = keeping(quote);
+  try {
+    let hash: string;
+    if (to.kind === 'account') {
+      const server = new Horizon.Server(network.horizonUrl);
+      const payer = await loadPayingAccount(() => server.loadAccount(key.publicKey()));
+      const builder = new TransactionBuilder(payer, { fee: inclusionFee(), networkPassphrase: network.networkPassphrase }).addOperation(
+        opens
+          ? Operation.createAccount({ destination: to.address, startingBalance: formatUnits(amount) })
+          : Operation.payment({ destination: to.address, asset: assetOf(asset), amount: formatUnits(amount) }),
+      );
+      const written = memo ? buildStellarMemo(memo.text, memo.type) : null;
+      if (written) builder.addMemo(written);
+      await applyTxDeadline(builder, server);
+      const tx = builder.build();
+      tx.sign(key);
+      hash = await submitClassic(server, tx, (its) => keep.sending(its, Number(tx.timeBounds!.maxTime)));
+    } else {
+      const rpc = new SorobanRpc.Server(network.rpcUrl);
+      const payer = await loadPayingAccount(() => rpc.getAccount(key.publicKey()));
+      const builder = new TransactionBuilder(payer, { fee: inclusionFee(), networkPassphrase: network.networkPassphrase }).addOperation(
+          new Contract(assetOf(asset).contractId(network.networkPassphrase)).call(
+            'transfer',
+            nativeToScVal(key.publicKey(), { type: 'address' }),
+            nativeToScVal(to.address, { type: 'address' }),
+            nativeToScVal(amount, { type: 'i128' }),
+          ),
+        );
+      const tx = await buildInTime(builder, new Horizon.Server(network.horizonUrl));
+      hash = await signAndSubmitSorobanXdr({
+        xdr: tx.toXDR(),
+        signerSecret: key.secret(),
+        rpcUrl: network.rpcUrl,
+        networkPassphrase: network.networkPassphrase,
+        onSending: (it) => keep.sending(it.hash, it.validUntil),
+      });
+    }
+    keep.landed(hash);
+    return hash;
+  } catch (error) {
+    keep.failed(error);
+    throw error;
+  }
+}
+
+/** Out of the wallet's own contract: the passkey signs for the wallet itself, and the spending account pays the fee. */
+async function fromWallet(quote: SendQuote, deploy: DeployFn, told: Told): Promise<string> {
+  const { wallet, to, asset, amount } = quote;
+  if (!wallet) throw new Error('All of this wallet’s money is in its spending account.');
+  const keep = keeping(quote);
+  told({ is: 'passkey' });
+  let until: number | null = null;
+  try {
+    await deployWalletIfNeeded(deploy, wallet);
+    const hash = await sendAssetFromContract(wallet, to.address, formatUnits(amount), asset.issuer ? { code: asset.code, issuer: asset.issuer } : undefined, (sent) => {
+      until = sent.until;
+      keep.sending(sent.hash, sent.until);
+      told({ is: 'sending' });
+    });
+    keep.landed(hash);
+    void markFirstSpendCompleted(wallet);
+    return hash;
+  } catch (error) {
+    const hash = keep.hash();
+    // Once it is out, only an answer of the network's own is a no.
+    const lost = [NO_ANSWER, SOMETHING_WRONG].includes(words(error)) || /timed out/i.test(error instanceof Error ? error.message : '');
+    if (hash && lost) throw new UnconfirmedTransactionError('', hash, until);
+    keep.failed(error);
+    throw error;
+  }
+}
+
+/** What became of a payment that nobody confirmed. Null while that cannot be said: ask again in a few seconds. */
+export async function settleSend(quote: Pick<SendQuote, 'network'>, hash: string, until: number | null): Promise<Became | null> {
+  const became = await whatBecame(quote.network, hash, until ?? Math.floor(Date.now() / 1000) + TX_VALID_SECONDS);
+  if (became) settlePaid(hash, became === 'went-through' ? 'landed' : 'gone');
+  return became;
+}
+
+/** Whether a deposit address is paid in `asset` at all. */
+export const takesDeposits = (asset: PaidAsset): boolean => asDepositAsset(asset) !== null;

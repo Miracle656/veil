@@ -13,6 +13,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { useInvisibleWallet, type StorageAdapter } from "@veil/sdk";
 
+import { OpeningGround } from "./OpeningGround";
 import { getNetwork, getNetworkName, subscribeToNetwork } from "../lib/network";
 import { getRelyingPartyId, getWebAuthnOrigin } from "../lib/relyingParty";
 import {
@@ -144,10 +145,11 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setSession(null);
   }, [setSession]);
 
-  // Render nothing until hydration is complete so that children always see
-  // a consistent session (either the restored one or null).
+  // Hold the children back until hydration is complete, so that they always see
+  // a consistent session (either the restored one or null). The wait comes right
+  // after the lock, so it shows the opening picture and not an empty page.
   if (!hydrated) {
-    return null;
+    return <OpeningGround />;
   }
 
   return (

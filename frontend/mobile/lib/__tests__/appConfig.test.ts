@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 import config from '../../app.config';
 import {
@@ -173,4 +173,33 @@ describe('apple-app-site-association agrees with the entitlement', () => {
             expect(appId.endsWith(`.${bundleId}`)).toBe(true);
         }
     });
+});
+
+/**
+ * The Android app is built without SQLCipher, which is 4 MB of the download,
+ * because nothing keeps private notes yet. The day a screen does, this fails:
+ * delete `android: { useSQLCipher: false }` in app.config.ts then.
+ */
+describe('app.config.ts — the encrypted database', () => {
+  const root = resolve(__dirname, '../..');
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      if (entry.name === '__tests__' || entry.name === 'node_modules') return [];
+      const path = join(dir, entry.name);
+      return entry.isDirectory() ? files(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
+    });
+
+  it('has SQLCipher as soon as anything but the clean-up uses the notes', () => {
+    const users = ['app', 'components', 'hooks', 'lib', 'services', 'shared', 'store']
+      .flatMap((dir) => files(join(root, dir)))
+      .flatMap((file) => readFileSync(file, 'utf8').match(/import[^;]*from '[^']*privacy\/storage'/g) ?? [])
+      .filter((line) => !/^import \{ clearSppDatabase \} from/.test(line));
+    const sqlite = (config.plugins ?? []).find((plugin) => plugin[0] === 'expo-sqlite')?.[1] as {
+      useSQLCipher: boolean;
+      android?: { useSQLCipher?: boolean };
+    };
+    const onAndroid = sqlite.android?.useSQLCipher ?? sqlite.useSQLCipher;
+    if (!onAndroid) expect(users).toEqual([]);
+    expect(sqlite.useSQLCipher).toBe(true);
+  });
 });

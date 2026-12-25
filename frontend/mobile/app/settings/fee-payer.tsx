@@ -24,39 +24,30 @@
  * key is changed.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FlowHeader } from '../../components/FlowHeader';
-import { useTheme } from '../../hooks/useTheme';
-import {
-  fetchFeePayerBalance,
-  getFeePayerInfo,
-  describeFeePayerSource,
-  verifyFeePayerWithPasskey,
-  type FeePayerBalance,
-  type FeePayerInfo,
-} from '../../lib/feePayerSource';
-import type { ThemeColors } from '../../lib/theme';
-import { fontFamily } from '../../theme/typography';
+import { Address, Button, Code, Line, Note, Reading, sayBriefly, SmallButton, TextLink, Words } from '../../components/kit';
+import { Page, Text } from '../../components/settings/parts';
+import { figure } from '../../services/send';
+import { balanceUnits } from '../../shared/lib/yield/spending';
+import { fetchFeePayerBalance, getFeePayerInfo, verifyFeePayerWithPasskey, type FeePayerBalance, type FeePayerInfo } from '../../lib/feePayerSource';
 
-/**
- * A QR is read by a camera, not by a person, so it keeps full contrast in both
- * themes rather than following the palette.
- */
-const QR_BACKGROUND = '#FFFFFF';
-const QR_FOREGROUND = '#000000';
+/** Where the key of this account comes from, and what that means on another phone. */
+const FROM: Record<FeePayerInfo['source'], [short: string, says: string]> = {
+  prf: ['Your passkey', 'Your passkey makes it again on another phone.'],
+  random: ['This phone only', 'It was made on this phone, and your passkey cannot make it again. If the phone is lost, what is in this account is lost with it.'],
+  'credential-id': ['Your passkey, the old way', 'It comes back with your passkey, but in a way somebody else could work out. Keep only a little here.'],
+  keypair: ['Your secret key', 'This wallet is one account with one key. It is the same account.'],
+  unknown: ['Not known', 'It was never written down where this key comes from. Your passkey can say.'],
+};
 
 export default function FeePayerSettingsScreen() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
+  const router = useRouter();
   const [info, setInfo] = useState<FeePayerInfo | null | undefined>(undefined);
   const [balance, setBalance] = useState<FeePayerBalance | null>(null);
-  const [copied, setCopied] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyNote, setVerifyNote] = useState<string | null>(null);
 
@@ -73,8 +64,7 @@ export default function FeePayerSettingsScreen() {
   async function handleCopy() {
     if (!info) return;
     await Clipboard.setStringAsync(info.address);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    sayBriefly('The address is copied.');
   }
 
   async function handleVerify() {
@@ -85,241 +75,77 @@ export default function FeePayerSettingsScreen() {
       if (!result.ok) {
         setVerifyNote(
           result.reason === 'no-prf'
-            ? 'Your passkey did not return a PRF secret, so the derivation could not be checked.'
-            : 'No passkey is registered on this device.',
+            ? 'Your passkey did not give the part this needs, so it could not be checked.'
+            : 'There is no passkey on this phone.',
         );
       } else {
         // Confirming a label leaves the screen looking identical, so the
         // result has to be said out loud or the check reads as a no-op.
         setVerifyNote(
           result.source === 'prf'
-            ? 'Checked just now: your passkey derives this exact address.'
-            : 'Checked just now: your passkey derives a different address, so this fee payer was not derived from it.',
+            ? 'Checked just now: your passkey makes exactly this account.'
+            : 'Checked just now: your passkey makes a different account. This one is only on this phone.',
         );
       }
       await refresh();
     } catch {
-      setVerifyNote('The passkey check did not complete. Try again.');
+      setVerifyNote('It could not be checked. Try again.');
     } finally {
       setVerifying(false);
     }
   }
 
-  const copy = info ? describeFeePayerSource(info.source) : null;
-
+  const [from, says] = FROM[info?.source ?? 'unknown'];
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']} testID="fee-payer-screen">
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-      <FlowHeader title="Fee payer" />
-      <Text style={styles.sectionBody}>
-        Your wallet contract holds your funds, but a separate account — the fee payer — signs and pays
-        the network fee for every transaction. It needs a little XLM, or transactions fail.
-      </Text>
-
-      {info === undefined && <ActivityIndicator style={styles.loading} color={colors.accent} />}
-
-      {info === null && (
-        <Text style={styles.sectionBody}>This network has no wallet on this device, so there is no fee payer.</Text>
-      )}
-
-      {info && copy && (
+    <Page title="Spending account" testID="fee-payer-screen">
+      <Text>Beside the wallet itself there is this account. It pays the network’s fees and most of what you send, trade and lend. It needs a little XLM, or nothing goes out.</Text>
+      {info === undefined ? <Reading /> : null}
+      {info === null ? <Text muted>There is no wallet for this money on this phone.</Text> : null}
+      {info ? (
         <>
-          {info.source === 'random' && (
-            <View testID="fee-payer-random-warning" style={styles.warningCard}>
-              <Text style={styles.warningTitle}>Random fallback fee payer</Text>
-              <Text style={styles.warningBody}>
-                Your passkey did not provide a PRF secret when this was set up, so this account was
-                generated at random. It cannot be re-derived from your passkey: on another device the
-                wallet gets a different, empty fee payer that must be funded before it can transact.
-              </Text>
+          {info.source === 'random' ? (
+            <View testID="fee-payer-random-warning" style={styles.gap}>
+              <Note below={<TextLink label="Look at your ways back in" onPress={() => router.push('/settings/recovery')} />}>{says}</Note>
             </View>
-          )}
-
-          <Text style={styles.sectionLabel}>ADDRESS</Text>
-          <View style={styles.card}>
-            <View style={styles.qrFrame}>
-              <QRCode value={info.address} size={168} backgroundColor={QR_BACKGROUND} color={QR_FOREGROUND} />
-            </View>
-            <Text testID="fee-payer-address" selectable style={styles.address}>
-              {info.address}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Copy fee payer address"
-              onPress={handleCopy}
-              style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.copyText}>{copied ? 'Copied' : 'Copy address'}</Text>
-            </Pressable>
-          </View>
-
-          <Text style={styles.sectionLabel}>BALANCE</Text>
-          <View style={styles.card}>
-            <Text testID="fee-payer-balance" style={styles.rowLabel}>
-              {balanceLabel(balance)}
-            </Text>
-            {balance?.state === 'unfunded' && (
-              <Text style={styles.rowDetail}>
-                This account is not on the network yet. Send it some XLM — scan or copy the address
-                above — before making a transaction.
-              </Text>
-            )}
-            {balance?.state === 'error' && (
-              <Text style={styles.rowDetail}>The balance could not be checked. Reopen this screen to retry.</Text>
-            )}
-          </View>
-
-          <Text style={styles.sectionLabel}>DERIVATION</Text>
-          <View style={styles.card}>
-            <Text testID="fee-payer-source" style={styles.rowLabel}>
-              {copy.label}
-            </Text>
-            <Text style={styles.rowDetail}>{copy.description}</Text>
-            {info.source !== 'keypair' && (
-              <Pressable
-                accessibilityRole="button"
-                testID="fee-payer-verify"
-                onPress={handleVerify}
-                disabled={verifying}
-                style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.copyText}>
-                  {verifying
-                    ? 'Checking…'
-                    : info.source === 'unknown'
-                      ? 'Check with passkey'
-                      : 'Re-check with passkey'}
-                </Text>
-              </Pressable>
-            )}
-            {verifyNote && <Text testID="fee-payer-verify-note" style={styles.rowDetail}>{verifyNote}</Text>}
-          </View>
+          ) : null}
+          <Line first name="In it" value={balanceLabel(balance)} testID="fee-payer-balance" />
+          <Line name="Its key" value={from} testID="fee-payer-source" />
+          {info.source !== 'random' ? (
+            <Words as="detail" muted>
+              {says}
+            </Words>
+          ) : null}
+          {balance?.state === 'unfunded' ? <Text style={styles.gap}>It is not on the ledger yet. Send some XLM to this address first.</Text> : null}
+          <Code size={200} label="QR code of your spending account" style={styles.code}>
+            {info.address}
+          </Code>
+          <Address testID="fee-payer-address" label="Your spending account">
+            {info.address}
+          </Address>
+          <SmallButton label="Copy address" icon="copy" outline onPress={() => void handleCopy()} style={styles.copy} testID="fee-payer-copy" />
+          {info.source !== 'keypair' ? (
+            <Button label={verifying ? 'Waiting for your passkey' : 'Ask my passkey'} outline busy={verifying} onPress={() => void handleVerify()} style={styles.gap} testID="fee-payer-verify" />
+          ) : null}
+          {verifyNote ? (
+            <Note style={styles.gap} testID="fee-payer-verify-note">
+              {verifyNote}
+            </Note>
+          ) : null}
         </>
-      )}
-    </ScrollView>
-    </SafeAreaView>
+      ) : null}
+    </Page>
   );
 }
 
 function balanceLabel(balance: FeePayerBalance | null): string {
-  if (!balance) return 'Checking…';
-  if (balance.state === 'funded') return `${balance.xlm} XLM`;
-  if (balance.state === 'unfunded') return 'Not funded';
-  return 'Unavailable';
+  if (!balance) return 'Reading';
+  if (balance.state === 'funded') return `${figure(balanceUnits(balance.xlm))} XLM`;
+  if (balance.state === 'unfunded') return 'Nothing yet';
+  return 'Not read just now';
 }
 
-/**
- * Settings sub-screens are flow screens: a back chevron and a Lora-italic
- * title through `FlowHeader`. This one drew its own `fontWeight: '700'`
- * heading and had no header at all, so it was reachable and then not leavable
- * except by the system gesture, in a typeface the app does not use anywhere
- * else. `fontWeight` is the tell — the brand fonts are families (Lora, Anton,
- * Inter, Inconsolata), so asking for a weight gets the system face at that
- * weight and silently opts the screen out of the type system.
- *
- * The QR keeps literal black-on-white. That is not an un-themed colour: a
- * scanner needs the quiet zone and the modules at full contrast, and a code
- * drawn in palette greys on a dark surface does not read.
- */
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: {
-      backgroundColor: colors.background,
-      flex: 1,
-    },
-    content: {
-      gap: 8,
-      paddingHorizontal: 24,
-      paddingTop: 16,
-      paddingBottom: 48,
-    },
-    loading: {
-      marginTop: 24,
-    },
-    sectionLabel: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 11,
-      letterSpacing: 1.4,
-      marginTop: 20,
-      textTransform: 'uppercase',
-    },
-    sectionBody: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 13.5,
-      lineHeight: 20,
-      marginTop: 10,
-    },
-    card: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderRadius: 16,
-      borderWidth: 1,
-      gap: 8,
-      marginTop: 8,
-      padding: 16,
-    },
-    qrFrame: {
-      alignSelf: 'center',
-      backgroundColor: QR_BACKGROUND,
-      borderRadius: 12,
-      marginBottom: 8,
-      padding: 12,
-    },
-    address: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.address,
-      fontSize: 13,
-      lineHeight: 20,
-      textAlign: 'center',
-    },
-    copyButton: {
-      alignSelf: 'center',
-      borderColor: colors.accent,
-      borderRadius: 100,
-      borderWidth: 1,
-      marginTop: 4,
-      paddingHorizontal: 16,
-      paddingVertical: 9,
-    },
-    copyText: {
-      color: colors.accentText,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 14,
-    },
-    pressed: {
-      opacity: 0.7,
-    },
-    rowLabel: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 15,
-    },
-    rowDetail: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    warningCard: {
-      backgroundColor: colors.dangerSurface,
-      borderColor: colors.danger,
-      borderRadius: 16,
-      borderWidth: 1,
-      gap: 4,
-      marginTop: 12,
-      padding: 16,
-    },
-    warningTitle: {
-      color: colors.danger,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 14,
-    },
-    warningBody: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-  });
+const styles = StyleSheet.create({
+  gap: { marginTop: 14 },
+  code: { marginTop: 20, marginBottom: 14 },
+  copy: { alignSelf: 'center', marginTop: 14 },
+});

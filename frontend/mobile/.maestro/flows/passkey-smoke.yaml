@@ -44,16 +44,8 @@ tags:
     optional: true
 
 # The operator authenticates. The generous timeout is the human in the loop.
-# The creation card renders the new address once the wallet is persisted; a
-# recovery-binding failure shows repair buttons there, which this smoke test
-# deliberately does not step through.
-- extendedWaitUntil:
-    visible:
-      id: "create-wallet-address"
-    timeout: 60000
-
-- tapOn:
-    id: "create-wallet-continue-button"
+# Home then opens by itself. When the way back could not be set up, a page says so instead,
+# which this smoke test deliberately does not step through.
 - runFlow: ../subflows/skip-tutorial.yaml
 - extendedWaitUntil:
     visible:
@@ -63,12 +55,15 @@ tags:
 # Relaunch cold. The passkey wallet persists its address and passkey id, so
 # the entry router must come back to the dashboard, not to onboarding — a
 # credential that only authenticates the session that created it fails here.
-# (The inactivity lock arms on devices with enrolled biometrics, but only
-# after idle/background beyond its grace window, which a relaunch is not.)
+# A fresh start asks for the phone's own lock before it shows anything. The
+# operator answers it by hand, hence the long wait.
 - stopApp
 - launchApp
-- runFlow: ../subflows/dismiss-offline.yaml
+- extendedWaitUntil:
+    visible:
+      id: "lock-screen"
+    timeout: 30000
 - extendedWaitUntil:
     visible:
       id: "dashboard-screen"
-    timeout: 30000
+    timeout: 60000

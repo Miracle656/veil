@@ -1,365 +1,132 @@
-import { redactEndpoint } from '../../lib/redactEndpoint';
-import { errorMessage } from '../../lib/errorMessage';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+/**
+ * Network: what is stored here for the wallet of this money, whether its passkey still
+ * answers, the addresses the app talks to, and on the test network more test money.
+ * Which money is used is chosen at the top of Settings, and only there.
+ */
+import { useEffect, useState } from 'react';
+import { StyleSheet } from 'react-native';
 
-import { FlowHeader } from '../../components/FlowHeader';
-import { requirePasskey } from '../../lib/passkey';
-import { useRouter } from 'expo-router';
-
-import { fontFamily } from '../../theme/typography';
-import { useTheme } from '../../hooks/useTheme';
-import type { ThemeColors } from '../../lib/theme';
+import { Button, Line, Note, Words } from '../../components/kit';
+import { Group, Page, Text } from '../../components/settings/parts';
 import { useNetwork } from '../../hooks/useNetwork';
-import {
-  getPasskeyId,
-  getPasskeyPublicKey,
-  getSignerSecret,
-  getWalletAddress,
-  hasUsableWallet,
-} from '../../lib/walletStore';
-import {
-  NETWORKS,
-  NETWORK_NAMES,
-  describeMissingConfig,
-  getBuildTimeNetworkName,
-  isNetworkConfigured,
-  type VeilNetworkName,
-} from '../../lib/network';
+import { explorerAddressUrl, getContractEntries, openExternalUrl } from '../../lib/about';
+import { getFeePayerAddress } from '../../lib/activity';
+import { fundWithFriendbot } from '../../lib/classicWallet';
+import { errorMessage } from '../../lib/errorMessage';
+import { describeMissingConfig } from '../../lib/network';
+import { requirePasskey } from '../../lib/passkey';
+import { redactEndpoint } from '../../lib/redactEndpoint';
+import { getPasskeyId, getPasskeyPublicKey, getSignerSecret, getWalletAddress } from '../../lib/walletStore';
+
+type Said = { good: boolean; words: string } | null;
+const cut = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;
 
 export default function NetworkScreen() {
-  const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  const { network, networkName, switchNetwork, isSwitching, error } = useNetwork();
-  const buildDefault = getBuildTimeNetworkName();
+  const { network, networkName } = useNetwork();
   const missing = describeMissingConfig(network);
-
-  // Wallets are namespaced per network on purpose (see lib/walletStore.ts): a
-  // reset on testnet must not be able to destroy a real-funds mainnet wallet.
-  // The cost is that switching can land you on a network where you have no
-  // wallet at all — and until now nothing said so. You found out later, at the
-  // point of spending, as "No passkey found on this device".
-  //
-  // Both halves are checked, not just the address: an address can be present
-  // with no credential behind it, and that is the shape that actually bit —
-  // the swap failed with "No passkey found on this device", not with a missing
-  // wallet. Checking the address alone would have stayed silent for it.
-  const [hasWallet, setHasWallet] = useState<boolean | null>(null);
-  // What is actually stored for THIS network. Presence only — never the values.
-  // "No passkey found on this device" at the moment of a swap says nothing
-  // about which of the four pieces is missing, and the pieces are written
-  // independently, so this is the one place that can answer it.
-  const [parts, setParts] = useState<Record<string, boolean> | null>(null);
-
-  // Storage presence cannot prove a credential still resolves: a passkey is
-  // bound to the relying party it was created against, so an id can be stored
-  // while the OS holds nothing matching it. Only an assertion settles it.
-  const [probe, setProbe] = useState<'idle' | 'running' | 'ok' | string>('idle');
-  const testPasskey = async () => {
-    setProbe('running');
-    try {
-      await requirePasskey();
-      setProbe('ok');
-    } catch (err) {
-      setProbe(errorMessage(err));
-    }
-  };
+  const [address, setAddress] = useState<string | null>(null);
+  // Whether each part is there, never what it is.
+  const [parts, setParts] = useState<[name: string, there: boolean][] | null>(null);
+  const [busy, setBusy] = useState<null | 'passkey' | 'fund'>(null);
+  const [said, setSaid] = useState<Said>(null);
 
   useEffect(() => {
-    let alive = true;
-    setHasWallet(null);
+    let gone = false;
     setParts(null);
-    setProbe('idle');
-    Promise.all([
-      hasUsableWallet(),
-      getWalletAddress().catch(() => null),
-      getPasskeyId().catch(() => null),
-      getPasskeyPublicKey().catch(() => null),
-      getSignerSecret().catch(() => null),
-    ])
-      .then(([ok, address, keyId, publicKey, signer]) => {
-        if (!alive) return;
-        setHasWallet(ok);
-        setParts({
-          'Wallet address': !!address,
-          'Passkey credential': !!keyId,
-          'Passkey public key': !!publicKey,
-          'Signer key': !!signer,
-        });
-      })
-      .catch(() => { if (alive) setHasWallet(false); });
-    return () => { alive = false; };
-  }, [networkName, isSwitching]);
+    void Promise.all([getWalletAddress().catch(() => null), getPasskeyId().catch(() => null), getPasskeyPublicKey().catch(() => null), getSignerSecret().catch(() => null)]).then(
+      ([wallet, id, key, signer]) => {
+        if (gone) return;
+        setAddress(wallet);
+        setParts([
+          ['Address of the wallet', !!wallet],
+          ['Passkey', !!id],
+          ['Public key of the passkey', !!key],
+          ['Key of the spending account', !!signer],
+        ]);
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, [networkName]);
 
+  // What is stored cannot say whether the phone still has the passkey. Only asking it can.
+  const askPasskey = async () => {
+    setBusy('passkey');
+    setSaid(null);
+    try {
+      await requirePasskey();
+      setSaid({ good: true, words: 'The passkey answers on this phone.' });
+    } catch (e) {
+      setSaid({ good: false, words: errorMessage(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const fund = async () => {
+    setBusy('fund');
+    setSaid(null);
+    // The spending account and the wallet itself, when it is one of each.
+    const spending = await getFeePayerAddress().catch(() => null);
+    const both = [...new Set([spending, address].filter((a): a is string => !!a))];
+    const done = await Promise.all(both.map((one) => fundWithFriendbot(one)));
+    setBusy(null);
+    setSaid(
+      done.some(Boolean)
+        ? { good: true, words: 'Test money is on its way. It has no value.' }
+        : { good: false, words: 'No test money came just now. The network gives it out slowly. Try again in a few minutes.' },
+    );
+  };
+
+  const hasPasskey = !!parts?.find(([name]) => name === 'Passkey')?.[1];
+  const test = networkName === 'testnet' && !!network.friendbotUrl;
   return (
-    // SafeAreaView + FlowHeader, matching app/transactions.tsx. Pushed screens
-    // render with headerShown:false, so without the top inset the title sat
-    // under the status bar — and without the header there was no back affordance
-    // beyond the system gesture.
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <FlowHeader title="Network" />
-      </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.container}>
-      <Text style={styles.subtitle}>
-        Choose which Stellar network this app talks to. The choice is remembered across restarts.
-      </Text>
-
-      <View style={styles.options}>
-        {NETWORK_NAMES.map((name) => (
-          <NetworkOption
-            key={name}
-            name={name}
-            selected={name === networkName}
-            isDefault={name === buildDefault}
-            disabled={isSwitching}
-            onPress={() => switchNetwork(name)}
-          />
-        ))}
-      </View>
-
-      {isSwitching && (
-        <View style={styles.switchingRow}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={styles.hint}>Switching network and reloading wallet state.</Text>
-        </View>
-      )}
-
-      {hasWallet === false && !isSwitching && (
-        <View style={styles.warningCard}>
-          <Text style={styles.warningTitle}>No wallet on {network.displayName}</Text>
-          <Text style={styles.cardBody}>
-            Each network keeps its own wallet, so a reset on one can never touch the
-            other. This device has no {network.displayName} wallet yet — create or
-            recover one before sending, swapping or earning here. Your wallets on
-            other networks are unaffected.
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/create-wallet')}
-            style={styles.walletAction}
-          >
-            <Text style={styles.walletActionText}>Create a {network.displayName} wallet</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/recover')}
-            style={styles.walletActionGhost}
-          >
-            <Text style={styles.walletActionGhostText}>Recover an existing one</Text>
-          </Pressable>
-        </View>
-      )}
-
-      {parts && (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Wallet on {network.displayName}</Text>
-          {Object.entries(parts).map(([label, present]) => (
-            <View key={label} style={styles.checkRow}>
-              <Text style={[styles.checkMark, present ? styles.checkYes : styles.checkNo]}>
-                {present ? '✓' : '✕'}
-              </Text>
-              <Text style={styles.checkLabel}>{label}</Text>
-            </View>
-          ))}
-          <Text style={styles.cardBody}>
-            Ticks mean the values are stored, not that the device still holds the
-            passkey — a credential is bound to the domain it was created against.
-            Run the check to find out for certain.
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={testPasskey}
-            disabled={probe === 'running'}
-            style={styles.walletActionGhost}
-          >
-            <Text style={styles.walletActionGhostText}>
-              {probe === 'running' ? 'Waiting for passkey…' : 'Test passkey'}
-            </Text>
-          </Pressable>
-          {probe === 'ok' && (
-            <Text style={[styles.cardBody, styles.probeOk]}>
-              Passkey works on this device.
-            </Text>
-          )}
-          {probe !== 'idle' && probe !== 'running' && probe !== 'ok' && (
-            <Text style={[styles.cardBody, styles.probeFail]}>{probe}</Text>
-          )}
-        </View>
-      )}
-
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Active endpoints</Text>
-        <Detail label="Soroban RPC" value={redactEndpoint(network.rpcUrl)} />
-        <Detail label="Horizon" value={network.horizonUrl} />
-        <Detail label="Factory contract" value={network.factoryContractId} />
-        <Detail label="Passphrase" value={network.networkPassphrase} />
-      </View>
-
-      {missing.length > 0 && (
-        <View style={styles.warningCard}>
-          <Text style={styles.warningTitle}>{network.displayName} is not configured</Text>
-          <Text style={styles.cardBody}>
-            This build has no {missing.join(' and ')} for {network.displayName}. Requests will fail
-            until the matching EXPO_PUBLIC_ values are set. Switch back to{' '}
-            {NETWORKS[buildDefault].displayName} to keep using the app.
-          </Text>
-        </View>
-      )}
-
-        {error && <Text style={styles.error}>{error}</Text>}
-      </ScrollView>
-    </SafeAreaView>
-  );
-}
-
-function NetworkOption({
-  name,
-  selected,
-  isDefault,
-  disabled,
-  onPress,
-}: {
-  name: VeilNetworkName;
-  selected: boolean;
-  isDefault: boolean;
-  disabled: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  const network = NETWORKS[name];
-  const configured = isNetworkConfigured(network);
-
-  return (
-    <Pressable
-      style={[styles.option, selected && styles.optionSelected]}
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="radio"
-      accessibilityState={{ selected, disabled }}
-      accessibilityLabel={`Use ${network.displayName}`}
+    <Page
+      title="Network"
+      testID="network-screen"
+      foot={
+        !test && !hasPasskey ? undefined : <>
+          {said ? (
+            <Note tone={said.good ? 'good' : 'bad'} style={styles.said} testID="network-said">
+              {said.words}
+            </Note>
+          ) : null}
+          {test ? (
+            <Button label={busy === 'fund' ? 'Asking for it' : 'Get test money'} busy={busy === 'fund'} disabled={!address || busy === 'passkey'} onPress={fund} testID="network-fund" />
+          ) : hasPasskey ? (
+            <Button label={busy === 'passkey' ? 'Waiting for your passkey' : 'Ask my passkey'} busy={busy === 'passkey'} onPress={askPasskey} testID="network-passkey" />
+          ) : null}
+        </>
+      }
     >
-      <View style={styles.optionText}>
-        <Text style={styles.optionTitle}>{network.displayName}</Text>
-        <Text style={styles.optionSubtitle}>
-          {configured ? redactEndpoint(network.rpcUrl) : 'Not configured in this build'}
-          {isDefault ? ' · build default' : ''}
-        </Text>
-      </View>
-      <View style={[styles.radio, selected && styles.radioSelected]} />
-    </Pressable>
+      <Text>{networkName === 'mainnet' ? 'This is Stellar with real money.' : 'This is Stellar’s test network. Its money has no value.'} Change it at the top of Settings.</Text>
+
+      <Group>On this phone</Group>
+      {parts?.map(([name, there], i) => <Line key={name} first={i === 0} name={name} value={there ? 'There' : 'Missing'} />)}
+      {test && hasPasskey ? <Button label={busy === 'passkey' ? 'Waiting for your passkey' : 'Ask my passkey'} outline busy={busy === 'passkey'} disabled={busy === 'fund'} onPress={askPasskey} style={styles.ask} testID="network-passkey" /> : null}
+
+      <Group>Where Veil asks</Group>
+      {/* Without what follows the host: such an address can hold a key. */}
+      <Line first name="Contracts" value={host(redactEndpoint(network.rpcUrl))} />
+      <Line name="Ledger" value={host(network.horizonUrl)} />
+
+      <Group>Contracts</Group>
+      {getContractEntries(address, network)
+        .filter((entry) => !!entry.address)
+        .map((entry, i) => {
+          const url = explorerAddressUrl(entry.address, network);
+          return <Line key={entry.key} first={i === 0} name={entry.label} value={cut(entry.address as string)} mono onPress={url ? () => void openExternalUrl(url) : undefined} />;
+        })}
+
+      {missing.length > 0 ? (
+        <Words as="detail" muted style={styles.ask}>
+          {`This build has no ${missing.join(' and ')} for ${network.displayName}, so some things fail here.`}
+        </Words>
+      ) : null}
+    </Page>
   );
 }
 
+const host = (url: string): string => url.replace(/^https?:\/\//, '').replace(/\/.*$/, '') || 'Not set';
 
-function Detail({ label, value }: { label: string; value: string }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  return (
-    <View style={styles.detailRow}>
-      <Text style={styles.detailLabel}>{label}</Text>
-      <Text style={styles.detailValue} numberOfLines={2}>
-        {value || 'not set'}
-      </Text>
-    </View>
-  );
-}
-
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    // Matches app/(tabs)/settings.tsx: same fonts, radii, card treatment and
-    // uppercase group headings. This screen predated the design system and was
-    // the only one still on raw fontWeight/fontSize, which is why it read as a
-    // different app sitting next to Settings and Transactions.
-    screen: { flex: 1, backgroundColor: colors.background },
-    header: { paddingHorizontal: 20, paddingTop: 16 },
-    container: { flexGrow: 1, padding: 20, paddingBottom: 60, gap: 20 },
-    subtitle: { color: colors.textFaint, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-
-    options: { gap: 10 },
-    option: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      backgroundColor: colors.surface,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: colors.border,
-      padding: 16,
-    },
-    optionSelected: { borderColor: colors.accent, backgroundColor: colors.surfaceMd },
-    optionText: { flex: 1, gap: 3 },
-    optionTitle: { color: colors.textPrimary, fontFamily: fontFamily.bodyMedium, fontSize: 15 },
-    optionSubtitle: { color: colors.textFaint, fontFamily: fontFamily.body, fontSize: 12, lineHeight: 17 },
-    radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: colors.border },
-    radioSelected: { borderColor: colors.accent, backgroundColor: colors.accent },
-
-    switchingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-
-    card: {
-      backgroundColor: colors.surface,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: colors.border,
-      padding: 16,
-      gap: 12,
-    },
-    cardTitle: {
-      color: colors.label,
-      fontFamily: fontFamily.accent,
-      fontSize: 11,
-      letterSpacing: 1,
-      textTransform: 'uppercase',
-    },
-    cardBody: { color: colors.textFaint, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-
-    detailRow: { gap: 3 },
-    detailLabel: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.accent,
-      fontSize: 10,
-      textTransform: 'uppercase',
-      letterSpacing: 0.8,
-    },
-    detailValue: { color: colors.textPrimary, fontFamily: fontFamily.address, fontSize: 12, lineHeight: 17 },
-
-    warningCard: {
-      backgroundColor: colors.surfaceMd,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: colors.accent,
-      padding: 16,
-      gap: 10,
-    },
-    warningTitle: { color: colors.accentText, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    walletAction: {
-      paddingVertical: 12,
-      paddingHorizontal: 14,
-      borderRadius: 12,
-      backgroundColor: colors.accent,
-      alignItems: 'center',
-    },
-    walletActionText: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold, fontSize: 14 },
-    walletActionGhost: {
-      paddingVertical: 12,
-      paddingHorizontal: 14,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.border,
-      alignItems: 'center',
-    },
-    walletActionGhostText: { color: colors.textPrimary, fontFamily: fontFamily.bodyMedium, fontSize: 14 },
-
-    checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    checkMark: { fontFamily: fontFamily.bodySemiBold, fontSize: 14, width: 16 },
-    checkYes: { color: colors.positive },
-    checkNo: { color: colors.danger },
-    checkLabel: { color: colors.textPrimary, fontFamily: fontFamily.body, fontSize: 13 },
-    probeOk: { color: colors.positive },
-    probeFail: { color: colors.danger },
-    hint: { color: colors.textFaint, fontFamily: fontFamily.body, fontSize: 13 },
-    error: { color: colors.danger, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-  });
+const styles = StyleSheet.create({ said: { marginBottom: 12 }, ask: { marginTop: 14 } });

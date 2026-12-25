@@ -1,0 +1,4 @@
+target/
+# The repository ignores Cargo.lock; this workspace keeps it, so a build can
+# be repeated byte for byte.
+!Cargo.lock

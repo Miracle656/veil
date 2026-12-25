@@ -16,6 +16,7 @@ import {
   getPasskeyPublicKey,
   getSignerSecret,
   getWalletAddress,
+  readSignerSecret,
   retireFeePayerSecret,
   setPasskeyCredential,
   setPasskeyId,
@@ -23,6 +24,7 @@ import {
   setWalletAddress,
 } from './walletStore';
 import type { CreatedWallet } from './testnetWallet';
+import { whatStaysBehind, type StaysBehind } from '../services/staysBehind';
 
 /**
  * Domain-separated PRF salt for the fee-payer key. Matches the SDK's
@@ -119,9 +121,9 @@ export async function createPasskeyWallet(
 
     void writeBreadcrumbs(finalFeePayer.secret(), walletAddress, publicKeyBytes ?? null).catch(() => undefined);
 
+    await setSignerSecret(finalFeePayer.secret());
     await Promise.all([
       setWalletAddress(walletAddress),
-      setSignerSecret(finalFeePayer.secret()),
       // Whether this wallet can be recovered from the passkey alone. Settings
       // and the recovery screens read it back through `getFeePayerInfo()`, and
       // deferring the commit dropped this call — leaving `source: 'unknown'`,
@@ -165,11 +167,14 @@ async function accountExists(address: string): Promise<boolean> {
   }
 }
 
+/** Said when this phone has the wallet and no key of its spending account. */
+const NO_KEY_HERE = 'This phone has no key for the spending account of this wallet. Sign in with your passkey first. Nothing was changed.';
+
 export type RecoveryRetry =
   | { bound: true }
   | {
       bound: false;
-      issue: Exclude<PrfOutcome, 'ok'> | 'funded' | MoveRefusal;
+      issue: Exclude<PrfOutcome, 'ok'> | 'funded' | MoveRefusal | StaysBehind;
       shortfallXlm?: number;
     };
 
@@ -196,7 +201,7 @@ export async function recreatePasskeyWallet(
   wallet: Registerable,
   options?: { forceCommit?: boolean }
 ): Promise<Recreation> {
-  const previous = await getSignerSecret();
+  const previous = await readSignerSecret();
   // Friendbot funds every wallet moments after it is made, so "the account
   // exists" says nothing on testnet about whether it holds anything worth
   // keeping. On a network with no faucet, it does.
@@ -228,6 +233,10 @@ export async function retryRecoveryBinding(): Promise<RecoveryRetry> {
   const keyId = await getCredentialId();
   const walletAddress = await getWalletAddress();
   if (!keyId || !walletAddress) return { bound: false, issue: 'failed' };
+  // What the account in use holds is looked at below, so its key has to be known. This
+  // stops, with a sentence, when it could not be read, and when there is none.
+  const currentSecret = await readSignerSecret();
+  if (!currentSecret) throw new Error(NO_KEY_HERE);
 
   const result = await evaluatePrf(keyId, FEE_PAYER_PRF_SALT);
   if (result.outcome !== 'ok' || !result.output) {
@@ -235,8 +244,7 @@ export async function retryRecoveryBinding(): Promise<RecoveryRetry> {
   }
   const derived = Keypair.fromRawEd25519Seed(Buffer.from(result.output.subarray(0, 32)));
 
-  const currentSecret = await getSignerSecret();
-  if (currentSecret && currentSecret !== derived.secret()) {
+  if (currentSecret !== derived.secret()) {
     const current = Keypair.fromSecret(currentSecret).publicKey();
     if (await accountExists(current)) {
       // This used to refuse, and the refusal was the bug. The account
@@ -251,6 +259,10 @@ export async function retryRecoveryBinding(): Promise<RecoveryRetry> {
       // sign as the old account. Stay put if there is one, or if the chain
       // could not be asked.
       if (await mayHoldCollectibles(current)) return { bound: false, issue: 'funded' };
+      // Nor can it carry money that is lent out, an open position, or the
+      // addresses that pay this account. They have to come home first.
+      const stays = await whatStaysBehind();
+      if (stays) return { bound: false, issue: stays };
 
       // Everything the account holds, not XLM alone. This call used to move
       // the XLM and then let the key below be replaced, which left any USDC on
@@ -291,7 +303,7 @@ export async function retryRecoveryBinding(): Promise<RecoveryRetry> {
   // Keep the key being replaced. The old account still holds its reserve, and
   // if this write fails the switch must not happen: without it, replacing the
   // secret destroys the only copy.
-  if (currentSecret && currentSecret !== derived.secret()) {
+  if (currentSecret !== derived.secret()) {
     try {
       await retireFeePayerSecret(currentSecret);
     } catch {

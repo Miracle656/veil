@@ -1,22 +1,13 @@
-import {
-  PoolV1,
-  PoolV2,
-  PoolContractV1,
-  PoolContractV2,
-  RequestType,
-  type Network,
-} from '@blend-capital/blend-sdk';
-import { Account, Asset, BASE_FEE, rpc as SorobanRpc, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
+import { PoolV1, PoolV2, type Network } from '@blend-capital/blend-sdk';
+import { Asset, StrKey } from '@stellar/stellar-sdk';
 
 import { getNetwork } from './network';
 import { usdcIssuerFor } from './receiveReadiness';
 
 /**
- * Blend lending-pool reads and transaction building.
- *
- * Ported from `frontend/wallet/lib/blend.ts`; the only differences are the
- * `EXPO_PUBLIC_*` environment variables the Expo bundler inlines and the
- * network coming from the mobile `getNetwork()`.
+ * What Blend's lending pools pay, for the places that list it. Putting money in and
+ * taking it out is Yield's (services/yield.ts, services/lentBefore.ts), and nothing
+ * here builds a transaction.
  */
 
 /**
@@ -25,9 +16,7 @@ import { usdcIssuerFor } from './receiveReadiness';
  * The network is a runtime choice in this app — `setNetwork()` persists a
  * switch and the UI re-renders — so a module-scope `getNetwork()` freezes
  * whichever chain happened to be active when this file was first imported.
- * Blend would then keep talking to the old chain after a switch: pools loaded
- * from testnet, a deposit signed against mainnet, and no error until it fails
- * on chain.
+ * Blend would then keep talking to the old chain after a switch.
  */
 function blendNet(): Network {
   const net = getNetwork();
@@ -35,12 +24,24 @@ function blendNet(): Network {
 }
 
 /**
- * Blend's public Fixed pool on mainnet (XLM, USDC, EURC). A pool id is public
- * and permanent, so shipping it as the default means Earn works in any build
- * rather than only in one whose environment was set up right.
+ * Blend's public Fixed V2 pool on mainnet. A pool id is public and permanent,
+ * so shipping it as the default means its rates show in any build rather than only
+ * in one whose environment was set up right.
+ *
+ * Mainnet reserve check (verified on-chain against https://mainnet.sorobanrpc.com
+ * on 2026-11-19 for pool CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD,
+ * pool name "Fixed"):
+ *   - XLM  (CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA)
+ *   - USDC (CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75)
+ *   - EURC (CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV)
  */
+export const DEFAULT_BLEND_MAINNET_POOL_ID =
+  'CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD';
+
+export const BLEND_FIXED_V2_MAINNET_POOL_ID = DEFAULT_BLEND_MAINNET_POOL_ID;
+
 const DEFAULT_POOL_IDS: Record<'mainnet' | 'testnet', string> = {
-  mainnet: 'CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD',
+  mainnet: DEFAULT_BLEND_MAINNET_POOL_ID,
   testnet: '',
 };
 
@@ -69,7 +70,7 @@ function configuredPoolIds(): string[] {
   const ids = configured
     .split(',')
     .map((value) => value.trim())
-    .filter(Boolean);
+    .filter((value) => value.length > 0 && StrKey.isValidContract(value));
 
   if (ids.length === 0) {
     console.warn(`[blend] no pools configured for ${name}`);
@@ -92,7 +93,9 @@ export type EarnAsset = 'XLM' | 'USDC';
 export function earnAssetFor(assetId: string): EarnAsset | null {
   const net = getNetwork();
   if (assetId === Asset.native().contractId(net.networkPassphrase)) return 'XLM';
-  const usdc = new Asset('USDC', usdcIssuerFor(net.name));
+  const usdcIssuer = usdcIssuerFor(net.name);
+  if (!StrKey.isValidEd25519PublicKey(usdcIssuer)) return null;
+  const usdc = new Asset('USDC', usdcIssuer);
   if (assetId === usdc.contractId(net.networkPassphrase)) return 'USDC';
   return null;
 }
@@ -120,15 +123,6 @@ export interface BlendPool {
    * Read it through `poolStatusInfo` (lib/blendStatus.ts).
    */
   status: number | null;
-}
-
-export interface BlendPosition {
-  poolId: string;
-  asset: string;
-  code: EarnAsset | null;
-  /** Current value of the supply in the underlying asset, in stroops. */
-  deposited: string;
-  bTokenBalance: string;
 }
 
 /** The status number from a loaded pool, or null when it is missing or not a whole number. */
@@ -174,169 +168,10 @@ export async function loadBlendPools(): Promise<BlendPool[]> {
   return pools.filter((pool): pool is BlendPool => pool !== null);
 }
 
-/**
- * Load supply positions for a user across configured pools.
- *
- * There is no "accrued interest" here on purpose. It used to be computed as
- * underlying minus bTokens, which is only interest if the bToken rate was
- * exactly 1 at deposit time — on a pool that has been running for months it
- * reported a large part of a fresh deposit as earnings. The principal is not on
- * chain, so the honest figure is the position's current value.
- */
-export async function loadBlendPositions(userAddress: string): Promise<BlendPosition[]> {
-  const poolIds = configuredPoolIds();
-  if (poolIds.length === 0) return [];
-
-  const positions = await Promise.all(
-    poolIds.map(async (poolId): Promise<BlendPosition[]> => {
-      try {
-        const pool = await loadPool(poolId);
-        const user = await pool.loadUser(userAddress);
-
-        return [...pool.reserves.values()]
-          .map((reserve) => {
-            const bTokenBalance = user.getSupplyBTokens(reserve);
-            if (bTokenBalance <= 0n) return null;
-
-            return {
-              poolId,
-              asset: reserve.assetId,
-              code: earnAssetFor(reserve.assetId),
-              deposited: user.getSupply(reserve).toString(),
-              bTokenBalance: bTokenBalance.toString(),
-            };
-          })
-          .filter((item): item is BlendPosition => item !== null);
-      } catch (error) {
-        console.warn(`[blend] failed loading positions for pool ${poolId}:`, error);
-        return [];
-      }
-    })
-  );
-
-  return positions.flat();
-}
-
-interface SupplyParams {
-  poolId: string;
-  assetContract: string;
-  amountInStroops: bigint;
-  supplierAddress: string;
-  sourceAddress: string;
-}
-
-/** Build a Blend supply (deposit) transaction XDR. Throws with the reason on failure. */
-export async function buildBlendSupplyXdr(params: SupplyParams): Promise<string> {
-  return buildBlendSubmitXdr({
-    poolId: params.poolId,
-    sourceAddress: params.sourceAddress,
-    fromAddress: params.supplierAddress,
-    toAddress: params.supplierAddress,
-    spenderAddress: params.supplierAddress,
-    requestType: RequestType.Supply,
-    assetContract: params.assetContract,
-    amount: params.amountInStroops,
-  });
-}
-
-interface WithdrawParams {
-  poolId: string;
-  assetContract: string;
-  /** The position's current underlying value, in stroops. */
-  depositedStroops: bigint;
-  supplierAddress: string;
-  sourceAddress: string;
-}
-
-/** What to ask for to withdraw a whole position. Exported for the test. */
-export function withdrawAllAmount(depositedStroops: bigint): bigint {
-  return depositedStroops + depositedStroops / 10n + 1n;
-}
-
-/**
- * Build a withdraw-everything transaction XDR.
- *
- * A withdraw request is denominated in the underlying asset, not in bTokens.
- * This used to pass the bToken balance, which is smaller than the underlying by
- * the bToken rate, so "Withdraw all" left the difference in the pool. The pool
- * caps a withdraw at the supplier's balance, so asking for a margin above the
- * last-read value takes everything, including interest accrued between the
- * read and the ledger that executes it.
- */
-export async function buildBlendWithdrawXdr(params: WithdrawParams): Promise<string> {
-  return buildBlendSubmitXdr({
-    poolId: params.poolId,
-    sourceAddress: params.sourceAddress,
-    fromAddress: params.supplierAddress,
-    toAddress: params.supplierAddress,
-    spenderAddress: params.supplierAddress,
-    requestType: RequestType.Withdraw,
-    assetContract: params.assetContract,
-    amount: withdrawAllAmount(params.depositedStroops),
-  });
-}
-
 async function loadPool(poolId: string): Promise<PoolV1 | PoolV2> {
   try {
     return await PoolV2.load(blendNet(), poolId);
   } catch {
     return PoolV1.load(blendNet(), poolId);
   }
-}
-
-async function buildBlendSubmitXdr(params: {
-  poolId: string;
-  sourceAddress: string;
-  fromAddress: string;
-  toAddress: string;
-  spenderAddress: string;
-  requestType: RequestType;
-  assetContract: string;
-  amount: bigint;
-}): Promise<string> {
-  const rpc = new SorobanRpc.Server(getNetwork().rpcUrl);
-  const sourceAccount = await rpc.getAccount(params.sourceAddress);
-
-  const submitArgs = {
-    from: params.fromAddress,
-    spender: params.spenderAddress,
-    to: params.toAddress,
-    requests: [
-      {
-        request_type: params.requestType,
-        address: params.assetContract,
-        amount: params.amount,
-      },
-    ],
-  };
-
-  let submitOpXdr: string;
-  try {
-    submitOpXdr = new PoolContractV2(params.poolId).submit(submitArgs);
-  } catch {
-    submitOpXdr = new PoolContractV1(params.poolId).submit(submitArgs);
-  }
-
-  const operation = xdr.Operation.fromXDR(submitOpXdr, 'base64');
-
-  const tx = new TransactionBuilder(
-    new Account(sourceAccount.accountId(), sourceAccount.sequenceNumber()),
-    {
-      fee: BASE_FEE,
-      networkPassphrase: getNetwork().networkPassphrase,
-    }
-  )
-    .addOperation(operation)
-    .setTimeout(30)
-    .build();
-
-  // Failures propagate. Swallowing them into `null` left the screen saying only
-  // "Failed to build the transaction", with the pool's actual reason (a supply
-  // cap, a missing balance) thrown away.
-  const sim = await rpc.simulateTransaction(tx);
-  if (SorobanRpc.Api.isSimulationError(sim)) {
-    throw new Error(`Simulation failed: ${sim.error}`);
-  }
-
-  return SorobanRpc.assembleTransaction(tx, sim).build().toXDR();
 }

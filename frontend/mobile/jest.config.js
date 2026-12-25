@@ -19,6 +19,8 @@ module.exports = {
   ...expoPreset,
   setupFiles: [...expoPreset.setupFiles, '<rootDir>/jest.setup.js'],
   modulePaths: ['<rootDir>/node_modules'],
+  // Not a test: the v2 test session the website has under that name (scripts/copy-shared.mjs).
+  testPathIgnorePatterns: [...(expoPreset.testPathIgnorePatterns ?? ['/node_modules/']), '/shared/lib/v2/test\\.ts$'],
   transformIgnorePatterns: expoPreset.transformIgnorePatterns.map((pattern) =>
     pattern.startsWith('/node_modules/(?!(')
       ? pattern.replace('(?!(', '(?!(@noble|@walletconnect|')

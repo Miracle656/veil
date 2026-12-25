@@ -18,13 +18,14 @@
 const mockGetFeePayerInfo = jest.fn();
 const mockCheckPasskeyRecovery = jest.fn();
 
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
+  useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
 }));
 jest.mock('../hooks/useTheme', () => ({
-  useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  useTheme: () => ({ isDark: true, colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
-jest.mock('../components/FlowHeader', () => ({ FlowHeader: () => null }));
 jest.mock('../lib/feePayerSource', () => ({
   getFeePayerInfo: (...a: unknown[]) => mockGetFeePayerInfo(...a),
 }));
@@ -79,10 +80,10 @@ it('reads a recorded PRF fee-payer as ready on a fresh mount', async () => {
   expect(prfDetail(await open())).toContain('restores this wallet');
 });
 
-it('still says not checked when the fee-payer is not the passkey’s', async () => {
+it('says that the key is only on this phone when that was written down', async () => {
   mockGetFeePayerInfo.mockResolvedValue({ address: 'GFEE', source: 'random' });
 
-  expect(prfDetail(await open())).toContain('Not checked yet');
+  expect(prfDetail(await open())).toContain('lives only on this phone');
 });
 
 it('still says not checked when nothing has been recorded', async () => {
@@ -105,8 +106,8 @@ it('draws the tick rather than a check button once the record says ready', async
   const row = (await open()).findByProps({ testID: 'recovery-prf' });
 
   expect(text(row)).toContain('restores this wallet');
-  expect(text(row)).toContain('✓');
-  expect(text(row)).not.toContain('Check passkey');
+  expect(text(row)).toContain('Ready');
+  expect(text(row)).not.toContain('Check it');
 });
 
 /**
@@ -118,3 +119,10 @@ it('draws the tick rather than a check button once the record says ready', async
  * button, so it is left to `deriveRecoveryStatus`'s own tests rather than
  * asserted here through a button that is not on screen.
  */
+
+it('shows the whole address of the wallet, which signing in elsewhere asks for', async () => {
+  mockGetFeePayerInfo.mockResolvedValue({ address: 'GFEE', source: 'prf' });
+  const tree = await open();
+  expect(tree.findByProps({ testID: 'recovery-wallet-address' })).toBeDefined();
+  expect(tree.findByProps({ testID: 'recovery-copy-wallet-address' })).toBeDefined();
+});

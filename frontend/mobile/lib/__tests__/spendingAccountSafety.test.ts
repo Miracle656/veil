@@ -6,11 +6,11 @@
  * gone when the app was uninstalled on 2026-11-14. The app had said nothing on
  * any screen the user visited, and offered no way to take the key off the phone.
  */
-import { Keypair } from '@stellar/stellar-sdk';
+import { Keypair, StrKey } from '@stellar/stellar-sdk';
 
 import { spendingAccountWarning } from '../spendingAccountWarning';
 
-const SMART = 'CCGIA4C7CGUARBWOOY6G2J7FRE6QT77AECCJTOEDQ3SAIWFPFNT55BKK';
+const SMART = StrKey.encodeContract(Buffer.alloc(32, 7));
 const SPENDING = Keypair.random();
 
 const mockGetWalletAddress = jest.fn();

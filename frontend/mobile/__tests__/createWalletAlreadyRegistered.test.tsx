@@ -19,9 +19,13 @@ const mockReplace = jest.fn();
 const mockGetSdkItem = jest.fn();
 const mockCreatePasskeyWallet = jest.fn();
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ replace: mockReplace, push: jest.fn(), back: jest.fn() }) }));
+// A phone that can say that nothing is stored on it.
+const mockHasOne = jest.fn();
+jest.mock('../lib/walletStore', () => ({ hasUsableWallet: () => mockHasOne() }));
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+jest.mock('expo-router', () => ({ useRouter: () => ({ replace: mockReplace, push: jest.fn(), back: jest.fn() }), useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]) }));
 jest.mock('../hooks/useTheme', () => ({
-  useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  useTheme: () => ({ isDark: true, colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
 jest.mock('../lib/sdkStorage', () => ({
   SDK_KEY_ID: 'invisible_wallet_key_id',
@@ -81,6 +85,7 @@ async function tapCreate() {
 }
 
 beforeEach(() => {
+  mockHasOne.mockReset().mockResolvedValue(false);
   mockReplace.mockReset();
   mockGetSdkItem.mockReset();
   mockCreatePasskeyWallet.mockReset();
@@ -117,6 +122,14 @@ it('routes to the same screen when the platform refuses an excluded credential',
   expect(root.findAllByProps({ testID: 'create-wallet-sign-in-instead' }).length).toBeGreaterThan(0);
 });
 
+it('says nothing to somebody who closed the phone’s question themselves', async () => {
+  mockGetSdkItem.mockResolvedValue(null);
+  mockCreatePasskeyWallet.mockRejectedValue(new Error('UserCancelled'));
+  const root = await tapCreate();
+  expect(mockCreatePasskeyWallet).toHaveBeenCalledTimes(1);
+  expect(root.findAllByProps({ testID: 'create-wallet-error' })).toHaveLength(0);
+});
+
 it('creates normally when nothing is registered yet', async () => {
   mockGetSdkItem.mockResolvedValue(null);
   mockCreatePasskeyWallet.mockResolvedValue({
@@ -144,7 +157,7 @@ it('warns that creating makes a new wallet, and offers sign-in, before any promp
 
   const notice = root.findByProps({ testID: 'create-wallet-new-wallet-notice' });
   const words = text(notice).toLowerCase();
-  expect(words).toContain('brand-new wallet');
+  expect(words).toContain('a new, empty wallet');
   expect(words).toContain('sign in');
 
   // And the way out is a control, not just prose.
@@ -154,4 +167,14 @@ it('warns that creating makes a new wallet, and offers sign-in, before any promp
   });
   expect(mockReplace).toHaveBeenCalledWith('/login');
   expect(mockCreatePasskeyWallet).not.toHaveBeenCalled();
+});
+
+it('makes none while the phone cannot say whether there is one', async () => {
+  mockGetSdkItem.mockResolvedValue(null);
+  mockHasOne.mockRejectedValue(new Error('Could not read this phone’s safe store. Nothing was changed. Try again in a moment.'));
+
+  const root = await tapCreate();
+
+  expect(mockCreatePasskeyWallet).not.toHaveBeenCalled();
+  expect(text(root as unknown as Instance)).toContain('Could not read this phone’s safe store.');
 });

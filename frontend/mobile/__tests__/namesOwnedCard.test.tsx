@@ -7,22 +7,36 @@
  * which could not be read says so rather than looking empty.
  */
 
+import { act, byId, byLabel, draw, press, wordsOf, type Tree } from '../components/kit/testing';
+
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
 
 const mockWallet = StrKey.encodeContract(Buffer.alloc(32, 7));
 const mockSpending = Keypair.random().publicKey();
 const mockLoadOwnedNames = jest.fn();
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), back: jest.fn() }) }));
+jest.mock('expo-router', () => {
+  const { useEffect } = jest.requireActual('react');
+  const router = { back: jest.fn(), canGoBack: () => true, push: jest.fn(), replace: jest.fn() };
+  return { useRouter: () => router, useFocusEffect: (effect: () => void) => useEffect(effect, [effect]) };
+});
+jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
+jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
+jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
+jest.mock('../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: 'mainnet' }) }));
 jest.mock('../hooks/useTheme', () => ({
   useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }), isDark: false }),
 }));
-jest.mock('../components/FlowHeader', () => ({ FlowHeader: () => null }));
-jest.mock('../components/SlideToConfirm', () => ({ SlideToConfirm: () => null }));
 jest.mock('../lib/ownAddresses', () => ({
   getOwnAddresses: jest.fn(async () => ({ wallet: mockWallet, spending: mockSpending })),
 }));
-jest.mock('../lib/veilIans', () => ({ namesContractId: () => 'CREGISTRY' }));
+let mockRegistry: string | null = 'CREGISTRY';
+jest.mock('../lib/veilIans', () => ({ namesContractId: () => mockRegistry }));
+const mockState = jest.fn();
+const mockQuote = jest.fn();
+const mockBalance = jest.fn();
+const mockRegister = jest.fn();
 jest.mock('../lib/ownedNames', () => ({
   ...jest.requireActual('../lib/ownedNames'),
   loadOwnedNames: (...args: unknown[]) => mockLoadOwnedNames(...args),
@@ -30,59 +44,39 @@ jest.mock('../lib/ownedNames', () => ({
 }));
 jest.mock('../lib/names', () => ({
   ...jest.requireActual('../lib/names'),
-  nameState: jest.fn(async () => 'available'),
-  quoteFromChain: jest.fn(async () => null),
-  usdcBalance: jest.fn(async () => null),
-  registerName: jest.fn(),
+  nameState: (...args: unknown[]) => mockState(...args),
+  quoteFromChain: (...args: unknown[]) => mockQuote(...args),
+  usdcBalance: (...args: unknown[]) => mockBalance(...args),
+  registerName: (...args: unknown[]) => mockRegister(...args),
 }));
 
 import NamesScreen from '../app/names';
 import { formatNameDate } from '../lib/ownedNames';
 
-// No @types package ships for react-test-renderer; this is the slice used here.
-type Instance = { props: Record<string, unknown>; children: (Instance | string)[] };
-type Root = { findAllByProps: (p: object) => Instance[] };
-type Renderer = {
-  act: (fn: () => Promise<void>) => Promise<void>;
-  create: (el: unknown) => { root: Root; unmount: () => void };
-};
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const renderer: Renderer = require('react-test-renderer');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const React = require('react');
+const text = (tree: Tree) => wordsOf(tree).join(' ');
+const wait = async (ms = 0) => act(async () => new Promise((ok) => setTimeout(ok, ms)));
 
-function text(node: Instance): string {
-  return node.children.map((c) => (typeof c === 'string' ? c : text(c))).join('');
-}
-
-/** The host node carrying a testID, or null. A composite and its host both match. */
-function byTestId(root: Root, testID: string): Instance | null {
-  return root.findAllByProps({ testID })[0] ?? null;
-}
-
-async function open(): Promise<{ root: Root; unmount: () => void }> {
-  let tree: { root: Root; unmount: () => void } | undefined;
-  await renderer.act(async () => {
-    tree = renderer.create(React.createElement(NamesScreen));
-  });
-  // Let the address read and the owned-names read settle.
-  await renderer.act(async () => {
-    await Promise.resolve();
-  });
-  if (!tree) throw new Error('screen did not render');
+async function open(): Promise<Tree> {
+  const tree = draw(<NamesScreen />);
+  await wait(5);
+  await wait(5);
   return tree;
 }
-
-async function close(tree: { unmount: () => void }): Promise<void> {
-  await renderer.act(async () => {
-    tree.unmount();
-  });
-}
+const close = async (tree: Tree) => act(() => tree.unmount());
 
 const EXPIRES = 1825768862;
 
+beforeEach(() => {
+  mockRegistry = 'CREGISTRY';
+  mockLoadOwnedNames.mockReset().mockResolvedValue({ names: [], complete: true });
+  mockState.mockReset().mockResolvedValue('available');
+  mockQuote.mockReset().mockResolvedValue(null);
+  mockBalance.mockReset().mockResolvedValue(null);
+  mockRegister.mockReset();
+});
+
 describe('names screen: the name you already hold', () => {
-  beforeEach(() => mockLoadOwnedNames.mockReset());
+  
 
   it('shows a name held on the spending account, its term, and where it resolves', async () => {
     mockLoadOwnedNames.mockResolvedValue({
@@ -91,33 +85,30 @@ describe('names screen: the name you already hold', () => {
     });
 
     const tree = await open();
-    const card = byTestId(tree.root, 'names-owned-jack');
-    expect(card).not.toBeNull();
-
-    const shown = text(card as Instance);
-    expect(shown).toContain('YOU HOLD');
+    expect(byId(tree, 'names-owned-jack')).toBeTruthy();
+    const shown = text(tree);
+    expect(shown).toContain('You hold');
     expect(shown).toContain('jack*useveilapp.xyz');
     expect(shown).toContain(`Yours until ${formatNameDate(EXPIRES)}.`);
-    expect(shown).toContain('arrives in your spending account');
-    expect(shown).toContain('Resolves to');
+    expect(shown).toContain('comes into your spending account');
     // The whole address, never a shortened one.
-    expect(shown).toContain(mockSpending);
+    expect(shown.replace(/ /g, '')).toContain(mockSpending);
 
     expect(mockLoadOwnedNames).toHaveBeenCalledWith({ wallet: mockWallet, spending: mockSpending });
-    expect(byTestId(tree.root, 'names-owned-unchecked')).toBeNull();
+    expect(byId(tree, 'names-owned-unchecked')).toBeUndefined();
     await close(tree);
   });
 
-  it('says smart wallet when that is where the name points', async () => {
+  it('says wallet when that is where the name points', async () => {
     mockLoadOwnedNames.mockResolvedValue({
       names: [{ name: 'ada', pointsAt: mockWallet, account: 'wallet', expiresAt: null }],
       complete: true,
     });
 
     const tree = await open();
-    const shown = text(byTestId(tree.root, 'names-owned-ada') as Instance);
-    expect(shown).toContain('arrives in your smart wallet');
-    expect(shown).toContain(mockWallet);
+    const shown = text(tree);
+    expect(shown).toContain('comes into your wallet');
+    expect(shown.replace(/ /g, '')).toContain(mockWallet);
     // An expiry that could not be read is left out, not invented.
     expect(shown).not.toContain('Yours until');
     await close(tree);
@@ -127,7 +118,7 @@ describe('names screen: the name you already hold', () => {
     mockLoadOwnedNames.mockResolvedValue({ names: [], complete: false });
 
     const tree = await open();
-    expect(byTestId(tree.root, 'names-owned-unchecked')).not.toBeNull();
+    expect(byId(tree, 'names-owned-unchecked')).toBeTruthy();
     await close(tree);
   });
 
@@ -135,8 +126,63 @@ describe('names screen: the name you already hold', () => {
     mockLoadOwnedNames.mockResolvedValue({ names: [], complete: true });
 
     const tree = await open();
-    expect(byTestId(tree.root, 'names-owned-unchecked')).toBeNull();
-    expect(tree.root.findAllByProps({ children: 'YOU HOLD' })).toHaveLength(0);
+    expect(byId(tree, 'names-owned-unchecked')).toBeUndefined();
+    expect(text(tree)).not.toContain('You hold');
+    await close(tree);
+  });
+});
+
+describe('taking a name', () => {
+  const write = async (tree: Tree, words: string) => {
+    act(() => tree.root.findAll((n) => n.props.testID === 'names-field' && typeof n.props.onChangeText === 'function').pop()!.props.onChangeText(words));
+    await wait(400);
+  };
+
+  it('says the price that the registry asks, and is teal when it is taken', async () => {
+    mockQuote.mockResolvedValue(20_000_000n);
+    mockBalance.mockResolvedValue(50_000_000n);
+    mockRegister.mockResolvedValue('ab');
+    const tree = await open();
+    await write(tree, 'kemi');
+    expect(text(tree)).toContain('kemi*useveilapp.xyz is free.');
+    expect(byLabel(tree, 'Take it for 2 USDC')).toBeTruthy();
+    press(tree, 'names-take');
+    await wait(5);
+    expect(mockRegister).toHaveBeenCalledWith(mockWallet, 'kemi', 1);
+    expect(byId(tree, 'names-bought')).toBeTruthy();
+    await close(tree);
+  });
+
+  it('cannot be pressed without a price, without enough, or when nobody knows whether it is free', async () => {
+    const off = (tree: Tree) => byId(tree, 'names-take')!.props.accessibilityState.disabled;
+    let tree = await open();
+    await write(tree, 'kemi');
+    expect(off(tree)).toBe(true);
+    expect(byId(tree, 'names-price')).toBeUndefined();
+    await close(tree);
+
+    mockQuote.mockResolvedValue(20_000_000n);
+    mockBalance.mockResolvedValue(10_000_000n);
+    tree = await open();
+    await write(tree, 'kemi');
+    expect(off(tree)).toBe(true);
+    expect(byId(tree, 'names-why')).toBeTruthy();
+    await close(tree);
+
+    mockBalance.mockResolvedValue(50_000_000n);
+    mockState.mockResolvedValue('unknown');
+    tree = await open();
+    await write(tree, 'kemi');
+    expect(off(tree)).toBe(true);
+    expect(text(tree)).toContain('That does not mean that it is.');
+    await close(tree);
+  });
+
+  it('has no form where there is no registry', async () => {
+    mockRegistry = null;
+    const tree = await open();
+    expect(byId(tree, 'names-real-money')).toBeTruthy();
+    expect(byId(tree, 'names-field')).toBeUndefined();
     await close(tree);
   });
 });

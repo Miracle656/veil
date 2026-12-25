@@ -46,7 +46,7 @@ export function AnchorDirectoryModal({
         <header style={headerStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <span style={dotStyle} />
-            <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--off-white)', margin: 0 }}>
+            <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--fg)', margin: 0 }}>
               {title}
             </h3>
           </div>
@@ -67,7 +67,7 @@ export function AnchorDirectoryModal({
         <div style={contentStyle}>
           {iframeLoading && (
             <div style={loaderOverlayStyle}>
-              <p style={{ color: 'var(--warm-grey)', fontSize: '0.875rem' }}>
+              <p style={{ color: 'var(--muted)', fontSize: '0.875rem' }}>
                 Connecting to anchor securely via SEP-10…
               </p>
             </div>
@@ -110,7 +110,7 @@ const overlayStyle: CSSProperties = {
 
 const modalStyle: CSSProperties = {
   background: 'var(--near-black, #12151c)',
-  border: '1px solid var(--border-dim, rgba(255,255,255,0.12))',
+  border: '1px solid var(--line)',
   borderRadius: '0.875rem',
   width: '100%',
   maxWidth: '560px',
@@ -127,8 +127,8 @@ const headerStyle: CSSProperties = {
   justifyContent: 'space-between',
   alignItems: 'center',
   padding: '0.875rem 1.25rem',
-  borderBottom: '1px solid var(--border-dim, rgba(255,255,255,0.08))',
-  background: 'rgba(255,255,255,0.02)',
+  borderBottom: '1px solid var(--line)',
+  background: 'var(--card)',
 }
 
 const dotStyle: CSSProperties = {
@@ -175,8 +175,8 @@ const closeBtnStyle: CSSProperties = {
 }
 
 const secondaryBtnStyle: CSSProperties = {
-  background: 'rgba(246,247,248,0.08)',
-  border: '1px solid rgba(255,255,255,0.15)',
+  background: 'var(--field)',
+  border: '1px solid var(--line)',
   color: 'var(--off-white, #f6f7f8)',
   fontSize: '0.75rem',
   padding: '0.25rem 0.625rem',

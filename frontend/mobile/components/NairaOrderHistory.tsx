@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import * as Clipboard from 'expo-clipboard';
+
+import { sayBriefly } from './kit';
 import { useTheme } from '../hooks/useTheme';
 import type { ThemeColors } from '../lib/theme';
 import { fontFamily } from '../theme/typography';
@@ -31,6 +34,9 @@ export interface NairaHistoryItem {
   amountCrypto?: number;
   asset?: string;
   txHash?: string;
+  /** What a prepaid meter is loaded with. It was bought for this, and stands nowhere else. */
+  token?: string;
+  units?: string;
 }
 
 const BILL_TITLES: Record<PersistedBillOrder['category'], string> = {
@@ -107,6 +113,8 @@ export function buildNairaHistory(
     time: o.time,
     kind: 'bill',
     orderId: o.orderId,
+    token: o.token,
+    units: o.units,
     amountCrypto: o.amountCrypto,
     asset: o.asset,
   }));
@@ -119,6 +127,11 @@ interface NairaOrderHistoryProps {
   /** Change this value to reload the list, e.g. on pull-to-refresh. */
   refreshKey?: number;
 }
+
+const copyToken = async (token: string) => {
+  await Clipboard.setStringAsync(token);
+  sayBriefly('The token is copied.');
+};
 
 export function NairaOrderHistory({ loadOrders, refreshKey = 0 }: NairaOrderHistoryProps) {
   const { colors } = useTheme();
@@ -228,6 +241,12 @@ export function NairaOrderHistory({ loadOrders, refreshKey = 0 }: NairaOrderHist
                     value={`${selected.amountCrypto} ${(selected.asset ?? 'usdc').toUpperCase()}`}
                   />
                 ) : null}
+                {selected.token ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Copy the token ${selected.token}`} onPress={() => void copyToken(selected.token!)} testID="naira-receipt-token">
+                    <ReceiptRow label="Token, tap to copy" value={selected.token} mono />
+                  </Pressable>
+                ) : null}
+                {selected.units ? <ReceiptRow label="Units" value={selected.units} /> : null}
                 <ReceiptRow label="Time" value={formatDateTime(selected.time)} />
                 <ReceiptRow label="Order" value={selected.orderId} mono />
                 {selected.txHash ? (

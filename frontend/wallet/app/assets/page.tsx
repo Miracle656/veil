@@ -1,10 +1,14 @@
 'use client'
 
+import { Pending, PendingRows } from '@/components/ui/primitives'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Horizon, Keypair } from '@stellar/stellar-sdk'
 
 import { useInactivityLock } from '@/hooks/useInactivityLock'
+import { depositAssets } from '@/lib/depositAddresses'
+import { EMPTY_WALLET_MESSAGE, errorInWords, isHorizonNotFound } from '@/lib/horizonError'
 import { getNetwork, getUsdcIssuer } from '@/lib/network'
 import { requirePasskey } from '@/lib/passkeyAuth'
 import { PasskeyCeremonyError, isPasskeyCancellation } from '@/lib/passkeyOutcome'
@@ -19,6 +23,7 @@ import {
   type HorizonBalanceLike,
   type Trustline,
 } from '@/lib/trustlines'
+import { submitClassic } from '@/lib/submitClassic'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import {
   calculateSpendableAfterTrustline,
@@ -63,6 +68,7 @@ export default function AssetsPage() {
 
   const [signerAddress, setSignerAddress] = useState<string | null>(null)
   const [balances, setBalances] = useState<HorizonBalanceLike[]>([])
+  const [unread, setUnread] = useState(true)
   const [spendableXlm, setSpendableXlm] = useState<string>('0')
   const [loading, setLoading] = useState(true)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
@@ -132,6 +138,7 @@ export default function AssetsPage() {
       const account = await server.loadAccount(pubKey)
       const rawBalances = account.balances as unknown as HorizonBalanceLike[]
       setBalances(rawBalances)
+      setUnread(false)
       setSpendableXlm(spendableNativeXlm(account as unknown as HorizonAccountLike))
       setLoading(false)
 
@@ -166,7 +173,10 @@ export default function AssetsPage() {
       setPrices(priceMap)
       setIssuerDisclosures(disclosureMap)
     } catch (err) {
-      setStatus({ kind: 'error', message: errorMessage(err) })
+      // An account nothing has been sent to yet has been read: it holds nothing.
+      const empty = isHorizonNotFound(err)
+      if (empty) setUnread(false)
+      setStatus({ kind: 'error', message: empty ? EMPTY_WALLET_MESSAGE : errorInWords(err) })
     } finally {
       setLoading(false)
     }
@@ -198,6 +208,21 @@ export default function AssetsPage() {
     }
   }, [manualIssuer, server])
 
+  // Another page can open the question for an asset that Veil knows: /assets?add=EURC. Its issuer never comes from the link.
+  const [asked, setAsked] = useState(false)
+  /** They came from the form of a new deposit address, which needs the asset, and go back to it. */
+  const [forAddress, setForAddress] = useState(false)
+  useEffect(() => setForAddress(new URLSearchParams(window.location.search).get('back') === 'address'), [])
+  useEffect(() => {
+    if (asked || loading || unread) return
+    setAsked(true)
+    const code = new URLSearchParams(window.location.search).get('add')
+    const known = depositAssets(network.name).find((asset) => asset.code === code && asset.event !== 'native')
+    if (!known) return
+    const issuer = known.event.split(':')[1]
+    if (!hasTrustline(balances, known.code, issuer)) setPendingAsset({ code: known.code, issuer })
+  }, [asked, loading, unread, balances])
+
   const submitChangeTrust = useCallback(
     async (code: string, issuer: string, remove: boolean) => {
       setStatus({ kind: 'busy', message: remove ? `Removing trustline and reclaiming ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` : `Adding trustline and locking ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve…` })
@@ -216,13 +241,13 @@ export default function AssetsPage() {
           remove,
         })
         tx.sign(signer)
-        const res = await server.submitTransaction(tx)
+        const hash = await submitClassic(server, tx)
 
         setStatus({
           kind: 'success',
           message: remove
-            ? `Removed trustline for ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve returned to your spendable balance! (Tx: ${res.hash.slice(0, 8)}…)`
-            : `Now trusting ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM locked as reserve. (Tx: ${res.hash.slice(0, 8)}…)`,
+            ? `Removed trustline for ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM reserve returned to your spendable balance! (Tx: ${hash.slice(0, 8)}…)`
+            : `Now trusting ${code}. ${TRUSTLINE_RESERVE_COST_XLM} XLM locked as reserve. (Tx: ${hash.slice(0, 8)}…)`,
         })
         setPendingAsset(null)
         await loadAccount()
@@ -235,7 +260,7 @@ export default function AssetsPage() {
         }
         setStatus({
           kind: 'error',
-          message: err instanceof PasskeyCeremonyError ? err.message : errorMessage(err),
+          message: err instanceof PasskeyCeremonyError ? err.message : errorInWords(err),
         })
       }
     },
@@ -304,22 +329,21 @@ export default function AssetsPage() {
           </svg>
           Dashboard
         </button>
-        <p style={navTitleStyle}>ASSETS</p>
-        <button onClick={() => void loadAccount()} title="Refresh" style={{ ...backButtonStyle, color: 'rgba(246,247,248,0.55)' }}>
+        <p style={navTitleStyle}>Assets</p>
+        <button onClick={() => void loadAccount()} title="Refresh" style={{ ...backButtonStyle, color: 'var(--muted)' }}>
           Refresh
         </button>
       </nav>
 
       <main className="wallet-main">
         <div style={{ marginBottom: '1.5rem' }}>
-          <p style={eyebrowStyle}>TRUSTLINES &amp; RESERVES</p>
           <h1 style={headingStyle}>Manage the assets you hold</h1>
-          <p style={{ color: 'rgba(246,247,248,0.52)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 460 }}>
+          <p style={{ color: 'var(--muted)', fontSize: '0.875rem', lineHeight: 1.6, maxWidth: 460 }}>
             Classic Stellar assets need a trustline before they can be received. {TRUSTLINE_RESERVE_EXPLANATION}
           </p>
-          <div style={{ marginTop: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(246,247,248,0.06)', padding: '0.375rem 0.75rem', borderRadius: '0.5rem', fontSize: '0.8125rem', color: 'var(--off-white)' }}>
-            <span style={{ color: 'var(--warm-grey)' }}>Spendable XLM:</span>
-            <strong>{spendableXlm} XLM</strong>
+          <div style={{ marginTop: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', background: 'var(--field)', padding: '0.375rem 0.75rem', borderRadius: '0.5rem', fontSize: '0.8125rem', color: 'var(--fg)' }}>
+            <span style={{ color: 'var(--muted)' }}>Spendable XLM:</span>
+            <strong>{!unread ? `${spendableXlm} XLM` : loading ? <Pending label="Reading your balance" /> : '—'}</strong>
           </div>
         </div>
 
@@ -333,7 +357,10 @@ export default function AssetsPage() {
               background: status.kind === 'error' ? 'rgba(229,72,77,0.07)' : 'rgba(0,167,181,0.06)',
             }}
           >
-            <p style={{ fontSize: '0.875rem', color: 'var(--off-white)' }}>{status.message}</p>
+            <p style={{ fontSize: '0.875rem', color: 'var(--fg)' }}>{status.message}</p>
+            {status.kind === 'success' && forAddress && (
+              <p style={{ marginTop: '0.75rem' }}><Link href="/receive/addresses" className="veil-btn veil-btn--sm">Back to your deposit address</Link></p>
+            )}
           </div>
         )}
 
@@ -352,7 +379,7 @@ export default function AssetsPage() {
               <RegisteredAssetMark code="USDC" meta={issuerMeta[`USDC:${usdcIssuer}`]} />
               <div style={{ minWidth: 0 }}>
                 <h2 style={{ ...sectionHeadingStyle, color: '#2775CA' }}>USDC (Circle)</h2>
-                <p style={{ color: 'rgba(246,247,248,0.7)', fontSize: '0.85rem', marginBottom: '0.75rem' }}>
+                <p style={{ color: 'var(--muted)', fontSize: '0.85rem', marginBottom: '0.75rem' }}>
                   The dollar stablecoin Veil cashes out to naira in, and the one most senders will pay you in. Adding the trustline locks <strong>0.5 XLM</strong> of refundable reserve, returned if you ever remove it.
                 </p>
                 {issuerMeta[`USDC:${usdcIssuer}`]?.description ? (
@@ -379,8 +406,8 @@ export default function AssetsPage() {
             <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
               <RegisteredAssetMark code="USDT0" meta={issuerMeta[`USDT0:${USDT0_MAINNET_ISSUER}`]} />
               <div style={{ minWidth: 0 }}>
-                <h2 style={{ ...sectionHeadingStyle, color: '#26A17B' }}>Featured Asset: USDT0 (Tether USD)</h2>
-                <p style={{ color: 'rgba(246,247,248,0.7)', fontSize: '0.85rem', marginBottom: '0.75rem' }}>
+                <h2 style={{ ...sectionHeadingStyle, color: '#26A17B' }}>Featured asset: USDT0 (Tether USD)</h2>
+                <p style={{ color: 'var(--muted)', fontSize: '0.85rem', marginBottom: '0.75rem' }}>
                   Tether&apos;s USD stablecoin bridged to Stellar. Adding a USDT0 trustline requires locking <strong>0.5 XLM</strong> of refundable reserve upfront.
                 </p>
                 {usdt0Disclosure && (
@@ -407,25 +434,25 @@ export default function AssetsPage() {
 
         {/* Confirmation Modal / Breakdown before enabling any asset */}
         {pendingAsset && pendingImpact && (
-          <div className="card" style={{ marginBottom: '1.5rem', border: '1px solid var(--gold)', background: 'rgba(212,175,55,0.08)', padding: '1.25rem' }}>
-            <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--gold)', marginBottom: '0.5rem' }}>
+          <div className="card" style={{ marginBottom: '1.5rem', border: '1px solid var(--accent)', background: 'rgba(212,175,55,0.08)', padding: '1.25rem' }}>
+            <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--accent)', marginBottom: '0.5rem' }}>
               Confirm Enabling {pendingAsset.code}
             </h3>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.7)', marginBottom: '0.75rem' }}>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginBottom: '0.75rem' }}>
               {TRUSTLINE_RESERVE_EXPLANATION} You can remove it any time its balance is zero and it has no open offers.
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', background: 'rgba(0,0,0,0.25)', padding: '0.75rem', borderRadius: '0.5rem', marginBottom: '0.75rem', fontSize: '0.8125rem' }}>
               <div>
-                <p style={{ color: 'var(--warm-grey)' }}>Reserve cost:</p>
+                <p style={{ color: 'var(--muted)' }}>Reserve cost:</p>
                 <p style={{ fontWeight: 600, color: '#e5484d' }}>-{TRUSTLINE_RESERVE_COST_XLM} XLM (locked)</p>
               </div>
               <div>
-                <p style={{ color: 'var(--warm-grey)' }}>Spendable now:</p>
-                <p style={{ fontWeight: 600, color: 'var(--off-white)' }}>{pendingImpact.currentSpendable} XLM</p>
+                <p style={{ color: 'var(--muted)' }}>Spendable now:</p>
+                <p style={{ fontWeight: 600, color: 'var(--fg)' }}>{pendingImpact.currentSpendable} XLM</p>
               </div>
-              <div style={{ gridColumn: '1 / -1', borderTop: '1px solid rgba(246,247,248,0.1)', paddingTop: '0.5rem' }}>
-                <p style={{ color: 'var(--warm-grey)' }}>Spendable balance after enabling:</p>
-                <p style={{ fontWeight: 600, color: pendingImpact.canAfford ? 'var(--teal)' : '#e5484d' }}>
+              <div style={{ gridColumn: '1 / -1', borderTop: '1px solid var(--line)', paddingTop: '0.5rem' }}>
+                <p style={{ color: 'var(--muted)' }}>Spendable balance after enabling:</p>
+                <p style={{ fontWeight: 600, color: pendingImpact.canAfford ? 'var(--up)' : '#e5484d' }}>
                   {pendingImpact.projectedSpendable} XLM {!pendingImpact.canAfford ? '(Insufficient balance)' : ''}
                 </p>
               </div>
@@ -463,11 +490,11 @@ export default function AssetsPage() {
             <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
               <RegisteredAssetMark code="USDY" meta={issuerMeta[`USDY:${USDY_MAINNET_ISSUER}`]} />
               <div style={{ minWidth: 0 }}>
-                <h2 style={{ ...sectionHeadingStyle, color: 'var(--gold)' }}>Featured Asset: USDY (Ondo US Dollar Yield)</h2>
-                <p style={{ color: 'rgba(246,247,248,0.7)', fontSize: '0.85rem', marginBottom: '0.5rem' }}>
+                <h2 style={{ ...sectionHeadingStyle, color: 'var(--accent)' }}>Featured asset: USDY (Ondo US Dollar Yield)</h2>
+                <p style={{ color: 'var(--muted)', fontSize: '0.85rem', marginBottom: '0.5rem' }}>
                   Ondo&apos;s US Treasuries-backed, yield-bearing token.
                 </p>
-                <div style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.6)', marginBottom: '0.75rem', lineHeight: 1.5 }}>
+                <div style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginBottom: '0.75rem', lineHeight: 1.5 }}>
                   <p>• Reserve cost: <strong>{TRUSTLINE_RESERVE_COST_XLM} XLM</strong> (locked, returned when removed)</p>
                   <p>• Spendable now: <strong>{spendableXlm} XLM</strong> &rarr; After enabling: <strong>{usdyImpact.projectedSpendable} XLM</strong></p>
                 </div>
@@ -491,10 +518,12 @@ export default function AssetsPage() {
         {/* Existing trustlines */}
         <section style={{ marginBottom: '2rem' }}>
           <h2 style={sectionHeadingStyle}>Your trustlines</h2>
-          {loading ? (
-            <p style={mutedTextStyle}>Loading…</p>
+          {unread && loading ? (
+            <div className="card">
+              <PendingRows count={2} className="vw-assetline" icon={36} />
+            </div>
           ) : trustlines.length === 0 ? (
-            <p style={mutedTextStyle}>No trustlines yet. Add one below.</p>
+            <p style={mutedTextStyle}>{unread ? 'Your trustlines could not be read.' : 'No trustlines yet. Add one below.'}</p>
           ) : (
             trustlines.map((line) => {
               const price = prices[`${line.code}:${line.issuer}`]
@@ -512,10 +541,10 @@ export default function AssetsPage() {
                   <div style={{ display: 'flex', gap: '0.75rem', minWidth: 0, alignItems: 'center' }}>
                     {registered ? <RegisteredAssetMark code={line.code} meta={meta} /> : null}
                     <div style={{ minWidth: 0 }}>
-                      <p style={{ fontWeight: 600, color: 'var(--off-white)' }}>
+                      <p style={{ fontWeight: 600, color: 'var(--fg)' }}>
                         {line.code}
                         {meta && meta.name !== line.code ? (
-                          <span style={{ fontWeight: 400, color: 'var(--warm-grey)' }}> · {meta.name}</span>
+                          <span style={{ fontWeight: 400, color: 'var(--muted)' }}> · {meta.name}</span>
                         ) : null}
                       </p>
                       {registered ? (
@@ -534,7 +563,7 @@ export default function AssetsPage() {
                       <p style={mutedTextStyle}>
                         Balance: {line.balance} {usdVal != null ? `(~$${usdVal.toFixed(2)} USD)` : ''}
                       </p>
-                      <p style={{ ...mutedTextStyle, color: 'var(--gold)', marginTop: '0.25rem' }}>
+                      <p style={{ ...mutedTextStyle, color: 'var(--accent)', marginTop: '0.25rem' }}>
                         Locked reserve: {TRUSTLINE_RESERVE_COST_XLM} XLM (returns to spendable balance upon removal)
                       </p>
                       {refusalReason && (
@@ -543,7 +572,7 @@ export default function AssetsPage() {
                         </p>
                       )}
                       {rowDisclosure && (
-                        <p style={{ ...mutedTextStyle, fontSize: '0.75rem', marginTop: '0.25rem', color: 'rgba(246,247,248,0.6)' }}>
+                        <p style={{ ...mutedTextStyle, fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--muted)' }}>
                           {rowDisclosure}
                         </p>
                       )}
@@ -584,11 +613,11 @@ export default function AssetsPage() {
             return (
               <div key={`${asset.code}-${asset.issuer}`} className="card" style={trustlineRowStyle}>
                 <div style={{ minWidth: 0 }}>
-                  <p style={{ fontWeight: 600, color: 'var(--off-white)' }}>{asset.code}</p>
+                  <p style={{ fontWeight: 600, color: 'var(--fg)' }}>{asset.code}</p>
                   <p style={{ ...mutedTextStyle, fontFamily: 'monospace', fontSize: '0.7rem', wordBreak: 'break-all' }}>
                     {asset.issuer}
                   </p>
-                  <p style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)', marginTop: '2px' }}>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: '2px' }}>
                     Reserve cost: 0.5 XLM (locked, not spent — released if removed)
                   </p>
                   {disc && (
@@ -673,7 +702,7 @@ const backButtonStyle: CSSProperties = {
   background: 'none',
   border: 'none',
   cursor: 'pointer',
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
   display: 'flex',
   alignItems: 'center',
   gap: '0.375rem',
@@ -681,24 +710,14 @@ const backButtonStyle: CSSProperties = {
 }
 
 const navTitleStyle: CSSProperties = {
-  fontSize: '0.75rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  letterSpacing: '0.08em',
-  color: 'var(--warm-grey)',
-}
-
-const eyebrowStyle: CSSProperties = {
-  fontSize: '0.75rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  color: 'var(--warm-grey)',
-  letterSpacing: '0.08em',
-  marginBottom: '0.5rem',
+  fontSize: '0.875rem',
+  fontWeight: 600,
+  color: 'var(--fg)',
 }
 
 const headingStyle: CSSProperties = {
   fontFamily: 'Lora, Georgia, serif',
   fontWeight: 600,
-  fontStyle: 'italic',
   fontSize: '1.9rem',
   lineHeight: 1.1,
   marginBottom: '0.5rem',
@@ -707,12 +726,12 @@ const headingStyle: CSSProperties = {
 const sectionHeadingStyle: CSSProperties = {
   fontSize: '0.95rem',
   fontWeight: 600,
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
   marginBottom: '0.75rem',
 }
 
 const mutedTextStyle: CSSProperties = {
-  color: 'var(--warm-grey)',
+  color: 'var(--muted)',
   fontSize: '0.8125rem',
 }
 
@@ -732,8 +751,8 @@ const letterMarkStyle: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
-  background: 'rgba(246,247,248,0.08)',
-  color: 'var(--off-white)',
+  background: 'var(--field)',
+  color: 'var(--fg)',
   fontWeight: 700,
   fontSize: '0.95rem',
 }
@@ -750,34 +769,37 @@ const inputStyle: CSSProperties = {
   flex: 1,
   width: '100%',
   background: 'var(--near-black)',
-  border: '1px solid var(--border-dim)',
+  border: '1px solid var(--line)',
   borderRadius: '0.5rem',
   padding: '0.625rem 0.75rem',
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
   fontSize: '0.875rem',
 }
 
 function primaryButtonStyle(disabled: boolean): CSSProperties {
   return {
-    background: disabled ? 'rgba(246,247,248,0.1)' : 'var(--gold)',
-    color: disabled ? 'var(--warm-grey)' : 'var(--near-black)',
+    background: disabled ? 'var(--field)' : 'var(--gold)',
+    color: disabled ? 'var(--muted)' : 'var(--near-black)',
     border: 'none',
     borderRadius: '0.5rem',
     padding: '0.625rem 1rem',
     fontWeight: 600,
     fontSize: '0.875rem',
     cursor: disabled ? 'not-allowed' : 'pointer',
-    whiteSpace: 'nowrap',
+    // Wraps rather than running past the card when the label is long, as
+    // "Insufficient XLM (needs 0.5 XLM reserve plus fee)" does on a phone.
+    maxWidth: '100%',
+    textAlign: 'center',
   }
 }
 
 function removeButtonStyle(disabled: boolean): CSSProperties {
   return {
     background: 'none',
-    border: '1px solid var(--border-dim)',
+    border: '1px solid var(--line)',
     borderRadius: '0.5rem',
     padding: '0.5rem 0.875rem',
-    color: disabled ? 'var(--warm-grey)' : '#e5484d',
+    color: disabled ? 'var(--muted)' : '#e5484d',
     fontSize: '0.8125rem',
     cursor: disabled ? 'not-allowed' : 'pointer',
     whiteSpace: 'nowrap',
@@ -786,9 +808,9 @@ function removeButtonStyle(disabled: boolean): CSSProperties {
 
 const disclosureAlertStyle: CSSProperties = {
   fontSize: '0.8125rem',
-  color: 'rgba(246,247,248,0.75)',
+  color: 'var(--muted)',
   background: 'rgba(253,218,36,0.06)',
-  borderLeft: '3px solid var(--gold)',
+  borderLeft: '3px solid var(--accent)',
   padding: '0.5rem 0.75rem',
   borderRadius: '0 0.25rem 0.25rem 0',
   marginBottom: '0.75rem',

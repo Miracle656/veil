@@ -1,0 +1,11 @@
+{
+  "name": "veil-cover",
+  "version": "0.1.0",
+  "description": "Covers the money the moment the app is left, before Android takes its picture for the recent apps",
+  "main": "index.js",
+  "private": true,
+  "keywords": ["expo", "react-native"],
+  "expo": {
+    "platforms": ["android"]
+  }
+}

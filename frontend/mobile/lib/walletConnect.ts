@@ -18,6 +18,7 @@ import {
   rpc as SorobanRpc,
   scValToNative,
   xdr,
+  Horizon,
 } from '@stellar/stellar-sdk';
 import { Core } from '@walletconnect/core';
 import { getSdkError } from '@walletconnect/utils';
@@ -29,6 +30,7 @@ import { assertEntryAuthorized, hostFunctionCalls } from '@veil/authguard';
 
 import { getNetwork } from './network';
 import { inclusionFee } from './fees';
+import { applyTxDeadline } from '../shared/lib/txValidity';
 import {
   PASSKEY_CANCELLED_MESSAGE,
   PasskeyCeremonyError,
@@ -476,7 +478,7 @@ export async function signXdrPayload(xdrString: string): Promise<string> {
 
   const invokeOp = tx.operations[0] as Operation.InvokeHostFunction;
   const feePayerAccount = await rpc.getAccount(feePayerKeypair.publicKey());
-  const signedTx = new TransactionBuilder(feePayerAccount, {
+  const builder = new TransactionBuilder(feePayerAccount, {
     fee: inclusionFee(),
     networkPassphrase: network.networkPassphrase,
   })
@@ -486,9 +488,9 @@ export async function signXdrPayload(xdrString: string): Promise<string> {
         auth: authEntries ?? [],
         source: invokeOp.source,
       })
-    )
-    .setTimeout(30)
-    .build();
+    );
+  await applyTxDeadline(builder, new Horizon.Server(network.horizonUrl));
+  const signedTx = builder.build();
 
   const enforceSim = await rpc.simulateTransaction(signedTx);
   if (SorobanRpc.Api.isSimulationError(enforceSim)) {

@@ -52,6 +52,8 @@ export function initSentry(): void {
     environment: process.env.NODE_ENV,
     tracesSampleRate: 0,
     beforeSend: scrubEvent,
+    // What was pressed is noted with its label, and a label can hold a name or an amount.
+    beforeBreadcrumb: (crumb) => (crumb.category?.startsWith('ui.') ? null : crumb),
   })
 }
 

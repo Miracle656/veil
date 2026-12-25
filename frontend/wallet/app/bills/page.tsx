@@ -1,19 +1,20 @@
 'use client'
 
 /**
- * Bills & airtime — the everyday-money surface from the Veil design.
+ * Bills & airtime — buy airtime from crypto.
  *
- * Wire the bill flow to the existing /ngn/bills routes, following
- * frontend/mobile/app/airtime.tsx for the sequence: reserve, pay from the
- * wallet, poll to a terminal state.
+ * This is the web wallet's bills surface, using the same `/ngn/bills` routes
+ * the mobile app uses. The naira conversion leg shipped, and POST `/ngn/bills`
+ * is implemented in wraith.
  *
- * - Reserve first, spend second: Reserving locks the rate and gets the deposit
- *   address. A reservation failure costs nothing.
- * - Same signing path with platform fee: Crypto leaves the wallet via the fee-payer
- *   Stellar account, with the platform fee applied as on other money paths.
- * - Bounded wait and distinguishable retries (V276): The screen never waits
- *   indefinitely and poll errors are retried visibly before moving to unconfirmed,
- *   never saying a purchase failed when the money already left.
+ * Flow matches frontend/mobile/app/airtime.tsx:
+ * 1. Reserve first, spend second: Reserving locks the rate and gets the deposit
+ *    address. A reservation failure costs nothing.
+ * 2. The user signs with their passkey to send crypto from the wallet. The
+ *    platform fee is applied through the same spend path as other wallet flows.
+ * 3. Bounded wait with visible poll errors: The screen never waits indefinitely
+ *    and poll errors are retried visibly before moving to unconfirmed, never
+ *    saying a purchase failed when the money already left.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -21,6 +22,7 @@ import { Keypair } from '@stellar/stellar-sdk'
 
 import { AccentCard, Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
 import { previewBillSpendFee, sendBillPayment } from '@/lib/billSpend'
+import { AIRTIME_CAMPAIGN, isAirtimeFeeFree } from '@/lib/festive'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import {
   BillPoller,
@@ -39,6 +41,7 @@ import {
 } from '@/lib/ngn'
 import type { PlatformFee } from '@/lib/platformFee'
 import { validateIdentifierBeforeConfirm } from '@/lib/billCategories'
+import { detectNetwork, MOBILE_NETWORKS } from '@/lib/nigerianNetworks'
 import {
   getBillOrders,
   recheckPendingBillOrders,
@@ -47,39 +50,25 @@ import {
   type PersistedBillOrder,
 } from '@/lib/billOrders'
 import { beginTx, endTx } from '@/lib/txState'
+import { UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
+import { TxLink } from '@/components/ui/Job'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 type Step = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed'
 
 const QUICK_AMOUNTS = [200, 500, 1000, 2000]
 
-/**
- * Nigerian mobile prefixes, so the network is detected rather than asked for.
- */
-const PREFIXES: Record<string, string[]> = {
-  MTN: ['0803', '0806', '0703', '0706', '0813', '0816', '0810', '0814', '0903', '0906', '0913', '0916'],
-  AIRTEL: ['0802', '0808', '0708', '0812', '0701', '0902', '0901', '0904', '0907', '0912'],
-  GLO: ['0805', '0807', '0705', '0815', '0811', '0905', '0915'],
-  '9MOBILE': ['0809', '0818', '0817', '0909', '0908'],
-}
-
-const NETWORKS = Object.keys(PREFIXES)
-
-function detectNetwork(phone: string): string | null {
-  const p = phone.replace(/\D/g, '')
-  if (p.length < 4) return null
-  const prefix = p.slice(0, 4)
-  for (const [network, list] of Object.entries(PREFIXES)) {
-    if (list.includes(prefix)) return network
-  }
-  return null
-}
+const NETWORKS = MOBILE_NETWORKS
 
 function naira(n: number): string {
   return `₦${n.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`
 }
 
-export default function BillsPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(BillsPage, <PageHeader title="Bills & airtime" />)
+
+function BillsPage() {
   const router = useRouter()
 
   const mainnetOnly = !isNairaNetwork()
@@ -101,8 +90,15 @@ export default function BillsPage() {
   const [mismatch, setMismatch] = useState(false)
 
   const [orderId, setOrderId] = useState<string | null>(null)
-  const [, setPayHash] = useState<string | null>(null)
+  const [payHash, setPayHash] = useState<string | null>(null)
+  /** The payment was sent, and the network has not said whether it went through. */
+  const [payUnconfirmed, setPayUnconfirmed] = useState(false)
   const [veilFee, setVeilFee] = useState<PlatformFee | null>(null)
+  // December: Veil's own fee on airtime is waived. Read after the page loads,
+  // so the server and the browser never disagree about the date, and held for
+  // the visit so the preview and the payment are told the same thing.
+  const [feeFree, setFeeFree] = useState(false)
+  useEffect(() => setFeeFree(isAirtimeFeeFree()), [])
   const [spent, setSpent] = useState<number | null>(null)
   const [waitingForPasskey, setWaitingForPasskey] = useState(false)
   const [prepaidToken, setPrepaidToken] = useState<string | null>(null)
@@ -200,6 +196,7 @@ export default function BillsPage() {
       amount: String(cost),
       coin,
       feePayerAddress,
+      noVeilFee: feeFree,
     })
       .then((f) => {
         if (!cancelled) setVeilFee(f)
@@ -211,7 +208,7 @@ export default function BillsPage() {
     return () => {
       cancelled = true
     }
-  }, [step, cost, coin, feePayerAddress])
+  }, [step, cost, coin, feePayerAddress, feeFree])
 
   // Stop polling on unmount
   useEffect(() => {
@@ -253,6 +250,7 @@ export default function BillsPage() {
     setError(null)
     setPollErrorCount(0)
     setUnconfirmedReason(null)
+    setPayUnconfirmed(false)
 
     try {
       const amountStableCoin = Number((ngn / rate).toFixed(7))
@@ -299,6 +297,12 @@ export default function BillsPage() {
         amount: amountStableCoin,
         coin,
         signerSecret,
+        noVeilFee: feeFree,
+      }).catch((err: unknown) => {
+        // It may have been paid, so the order is followed as if it was: paying again would be a second order.
+        if (!(err instanceof UnconfirmedTransactionError)) throw err
+        setPayUnconfirmed(true)
+        return err.hash
       })
       setWaitingForPasskey(false)
       setPayHash(hash)
@@ -368,11 +372,11 @@ export default function BillsPage() {
   if (mainnetOnly) {
     return (
       <>
-        <PageHeader eyebrow="Everyday" title="Bills & airtime" />
+        <PageHeader title="Bills & airtime" />
         <div className="flex gap-5 mt-[26px] items-start max-xl:flex-col">
           <Card className="flex-1 max-w-[560px]">
-            <p className="text-[15px] font-semibold text-off-white mb-2">Switch to mainnet to buy airtime</p>
-            <p className="text-[13px] leading-relaxed text-white/55">
+            <p className="text-[15px] font-semibold text-fg mb-2">Switch to mainnet to buy airtime</p>
+            <p className="text-[13px] leading-relaxed text-muted">
               Top-ups are vended against real crypto, so this only works on mainnet — there is
               no test mode. Switch network in Settings, then come back.
             </p>
@@ -384,20 +388,20 @@ export default function BillsPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Everyday" title="Bills & airtime" />
+      <PageHeader title="Bills & airtime" />
 
       <div className="flex gap-5 mt-[26px] items-start max-xl:flex-col">
         <div className="flex-1 min-w-0 flex flex-col gap-5 w-full">
           {mismatch && (
             <Card className="border-[rgba(220,38,38,0.35)]">
-              <p className="text-[15px] font-semibold text-off-white mb-2">
+              <p className="text-[15px] font-semibold text-fg mb-2">
                 Your identity check needs support
               </p>
-              <p className="text-[13px] leading-relaxed text-white/55 mb-3">
+              <p className="text-[13px] leading-relaxed text-muted mb-3">
                 Your NIN is verified against a different customer reference, so orders on this
                 one are refused. Send this reference to support and they can re-bind it.
               </p>
-              <p className="text-[12px] font-mono text-gold break-all">{customerRef ?? '—'}</p>
+              <p className="text-[12px] font-mono text-accent break-all">{customerRef ?? '—'}</p>
             </Card>
           )}
 
@@ -412,9 +416,9 @@ export default function BillsPage() {
                 aria-label="Airtime - All networks"
                 className="bg-[rgba(253,218,36,0.08)] border border-[rgba(253,218,36,0.35)] rounded-[18px] px-4 py-[18px] flex flex-col gap-[5px] cursor-pointer"
               >
-                <div className="text-[17px] text-gold">☎</div>
-                <div className="text-sm font-semibold mt-1 whitespace-nowrap text-off-white">Airtime</div>
-                <div className="text-[11px] text-[rgba(246,247,248,0.55)] whitespace-nowrap">
+                <div className="text-[17px] text-accent">☎</div>
+                <div className="text-sm font-semibold mt-1 whitespace-nowrap text-fg">Airtime</div>
+                <div className="text-[11px] text-muted whitespace-nowrap">
                   All networks
                 </div>
               </div>
@@ -428,6 +432,15 @@ export default function BillsPage() {
           )}
 
           {/* ── b1 · form ─────────────────────────────────────────────────── */}
+          {feeFree && step === 'form' && (
+            <AccentCard tone="gold">
+              <SectionLabel>{AIRTIME_CAMPAIGN.eyebrow}</SectionLabel>
+              <p className="font-lora text-[22px] text-fg mt-1 mb-2">{AIRTIME_CAMPAIGN.title}</p>
+              <p className="text-[13px] leading-relaxed text-muted">{AIRTIME_CAMPAIGN.body}</p>
+              <p className="text-[13px] leading-relaxed text-muted mt-1">{AIRTIME_CAMPAIGN.reward}</p>
+            </AccentCard>
+          )}
+
           {step === 'form' && (
             <Card>
               <div className="flex flex-col gap-6">
@@ -445,7 +458,7 @@ export default function BillsPage() {
                         className={`px-4 py-2.5 rounded-[12px] text-[13px] font-medium border transition-colors ${
                           provider === n
                             ? 'bg-gold text-near-black border-gold font-semibold'
-                            : 'border-border-dim bg-[rgba(255,255,255,0.03)] text-white/70 hover:text-white hover:border-white/20'
+                            : 'border-line bg-card text-muted hover:text-white hover:border-line'
                         }`}
                       >
                         {n}
@@ -463,9 +476,9 @@ export default function BillsPage() {
                       onChange={(e) => setPhone(e.target.value.replace(/[^\d]/g, '').slice(0, 11))}
                       placeholder="0803 512 4471"
                       inputMode="numeric"
-                      className="w-full bg-surface-md border border-border-dim rounded-[14px] px-4 py-3.5 text-off-white text-[19px] font-mono tracking-wider outline-none focus:border-gold transition-colors"
+                      className="w-full bg-field border border-line rounded-[14px] px-4 py-3.5 text-fg text-[19px] font-mono tracking-wider outline-none focus:border-gold transition-colors"
                     />
-                    <p className="text-[12px] text-white/50 mt-2">
+                    <p className="text-[12px] text-muted mt-2">
                       {detected
                         ? `${detected} number, detected from ${phoneDigits.slice(0, 4)}${
                             providerTouched && provider !== detected ? ` — sending to ${provider}` : ''
@@ -477,15 +490,15 @@ export default function BillsPage() {
 
                 <div>
                   <SectionLabel>Amount</SectionLabel>
-                  <div className="flex items-center gap-2 mt-2.5 bg-surface-md border border-border-dim rounded-[14px] px-4 py-3 focus-within:border-gold transition-colors">
-                    <span className="text-[24px] font-semibold text-white/50">₦</span>
+                  <div className="flex items-center gap-2 mt-2.5 bg-field border border-line rounded-[14px] px-4 py-3 focus-within:border-gold transition-colors">
+                    <span className="text-[24px] font-semibold text-muted">₦</span>
                     <input
                       data-testid="airtime-amount-input"
                       value={amountNGN}
                       onChange={(e) => setAmountNGN(e.target.value.replace(/[^\d]/g, ''))}
                       placeholder="0"
                       inputMode="numeric"
-                      className="w-full bg-transparent border-none text-off-white text-[24px] font-semibold outline-none"
+                      className="w-full bg-transparent border-none text-fg text-[24px] font-semibold outline-none"
                     />
                   </div>
                   <div className="flex gap-2 flex-wrap mt-3">
@@ -496,8 +509,8 @@ export default function BillsPage() {
                         onClick={() => setAmountNGN(String(q))}
                         className={`px-3 py-1.5 rounded-pill text-[12px] border transition-colors ${
                           ngn === q
-                            ? 'bg-[rgba(253,218,36,0.12)] border-[rgba(253,218,36,0.5)] text-gold font-semibold'
-                            : 'border-border-dim bg-[rgba(255,255,255,0.03)] text-white/60 hover:text-white'
+                            ? 'bg-[rgba(253,218,36,0.12)] border-[rgba(253,218,36,0.5)] text-accent font-semibold'
+                            : 'border-line bg-card text-muted hover:text-white'
                         }`}
                       >
                         ₦{q.toLocaleString('en-NG')}
@@ -517,7 +530,7 @@ export default function BillsPage() {
                         className={`flex-1 py-2.5 rounded-[12px] text-[13px] font-semibold border transition-colors uppercase ${
                           coin === c
                             ? 'bg-gold text-near-black border-gold'
-                            : 'border-border-dim bg-[rgba(255,255,255,0.03)] text-white/65 hover:text-white'
+                            : 'border-line bg-card text-muted hover:text-white'
                         }`}
                       >
                         {c}
@@ -526,10 +539,10 @@ export default function BillsPage() {
                   </div>
                 </div>
 
-                <div className="bg-[rgba(255,255,255,0.03)] border border-border-dim rounded-[14px] p-4 flex justify-between items-center">
-                  <span className="text-[13px] text-white/60">Costs</span>
+                <div className="bg-card border border-line rounded-[14px] p-4 flex justify-between items-center">
+                  <span className="text-[13px] text-muted">Costs</span>
                   <div className="text-right">
-                    <span className="text-[15px] font-semibold text-off-white font-mono">
+                    <span className="text-[15px] font-semibold text-fg font-mono">
                       {rateState === 'ready' && cost > 0
                         ? `${cost.toFixed(coin === 'xlm' ? 4 : 2)} ${code}`
                         : rateState === 'loading'
@@ -537,7 +550,7 @@ export default function BillsPage() {
                           : '—'}
                     </span>
                     {rate && (
-                      <div className="text-[11px] text-white/40 mt-0.5">
+                      <div className="text-[11px] text-muted mt-0.5">
                         @ ₦{rate.toLocaleString('en-NG', { maximumFractionDigits: 2 })} / {code}
                       </div>
                     )}
@@ -545,7 +558,7 @@ export default function BillsPage() {
                       <button
                         type="button"
                         onClick={() => void loadRate()}
-                        className="text-[12px] text-gold hover:underline block mt-1"
+                        className="text-[12px] text-accent hover:underline block mt-1"
                       >
                         Rate unavailable — try again
                       </button>
@@ -575,7 +588,7 @@ export default function BillsPage() {
                       .then((u) => setRecentOrders(u))
                       .catch(() => undefined)
                   }}
-                  className="text-[12px] text-gold hover:underline cursor-pointer"
+                  className="text-[12px] text-accent hover:underline cursor-pointer"
                 >
                   Refresh
                 </button>
@@ -588,19 +601,19 @@ export default function BillsPage() {
                     <div key={ord.orderId} className="py-3 flex flex-col gap-2">
                       <div className="flex justify-between items-center">
                         <div>
-                          <span className="text-[13px] font-semibold text-off-white uppercase">
+                          <span className="text-[13px] font-semibold text-fg uppercase">
                             {ord.provider ? `${ord.provider} · ` : ''}
                             {ord.category}
                           </span>
-                          <span className="text-[12px] font-mono text-white/50 ml-2">
+                          <span className="text-[12px] font-mono text-muted ml-2">
                             {ord.identifier}
                           </span>
                         </div>
                         <div className="text-right">
-                          <span className="text-[13px] font-semibold text-off-white">
+                          <span className="text-[13px] font-semibold text-fg">
                             ₦{ord.amount.toLocaleString('en-NG')}
                           </span>
-                          <span className="text-[11px] font-mono text-gold ml-2">
+                          <span className="text-[11px] font-mono text-accent ml-2">
                             {ord.amountCrypto
                               ? `${ord.amountCrypto.toFixed(ord.asset === 'xlm' ? 4 : 2)} ${ord.asset.toUpperCase()}`
                               : ''}
@@ -611,12 +624,12 @@ export default function BillsPage() {
                       <div className="flex justify-between items-center text-[12px]">
                         <span
                           className={
-                            isDone ? 'text-[#00D092]' : isPending ? 'text-gold' : 'text-red-400'
+                            isDone ? 'text-[#00D092]' : isPending ? 'text-accent' : 'text-red-400'
                           }
                         >
                           {isDone ? 'Completed' : isPending ? 'Pending' : 'Failed'}
                         </span>
-                        <span className="text-white/40 font-mono text-[11px]">
+                        <span className="text-muted font-mono text-[11px]">
                           {new Date(ord.time).toLocaleDateString('en-NG', {
                             month: 'short',
                             day: 'numeric',
@@ -625,12 +638,12 @@ export default function BillsPage() {
                       </div>
 
                       {ord.token && (
-                        <div className="bg-[rgba(255,255,255,0.03)] border border-border-dim rounded-[10px] p-2.5 flex justify-between items-center mt-1">
+                        <div className="bg-card border border-line rounded-[10px] p-2.5 flex justify-between items-center mt-1">
                           <div>
-                            <div className="text-[10px] uppercase tracking-wider text-white/40">
-                              Prepaid Token
+                            <div className="text-[12px] font-medium text-muted">
+                              Prepaid token
                             </div>
-                            <div className="text-[13px] font-mono font-bold text-gold tracking-wide mt-0.5 select-all">
+                            <div className="text-[13px] font-mono font-bold text-accent tracking-wide mt-0.5 select-all">
                               {ord.token}
                             </div>
                           </div>
@@ -639,7 +652,7 @@ export default function BillsPage() {
                             onClick={() => {
                               void navigator.clipboard?.writeText(ord.token!)
                             }}
-                            className="px-2.5 py-1 rounded-[8px] bg-white/5 hover:bg-white/10 text-[11px] text-white/70 hover:text-white border border-border-dim transition-colors cursor-pointer"
+                            className="px-2.5 py-1 rounded-[8px] bg-card hover:bg-field text-[11px] text-muted hover:text-white border border-line transition-colors cursor-pointer"
                           >
                             Copy
                           </button>
@@ -656,10 +669,10 @@ export default function BillsPage() {
           {step === 'confirm' && (
             <div className="flex flex-col gap-5">
               <Card>
-                <p className="text-[14px] text-white/60">
+                <p className="text-[14px] text-muted">
                   {naira(ngn)} airtime to {phoneDigits} costs
                 </p>
-                <p className="font-lora italic font-semibold text-[32px] text-off-white mt-1">
+                <p className="font-lora italic font-semibold text-[32px] text-fg mt-1">
                   {cost.toFixed(coin === 'xlm' ? 4 : 2)} {code}
                 </p>
               </Card>
@@ -670,18 +683,20 @@ export default function BillsPage() {
                   <DetailRow label="Phone" value={phoneDigits} mono />
                   <DetailRow label="Paid from" value={`${code} balance`} />
                   <DetailRow label="Network fee" value="Sponsored" />
-                  {veilFee && (
+                  {feeFree ? (
+                    <DetailRow label="Veil fee" value={AIRTIME_CAMPAIGN.feeRow} />
+                  ) : veilFee ? (
                     <DetailRow
                       label="Veil fee"
                       value={`${veilFee.amount} ${veilFee.assetCode}`}
                       mono
                     />
-                  )}
+                  ) : null}
                 </div>
               </Card>
 
-              <div className="bg-[rgba(255,255,255,0.03)] border border-border-dim rounded-[18px] p-4">
-                <p className="text-[13px] leading-relaxed text-white/60 m-0">
+              <div className="bg-card border border-line rounded-[18px] p-4">
+                <p className="text-[13px] leading-relaxed text-muted m-0">
                   If {provider} can&apos;t complete the top-up, the full amount comes straight
                   back to this wallet.
                 </p>
@@ -697,7 +712,7 @@ export default function BillsPage() {
                 <button
                   type="button"
                   onClick={() => setStep('form')}
-                  className="w-full text-center text-[13px] text-white/50 hover:text-white/80 py-2 transition-colors"
+                  className="w-full text-center text-[13px] text-muted hover:text-fg py-2 transition-colors"
                 >
                   Back to edit
                 </button>
@@ -711,12 +726,12 @@ export default function BillsPage() {
               <div className="flex flex-col gap-6 py-4 items-center text-center">
                 <div className="w-12 h-12 rounded-full border-2 border-gold border-t-transparent animate-spin mb-2" />
                 <div>
-                  <h2 className="text-[20px] font-semibold text-off-white mb-2">
+                  <h2 className="text-[20px] font-semibold text-fg mb-2">
                     {waitingForPasskey ? 'Confirm with your passkey' : 'Sending your top-up'}
                   </h2>
                   <p
                     data-testid="airtime-wait-text"
-                    className="text-[14px] leading-relaxed text-white/60 max-w-[420px]"
+                    className="text-[14px] leading-relaxed text-muted max-w-[420px]"
                   >
                     {waitingForPasskey
                       ? 'Approve the spend using Face ID, fingerprint, or device PIN.'
@@ -726,16 +741,16 @@ export default function BillsPage() {
                   </p>
                 </div>
 
-                <div className="w-full bg-[rgba(255,255,255,0.03)] border border-border-dim rounded-[14px] p-4 flex justify-between text-left">
+                <div className="w-full bg-card border border-line rounded-[14px] p-4 flex justify-between text-left">
                   <div>
-                    <div className="text-[11px] uppercase tracking-wider text-white/40">Airtime</div>
-                    <div className="text-[14px] font-medium text-off-white mt-0.5">
+                    <div className="text-[12px] font-medium text-muted">Airtime</div>
+                    <div className="text-[14px] font-medium text-fg mt-0.5">
                       {naira(ngn)} · {provider}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[11px] uppercase tracking-wider text-white/40">You spend</div>
-                    <div className="text-[14px] font-mono font-semibold text-gold mt-0.5">
+                    <div className="text-[12px] font-medium text-muted">You spend</div>
+                    <div className="text-[14px] font-mono font-semibold text-accent mt-0.5">
                       {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code}
                     </div>
                   </div>
@@ -752,9 +767,9 @@ export default function BillsPage() {
                   <div className="w-8 h-8 rounded-full bg-[rgba(0,208,146,0.15)] text-[#00D092] flex items-center justify-center font-bold">
                     ✓
                   </div>
-                  <h2 className="text-[22px] font-semibold text-off-white">Airtime sent</h2>
+                  <h2 className="text-[22px] font-semibold text-fg">Airtime sent</h2>
                 </div>
-                <p className="text-[14px] leading-relaxed text-white/60">
+                <p className="text-[14px] leading-relaxed text-muted">
                   {naira(ngn)} is on {phoneDigits}. It usually shows on the phone within a minute.
                 </p>
               </Card>
@@ -782,10 +797,10 @@ export default function BillsPage() {
                 <Card data-testid="success-prepaid-token-card">
                   <div className="flex justify-between items-center">
                     <div>
-                      <div className="text-[11px] uppercase tracking-wider text-white/40">
-                        Prepaid Token
+                      <div className="text-[12px] font-medium text-muted">
+                        Prepaid token
                       </div>
-                      <div className="text-[18px] font-mono font-bold text-gold tracking-wide mt-1 select-all">
+                      <div className="text-[18px] font-mono font-bold text-accent tracking-wide mt-1 select-all">
                         {prepaidToken}
                       </div>
                     </div>
@@ -796,7 +811,7 @@ export default function BillsPage() {
                         setTokenCopied(true)
                         setTimeout(() => setTokenCopied(false), 2500)
                       }}
-                      className="px-3 py-1.5 rounded-[10px] bg-white/5 hover:bg-white/10 text-[12px] text-white/80 hover:text-white border border-border-dim transition-colors cursor-pointer"
+                      className="px-3 py-1.5 rounded-[10px] bg-card hover:bg-field text-[12px] text-fg hover:text-white border border-line transition-colors cursor-pointer"
                     >
                       {tokenCopied ? 'Copied' : 'Copy Token'}
                     </button>
@@ -823,7 +838,7 @@ export default function BillsPage() {
                 <button
                   type="button"
                   onClick={() => router.push('/dashboard')}
-                  className="w-full text-center text-[13px] text-white/50 hover:text-white/80 py-2 transition-colors"
+                  className="w-full text-center text-[13px] text-muted hover:text-fg py-2 transition-colors"
                 >
                   Back to dashboard
                 </button>
@@ -836,16 +851,24 @@ export default function BillsPage() {
             <div data-testid="airtime-failed-screen" className="flex flex-col gap-5">
               <Card className="border-[rgba(255,77,77,0.35)]">
                 <h2 className="text-[22px] font-semibold text-[#FF4D4D] mb-2">Payment failed</h2>
-                <p className="text-[14px] leading-relaxed text-white/65">
-                  Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} is being returned
-                  to this wallet. No airtime was added to {phoneDigits}.
-                </p>
+                {payUnconfirmed ? (
+                  <p className="text-[14px] leading-relaxed text-muted">
+                    No airtime was added to {phoneDigits}. The network did not confirm your payment of{' '}
+                    {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code}, so Veil does not know if it left this wallet.{' '}
+                    {payHash && <TxLink hash={payHash} />}
+                  </p>
+                ) : (
+                  <p className="text-[14px] leading-relaxed text-muted">
+                    Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} is being returned
+                    to this wallet. No airtime was added to {phoneDigits}.
+                  </p>
+                )}
               </Card>
 
               <Card>
                 <div className="flex flex-col divide-y divide-border-dim">
                   <DetailRow label={`${provider} didn't complete the top-up`} value="—" />
-                  <DetailRow label="Refund on its way back" value="Usually a few minutes" />
+                  {!payUnconfirmed && <DetailRow label="Refund on its way back" value="Usually a few minutes" />}
                   {orderId && (
                     <DetailRow
                       label="Reference"
@@ -856,8 +879,10 @@ export default function BillsPage() {
                 </div>
               </Card>
 
-              <p className="text-[13px] text-white/50 leading-relaxed">
-                Nothing for you to do. It returns to this wallet and will show in your activity.
+              <p className="text-[13px] text-muted leading-relaxed">
+                {payUnconfirmed
+                  ? 'If the payment did leave, the money comes back to this wallet and will show in your activity. If it did not, there is nothing to return. Look at the payment before you buy again.'
+                  : 'Nothing for you to do. It returns to this wallet and will show in your activity.'}
               </p>
 
               <div className="flex flex-col gap-3">
@@ -875,7 +900,7 @@ export default function BillsPage() {
                 <button
                   type="button"
                   onClick={() => router.push('/dashboard')}
-                  className="w-full text-center text-[13px] text-white/50 hover:text-white/80 py-2 transition-colors"
+                  className="w-full text-center text-[13px] text-muted hover:text-fg py-2 transition-colors"
                 >
                   Back to dashboard
                 </button>
@@ -887,12 +912,12 @@ export default function BillsPage() {
           {step === 'unconfirmed' && (
             <div data-testid="airtime-unconfirmed-screen" className="flex flex-col gap-5">
               <Card>
-                <h2 className="text-[22px] font-semibold text-off-white mb-2">
+                <h2 className="text-[22px] font-semibold text-fg mb-2">
                   {unconfirmedReason === 'error'
                     ? "Couldn't confirm status"
                     : 'Delivery taking longer than usual'}
                 </h2>
-                <p className="text-[14px] leading-relaxed text-white/60">
+                <p className="text-[14px] leading-relaxed text-muted">
                   {unconfirmedReason === 'error'
                     ? `Checking status failed after ${MAX_CONSECUTIVE_POLL_ERRORS} attempts. The network service could not be reached, but your top-up may already have arrived.`
                     : `Confirmation from ${provider} is taking longer than usual. Your top-up may already have arrived.`}
@@ -918,17 +943,25 @@ export default function BillsPage() {
                 </div>
               </Card>
 
-              <div className="bg-[rgba(255,255,255,0.03)] border border-border-dim rounded-[18px] p-5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-gold mb-3">
-                  WHAT IS KNOWN
+              <div className="bg-card border border-line rounded-[18px] p-5">
+                <div className="text-[14px] font-semibold text-fg mb-3">
+                  What is known
                 </div>
-                <div className="flex flex-col gap-2 text-[13px] text-white/70 leading-relaxed">
-                  <div>• Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} left this wallet.</div>
+                <div className="flex flex-col gap-2 text-[13px] text-muted leading-relaxed">
+                  {payUnconfirmed ? (
+                    <div>
+                      • Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} was sent, but the network has not confirmed it.
+                      Look at the payment before you buy again.{' '}
+                      {payHash && <TxLink hash={payHash} />}
+                    </div>
+                  ) : (
+                    <div>• Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} left this wallet.</div>
+                  )}
                   <div>• The {naira(ngn)} airtime may already have arrived on {phoneDigits}.</div>
                   <div>• Check the recipient&apos;s phone balance (dial your network&apos;s balance code) or ask them directly.</div>
                   <div>
                     • If the airtime has not arrived, contact support with reference{' '}
-                    <span className="font-mono text-gold">
+                    <span className="font-mono text-accent">
                       {orderId ? orderId.slice(0, 8).toUpperCase() : 'above'}
                     </span>.
                   </div>
@@ -947,7 +980,7 @@ export default function BillsPage() {
                   type="button"
                   data-testid="airtime-done-btn"
                   onClick={() => router.push('/dashboard')}
-                  className="w-full text-center text-[13px] text-white/50 hover:text-white/80 py-2 transition-colors"
+                  className="w-full text-center text-[13px] text-muted hover:text-fg py-2 transition-colors"
                 >
                   Back to dashboard
                 </button>
@@ -960,24 +993,24 @@ export default function BillsPage() {
         <div className="w-[400px] max-xl:w-full shrink-0 flex flex-col gap-5">
           <AccentCard tone="gold">
             <SectionLabel>Live on mainnet</SectionLabel>
-            <p className="font-lora italic font-semibold text-[21px] leading-[1.45] mt-3 text-off-white">
+            <p className="font-lora font-semibold text-[21px] leading-[1.45] mt-3 text-fg">
               Pay Nigerian bills straight from your crypto.
             </p>
-            <p className="text-[13px] text-[rgba(246,247,248,0.65)] leading-[1.75] mt-3">
+            <p className="text-[13px] text-muted leading-[1.75] mt-3">
               Airtime is vended instantly through licensed Nigerian rails. Your payment is converted
               at the locked rate and delivered to the recipient phone within minutes.
             </p>
-            <div className="flex flex-col gap-2 mt-4 pt-4 border-t border-[rgba(253,218,36,0.15)] text-[12px] text-[rgba(246,247,248,0.7)]">
+            <div className="flex flex-col gap-2 mt-4 pt-4 border-t border-[rgba(253,218,36,0.15)] text-[12px] text-muted">
               <div className="flex items-center gap-2">
-                <span className="text-gold font-bold">✓</span>
+                <span className="text-accent font-bold">✓</span>
                 <span>All major networks: MTN, Airtel, Glo, 9mobile</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-gold font-bold">✓</span>
+                <span className="text-accent font-bold">✓</span>
                 <span>Automatic refund to this wallet if a vend cannot complete</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-gold font-bold">✓</span>
+                <span className="text-accent font-bold">✓</span>
                 <span>Pay with USDC or XLM at transparent rates</span>
               </div>
             </div>
@@ -985,7 +1018,7 @@ export default function BillsPage() {
 
           <Card>
             <SectionLabel tone="dim">Scheduled</SectionLabel>
-            <p className="text-[13px] text-[rgba(246,247,248,0.55)] leading-[1.7] mt-3">
+            <p className="text-[13px] text-muted leading-[1.7] mt-3">
               Recurring bills will appear here once configured. Each run builds an unsigned
               transaction and waits for your passkey — nothing will ever be charged
               automatically.
@@ -1008,8 +1041,8 @@ function DetailRow({
 }) {
   return (
     <div className="flex justify-between items-center py-3">
-      <span className="text-[13px] text-white/50">{label}</span>
-      <span className={`text-[14px] text-off-white ${mono ? 'font-mono' : ''}`}>{value}</span>
+      <span className="text-[13px] text-muted">{label}</span>
+      <span className={`text-[14px] text-fg ${mono ? 'font-mono' : ''}`}>{value}</span>
     </div>
   )
 }

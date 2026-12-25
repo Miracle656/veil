@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Keypair } from '@stellar/stellar-sdk';
 
+import { act, draw, type Tree } from '../components/kit/testing';
+
 import ClaimLinksScreen from '../app/claim-links';
 
 const mockSender = Keypair.random();
@@ -12,17 +14,19 @@ const mockRequireSigner = jest.fn(async () => mockSigner);
 const mockFetchSummary = jest.fn();
 const mockReclaimSafely = jest.fn();
 
-jest.mock('react-native-safe-area-context', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { View } = require('react-native');
-  return {
-    SafeAreaView: View,
-  };
+const mockPush = jest.fn();
+jest.mock('expo-router', () => {
+  const { useEffect } = jest.requireActual('react');
+  const router = { push: (...a: unknown[]) => mockPush(...a), back: jest.fn(), canGoBack: () => true, replace: jest.fn() };
+  return { useRouter: () => router, useFocusEffect: (effect: () => void) => useEffect(effect, [effect]) };
 });
-
-jest.mock('../components/FlowHeader', () => ({ FlowHeader: () => null }));
+jest.mock('expo-haptics', () => ({ selectionAsync: jest.fn(async () => undefined) }));
+jest.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
+jest.mock('react-native-keyboard-controller', () => ({ useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }) }));
+jest.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
+jest.mock('../hooks/useNetwork', () => ({ useNetwork: () => ({ networkName: 'testnet' }) }));
 jest.mock('../hooks/useTheme', () => ({
-  useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  useTheme: () => ({ isDark: true, colors: {} }),
 }));
 jest.mock('../lib/activity', () => ({
   getFeePayerAddress: jest.fn(async () => mockSender.publicKey()),
@@ -45,31 +49,35 @@ jest.mock('../lib/escrow', () => {
   };
 });
 
-type Instance = { props: Record<string, unknown>; children: (Instance | string)[] };
-type TestNode = Instance & {
-  findByProps: (p: object) => Instance;
-  findAllByProps: (p: object) => Instance[];
+/** Finds by test name: the element with the words, and what the finger would press. */
+type Found = { props: Record<string, any>; words: string };
+const look = (tree: Tree) => {
+  const findAllByProps = ({ testID }: { testID: string }) => tree.root.findAll((n) => n.props.testID === testID && typeof n.type === 'string');
+  return {
+    findAllByProps,
+    findByProps: ({ testID }: { testID: string }): Found => {
+      const all = tree.root.findAll((n) => n.props.testID === testID);
+      if (!all.length) throw new Error(`Not on the screen: ${testID}`);
+      const pressed = all.filter((n) => typeof n.props.onPress === 'function').pop();
+      const words: string[] = [];
+      const walk = (n: unknown) => {
+        if (typeof n === 'string') words.push(n);
+        else for (const child of (n as { children?: unknown[] }).children ?? []) walk(child);
+      };
+      walk(all[all.length - 1]);
+      return { props: (pressed ?? all[all.length - 1]).props, words: words.join(' ') };
+    },
+  };
 };
-type Tree = { root: TestNode; unmount: () => void };
-type Renderer = {
-  act: (fn: () => Promise<void>) => Promise<void>;
-  create: (el: unknown) => Tree;
-};
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const renderer: Renderer = require('react-test-renderer');
-
-function text(node: Instance): string {
-  return node.children.map((c) => (typeof c === 'string' ? c : text(c))).join('');
-}
+const text = (found: Found): string => found.words;
 
 async function renderScreen() {
   let tree!: Tree;
-  await renderer.act(async () => {
-    tree = renderer.create(<ClaimLinksScreen />);
-    await Promise.resolve();
-    await Promise.resolve();
+  await act(async () => {
+    tree = draw(<ClaimLinksScreen />);
   });
-  return tree.root;
+  for (let i = 0; i < 4; i++) await act(async () => new Promise((ok) => setTimeout(ok, 2)));
+  return look(tree);
 }
 
 describe('ClaimLinksScreen (#1286)', () => {
@@ -80,7 +88,7 @@ describe('ClaimLinksScreen (#1286)', () => {
     jest.clearAllMocks();
   });
 
-  it('shows tied-up reserves, refuses pre-expiry reclaim, and reclaims expired links via requireSigner()', async () => {
+  it('shows tied-up reserves, offers nothing before the end, and reclaims expired links via requireSigner()', async () => {
     mockFetchSummary.mockResolvedValue({
       walletAddress: mockSender.publicKey(),
       openLinkCount: 2,
@@ -101,7 +109,7 @@ describe('ClaimLinksScreen (#1286)', () => {
       links: [
         {
           balanceId: 'cb_active',
-          amount: '20',
+          amount: '20.0000000',
           assetCode: 'XLM',
           assetIssuer: null,
           expiresAt: 1_900_000_000,
@@ -135,23 +143,19 @@ describe('ClaimLinksScreen (#1286)', () => {
     const root = await renderScreen();
 
     expect(text(root.findByProps({ testID: 'claim-links-locked-reserve' }))).toContain(
-      '2 XLM reserve locked across 2 open links',
+      'The network keeps 2 XLM for these 2 links.',
     );
-    expect(text(root.findByProps({ testID: 'claim-links-asset-XLM' }))).toContain(
-      '30 XLM unclaimed · 10 XLM ready to reclaim',
+    expect(text(root.findByProps({ testID: 'claim-links-asset-XLM' }))).toBe(
+      '30 XLM 10 XLM of it can come back to you now.',
     );
+    // The ledger's own figure has seven places; people read "20".
+    expect(text(root.findByProps({ testID: 'claim-link-row-cb_active' }))).toContain('20 XLM');
 
-    // Tapping an active pre-expiry link refuses without calling reclaimEscrowSafely.
-    await renderer.act(async () => {
-      await (
-        root.findByProps({ testID: 'claim-link-reclaim-cb_active' }).props.onPress as () => Promise<void>
-      )();
-    });
-    expect(mockReclaimSafely).not.toHaveBeenCalled();
-    expect(text(root.findByProps({ testID: 'claim-links-error' }))).toContain('not expired yet');
+    // A link that still works belongs to whoever opens it: there is nothing to press.
+    expect(root.findAllByProps({ testID: 'claim-link-reclaim-cb_active' })).toHaveLength(0);
 
     // Tapping the expired link reclaims principal + reserve using requireSigner().
-    await renderer.act(async () => {
+    await act(async () => {
       await (
         root.findByProps({ testID: 'claim-link-reclaim-cb_expired' }).props.onPress as () => Promise<void>
       )();
@@ -165,7 +169,7 @@ describe('ClaimLinksScreen (#1286)', () => {
       assetIssuer: null,
     });
     expect(text(root.findByProps({ testID: 'claim-links-feedback' }))).toContain(
-      'Reclaimed 10 XLM and freed 1 XLM of reserve.',
+      '10 XLM is back, and the 1 XLM that was kept for the link.',
     );
   });
 

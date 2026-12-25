@@ -12,32 +12,34 @@
  */
 export const ASSISTANT_SCREEN_ROUTES = {
   dashboard: '/dashboard',
-  activity: '/transactions',
+  activity: '/activity',
   send: '/send',
   receive: '/receive',
   swap: '/swap',
-  earn: '/earn',
+  // Yield is a card of the deck on Home, and so are the pools.
+  earn: '/dashboard?tool=yield',
   invest: '/explore',
   assets: '/assets',
   buy_naira: '/buy-ngn',
   cash_out: '/cash-out',
   airtime: '/airtime',
   identity_check: '/verify',
-  anchor_deposit: '/buy',
-  anchor_withdraw: '/withdraw',
+  // Not a page of this app. The older pages /buy and /withdraw are not led to any more.
+  anchor_deposit: null,
+  anchor_withdraw: null,
   contacts: '/contacts',
   bulk_payout: '/bulk-payout',
   multisig: '/multisig',
-  vault: '/vault',
-  pools: '/pools',
+  vault: null,
+  pools: '/dashboard?tool=pools',
   collectibles: '/nfts',
   veil_ians: '/veil-ians',
   names: '/names',
   dapps: '/dapps',
-  private_send: '/privacy/send',
-  shield: '/privacy/shield',
-  unshield: '/privacy/unshield',
-  // The assistant's own allowance is set up in the web wallet only, for now.
+  private_send: null,
+  shield: null,
+  unshield: null,
+  // The assistant's own allowance is set up in the web wallet.
   assistant_allowance: null,
   spending_permissions: '/settings/permissions',
   passkeys: '/settings/passkeys',
@@ -66,14 +68,27 @@ export function parseScreenIntent(value: unknown): ScreenIntent | undefined {
   const { screen, title } = value as { screen?: unknown; title?: unknown };
   if (typeof screen !== 'string') return undefined;
   if (!Object.prototype.hasOwnProperty.call(ASSISTANT_SCREEN_ROUTES, screen)) return undefined;
+  const known = screen as AssistantScreenId;
   const label = typeof title === 'string' && title.trim() ? title.trim().slice(0, SCREEN_TITLE_MAX) : 'this screen';
-  return { screen: screen as AssistantScreenId, title: label };
+  return { screen: known, title: OWN_TITLES[known] ?? label };
 }
+
+/** What the button calls a screen, where this app has another name for it than the assistant. */
+export const OWN_TITLES: Partial<Record<AssistantScreenId, string>> = { earn: 'Yield', invest: 'Prices', assets: 'Coins', bulk_payout: 'Pay several', dapps: 'Apps' };
 
 /** The route for a screen, or null when it is not in this app. */
 export function routeForScreen(screen: AssistantScreenId): string | null {
   return ASSISTANT_SCREEN_ROUTES[screen];
 }
 
+/**
+ * The assistant's words over the button. It writes them without knowing which
+ * screens this app has, so where there is no button they would point at nothing:
+ * then only {@link SCREEN_NOT_IN_APP} is shown.
+ */
+export function wordsAbove(text: string, intent: ScreenIntent): string {
+  return routeForScreen(intent.screen) === null ? '' : text.trim();
+}
+
 /** What to say when the assistant names a screen this app does not have. */
-export const SCREEN_NOT_IN_APP = 'This one is in the Veil web wallet for now, at app.useveilapp.xyz.';
+export const SCREEN_NOT_IN_APP = 'This is in the Veil web wallet, at app.useveilapp.xyz.';

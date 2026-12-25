@@ -86,8 +86,11 @@ jest.mock('../network', () => ({
     name: 'testnet',
     networkPassphrase: 'Test SDF Network ; September 2015',
     rpcUrl: 'https://rpc.invalid',
+    horizonUrl: 'https://horizon.invalid',
   }),
 }));
+// The network's own time is asked of Horizon, which there is none of here.
+jest.mock('../../shared/lib/txValidity', () => ({ applyTxDeadline: async (builder: { setTimeout: (seconds: number) => void }) => builder.setTimeout(90) }));
 
 /** What the authenticator was asked to sign, and what it returned. */
 const mockCeremonies: { challenge: string; derSignature: Buffer }[] = [];

@@ -39,6 +39,12 @@ export const SecureKey = {
    * `retireFeePayerSecret` in lib/walletStore.ts.
    */
   retiredFeePayers: 'veil_retired_fee_payers',
+  /**
+   * The last money link this phone sent, with its key, from just before it is sent
+   * until it was shared or never went through (services/moneyLink.ts). Without it a
+   * lost answer would lose the key to money that has left.
+   */
+  sentLink: 'veil_money_link_sent',
 } as const;
 
 export type SecureKey = (typeof SecureKey)[keyof typeof SecureKey];
@@ -52,6 +58,15 @@ export type SecureKey = (typeof SecureKey)[keyof typeof SecureKey];
  * recovery, assets → empty). Retry briefly before giving up.
  */
 export async function getSecureItem(key: string): Promise<string | null> {
+  try {
+    return await readWithRetries(key);
+  } catch (error) {
+    console.warn(`[storage] failed to read "${key}" after retries`, error);
+    return null;
+  }
+}
+
+async function readWithRetries(key: string): Promise<string | null> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -61,8 +76,42 @@ export async function getSecureItem(key: string): Promise<string | null> {
       await new Promise((r) => setTimeout(r, 120 * (attempt + 1)));
     }
   }
-  console.warn(`[storage] failed to read "${key}" after retries`, lastError);
-  return null;
+  throw lastError;
+}
+
+/**
+ * Whether something is stored under `key`. Unlike {@link getSecureItem} it
+ * rejects when the keychain cannot be read, for callers to whom "nothing there"
+ * and "could not look" are different answers.
+ */
+export async function hasSecureItem(key: string): Promise<boolean> {
+  return Boolean(await readWithRetries(key));
+}
+
+/** Said when a key must not be written over or made anew, because what is there could not be read. */
+export const STORE_UNREAD_MESSAGE = 'Could not read this phone’s safe store. Nothing was changed. Try again in a moment.';
+
+/** Said when it goes on: waiting has not helped, and there is only one way that does. */
+export const STORE_STUCK_MESSAGE =
+  'This phone’s safe store has not answered for a while. Nothing was changed. Restart the phone first. If it still says this, clear Veil’s data in the phone’s settings and sign in with your passkey again. That removes every key kept here: money that only a key on this phone can move is lost with it.';
+
+const STUCK_AFTER = { times: 3, ms: 60_000 };
+/** For each key that could not be read: how many times in a row, and since when. */
+const unread = new Map<string, { times: number; since: number }>();
+
+/** What is stored under `key`, or null when nothing is. Rejects, with a sentence, when the keychain cannot be read. */
+export async function readSecureItem(key: string): Promise<string | null> {
+  try {
+    const value = await readWithRetries(key);
+    unread.delete(key);
+    return value;
+  } catch (error) {
+    console.warn(`[storage] failed to read "${key}" after retries`, error);
+    const before = unread.get(key);
+    const now = { times: (before?.times ?? 0) + 1, since: before?.since ?? Date.now() };
+    unread.set(key, now);
+    throw new Error(now.times >= STUCK_AFTER.times && Date.now() - now.since >= STUCK_AFTER.ms ? STORE_STUCK_MESSAGE : STORE_UNREAD_MESSAGE);
+  }
 }
 
 /** Persist a string to the keychain. Errors propagate to the caller. */

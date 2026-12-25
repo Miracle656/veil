@@ -34,19 +34,17 @@ export const VOICE_DOES: readonly VoiceFact[] = [
   {
     key: 'balance',
     claim: 'Read your balance out loud',
-    detail:
-      'Through the same balance path the dashboard uses, and only when you have not hidden amounts.',
+    detail: 'The figure you see on Home, and only while your amounts are not hidden.',
   },
   {
     key: 'price',
-    claim: 'Read the price of an asset',
-    detail: 'XLM today, through the same price path the token screen uses.',
+    claim: 'Read what one XLM is worth',
+    detail: 'The price you see on the page of the coin.',
   },
   {
     key: 'open',
-    claim: 'Open a read-only screen',
-    detail:
-      'A launcher shortcut or an assistant phrase can open your dashboard or a token page. It cannot choose what the screen shows.',
+    claim: 'Open Home or a coin',
+    detail: 'By a phrase or a shortcut. It cannot choose what the page shows, and it cannot press anything there.',
   },
 ];
 
@@ -55,25 +53,22 @@ export const VOICE_NEVER_DOES: readonly VoiceFact[] = [
   {
     key: 'sign',
     claim: 'Voice never signs anything',
-    detail:
-      'No intent may reach the transaction signer, and a test fails if one ever can.',
+    detail: 'The part of Veil that signs cannot be reached by a voice.',
   },
   {
     key: 'keys',
-    claim: 'Voice never holds or reads key material',
-    detail:
-      'No seed, passkey credential, private key or fee-payer secret is reachable from the voice path.',
+    claim: 'Voice never sees a key',
+    detail: 'Your passkey and the keys on this phone are out of its reach.',
   },
   {
     key: 'authorise',
-    claim: 'Voice never authorises a payment',
-    detail:
-      'Anyone in the room can say the words, and voices are cloned, so the words cannot be the approval. Money moves only after the on-device passkey ceremony below.',
+    claim: 'Voice never approves a payment',
+    detail: 'Anybody in the room can say the words, and a voice can be copied. So the words are never the approval.',
   },
   {
     key: 'write',
-    claim: 'Voice never writes to the network',
-    detail: 'Everything the assistant can do reads. Nothing it runs submits a transaction.',
+    claim: 'Voice never sends anything',
+    detail: 'It can only read.',
   },
 ];
 
@@ -83,15 +78,15 @@ export const VOICE_NEVER_DOES: readonly VoiceFact[] = [
  * read-only rather than a limitation to apologise for.
  */
 export const VOICE_AUTHORISATION: readonly string[] = [
-  'You approve the payment on this device, with your fingerprint, face or device PIN.',
-  'That gesture produces a WebAuthn passkey assertion.',
-  'Your wallet contract verifies the assertion on-chain (__check_auth) before any value moves.',
-  'Nothing spoken, and nobody speaking, can produce that assertion.',
+  'You see the payment on this phone and approve it with your passkey: your face, your finger or your PIN.',
+  'Your passkey signs that one payment.',
+  'Your wallet checks the signature on Stellar before any money moves.',
+  'Nothing that is said, and nobody who says it, can make that signature.',
 ];
 
 /**
- * Platform constraints, each carrying the date it was verified. These are the
- * facts a contributor needs before designing anything that moves money by
+ * Platform constraints, each carrying the date it was verified. They are for the people who
+ * build Veil and not on the screen. These are the facts a contributor needs before designing anything that moves money by
  * voice, and the reason this surface ships read-only.
  */
 export const VOICE_PLATFORM_CONSTRAINTS: readonly VoiceFact[] = [

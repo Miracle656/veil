@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { SecureKey, getSecureItem, setSecureItem, deleteSecureItem } from './storage';
+import { SecureKey, STORE_UNREAD_MESSAGE, getSecureItem, hasSecureItem, readSecureItem, setSecureItem, deleteSecureItem } from './storage';
 import { getNetworkName, hydrateNetwork } from './network';
 import { clearSppDatabase } from './privacy/storage';
 // Wallet-derived AsyncStorage keys, imported from the module that owns each one
@@ -18,6 +18,7 @@ import { OFFRAMP_ACTIVE_ORDER_KEY, OFFRAMP_DEPOSIT_ADDRESSES_KEY } from './offra
 import { FEE_PAYER_SOURCE_KEY } from './feePayerSource';
 import { clearSavedRecipients } from './savedRecipients';
 import { NAIRA_ORDERS_KEY } from './nairaOrders';
+import { forgetDefiNotes } from '../services/forget';
 
 /**
  * Thin, typed accessors for the wallet identifiers the app keeps on the device.
@@ -43,6 +44,26 @@ async function key(base: SecureKey): Promise<string> {
 /** Deployed wallet contract address (`C...`), or null when not yet created. */
 export async function getWalletAddress(): Promise<string | null> {
   return getSecureItem(await key(SecureKey.walletAddress));
+}
+
+/** The same for whoever decides by it: rejects, with a sentence, when the secure store cannot be read. Null means that there is none. */
+export async function readWalletAddress(): Promise<string | null> {
+  return readSecureItem(await key(SecureKey.walletAddress));
+}
+
+/**
+ * Whether this phone holds a wallet on either network.
+ *
+ * The app lock asks this instead of {@link getWalletAddress}: the other
+ * network's wallet is one press away, so it counts too. Rejects when the secure
+ * store cannot be read, so the caller decides what "not known" means.
+ */
+export async function hasStoredWallet(): Promise<boolean> {
+  const found = await Promise.all([
+    hasSecureItem(SecureKey.walletAddress),
+    hasSecureItem(`${SecureKey.walletAddress}_mainnet`),
+  ]);
+  return found.some(Boolean);
 }
 
 export async function setWalletAddress(address: string): Promise<void> {
@@ -79,13 +100,16 @@ export async function setPasskeyPublicKey(publicKey: string): Promise<void> {
  *
  * One helper rather than the same three reads inlined per caller, so a screen
  * cannot drift into checking a weaker condition than the spend path enforces.
+ *
+ * Rejects, with a sentence, when the secure store cannot be read: somebody who
+ * is told "no wallet" may make another one over the one they have.
  */
 export async function hasUsableWallet(): Promise<boolean> {
   const [address, keyId, publicKey, signerSecret] = await Promise.all([
-    getWalletAddress().catch(() => null),
-    getPasskeyId().catch(() => null),
-    getPasskeyPublicKey().catch(() => null),
-    getSignerSecret().catch(() => null),
+    readSecureItem(await key(SecureKey.walletAddress)),
+    readSecureItem(await key(SecureKey.passkeyId)),
+    readSecureItem(await key(SecureKey.passkeyPublicKey)),
+    readSecureItem(await key(SecureKey.signerSecret)),
   ]);
   if (!address) return false;
   // Either a complete passkey credential, or a keypair-mode signer.
@@ -107,23 +131,42 @@ export async function getSignerSecret(): Promise<string | null> {
   return getSecureItem(await key(SecureKey.signerSecret));
 }
 
+/** The same for whoever decides by it: rejects, with a sentence, when the secure store cannot be read. Null means that there is none. */
+export async function readSignerSecret(): Promise<string | null> {
+  return readSecureItem(await key(SecureKey.signerSecret));
+}
+
+/**
+ * Give this wallet its spending key. A key that was there before is kept first
+ * ({@link retireFeePayerSecret}), and when that fails, or when it cannot be read
+ * whether there was one, nothing changes: await this before writing anything else
+ * about the new wallet.
+ */
 export async function setSignerSecret(secret: string): Promise<void> {
+  const before = await readSignerSecret();
+  if (before && before !== secret) await retireFeePayerSecret(before);
   return setSecureItem(await key(SecureKey.signerSecret), secret);
 }
 
 /** How many retired secrets are kept. Far more than a wallet should ever need. */
 const MAX_RETIRED_FEE_PAYERS = 12;
 
-/** Secrets of spending accounts this wallet has moved off, oldest first. */
+/**
+ * Secrets of spending accounts this wallet has moved off, oldest first. Rejects when
+ * they cannot be read or understood: taken for none, the next one kept would write
+ * over them, and some have no other copy.
+ */
 export async function getRetiredFeePayerSecrets(): Promise<string[]> {
-  const raw = await getSecureItem(await key(SecureKey.retiredFeePayers));
+  const raw = await readSecureItem(await key(SecureKey.retiredFeePayers));
   if (!raw) return [];
+  let parsed: unknown = null;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : [];
+    parsed = JSON.parse(raw);
   } catch {
-    return [];
+    // Said below.
   }
+  if (!Array.isArray(parsed)) throw new Error(STORE_UNREAD_MESSAGE);
+  return parsed.filter((s): s is string => typeof s === 'string');
 }
 
 /**
@@ -134,8 +177,8 @@ export async function getRetiredFeePayerSecrets(): Promise<string[]> {
  * sent to it afterwards, could never be reached again. The old account always
  * keeps at least its reserve, so there is always something to lose.
  *
- * Call this BEFORE `setSignerSecret` with the new key, and do not switch if it
- * throws: the write is the safety net, so a switch without it is the old bug.
+ * {@link setSignerSecret} calls it before it writes a new key, and does not
+ * switch when it throws.
  */
 export async function retireFeePayerSecret(secret: string): Promise<void> {
   const existing = await getRetiredFeePayerSecrets();
@@ -253,6 +296,7 @@ export async function clearWalletStore(): Promise<void> {
     key(SecureKey.signerSecret).then(deleteSecureItem),
     key(SecureKey.additionalSigners).then(deleteSecureItem),
     key(SecureKey.retiredFeePayers).then(deleteSecureItem),
+    key(SecureKey.sentLink).then(deleteSecureItem),
     ...SDK_KEYS.map((k) => AsyncStorage.removeItem(`${k}${suffix}`)),
     // Clear SPP state when the wallet is removed.
     walletAddress ? clearSppDatabase(walletAddress) : Promise.resolve(),
@@ -261,6 +305,8 @@ export async function clearWalletStore(): Promise<void> {
     // list is ever read here.
     clearSavedRecipients(walletAddress),
   ]);
+  // Deposit addresses, and transfers from other chains, of this network.
+  forgetDefiNotes();
 }
 
 /**

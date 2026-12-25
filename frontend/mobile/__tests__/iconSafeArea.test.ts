@@ -126,11 +126,13 @@ describe('icon and splash artwork survives its platform mask', () => {
   const ADAPTIVE = 66 / 108 / 2;
 
   it.each([
-    ['splash-icon-light.png', CIRCLE],
-    ['splash-icon-dark.png', CIRCLE],
-    ['notification-icon.png', CIRCLE],
-  ])('%s fits inside its circular mask', (file, safe) => {
-    expect(contentRadius(readPng(file), painted)).toBeLessThanOrEqual(safe);
+    // Opaque, so its mark is measured against the #0F0F0F it lies on.
+    ['splash-icon.png', CIRCLE, (r: number) => r > 0x1c],
+    ['notification-icon.png', CIRCLE, painted],
+  ])('%s fits inside its circular mask', (file, safe, visible) => {
+    const radius = contentRadius(readPng(file), visible);
+    expect(radius).toBeGreaterThan(0.25);
+    expect(radius).toBeLessThanOrEqual(safe);
   });
 
   it.each([['android-icon-foreground.png'], ['android-icon-monochrome.png']])(

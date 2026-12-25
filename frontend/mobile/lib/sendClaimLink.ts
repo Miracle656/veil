@@ -10,7 +10,9 @@
  * share surface states plainly: "Anyone with this link can claim it."
  *
  * Security invariant: the bearer secret (and the full `#s=` URL containing it)
- * is NEVER persisted to `AsyncStorage` or any disk store. `AsyncStorage` keeps
+ * is NEVER persisted to `AsyncStorage` or any plain store. Whoever creates a link
+ * is given it just before it is sent (`onSending`), and keeps it in the phone's
+ * secure store until the link was shared (services/moneyLink.ts). `AsyncStorage` keeps
  * only non-secret public metadata (`balanceId`, `amount`, `assetCode`,
  * `assetIssuer`, `expiresAt`, `createdAt`, `network`, `note`,
  * `ephemeralAddress`, `reclaimedBySender`).
@@ -43,7 +45,10 @@ import {
 import { inclusionFee } from './fees';
 import { horizonErrorMessage } from './horizonError';
 import { getNetwork, getNetworkName, type VeilNetworkName } from './network';
+import { buildInTime, networkNow } from './networkTime';
 import type { WalletSigner } from './sendPayment';
+import { submitClassic } from '../shared/lib/submitClassic';
+import { applyTxDeadline } from '../shared/lib/txValidity';
 
 /** Refundable base reserve locked by a 2-claimant Stellar claimable balance (2 * 0.5 XLM). */
 export const CLAIM_LINK_RESERVE_STROOPS = CLAIMABLE_BALANCE_RESERVE_STROOPS;
@@ -60,14 +65,14 @@ export const BEARER_LINK_WARNING = 'Anyone with this link can claim it.';
  * this device's spending key.
  */
 export const RECLAIM_DEVICE_KEY_WARNING =
-  'Only this device\u2019s spending key can reclaim an expired link — uninstalling Veil without a backup can lose access to unclaimed funds.';
+  'Only the spending key on this phone can take it back. Uninstalling Veil without a way back in can lose the money nobody took.';
 
 /**
  * Plain share-screen warning that Veil does not save the bearer secret, so
  * leaving without copying or sharing locks the funds until expiry.
  */
 export const ONE_TIME_SHARE_WARNING =
-  'Copy or share this link before leaving this screen. Veil does not store the link secret, so if you leave without saving it you cannot get the link back and the funds wait until expiry.';
+  'Copy or share the link before you leave this page. Veil does not keep it. Afterwards you cannot get the link back, and the money waits until its time is over.';
 
 const CREATED_LINKS_STORAGE_PREFIX = 'veil_created_claim_links_v1:';
 
@@ -134,6 +139,8 @@ export type CreateSenderClaimLinkInput = {
   note?: string;
   expirySeconds?: number;
   nowUnix?: number;
+  /** Given the link with its key just before it is sent. When this fails, it is not sent. `until`: the last moment it can go through, in Unix seconds. */
+  onSending?: (made: CreatedSenderClaimLink, until: number) => Promise<void>;
 };
 
 export type CreatedSenderClaimLink = StoredSenderLinkMeta & {
@@ -417,6 +424,9 @@ async function saveStoredLink(senderAddress: string, meta: StoredSenderLinkMeta)
   );
 }
 
+/** Puts a link among those this phone made, without its key. */
+export const keepCreatedLink = (senderAddress: string, made: CreatedSenderClaimLink): Promise<void> => saveStoredLink(senderAddress, made);
+
 export async function markSenderLinkReclaimed(
   senderAddress: string,
   balanceId: string,
@@ -430,12 +440,6 @@ export async function markSenderLinkReclaimed(
   } catch {
     // Non-fatal local hint update.
   }
-}
-
-function extractBalanceIdFromSubmit(result: unknown): string | null {
-  const direct = (result as { balance_id?: unknown })?.balance_id;
-  if (typeof direct === 'string' && direct.length > 0) return direct;
-  return null;
 }
 
 /**
@@ -499,11 +503,17 @@ async function executeCreateSenderClaimLink(
     throw new Error('Choose a valid link expiry duration.');
   }
 
-  const nowUnix = input.nowUnix ?? Math.floor(Date.now() / 1000);
-  const expiresAt = nowUnix + Math.floor(expirySeconds);
   const cleanNote = input.note?.trim() ? input.note.trim() : null;
   const feeStr = inclusionFee();
   const cost = estimateClaimLinkCost(cleanAmount, assetCode, feeStr);
+
+  const net = getNetwork();
+  const server = new Horizon.Server(net.horizonUrl);
+  const account = await server.loadAccount(input.signer.publicKey);
+
+  // By the network's clock: this phone's own can be wrong, and the link would run out at another time than was said.
+  const nowUnix = input.nowUnix ?? (await networkNow(server));
+  const expiresAt = nowUnix + Math.floor(expirySeconds);
 
   const ephemeral = Keypair.random();
   const claimants = [
@@ -514,11 +524,7 @@ async function executeCreateSenderClaimLink(
     ),
   ];
 
-  const net = getNetwork();
-  const server = new Horizon.Server(net.horizonUrl);
-  const account = await server.loadAccount(input.signer.publicKey);
-
-  const tx = new TransactionBuilder(account, {
+  const builder = new TransactionBuilder(account, {
     fee: feeStr,
     networkPassphrase: net.networkPassphrase,
   })
@@ -528,50 +534,15 @@ async function executeCreateSenderClaimLink(
         amount: cleanAmount,
         claimants,
       }),
-    )
-    .setTimeout(60)
-    .build();
+    );
+  await applyTxDeadline(builder, server);
+  const tx = builder.build();
 
   input.signer.sign(tx);
 
-  let submitRes: Horizon.HorizonApi.SubmitTransactionResponse;
-  try {
-    submitRes = await server.submitTransaction(tx);
-  } catch (err) {
-    const data = (err as { response?: { data?: unknown } })?.response?.data;
-    const readable = horizonErrorMessage(data);
-    throw new Error(readable || (err instanceof Error ? err.message : 'Could not create claim link.'));
-  }
-
-  let balanceId =
-    extractBalanceIdFromSubmit(submitRes) ??
-    (typeof tx.getClaimableBalanceId === 'function' ? tx.getClaimableBalanceId(0) : null);
-  if (!balanceId) {
-    const cbPage = await (
-      server as unknown as {
-        claimableBalances: () => {
-          claimant: (addr: string) => {
-            limit: (n: number) => {
-              order: (dir: 'asc' | 'desc') => {
-                call: () => Promise<{ records?: { id?: string }[] }>;
-              };
-            };
-          };
-        };
-      }
-    )
-      .claimableBalances()
-      .claimant(ephemeral.publicKey())
-      .limit(1)
-      .order('desc')
-      .call();
-    balanceId = cbPage?.records?.[0]?.id ?? null;
-  }
-
-  if (!balanceId) {
-    throw new Error('Claimable balance was submitted, but Horizon did not return its balance ID.');
-  }
-
+  // Known before it is sent, so that a lost answer loses neither the link nor its key.
+  const hash = tx.hash().toString('hex');
+  const balanceId = tx.getClaimableBalanceId(0);
   const claimUrl = buildVerifiedClaimUrl({
     balanceId,
     ephemeralSecret: ephemeral.secret(),
@@ -595,14 +566,12 @@ async function executeCreateSenderClaimLink(
     ephemeralAddress: ephemeral.publicKey(),
   };
 
-  await saveStoredLink(input.signer.publicKey, meta);
-
-  return {
-    ...meta,
-    claimUrl,
-    txHash: submitRes.hash,
-    cost,
-  };
+  const made: CreatedSenderClaimLink = { ...meta, claimUrl, txHash: hash, cost };
+  await input.onSending?.(made, Number(tx.timeBounds!.maxTime));
+  await submitClassic(server, tx);
+  // It is made: a list that cannot be written is no reason to say that it was not.
+  await saveStoredLink(input.signer.publicKey, meta).catch(() => undefined);
+  return made;
 }
 
 /**
@@ -725,13 +694,14 @@ export async function ensureClassicTrustlineForClaimLink(
   );
   if (exists) return;
 
-  const tx = new TransactionBuilder(account, {
+  const tx = await buildInTime(
+    new TransactionBuilder(account, {
     fee: inclusionFee(),
     networkPassphrase: net.networkPassphrase,
   })
-    .addOperation(Operation.changeTrust({ asset: new Asset(asset.code, asset.issuer) }))
-    .setTimeout(60)
-    .build();
+    .addOperation(Operation.changeTrust({ asset: new Asset(asset.code, asset.issuer) })),
+    server,
+  );
   signer.sign(tx);
   await server.submitTransaction(tx);
 }
@@ -878,7 +848,7 @@ async function sweepFundedEphemeralIntoRecipient(params: {
     }),
   );
 
-  const tx = builder.setTimeout(60).build();
+  const tx = await buildInTime(builder, server);
   signer.sign(tx);
   tx.sign(ephemeralKeypair);
   const res = await server.submitTransaction(tx);
@@ -991,7 +961,8 @@ async function submitReserveReleaseMerge(params: {
       await waitForNextLedger(server, waitAfterLedger);
     }
     const refreshedRecipient = await server.loadAccount(signer.publicKey);
-    const mergeTx = new TransactionBuilder(refreshedRecipient, {
+    const mergeTx = await buildInTime(
+    new TransactionBuilder(refreshedRecipient, {
       fee: feeStr,
       networkPassphrase,
     })
@@ -1000,9 +971,9 @@ async function submitReserveReleaseMerge(params: {
           destination: signer.publicKey,
           source: ephPub,
         }),
-      )
-      .setTimeout(60)
-      .build();
+      ),
+    server,
+  );
     signer.sign(mergeTx);
     mergeTx.sign(ephemeralKeypair);
     const mergeRes = await server.submitTransaction(mergeTx);
@@ -1265,7 +1236,7 @@ export async function claimLinkWithSpendingAccount(params: {
     );
   }
 
-  const claimTx = claimBuilder.setTimeout(60).build();
+  const claimTx = await buildInTime(claimBuilder, server);
   params.signer.sign(claimTx);
   claimTx.sign(ephemeralKeypair);
 

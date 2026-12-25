@@ -154,11 +154,16 @@ export function isNetworkAvailable(name: VeilNetworkName): boolean {
   return NETWORKS.mainnet.rpcUrl.length > 0
 }
 
+/** Said when that did not work: the choice lives in this browser's storage. */
+export const NETWORK_NOT_KEPT_MESSAGE =
+  'This browser did not let Veil keep the change. Let this site store data, then try again.'
+
 /**
- * Switch networks and reload. Returns false when the switch was refused
- * (unknown name, or the target network has no reachable RPC).
+ * Switch networks and load the page again, or `page`, a path of this app, in
+ * its place. Returns false when the switch was refused (unknown name, or the
+ * target network has no reachable RPC).
  */
-export function setActiveNetwork(name: VeilNetworkName): boolean {
+export function setActiveNetwork(name: VeilNetworkName, page?: string): boolean {
   if (typeof window === 'undefined') return false
   if (name !== 'testnet' && name !== 'mainnet') return false
   if (!isNetworkAvailable(name)) return false
@@ -186,11 +191,16 @@ export function setActiveNetwork(name: VeilNetworkName): boolean {
     // Drop the CURRENT network's session address (activeNetworkName is still the
     // network we're leaving here), so its slot isn't misread after the reload.
     window.sessionStorage.removeItem(namespaceKey('invisible_wallet_address'))
+    // And the key of its 12 words, which signs without asking (lib/phraseSigner.ts):
+    // unlocking on the way back asks such a wallet for nothing.
+    window.sessionStorage.removeItem(namespaceKey('invisible_wallet_recovery_private_key'))
   } catch {
     // Session storage unavailable; the reload below still applies the switch.
   }
 
-  window.location.reload()
+  // In its place, so that Back never brings up a page still on the other network.
+  if (page) window.location.replace(page)
+  else window.location.reload()
   return true
 }
 
@@ -201,6 +211,17 @@ export const walletConfig: WalletConfig = {
   // Namespace the SDK's own credential reads/writes per network, so switching or
   // resetting one network cannot touch the other's wallet — see walletStorage.ts.
   storage: namespacedStorageAdapter,
+  // For a wallet that came back with its 12 words and has no passkey here
+  // (PHRASE_KEY_ID in lib/feePayer.ts). lib/phraseSigner.ts reads this file, so
+  // it is loaded when it is needed. Any other wallet gets null at once.
+  signerWithoutPasskey: () =>
+    namespacedStorageAdapter.getItem('invisible_wallet_key_id') === 'recovery'
+      ? async (payload) => {
+          const sign = (await import('./phraseSigner')).phraseSigner()
+          if (!sign) throw new Error('Another wallet was opened in this browser. Reload this page and try again.')
+          return sign(payload)
+        }
+      : null,
   // Explicit rpId and origin allow native (Expo / React Native) builds to
   // provide the relying-party id and origin via environment variables.
   // When unset, the SDK falls back to window.location.hostname / origin.

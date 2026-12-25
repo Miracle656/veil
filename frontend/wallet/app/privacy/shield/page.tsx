@@ -67,22 +67,22 @@ export default function ShieldPage() {
             type="button"
             onClick={() => router.push('/dashboard')}
             aria-label="Back to dashboard"
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', padding: 0 }}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg)', display: 'flex', padding: 0 }}
           >
             <ChevronLeft size={22} strokeWidth={1.75} />
           </button>
-          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.375rem', color: 'var(--off-white)' }}>
+          <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', color: 'var(--fg)' }}>
             Shield into private balance
           </h1>
         </div>
 
         {step === 'amount' && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.5)', letterSpacing: '0.06em', fontFamily: 'Anton, Impact, sans-serif' }}>
-              DEPOSIT
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', fontWeight: 500 }}>
+              Deposit
             </p>
 
-            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: 'rgba(246,247,248,0.8)' }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: 'var(--fg)' }}>
               Amount in XLM
               <input
                 aria-label="Shield amount"
@@ -91,18 +91,18 @@ export default function ShieldPage() {
                 inputMode="decimal"
                 placeholder="1.0"
                 style={{
-                  background: 'rgba(255,255,255,0.02)',
-                  border: '1px solid var(--border-dim)',
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
                   borderRadius: 12,
                   padding: '0.9rem 0.95rem',
-                  color: 'var(--off-white)',
+                  color: 'var(--fg)',
                   fontSize: '1rem',
                 }}
               />
             </label>
 
-            <div className="card" style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border-dim)', padding: '0.85rem 1rem' }}>
-              <p style={{ color: 'rgba(246,247,248,0.7)', fontSize: '0.8125rem', lineHeight: 1.6 }}>
+            <div className="card" style={{ background: 'var(--card)', border: '1px solid var(--line)', padding: '0.85rem 1rem' }}>
+              <p style={{ color: 'var(--muted)', fontSize: '0.8125rem', lineHeight: 1.6 }}>
                 This deposit is public on chain. The private part starts after the note is created inside the pool.
               </p>
             </div>
@@ -121,23 +121,23 @@ export default function ShieldPage() {
 
         {step === 'review' && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em', fontSize: '0.75rem', color: 'rgba(246,247,248,0.5)' }}>
-              REVIEW
+            <p style={{ fontWeight: 500, fontSize: '0.8125rem', color: 'var(--muted)' }}>
+              Review
             </p>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ color: 'rgba(246,247,248,0.6)' }}>Amount</span>
-              <strong style={{ color: 'var(--off-white)' }}>{amount} XLM</strong>
+              <span style={{ color: 'var(--muted)' }}>Amount</span>
+              <strong style={{ color: 'var(--fg)' }}>{amount} XLM</strong>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ color: 'rgba(246,247,248,0.6)' }}>Payment source</span>
-              <strong style={{ color: 'var(--off-white)' }}>Spending account</strong>
+              <span style={{ color: 'var(--muted)' }}>Payment source</span>
+              <strong style={{ color: 'var(--fg)' }}>Spending account</strong>
             </div>
 
-            <div style={{ padding: '1rem', borderRadius: 12, border: '1px solid var(--border-dim)', background: 'rgba(255,255,255,0.02)' }}>
-              <p style={{ fontWeight: 600, color: 'var(--off-white)', marginBottom: '0.5rem' }}>What stays public</p>
-              <p style={{ color: 'rgba(246,247,248,0.72)', lineHeight: 1.6 }}>
+            <div style={{ padding: '1rem', borderRadius: 12, border: '1px solid var(--line)', background: 'var(--card)' }}>
+              <p style={{ fontWeight: 600, color: 'var(--fg)', marginBottom: '0.5rem' }}>What stays public</p>
+              <p style={{ color: 'var(--muted)', lineHeight: 1.6 }}>
                 The deposit itself is visible on chain. The public transaction proves the move into the pool; later pool activity is private.
               </p>
             </div>
@@ -156,10 +156,10 @@ export default function ShieldPage() {
         {step === 'proving' && (
           <div className="card" style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'center' }}>
             <div className="spinner spinner-light" />
-            <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.125rem', color: 'var(--off-white)' }}>
+            <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.125rem', color: 'var(--fg)' }}>
               Proving…
             </p>
-            <p style={{ color: 'rgba(246,247,248,0.6)', lineHeight: 1.6, maxWidth: 320 }}>
+            <p style={{ color: 'var(--muted)', lineHeight: 1.6, maxWidth: 320 }}>
               {proofState}
             </p>
           </div>
@@ -167,10 +167,10 @@ export default function ShieldPage() {
 
         {step === 'complete' && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.2rem', color: 'var(--off-white)' }}>
+            <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.2rem', color: 'var(--fg)' }}>
               Deposit created
             </p>
-            <p style={{ color: 'rgba(246,247,248,0.7)', lineHeight: 1.6 }}>
+            <p style={{ color: 'var(--muted)', lineHeight: 1.6 }}>
               The public ledger shows the deposit, and the private balance inside the pool is now syncing.
             </p>
             {txHash && (
@@ -186,10 +186,10 @@ export default function ShieldPage() {
 
         {step === 'error' && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '1.2rem', color: 'var(--off-white)' }}>
+            <p style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.2rem', color: 'var(--fg)' }}>
               Shield failed
             </p>
-            <p style={{ color: 'rgba(246,247,248,0.75)', lineHeight: 1.6 }}>{error || 'Privacy proof could not be completed.'}</p>
+            <p style={{ color: 'var(--muted)', lineHeight: 1.6 }}>{error || 'Privacy proof could not be completed.'}</p>
             <button type="button" className="btn-gold" onClick={() => setStep('amount')} style={{ width: '100%' }}>
               Try again
             </button>

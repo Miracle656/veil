@@ -29,7 +29,7 @@ const REPO_ROOT = resolve(__dirname, '../../../..');
 const DOCS_PAGE = resolve(REPO_ROOT, 'frontend/docs/pages/voice.mdx');
 const DOCS_META = resolve(REPO_ROOT, 'frontend/docs/pages/_meta.ts');
 const DOCS_SITEMAP = resolve(REPO_ROOT, 'frontend/docs/public/sitemap.xml');
-const SETTINGS_SCREEN = resolve(REPO_ROOT, 'frontend/mobile/app/(tabs)/settings.tsx');
+const SETTINGS_SCREEN = resolve(REPO_ROOT, 'frontend/mobile/app/settings/about.tsx');
 const VOICE_SCREEN = resolve(REPO_ROOT, 'frontend/mobile/app/settings/voice.tsx');
 
 const ALL_FACTS: readonly VoiceFact[] = [
@@ -66,8 +66,8 @@ describe('the boundary facts', () => {
   it('names the passkey ceremony as what does authorise a payment', () => {
     const steps = VOICE_AUTHORISATION.join(' \n ');
     expect(steps).toMatch(/passkey/i);
-    expect(steps).toMatch(/__check_auth/);
-    expect(steps).toMatch(/device/i);
+    expect(steps).toMatch(/your wallet checks the signature on Stellar/i);
+    expect(steps).toMatch(/this phone/i);
   });
 
   it('records the organization-enrolment and regulated-field constraints', () => {

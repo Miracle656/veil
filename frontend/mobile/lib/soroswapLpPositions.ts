@@ -6,6 +6,7 @@ import { ASSET_REGISTRY, getAssetIssuer } from './assets';
 import { fetchPrice, usdValue } from './fetchPrice';
 import { getNetwork } from './network';
 import { simulateRead } from './contractInvoke';
+import { pairsByNumber, sharesIn } from './soroswapLedger';
 
 // These are the deployed Soroswap factories in soroswap/core's public
 // mainnet.contracts.json and testnet.contracts.json. Pairs are discovered from
@@ -333,7 +334,11 @@ async function loadFactoryPairIds(
 
     let failedCount = 0;
     let firstError: unknown = null;
+    // Two hundred at a time. Whichever is missing there is asked of the factory.
+    const known = missingIndices.length > 0 ? await pairsByNumber(factoryId, missingIndices) : new Map<number, string>();
     const fetched = await mapInBatches(missingIndices, async (index) => {
+      const there = known.get(index);
+      if (there) return there;
       try {
         const pairId = await requiredRead(factoryId, 'all_pairs', [
           nativeToScVal(index, { type: 'u32' }),
@@ -431,7 +436,9 @@ export async function loadSoroswapLpPositions(
     let balanceFailedCount = 0;
     let firstBalanceError: unknown = null;
 
-    const balances = await mapInBatches(pairIds, async (pairId) => {
+    const shares = await sharesIn(pairIds, owners);
+    if (shares) balanceSucceededCount = pairIds.length;
+    const balances = shares ? pairIds.map((pairId, i) => ({ pairId, balance: shares[i] })) : await mapInBatches(pairIds, async (pairId) => {
       try {
         const ownerBalances = await Promise.all(
           owners.map((owner) =>
@@ -498,4 +505,22 @@ export async function loadSoroswapLpPositions(
   } finally {
     inFlightPositions.delete(cacheKey);
   }
+}
+
+/**
+ * Whether `owner` has a share in any of Soroswap's pools now. Rejects unless every pool
+ * was looked at, because the answer decides whether an account may be left.
+ */
+export async function holdsSoroswapShares(owner: string): Promise<boolean> {
+  const { name } = getNetwork();
+  const factoryId = FACTORY_IDS[name];
+  const pairIds = await loadFactoryPairIds(name, factoryId, true);
+  const count = integer(await requiredRead(factoryId, 'all_pairs_length'), factoryId, 'all_pairs_length');
+  if (BigInt(pairIds.length) < count) throw readError(factoryId, 'all_pairs');
+  const shares =
+    (await sharesIn(pairIds, [owner])) ??
+    (await mapInBatches(pairIds, async (pairId) =>
+      integer(await requiredRead(pairId, 'balance', [nativeToScVal(owner, { type: 'address' })]), pairId, 'balance')
+    ));
+  return shares.some((share) => share > 0n);
 }

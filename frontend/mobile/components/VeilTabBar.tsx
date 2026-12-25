@@ -1,213 +1,111 @@
-import { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useSyncExternalStore } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 
-import { useTheme } from '../hooks/useTheme';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
-import {
-  AgentIcon,
-  SettingsIcon,
-  PlusIcon,
-  WalletIcon,
-  YieldIcon,
-  type IconProps,
-} from './icons';
-import { MoreActionsSheet } from './MoreActionsSheet';
-import { PressableScale } from './ui/PressableScale';
+import { useNetwork } from '../hooks/useNetwork';
+import { getWalletMode, subscribeToWalletMode } from '../lib/walletMode';
+import { TAB_BAR } from '../theme/measures';
+import { homeBar } from './home/paint';
+import { Icon, LAYER, On, Press, useInFront, useLowest, useMeasures, useRolesOf, Words, type GroundName, type IconName } from './kit';
 
-type TabMeta = { label: string; Icon: (p: IconProps) => React.JSX.Element };
-
-const META: Record<string, TabMeta> = {
-  // "Wallet", not "Home" — the tab is the user's money, not a landing page.
-  dashboard: { label: 'Wallet', Icon: WalletIcon },
-  earn: { label: 'Earn', Icon: YieldIcon },
-  agent: { label: 'Agent', Icon: AgentIcon },
-  settings: { label: 'Settings', Icon: SettingsIcon },
-};
+/** The four places of the app, in order. What is pushed over them has no bar. */
+const PLACES: readonly { route: string; name: string; icon: IconName; on: GroundName }[] = [
+  { route: 'dashboard', name: 'Home', icon: 'home', on: 'page' },
+  { route: 'services', name: 'Services', icon: 'services', on: 'sand' },
+  { route: 'activity', name: 'Activity', icon: 'activity', on: 'page' },
+  { route: 'agent', name: 'Agent', icon: 'agent', on: 'lilac' },
+];
+/** Addresses of the tabs that are not places: they lead somewhere else by themselves. */
+const WITHOUT = ['earn', 'prover-spike'];
 
 /**
- * The floating tab bar: a single rounded pill of five evenly-weighted tabs,
- * following the Iconly crypto-nav reference.
- *
- * It replaced a version with a raised gold FAB for Swap in the middle. The FAB
- * gave Swap the visual weight of the app's primary action, which it isn't —
- * sending and receiving are — and it forced 34px of dead space above the bar to
- * make room for the circle. Flat tabs read as what they are: five places to go.
- *
- * Active state is colour and weight, not a shape change: accent icon at a
- * heavier stroke with a semibold label, against muted thin-stroke labels. That
- * keeps every tab the same size, so nothing shifts as you move between them.
- *
- * Rendered as the expo-router Tabs `tabBar`, so Wallet/Earn/Agent/Settings are
- * real tab screens with their state preserved, while Swap pushes over them.
- * Order is fixed here rather than taken from `state.routes`, so Swap always
- * lands dead centre regardless of registration order.
+ * The bar at the bottom. It has the colour of the block it stands on, so on Home it
+ * turns gold as the yellow comes, and ink when the last card stands on it. While a
+ * card is out it is below the screen. It gives way to the keyboard.
  */
-export function VeilTabBar({ state, navigation }: BottomTabBarProps) {
-  const [moreOpen, setMoreOpen] = useState(false);
-  const { colors, isDark } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  // Near-opaque so page content doesn't show through the floating bar.
-  const barBg = isDark ? 'rgba(22,22,22,0.97)' : 'rgba(246,247,248,0.97)';
-
-  const activeName = state.routes[state.index]?.name;
-
-  const renderTab = (name: string) => {
-    const meta = META[name];
-    if (!meta) return null;
-    const focused = activeName === name;
-    return (
-      <Tab
-        key={name}
-        label={meta.label}
-        Icon={meta.Icon}
-        focused={focused}
-        colors={colors}
-        styles={styles}
-        onPress={() => navigation.navigate(name)}
-      />
-    );
-  };
+export function VeilTabBar({ state, navigation }: Pick<BottomTabBarProps, 'state' | 'navigation'>) {
+  const { bottom } = useMeasures();
+  const { networkName } = useNetwork();
+  const { height: keys } = useReanimatedKeyboardAnimation();
+  const at = state.routes[state.index]?.name;
+  const home = at === 'dashboard';
+  const defi = useSyncExternalStore(subscribeToWalletMode, getWalletMode, getWalletMode) === 'defi';
+  const { k, gold, ink } = homeBar;
+  const high = TAB_BAR + bottom;
+  // Below the screen while a card is out, and out of the way of the keyboard.
+  const away = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(Math.min(high + 4, -keys.value), home ? (high + 4) * Math.min(1, k.value * 1.6) : 0) }] }));
+  const place = PLACES.find(({ route }) => route === at)?.on ?? 'page';
+  // The sand of Services is the block of what is paid in naira, which is there with real money only.
+  const on = place === 'sand' && networkName !== 'mainnet' ? 'page' : place;
+  const front = useInFront();
+  // In DeFi the last card stands there, and it is ink.
+  useLowest(!front || WITHOUT.includes(at) ? null : home && defi ? 'ink' : on, LAYER.bar);
+  if (WITHOUT.includes(at)) return null;
 
   return (
-    <>
-      <View style={styles.wrap} pointerEvents="box-none">
-        <View style={[styles.bar, { backgroundColor: barBg }]}>
-          {renderTab('dashboard')}
-          {renderTab('earn')}
-          {/* The action slot: raised, gold, and not a destination.
-
-              Swap used to sit here as though it were one of the places the app
-              goes. It is something you do — and so is browsing dApps, which was
-              buried in Settings, a page about preferences. This opens a sheet
-              holding both, and the list can grow without the bar growing.
-
-              Raised deliberately. The earlier objection to a FAB here was that
-              it gave *Swap* the weight of the app's primary action, which Swap
-              is not. A + makes no such claim: it opens a menu, and lifting it
-              is what tells you it does something rather than goes somewhere. */}
-          <PressableScale
-            onPress={() => setMoreOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel="More actions"
-            style={styles.tab}
-          >
-            <View style={styles.fab}>
-              <PlusIcon size={24} color={colors.onAccent} strokeWidth={2.6} />
-            </View>
-            <Text style={[styles.label, styles.fabLabel]} numberOfLines={1}>
-              More
-            </Text>
-          </PressableScale>
-          {renderTab('agent')}
-          {renderTab('settings')}
-        </View>
+    <Animated.View style={[styles.bar, { height: high }, away]} testID="tab-bar">
+      <Face on={on} at={at} high={high} />
+      {home ? (
+        <>
+          <Face on="gold" at={at} high={high} part={gold} />
+          <Face on="ink" at={at} high={high} part={ink} />
+        </>
+      ) : null}
+      <View style={[styles.places, { height: TAB_BAR }]} accessibilityRole="tablist">
+        {PLACES.map(({ route, name }) => (
+          <Press
+            key={route}
+            role="tab"
+            label={name}
+            state={{ selected: route === at }}
+            onPress={() => {
+              if (route !== at) navigation.navigate(route);
+            }}
+            style={styles.place}
+            testID={`tab-${route}`}
+          />
+        ))}
       </View>
-      <MoreActionsSheet visible={moreOpen} onClose={() => setMoreOpen(false)} />
-    </>
+    </Animated.View>
   );
 }
 
-function Tab({
-  label,
-  Icon,
-  focused,
-  tint,
-  colors,
-  styles,
-  onPress,
-}: {
-  label: string;
-  Icon: (p: IconProps) => React.JSX.Element;
-  focused: boolean;
-  /** Overrides the focused/unfocused colour, for the action slot. */
-  tint?: string;
-  colors: ThemeColors;
-  styles: ReturnType<typeof createStyles>;
-  onPress: () => void;
-}) {
-  const color = tint ?? (focused ? colors.accent : colors.textFaint);
+/** The bar in one colour. Home lays three over each other, and only how much is seen of each changes. */
+function Face({ on, at, high, part }: { on: GroundName; at: string; high: number; part?: SharedValue<number> }) {
+  const ground = useRolesOf(on);
+  const seen = useAnimatedStyle(() => ({ opacity: part ? part.value : 1 }));
+  const chosen = ground.dark ? ground.button : ground.text;
   return (
-    <PressableScale
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected: focused }}
-      accessibilityLabel={label}
-      style={styles.tab}
-    >
-      <Icon size={22} color={color} strokeWidth={focused ? 2 : 1.6} />
-      <Text style={[styles.label, focused && styles.labelActive, { color }]} numberOfLines={1}>
-        {label}
-      </Text>
-    </PressableScale>
+    <On on={on}>
+      <Animated.View
+        pointerEvents="none"
+        importantForAccessibility="no-hide-descendants"
+        style={[styles.face, { height: high, backgroundColor: ground.bg, borderTopColor: ground.line }, seen]}
+      >
+        {PLACES.map(({ route, name, icon }) => {
+          const here = route === at;
+          return (
+            <View key={route} style={styles.place}>
+              {here ? <View style={[styles.mark, { backgroundColor: chosen }]} /> : null}
+              <Icon name={icon} weight={here ? 2.3 : 1.7} color={here ? chosen : ground.muted} />
+              <Words as="bar" lines={1} color={here ? chosen : ground.muted} style={here && styles.here}>
+                {name}
+              </Words>
+            </View>
+          );
+        })}
+      </Animated.View>
+    </On>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    wrap: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: 0,
-      alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingBottom: 24,
-      paddingTop: 8,
-    },
-    bar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      alignSelf: 'stretch',
-      backgroundColor: colors.surfaceMd,
-      borderWidth: 1,
-      borderColor: colors.border,
-      // Fully rounded: any radius at least half the bar's height reads as a
-      // pill, and stays one as the height changes with the font scale.
-      borderRadius: 999,
-      paddingHorizontal: 8,
-      paddingVertical: 10,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.18,
-      shadowRadius: 18,
-      elevation: 10,
-    },
-    tab: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 5,
-      paddingVertical: 2,
-    },
-    label: {
-      fontFamily: fontFamily.body,
-      fontSize: 10,
-    },
-    labelActive: {
-      fontFamily: fontFamily.bodySemiBold,
-    },
-    // Lifted clear of the pill. The bar sets no overflow, so the circle breaks
-    // its top edge instead of being clipped by it.
-    fab: {
-      width: 50,
-      height: 50,
-      borderRadius: 25,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.accent,
-      marginTop: -28,
-      marginBottom: 2,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.3,
-      shadowRadius: 12,
-      elevation: 8,
-    },
-    fabLabel: {
-      fontFamily: fontFamily.bodySemiBold,
-      color: colors.accent,
-    },
-  });
+const styles = StyleSheet.create({
+  bar: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  face: { position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', paddingHorizontal: 12, borderTopWidth: 1 },
+  places: { flexDirection: 'row', paddingHorizontal: 12 },
+  place: { flex: 1, height: TAB_BAR, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  mark: { position: 'absolute', top: -1, width: 28, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 },
+  here: { fontFamily: 'Inter_600SemiBold' },
+});

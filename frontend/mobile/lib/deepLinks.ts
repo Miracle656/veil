@@ -19,6 +19,8 @@
  * query parameters, falling back to the home route for anything unrecognised.
  */
 
+import { notHereRoute } from './notInApp';
+
 /** Custom URL scheme registered by the app (kept in sync with `app.config.ts`). */
 export const DEEP_LINK_SCHEME = 'veil';
 
@@ -44,9 +46,11 @@ export const MAX_DEEP_LINK_LENGTH = 7168;
  * crafted link cannot smuggle state into a screen that never expected it.
  */
 const LINKABLE_ROUTES: Record<string, readonly string[]> = {
-  '/pay': ['to', 'amount', 'asset', 'issuer', 'memo', 'memo_type', 'msg', 'uri'],
-  '/send': ['to', 'amount', 'asset', 'issuer', 'memo', 'memo_type'],
-  '/receive': ['amount', 'asset', 'issuer'],
+  // `network`, or `n` as pay links have it: Send refuses a link for the other one.
+  '/pay': ['to', 'amount', 'asset', 'issuer', 'memo', 'memo_type', 'msg', 'network', 'n', 'uri'],
+  '/send': ['to', 'amount', 'asset', 'issuer', 'memo', 'memo_type', 'network', 'n'],
+  // `card=who` opens "Who paid?".
+  '/receive': ['amount', 'asset', 'issuer', 'card'],
   '/create-wallet': [],
   // The link the Veil Discord bot gives. The code only fills in a field: the
   // screen looks it up and the user still reads a name and approves.
@@ -56,9 +60,9 @@ const LINKABLE_ROUTES: Record<string, readonly string[]> = {
   // The `#s=` bearer secret stays strictly in process memory — never in a query string.
   '/claim': ['id', 'network', 'note'],
   // Read-only destinations for launcher shortcuts (`lib/voice/actions.ts`).
-  // Exact paths with no parameters: a link can open these screens but cannot
-  // choose what they show.
-  '/dashboard': [],
+  // `tool` opens one of the DeFi cards on Home. Home opens only a name it knows,
+  // and nothing happens there without the passkey.
+  '/dashboard': ['tool'],
   '/token/XLM': [],
 };
 
@@ -70,6 +74,14 @@ const PATH_ALIASES: Record<string, string> = {
   '/payment-request': '/pay',
   // Paths are lowercased before lookup, but asset codes are case-sensitive.
   '/token/xlm': '/token/XLM',
+};
+
+/** Pages of the website that are a card on Home in this app. The link opens the card and carries nothing else. */
+const CARDS: Record<string, string> = {
+  '/perps': '/dashboard?tool=perps',
+  '/yield': '/dashboard?tool=yield',
+  '/agent-limits': '/dashboard?tool=agent-limits',
+  '/pools': '/dashboard?tool=pools',
 };
 
 const MAX_EPHEMERAL_SECRETS_IN_MEMORY = 16;
@@ -152,6 +164,12 @@ export type DeepLinkContext = {
   initial?: boolean;
 };
 
+/** The card on Home that has taken the place of this page, or null. */
+export function cardRoute(path: string): string | null {
+  const bare = path.split(/[?#]/)[0] ?? '';
+  return Object.prototype.hasOwnProperty.call(CARDS, bare) ? CARDS[bare] : null;
+}
+
 function isAssociatedDomain(host: string): boolean {
   return (ASSOCIATED_DOMAINS as readonly string[]).includes(host.toLowerCase());
 }
@@ -205,6 +223,28 @@ function parseQuery(query: string): Array<[string, string]> {
   return pairs;
 }
 
+const CARRIED = 'hex-';
+
+/**
+ * A value of a payment request, for a parameter of a route. One with a percent sign
+ * goes as hex, so that it arrives as it was written; Send turns it back with
+ * {@link carried}.
+ */
+function carry(value: string): string {
+  if (!value.includes('%') && !value.startsWith(CARRIED)) return value;
+  return CARRIED + Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** The value that a payment request had. */
+export function carried(param: string): string {
+  const hex = param.startsWith(CARRIED) ? param.slice(CARRIED.length) : '';
+  if (!/^([0-9a-f]{2})+$/.test(hex)) return param;
+  return decodeURIComponent(hex.replace(/../g, '%$&'));
+}
+
+/** The routes that end in Send, which reads what was carried. */
+const TO_SEND = ['/pay', '/send'];
+
 function buildTarget(route: string, query: string, rename?: Record<string, string>): string {
   const allowed = LINKABLE_ROUTES[route];
   if (!allowed) return FALLBACK_ROUTE;
@@ -219,7 +259,7 @@ function buildTarget(route: string, query: string, rename?: Record<string, strin
     const trimmed = value.trim();
     if (!trimmed) continue;
     seen.add(key);
-    forwarded.push([key, trimmed]);
+    forwarded.push([key, TO_SEND.includes(route) ? carry(trimmed) : trimmed]);
   }
 
   if (forwarded.length === 0) return route;
@@ -295,7 +335,18 @@ function resolveInAppPath(pathAndQuery: string): string {
       if (k === 'id' && v.trim()) stashClaimLinkSecret(v.trim(), secret);
     }
   }
+  const payLink = /^\/pay\/([a-z0-9]{1,120})\/?$/i.exec(path.trim());
+  if (payLink) {
+    // `/pay/M…?n=testnet&asset=XLM&amount=5`: the pay link of a deposit address. It
+    // goes to Send whole, because Send refuses one with anything wrong or said twice.
+    return `/send?link=${encodeURIComponent(carry(`https://${APP_HOST}/pay/${payLink[1]}${query ? `?${query}` : ''}`))}`;
+  }
+  const card = cardRoute(normalized);
+  if (card) return card;
   const route = PATH_ALIASES[normalized] ?? normalized;
+  // Pages that are not in the app: say so there, and drop what the link carried.
+  const notHere = notHereRoute(route);
+  if (notHere) return notHere;
   if (!(route in LINKABLE_ROUTES)) return FALLBACK_ROUTE;
   return buildTarget(route, query);
 }
@@ -321,5 +372,5 @@ function resolveSep7Uri(rest: string, originalUri: string): string {
 
   const target = buildTarget('/pay', query, SEP7_PARAM_MAP);
   const separator = target.includes('?') ? '&' : '?';
-  return `${target}${separator}uri=${encodeURIComponent(originalUri)}`;
+  return `${target}${separator}uri=${encodeURIComponent(carry(originalUri))}`;
 }

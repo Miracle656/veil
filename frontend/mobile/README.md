@@ -76,14 +76,13 @@ unlock.
 | Payment received | Payment received | A payment arrived. |
 | Payment sent | Payment sent | A payment was sent. |
 | Transaction confirmed | Transaction confirmed | A transaction was confirmed. |
-| Christmas Day | Merry Christmas from Veil | Wishing you and everyone you love a joyful day. |
-| New Year's Day | Happy New Year from Veil | Here is to a good (year). Thank you for being with us. |
 
-`lib/notifications.ts` posts the first three and `lib/seasonalGreetings.ts` the
-greetings. The data of a transfer notification holds a route, the event type and
-the activity record id. `__tests__/notificationTexts.test.ts` goes over every
-text and lists the files that may post one, so a new notification is added there
-too.
+`lib/notifications.ts` posts them. Earlier versions also scheduled greetings for
+Christmas Day and New Year's Day; `lib/oldGreetings.ts` takes back any that are
+still waiting on the phone, at the first start. The data of a transfer
+notification holds a route, the event type and the activity record id.
+`__tests__/notificationTexts.test.ts` goes over every text and lists the files
+that may post one, so a new notification is added there too.
 
 ## Encrypted backups
 
@@ -105,21 +104,21 @@ changes nothing on the device — there is no partial restore.
 ## Agent chat
 
 `/agent` is the mobile client for the Claude-powered assistant in
-`packages/agent`. It speaks the same WebSocket protocol as the web wallet's
+`packages/agent`. It speaks the same protocol as the web wallet's
 `/agent` page — `chat` and `clear_history` out, `thinking` / `response` /
 `error` / `history_cleared` back — and shares its storage keys, so the profile
 you set up in the browser carries over.
 
-Point it at a server with `EXPO_PUBLIC_AGENT_WS_URL` (defaults to
-`ws://localhost:3001`).
+Point it at a server with `EXPO_PUBLIC_AGENT_URL` (defaults to
+`https://app.useveilapp.xyz/api/agent`).
 
-The transport lives in `lib/agentSocket.ts`, separated from the screen because a
-phone's socket drops constantly — backgrounding the app is enough. It reconnects
-with jittered exponential backoff, queues anything composed while offline and
-flushes it on reconnect, and tracks in-flight requests: the agent server keeps no
-outbox, so a reply interrupted by a drop is gone, and the screen says so instead
-of spinning forever. Every external dependency (socket constructor, timers,
-jitter) is injectable, which is how the reconnect paths are tested.
+The transport lives in `lib/agentClient.ts`, separated from the screen because a
+phone's network connection drops constantly — backgrounding the app is enough. It
+sends one HTTPS POST per message, carrying the recent conversation, and waits for
+the reply. There is no retry and no queue: the agent server keeps no outbox, so a
+request interrupted by a drop has failed, and the screen says so instead of
+spinning forever, leaving the user to send it again. The external dependencies
+are injectable, which is how the failure paths are tested.
 
 ## Recovery (SEP-30)
 
@@ -163,7 +162,7 @@ it at the service before running:
 
 ```bash
 # frontend/mobile/.env.local
-EXPO_PUBLIC_AGENT_WS_URL=ws://localhost:3001
+EXPO_PUBLIC_AGENT_URL=https://app.useveilapp.xyz/api/agent
 ```
 
 The agent can read, explain, and propose — it cannot move funds. Each message type
@@ -210,14 +209,64 @@ the native-vs-WASM decision record still needs; the fixture lives in
 `lib/sppBenchmark.ts` alone, since the Rust-side twin left with the deleted
 local circuit.
 
+## Size of the Android download
+
+People get Veil as one APK from GitHub, many of them on paid mobile data, so the
+file carries only what a phone needs. `node scripts/apk-size.mjs app.apk` (from
+the root of the repository) lists what is inside; the community build runs it and
+stops above 40 MB.
+
+- `plugins/withAndroidSmallApk.js`: R8, packed libraries, and in builds for people
+  (`APP_ENV` is `production` or `preview`) only the processors of phones and no
+  development launcher.
+- `plugins/veil-proguard-rules.pro`: what R8 must not remove. **A new native
+  package that is called by name needs a line here.** R8 gives no error; the
+  feature fails on the phone. Try it in a release build.
+- `metro.slim.js`: packages of which the app uses one function, or none, and
+  packages npm installed several times in the same version.
+- `assets/fonts/`: Latin letters only, made by `scripts/subset-fonts.sh`. Import a
+  font from its own folder, never from the index of the package: that one brings
+  every cut.
+
+To see on a computer what people will get:
+
+```bash
+APP_ENV=production npx expo prebuild --platform android   # also edits package.json: do not commit that
+cd android && ./gradlew assembleRelease
+```
+
+That file carries a public key and is for emulators. Passkeys work only in a build
+with Veil's own key, which the workflow `Mobile APK (community)` makes:
+
+```bash
+gh workflow run mobile-apk.yml --ref <branch> -f audience=test      # a draft release, only for people who can write here
+gh workflow run mobile-apk.yml --ref main -f audience=everyone      # public: the app and the website offer it at once
+```
+
+A test build installs over the published app. The way back is to remove it, and
+with it goes every key that lives only on that phone.
+
+### Reading a crash report
+
+A report names our classes, but its line numbers belong to the finished file. The
+community build keeps the two maps of that build for 90 days, under **Artifacts**
+of the run, as `veil-crash-maps-<run>`. They fit only the build they came with.
+
+```bash
+# Java and Kotlin; the command is in the Android SDK (cmdline-tools)
+retrace mapping.txt report.txt
+# JavaScript; `node_modules/.bin/metro-symbolicate` came with React Native
+metro-symbolicate index.android.bundle.map < report.txt
+```
+
 ## Branded assets
 
-`assets/images/` holds the app icon, Android adaptive icon layers (foreground /
-background / monochrome), splash image, and web favicon — near-black
-(`#0F0F0F`) background, gold (`#FDDA24`) fingerprint mark and "VEIL" wordmark,
-matching `frontend/wallet/components/VeilLogo.tsx`. Wired in `app.json`'s
-`icon`, `android.adaptiveIcon`, `web.favicon`, and the `expo-splash-screen`
-plugin config.
+`assets/images/` holds the app icon, the Android adaptive icon layers
+(foreground, background, monochrome), the splash picture, the notification icon
+and the web favicon: the gold (`#FDDA24`) mark of three bars on near-black
+(`#0F0F0F`). `scripts/generate-icons.mjs` draws them, and `app.config.ts` wires
+them in. The splash takes its width and its colour from `lib/splash.json`, for
+the native splash and for `components/BrandSplash.tsx` alike.
 
 ## Structure
 
@@ -539,3 +588,14 @@ network with `EXPO_PUBLIC_SOROBAN_RPC_URL` and `EXPO_PUBLIC_NETWORK_PASSPHRASE`
 amount conversion, owner and duplicate-approval checks, and whether the next
 approval is the deciding one — so a rejection arrives immediately instead of as
 a contract panic after a fee.
+
+## DeFi: the website's code, and the services
+
+- `shared/lib` and `shared/hooks` are copies of the website's `frontend/wallet/lib` and `hooks`.
+  Change the website, then run `node scripts/copy-shared.mjs`. A test fails while the two differ.
+  The files that the app has of its own (network, storage, passkey, key, server) are listed in
+  the script as `OURS`.
+- `services/` is what screens call: one file for each feature. Wrap a DeFi screen in
+  `services/OnNetwork.tsx`, read with `useRead`, and act with `useDoing`.
+- `node scripts/live-testnet.mjs` tries all of it on testnet with keys made for the run.
+  `--record` writes the answers down for the tests.

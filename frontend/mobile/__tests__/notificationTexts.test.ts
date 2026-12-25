@@ -30,6 +30,7 @@ jest.mock('../lib/notificationPrefs', () => ({
   hydrateNotifPrefs: async () => undefined,
   getNotifIncoming: () => true,
   getNotifOutgoing: () => true,
+  getNotificationCategory: () => true,
 }));
 jest.mock('../lib/activityFeed', () => ({
   movementKey: (r: { id: string }) => r.id,
@@ -39,7 +40,6 @@ jest.mock('../lib/activityFeed', () => ({
 import { processNotificationSnapshot } from '../hooks/useNotifications';
 import type { TxRecord } from '../lib/activityFeed';
 import { fireTransferNotification } from '../lib/notifications';
-import { scheduleSeasonalGreetings } from '../lib/seasonalGreetings';
 
 type Content = {
   title: string;
@@ -109,7 +109,8 @@ it('knows every file that posts a notification', () => {
     .map((file) => relative(APP_ROOT, file).split(sep).join('/'))
     .sort();
 
-  expect(senders).toEqual(['lib/notifications.ts', 'lib/seasonalGreetings.ts']);
+  // No greetings: a transfer is the only thing this app notifies about.
+  expect(senders).toEqual(['lib/notifications.ts']);
 });
 
 it('says only what kind of transfer it was', async () => {
@@ -172,17 +173,5 @@ it('leaves everything about the payment out, in the text and in the data', async
     counterparty.slice(-6),
   ]) {
     expect(everything).not.toContain(detail);
-  }
-});
-
-it('greets without anything about the person or their money', async () => {
-  await scheduleSeasonalGreetings(new Date(2026, 10, 30, 12));
-
-  expect(posted()).toHaveLength(2);
-  for (const content of posted()) {
-    expect(Object.keys(content).sort()).toEqual(['body', 'sound', 'title']);
-    // The year that begins is the one number a greeting may hold.
-    expect(problemsIn(content.title)).toEqual([]);
-    expect(problemsIn(content.body.replace('2027', ''))).toEqual([]);
   }
 });

@@ -279,8 +279,10 @@ function detailsForRequest(request: ProviderRequest, networkPassphrase: string):
   if (request.method === 'signAuthEntry') {
     const entries = authEntryRequests(request);
     if (!entries.length) return undefined;
-    const first = describeAuthEntryXdr(entries[0]);
-    return entries.length > 1 ? { ...first, operationCount: entries.length } : first;
+    // What all the entries move, together.
+    const [first, ...more] = entries.map((entry) => describeAuthEntryXdr(entry, networkPassphrase));
+    const moves = [first, ...more].flatMap((one) => one.moves ?? []);
+    return more.length > 0 ? { ...first, operationCount: entries.length, ...(moves.length > 0 && { moves }), unexplained: [first, ...more].some((one) => one.unexplained || one.undecodable) } : first;
   }
   return undefined;
 }

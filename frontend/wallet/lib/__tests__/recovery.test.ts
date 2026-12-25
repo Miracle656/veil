@@ -23,8 +23,7 @@
  * an assertion message, and the tests that inspect error text assert that no
  * secret appears in it.
  *
- * The interceptor that patches navigator.credentials.get needs a DOM and lives
- * in recoveryInterceptor.test.ts.
+ * When the words' key may sign, and when it may not, is in phraseSigner.test.ts.
  */
 
 import { webcrypto } from 'crypto'
@@ -44,21 +43,18 @@ import * as bip39 from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
 import { p256 } from '@noble/curves/nist'
 import { sha256 } from '@noble/hashes/sha256'
-import { bufferToHex, derToRawSignature } from '@veil/utils'
+import { bufferToHex } from '@veil/utils'
 import { Sep30Error } from '@veil/recovery'
 import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import {
   generateMnemonicPhrase,
   deriveP256KeyPair,
-  signWithP256,
   encryptMnemonic,
   decryptMnemonic,
   storeEncryptedMnemonic,
   getEncryptedMnemonic,
-  base64url,
-  rawToDerSignature,
-  generateRecoveryWebAuthnSignature,
-  initRecoveryInterceptor,
+  readWordsOf,
+  saveWordsOf,
   buildRecoveryClients,
   rememberRecoveryServers,
   getRememberedRecoveryServers,
@@ -66,6 +62,7 @@ import {
   resolveRecoveryServers,
   recoverSignatures,
 } from '../recovery'
+import { base64url, signAsPasskey } from '../phraseSigner'
 
 // The published BIP-39 test vector (trezor/python-mnemonic vectors.json, first
 // entry). Its seed with an empty passphrase is fixed by the standard.
@@ -226,33 +223,6 @@ describe('a mismatched recovery phrase is refused', () => {
   })
 })
 
-// ── signWithP256 ─────────────────────────────────────────────────────────────
-
-describe('signWithP256', () => {
-  const { privateKey, publicKey } = deriveP256KeyPair(VECTOR_MNEMONIC)
-  const other = deriveP256KeyPair(NEIGHBOUR_MNEMONIC)
-  const digest = sha256(new TextEncoder().encode('veil recovery test payload'))
-
-  it('returns a 64-byte compact signature that verifies under the derived key', () => {
-    // Breaks: the recovery key cannot authorise anything.
-    const sig = signWithP256(digest, privateKey)
-    expect(sig).toHaveLength(64)
-    expect(p256.verify(sig, digest, publicKey)).toBe(true)
-  })
-
-  it('does not verify under a different wallet\'s key', () => {
-    // Breaks: one recovery key's signature accepted for another wallet.
-    expect(p256.verify(signWithP256(digest, privateKey), digest, other.publicKey)).toBe(false)
-  })
-
-  it('does not verify for a different payload', () => {
-    // Breaks: a signature that can be replayed onto another transaction.
-    const sig = signWithP256(digest, privateKey)
-    const otherDigest = sha256(new TextEncoder().encode('a different payload'))
-    expect(p256.verify(sig, otherDigest, publicKey)).toBe(false)
-  })
-})
-
 // ── Encrypted backup of the phrase ───────────────────────────────────────────
 
 describe('encryptMnemonic / decryptMnemonic', () => {
@@ -264,17 +234,37 @@ describe('encryptMnemonic / decryptMnemonic', () => {
     await expect(decryptMnemonic(enc, passphrase)).resolves.toBe(VECTOR_MNEMONIC)
   })
 
+  // Twelve recovery-phrase words, among them "salt" and "text", which also
+  // appear in the stored field names ("salt", "ciphertext").
+  const PHRASE_WITH_FIELD_WORDS = 'salt text abandon ability able about above absent absorb abstract absurd abuse'
+
   it('stores only salt, iv and ciphertext — never the phrase or any word of it', async () => {
     // Breaks: the "encrypted" backup leaks the recovery phrase to anyone who
     // can read IndexedDB.
-    const phrase = generateMnemonicPhrase()
-    const enc = await encryptMnemonic(phrase, passphrase)
-    const payload = JSON.parse(enc)
-    expect(Object.keys(payload).sort()).toEqual(['ciphertext', 'iv', 'salt'])
-    expect(Buffer.from(payload.salt, 'base64')).toHaveLength(16)
-    expect(Buffer.from(payload.iv, 'base64')).toHaveLength(12)
-    for (const word of phrase.split(' ')) expect(enc).not.toContain(word)
-    expect(enc).not.toContain(passphrase)
+    //
+    // The words are looked for in the stored values, not in the whole JSON.
+    // "salt" and "text" are recovery-phrase words that also appear in the field
+    // names, so a check that included the names failed whenever the random
+    // phrase held either one, about one run in 85. The second phrase pins
+    // that case down.
+    for (const phrase of [generateMnemonicPhrase(), PHRASE_WITH_FIELD_WORDS]) {
+      const enc = await encryptMnemonic(phrase, passphrase)
+      const payload = JSON.parse(enc)
+      expect(Object.keys(payload).sort()).toEqual(['ciphertext', 'iv', 'salt'])
+      expect(Buffer.from(payload.salt, 'base64')).toHaveLength(16)
+      expect(Buffer.from(payload.iv, 'base64')).toHaveLength(12)
+      const values: string[] = [payload.salt, payload.iv, payload.ciphertext]
+      // Whole words only: random base64 can spell a short word by chance.
+      for (const word of phrase.split(' ')) {
+        for (const value of values) {
+          expect(value).not.toMatch(new RegExp(`(^|[^A-Za-z0-9])${word}($|[^A-Za-z0-9])`))
+        }
+      }
+      // Decoded as well, so a "ciphertext" that is only the phrase in base64 fails.
+      const decoded = Buffer.concat(values.map((value) => Buffer.from(value, 'base64')))
+      expect(decoded.includes(phrase)).toBe(false)
+      expect(enc).not.toContain(passphrase)
+    }
   })
 
   it('uses a fresh salt and iv every time', async () => {
@@ -479,6 +469,17 @@ describe('storeEncryptedMnemonic / getEncryptedMnemonic', () => {
     await expect(getEncryptedMnemonic()).resolves.toBeNull()
   })
 
+  it('keeps the words of each wallet apart, and hands on the old shared copy without saying whose it is', async () => {
+    // Breaks: the words of the testnet wallet called a backup of the mainnet one.
+    installFakeIndexedDB()
+    await storeEncryptedMnemonic('old')
+    await saveWordsOf('CWALLET', { encrypted: 'mine', publicKey: '04aa' })
+    await expect(readWordsOf('CWALLET')).resolves.toEqual({ encrypted: 'mine', publicKey: '04aa' })
+    await expect(readWordsOf('COTHER')).resolves.toEqual({ encrypted: 'old', publicKey: null })
+    await saveWordsOf('CWALLET', null)
+    await expect(getEncryptedMnemonic()).resolves.toBe('old')
+  })
+
   it('rejects when the database cannot be opened, instead of reporting success', async () => {
     // Breaks: "backup saved" shown for a backup that was never written.
     installFakeIndexedDB({ failOpen: true })
@@ -514,64 +515,7 @@ describe('base64url', () => {
   })
 })
 
-describe('rawToDerSignature', () => {
-  const { privateKey } = deriveP256KeyPair(VECTOR_MNEMONIC)
-
-  it('round-trips through a strict DER parser, and the SDK\'s, for many real signatures', () => {
-    // The interceptor hands callers DER; they decode it with the SDK's
-    // derToRawSignature, which also folds s into the low half of the curve
-    // order (the form Soroban's secp256r1 check accepts). So noble must read
-    // back exactly what was signed, and the SDK its low-S equivalent, which
-    // must still verify. Breaks: some fraction of recovery-key signatures (r or
-    // s with the high bit set, or a leading zero) failing to decode or failing
-    // on chain.
-    const { publicKey } = deriveP256KeyPair(VECTOR_MNEMONIC)
-    let sawHighS = false
-    for (let i = 0; i < 200; i++) {
-      const digest = sha256(new Uint8Array([i, i >> 8]))
-      const raw = signWithP256(digest, privateKey)
-      const der = rawToDerSignature(raw)
-      const sig = p256.Signature.fromDER(der)
-      expect(bufferToHex(sig.toCompactRawBytes())).toBe(bufferToHex(raw))
-      if (sig.hasHighS()) sawHighS = true
-      const sdkRaw = derToRawSignature(der.slice().buffer)
-      expect(bufferToHex(sdkRaw)).toBe(bufferToHex(sig.normalizeS().toCompactRawBytes()))
-      expect(p256.verify(sdkRaw, digest, publicKey, { lowS: true })).toBe(true)
-    }
-    // The fold was really exercised, not vacuously true.
-    expect(sawHighS).toBe(true)
-  })
-
-  it('pads an integer whose high bit is set, so it is not read as negative', () => {
-    // Breaks: DER that strict parsers (browsers, noble) reject.
-    const raw = new Uint8Array(64)
-    raw[0] = 0x80
-    raw[31] = 0x01
-    raw[32] = 0x01
-    const der = rawToDerSignature(raw)
-    expect(der[3]).toBe(33) // r length includes the 0x00 pad
-    expect(der[4]).toBe(0x00)
-    expect(der[5]).toBe(0x80)
-  })
-
-  it('strips leading zero bytes', () => {
-    // Breaks: non-minimal DER, rejected by strict parsers.
-    const raw = new Uint8Array(64)
-    raw[30] = 0x12
-    raw[31] = 0x34
-    raw[63] = 0x05
-    const der = rawToDerSignature(raw)
-    expect(Array.from(der)).toEqual([0x30, 0x07, 0x02, 0x02, 0x12, 0x34, 0x02, 0x01, 0x05])
-  })
-
-  it('encodes a zero integer as a single 0x00 byte', () => {
-    // Breaks: a zero-length INTEGER, which no parser accepts.
-    const der = rawToDerSignature(new Uint8Array(64))
-    expect(Array.from(der)).toEqual([0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00])
-  })
-})
-
-describe('generateRecoveryWebAuthnSignature', () => {
+describe('signAsPasskey', () => {
   const { privateKey, publicKey } = deriveP256KeyPair(VECTOR_MNEMONIC)
   const other = deriveP256KeyPair(NEIGHBOUR_MNEMONIC)
   const challenge = sha256(new TextEncoder().encode('soroban auth payload'))
@@ -580,28 +524,28 @@ describe('generateRecoveryWebAuthnSignature', () => {
     // The contract checks secp256r1(sha256(authData || sha256(clientDataJSON))).
     // Breaks: a recovered wallet that cannot sign — recovery "succeeds" and
     // then every transaction fails.
-    const a = generateRecoveryWebAuthnSignature(challenge, privateKey, publicKey, 'wallet.example', 'https://wallet.example')
+    const a = signAsPasskey(challenge, privateKey, publicKey, 'wallet.example', 'https://wallet.example')
     expect(await webCryptoVerify(publicKey, a.signature, webauthnMessage(a.authData, a.clientDataJSON))).toBe(true)
     expect(bufferToHex(a.publicKey)).toBe(bufferToHex(publicKey))
   })
 
   it('does not verify under another wallet\'s signer', async () => {
     // Breaks: a recovery key authorising a wallet it was never registered on.
-    const a = generateRecoveryWebAuthnSignature(challenge, privateKey, publicKey, 'wallet.example', 'https://wallet.example')
+    const a = signAsPasskey(challenge, privateKey, publicKey, 'wallet.example', 'https://wallet.example')
     expect(await webCryptoVerify(other.publicKey, a.signature, webauthnMessage(a.authData, a.clientDataJSON))).toBe(false)
   })
 
   it('signs a key that is not the stated public key, and that signature fails against it', async () => {
-    // The function trusts its caller to pair the keys; the interceptor now
-    // checks the pairing before calling it (recoveryInterceptor.test.ts).
+    // The function trusts its caller to pair the keys, and the caller checks
+    // that they are a pair first (phraseSigner.test.ts).
     // Breaks: if this ever verified, the pairing check would be pointless.
-    const a = generateRecoveryWebAuthnSignature(challenge, other.privateKey, publicKey, 'wallet.example', 'https://wallet.example')
+    const a = signAsPasskey(challenge, other.privateKey, publicKey, 'wallet.example', 'https://wallet.example')
     expect(await webCryptoVerify(publicKey, a.signature, webauthnMessage(a.authData, a.clientDataJSON))).toBe(false)
   })
 
   it('binds the challenge: the signature fails for any other challenge', async () => {
     // Breaks: one emulated assertion replayable for a different transaction.
-    const a = generateRecoveryWebAuthnSignature(challenge, privateKey, publicKey, 'wallet.example', 'https://wallet.example')
+    const a = signAsPasskey(challenge, privateKey, publicKey, 'wallet.example', 'https://wallet.example')
     const forged = new TextEncoder().encode(
       new TextDecoder().decode(a.clientDataJSON).replace(base64url(challenge), base64url(new Uint8Array(32))),
     )
@@ -610,7 +554,7 @@ describe('generateRecoveryWebAuthnSignature', () => {
 
   it('writes clientDataJSON and authenticatorData the way a real authenticator does', () => {
     // Breaks: the contract's clientData / rpIdHash checks rejecting the recovery key.
-    const a = generateRecoveryWebAuthnSignature(challenge, privateKey, publicKey, 'wallet.example', 'https://wallet.example')
+    const a = signAsPasskey(challenge, privateKey, publicKey, 'wallet.example', 'https://wallet.example')
     expect(JSON.parse(new TextDecoder().decode(a.clientDataJSON))).toEqual({
       type: 'webauthn.get',
       challenge: base64url(challenge),
@@ -621,22 +565,6 @@ describe('generateRecoveryWebAuthnSignature', () => {
     expect(bufferToHex(a.authData.slice(0, 32))).toBe(bufferToHex(sha256(new TextEncoder().encode('wallet.example'))))
     expect(a.authData[32]).toBe(0x05) // user present + user verified
     expect(Array.from(a.authData.slice(33))).toEqual([0, 0, 0, 0]) // sign count
-  })
-
-  it('outside a browser defaults to localhost', () => {
-    // Breaks: a server-side caller crashing on `window`.
-    const a = generateRecoveryWebAuthnSignature(challenge, privateKey, publicKey)
-    const cd = JSON.parse(new TextDecoder().decode(a.clientDataJSON))
-    expect(cd.origin).toBe('https://localhost')
-    expect(bufferToHex(a.authData.slice(0, 32))).toBe(bufferToHex(sha256(new TextEncoder().encode('localhost'))))
-  })
-})
-
-describe('initRecoveryInterceptor outside a browser', () => {
-  it('does nothing when there is no window', () => {
-    // Breaks: WalletProvider's import crashing a server render.
-    expect(typeof window).toBe('undefined')
-    expect(() => initRecoveryInterceptor()).not.toThrow()
   })
 })
 

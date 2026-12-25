@@ -44,6 +44,8 @@
  */
 import { Asset, Horizon, Keypair, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
 
+import { buildInTime } from './networkTime';
+
 /** One entry of Horizon's `balances` array, reduced to what the plan reads. */
 export type MoveBalance = {
   asset_type: string;
@@ -355,7 +357,7 @@ export async function submitMove(params: {
     );
   }
 
-  const tx = builder.setTimeout(60).build();
+  const tx = await buildInTime(builder, server);
   tx.sign(fromKey);
   if (toKey && plan.assets.some((a) => a.needsTrustline)) tx.sign(toKey);
   const result = await server.submitTransaction(tx);

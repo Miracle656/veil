@@ -7,13 +7,11 @@
  * Two steps on purpose: the check answers yes or no and moves nothing; the
  * move is a second, separate tap.
  */
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
-import { useTheme } from '../hooks/useTheme';
 import { bringOldAddressAcross, checkOldAddress, type OldAddressCheck } from '../lib/oldAddressCheck';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
+import { Button, Field, Note, Words } from './kit';
 
 type Found = Extract<OldAddressCheck, { result: 'found' }>;
 
@@ -40,8 +38,6 @@ function refusalText(reason: string, shortfallXlm?: number): string {
 }
 
 export function OldAddressCard() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   const [address, setAddress] = useState('');
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<Found | null>(null);
@@ -105,102 +101,36 @@ export function OldAddressCard() {
 
   return (
     <View style={styles.card} testID="old-address-card">
-      <Text style={styles.title}>Check an old address</Text>
-      <Text style={styles.body}>
-        If money went to a spending address you used before, paste that address here. The app will say whether this
-        phone can still reach it. Checking moves nothing.
-      </Text>
-      <TextInput
-        testID="old-address-input"
+      <Words as="heading">An old address</Words>
+      <Words as="detail" muted>
+        If money went to a spending account you had before, paste its address. Veil says whether this phone still reaches it. Looking moves nothing.
+      </Words>
+      <Field
+        label="Old spending address"
         value={address}
-        onChangeText={(text) => {
-          setAddress(text);
+        onChange={(text) => {
+          setAddress(text.trim());
           setFound(null);
           setDone(false);
           setMessage(null);
         }}
-        placeholder="G…"
-        placeholderTextColor={colors.textFaint}
-        autoCapitalize="characters"
-        autoCorrect={false}
-        editable={!busy}
-        style={styles.input}
-        accessibilityLabel="Old spending address"
+        placeholder="It starts with G"
+        mono
+        input={{ autoCapitalize: 'characters', editable: !busy }}
+        testID="old-address-input"
       />
       {message ? (
-        <Text testID="old-address-message" style={found || done ? styles.good : styles.body}>
+        <Note tone={done ? 'good' : 'quiet'} icon={found ? 'check' : undefined} testID="old-address-message">
           {message}
-        </Text>
+        </Note>
       ) : null}
       {found ? (
-        <Pressable
-          testID="old-address-move"
-          onPress={move}
-          disabled={busy}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.button, (pressed || busy) && styles.pressed]}
-        >
-          {busy ? (
-            <ActivityIndicator color={colors.onAccent} />
-          ) : (
-            <Text style={styles.buttonText}>Bring it across</Text>
-          )}
-        </Pressable>
+        <Button label={busy ? 'Bringing it over' : 'Bring it to my account'} busy={busy} onPress={move} testID="old-address-move" />
       ) : (
-        <Pressable
-          testID="old-address-check"
-          onPress={check}
-          disabled={busy || address.trim().length === 0}
-          accessibilityRole="button"
-          style={({ pressed }) => [
-            styles.secondary,
-            (pressed || busy || address.trim().length === 0) && styles.pressed,
-          ]}
-        >
-          {busy ? <ActivityIndicator color={colors.textPrimary} /> : <Text style={styles.secondaryText}>Check</Text>}
-        </Pressable>
+        <Button label={busy ? 'Looking' : 'Look'} outline busy={busy} disabled={address.length === 0} onPress={check} testID="old-address-check" />
       )}
     </View>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    card: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-      borderRadius: 16,
-      borderWidth: StyleSheet.hairlineWidth,
-      gap: 10,
-      padding: 18,
-    },
-    title: { fontFamily: fontFamily.bodySemiBold, fontSize: 16, color: colors.textStrong },
-    body: { fontFamily: fontFamily.body, fontSize: 14, lineHeight: 21, color: colors.textSecondary },
-    good: { fontFamily: fontFamily.bodyMedium, fontSize: 14, lineHeight: 21, color: colors.textStrong },
-    input: {
-      backgroundColor: colors.surfaceMd,
-      borderRadius: 14,
-      padding: 14,
-      fontFamily: fontFamily.body,
-      color: colors.textPrimary,
-      fontSize: 13,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.borderStrong,
-    },
-    button: {
-      alignItems: 'center',
-      paddingVertical: 12,
-      borderRadius: 100,
-      backgroundColor: colors.accent,
-    },
-    buttonText: { fontFamily: fontFamily.bodySemiBold, fontSize: 14, color: colors.onAccent },
-    secondary: {
-      alignItems: 'center',
-      paddingVertical: 11,
-      borderRadius: 100,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    secondaryText: { fontFamily: fontFamily.bodyMedium, fontSize: 14, color: colors.textPrimary },
-    pressed: { opacity: 0.6 },
-  });
+const styles = StyleSheet.create({ card: { gap: 12, marginTop: 24 } });

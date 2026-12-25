@@ -1,68 +1,31 @@
-import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { useTheme } from '../hooks/useTheme';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
-import { BackIcon } from './icons';
+import { fitAnton, IconButton, useMeasures, Words } from './kit';
 
 /**
- * A flow screen's header — a back chevron and a Lora-italic title, matching the
- * redesign's Send / Receive / Swap / Airtime screens. Back defaults to
- * `router.back()`; pass `onBack` to override.
+ * The head of a page that is not built on `Screen` yet: back and the title, as on every
+ * other page. It stands in the padding of its page, so back reaches out to the left.
  *
- * With nothing to go back to it falls through to the dashboard rather than
- * doing nothing. A flow screen can be the bottom of the stack — unlocking
- * returns straight to the screen the lock covered, and a notification tap can
- * open one cold — and a chevron that visibly does nothing reads as a bug.
+ * With nothing to go back to it goes Home. Such a page can be the first one: unlocking
+ * returns straight to the screen that was covered, and a tapped notification can open
+ * one from nothing.
  */
 export function FlowHeader({ title, onBack }: { title: string; onBack?: () => void }) {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
+  const { width, narrow } = useMeasures();
+  const back = onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/dashboard')));
   return (
     <View style={styles.row}>
-      <Pressable
-        onPress={
-          onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/dashboard')))
-        }
-        accessibilityRole="button"
-        accessibilityLabel="Back"
-        hitSlop={10}
-        style={({ pressed }) => [styles.back, pressed && styles.pressed]}
-      >
-        <BackIcon size={22} color={colors.textSecondary} />
-      </Pressable>
-      <Text style={styles.title}>{title}</Text>
+      <IconButton icon="back" label="Back" onPress={back} style={styles.back} />
+      <Words as="title" lines={1} style={{ fontSize: fitAnton(title.toUpperCase(), narrow ? 34 : 38, width - 96), flexShrink: 1 }}>
+        {title}
+      </Words>
     </View>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 14,
-    },
-    back: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.surfaceMd,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    pressed: {
-      opacity: 0.6,
-    },
-    title: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.heading,
-      fontSize: 26,
-    },
-  });
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 60 },
+  back: { marginLeft: -12 },
+});

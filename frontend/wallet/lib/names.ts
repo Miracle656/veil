@@ -1,3 +1,4 @@
+import { wraithBase, wraithReady } from './wraithBase'
 /**
  * Veil Names, client side: what a name is, what it costs, and what we can
  * honestly say about whether it is free.
@@ -143,7 +144,8 @@ export async function lookupAvailability(
   name: string,
   options: { wraithUrl?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<Availability> {
-  const base = (options.wraithUrl ?? process.env.NEXT_PUBLIC_WRAITH_URL ?? '').replace(/\/+$/, '')
+  if (!options.wraithUrl) await wraithReady()
+  const base = (options.wraithUrl ?? wraithBase()).replace(/\/+$/, '')
   if (!base) return 'unknown'
 
   const doFetch = options.fetchImpl ?? fetch

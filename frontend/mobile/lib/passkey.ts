@@ -26,7 +26,7 @@ function passkeys(): typeof PasskeysModule {
         'react-native-passkeys native module — use a development build.',
     );
   }
-  return m;
+  return askingOverTheApp(m);
 }
 
 import {
@@ -34,6 +34,7 @@ import {
   type AuthEntrySigner,
   type WebAuthnSignature,
 } from './walletConnect';
+import { askingOverTheApp } from './cover';
 import { prfFromAssertion, prfFromError, type PrfEvaluation } from './prfOutcome';
 import {
   CREDENTIAL_ORPHANED_MESSAGE,

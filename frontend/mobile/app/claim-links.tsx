@@ -1,15 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
-import { FlowHeader } from '../components/FlowHeader';
-import { useTheme } from '../hooks/useTheme';
+import { Block, Button, Figure, Hairline, Head, Note, Reading, Screen, SmallButton, Trouble, Words } from '../components/kit';
+import { whenInWords } from '../components/money/words';
 import { getFeePayerAddress } from '../lib/activity';
 import { errorMessage } from '../lib/errorMessage';
 import {
-  CLAIM_LINK_EXPIRY_PRESETS,
-  DEFAULT_CLAIM_LINK_EXPIRY_ID,
   fetchWalletTiedUpSummary,
   reclaimEscrowSafely,
   type KnownSenderClaimLink,
@@ -20,9 +18,7 @@ import { getNetwork } from '../lib/network';
 import { requirePasskey } from '../lib/passkey';
 import { isPasskeyCancellation } from '../lib/passkeyOutcome';
 import { requireSigner } from '../lib/signer';
-import type { ThemeColors } from '../lib/theme';
 import { getWalletAddress } from '../lib/walletStore';
-import { fontFamily } from '../theme/typography';
 
 const CREATED_CLAIM_LINKS_STORAGE_PREFIX = 'veil_created_claim_links_v1:';
 const LEGACY_CLAIM_LINKS_STORAGE_PREFIX = 'veil_sender_claim_links_v1:';
@@ -85,9 +81,7 @@ async function resolveClassicSponsorAddress(): Promise<string | null> {
 }
 
 export default function ClaimLinksScreen() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState<TiedUpLinksSummary | null>(null);
   const [reclaimingId, setReclaimingId] = useState<string | null>(null);
@@ -131,7 +125,7 @@ export default function ClaimLinksScreen() {
       setFeedback(null);
       if (!item.canReclaim) {
         setError(
-          'This link has not expired yet. You can reclaim the funds once the expiry window ends.',
+          'This link still works, so somebody can take it. You can take the money back when its time is over.',
         );
         return;
       }
@@ -151,7 +145,7 @@ export default function ClaimLinksScreen() {
         if (outcome.status === 'reclaimed') {
           await markKnownLinkReclaimedBySender(signer.publicKey, item.balanceId);
           setFeedback(
-            `Reclaimed ${item.amount} ${item.assetCode} and freed ${outcome.sweptReserveXlm} XLM of reserve.`,
+            `${item.amount} ${item.assetCode} is back, and the ${outcome.sweptReserveXlm} XLM that was kept for the link.`,
           );
           await loadLinks();
           return;
@@ -172,279 +166,103 @@ export default function ClaimLinksScreen() {
     [loadLinks],
   );
 
-  const defaultPreset = CLAIM_LINK_EXPIRY_PRESETS.find(
-    (p) => p.id === DEFAULT_CLAIM_LINK_EXPIRY_ID,
-  );
-
+  const links = summary?.links ?? [];
+  const open = summary?.openLinkCount ?? 0;
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']} testID="claim-links-screen">
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-        <FlowHeader title="Claim links" />
-
-        <View style={styles.summaryCard} testID="claim-links-tied-up-card">
-          <Text style={styles.overline}>Tied up in unclaimed links</Text>
-          {loading ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={colors.accent} />
-              <Text style={styles.muted}>Checking on-chain claimable balances...</Text>
-            </View>
-          ) : !summary || summary.openLinkCount === 0 ? (
-            <Text style={styles.emptySummary} testID="claim-links-tied-up-empty">
-              Nothing is tied up in unclaimed links. Open links hold {defaultPreset?.label ?? '7 days'} by default and lock 1 XLM of refundable reserve until claimed or reclaimed.
-            </Text>
-          ) : (
-            <>
-              <Text style={styles.summaryPrimary} testID="claim-links-locked-reserve">
-                {summary.lockedReserveXlm} XLM reserve locked across {summary.openLinkCount}{' '}
-                {summary.openLinkCount === 1 ? 'open link' : 'open links'}
-              </Text>
-              {summary.assets.map((asset) => (
-                <Text
-                  key={asset.assetKey}
-                  style={styles.summaryAsset}
-                  testID={`claim-links-asset-${asset.assetCode}`}
-                >
-                  {asset.totalAmount} {asset.assetCode} unclaimed
-                  {asset.reclaimableAmount !== '0'
-                    ? ` · ${asset.reclaimableAmount} ${asset.assetCode} ready to reclaim`
-                    : ''}
-                </Text>
-              ))}
-              {summary.expiredUnreclaimedCount > 0 && (
-                <Text style={styles.reclaimReadyHint} testID="claim-links-reclaimable-hint">
-                  {summary.expiredUnreclaimedCount}{' '}
-                  {summary.expiredUnreclaimedCount === 1 ? 'expired link can' : 'expired links can'}{' '}
-                  be reclaimed now to recover {summary.reclaimableReserveXlm} XLM in reserve.
-                </Text>
-              )}
-            </>
-          )}
-        </View>
-
-        {feedback ? (
-          <Text style={styles.feedbackBanner} testID="claim-links-feedback">
-            {feedback}
-          </Text>
-        ) : null}
-
-        {error ? (
-          <Text style={styles.errorBanner} testID="claim-links-error">
-            {error}
-          </Text>
-        ) : null}
-
-        <Text style={styles.section}>Created links</Text>
-        {!loading && (!summary || summary.links.length === 0) ? (
-          <View style={styles.card}>
-            <Text style={styles.muted} testID="claim-links-empty-list">
-              Links you send appear here with their live on-chain state and expiry window.
-            </Text>
-          </View>
-        ) : null}
-
-        {summary?.links.map((item) => {
-          const busy = reclaimingId === item.balanceId;
-          return (
-            <View
-              key={item.balanceId}
-              style={styles.card}
-              testID={`claim-link-row-${item.balanceId}`}
-            >
-              <View style={styles.rowBetween}>
-                <Text style={styles.amountText}>
-                  {item.amount} {item.assetCode}
-                </Text>
-                <Text
-                  style={[
-                    styles.stateBadge,
-                    item.state === 'expired_unreclaimed' && styles.stateExpired,
-                    item.state === 'claimed_by_other' && styles.stateClaimed,
-                  ]}
-                  testID={`claim-link-state-${item.balanceId}`}
-                >
-                  {item.statusLabel}
-                </Text>
+    <Screen
+      testID="claim-links-screen"
+      head={<Head title="Money links" />}
+      footOn="sand"
+      foot={<Button label="Make a link" onPress={() => router.push('/send?mode=link')} testID="claim-links-make" />}
+    >
+      <Block on="sand">
+        {loading && !summary ? (
+          <Reading testID="claim-links-reading" />
+        ) : error && !summary ? (
+          <Trouble again={() => void loadLinks()} testID="claim-links-error">{error}</Trouble>
+        ) : (
+          <>
+            {feedback ? <Note tone="good" style={styles.note} testID="claim-links-feedback">{feedback}</Note> : null}
+            {error ? <Note tone="bad" style={styles.note} testID="claim-links-error">{error}</Note> : null}
+            {summary && open > 0 ? (
+              <View testID="claim-links-tied-up-card">
+                <Words as="heading">Nobody took these yet</Words>
+                {summary.assets.map((asset) => (
+                  <View key={asset.assetKey} testID={`claim-links-asset-${asset.assetCode}`}>
+                    <Figure size={84} unit={asset.assetCode}>{asset.totalAmount}</Figure>
+                    {asset.reclaimableAmount !== '0' ? <Words>{`${asset.reclaimableAmount} ${asset.assetCode} of it can come back to you now.`}</Words> : null}
+                  </View>
+                ))}
+                <Words as="detail" muted testID="claim-links-locked-reserve" style={styles.under}>
+                  {`The network keeps ${summary.lockedReserveXlm} XLM for ${open === 1 ? 'this link' : `these ${open} links`}. You get it back when ${open === 1 ? 'it is taken, or when you take it back' : 'they are taken, or when you take them back'}.`}
+                </Words>
               </View>
-              <Text style={styles.expiryText} testID={`claim-link-expiry-${item.balanceId}`}>
-                {item.senderExpiryLabel}
-              </Text>
-              {item.reserveLockedXlm !== '0' ? (
-                <Text style={styles.reserveLine}>
-                  Holds {item.reserveLockedXlm} XLM refundable reserve until resolved
-                </Text>
-              ) : null}
-
-              {item.state === 'expired_unreclaimed' ? (
-                <Pressable
-                  testID={`claim-link-reclaim-${item.balanceId}`}
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={() => void handleReclaim(item)}
-                  style={({ pressed }) => [
-                    styles.reclaimBtn,
-                    busy && styles.disabled,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  {busy ? (
-                    <ActivityIndicator color={colors.onAccent} />
-                  ) : (
-                    <Text style={styles.reclaimBtnText}>Reclaim funds and reserve</Text>
-                  )}
-                </Pressable>
-              ) : item.state === 'active' ? (
-                <Pressable
-                  testID={`claim-link-reclaim-${item.balanceId}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: true }}
-                  onPress={() => void handleReclaim(item)}
-                  style={[styles.reclaimBtnSecondary, styles.disabled]}
-                >
-                  <Text style={styles.reclaimSecondaryText}>Reclaim unlocks after expiry</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          );
-        })}
-      </ScrollView>
-    </SafeAreaView>
+            ) : (
+              <View testID="claim-links-tied-up-empty">
+                <Words as="heading">{links.length ? 'No link is open' : 'Money by link'}</Words>
+                <Words testID={links.length ? undefined : 'claim-links-empty-list'} style={styles.under}>
+                  {links.length
+                    ? 'All of your links were taken, or you took them back.'
+                    : 'You send a link, and whoever opens it first takes the money. Your links stand here with what became of them.'}
+                </Words>
+              </View>
+            )}
+            {links.length ? <Hairline style={styles.line} /> : null}
+            {links.map((item, i) => {
+              const back = item.state === 'expired_unreclaimed';
+              return (
+                <View key={item.balanceId} testID={`claim-link-row-${item.balanceId}`}>
+                  {i > 0 ? <Hairline /> : null}
+                  <View style={styles.row}>
+                    <View style={styles.grow}>
+                      <Words as="name">{`${plain(item.amount)} ${item.assetCode}`}</Words>
+                      <Words as="detail" testID={`claim-link-state-${item.balanceId}`}>{STATE[item.state] ?? item.statusLabel}</Words>
+                      <Words as="detail" muted testID={`claim-link-expiry-${item.balanceId}`}>{howLong(item)}</Words>
+                    </View>
+                    {/* Only where there is something to take back: a link that still works belongs to whoever opens it. */}
+                    {back ? (
+                      <SmallButton
+                        label={reclaimingId === item.balanceId ? 'Taking it back' : 'Take it back'}
+                        spoken={`Take back ${plain(item.amount)} ${item.assetCode}`}
+                        busy={reclaimingId === item.balanceId}
+                        disabled={!!reclaimingId && reclaimingId !== item.balanceId}
+                        onPress={() => void handleReclaim(item)}
+                        testID={`claim-link-reclaim-${item.balanceId}`}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              );
+            })}
+          </>
+        )}
+      </Block>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    body: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: 40, gap: 12 },
-    overline: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 11,
-      letterSpacing: 1.3,
-      textTransform: 'uppercase',
-      marginBottom: 8,
-    },
-    section: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 11,
-      letterSpacing: 1.4,
-      textTransform: 'uppercase',
-      marginTop: 12,
-      marginBottom: 4,
-    },
-    summaryCard: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.borderStrong,
-      borderRadius: 18,
-      padding: 18,
-      gap: 6,
-    },
-    summaryPrimary: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 16,
-      lineHeight: 22,
-    },
-    summaryAsset: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.address,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    reclaimReadyHint: {
-      color: colors.accentText,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 13,
-      marginTop: 4,
-    },
-    emptySummary: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 13.5,
-      lineHeight: 20,
-    },
-    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    card: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      gap: 6,
-    },
-    rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    amountText: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 16,
-    },
-    stateBadge: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 12,
-    },
-    stateExpired: { color: colors.accentText },
-    stateClaimed: { color: colors.positive },
-    expiryText: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-    },
-    reserveLine: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.address,
-      fontSize: 12,
-    },
-    muted: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-    },
-    reclaimBtn: {
-      marginTop: 8,
-      backgroundColor: colors.accent,
-      borderRadius: 100,
-      paddingVertical: 12,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    reclaimBtnText: {
-      color: colors.onAccent,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 14,
-    },
-    reclaimBtnSecondary: {
-      marginTop: 8,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 100,
-      paddingVertical: 11,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    reclaimSecondaryText: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 13,
-    },
-    feedbackBanner: {
-      color: colors.positive,
-      backgroundColor: colors.positiveSurface,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 13,
-      borderRadius: 12,
-      padding: 12,
-    },
-    errorBanner: {
-      color: colors.danger,
-      backgroundColor: colors.dangerSurface,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      borderRadius: 12,
-      padding: 12,
-    },
-    disabled: { opacity: 0.45 },
-    pressed: { opacity: 0.7 },
-  });
+/** "1" for the ledger's "1.0000000". */
+const plain = (amount: string): string => (amount.includes('.') ? amount.replace(/\.?0+$/, '') : amount);
+
+/** Until when it can be taken, or since when not any more. Where neither is known, the reading's own words. */
+function howLong(item: SenderClaimLinkItem): string {
+  if (item.expiresAt && item.state === 'active') return `Until ${whenInWords(item.expiresAt * 1000).replace(/^(at|on) /, '')}`;
+  if (item.expiresAt && item.state === 'expired_unreclaimed') return `It could be taken until ${whenInWords(item.expiresAt * 1000).replace(/^(at|on) /, '')}`;
+  return item.senderExpiryLabel;
+}
+
+/** What became of a link, in the words of the one who sent it. */
+const STATE: Partial<Record<SenderClaimLinkItem['state'], string>> = {
+  active: 'Not taken yet',
+  expired_unreclaimed: 'Its time is over, and nobody took it',
+  claimed_by_other: 'Somebody took it',
+  expired_and_reclaimed: 'You took it back',
+};
+
+const styles = StyleSheet.create({
+  note: { marginBottom: 12 },
+  under: { marginTop: 6 },
+  line: { marginTop: 16 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 84, paddingVertical: 12 },
+  grow: { flex: 1 },
+});

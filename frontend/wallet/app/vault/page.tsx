@@ -263,7 +263,6 @@ export default function VaultPage() {
 
       <main className="wallet-main" style={{ paddingBottom: '3rem' }}>
         <div style={{ marginBottom: '1.5rem' }}>
-          <p style={eyebrowStyle}>TIME-LOCKED SUB-ACCOUNT</p>
           <h1 style={headingStyle}>Vault</h1>
           <p style={descriptionStyle}>
             Hold XLM behind a withdrawal delay. Every transfer must be queued,
@@ -289,7 +288,7 @@ export default function VaultPage() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginTop: '1rem' }}>
                 <div>
-                  <label style={labelStyle}>DELAY</label>
+                  <label style={labelStyle}>Delay</label>
                   <input
                     className="input-field"
                     type="number"
@@ -300,12 +299,12 @@ export default function VaultPage() {
                   />
                 </div>
                 <div>
-                  <label style={labelStyle}>UNIT</label>
+                  <label style={labelStyle}>Unit</label>
                   <select
                     className="input-field"
                     value={delayUnit}
                     onChange={(event) => setDelayUnit(event.target.value as DelayUnit)}
-                    style={{ background: 'var(--surface)' }}
+                    style={{ background: 'var(--card)' }}
                   >
                     <option value="hours">Hours</option>
                     <option value="days">Days</option>
@@ -350,7 +349,7 @@ export default function VaultPage() {
             <section className="card">
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start' }}>
                 <div style={{ minWidth: 0 }}>
-                  <p style={labelStyle}>VAULT CONTRACT</p>
+                  <p style={labelStyle}>Vault contract</p>
                   <p style={addressStyle}>{contractId}</p>
                 </div>
                 <button
@@ -374,10 +373,10 @@ export default function VaultPage() {
                     <Stat label="Delay" value={formatDelay(details.config.delaySeconds)} />
                   </div>
                   <div style={{ marginTop: '1rem' }}>
-                    <p style={labelStyle}>OWNER</p>
+                    <p style={labelStyle}>Owner</p>
                     <p style={addressStyle}>{details.config.owner}</p>
                     {!isOwner && (
-                      <p style={{ ...sectionCopyStyle, color: 'var(--teal)', marginTop: '0.5rem' }}>
+                      <p style={{ ...sectionCopyStyle, color: 'var(--up)', marginTop: '0.5rem' }}>
                         This device is not using the owner account. Queue and cancel actions are disabled.
                       </p>
                     )}
@@ -391,7 +390,7 @@ export default function VaultPage() {
                 <h2 style={sectionHeadingStyle}>Deposit XLM</h2>
                 <p style={sectionCopyStyle}>Move XLM from the active account into this vault.</p>
                 <form onSubmit={handleDeposit} style={{ marginTop: '1rem' }}>
-                  <label style={labelStyle}>AMOUNT</label>
+                  <label style={labelStyle}>Amount</label>
                   <input
                     className="input-field"
                     type="number"
@@ -417,7 +416,7 @@ export default function VaultPage() {
                 <p style={sectionCopyStyle}>The destination and amount cannot change after queueing.</p>
                 <form onSubmit={handleQueue} style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   <div>
-                    <label style={labelStyle}>DESTINATION</label>
+                    <label style={labelStyle}>Destination</label>
                     <input
                       className="input-field mono"
                       value={recipient}
@@ -426,7 +425,7 @@ export default function VaultPage() {
                     />
                   </div>
                   <div>
-                    <label style={labelStyle}>AMOUNT</label>
+                    <label style={labelStyle}>Amount</label>
                     <input
                       className="input-field"
                       type="number"
@@ -563,7 +562,7 @@ export default function VaultPage() {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p style={labelStyle}>{label.toUpperCase()}</p>
+      <p style={labelStyle}>{label}</p>
       <p style={{ fontFamily: 'Inconsolata, monospace', fontSize: '1rem', marginTop: '0.25rem' }}>{value}</p>
     </div>
   )
@@ -572,7 +571,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 function InfoRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-      <span style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', flexShrink: 0 }}>{label}</span>
+      <span style={{ fontSize: '0.75rem', color: 'var(--muted)', flexShrink: 0 }}>{label}</span>
       <span style={{
         fontSize: '0.8125rem',
         fontFamily: mono ? 'Inconsolata, monospace' : 'Inter, sans-serif',
@@ -589,31 +588,22 @@ const navButtonStyle = {
   background: 'none',
   border: 'none',
   cursor: 'pointer',
-  color: 'var(--off-white)',
+  color: 'var(--fg)',
   display: 'flex',
   alignItems: 'center',
   gap: '0.375rem',
   fontSize: '0.875rem',
 }
 
-const eyebrowStyle = {
-  fontSize: '0.6875rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  color: 'var(--gold)',
-  letterSpacing: '0.1em',
-  marginBottom: '0.5rem',
-}
-
 const headingStyle = {
   fontFamily: 'Lora, Georgia, serif',
   fontWeight: 600,
-  fontStyle: 'italic',
   fontSize: '1.75rem',
 }
 
 const descriptionStyle = {
   fontSize: '0.875rem',
-  color: 'rgba(246,247,248,0.5)',
+  color: 'var(--muted)',
   lineHeight: 1.6,
   marginTop: '0.5rem',
 }
@@ -621,30 +611,28 @@ const descriptionStyle = {
 const sectionHeadingStyle = {
   fontFamily: 'Lora, Georgia, serif',
   fontWeight: 600,
-  fontStyle: 'italic',
   fontSize: '1.125rem',
 }
 
 const sectionCopyStyle = {
   fontSize: '0.8125rem',
-  color: 'rgba(246,247,248,0.45)',
+  color: 'var(--muted)',
   lineHeight: 1.5,
   marginTop: '0.375rem',
 }
 
 const labelStyle = {
   display: 'block',
-  fontSize: '0.6875rem',
-  fontFamily: 'Anton, Impact, sans-serif',
-  color: 'rgba(246,247,248,0.4)',
-  letterSpacing: '0.07em',
+  fontSize: '0.8125rem',
+  fontWeight: 500,
+  color: 'var(--muted)',
   marginBottom: '0.375rem',
 }
 
 const addressStyle = {
   fontFamily: 'Inconsolata, monospace',
   fontSize: '0.75rem',
-  color: 'var(--gold)',
+  color: 'var(--accent)',
   wordBreak: 'break-all' as const,
 }
 
@@ -655,8 +643,8 @@ const statsGridStyle = {
   marginTop: '1.25rem',
   padding: '1rem',
   borderRadius: '12px',
-  background: 'rgba(255,255,255,0.02)',
-  border: '1px solid var(--border-dim)',
+  background: 'var(--card)',
+  border: '1px solid var(--line)',
 }
 
 const errorStyle = {
@@ -675,7 +663,7 @@ const noticeStyle = {
   borderRadius: '12px',
   background: 'rgba(0,167,181,0.08)',
   border: '1px solid rgba(0,167,181,0.2)',
-  color: 'var(--teal)',
+  color: 'var(--up)',
   fontSize: '0.8125rem',
 }
 
@@ -690,7 +678,7 @@ const dangerLinkStyle = {
 const refreshButtonStyle = {
   background: 'none',
   border: 'none',
-  color: 'var(--gold)',
+  color: 'var(--accent)',
   fontSize: '0.75rem',
   cursor: 'pointer',
 }
@@ -700,7 +688,7 @@ const idBadgeStyle = {
   fontWeight: 600,
   padding: '0.25rem 0.625rem',
   borderRadius: '100px',
-  background: 'rgba(246,247,248,0.07)',
+  background: 'var(--field)',
 }
 
 const statusBadgeStyle = {

@@ -22,20 +22,19 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
-import { FlowHeader } from '../../components/FlowHeader';
-import { useTheme } from '../../hooks/useTheme';
+import { Button, Icon, Line, Note, Pair, Reading, Row, Sheet, SmallButton, Trouble, Words } from '../../components/kit';
+import { Go, Group, Page, Text } from '../../components/settings/parts';
 import { addPasskeySigner, finishPendingSigner } from '../../lib/addPasskeySigner';
 import { forgetPendingSigner, listAdditionalSigners, type AdditionalSigner } from '../../lib/additionalSigners';
 import { isWalletDeployed } from '../../lib/contractSpend';
-import { errorMessage } from '../../lib/errorMessage';
 import { passkeyFailureMessage } from '../../lib/passkeyOutcome';
+import { walletKind } from '../../lib/secretExport';
 import { readSigners, type WalletSigner } from '../../lib/signers';
-import type { ThemeColors } from '../../lib/theme';
 import { getPasskeyPublicKey, getWalletAddress } from '../../lib/walletStore';
-import { fontFamily } from '../../theme/typography';
+import { say } from '../../services/say';
 
 type LoadState =
   | { kind: 'loading' }
@@ -52,21 +51,19 @@ type AddState =
   | { kind: 'done'; message: string }
   | { kind: 'error'; message: string };
 
-function shortKey(publicKey: string): string {
-  return publicKey.length > 20 ? `${publicKey.slice(0, 10)}…${publicKey.slice(-8)}` : publicKey;
-}
+/** The two ends of a public key, to tell one from another. */
+const shortKey = (key: string): string => (key.length > 12 ? `${key.slice(2, 8)}…${key.slice(-6)}` : key);
 
 /** A failure message for the add flow; null when the user simply cancelled. */
 function addFailure(error: unknown): string | null {
   const passkey = passkeyFailureMessage(error);
   if (passkey === null) return null;
-  return passkey || errorMessage(error);
+  return passkey || say(error);
 }
 
 export default function PasskeysScreen() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
+  const router = useRouter();
+  const [address, setAddress] = useState<string | null>(null);
   const [signers, setSigners] = useState<WalletSigner[]>([]);
   const [saved, setSaved] = useState<AdditionalSigner[]>([]);
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
@@ -78,11 +75,18 @@ export default function PasskeysScreen() {
     try {
       setSaved(await listAdditionalSigners().catch(() => []));
       const address = await getWalletAddress();
+      setAddress(address);
       if (!address) {
-        setState({ kind: 'error', message: 'No wallet on this device yet.' });
+        setState({ kind: 'error', message: 'There is no wallet on this phone yet.' });
         return;
       }
-      if (address.startsWith('C') && !(await isWalletDeployed(address))) {
+      // A bare key has no contract, and so no list of passkeys to read.
+      if (walletKind(address) === 'keypair') {
+        setSigners([]);
+        setState({ kind: 'ready' });
+        return;
+      }
+      if (!(await isWalletDeployed(address))) {
         setSigners([]);
         setState({ kind: 'undeployed' });
         return;
@@ -90,7 +94,7 @@ export default function PasskeysScreen() {
       setSigners(await readSigners(address));
       setState({ kind: 'ready' });
     } catch (err) {
-      setState({ kind: 'error', message: errorMessage(err) });
+      setState({ kind: 'error', message: say(err) });
     }
   }, []);
 
@@ -102,13 +106,13 @@ export default function PasskeysScreen() {
   }, [load]);
 
   const runAdd = useCallback(async () => {
-    setAdd({ kind: 'working', label: 'Create the new passkey, then approve with this one…' });
+    setAdd({ kind: 'working', label: 'Waiting for both passkeys' });
     try {
       const { signer } = await addPasskeySigner();
       setAdd(
         signer.status === 'active'
-          ? { kind: 'done', message: `Added as passkey #${signer.signerIndex}. Your wallet address and fee account are unchanged.` }
-          : { kind: 'done', message: 'Sent. The wallet has not listed the new passkey yet — use “Finish adding” below in a moment.' },
+          ? { kind: 'done', message: 'The new passkey opens this wallet now. The address stays the same.' }
+          : { kind: 'done', message: 'It is sent, and the wallet does not list it yet. Press “Finish” in a moment.' },
       );
     } catch (err) {
       const message = addFailure(err);
@@ -120,13 +124,13 @@ export default function PasskeysScreen() {
 
   const runFinish = useCallback(
     async (credentialId: string) => {
-      setAdd({ kind: 'working', label: 'Checking the wallet’s signers…' });
+      setAdd({ kind: 'working', label: 'Looking at the wallet' });
       try {
         const { signer } = await finishPendingSigner(credentialId);
         setAdd(
           signer.status === 'active'
-            ? { kind: 'done', message: `Added as passkey #${signer.signerIndex}.` }
-            : { kind: 'done', message: 'Still not listed on the wallet. Try again in a moment.' },
+            ? { kind: 'done', message: 'The new passkey opens this wallet now.' }
+            : { kind: 'done', message: 'The wallet does not list it yet. Try again in a moment.' },
         );
       } catch (err) {
         const message = addFailure(err);
@@ -144,7 +148,7 @@ export default function PasskeysScreen() {
         await forgetPendingSigner(credentialId);
         setAdd({ kind: 'idle' });
       } catch (err) {
-        setAdd({ kind: 'error', message: errorMessage(err) });
+        setAdd({ kind: 'error', message: say(err) });
       } finally {
         void load();
       }
@@ -156,216 +160,93 @@ export default function PasskeysScreen() {
   const pending = saved.filter((s) => s.status === 'pending');
   const busy = add.kind === 'working';
 
+  const kind = walletKind(address);
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <FlowHeader title="Passkeys" />
-      </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-        <Text style={styles.hint}>
-          These are the keys registered on your wallet contract. Each one can authorise a payment.
-        </Text>
-
-        {state.kind === 'loading' ? (
-          <View style={styles.card}>
-            <ActivityIndicator color={colors.accent} />
-            <Text style={styles.hint}>Reading the wallet&apos;s signers…</Text>
-          </View>
-        ) : state.kind === 'undeployed' ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Not on chain yet</Text>
-            <Text style={styles.hint}>
-              This wallet is created on chain the first time it spends. Your passkey already
-              controls it; the signer list appears here after that first transaction, and you can
-              add a second passkey then.
-            </Text>
-          </View>
-        ) : state.kind === 'error' ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Couldn&apos;t read your passkeys</Text>
-            <Text style={styles.hint}>{state.message}</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void load()}
-              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Try again</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <View style={styles.card}>
-            {signers.map((signer) => {
-              const key = signer.publicKey.toLowerCase();
-              const isThisDevice = thisDeviceKey !== null && key === thisDeviceKey;
-              const isAdded = savedByKey.has(key);
-              return (
-                <View key={signer.index} style={styles.signerRow}>
-                  <View style={styles.signerText}>
-                    <Text style={styles.signerTitle}>
-                      Passkey #{signer.index}
-                      {isThisDevice ? ' · this device' : isAdded ? ' · added from here' : ''}
-                    </Text>
-                    <Text style={styles.mono}>{shortKey(signer.publicKey)}</Text>
-                  </View>
-                </View>
-              );
-            })}
-            {signers.length === 0 ? (
-              <Text style={styles.hint}>This wallet has no registered signers.</Text>
+    <Page
+      title="Passkeys"
+      testID="passkeys-screen"
+      foot={
+        state.kind === 'ready' && kind !== 'keypair' ? (
+          <>
+            {add.kind === 'error' || add.kind === 'done' ? (
+              <Note tone={add.kind === 'error' ? 'bad' : 'good'} style={styles.said} testID="passkeys-said">
+                {add.message}
+              </Note>
             ) : null}
-          </View>
-        )}
+            <Button label={add.kind === 'working' ? add.label : 'Add a passkey'} busy={busy} onPress={() => setAdd({ kind: 'confirm' })} testID="passkeys-add" />
+          </>
+        ) : undefined
+      }
+    >
+      {kind === 'keypair' ? null : <Text>Each of these keys opens this wallet and signs for it.</Text>}
+      {state.kind === 'loading' ? (
+        <Reading />
+      ) : state.kind === 'undeployed' ? (
+        <>
+          <Row first name="This phone" detail="It opens this wallet" left={<Icon name="agent" />} />
+          <Text muted style={styles.more}>
+            The wallet goes on the ledger with its first payment. After that you can add a second passkey here.
+          </Text>
+        </>
+      ) : state.kind === 'error' ? (
+        <Trouble again={() => void load()}>{state.message}</Trouble>
+      ) : signers.length === 0 ? (
+        <Text>{kind === 'keypair' ? 'This wallet is a bare key and has no passkey. Save its key under “Ways back in”.' : 'The wallet lists no passkey.'}</Text>
+      ) : (
+        signers.map((signer, i) => {
+          const key = signer.publicKey.toLowerCase();
+          const here = thisDeviceKey !== null && key === thisDeviceKey;
+          return (
+            <Row
+              key={signer.index}
+              first={i === 0}
+              name={here ? 'This phone' : savedByKey.has(key) ? `Added from here, number ${signer.index}` : `Passkey number ${signer.index}`}
+              detail={shortKey(signer.publicKey)}
+              left={<Icon name="agent" />}
+            />
+          );
+        })
+      )}
 
-        {pending.length > 0 ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Not finished</Text>
-            <Text style={styles.hint}>
-              These passkeys were created but the wallet does not list them yet, so they cannot
-              sign. Finishing checks the wallet first and never adds a key twice.
-            </Text>
-            {pending.map((signer) => (
-              <View key={signer.credentialId} style={styles.pendingRow}>
-                <Text style={styles.mono}>{shortKey(signer.publicKey)}</Text>
-                <View style={styles.rowActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={busy}
-                    onPress={() => void runFinish(signer.credentialId)}
-                    style={({ pressed }) => [styles.secondary, styles.flex, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.secondaryText}>Finish adding</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={busy}
-                    onPress={() => void runForget(signer.credentialId)}
-                    style={({ pressed }) => [styles.secondary, styles.flex, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.secondaryText}>Forget</Text>
-                  </Pressable>
-                </View>
-              </View>
-            ))}
-          </View>
-        ) : null}
+      {pending.length > 0 ? (
+        <>
+          <Group>Not finished</Group>
+          <Text muted>These were made, and the wallet does not list them yet, so they cannot sign. “Finish” looks first and never adds a key twice.</Text>
+          {pending.map((signer) => (
+            <View key={signer.credentialId} style={styles.waiting}>
+              <Words as="address">{shortKey(signer.publicKey)}</Words>
+              <Pair>
+                <SmallButton label="Forget" outline disabled={busy} onPress={() => void runForget(signer.credentialId)} />
+                <SmallButton label="Finish" disabled={busy} onPress={() => void runFinish(signer.credentialId)} />
+              </Pair>
+            </View>
+          ))}
+        </>
+      ) : null}
 
-        {state.kind === 'ready' ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Add another device</Text>
-            {add.kind === 'confirm' ? (
-              <>
-                <Text style={styles.hint}>
-                  This adds a second passkey to this same wallet. It does not replace the passkey on
-                  this phone, and your wallet address and fee account stay exactly as they are.
-                </Text>
-                <Text style={styles.hint}>
-                  1. Your phone asks where to save the new passkey — pick the other phone, tablet or
-                  security key.{'\n'}2. Approve with this phone&apos;s passkey. A small network fee
-                  is paid from your fee account.{'\n'}3. On the other device, open Veil and choose
-                  “Sign in with wallet address”.
-                </Text>
-                <Text style={styles.hint}>
-                  The other device must run the Veil app on the same kind of phone as this one: the
-                  wallet accepts passkeys from one app platform only, and the web wallet cannot sign
-                  for it.
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void runAdd()}
-                  style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
-                >
-                  <Text style={styles.primaryText}>Add a second passkey</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setAdd({ kind: 'idle' })}
-                  style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-                >
-                  <Text style={styles.secondaryText}>Cancel</Text>
-                </Pressable>
-              </>
-            ) : add.kind === 'working' ? (
-              <>
-                <ActivityIndicator color={colors.accent} />
-                <Text style={styles.hint}>{add.label}</Text>
-              </>
-            ) : (
-              <>
-                {add.kind === 'done' ? <Text style={styles.hint}>{add.message}</Text> : null}
-                {add.kind === 'error' ? <Text style={styles.error}>{add.message}</Text> : null}
-                <Text style={styles.hint}>
-                  Give another phone, tablet or security key its own passkey for this wallet, so
-                  losing one device does not lock you out.
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setAdd({ kind: 'confirm' })}
-                  style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-                >
-                  <Text style={styles.secondaryText}>Add a passkey</Text>
-                </Pressable>
-              </>
-            )}
-          </View>
-        ) : null}
+      <Group>Beside the passkeys</Group>
+      <Go first name="Spending account" detail="It pays the network’s fees and what you send" onPress={() => router.push('/settings/fee-payer')} testID="passkeys-spending" />
+      <Go name="Several people approve" detail="Who has to sign, and how many of them" onPress={() => router.push('/multisig')} testID="passkeys-multisig" />
 
-        <Text style={styles.footnote}>
-          Your encrypted backup (Settings → Wallet backup) still restores this wallet on a new phone
-          if every passkey is lost.
-        </Text>
-      </ScrollView>
-    </SafeAreaView>
+      <Sheet visible={add.kind === 'confirm'} onClose={() => setAdd({ kind: 'idle' })} title="A second passkey">
+        <Words style={styles.body}>
+          For another phone, a tablet or a security key, so that losing one does not lock you out. The passkey of this phone and the address of this wallet stay as they are.
+        </Words>
+        <Line first name="First" value="Say where to save it" />
+        <Line name="Then" value="Approve with this phone" />
+        <Line name="There" value="Sign in by the address" />
+        <Words as="detail" muted style={styles.body}>
+          The other device needs the Veil app, on the same kind of phone as this one. The website cannot sign for this wallet. A small network fee is paid from your spending account.
+        </Words>
+        <Button label="Add a passkey" onPress={() => void runAdd()} testID="passkeys-add-yes" />
+      </Sheet>
+    </Page>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    header: { paddingHorizontal: 20, paddingTop: 16 },
-    content: { padding: 20, paddingBottom: 48, gap: 14 },
-    card: {
-      backgroundColor: colors.surface,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 18,
-      gap: 12,
-    },
-    cardTitle: { fontFamily: fontFamily.bodySemiBold, fontSize: 16, color: colors.textStrong },
-    hint: { fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19, color: colors.textMuted },
-    error: { fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19, color: colors.danger },
-    signerRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 12,
-    },
-    signerText: { flex: 1, gap: 3 },
-    signerTitle: { fontFamily: fontFamily.bodyMedium, fontSize: 15, color: colors.textPrimary },
-    mono: { fontFamily: fontFamily.address, fontSize: 12, color: colors.textMuted },
-    pendingRow: { gap: 8 },
-    rowActions: { flexDirection: 'row', gap: 8 },
-    flex: { flex: 1 },
-    primary: {
-      alignItems: 'center',
-      paddingVertical: 12,
-      borderRadius: 100,
-      backgroundColor: colors.accent,
-    },
-    primaryText: { fontFamily: fontFamily.bodySemiBold, fontSize: 14, color: colors.onAccent },
-    secondary: {
-      alignItems: 'center',
-      paddingVertical: 11,
-      borderRadius: 100,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    secondaryText: { fontFamily: fontFamily.bodyMedium, fontSize: 14, color: colors.textPrimary },
-    pressed: { opacity: 0.7 },
-    footnote: {
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-      lineHeight: 18,
-      color: colors.textFaint,
-    },
-  });
+const styles = StyleSheet.create({
+  said: { marginBottom: 12 },
+  more: { marginTop: 10 },
+  waiting: { gap: 8, paddingVertical: 10 },
+  body: { marginTop: 10, marginBottom: 14 },
+});

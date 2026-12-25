@@ -2,7 +2,6 @@ import React from 'react';
 import { setTheme, THEMES } from '../../lib/theme';
 import { ContactPicker } from '../ContactPicker';
 import { ConnectDAppModal } from '../ConnectDAppModal';
-import { WalletConnectApprovalModal } from '../WalletConnectApprovalModal';
 
 // Mock dependencies
 jest.mock('expo-camera', () => {
@@ -23,32 +22,13 @@ jest.mock('../../lib/passkey', () => ({
   registerPasskeySigner: jest.fn(() => () => {}),
 }));
 
-const mockPendingRequest = {
-  id: 1,
-  topic: 'test-topic',
-  method: 'stellar_signXDR',
-  params: {},
-  chainId: 'stellar:pubnet',
-  raw: {},
-};
-
-const mockSession = {
-  topic: 'test-topic',
-  peer: {
-    name: 'Uniswap Stellar',
-    icons: ['https://example.com/logo.png'],
-  },
-};
-
-let mockPendingRequests: any[] = [mockPendingRequest];
-
 jest.mock('../../hooks/useWalletConnect', () => ({
   useWalletConnect: () => ({
     isReady: true,
     error: null,
     pendingProposal: null,
-    pendingRequests: mockPendingRequests,
-    sessions: [mockSession],
+    pendingRequests: [],
+    sessions: [],
     pair: jest.fn(),
     approveSession: jest.fn(),
     rejectSession: jest.fn(),
@@ -104,32 +84,5 @@ describe('Themed Sheets (#1390)', () => {
       });
     });
 
-    it('renders WalletConnectApprovalModal with themed colors when pending requests exist', () => {
-      mockPendingRequests = [mockPendingRequest];
-      let tree: any;
-      renderer.act(() => {
-        tree = renderer.create(<WalletConnectApprovalModal />);
-      });
-      expect(tree.toJSON()).toBeTruthy();
-      const themedSurfaces = tree.root.findAll(
-        (node: any) => node.props?.style?.backgroundColor === THEMES[theme].surfaceRaised
-      );
-      expect(themedSurfaces.length).toBeGreaterThan(0);
-      renderer.act(() => {
-        tree.unmount();
-      });
-    });
-
-    it('renders WalletConnectApprovalModal safely when no requests are pending', () => {
-      mockPendingRequests = [];
-      let tree: any;
-      renderer.act(() => {
-        tree = renderer.create(<WalletConnectApprovalModal />);
-      });
-      expect(tree.toJSON()).toBeNull();
-      renderer.act(() => {
-        tree.unmount();
-      });
-    });
   });
 });

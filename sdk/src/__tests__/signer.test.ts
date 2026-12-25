@@ -11,11 +11,17 @@ import {
   Keypair,
   Networks,
   Operation,
+  SorobanDataBuilder,
+  StrKey,
   TransactionBuilder,
+  xdr,
+  type FeeBumpTransaction,
   type Transaction,
+  type rpc,
 } from '@stellar/stellar-sdk';
 import { signForSubmission } from '../core';
-import { _resetSignerDeprecationWarnings, type TransactionSigner } from '../signer';
+import { assembleCall } from '../testnetFees';
+import { createKeypairSigner, _resetSignerDeprecationWarnings, type TransactionSigner } from '../signer';
 
 const PASSPHRASE = Networks.TESTNET;
 const config = (extra: object = {}) =>
@@ -88,6 +94,35 @@ describe('TransactionSigner callback path', () => {
     await expect(signForSubmission(buildTx(kp.publicKey()), garbage, config())).rejects.toThrow(/not a transaction envelope/);
   });
 
+  // Breaks: once testnet asks more than 429 XLM for it, a wallet cannot be made there at all. On mainnet such a fee is
+  // a mistake, and nothing may be signed that offers it.
+  it('sends a testnet call whose fee does not fit in a transaction in a fee bump of its own', async () => {
+    const kp = Keypair.random();
+    const call = (networkPassphrase: string) =>
+      new TransactionBuilder(new Account(kp.publicKey(), '0'), { fee: BASE_FEE, networkPassphrase })
+        .addOperation(Operation.invokeContractFunction({ contract: StrKey.encodeContract(Buffer.alloc(32, 3)), function: 'deploy', args: [] }))
+        .setTimeout(30)
+        .build();
+    const asks = (stroops: number) =>
+      ({
+        _parsed: true, id: '1', latestLedger: 1, events: [], minResourceFee: String(stroops),
+        transactionData: new SorobanDataBuilder().setResourceFee(stroops),
+        result: { auth: [], retval: xdr.ScVal.scvVoid() },
+      }) as unknown as rpc.Api.SimulateTransactionSuccessResponse;
+    const send = (networkPassphrase: string, stroops: number) =>
+      signForSubmission(assembleCall(call(networkPassphrase), asks(stroops)), backendSigner(kp), config({ networkPassphrase }));
+
+    const dear = (await send(Networks.TESTNET, 5_000_000_000)) as FeeBumpTransaction;
+    expect(dear.feeSource).toBe(kp.publicKey());
+    // 500 XLM, a tenth and 10 XLM of room, and the bid for two operations.
+    expect(dear.fee).toBe('5600000200');
+    expect(kp.verify(dear.hash(), dear.signatures[0].signature())).toBe(true);
+    expect(kp.verify(dear.innerTransaction.hash(), dear.innerTransaction.signatures[0].signature())).toBe(true);
+    expect('innerTransaction' in (await send(Networks.TESTNET, 1_000_000))).toBe(false);
+    expect((await send(Networks.PUBLIC, 1_000_000) as Transaction).fee).toBe('1000100');
+    await expect(send(Networks.PUBLIC, 5_000_000_000)).rejects.toThrow();
+  });
+
   it('wraps in a fee bump signed by a sponsorSigner callback', async () => {
     const kp = Keypair.random();
     const sponsor = Keypair.random();
@@ -102,26 +137,27 @@ describe('TransactionSigner callback path', () => {
   });
 });
 
-describe('deprecated Keypair / secret inputs', () => {
-  beforeEach(() => {
-    _resetSignerDeprecationWarnings();
-  });
-
-  it('still sign, and warn once about the deprecation', async () => {
+  it('createKeypairSigner wraps a Keypair in a valid TransactionSigner', async () => {
     const kp = Keypair.random();
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const signer = createKeypairSigner(kp);
+    expect(signer.publicKey).toBe(kp.publicKey());
+    const tx = buildTx(kp.publicKey());
+    const signed = (await signForSubmission(tx, signer, config())) as Transaction;
+    expect(signed.signatures).toHaveLength(1);
+    expect(kp.verify(signed.hash(), signed.signatures[0].signature())).toBe(true);
+  });
+});
 
-    const a = (await signForSubmission(buildTx(kp.publicKey()), kp, config())) as Transaction;
-    const b = (await signForSubmission(buildTx(kp.publicKey()), kp, config())) as Transaction;
-    const c = (await signForSubmission(buildTx(kp.publicKey()), kp.secret(), config())) as Transaction;
+describe('retired Keypair / secret inputs', () => {
+  it('rejects raw Keypair and secret strings with a descriptive error', async () => {
+    const kp = Keypair.random();
+    const tx = buildTx(kp.publicKey());
 
-    expect(kp.verify(a.hash(), a.signatures[0].signature())).toBe(true);
-    expect(b.signatures).toHaveLength(1);
-    expect(c.signatures).toHaveLength(1);
-    const messages = warn.mock.calls.map((c) => String(c[0]));
-    expect(messages.filter((m) => m.includes('Keypair'))).toHaveLength(1); // once, not per call
-    expect(messages.filter((m) => m.includes('secret string'))).toHaveLength(1);
-    expect(messages[0]).toMatch(/deprecated/);
-    warn.mockRestore();
+    await expect(signForSubmission(tx, kp as any, config())).rejects.toThrow(
+      /Expected a TransactionSigner/,
+    );
+    await expect(signForSubmission(tx, kp.secret() as any, config())).rejects.toThrow(
+      /Expected a TransactionSigner/,
+    );
   });
 });

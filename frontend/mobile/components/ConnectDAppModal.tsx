@@ -18,6 +18,7 @@ import {
 import { useTheme } from '../hooks/useTheme';
 import { useWalletConnect } from '../hooks/useWalletConnect';
 import type { ThemeColors } from '../lib/theme';
+import { whilePhoneAsks } from '../lib/cover';
 import { isWalletConnectUri } from '../lib/walletConnectHelpers';
 import { getWalletAddress } from '../lib/walletStore';
 
@@ -75,7 +76,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
 
   useEffect(() => {
     if (isOpen && tab === 'scan' && !pendingProposal && permission && !permission.granted) {
-      void requestPermission();
+      void whilePhoneAsks(requestPermission);
     }
   }, [isOpen, pendingProposal, permission, requestPermission, tab]);
 
@@ -192,7 +193,7 @@ export function ConnectDAppModal({ isOpen, onClose, onConnected }: ConnectDAppMo
                   <ScannerPane
                     granted={permission?.granted ?? false}
                     canAskAgain={permission?.canAskAgain ?? true}
-                    onRequestPermission={requestPermission}
+                    onRequestPermission={() => void whilePhoneAsks(requestPermission)}
                     onScanned={handleBarcodeScanned}
                     styles={styles}
                     colors={colors}

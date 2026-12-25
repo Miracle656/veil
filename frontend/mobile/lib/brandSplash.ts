@@ -1,79 +1,25 @@
 /**
- * The opening screen: the Veil mark, the name under it, and "from Divinity
- * Labs" at the foot.
+ * The opening screen: the Veil mark on #0F0F0F, and nothing else.
  *
- * It is drawn by the app, on top of everything, the moment the native splash
- * is released. The native splash can only show one centred image, so it shows
- * the mark alone; this screen draws the same image at the same size in the
- * same place on the same background, so the mark does not move. The name and
- * the maker's line fade in around it, then the whole screen fades away to
- * the app, which has been starting up underneath all along.
- *
- * It never holds the app back: it sits over the app, it does not gate it, and
- * a timer removes it whatever happens to the animation.
+ * The phone draws it first, natively, before any JavaScript runs. The app then draws
+ * the same mark at the same size on the same colour, on top of everything, so
+ * nothing changes at the hand-over. What it does after that is in
+ * components/BrandSplash.tsx; how long it takes, in components/start/clocks.ts.
  */
 
-/** Width the native splash draws its image at. Must equal `imageWidth` in app.config.ts. */
-export const SPLASH_IMAGE_WIDTH = 260;
+import splash from './splash.json';
 
-/** Must equal the expo-splash-screen backgrounds in app.config.ts. */
-export const SPLASH_BACKGROUND = { light: '#FFFFFF', dark: '#0F0F0F' } as const;
+/**
+ * Width the picture is drawn at. The mark fills 51.6% of it, which shows it
+ * about 48 points wide. app.config.ts reads the same number from the same file.
+ */
+export const SPLASH_IMAGE_WIDTH: number = splash.imageWidth;
 
+/** The same mark as lines, not as a picture: its box is 96 wide and the mark 52 of it. */
+export const SPLASH_MARK_BOX = 88;
+
+/** The same on a light phone and on a dark one. */
+export const SPLASH_BACKGROUND: string = splash.background;
+
+/** What a screen reader says for the mark. */
 export const BRAND_NAME = 'Veil';
-export const MAKER_PREFIX = 'from';
-export const MAKER_NAME = 'Divinity Labs';
-
-/** How long each part takes, in milliseconds. */
-export const SPLASH_TIMING = {
-  /** The name and the maker's line fading in. */
-  textIn: 320,
-  /** Everything held still. */
-  hold: 780,
-  /** The whole screen fading away. */
-  out: 260,
-} as const;
-
-/** From first frame to gone. */
-export const SPLASH_TOTAL_MS = SPLASH_TIMING.textIn + SPLASH_TIMING.hold + SPLASH_TIMING.out;
-
-/**
- * The screen is taken down this long after it appears even if no animation
- * ever reports finishing. A brand screen must not be able to trap anyone.
- */
-export const SPLASH_FAILSAFE_MS = SPLASH_TOTAL_MS + 400;
-
-export interface SplashPalette {
-  scheme: 'light' | 'dark';
-  background: string;
-  /** The name under the mark. */
-  name: string;
-  /** "from". */
-  makerPrefix: string;
-  /** "Divinity Labs". */
-  makerName: string;
-}
-
-/**
- * Colours for the opening screen. It follows the PHONE's light or dark
- * setting, not the choice made inside Veil, because that is what the native
- * splash underneath follows and the two have to match.
- */
-export function splashPalette(osScheme: string | null | undefined): SplashPalette {
-  if (osScheme === 'dark') {
-    return {
-      scheme: 'dark',
-      background: SPLASH_BACKGROUND.dark,
-      name: '#F6F7F8',
-      makerPrefix: 'rgba(246,247,248,0.55)',
-      makerName: '#F6F7F8',
-    };
-  }
-  // Light is the base, as in app.config.ts: anything that is not "dark" is light.
-  return {
-    scheme: 'light',
-    background: SPLASH_BACKGROUND.light,
-    name: '#0F0F0F',
-    makerPrefix: 'rgba(15,15,15,0.55)',
-    makerName: '#0F0F0F',
-  };
-}

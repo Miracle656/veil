@@ -12,6 +12,7 @@ const mockSmartWallet = StrKey.encodeContract(Buffer.alloc(32, 4));
 const mockGetFeePayerInfo = jest.fn();
 const mockQrValues: string[] = [];
 
+jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('react-native-qrcode-svg', () => ({
   __esModule: true,
   default: (props: { value: string }) => {
@@ -19,9 +20,13 @@ jest.mock('react-native-qrcode-svg', () => ({
     return null;
   },
 }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: jest.fn(), back: jest.fn(), canGoBack: () => true, replace: jest.fn() }),
+  useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
+}));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
 jest.mock('../hooks/useTheme', () => ({
-  useTheme: () => ({ colors: new Proxy({}, { get: () => '#000000' }) }),
+  useTheme: () => ({ isDark: true, colors: new Proxy({}, { get: () => '#000000' }) }),
 }));
 jest.mock('../lib/feePayerSource', () => {
   const actual = jest.requireActual('../lib/feePayerSource');
@@ -82,8 +87,8 @@ it('shows address, balance and a PRF derivation, with a QR of the fee-payer', as
   const root = await render();
 
   expect(text(root.findByProps({ testID: 'fee-payer-address' }))).toBe(FEE_PAYER);
-  expect(text(root.findByProps({ testID: 'fee-payer-balance' }))).toBe('12.5000000 XLM');
-  expect(text(root.findByProps({ testID: 'fee-payer-source' }))).toBe('Passkey (PRF)');
+  expect(text(root.findByProps({ testID: 'fee-payer-balance' }))).toBe('In it12.5 XLM');
+  expect(text(root.findByProps({ testID: 'fee-payer-source' }))).toBe('Its keyYour passkey');
   expect(root.findAllByProps({ testID: 'fee-payer-random-warning' })).toHaveLength(0);
 
   expect(mockQrValues.length).toBeGreaterThan(0);
@@ -97,7 +102,7 @@ it('identifies a random-fallback fee-payer as such', async () => {
   mockGetFeePayerInfo.mockResolvedValue({ address: FEE_PAYER, source: 'random' });
   const root = await render();
 
-  expect(text(root.findByProps({ testID: 'fee-payer-source' }))).toBe('Random fallback');
+  expect(text(root.findByProps({ testID: 'fee-payer-source' }))).toBe('Its keyThis phone only');
   expect(root.findAllByProps({ testID: 'fee-payer-random-warning' }).length).toBeGreaterThan(0);
   for (const value of mockQrValues) expect(value).toBe(FEE_PAYER);
 });
@@ -113,14 +118,14 @@ it('offers the passkey check even when a derivation is already recorded', async 
   mockGetFeePayerInfo.mockResolvedValue({ address: FEE_PAYER, source: 'prf' });
   const root = await render();
 
-  expect(text(root.findByProps({ testID: 'fee-payer-verify' }))).toBe('Re-check with passkey');
+  expect(text(root.findByProps({ testID: 'fee-payer-verify' }))).toBe('Ask my passkey');
 });
 
 it('still offers it, worded as a first check, when nothing is recorded', async () => {
   mockGetFeePayerInfo.mockResolvedValue({ address: FEE_PAYER, source: 'unknown' });
   const root = await render();
 
-  expect(text(root.findByProps({ testID: 'fee-payer-verify' }))).toBe('Check with passkey');
+  expect(text(root.findByProps({ testID: 'fee-payer-verify' }))).toBe('Ask my passkey');
 });
 
 it('withholds it from a keypair wallet, which has no passkey to check against', async () => {
@@ -140,7 +145,7 @@ it('says the check confirmed the label, since confirming changes nothing on scre
   });
 
   expect(text(root.findByProps({ testID: 'fee-payer-verify-note' }))).toContain(
-    'your passkey derives this exact address',
+    'your passkey makes exactly this account',
   );
 });
 
@@ -154,6 +159,6 @@ it('contradicts a PRF label when the passkey derives some other key', async () =
   });
 
   expect(text(root.findByProps({ testID: 'fee-payer-verify-note' }))).toContain(
-    'derives a different address',
+    'makes a different account',
   );
 });

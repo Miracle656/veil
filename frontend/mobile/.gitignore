@@ -45,6 +45,7 @@ example
 # generated native folders
 /ios
 /android
+/modules/*/android/build/
 
 # Maestro
 maestro-report.xml

@@ -126,7 +126,8 @@ const FIRST_SPEND_STORAGE_PREFIX = 'veil_first_spend_completed_';
  * Once deployed or marked completed, returns false so it does not nag on every subsequent spend.
  */
 export async function isFirstSpend(address: string | null): Promise<boolean> {
-  if (!address) return false;
+  // A plain account (G...) has no contract to tie to anything.
+  if (!address?.startsWith('C')) return false;
   try {
     const recorded = await AsyncStorage.getItem(`${FIRST_SPEND_STORAGE_PREFIX}${address}`);
     if (recorded === 'true') return false;

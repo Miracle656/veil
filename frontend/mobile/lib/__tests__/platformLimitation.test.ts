@@ -85,6 +85,10 @@ describe('platformLimitation (mobile)', () => {
       expect(await isFirstSpend(null)).toBe(false);
     });
 
+    it('returns false for a plain account, which no spend ties to anything', async () => {
+      expect(await isFirstSpend(`G${ADDRESS.slice(1)}`)).toBe(false);
+    });
+
     it('returns false if already marked completed in storage', async () => {
       await markFirstSpendCompleted(ADDRESS);
       expect(await isFirstSpend(ADDRESS)).toBe(false);

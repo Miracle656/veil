@@ -1,8 +1,14 @@
 'use client'
 
-import { PageHeader } from '@/components/ui/primitives'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+/**
+ * Receive: the address, to copy, show or share. That is the one block of
+ * colour and it comes first. Asking for a set asset and amount is quieter and
+ * after it, then the other ways money can come in, as plain rows.
+ */
+import Link from 'next/link'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { Check, Copy, Download, Share } from 'lucide-react'
 import { Keypair } from '@stellar/stellar-sdk'
 import { QRCodeCanvas } from 'qrcode.react'
 import { createPaymentRequest, Sep7Error } from '@/lib/paymentRequest'
@@ -10,8 +16,15 @@ import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { CURRENCIES, hydrateCurrency, useCurrency, type CurrencyCode } from '@/lib/currency'
 import { fetchPrice } from '@/lib/fetchPrice'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
-import { getNetworkName } from '@/lib/network'
 import { getAssetIssuer } from '@/lib/assets'
+import { offeredChains } from '@/lib/cctpDeposit'
+import { depositsAreOpen } from '@/lib/depositAddresses'
+import { yieldIsOpen } from '@/lib/yield/open'
+import { WholeAddress } from '@/components/ui/Job'
+import { PageHeader, Pending, RowLink } from '@/components/ui/primitives'
+import { useContractAddress } from '@/hooks/useContractAddress'
+import { useWalletNetwork } from '@/components/defi/OnNetwork'
+import { useDeliveryInfo } from '@/components/defi/OpenChains'
 
 /** Issued assets a payment request can ask for, when live on the active network. */
 const REQUESTABLE_CODES = ['USDC', 'USDT0'] as const
@@ -32,6 +45,12 @@ function shorten(address: string, head = 12, tail = 12): string {
     : address
 }
 
+/** Names as a choice: "Base", "Base or Ethereum", "Base or 2 other chains". */
+function inShort([first = '', ...others]: string[]): string {
+  if (others.length === 0) return first
+  return `${first} or ${others.length === 1 ? others[0] : `${others.length} other chains`}`
+}
+
 async function copyText(value: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(value)
@@ -41,149 +60,59 @@ async function copyText(value: string): Promise<boolean> {
   }
 }
 
-function CopyIcon() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" strokeWidth="2"/>
-      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" stroke="currentColor" strokeWidth="2"/>
-    </svg>
-  )
-}
-
-function DownloadIcon() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-    </svg>
-  )
-}
-
-function ShareIcon() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8M16 6l-4-4-4 4M12 2v13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-    </svg>
-  )
-}
-
-function HexagonIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2z" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round"/>
-    </svg>
-  )
-}
-
-function CheckIcon() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
-    </svg>
-  )
-}
-
-function Tile({
-  label,
-  onClick,
-  disabled,
-  icon,
-  primary,
-}: {
-  label: string
-  onClick: () => void
-  disabled?: boolean
-  icon: ReactNode
-  primary?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      className={primary ? 'vw-recv-tile vw-recv-tile--gold' : 'vw-recv-tile'}
-      onClick={onClick}
-      disabled={disabled}
-    >
-      <span className="vw-recv-tile__face vw-recv-swap" key={label}>
-        {icon}
-        {label}
-      </span>
-    </button>
-  )
-}
-
-interface SpendingCardProps {
-  address: string
-  assetCode?: string
-  assetIssuer?: string
-  amount?: string
-}
-
-function SpendingCard({ address, assetCode, assetIssuer, amount }: SpendingCardProps) {
+/** True for a moment after a copy, so that the button can say so. */
+function useCopied(): [boolean, (value: string) => Promise<void>] {
   const [copied, setCopied] = useState(false)
-  const [linkCopied, setLinkCopied] = useState(false)
-  const [downloading, setDownloading] = useState(false)
-  const [xlmUsd, setXlmUsd] = useState<number | null>(null)
-  const [requestFiat, setRequestFiat] = useState<number | null>(null)
-  const qrRef = useRef<HTMLDivElement>(null)
-  const { code, rate } = useCurrency()
-  const chips = REQUEST_CHIPS[code]
-  const symbol = CURRENCIES[code].symbol
-
-  useEffect(() => {
-    hydrateCurrency()
-    void fetchPrice('XLM', null).then(setXlmUsd)
-  }, [])
-
-  const isNative = !assetCode || assetCode.toUpperCase() === 'XLM'
-  const xlmAmount =
-    isNative && requestFiat != null && xlmUsd != null && xlmUsd > 0 && rate > 0
-      ? (requestFiat / rate / xlmUsd).toFixed(7).replace(/\.?0+$/, '')
-      : undefined
-
-  const finalAmount = (isNative ? (amount || xlmAmount) : amount) || undefined
-
-  // Built by the SDK, which validates every field: an issued asset cannot be
-  // requested without its issuer, so the QR always names it (#791). An amount
-  // the user is still typing (e.g. "1.") is dropped rather than encoded.
-  let payUri: string
-  let amountError: string | null = null
-  const assetFields = isNative ? {} : { assetCode, assetIssuer }
-  try {
-    payUri = createPaymentRequest({ destination: address, amount: finalAmount, ...assetFields }).qrValue
-  } catch (err) {
-    if (!(err instanceof Sep7Error)) throw err
-    amountError = finalAmount ? 'Enter a valid amount' : err.message
-    payUri = createPaymentRequest({ destination: address, ...assetFields }).qrValue
-  }
-
-  // A request for an issued asset is only meaningful with its issuer, so the
-  // QR and the share sheet carry the full link; a bare address would let the
-  // payer pick any one of the eight assets called USDT0.
-  const shareText = (finalAmount || !isNative) ? payUri : address
-
-  // …but **Copy** gives the address. This card promises "most senders &
-  // exchanges", and an exchange withdrawal field rejects `web+stellar:` — it
-  // wants 56 characters starting with G. Copying a link there was a dead end
-  // with no error message to explain it. The link is still one tap away below,
-  // for a payer whose wallet does read SEP-7.
-  const canCopyLink = !isNative || !!finalAmount
-
-  const handleCopy = async () => {
-    if (!(await copyText(address))) return
+  const copy = async (value: string) => {
+    if (!(await copyText(value))) return
     setCopied(true)
     window.setTimeout(() => setCopied(false), 2000)
   }
+  return [copied, copy]
+}
 
-  const handleCopyLink = async () => {
-    if (!(await copyText(payUri))) return
-    setLinkCopied(true)
-    window.setTimeout(() => setLinkCopied(false), 2000)
+interface PaymentAsk {
+  /** What the QR holds, and what Copy and Share give when something is asked for. */
+  uri: string
+  /** What it asks for: "25 USDC", "USDC". Empty when it is the address alone. */
+  asks: string
+  issuer?: string
+  error: string | null
+}
+
+/**
+ * Built by the SDK, which validates every field: an issued asset cannot be
+ * requested without its issuer, so the QR always names it (#791). An amount
+ * the user is still typing (e.g. "1.") is dropped rather than encoded.
+ */
+function paymentAsk(address: string, code: string, issuer: string | undefined, amount: string | undefined): PaymentAsk {
+  const isNative = code === 'XLM'
+  const asset = isNative ? {} : { assetCode: code, assetIssuer: issuer }
+  const said = (kept?: string) => (kept ? `${kept} ${code}` : isNative ? '' : code)
+  try {
+    const uri = createPaymentRequest({ destination: address, amount, ...asset }).qrValue
+    return { uri, asks: said(amount), issuer, error: null }
+  } catch (err) {
+    if (!(err instanceof Sep7Error)) throw err
+    const uri = createPaymentRequest({ destination: address, ...asset }).qrValue
+    return { uri, asks: said(), issuer, error: amount ? 'Enter a valid amount' : err.message }
   }
+}
+
+/** The block the page is for: the QR, the whole address, and Copy. */
+function SpendingAddress({ address, ask }: { address: string; ask: PaymentAsk }) {
+  const [copied, copy] = useCopied()
+  const [saving, setSaving] = useState(false)
+  const qrRef = useRef<HTMLDivElement>(null)
+
+  // A request for an issued asset is only meaningful with its issuer, so it is
+  // shared as the full link; a bare address would let the payer pick any USDT0.
+  const shareText = ask.asks || ask.error ? ask.uri : address
 
   const handleSaveQr = async () => {
-    if (!qrRef.current) return
-    const canvas = qrRef.current.querySelector('canvas')
+    const canvas = qrRef.current?.querySelector('canvas')
     if (!canvas) return
-    setDownloading(true)
+    setSaving(true)
     try {
       await downloadBrandedQr({
         qrCanvas: canvas,
@@ -191,7 +120,7 @@ function SpendingCard({ address, assetCode, assetIssuer, amount }: SpendingCardP
         address,
       })
     } finally {
-      setDownloading(false)
+      setSaving(false)
     }
   }
 
@@ -202,38 +131,15 @@ function SpendingCard({ address, assetCode, assetIssuer, amount }: SpendingCardP
       } catch { /* user dismissed */ }
       return
     }
-    await handleCopy()
+    await copy(shareText)
   }
 
   return (
-    <div className="vw-spendcard">
-      <p className="vw-spendcard__label">Spending address</p>
-      <p className="vw-spendcard__sub">Use this for most senders &amp; exchanges</p>
-
-      {isNative && (
-        <div className="vw-more" style={{ marginTop: 14, justifyContent: 'center' }}>
-          {chips.map((amt) => (
-            <button
-              key={amt}
-              type="button"
-              className={requestFiat === amt ? 'vw-chip vw-chip--active' : 'vw-chip'}
-              onClick={() => setRequestFiat((current) => current === amt ? null : amt)}
-            >
-              {symbol}{amt.toLocaleString('en-US')}
-            </button>
-          ))}
-        </div>
-      )}
-      {xlmAmount && (
-        <p className="vw-spendcard__sub" style={{ marginTop: 8 }}>
-          QR asks for {xlmAmount} XLM
-        </p>
-      )}
-
-      <div ref={qrRef} className="vw-qrframe">
+    <div className="veil-recv__in">
+      <div ref={qrRef} className="veil-recv__qr" role="img" aria-label="QR code of your spending address">
         <QRCodeCanvas
-          value={payUri}
-          size={200}
+          value={ask.uri}
+          size={240}
           bgColor="#ffffff"
           fgColor="#0F0F0F"
           // H, not M. The mark in the middle destroys the modules it covers,
@@ -241,13 +147,10 @@ function SpendingCard({ address, assetCode, assetIssuer, amount }: SpendingCardP
           // code gets denser, which is the trade being made on purpose.
           level="H"
           imageSettings={{
-            // A square mark. The old `/veil-logo.svg` was the 160x48 wordmark
-            // lockup, and qrcode.react draws whatever it is handed into a
-            // square box: it arrived as a 10px-tall pale-gold smear, which is
-            // why the QR looked like it had no mark at all.
+            // A square mark: qrcode.react draws whatever it is handed into a square box.
             src: '/veil-qr-mark.svg',
-            height: 46,
-            width: 46,
+            height: 55,
+            width: 55,
             // Clear the modules behind the mark rather than paint over them,
             // so a scanner reads an erasure it can correct instead of noise.
             excavate: true,
@@ -255,63 +158,52 @@ function SpendingCard({ address, assetCode, assetIssuer, amount }: SpendingCardP
         />
       </div>
 
-      <p className="vw-spendcard__addr">{address}</p>
-      {!isNative && assetIssuer && (
-        <p className="vw-spendcard__sub" style={{ marginTop: 6, wordBreak: 'break-all' }}>
-          QR asks for {finalAmount && !amountError ? `${finalAmount} ` : ''}{assetCode} issued by {assetIssuer}
-        </p>
-      )}
-      {amountError && (
-        <p className="vw-spendcard__sub" role="alert" style={{ marginTop: 6, color: 'var(--teal)' }}>
-          {amountError}
-        </p>
-      )}
-
-      <div className="vw-recv-tiles">
-        <Tile primary label={copied ? 'Copied' : 'Copy address'} onClick={handleCopy} icon={copied ? <CheckIcon /> : <CopyIcon />} />
-        <Tile label={downloading ? 'Saving…' : 'Save QR'} onClick={handleSaveQr} disabled={downloading} icon={<DownloadIcon />} />
-        <Tile label="Share" onClick={handleShare} icon={<ShareIcon />} />
+      <div className="veil-recv__words">
+        <div>
+          <h2 id="receive-address" className="veil-h2">Spending address</h2>
+          <p className="veil-small">Use this for most senders and exchanges.</p>
+        </div>
+        <WholeAddress value={address} />
+        {ask.asks && (
+          <div className="veil-recv__asks">
+            <p>This QR asks for <strong>{ask.asks}</strong></p>
+            {ask.issuer && <p className="veil-small">Issued by <span className="veil-mono">{ask.issuer}</span></p>}
+          </div>
+        )}
+        <div className="veil-recv__go">
+          <button type="button" className="btn-gold" onClick={() => copy(shareText)}>
+            {copied ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
+            <span aria-live="polite">{copied ? 'Copied' : shareText === address ? 'Copy address' : 'Copy request'}</span>
+          </button>
+          <button type="button" className="btn-ghost" onClick={handleShare}>
+            <Share size={18} aria-hidden="true" /> Share
+          </button>
+          <button type="button" className="btn-ghost" onClick={handleSaveQr} disabled={saving}>
+            <Download size={18} aria-hidden="true" /> {saving ? 'Saving…' : 'Save QR'}
+          </button>
+        </div>
       </div>
-
-      {canCopyLink && (
-        <button type="button" className="vw-recv-linkbtn" onClick={handleCopyLink}>
-          {linkCopied ? 'Payment link copied' : 'Copy payment link instead'}
-        </button>
-      )}
     </div>
   )
 }
 
+/** The contract address, to copy with a press anywhere on its row. */
 function ContractRow({ address }: { address: string }) {
-  const [copied, setCopied] = useState(false)
-
-  const handleCopy = async () => {
-    if (!(await copyText(address))) return
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 2000)
-  }
-
+  const [copied, copy] = useCopied()
   return (
     <button
       type="button"
-      className="vw-contract-row"
-      onClick={handleCopy}
+      className="veil-row"
+      onClick={() => copy(address)}
       aria-label={copied ? 'Contract address copied' : 'Copy contract address'}
     >
-      <span style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-        <span className="vw-contract-row__badge"><HexagonIcon /></span>
-        <span style={{ minWidth: 0 }}>
-          <span style={{ display: 'block', fontSize: 14, fontWeight: 600 }}>Contract address</span>
-          <span className="vw-meta" style={{ display: 'block', marginTop: 1 }}>
-            {copied ? 'Copied' : `${shorten(address, 6, 6)} · Soroban wallets only`}
-          </span>
-        </span>
+      <span className="veil-words">
+        <strong>Contract address</strong>
+        <small>
+          {copied ? 'Copied' : <><span className="veil-mono">{shorten(address, 6, 6)}</span>, for Soroban wallets only</>}
+        </small>
       </span>
-      <span className="vw-contract-row__copy" aria-hidden="true">
-        <span className="vw-recv-swap" key={copied ? 'copied' : 'copy'}>
-          {copied ? <CheckIcon /> : <CopyIcon />}
-        </span>
-      </span>
+      <span className="veil-recv__mark" aria-hidden="true">{copied ? <Check size={20} strokeWidth={1.75} /> : <Copy size={20} strokeWidth={1.75} />}</span>
     </button>
   )
 }
@@ -320,15 +212,30 @@ export default function ReceivePage() {
   const router = useRouter()
   const [contractAddress, setContractAddress] = useState<string | null>(null)
   const [feePayerAddress, setFeePayerAddress] = useState<string | null>(null)
-  const [selectedAssetCode, setSelectedAssetCode] = useState<string>('XLM')
-  const [requestedAmount, setRequestedAmount] = useState<string>('')
+  const [assetCode, setAssetCode] = useState<string>('XLM')
+  const [typed, setTyped] = useState<string>('')
+  const [picked, setPicked] = useState<number | null>(null)
+  // Undefined until it has been read, null when it could not be.
+  const [xlmUsd, setXlmUsd] = useState<number | null | undefined>(undefined)
+  const { code: currency, rate } = useCurrency()
+  const contract = useContractAddress(contractAddress)
 
   // Only assets that exist on this network can be requested, and each one's
   // issuer comes from the verified registry — never typed, never inferred.
-  const networkName = getNetworkName()
-  const requestable = REQUESTABLE_CODES.filter((c) => getAssetIssuer(c, networkName))
-  const selectedIssuer =
-    selectedAssetCode === 'XLM' ? undefined : getAssetIssuer(selectedAssetCode, networkName) ?? undefined
+  // Until the browser has said which network it is, only USDC, which is on both.
+  const networkName = useWalletNetwork()
+  const requestable = networkName ? REQUESTABLE_CODES.filter((c) => getAssetIssuer(c, networkName)) : ['USDC']
+  const isNative = assetCode === 'XLM'
+  const issuer = isNative || !networkName ? undefined : getAssetIssuer(assetCode, networkName) ?? undefined
+  // Bringing USDC in from another chain (docs/CCTP_DEPOSIT.md): always offered
+  // on testnet, and on mainnet once Veil's server says it delivers there.
+  const { info, unreachable } = useDeliveryInfo(networkName === 'mainnet' ? 'mainnet' : null)
+  const comesFrom = networkName === 'testnet' ? 'Base Sepolia' : info ? inShort(offeredChains(info).map((c) => c.name)) : ''
+
+  useEffect(() => {
+    hydrateCurrency()
+    void fetchPrice('XLM', null).then(setXlmUsd)
+  }, [])
 
   useEffect(() => {
     const stored = walletSession.getItem('invisible_wallet_address')
@@ -347,108 +254,157 @@ export default function ReceivePage() {
     if (storedPub) setFeePayerAddress(storedPub)
   }, [router])
 
-  const ready = !!contractAddress
+  // An amount that was typed is used before one that was picked.
+  const pickedXlm =
+    isNative && picked !== null && xlmUsd != null && xlmUsd > 0 && rate > 0
+      ? (picked / rate / xlmUsd).toFixed(7).replace(/\.?0+$/, '')
+      : undefined
+  const ask = feePayerAddress ? paymentAsk(feePayerAddress, assetCode, issuer, typed || pickedXlm) : null
+  const noPrice = isNative && picked !== null && !typed && !pickedXlm
 
   return (
-    <div className="wallet-shell">
-      <header className="wallet-nav">
-        <button
-          onClick={() => router.back()}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--off-white)', display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem' }}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-            <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          Back
-        </button>
-        <span style={{
-          fontFamily: 'Anton, Impact, sans-serif',
-          fontSize: '1.25rem', letterSpacing: '0.08em',
-          color: 'var(--gold)', userSelect: 'none',
-        }}>
-          VEIL
-        </span>
-      </header>
+    <div className="veil-page veil-recv">
+      <PageHeader title="Receive" />
 
-      <main className="wallet-main" style={{ paddingTop: '3rem', paddingBottom: '3rem' }}>
-        <div style={{ marginBottom: '2rem' }}>
-          <PageHeader eyebrow="Deposit" title="Receive" />
-          <p style={{ fontSize: '0.875rem', color: 'rgba(246,247,248,0.5)', marginTop: '0.5rem' }}>
-            Share the spending address with most senders. The contract address is for Soroban wallets only.
-          </p>
-        </div>
-
-        {/* Asset Request Controls */}
-        <div className="card" style={{ marginBottom: '2rem' }}>
-          <label style={{ fontSize: '0.75rem', color: 'rgba(246,247,248,0.4)', display: 'block', marginBottom: '0.5rem', fontFamily: 'Anton, Impact, sans-serif', letterSpacing: '0.06em' }}>
-            REQUEST ASSET &amp; AMOUNT (OPTIONAL)
-          </label>
-          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <select
-              value={selectedAssetCode}
-              onChange={e => setSelectedAssetCode(e.target.value)}
-              className="input-field"
-              style={{ flex: 1, minWidth: 140, fontFamily: 'Inconsolata, monospace', color: 'var(--off-white)', background: 'var(--surface)' }}
-            >
-              <option value="XLM">XLM (Native)</option>
-              {requestable.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-            <input
-              type="number"
-              placeholder="Amount (optional)"
-              value={requestedAmount}
-              onChange={e => setRequestedAmount(e.target.value)}
-              className="input-field mono"
-              style={{ flex: 1, minWidth: 140 }}
-              min="0"
-              step="any"
-            />
-          </div>
-        </div>
-
-        {!ready ? (
-          <div className="spinner spinner-light" style={{ width: '2rem', height: '2rem', margin: '4rem auto' }} />
-        ) : (
-          // Two columns, as the design draws it: the address people scan on the
-          // left, and everything that is about the address, rather than the
-          // address itself, on the right. Stacked, the contract row sat far
-          // enough below the QR to read as a second, competing address.
-          <div className="vw-recv-row">
-            <div className="vw-recv-main">
-              {feePayerAddress ? (
-                <SpendingCard
-                  address={feePayerAddress}
-                  assetCode={selectedAssetCode}
-                  assetIssuer={selectedIssuer}
-                  amount={requestedAmount}
-                />
-              ) : (
-                <div className="vw-spendcard" style={{ alignItems: 'flex-start' }}>
-                  <p style={{ fontSize: '0.8125rem', color: 'rgba(246,247,248,0.55)', lineHeight: 1.5 }}>
-                    Your spending address (G…) will appear here after you tap <strong style={{ color: 'var(--off-white)' }}>Fund wallet</strong> on the dashboard.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="vw-recv-side">
-              {contractAddress && <ContractRow address={contractAddress} />}
-
-              {/* A pointer, not a promise. This used to say incoming funds start
-                  earning immediately, but nothing deposits on its own — idle USDC
-                  earns only once it is supplied from Earn. */}
-              <div className="vw-recv-auto">
-                <p className="vw-label" style={{ color: 'var(--teal)' }}>Earn</p>
-                <p className="vw-recv-auto__head">Put idle USDC to work.</p>
-                <p className="vw-recv-auto__body">
-                  Supply USDC to a Blend lending pool from Earn. Nothing is locked up, and you
-                  withdraw whenever you like.
-                </p>
+      <div className="veil-recv__grid">
+        <section data-area="address" className="on-sand" aria-labelledby="receive-address" aria-busy={!contractAddress}>
+          {!contractAddress ? (
+            <div className="veil-recv__in">
+              <div className="veil-recv__qr" />
+              <div className="veil-recv__words">
+                <h2 id="receive-address" className="veil-h2">Spending address</h2>
+                <Pending className="w-full" label="Loading" />
               </div>
             </div>
+          ) : feePayerAddress && ask ? (
+            <SpendingAddress address={feePayerAddress} ask={ask} />
+          ) : (
+            <div className="veil-recv__none">
+              <h2 id="receive-address" className="veil-h2">Spending address</h2>
+              <p className="veil-text">
+                It starts with G, and it is not in this browser yet. Press <strong className="text-fg">Set up fee-payer</strong> on
+                Home and it appears here.
+              </p>
+              <Link href="/dashboard" className="veil-btn">Open Home</Link>
+            </div>
+          )}
+        </section>
+
+        <section data-area="ask" aria-labelledby="receive-ask">
+          <h2 id="receive-ask" className="veil-h2">Ask for a set amount</h2>
+          <p id="receive-ask-how" className="veil-small">
+            {ask
+              ? 'Optional. Choose an asset, an amount or both, and the QR, Copy and Share ask for exactly that. Left empty, the sender decides.'
+              : 'Optional. It goes in your QR, so it needs your spending address first.'}
+          </p>
+          <div className="veil-recv__fields">
+            <div>
+              <label htmlFor="receive-asset" className="veil-label">Asset</label>
+              <select
+                id="receive-asset"
+                className="input-field"
+                value={assetCode}
+                onChange={(e) => setAssetCode(e.target.value)}
+              >
+                <option value="XLM">XLM</option>
+                {requestable.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="receive-amount" className="veil-label">Amount in {assetCode}</label>
+              <input
+                id="receive-amount"
+                className="input-field"
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                placeholder="Any"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                aria-describedby={ask?.error ? 'receive-ask-error' : 'receive-ask-how'}
+                aria-invalid={ask?.error ? true : undefined}
+              />
+            </div>
           </div>
-        )}
-      </main>
+          {ask?.error && <p id="receive-ask-error" role="alert" className="veil-error">{ask.error}</p>}
+          {ask && isNative && (
+            <fieldset className="veil-recv__picks">
+              <legend className="veil-small">Or XLM worth</legend>
+              {REQUEST_CHIPS[currency].map((amount) => (
+                <button
+                  key={amount}
+                  type="button"
+                  className="veil-chip"
+                  // A typed amount is the one asked for, so nothing here is.
+                  disabled={typed !== ''}
+                  aria-pressed={picked === amount && !typed}
+                  onClick={() => setPicked((current) => (current === amount ? null : amount))}
+                >
+                  {CURRENCIES[currency].symbol}{amount.toLocaleString('en-US')}
+                </button>
+              ))}
+            </fieldset>
+          )}
+          <p role="status" className="veil-small empty:hidden">
+            {noPrice
+              ? xlmUsd === undefined
+                ? 'Reading the price of XLM…'
+                : 'Veil has no price for XLM just now, so the QR asks for no amount. Type one in XLM instead.'
+              : ask?.asks && <>The QR now asks for <strong className="text-fg">{ask.asks}</strong>.</>}
+          </p>
+        </section>
+
+        <div data-area="more" className="veil-recv__more">
+          {contractAddress && (contract.show ? (
+            <ContractRow address={contractAddress} />
+          ) : (
+            // Its place while the address is not shown. Nothing to copy.
+            <div className="veil-row" role="status">
+              <span className="veil-words">
+                <strong>Contract address</strong>
+                <small>{contract.line}</small>
+              </span>
+            </div>
+          ))}
+          {contractAddress && networkName && depositsAreOpen(networkName) && (
+            <RowLink
+              href="/receive/addresses"
+              name="Deposit addresses"
+              text="An address for each customer or invoice, all paying this wallet, so you see which one was paid."
+            />
+          )}
+          {contractAddress && comesFrom && (
+            <RowLink
+              href="/receive/other-chain"
+              name="From another chain"
+              text={`Bring USDC from ${comesFrom}. Circle moves it across and Veil pays the Stellar fee, so you need no XLM.`}
+            />
+          )}
+          {contractAddress && unreachable && (
+            <div className="veil-row" role="status">
+              <span className="veil-words">
+                <small>
+                  Veil could not reach its server to ask whether USDC can come in from another chain. It will ask again.
+                </small>
+              </span>
+            </div>
+          )}
+          {/* A pointer, not a promise: nothing deposits on its own, and idle USDC
+              earns only once it is supplied from Earn. */}
+          {contractAddress && (
+            <RowLink
+              href="/earn"
+              name="Earn"
+              text={
+                yieldIsOpen()
+                  ? 'Lend idle USDC through a Blend pool and earn interest. Take it back when you like, as far as the pool has it free.'
+                  : 'New deposits are closed for now. If you have lent USDC, you can take it out there.'
+              }
+            />
+          )}
+        </div>
+      </div>
     </div>
   )
 }

@@ -1,223 +1,115 @@
-import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Appearance, Easing, Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
-import {
-  BRAND_NAME,
-  MAKER_NAME,
-  MAKER_PREFIX,
-  SPLASH_FAILSAFE_MS,
-  SPLASH_IMAGE_WIDTH,
-  SPLASH_TIMING,
-  splashPalette,
-} from '../lib/brandSplash';
-import { isFestiveSeason, snowColour, snowflakes } from '../lib/festive';
-import { fontFamily } from '../theme/typography';
-
-// The very files the native splash draws, so the mark is identical to the pixel.
-// The same mark wearing snow, drawn in the same place at the same size, so
-// in December it takes over from the plain one the native splash showed
-// without anything moving. See lib/festive.ts for the dates.
-const FESTIVE_MARK = {
-  light: require('../assets/images/splash-icon-light-festive.png'),
-  dark: require('../assets/images/splash-icon-dark-festive.png'),
-};
-
-const MARK = {
-  light: require('../assets/images/splash-icon-light.png'),
-  dark: require('../assets/images/splash-icon-dark.png'),
-} as const;
+import { useReduceMotionState } from '../hooks/useReduceMotion';
+import { BRAND_NAME, SPLASH_BACKGROUND, SPLASH_MARK_BOX } from '../lib/brandSplash';
+import { gold } from '../theme/grounds';
+import { easeInOut, mix, part } from './kit/motion';
+import { Mark } from './kit/Icon';
+import { useMeasures } from './kit/useMeasures';
+import { HOLD_MS, noteOpeningScreen, PATIENCE_MS, rise, RISE_MS, useStart } from './start/clocks';
+import { CORNER_MARK, cornerMarkTop } from './start/TopRow';
 
 /**
- * The opening screen. See lib/brandSplash.ts for what it is and why it is
- * built this way. Mount it once, above the rest of the app; it removes itself.
+ * The opening. The mark stands where Android has drawn it, until there is a first
+ * screen underneath; then it goes to its corner while the silver card of that screen
+ * comes up from below. 840 ms, one clock (components/start/clocks.ts), and it takes
+ * nothing with it: the app has been starting underneath all along.
+ *
+ * Mount it once, above the rest of the app. It removes itself, whatever happens.
  */
 export function BrandSplash({ onDone }: { onDone?: () => void }) {
-  const insets = useSafeAreaInsets();
-  // Read once: the native splash did not change with the phone's setting
-  // half-way through either.
-  const palette = useRef(splashPalette(Appearance.getColorScheme())).current;
-  const text = useRef(new Animated.Value(0)).current;
-  const screen = useRef(new Animated.Value(1)).current;
-  const [gone, setGone] = useState(false);
+  const [step, setStep] = useState<'standing' | 'going' | 'gone'>(() => {
+    rise.value = 0;
+    return 'standing';
+  });
+  const { drawn } = useStart();
+  const { reduceMotion: calm, resolved } = useReduceMotionState();
+  const { width, height, top } = useMeasures();
+  const [held, setHeld] = useState(false);
+  const [late, setLate] = useState(false);
   const finished = useRef(false);
 
-  // December only: a little snow behind the mark. Decided once, on mount.
-  const festive = useRef(isFestiveSeason()).current;
-  const flakes = useRef(festive ? snowflakes() : []).current;
-  const snow = useRef(new Animated.Value(0)).current;
-  // Off until the phone has said motion is fine, so nothing moves for someone
-  // who asked for reduced motion.
-  const [snowing, setSnowing] = useState(false);
-  const { width, height } = useWindowDimensions();
+  const finish = useCallback(() => {
+    if (finished.current) return;
+    finished.current = true;
+    rise.value = RISE_MS;
+    setStep('gone');
+    noteOpeningScreen(false);
+    onDone?.();
+  }, [onDone]);
 
   useEffect(() => {
-    let cancelled = false;
-    const finish = () => {
-      if (finished.current) return;
-      finished.current = true;
-      setGone(true);
-      onDone?.();
-    };
-
-    // Whatever the animation does, the screen comes down.
-    const failsafe = setTimeout(finish, SPLASH_FAILSAFE_MS);
-
-    let holdTimer: ReturnType<typeof setTimeout> | undefined;
-    let animation: Animated.CompositeAnimation | undefined;
-
-    const run = (reduceMotion: boolean) => {
-      if (cancelled) return;
-      if (reduceMotion) {
-        // No fades: show everything at once, hold, then cut to the app.
-        text.setValue(1);
-        holdTimer = setTimeout(finish, SPLASH_TIMING.textIn + SPLASH_TIMING.hold);
-        return;
-      }
-      if (festive) {
-        setSnowing(true);
-        // Its own clock, running for as long as the screen is up. It is not
-        // part of the sequence below, so it can never hold the screen open.
-        Animated.timing(snow, {
-          toValue: 1,
-          duration: SPLASH_FAILSAFE_MS,
-          easing: Easing.linear,
-          useNativeDriver: true,
-        }).start();
-      }
-      animation = Animated.sequence([
-        Animated.timing(text, { toValue: 1, duration: SPLASH_TIMING.textIn, useNativeDriver: true }),
-        Animated.delay(SPLASH_TIMING.hold),
-        Animated.timing(screen, { toValue: 0, duration: SPLASH_TIMING.out, useNativeDriver: true }),
-      ]);
-      animation.start(finish);
-    };
-
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then(run)
-      .catch(() => run(false));
-
+    noteOpeningScreen(true);
+    const hold = setTimeout(() => setHeld(true), HOLD_MS);
+    const patience = setTimeout(() => setLate(true), PATIENCE_MS);
     return () => {
-      // Unmounted from outside: nothing may fire afterwards, onDone included.
-      cancelled = true;
       finished.current = true;
-      clearTimeout(failsafe);
-      if (holdTimer) clearTimeout(holdTimer);
-      animation?.stop();
-      snow.stopAnimation();
+      rise.value = RISE_MS;
+      noteOpeningScreen(false);
+      clearTimeout(hold);
+      clearTimeout(patience);
     };
-    // Runs once, on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (gone) return null;
+  const go = late || (held && resolved && drawn > 0);
+  useEffect(() => {
+    if (!go) return;
+    if (calm || late) {
+      finish();
+      return;
+    }
+    setStep('going');
+    rise.value = withTiming(RISE_MS, { duration: RISE_MS, easing: Easing.linear, reduceMotion: ReduceMotion.Never }, () => {
+      'worklet';
+      scheduleOnRN(finish);
+    });
+    // Whatever the animation does, the screen comes down.
+    const failsafe = setTimeout(finish, RISE_MS + 400);
+    return () => clearTimeout(failsafe);
+  }, [go, calm, late, finish]);
 
+  const ground = useAnimatedStyle(() => ({ opacity: 1 - part(rise.value, 0, 240) }));
+  const corner = cornerMarkTop(top) + CORNER_MARK / 2;
+  const mark = useAnimatedStyle(() => {
+    const k = easeInOut(part(rise.value, 0, 460));
+    const size = mix(SPLASH_MARK_BOX, CORNER_MARK, k);
+    return {
+      // The screen below shows its own mark from here on.
+      opacity: k < 1 ? 1 : 0,
+      transform: [
+        { translateX: mix(width / 2, 16 + CORNER_MARK / 2, k) - SPLASH_MARK_BOX / 2 },
+        { translateY: mix(height / 2, corner, k) - SPLASH_MARK_BOX / 2 },
+        { scale: size / SPLASH_MARK_BOX },
+      ],
+    };
+  });
+
+  if (step === 'gone') return null;
   return (
-    <Animated.View
+    <View
       testID="brand-splash"
+      pointerEvents={step === 'standing' ? 'auto' : 'none'}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={`${BRAND_NAME}, ${MAKER_PREFIX} ${MAKER_NAME}`}
-      style={[StyleSheet.absoluteFill, styles.screen, { backgroundColor: palette.background, opacity: screen }]}
+      accessibilityLabel={BRAND_NAME}
+      style={[StyleSheet.absoluteFill, styles.above]}
     >
-      {snowing ? (
-        <View testID="brand-splash-snow" style={StyleSheet.absoluteFill} pointerEvents="none">
-          {flakes.map((f, i) => (
-            <Animated.View
-              key={i}
-              style={{
-                position: 'absolute',
-                left: f.x * width,
-                top: f.y * height,
-                width: f.size,
-                height: f.size,
-                borderRadius: f.size / 2,
-                backgroundColor: snowColour(palette.scheme),
-                opacity: f.opacity,
-                transform: [
-                  { translateY: snow.interpolate({ inputRange: [0, 1], outputRange: [0, f.fall * height] }) },
-                  { translateX: snow.interpolate({ inputRange: [0, 1], outputRange: [0, f.drift] }) },
-                ],
-              }}
-            />
-          ))}
-        </View>
-      ) : null}
-
-      {/* Centred on the full window, exactly where the native splash put it. */}
-      <View style={styles.centre} pointerEvents="none">
-        <Image
-          testID={festive ? 'brand-splash-mark-festive' : 'brand-splash-mark'}
-          source={(festive ? FESTIVE_MARK : MARK)[palette.scheme]}
-          style={styles.mark}
-          resizeMode="contain"
-        />
-        {/* Hung below the centre rather than stacked with the mark, so adding
-            the name does not push the mark up. */}
-        <Animated.Text
-          style={[styles.name, { color: palette.name, opacity: text }]}
-          allowFontScaling={false}
-        >
-          {BRAND_NAME}
-        </Animated.Text>
-      </View>
-
-      <Animated.View
-        pointerEvents="none"
-        style={[styles.maker, { bottom: Math.max(insets.bottom, 16) + 28, opacity: text }]}
-      >
-        <Text style={[styles.makerPrefix, { color: palette.makerPrefix }]} allowFontScaling={false}>
-          {MAKER_PREFIX}
-        </Text>
-        <Text style={[styles.makerName, { color: palette.makerName }]} allowFontScaling={false}>
-          {MAKER_NAME}
-        </Text>
+      {/* The ground is dark whatever the theme, so the clock above it is light. */}
+      {step === 'standing' ? <StatusBar style="light" /> : null}
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: SPLASH_BACKGROUND }, ground]} testID="splash-ground" />
+      <Animated.View style={[styles.mark, mark]} testID="splash-mark">
+        <Mark size={SPLASH_MARK_BOX} color={gold} />
       </Animated.View>
-    </Animated.View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    // Above every screen, sheet and banner in the app.
-    zIndex: 9999,
-    elevation: 9999,
-  },
-  centre: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mark: {
-    width: SPLASH_IMAGE_WIDTH,
-    height: SPLASH_IMAGE_WIDTH,
-  },
-  name: {
-    position: 'absolute',
-    // Half the image, less the empty margin the image carries below the mark.
-    top: '50%',
-    marginTop: SPLASH_IMAGE_WIDTH / 2 - 44,
-    fontFamily: fontFamily.heading,
-    fontSize: 40,
-    lineHeight: 48,
-    letterSpacing: 0.5,
-  },
-  maker: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
-  makerPrefix: {
-    fontFamily: fontFamily.body,
-    fontSize: 14,
-    lineHeight: 18,
-    marginBottom: 4,
-  },
-  makerName: {
-    fontFamily: fontFamily.bodySemiBold,
-    fontSize: 18,
-    lineHeight: 24,
-    letterSpacing: 0.2,
-  },
+  // Above every screen, sheet and banner in the app.
+  above: { zIndex: 9999, elevation: 9999 },
+  mark: { position: 'absolute', left: 0, top: 0, width: SPLASH_MARK_BOX, height: SPLASH_MARK_BOX },
 });

@@ -196,6 +196,15 @@ export async function getSppDatabase(walletAddress: string): Promise<SQLite.SQLi
         throw new Error('[spp-storage] failed to apply the database encryption key');
       }
 
+      // SQLite without SQLCipher takes the key pragma, says nothing, and writes
+      // the notes in the clear. Only SQLCipher answers this question. The Android
+      // app is built without it while no screen keeps private notes (see
+      // app.config.ts), so without an answer nothing may be opened.
+      if (!(await db.getFirstAsync('PRAGMA cipher_version'))) {
+        await db.closeAsync().catch(() => undefined);
+        throw new Error('[spp-storage] this build cannot encrypt the SPP database');
+      }
+
       // Verify the key actually decrypts the file. Reading the schema is the
       // cheap canonical SQLCipher check: with a wrong key SQLite cannot parse
       // the header and raises "file is not a database". A full integrity_check

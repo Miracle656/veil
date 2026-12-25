@@ -1,28 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Animated,
-  Easing,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 
-import { FlowHeader } from '../components/FlowHeader';
+import { BLOCK_SIDE, Block, Button, Field, Head, Icon, Line, Note, Screen, useGround, useMeasures, Words } from '../components/kit';
+import { copy, RealMoneyOnly, State } from '../components/naira/parts';
+import { useBack } from '../components/naira/useBack';
 import { useNetwork } from '../hooks/useNetwork';
-import { useTheme } from '../hooks/useTheme';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
+import { FACE } from '../theme/type';
 import { errorMessage } from '../lib/errorMessage';
 import { ninFailureFor, isNinSpent, type NinFailure } from '../lib/ninFailure';
-import { CheckIcon, InfoIcon, LockIcon } from '../components/icons';
 import {
   getCustomerRef,
   loadVerifyDetails,
@@ -57,13 +43,51 @@ type Stage = 'who' | 'nin' | 'rejected' | 'done';
 
 const NIN_LENGTH = 11;
 
+/**
+ * The routes that send anyone here, and so the only routes a `returnTo` may
+ * name. Each of the six naira rails passes its own path as a literal —
+ * airtime, betting, buy-ngn, cabletv, data, electricity — and nothing else in the
+ * app links here, so nothing else is a place verification can have
+ * interrupted. A list this small can be checked against the senders by eye,
+ * which a rule about paths in general cannot.
+ */
+const VERIFY_RETURN_ROUTES: readonly string[] = [
+  '/airtime',
+  '/betting',
+  '/buy-ngn',
+  '/cabletv',
+  '/data',
+  '/electricity',
+];
+
+/**
+ * The route to hand the user back to, or null when the param is not one.
+ *
+ * It arrives from a navigation param, which means it can be anything a deep
+ * link put there. Returning `//host.example` or `https://…` to the navigator
+ * would send them out of the app instead of back to their airtime purchase, so
+ * anything that is not a plain in-app path is dropped — and, since the six
+ * rails above are the only senders, anything that is not one of their paths
+ * is dropped too, however in-app it looks. The caller falls back to its
+ * default destination either way.
+ *
+ * An array is dropped whole rather than unwrapped: a repeated `returnTo`
+ * param is how a deep link parks a second value behind a checked first one,
+ * and no sender produces an array.
+ */
+export function inAppPath(raw: string | string[] | undefined): Href | null {
+  if (Array.isArray(raw)) return null;
+  const value = raw;
+  if (!value || !value.startsWith('/')) return null;
+  if (value.includes('//') || value.includes('\\') || value.includes(':')) return null;
+  if (!VERIFY_RETURN_ROUTES.includes(value)) return null;
+  return value as Href;
+}
+
 export default function VerifyScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
   const params = useLocalSearchParams<{ returnTo?: string; summary?: string; label?: string }>();
-  const returnTo = (params.returnTo as Href) || ('/dashboard' as Href);
+  const returnTo = inAppPath(params.returnTo) ?? ('/dashboard' as Href);
   const summary = params.summary ?? '';
   const label = params.label ?? 'where you were';
 
@@ -255,670 +279,202 @@ export default function VerifyScreen() {
   }, [customerRef, nin, firstName, lastName, email, phone, mainnetOnly]);
 
   const finish = useCallback(() => {
-    router.replace(returnTo);
+    // `dismissTo`, not `replace`. The rail that pushed here is still on the
+    // stack with the form half-filled: replacing would lay a second, empty
+    // copy of it on top of this one, and the purchase they came to finish
+    // would be gone — the exact loss this screen exists to prevent. When
+    // `/verify` was entered cold there is nothing to dismiss, and expo-router
+    // replaces the current screen with the target, which is the other thing
+    // wanted.
+    router.dismissTo(returnTo);
   }, [router, returnTo]);
 
-  const stepOfTwo = stage === 'who' ? 1 : 2;
+  const toWho = useCallback(() => {
+    setNin('');
+    setStage('who');
+  }, []);
+  useBack((stage === 'nin' || stage === 'rejected') && !busy ? toWho : null);
+  const typeAgain = () => {
+    setStage('nin');
+    setTimeout(() => ninInput.current?.focus(), 120);
+  };
+
+  if (mainnetOnly) {
+    return (
+      <RealMoneyOnly title="Identity check" shout="Do this with your real wallet" testID="verify-real-money">
+        Your NIN can be checked once, ever, and it belongs to the wallet you check it from. On the test network it would be used up for a wallet that has no value.
+      </RealMoneyOnly>
+    );
+  }
+
+  if (stage === 'done') {
+    return (
+      <State
+        title="Identity check"
+        on="teal"
+        testID="verify-done"
+        shout="That is done, for good"
+        words="You never do this again. Naira can move for you now."
+        foot={<Button label={params.returnTo ? `Back to ${label}` : 'Go to Home'} onPress={finish} testID="verify-finish" />}
+      >
+        {summary ? <Line name="You were at" value={summary} /> : null}
+      </State>
+    );
+  }
+
+  if (stage === 'rejected' && stranded) {
+    return (
+      <State
+        title="Identity check"
+        onBack={toWho}
+        testID="verify-stranded"
+        shout="Your NIN is fine"
+        words="It is verified already, for another reference, most likely one from an earlier wallet. A NIN can verify only one, so trying again here does not reach it."
+        foot={<Button label="Back to Home" onPress={() => router.dismissTo('/dashboard' as Href)} testID="verify-home" />}
+      >
+        {customerRef ? <Line name="Your reference" value={customerRef} mono icon="copy" onPress={() => copy(customerRef, 'The reference is copied.')} testID="verify-reference" /> : null}
+        <Words as="detail" muted>Send this reference to support. Once they have connected it, come back: this ends without asking for your NIN again.</Words>
+      </State>
+    );
+  }
+
+  if (stage === 'rejected') {
+    const before = failedPhase === 'provision';
+    return (
+      <State
+        title="Identity check"
+        onBack={toWho}
+        testID={before ? 'verify-details-refused' : 'verify-refused'}
+        shout={before ? 'Your details were not taken' : (failure?.title ?? 'That NIN did not verify')}
+        words={
+          before
+            ? 'This was before your NIN was sent, so it was not looked at and is not used up. Most often it is the email or the phone number. Write the phone with its country, like +2348030000000.'
+            : (failure?.body ?? 'Compare the eleven digits with your NIN slip. Only the number is checked, so your name makes no difference here.')
+        }
+        foot={
+          before ? (
+            <Button label="Look at my details" onPress={toWho} testID="verify-edit" />
+          ) : (
+            <>
+              <Button label="Type it again" onPress={typeAgain} testID="verify-again" />
+              <Button outline label="Change my details" onPress={toWho} testID="verify-edit" />
+            </>
+          )
+        }
+      >
+        {rejection ? <Note testID="verify-reason">{rejection}</Note> : null}
+        <Words as="detail" muted>Nothing was kept, and your NIN is not used up.</Words>
+      </State>
+    );
+  }
+
+  if (stage === 'nin') {
+    return (
+      <Screen
+        testID="verify-nin"
+        keyboard
+        head={<Head title="Identity check" onBack={busy ? undefined : toWho} />}
+        footOn="sand"
+        foot={
+          <Button
+            label={busy ? 'Checking' : nin.length === NIN_LENGTH ? 'Check it' : 'Type all eleven digits'}
+            busy={busy}
+            disabled={!busy && nin.length !== NIN_LENGTH}
+            onPress={() => void verify()}
+            testID="verify-check"
+          />
+        }
+      >
+        <Block on="sand" style={styles.block}>
+          <Words as="heading">Your NIN</Words>
+          <Words>The eleven digits on your NIN slip. Only the number is checked, not your name.</Words>
+          <NinBoxes value={nin} onChange={setNin} inputRef={ninInput} />
+          <Words as="detail" muted>You do not know it? Dial *346# from the phone number that belongs to it.</Words>
+          <View>
+            <Fact icon="name" title="What it is for">Payment rules in Nigeria ask who you are before naira can move.</Fact>
+            <Fact icon="eyeOff" title="Veil does not keep it">It is checked once. Only the answer is kept.</Fact>
+          </View>
+        </Block>
+      </Screen>
+    );
+  }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        // 'height' on Android, matching the other naira screens. `undefined`
-        // there means no avoidance at all, so the phone field — the last one on
-        // the screen — sat underneath the keyboard with nothing to scroll.
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={16}
-      >
-        <ScrollView
-          contentContainerStyle={styles.body}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {stage !== 'done' ? (
-            <>
-              <View style={styles.headerRow}>
-                <View style={styles.flex}>
-                  <FlowHeader
-                    title="Verify once"
-                    onBack={
-                      stage === 'who'
-                        ? undefined
-                        : () => {
-                            setNin('');
-                            setStage('who');
-                          }
-                    }
-                  />
-                </View>
-                <Text style={styles.stepCount}>{stepOfTwo} / 2</Text>
-              </View>
+    <Screen
+      testID="verify-who"
+      keyboard
+      head={<Head title="Identity check" />}
+      footOn="sand"
+      foot={<Button label={whoReady ? 'Go on' : 'Fill in all four'} disabled={!whoReady} onPress={goToNin} testID="verify-to-nin" />}
+    >
+      <Block on="sand" style={styles.block}>
+        <Words as="heading">Who are you?</Words>
+        <Words>Naira can only move to a person who was checked. You do this once.</Words>
+        <Field label="First name" placeholder="First name" value={firstName} onChange={setFirstName} input={{ autoCapitalize: 'words', autoComplete: 'given-name' }} testID="verify-first" />
+        <Field label="Last name" placeholder="Last name" value={lastName} onChange={setLastName} input={{ autoCapitalize: 'words', autoComplete: 'family-name' }} testID="verify-last" />
+        <Field label="Email" placeholder="Email" value={email} onChange={setEmail} input={{ autoComplete: 'email', keyboardType: 'email-address' }} testID="verify-email" />
+        <Words as="detail" muted>Receipts come here, and anything about a payment that is stuck. Use one you read.</Words>
+        <Field label="Phone" placeholder="+234 803 512 4471" value={phone} onChange={setPhone} input={{ autoComplete: 'tel', keyboardType: 'phone-pad' }} testID="verify-phone" />
+      </Block>
+    </Screen>
+  );
+}
 
-              {mainnetOnly ? (
-                <View style={styles.errorCard}>
-                  <View style={styles.infoRow}>
-                    <InfoIcon size={16} color={colors.danger} />
-                    <View style={styles.flex}>
-                      <Text style={styles.errorTitle}>Switch to mainnet to verify</Text>
-                      <Text style={styles.errorBody}>
-                        Your NIN can be verified once, ever, and it gets tied to the wallet
-                        you verify from. Doing that on testnet would spend it on a wallet
-                        that only exists here, and your real one could never be verified
-                        afterwards. Switch network in Settings, then come back.
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Two segments, not one filling bar: there are two questions and
-                  the second is the one people hesitate over. Seeing it is the
-                  last one is worth the pixels. */}
-              <View style={styles.segments}>
-                <View style={[styles.segment, styles.segmentOn]} />
-                <View style={[styles.segment, stepOfTwo === 2 && styles.segmentOn]} />
-              </View>
-            </>
-          ) : null}
-
-          {stage === 'who' ? (
-            <View style={styles.stageBody}>
-              <Text style={styles.eyebrow}>BEFORE YOUR FIRST BUY OR BILL</Text>
-              <Text style={styles.title}>Tell us who you are</Text>
-              <Text style={styles.lede}>
-                Naira can only move to a verified person. You do this once.
-              </Text>
-
-              <View style={styles.nameRow}>
-                <View style={styles.flex}>
-                  <Text style={styles.label}>First name</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={firstName}
-                    onChangeText={setFirstName}
-                    autoCapitalize="words"
-                    autoComplete="given-name"
-                    returnKeyType="next"
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.label}>Last name</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={lastName}
-                    onChangeText={setLastName}
-                    autoCapitalize="words"
-                    autoComplete="family-name"
-                    returnKeyType="next"
-                  />
-                </View>
-              </View>
-
-              <View style={styles.field}>
-                <Text style={styles.label}>Email</Text>
-                <TextInput
-                  style={styles.input}
-                  value={email}
-                  onChangeText={setEmail}
-                  autoCapitalize="none"
-                  autoComplete="email"
-                  keyboardType="email-address"
-                />
-                <Text style={styles.help}>
-                  This is the address of record for your money. Receipts and anything about a
-                  stuck payment go here, so use one you check.
-                </Text>
-              </View>
-
-              <View style={styles.field}>
-                <Text style={styles.label}>Phone</Text>
-                <TextInput
-                  style={styles.input}
-                  value={phone}
-                  onChangeText={setPhone}
-                  keyboardType="phone-pad"
-                  autoComplete="tel"
-                  placeholder="+234 803 512 4471"
-                  placeholderTextColor={colors.textFaint}
-                />
-              </View>
-
-              <Pressable
-                onPress={goToNin}
-                disabled={!whoReady || mainnetOnly}
-                accessibilityRole="button"
-                accessibilityLabel="Continue"
-                style={({ pressed }) => [
-                  styles.cta,
-                  (!whoReady || mainnetOnly) && styles.ctaOff,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.ctaText}>Continue</Text>
-              </Pressable>
-            </View>
-          ) : null}
-
-          {stage === 'nin' || stage === 'rejected' ? (
-            <View style={styles.stageBody}>
-              <Text style={styles.eyebrow}>NATIONAL IDENTIFICATION NUMBER</Text>
-              <Text style={styles.title}>Enter your NIN</Text>
-              {stage === 'nin' ? (
-                <Text style={styles.lede}>
-                  Eleven digits from your NIN slip. Only the number is checked — it is not
-                  matched against the name you gave.
-                </Text>
-              ) : null}
-
-              <NinBoxes
-                value={nin}
-                onChange={setNin}
-                inputRef={ninInput}
-                colors={colors}
-                styles={styles}
-                error={stage === 'rejected'}
-              />
-
-              {stage === 'nin' ? (
-                <>
-                  <Text style={styles.help}>
-                    Don’t know it? Dial *346# from the phone number linked to your NIN.
-                  </Text>
-
-                  {/* Both answers to "why are you asking", next to the field
-                      rather than in a policy page. The second one is the reason
-                      most people hesitate, and it is a fact about what we do,
-                      not a reassurance: there is no field for a NIN on any
-                      stored shape in wraith. */}
-                  <View style={styles.infoCard}>
-                    <View style={styles.infoRow}>
-                      <InfoIcon size={16} color={colors.textMuted} />
-                      <View style={styles.flex}>
-                        <Text style={styles.infoTitle}>What it’s for</Text>
-                        <Text style={styles.infoBody}>
-                          Confirming you’re the person named on this wallet. Payment rules in
-                          Nigeria require it before naira can move.
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={styles.infoRow}>
-                      <LockIcon size={16} color={colors.textMuted} />
-                      <View style={styles.flex}>
-                        <Text style={styles.infoTitle}>We don’t keep it</Text>
-                        <Text style={styles.infoBody}>
-                          Veil checks the number once and doesn’t store it. We save only the
-                          result.
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    onPress={() => void verify()}
-                    disabled={busy || nin.length !== NIN_LENGTH || mainnetOnly}
-                    accessibilityRole="button"
-                    accessibilityLabel="Verify"
-                    style={({ pressed }) => [
-                      styles.cta,
-                      (busy || nin.length !== NIN_LENGTH || mainnetOnly) && styles.ctaOff,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    {busy ? (
-                      <ActivityIndicator color={colors.onAccent} />
-                    ) : (
-                      <Text style={styles.ctaText}>Verify</Text>
-                    )}
-                  </Pressable>
-                  <Text style={styles.ctaFoot}>Checked instantly. There’s no code to wait for.</Text>
-                </>
-              ) : null}
-
-              {stage === 'rejected' && stranded ? (
-                <>
-                  {/* Not a rejection at all: the digits are right and the name
-                      matches. Linq has this NIN against another reference, so
-                      there is nothing to correct and nothing to retry — saying
-                      "check your 11 digits" here is the worst answer available,
-                      because they are correct. */}
-                  <View style={styles.errorCard}>
-                    <View style={styles.infoRow}>
-                      <InfoIcon size={16} color={colors.danger} />
-                      <View style={styles.flex}>
-                        <Text style={styles.errorTitle}>This NIN is already verified elsewhere</Text>
-                        <Text style={styles.errorBody}>
-                          Your NIN is fine. It is verified against a different customer
-                          reference — most likely one from an earlier wallet — and a NIN can
-                          only ever verify one. Retrying here cannot reach it.
-                        </Text>
-                        <Text style={styles.errorDetail}>Reference: {customerRef}</Text>
-                        <Text style={styles.errorBody}>
-                          Send that reference to support. Once they have re-bound it, come
-                          back and this screen will finish without asking for your NIN again.
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                </>
-              ) : null}
-
-              {stage === 'rejected' && !stranded && failedPhase === 'provision' ? (
-                <View style={styles.errorCard}>
-                  <View style={styles.infoRow}>
-                    <InfoIcon size={16} color={colors.danger} />
-                    <View style={styles.flex}>
-                      <Text style={styles.errorTitle}>Couldn&apos;t set up your details</Text>
-                      <Text style={styles.errorBody}>
-                        This failed before your NIN was sent, so it was never checked and
-                        nothing has been used up. The naira service would not accept the
-                        details on the previous screen — most often the email or the phone
-                        number.
-                      </Text>
-                      <Text style={styles.errorBody}>
-                        Check the email is one you can receive at, and try the phone in full
-                        international form, for example +2348030000000.
-                      </Text>
-                      {rejection ? <Text style={styles.errorDetail}>{rejection}</Text> : null}
-                    </View>
-                  </View>
-                </View>
-              ) : null}
-
-              {stage === 'rejected' && !stranded && failedPhase === 'kyc' ? (
-                <>
-                  {/* A rejection has to say what to do next, and for a long
-                      time this said the wrong thing: it blamed the name. The
-                      provider confirmed on 2026-10-14 that the check is the NIN
-                      alone, so the cause is the number or their own service —
-                      never a spelling. The code decides the wording now. */}
-                  <View style={styles.errorCard}>
-                    <View style={styles.infoRow}>
-                      <InfoIcon size={16} color={colors.danger} />
-                      <View style={styles.flex}>
-                        {/* The provider's own code when it sent one, and only
-                            then a generic line. Guessing is how this screen came
-                            to tell people their name was wrong when the name is
-                            never checked at all. */}
-                        <Text style={styles.errorTitle}>
-                          {failure?.title ?? 'That NIN didn’t verify'}
-                        </Text>
-                        <Text style={styles.errorBody}>
-                          {failure?.body
-                            ?? 'Check the 11 digits against your NIN slip. Only the number is checked, so your name, its order and any middle names make no difference here.'}
-                        </Text>
-                        {rejection ? <Text style={styles.errorDetail}>{rejection}</Text> : null}
-                      </View>
-                    </View>
-                  </View>
-
-                  <View style={styles.infoRow}>
-                    <LockIcon size={14} color={colors.textFaint} />
-                    <Text style={styles.help}>
-                      Nothing was saved and your NIN has not been used up.
-                    </Text>
-                  </View>
-
-                  <Pressable
-                    onPress={() => {
-                      setStage('nin');
-                      setTimeout(() => ninInput.current?.focus(), 120);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Try again"
-                    style={({ pressed }) => [styles.cta, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.ctaText}>Try again</Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => {
-                      setNin('');
-                      setStage('who');
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Edit my name"
-                    style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.secondaryText}>Edit my name</Text>
-                  </Pressable>
-                </>
-              ) : null}
-            </View>
-          ) : null}
-
-          {stage === 'done' ? (
-            <VerifiedPanel
-              label={label}
-              summary={summary}
-              onContinue={finish}
-              colors={colors}
-              styles={styles}
-            />
-          ) : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+function Fact({ icon, title, children }: { icon: 'name' | 'eyeOff'; title: string; children: string }) {
+  const { line } = useGround();
+  return (
+    <View style={[styles.fact, { borderTopColor: line }]} accessible>
+      <Icon name={icon} />
+      <View style={styles.grow}>
+        <Words as="name">{title}</Words>
+        <Words as="detail" muted>
+          {children}
+        </Words>
+      </View>
+    </View>
   );
 }
 
 /**
- * Eleven boxes over one hidden field.
- *
- * Eleven real inputs would mean eleven focus handlers, backspace that has to
- * walk backwards by hand, and a paste that fills only the first box. One field
- * with the boxes drawn from its value keeps all of that behaviour for free, and
- * a NIN pasted from a message lands correctly.
+ * Eleven places over one field. One field keeps going back and pasting right; it lies
+ * over the places and its own letters are clear, because Android does not give the
+ * keyboard to one that cannot be seen at all.
  */
-function NinBoxes({
-  value,
-  onChange,
-  inputRef,
-  colors,
-  styles,
-  error,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  inputRef: React.RefObject<TextInput | null>;
-  colors: ThemeColors;
-  styles: ReturnType<typeof createStyles>;
-  error?: boolean;
-}) {
-  const digits = Array.from({ length: NIN_LENGTH }, (_, i) => value[i] ?? '');
+function NinBoxes({ value, onChange, inputRef }: { value: string; onChange: (digits: string) => void; inputRef: React.RefObject<TextInput | null> }) {
+  const ground = useGround();
+  const { width } = useMeasures();
+  const size = Math.min(34, ((width - 2 * BLOCK_SIDE - 10 * 4) / NIN_LENGTH) * 1.1);
   return (
-    <View style={styles.ninRow}>
-      {digits.map((d, i) => (
-        <View
-          key={i}
-          style={[
-            styles.ninBox,
-            d !== '' && styles.ninBoxFilled,
-            error && styles.ninBoxError,
-          ]}
-        >
-          <Text style={styles.ninDigit}>{d}</Text>
+    <View style={styles.nin}>
+      {Array.from({ length: NIN_LENGTH }, (_, i) => (
+        <View key={i} importantForAccessibility="no-hide-descendants" style={[styles.digit, { borderBottomColor: i === value.length ? ground.text : ground.outline }]}>
+          <Words style={{ fontFamily: FACE.anton, fontSize: size, lineHeight: size * 1.3 }} maxFontSizeMultiplier={1} align="center">
+            {value[i] ?? ' '}
+          </Words>
         </View>
       ))}
-      {/* The real input, stretched over the boxes.
-          It used to be a 1x1 `opacity: 0` field that a Pressable focused by
-          ref, and on Android that focus simply did not happen — the boxes
-          looked tappable and nothing came up. Covering the row instead means a
-          tap anywhere on it IS a tap on the input, with no programmatic focus
-          to fail. `color: 'transparent'` rather than `opacity: 0`, because a
-          zero-opacity view is not reliably focusable. */}
       <TextInput
         ref={inputRef}
         value={value}
         onChangeText={(t) => onChange(t.replace(/\D/g, '').slice(0, NIN_LENGTH))}
         keyboardType="number-pad"
         maxLength={NIN_LENGTH}
-        style={styles.ninInput}
-        caretHidden
-        selectionColor="transparent"
-        accessibilityLabel="Enter your 11 digit NIN"
-        // Never offered to a password manager or a keyboard's suggestion strip.
+        accessibilityLabel="Your NIN, eleven digits"
         autoComplete="off"
         importantForAutofill="no"
-        textContentType="none"
+        caretHidden
+        selectionColor={ground.clear}
+        testID="verify-digits"
+        style={[StyleSheet.absoluteFill, { color: ground.clear }]}
       />
     </View>
   );
 }
 
-/** The last screen: confirmation, then straight back to what they were doing. */
-function VerifiedPanel({
-  label,
-  summary,
-  onContinue,
-  colors,
-  styles,
-}: {
-  label: string;
-  summary: string;
-  onContinue: () => void;
-  colors: ThemeColors;
-  styles: ReturnType<typeof createStyles>;
-}) {
-  const progress = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    // Returns on its own, but the button is there for anyone who would rather
-    // not wait. Nothing here is a decision, so a hold would only be ceremony.
-    const anim = Animated.timing(progress, {
-      toValue: 1,
-      duration: 2600,
-      easing: Easing.linear,
-      useNativeDriver: false,
-    });
-    anim.start(({ finished }) => {
-      if (finished) onContinue();
-    });
-    return () => anim.stop();
-  }, [progress, onContinue]);
-
-  const width = progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
-
-  return (
-    <View style={styles.donePanel}>
-      <View style={styles.doneMark}>
-        <CheckIcon size={26} color={colors.positive} strokeWidth={2.4} />
-      </View>
-      <Text style={styles.doneTitle}>You’re verified</Text>
-      <Text style={styles.doneSub}>That’s the only time we’ll ask.</Text>
-
-      <Pressable
-        onPress={onContinue}
-        accessibilityRole="button"
-        accessibilityLabel={`Back to ${label}`}
-        style={({ pressed }) => [styles.returnCard, pressed && styles.pressed]}
-      >
-        <Text style={styles.returnLabel}>Taking you back to</Text>
-        <Text style={styles.returnTarget} numberOfLines={2}>
-          {summary || label}
-        </Text>
-        <View style={styles.returnTrack}>
-          <Animated.View style={[styles.returnFill, { width }]} />
-        </View>
-      </Pressable>
-
-      <Pressable
-        onPress={onContinue}
-        accessibilityRole="button"
-        accessibilityLabel="Continue now"
-        style={({ pressed }) => [styles.cta, styles.doneCta, pressed && styles.pressed]}
-      >
-        <Text style={styles.ctaText}>Continue now</Text>
-      </Pressable>
-    </View>
-  );
-}
-
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    flex: { flex: 1 },
-    body: {
-      paddingHorizontal: 20,
-      paddingTop: 16,
-      // Enough that the last field clears the keyboard once it is up.
-      paddingBottom: 120,
-      flexGrow: 1,
-    },
-
-    headerRow: { flexDirection: 'row', alignItems: 'center' },
-    stepCount: { color: colors.textFaint, fontFamily: fontFamily.body, fontSize: 12 },
-    // 18 above, as the artboard has it. At 4 the line read as an underline of
-    // the title rather than a separate progress indicator — `FlowHeader` adds
-    // no bottom padding of its own, so this margin is the whole gap.
-    segments: { flexDirection: 'row', gap: 6, marginTop: 18, marginBottom: 24 },
-    segment: { flex: 1, height: 2, borderRadius: 1, backgroundColor: colors.border },
-    segmentOn: { backgroundColor: colors.accent },
-
-    stageBody: { gap: 14 },
-    eyebrow: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.accent,
-      fontSize: 10,
-      letterSpacing: 0.8,
-    },
-    title: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.heading,
-      fontSize: 24,
-      marginTop: -6,
-    },
-    lede: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13.5, lineHeight: 20 },
-
-    nameRow: { flexDirection: 'row', gap: 14, marginTop: 4 },
-    field: { gap: 6 },
-    label: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 12,
-      marginBottom: 6,
-    },
-    input: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.body,
-      fontSize: 15,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: colors.border,
-      paddingVertical: 8,
-    },
-    help: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.body,
-      fontSize: 11.5,
-      lineHeight: 17,
-      flexShrink: 1,
-    },
-
-    ninRow: { flexDirection: 'row', gap: 5, marginTop: 6, position: 'relative' },
-    ninBox: {
-      flex: 1,
-      aspectRatio: 0.78,
-      // A hairline at 10% black is almost nothing on a white screen; these are
-      // the thing the screen is asking you to tap, so they have to read as
-      // fields rather than as a faint ruling.
-      borderWidth: 1,
-      borderColor: colors.borderStrong,
-      backgroundColor: colors.surfaceMd,
-      borderRadius: 7,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    ninBoxFilled: { borderColor: colors.accent },
-    ninBoxError: { borderColor: colors.danger },
-    ninDigit: { color: colors.textStrong, fontFamily: fontFamily.address, fontSize: 15 },
-    // Invisible, but still the thing you tap.
-    //
-    // `color: 'transparent'` was not enough: Android drew the value straight
-    // across the boxes anyway, because the IME renders composing text in its
-    // own colour and ignores the style. `opacity: 0` hides the view itself, and
-    // opacity has no effect on hit testing — a tap still lands here.
-    //
-    // That is also why the first version failed for a different reason: it was
-    // 1x1 and relied on a Pressable calling focus() by ref. At full size the
-    // tap reaches the input directly, so there is nothing left to go wrong.
-    ninInput: {
-      ...StyleSheet.absoluteFillObject,
-      opacity: 0,
-      padding: 0,
-    },
-
-    infoCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 14,
-      padding: 14,
-      gap: 12,
-      marginTop: 4,
-    },
-    infoRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-    infoTitle: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 13 },
-    infoBody: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 12.5,
-      lineHeight: 18,
-      marginTop: 2,
-    },
-
-    errorCard: {
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.danger,
-      borderRadius: 14,
-      padding: 14,
-      marginTop: 4,
-    },
-    errorTitle: { color: colors.danger, fontFamily: fontFamily.bodySemiBold, fontSize: 13 },
-    errorBody: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 12.5,
-      lineHeight: 18,
-      marginTop: 2,
-    },
-    errorDetail: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.body,
-      fontSize: 11.5,
-      marginTop: 6,
-    },
-
-    cta: {
-      backgroundColor: colors.accent,
-      borderRadius: 999,
-      paddingVertical: 14,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 8,
-    },
-    ctaOff: { opacity: 0.4 },
-    ctaText: { color: colors.onAccent, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    ctaFoot: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.body,
-      fontSize: 11.5,
-      textAlign: 'center',
-      marginTop: -2,
-    },
-    secondary: { alignItems: 'center', paddingVertical: 12 },
-    secondaryText: { color: colors.accent, fontFamily: fontFamily.bodySemiBold, fontSize: 13.5 },
-
-    donePanel: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingTop: 40 },
-    doneMark: {
-      width: 54,
-      height: 54,
-      borderRadius: 27,
-      borderWidth: 1.5,
-      borderColor: colors.positive,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: 6,
-    },
-    doneTitle: { color: colors.textStrong, fontFamily: fontFamily.heading, fontSize: 24 },
-    doneSub: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 13.5 },
-    returnCard: {
-      alignSelf: 'stretch',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 14,
-      gap: 4,
-      marginTop: 28,
-    },
-    returnLabel: { color: colors.textFaint, fontFamily: fontFamily.body, fontSize: 11.5 },
-    returnTarget: { color: colors.textPrimary, fontFamily: fontFamily.bodyMedium, fontSize: 14 },
-    returnTrack: {
-      height: 2,
-      borderRadius: 1,
-      backgroundColor: colors.border,
-      marginTop: 10,
-      overflow: 'hidden',
-    },
-    returnFill: { height: 2, borderRadius: 1, backgroundColor: colors.accent },
-    doneCta: { alignSelf: 'stretch' },
-
-    pressed: { opacity: 0.6 },
-  });
+const styles = StyleSheet.create({
+  block: { gap: 12 },
+  nin: { flexDirection: 'row', gap: 4, height: 64, alignItems: 'center', marginVertical: 4 },
+  digit: { flex: 1, borderBottomWidth: 2, height: 52, justifyContent: 'center' },
+  fact: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderTopWidth: 1 },
+  grow: { flex: 1 },
+});

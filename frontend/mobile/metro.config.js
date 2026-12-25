@@ -1,5 +1,6 @@
 const { getDefaultConfig } = require('expo/metro-config');
 const path = require('path');
+const { STAND_INS, oneCopy } = require('./metro.slim');
 
 const projectRoot = __dirname;
 // frontend/mobile -> frontend -> repo root
@@ -53,6 +54,7 @@ config.resolver.extraNodeModules = {
 // cannot see, because tsc is the only thing that looks at tsconfig.
 config.resolver.alias = {
   ...config.resolver.alias,
+  '@veil/agent/assets': path.resolve(monorepoRoot, 'packages/agent/src/assets.ts'),
   '@/components': path.resolve(projectRoot, 'components'),
   '@/assets': path.resolve(projectRoot, 'assets'),
   '@': projectRoot,
@@ -105,6 +107,8 @@ function packageNameOf(moduleName) {
 // absent in Hermes and fatal to the native bundle. The app talks to Horizon
 // request/response only (never `.stream()`), so resolve `eventsource` to an
 // inert shim (shims/eventsource.js) and keep the Node deps out of the bundle.
+const SHIMS = path.resolve(projectRoot, 'shims');
+const firstCopy = oneCopy(APP_NODE_MODULES);
 const upstreamResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (moduleName === 'eventsource') {
@@ -112,6 +116,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       type: 'sourceFile',
       filePath: path.resolve(projectRoot, 'shims/eventsource.js'),
     };
+  }
+
+  // Parts of packages that no phone needs, and the same package twice: both are
+  // left out of the bundle people download. See metro.slim.js.
+  if (platform !== 'web' && STAND_INS[moduleName]) {
+    return { type: 'sourceFile', filePath: path.join(SHIMS, STAND_INS[moduleName]) };
   }
 
   const resolve = upstreamResolveRequest ?? context.resolveRequest;
@@ -136,7 +146,8 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     }
   }
 
-  return resolve(context, moduleName, platform);
+  const found = resolve(context, moduleName, platform);
+  return found.type === 'sourceFile' ? { ...found, filePath: firstCopy(found.filePath) } : found;
 };
 
 module.exports = config;

@@ -1,6 +1,8 @@
+import { StrKey } from '@stellar/stellar-sdk';
+
 import { isLookupCandidate, lookupName } from '../nameLookup';
 
-const ACCOUNT = 'CC7HCLSEUZNOPL7R4SYJYXFIVUBEOP3XOSJ2LIUXSZBQ36BYDOEILWIM';
+const ACCOUNT = StrKey.encodeContract(Buffer.alloc(32, 7));
 
 describe('lookupName', () => {
   it('reports the account a name points at', async () => {

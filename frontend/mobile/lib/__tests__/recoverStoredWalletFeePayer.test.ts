@@ -12,9 +12,9 @@
  * no sign-in.
  */
 
-import { Keypair } from '@stellar/stellar-sdk';
+import { Keypair, StrKey } from '@stellar/stellar-sdk';
 
-const STORED_WALLET = 'CARM3RKO7MDAHVAR7RP3AEMO2GXVHRLA5FSEZD5OE2WARCADCEKGDK62';
+const STORED_WALLET = StrKey.encodeContract(Buffer.alloc(32, 7));
 const storedKp = Keypair.random();
 
 const mockGetWalletAddress = jest.fn<Promise<string | null>, []>(async () => null);
@@ -27,6 +27,8 @@ const mockSweep = jest.fn();
 jest.mock('../walletStore', () => ({
   getWalletAddress: () => mockGetWalletAddress(),
   getSignerSecret: () => mockGetSignerSecret(),
+  readWalletAddress: () => mockGetWalletAddress(),
+  readSignerSecret: () => mockGetSignerSecret(),
   getPasskeyId: () => mockGetPasskeyId(),
   getPasskeyPublicKey: () => mockGetPasskeyPublicKey(),
   setPasskeyCredential: jest.fn(),
@@ -103,7 +105,7 @@ it('reports a completed sweep to its caller', async () => {
     swept: true,
     amount: '4.2650850',
     txHash: 'abc123',
-    from: 'GC5S3DWEG3E5KJZDEOBKQE5KE4UKOYCZVOH5ZZNR6RTCSJK7QAOSWTLN',
+    from: Keypair.random().publicKey(),
     to: storedKp.publicKey(),
   });
 

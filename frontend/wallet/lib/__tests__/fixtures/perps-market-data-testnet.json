@@ -1,0 +1,392 @@
+{
+  "_note": "Real answers captured on 2026-12-17: the testnet price guard CB4TJLB5S2HZPTCNKKMEKW2IXFIWHMBY6EHR7HD2AJHDUT7QZGE54PYD's inspect() for XLM, as a base64 XDR ScVal; the first five events of the testnet perps market CCDQA4JPAD7GCNVDOGJS3MCCYMFYI5YY64MKHUJEWZBK7DEC3BF25U26 (the pool funded, then positions 1 and 2 opened and closed), with base64 XDR topics and values; and 30 hourly XLM/USDC periods from mainnet Horizon's trade_aggregations, newest first, trimmed to the fields the wallet reads.",
+  "inspection": "AAAAEQAAAAEAAAAEAAAADwAAAAVwcmljZQAAAAAAAAoAAAAAAAAAAAAACsxvNdXpAAAADwAAAAhyZWFkaW5ncwAAABAAAAABAAAAAwAAABAAAAABAAAAAwAAAA8AAAAFRnJlc2gAAAAAAAAKAAAAAAAAAAAAAArMbzXV6QAAAAUAAAAAayPvkAAAABAAAAABAAAAAwAAAA8AAAAFRnJlc2gAAAAAAAAKAAAAAAAAAAAAAArK7hSdgAAAAAUAAAAAayPwRAAAABAAAAABAAAAAwAAAA8AAAAFRnJlc2gAAAAAAAAKAAAAAAAAAAAAAArQyRIb5AAAAAUAAAAAayPpOwAAAA8AAAAJdGltZXN0YW1wAAAAAAAABQAAAABrI/C8AAAADwAAAAd2ZXJkaWN0AAAAABAAAAABAAAAAQAAAA8AAAAIQWNjZXB0ZWQ=",
+  "events": [
+    {
+      "topic": [
+        "AAAADwAAAAZmdW5kZWQAAA==",
+        "AAAAEgAAAAAAAAAAqDTUP74fh1/QomsJVsW++lpMKhiKRyap8BGhsMYZbsc="
+      ],
+      "value": "AAAAEQAAAAEAAAACAAAADwAAAAZhbW91bnQAAAAAAAoAAAAAAAAAAAAAAACy0F4AAAAADwAAAARwb29sAAAACgAAAAAAAAAAAAAAALLQXgA=",
+      "ledger": 6297931,
+      "ledgerClosedAt": "2026-12-17T13:15:09Z",
+      "txHash": "3aa0eff33aa920ba50d81579726a05b838b4169c6f2147ac71e1fcb1a3e75999"
+    },
+    {
+      "topic": [
+        "AAAADwAAAAZvcGVuZWQAAA==",
+        "AAAAEgAAAAAAAAAAqDTUP74fh1/QomsJVsW++lpMKhiKRyap8BGhsMYZbsc="
+      ],
+      "value": "AAAAEQAAAAEAAAAGAAAADwAAAApjb2xsYXRlcmFsAAAAAAAKAAAAAAAAAAAAAAAAAvcf8AAAAA8AAAADZmVlAAAAAAoAAAAAAAAAAAAAAAAAA9CQAAAADwAAAAJpZAAAAAAABQAAAAAAAAABAAAADwAAAARsb25nAAAAAAAAAAEAAAAPAAAABXByaWNlAAAAAAAACgAAAAAAAAAAAAAK4KNhhxoAAAAPAAAABHNpemUAAAAKAAAAAAAAAAAAAAAADuaygA==",
+      "ledger": 6297937,
+      "ledgerClosedAt": "2026-12-17T13:15:39Z",
+      "txHash": "0ab84889365209f434bc8cedb3e25b57acd1f24bfb8823457bd508c92379e96a"
+    },
+    {
+      "topic": [
+        "AAAADwAAAAZjbG9zZWQAAA==",
+        "AAAAEgAAAAAAAAAAqDTUP74fh1/QomsJVsW++lpMKhiKRyap8BGhsMYZbsc="
+      ],
+      "value": "AAAAEQAAAAEAAAAFAAAADwAAAARmZWVzAAAACgAAAAAAAAAAAAAAAAAD0J4AAAAPAAAAAmlkAAAAAAAFAAAAAAAAAAEAAAAPAAAABnBheW91dAAAAAAACgAAAAAAAAAAAAAAAALzT1IAAAAPAAAAA3BubAAAAAAKAAAAAAAAAAAAAAAAAAAAAAAAAA8AAAAFcHJpY2UAAAAAAAAKAAAAAAAAAAAAAArgo2GHGg==",
+      "ledger": 6297940,
+      "ledgerClosedAt": "2026-12-17T13:15:54Z",
+      "txHash": "af6bf0192c74ac78f5f14644e5f49b8daf6dbe3fc2a4d601f5b6f0e27bd41713"
+    },
+    {
+      "topic": [
+        "AAAADwAAAAZvcGVuZWQAAA==",
+        "AAAAEgAAAAAAAAAAqDTUP74fh1/QomsJVsW++lpMKhiKRyap8BGhsMYZbsc="
+      ],
+      "value": "AAAAEQAAAAEAAAAGAAAADwAAAApjb2xsYXRlcmFsAAAAAAAKAAAAAAAAAAAAAAAAAJhIYAAAAA8AAAADZmVlAAAAAAoAAAAAAAAAAAAAAAAAAE4gAAAADwAAAAJpZAAAAAAABQAAAAAAAAACAAAADwAAAARsb25nAAAAAAAAAAAAAAAPAAAABXByaWNlAAAAAAAACgAAAAAAAAAAAAAK4WkS/tkAAAAPAAAABHNpemUAAAAKAAAAAAAAAAAAAAAAATEtAA==",
+      "ledger": 6298007,
+      "ledgerClosedAt": "2026-12-17T13:21:29Z",
+      "txHash": "38468470229b972ac8c845a7a3be48220e0fe32176707c63f7b6d7166f48cfff"
+    },
+    {
+      "topic": [
+        "AAAADwAAAAZjbG9zZWQAAA==",
+        "AAAAEgAAAAAAAAAAqDTUP74fh1/QomsJVsW++lpMKhiKRyap8BGhsMYZbsc="
+      ],
+      "value": "AAAAEQAAAAEAAAAFAAAADwAAAARmZWVzAAAACgAAAAAAAAAAAAAAAAAATiMAAAAPAAAAAmlkAAAAAAAFAAAAAAAAAAIAAAAPAAAABnBheW91dAAAAAAACgAAAAAAAAAAAAAAAACX+j0AAAAPAAAAA3BubAAAAAAKAAAAAAAAAAAAAAAAAAAAAAAAAA8AAAAFcHJpY2UAAAAAAAAKAAAAAAAAAAAAAArhaRL+2Q==",
+      "ledger": 6298013,
+      "ledgerClosedAt": "2026-12-17T13:21:59Z",
+      "txHash": "b81b260ed2502b55a79241337922c04c83d22959a13064c3f9ef0ac25caa62d6"
+    }
+  ],
+  "candles": {
+    "_embedded": {
+      "records": [
+        {
+          "timestamp": "1797516000000",
+          "trade_count": "728",
+          "base_volume": "44586.0799168",
+          "counter_volume": "5296.6086390",
+          "avg": "0.1187951",
+          "high": "0.1190970",
+          "low": "0.1180168",
+          "open": "0.1190286",
+          "close": "0.1185863"
+        },
+        {
+          "timestamp": "1797512400000",
+          "trade_count": "2156",
+          "base_volume": "587412.4950170",
+          "counter_volume": "70166.5219116",
+          "avg": "0.1194502",
+          "high": "0.1199477",
+          "low": "0.1183355",
+          "open": "0.1191541",
+          "close": "0.1195929"
+        },
+        {
+          "timestamp": "1797508800000",
+          "trade_count": "3361",
+          "base_volume": "387863.7607684",
+          "counter_volume": "46297.1830646",
+          "avg": "0.1193645",
+          "high": "0.1200002",
+          "low": "0.1183369",
+          "open": "0.1192311",
+          "close": "0.1192397"
+        },
+        {
+          "timestamp": "1797505200000",
+          "trade_count": "2848",
+          "base_volume": "910505.1092343",
+          "counter_volume": "108403.3609775",
+          "avg": "0.1190585",
+          "high": "0.1195499",
+          "low": "0.1179039",
+          "open": "0.1186583",
+          "close": "0.1189350"
+        },
+        {
+          "timestamp": "1797501600000",
+          "trade_count": "2419",
+          "base_volume": "538453.3914112",
+          "counter_volume": "63387.4054819",
+          "avg": "0.1177212",
+          "high": "0.1186874",
+          "low": "0.1168915",
+          "open": "0.1176469",
+          "close": "0.1175576"
+        },
+        {
+          "timestamp": "1797498000000",
+          "trade_count": "2341",
+          "base_volume": "294262.8633735",
+          "counter_volume": "34607.2597620",
+          "avg": "0.1176066",
+          "high": "0.1180466",
+          "low": "0.1162643",
+          "open": "0.1171483",
+          "close": "0.1171642"
+        },
+        {
+          "timestamp": "1797494400000",
+          "trade_count": "1643",
+          "base_volume": "355583.5442398",
+          "counter_volume": "41760.0960078",
+          "avg": "0.1174410",
+          "high": "0.1180198",
+          "low": "0.1086957",
+          "open": "0.1177877",
+          "close": "0.1175426"
+        },
+        {
+          "timestamp": "1797490800000",
+          "trade_count": "4601",
+          "base_volume": "882359.2521253",
+          "counter_volume": "104230.8271646",
+          "avg": "0.1181274",
+          "high": "0.1187011",
+          "low": "0.1016949",
+          "open": "0.1178108",
+          "close": "0.1177144"
+        },
+        {
+          "timestamp": "1797487200000",
+          "trade_count": "4787",
+          "base_volume": "710324.0523351",
+          "counter_volume": "83187.5042819",
+          "avg": "0.1171120",
+          "high": "0.1177487",
+          "low": "0.0967742",
+          "open": "0.1165162",
+          "close": "0.1166992"
+        },
+        {
+          "timestamp": "1797483600000",
+          "trade_count": "3788",
+          "base_volume": "222211.4364642",
+          "counter_volume": "25853.5331170",
+          "avg": "0.1163465",
+          "high": "0.1166453",
+          "low": "0.0833333",
+          "open": "0.1159457",
+          "close": "0.1155326"
+        },
+        {
+          "timestamp": "1797480000000",
+          "trade_count": "2890",
+          "base_volume": "263850.9917958",
+          "counter_volume": "30432.0354959",
+          "avg": "0.1153380",
+          "high": "0.1158509",
+          "low": "0.0869565",
+          "open": "0.1150063",
+          "close": "0.1148672"
+        },
+        {
+          "timestamp": "1797476400000",
+          "trade_count": "2024",
+          "base_volume": "197879.1899488",
+          "counter_volume": "22677.0236649",
+          "avg": "0.1146003",
+          "high": "0.1149772",
+          "low": "0.0800000",
+          "open": "0.1146848",
+          "close": "0.1071429"
+        },
+        {
+          "timestamp": "1797472800000",
+          "trade_count": "1203",
+          "base_volume": "245855.7817607",
+          "counter_volume": "28097.6462234",
+          "avg": "0.1142851",
+          "high": "0.1146825",
+          "low": "0.0833333",
+          "open": "0.1142367",
+          "close": "0.1029412"
+        },
+        {
+          "timestamp": "1797469200000",
+          "trade_count": "3104",
+          "base_volume": "1052215.9910726",
+          "counter_volume": "119751.2772521",
+          "avg": "0.1138086",
+          "high": "0.1146917",
+          "low": "0.0833333",
+          "open": "0.1138043",
+          "close": "0.1131042"
+        },
+        {
+          "timestamp": "1797465600000",
+          "trade_count": "1394",
+          "base_volume": "750968.1171770",
+          "counter_volume": "85021.9592294",
+          "avg": "0.1132165",
+          "high": "0.1136319",
+          "low": "0.0800000",
+          "open": "0.1134225",
+          "close": "0.1134600"
+        },
+        {
+          "timestamp": "1797462000000",
+          "trade_count": "1772",
+          "base_volume": "509337.5993763",
+          "counter_volume": "57753.6031470",
+          "avg": "0.1133896",
+          "high": "0.1138160",
+          "low": "0.0857143",
+          "open": "0.1133783",
+          "close": "0.1133360"
+        },
+        {
+          "timestamp": "1797458400000",
+          "trade_count": "2097",
+          "base_volume": "412107.0660801",
+          "counter_volume": "46652.3437142",
+          "avg": "0.1132044",
+          "high": "0.1134703",
+          "low": "0.0769231",
+          "open": "0.1132174",
+          "close": "0.1127510"
+        },
+        {
+          "timestamp": "1797454800000",
+          "trade_count": "1882",
+          "base_volume": "175440.1903600",
+          "counter_volume": "19776.6270526",
+          "avg": "0.1127258",
+          "high": "0.1130898",
+          "low": "0.0857143",
+          "open": "0.1129261",
+          "close": "0.1129001"
+        },
+        {
+          "timestamp": "1797451200000",
+          "trade_count": "2261",
+          "base_volume": "197909.2623382",
+          "counter_volume": "22394.8023616",
+          "avg": "0.1131569",
+          "high": "0.1138070",
+          "low": "0.0857143",
+          "open": "0.1129206",
+          "close": "0.1131294"
+        },
+        {
+          "timestamp": "1797447600000",
+          "trade_count": "2305",
+          "base_volume": "422612.8669056",
+          "counter_volume": "47739.6917957",
+          "avg": "0.1129632",
+          "high": "0.1132880",
+          "low": "0.0909091",
+          "open": "0.1127835",
+          "close": "0.1126052"
+        },
+        {
+          "timestamp": "1797444000000",
+          "trade_count": "3969",
+          "base_volume": "482496.3651138",
+          "counter_volume": "54240.5357845",
+          "avg": "0.1124165",
+          "high": "0.1131273",
+          "low": "0.0909091",
+          "open": "0.1125261",
+          "close": "0.1123152"
+        },
+        {
+          "timestamp": "1797440400000",
+          "trade_count": "3266",
+          "base_volume": "211989.4116006",
+          "counter_volume": "23860.2569069",
+          "avg": "0.1125540",
+          "high": "0.1129882",
+          "low": "0.0909091",
+          "open": "0.1128604",
+          "close": "0.1090909"
+        },
+        {
+          "timestamp": "1797436800000",
+          "trade_count": "2574",
+          "base_volume": "486865.8668324",
+          "counter_volume": "54983.9043454",
+          "avg": "0.1129344",
+          "high": "0.1133613",
+          "low": "0.0943396",
+          "open": "0.1127047",
+          "close": "0.1127489"
+        },
+        {
+          "timestamp": "1797433200000",
+          "trade_count": "5030",
+          "base_volume": "714650.0020389",
+          "counter_volume": "80868.7833393",
+          "avg": "0.1131586",
+          "high": "0.1138064",
+          "low": "0.0909091",
+          "open": "0.1135721",
+          "close": "0.1136580"
+        },
+        {
+          "timestamp": "1797429600000",
+          "trade_count": "4125",
+          "base_volume": "694469.4710645",
+          "counter_volume": "79298.4762557",
+          "avg": "0.1141857",
+          "high": "0.1149888",
+          "low": "0.0983607",
+          "open": "0.1146762",
+          "close": "0.1149529"
+        },
+        {
+          "timestamp": "1797426000000",
+          "trade_count": "1659",
+          "base_volume": "186916.4140006",
+          "counter_volume": "21444.8351794",
+          "avg": "0.1147295",
+          "high": "0.1150777",
+          "low": "0.1025641",
+          "open": "0.1146378",
+          "close": "0.1146815"
+        },
+        {
+          "timestamp": "1797422400000",
+          "trade_count": "3092",
+          "base_volume": "579052.4243664",
+          "counter_volume": "66524.0515843",
+          "avg": "0.1148843",
+          "high": "0.1154405",
+          "low": "0.1034483",
+          "open": "0.1149211",
+          "close": "0.1152448"
+        },
+        {
+          "timestamp": "1797418800000",
+          "trade_count": "1405",
+          "base_volume": "48009.8816681",
+          "counter_volume": "5545.2323371",
+          "avg": "0.1155019",
+          "high": "0.1159030",
+          "low": "0.1052632",
+          "open": "0.1154366",
+          "close": "0.1154791"
+        },
+        {
+          "timestamp": "1797415200000",
+          "trade_count": "1903",
+          "base_volume": "97431.7510623",
+          "counter_volume": "11262.2751877",
+          "avg": "0.1155914",
+          "high": "0.1160267",
+          "low": "0.1063830",
+          "open": "0.1111111",
+          "close": "0.1155571"
+        },
+        {
+          "timestamp": "1797411600000",
+          "trade_count": "2383",
+          "base_volume": "342689.5609582",
+          "counter_volume": "39494.9362543",
+          "avg": "0.1152499",
+          "high": "0.1157708",
+          "low": "0.1074380",
+          "open": "0.1157049",
+          "close": "0.1155912"
+        }
+      ]
+    }
+  }
+}

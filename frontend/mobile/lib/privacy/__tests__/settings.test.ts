@@ -51,7 +51,7 @@ describe('reads the shared config', () => {
 
   it('follows the shared flag rather than a local copy', () => {
     jest.spyOn(config, 'isPrivacyEnabled').mockReturnValue(true);
-    expect(option('private-payments').status).toBe('unavailable-mobile');
+    expect(option('private-payments').status).toBe('web-only');
     jest.spyOn(config, 'isPrivacyEnabled').mockReturnValue(false);
     expect(option('private-payments').status).toBe('disabled-build');
   });
@@ -65,29 +65,21 @@ describe('testnet', () => {
     expect(payments.toggleable).toBe(false);
   });
 
-  it('labels private payments as not yet on mobile when the flag is on', () => {
+  it('says private payments are made in the web wallet when the flag is on', () => {
     process.env[PRIVACY_FLAG_VAR] = 'true';
     const payments = option('private-payments');
-    expect(payments.status).toBe('unavailable-mobile');
-    expect(payments.statusLabel).toBe('Not yet available on mobile');
+    expect(payments.status).toBe('web-only');
+    expect(payments.statusLabel).toBe('In the web wallet');
     expect(payments.statusDetail).toContain(config.getPolicyMetadata().name);
-    // Mobile has no shielded-transfer flow yet, so no control may be offered.
+    // Mobile has no shielded-transfer flow, so no control may be offered.
     expect(payments.toggleable).toBe(false);
   });
 });
 
 describe('crash reports', () => {
-  it.each(['testnet', 'mainnet'] as const)('is listed but labelled unavailable on %s', (network) => {
-    const reports = option('crash-reports', getPrivacySettingsOptions(network));
-    expect(reports.status).toBe('unavailable-mobile');
-    expect(reports.statusLabel).toBe('Not yet available on mobile');
-    expect(reports.toggleable).toBe(false);
+  // The screen has a real switch for them (CrashReportOptIn), shown in builds
+  // that can send any. A row saying the app never sends them would contradict it.
+  it.each(['testnet', 'mainnet'] as const)('are not claimed to be missing on %s', (network) => {
+    expect(getPrivacySettingsOptions(network).map((o) => o.key)).toEqual(['private-payments']);
   });
-});
-
-it('mirrors the web screen: private payments and error reporting, in that order', () => {
-  expect(getPrivacySettingsOptions('testnet').map((o) => o.key)).toEqual([
-    'private-payments',
-    'crash-reports',
-  ]);
 });

@@ -137,3 +137,14 @@ it('scrubs every exception value and the message, and returns the event', async 
   } as unknown as Parameters<typeof scrubEvent>[0]);
   expect(scrubbed?.message).toBe('sent [amount] from [address]');
 });
+it('scrubs every kind of address, wherever it stands in the event', () => {
+  const others = [`C${'A'.repeat(55)}`, `M${'A'.repeat(68)}`, `W${'A'.repeat(74)}`];
+  const event = scrubEvent({
+    request: { url: `https://horizon.example/accounts/${ADDRESS}/payments` },
+    breadcrumbs: [{ message: `sent to ${others[0]}`, data: { url: `https://horizon.example/transactions/${'ab'.repeat(32)}`, status_code: 504 } }],
+    extra: { deep: [{ to: others[1] }, others[2]] },
+  } as unknown as Parameters<typeof scrubEvent>[0]);
+  const sent = JSON.stringify(event);
+  for (const address of [ADDRESS, ...others, 'ab'.repeat(32)]) expect(sent).not.toContain(address);
+  expect(sent).toContain('504');
+});

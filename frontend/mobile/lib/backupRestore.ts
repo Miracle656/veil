@@ -157,9 +157,10 @@ export async function restoreBackupWithSignerCheck(
     : Keypair.random();
   const recoverable = prfSeed !== null;
 
+  // First, and alone: it keeps the key that was here before, and when it cannot, nothing about this wallet is written.
+  await setSignerSecretFn(feePayer.secret());
   await Promise.all([
     setWalletAddressFn(address),
-    setSignerSecretFn(feePayer.secret()),
     setPasskeyCredentialFn(picked.credentialId, publicKeyHex),
     metadata.settings
       ? AsyncStorage.setItem(WALLET_SETTINGS_STORAGE_KEY, JSON.stringify(metadata.settings))

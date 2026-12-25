@@ -18,3 +18,36 @@ jest.mock('@react-native-async-storage/async-storage', () => {
     }
   }
 });
+
+/**
+ * `expo-sqlite/kv-store` opens a real database on the phone. The shared code keeps
+ * its notes there (shared/lib/deviceStore.ts); here they are in memory, one store
+ * for each name, and gone with the test file.
+ */
+jest.mock('expo-sqlite/kv-store', () => {
+  class SQLiteStorage {
+    constructor() {
+      this.kept = new Map();
+    }
+    getItemSync(key) {
+      return this.kept.get(key) ?? null;
+    }
+    setItemSync(key, value) {
+      this.kept.set(key, String(value));
+    }
+    removeItemSync(key) {
+      return this.kept.delete(key);
+    }
+    getAllKeysSync() {
+      return [...this.kept.keys()];
+    }
+    clearSync() {
+      this.kept.clear();
+      return true;
+    }
+  }
+  return { SQLiteStorage, default: new SQLiteStorage() };
+});
+
+/** Native as well. The package brings its own stand-in: a keyboard that never opens. */
+jest.mock('react-native-keyboard-controller', () => require('react-native-keyboard-controller/jest'));

@@ -1,21 +1,35 @@
 "use client";
 
 import React, { useState } from 'react';
-import { useInvisibleWallet, WebAuthnSignature } from 'invisible-wallet-sdk';
-import { rpc, Keypair, Contract, xdr, TransactionBuilder, Networks } from 'stellar-sdk';
+import {
+    useInvisibleWallet,
+    createKeypairSigner,
+    type DeployResult,
+    type WalletConfig,
+    type WebAuthnSignature,
+} from 'invisible-wallet-sdk';
+import { Keypair, Networks } from '@stellar/stellar-sdk';
 import { Loader2, CheckCircle, XCircle } from 'lucide-react';
-import { Buffer } from 'buffer';
 
 const FACTORY_ADDRESS = process.env.NEXT_PUBLIC_FACTORY_ADDRESS || '';
 const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || 'https://soroban-testnet.stellar.org';
 const NETWORK_PASSPHRASE = process.env.NEXT_PUBLIC_NETWORK_PASSPHRASE || Networks.TESTNET;
 
+// Defined once, outside the component, so every render passes the same settings.
+const WALLET_CONFIG: WalletConfig = {
+    factoryAddress: FACTORY_ADDRESS,
+    rpcUrl: RPC_URL,
+    networkPassphrase: NETWORK_PASSPHRASE,
+};
+
+const errorText = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
+
 export default function Home() {
-    const { address, isPending, error, register, signAuthEntry } = useInvisibleWallet(FACTORY_ADDRESS);
+    const { address, isPending, error, register, deploy, signAuthEntry } = useInvisibleWallet(WALLET_CONFIG);
     
     const [username, setUsername] = useState('');
     const [localError, setLocalError] = useState<string | null>(null);
-    const [deployHash, setDeployHash] = useState<string | null>(null);
+    const [deployResult, setDeployResult] = useState<DeployResult | null>(null);
     const [deploying, setDeploying] = useState(false);
     const [signatureResult, setSignatureResult] = useState<WebAuthnSignature | null>(null);
     const [signing, setSigning] = useState(false);
@@ -25,8 +39,8 @@ export default function Home() {
         try {
             setLocalError(null);
             await register(username || 'testuser');
-        } catch (err: any) {
-            setLocalError(err.message || String(err));
+        } catch (err) {
+            setLocalError(errorText(err));
         }
     };
 
@@ -34,73 +48,20 @@ export default function Home() {
     const handleDeploy = async () => {
         setDeploying(true);
         setLocalError(null);
-        setDeployHash(null);
+        setDeployResult(null);
         try {
-            // Get the saved public key from localStorage (saved by register)
-            const pubKeyHex = localStorage.getItem('invisible_wallet_public_key');
-            if (!pubKeyHex) throw new Error("No public key found. Please register first.");
-
+            // A throwaway testnet account pays the fee. Friendbot funds it.
             const feePayer = Keypair.random();
-            const server = new rpc.Server(RPC_URL, { allowHttp: true });
-
-            // Fund the new fee-payer account via Friendbot
             const friendbotResp = await fetch(`https://friendbot.stellar.org?addr=${feePayer.publicKey()}`);
             if (!friendbotResp.ok) {
                 throw new Error("Failed to fund fee payer account via Friendbot.");
             }
 
-            const account = await server.getAccount(feePayer.publicKey());
-            const contract = new Contract(FACTORY_ADDRESS);
-
-            // Convert Hex to Buffer for xdr (requires Buffer from 'buffer')
-            const pubKeyBytes = Buffer.from(pubKeyHex, 'hex');
-            const pubKeyVal = xdr.ScVal.scvBytes(pubKeyBytes);
-
-            let tx = new TransactionBuilder(account, { 
-                fee: '100000', 
-                networkPassphrase: NETWORK_PASSPHRASE 
-            })
-            .addOperation(contract.call("deploy", pubKeyVal))
-            .setTimeout(30)
-            .build();
-
-            // Simulate
-            const simReq = await server.simulateTransaction(tx);
-            if (rpc.Api.isSimulationError(simReq)) {
-                throw new Error(`Simulation failed: ${(simReq as any).error || JSON.stringify(simReq)}`);
-            }
-
-            // Assemble
-            const assembledTx = await server.prepareTransaction(tx);
-            assembledTx.sign(feePayer);
-
-            // Submit
-            const submitReq = await server.sendTransaction(assembledTx);
-            if (submitReq.errorResult) {
-                throw new Error(`Submission failed: ${submitReq.errorResult}`);
-            }
-
-            // Poll for inclusion
-            let attempts = 0;
-            let successHash = null;
-            while (attempts < 15) {
-                const txResp = await server.getTransaction(submitReq.hash);
-                if (txResp.status === "SUCCESS") {
-                    successHash = submitReq.hash;
-                    break;
-                } else if (txResp.status === "FAILED") {
-                    throw new Error("Transaction failed on-chain");
-                }
-                await new Promise(r => setTimeout(r, 2000));
-                attempts++;
-            }
-
-            if (!successHash) throw new Error("Transaction timed out");
-            
-            setDeployHash(successHash);
-            
-        } catch (err: any) {
-            setLocalError(err.message || String(err));
+            // The SDK builds the factory call from the passkey that register()
+            // saved, simulates it, has the fee payer sign it, and waits for it.
+            setDeployResult(await deploy(createKeypairSigner(feePayer)));
+        } catch (err) {
+            setLocalError(errorText(err));
         } finally {
             setDeploying(false);
         }
@@ -120,8 +81,8 @@ export default function Home() {
             if (!sig) throw new Error("Signature returned null or was cancelled.");
             
             setSignatureResult(sig);
-        } catch (err: any) {
-            setLocalError(err.message || String(err));
+        } catch (err) {
+            setLocalError(errorText(err));
         } finally {
             setSigning(false);
         }
@@ -185,22 +146,22 @@ export default function Home() {
                     {deploying && <Loader2 className="w-4 h-4 animate-spin" />}
                     Deploy Contract
                 </button>
-                {deployHash && (
+                {deployResult && (
                     <div className="bg-purple-50 p-4 rounded-lg border border-purple-100 text-sm mt-4">
-                        <span className="font-semibold text-purple-900 block mb-1">Transaction Success!</span>
+                        <span className="font-semibold text-purple-900 block mb-1">
+                            {deployResult.alreadyDeployed ? 'Already deployed' : 'Wallet deployed'}
+                        </span>
                         <div className="flex items-center gap-2 text-purple-800 break-all mb-2">
-                            <CheckCircle className="w-4 h-4 text-purple-600" /> Tx Hash: {deployHash}
+                            <CheckCircle className="w-4 h-4 text-purple-600" /> Wallet: {deployResult.walletAddress}
                         </div>
-                        {address && (
-                            <a 
-                                href={`https://stellar.expert/explorer/testnet/contract/${address}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-blue-600 hover:underline font-medium"
-                            >
-                                View Contract on Stellar Expert (Testnet) ↗
-                            </a>
-                        )}
+                        <a
+                            href={`https://stellar.expert/explorer/testnet/contract/${deployResult.walletAddress}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-blue-600 hover:underline font-medium"
+                        >
+                            View Contract on Stellar Expert (Testnet) ↗
+                        </a>
                     </div>
                 )}
             </section>

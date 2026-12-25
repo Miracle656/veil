@@ -1,6 +1,6 @@
 import React from 'react';
 import * as Clipboard from 'expo-clipboard';
-import { BILL_SERVICES } from '../components/PayForGrid';
+import { SERVICES } from '../lib/services';
 import { DISCOS, formatToken, naira } from '../app/electricity';
 
 // Mocks
@@ -217,16 +217,14 @@ describe('ElectricityScreen (#1134)', () => {
     });
   });
 
-  describe('PayForGrid service tile', () => {
-    // Gated 2026-11-04. The screen is built and these tests still cover it,
-    // but the purchase does not complete yet, so the tile sits behind the
-    // "soon" badge with no route. Flip this back — status 'live', route
-    // '/electricity' — in the same change that makes the flow work.
-    it('keeps the power tile gated until the purchase flow works', () => {
-      const powerService = BILL_SERVICES.find((s) => s.id === 'power');
-      expect(powerService).toBeDefined();
-      expect(powerService?.status).toBe('soon');
-      expect(powerService?.route).toBeUndefined();
+  describe('the Services page', () => {
+    // The screen is built and these tests still cover it, but the purchase
+    // does not complete, so nothing in the app lists it or leads to it. Add it
+    // to SERVICES, and take it out of lib/notInApp.ts, in the same change
+    // that makes the flow work.
+    it('has no row for it, and none of its rows leads here, until the purchase flow works', () => {
+      expect(SERVICES.some((s) => (s.id as string) === 'power')).toBe(false);
+      expect(SERVICES.some((s) => s.route === '/electricity' || s.route === '/power')).toBe(false);
     });
   });
 

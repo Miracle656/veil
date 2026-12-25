@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { inject } from '@angular/core';
 
+import { Keypair } from '@stellar/stellar-sdk';
+import { createKeypairSigner } from 'invisible-wallet-sdk';
 import { VeilService } from 'invisible-wallet-sdk/angular';
 
 import { FeePayerService } from './fee-payer.service';
@@ -78,7 +80,8 @@ export class WalletPanelComponent {
   async register(username: string): Promise<void> {
     await this.wallet.register(username.trim() || undefined);
     const funding = await this.feePayer.ensureFunded();
-    await this.wallet.deploy(this.feePayer.readSecret() ?? funding.secret());
+    const saved = this.feePayer.readSecret();
+    await this.wallet.deploy(createKeypairSigner(saved ? Keypair.fromSecret(saved) : funding));
   }
 
   /** Sign in an existing wallet with the stored passkey. */

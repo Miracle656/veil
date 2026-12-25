@@ -1,282 +1,71 @@
 /**
- * The dApp directory.
- *
- * A list of the Stellar dApps Veil supports, read straight from the same
- * module as the browser's allow-list (`lib/dappAllowlist.ts`) so the directory
- * and what the browser will actually open can never drift apart. Tapping an
- * entry opens the browser shell at exactly that origin.
- *
- * The search filter matches name and category, and a query with no matches
- * shows an empty state rather than a blank screen.
+ * Apps on Stellar: the ones Veil opens, read from the list the browser itself goes by
+ * (lib/dappAllowlist.ts), so that what is shown and what opens cannot differ.
  */
-
 import { useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Image, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { FlowHeader } from '../components/FlowHeader';
-import { useTheme } from '../hooks/useTheme';
+import { Field, Head, Icon, Row, Screen, TextLink, useGround, Words } from '../components/kit';
+import { Text } from '../components/settings/parts';
 import { filterDapps, type DappEntry } from '../lib/dappAllowlist';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
 
-export default function DappDirectoryScreen() {
+export default function AppsScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
   const [query, setQuery] = useState('');
-
-  const results = useMemo(() => filterDapps(query), [query]);
-  const isEmpty = results.length === 0;
-
+  const found = useMemo(() => filterDapps(query), [query]);
   return (
-    <SafeAreaView style={styles.screen} edges={['top']} testID="dapp-directory">
-      <View style={styles.header}>
-        <FlowHeader title="Discover" />
-      </View>
-
-      {/* Said before they try, not after.
-          Veil does not inject a wallet provider into the browser, so a dApp's
-          "Connect wallet" list cannot contain Veil — it has no way to see it.
-          Someone who taps Connect and finds only Freighter and xBull has no way
-          to tell a missing feature from a broken one, and will reasonably
-          assume their wallet is at fault. */}
-      <View style={styles.notice}>
-        <Text style={styles.noticeText}>
-          You can browse these, but not connect yet. Signing from inside a dApp
-          is still being built — for now, use Send, Swap and Earn in Veil.
-        </Text>
-      </View>
-
-      <View style={styles.searchWrap}>
-        <TextInput
+    <Screen testID="dapp-directory" keyboard head={<Head title="Apps" />}>
+      <View style={styles.page}>
+        <Text>They open inside Veil. When one asks for your address or your signature, Veil shows you what it asks for and waits for your answer. Not every app offers Veil.</Text>
+        <Field
+          label="Look for an app"
+          placeholder="Name or kind, like Swap"
+          before={<Icon name="search" size={20} weight={2} />}
           value={query}
-          onChangeText={setQuery}
-          placeholder="Search by name or category"
-          placeholderTextColor={colors.textFaint}
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="search"
-          accessibilityLabel="Search dApps"
+          onChange={setQuery}
+          input={{ returnKeyType: 'search' }}
           style={styles.search}
           testID="dapp-search"
         />
-      </View>
-
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.eyebrow}>
-          {isEmpty
-            ? 'NO MATCHES'
-            : `${results.length} ${results.length === 1 ? 'DAPP' : 'DAPPS'}`}
-        </Text>
-
-        {isEmpty ? (
-          <View style={styles.empty} testID="dapp-directory-empty">
-            <Text style={styles.emptyTitle}>No dApps match “{query.trim()}”</Text>
-            <Text style={styles.emptyMessage}>
-              Try a category like Swap, Trade or Learn — or clear the search to see everything Veil
-              supports.
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setQuery('')}
-              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Clear search</Text>
-            </Pressable>
+        {found.length === 0 ? (
+          <View testID="dapp-directory-empty">
+            <Words muted live>{`Nothing on the list is called “${query.trim()}”.`}</Words>
+            <TextLink label="Show all of them" onPress={() => setQuery('')} />
           </View>
         ) : (
-          results.map((entry) => (
-            <DappRow
+          found.map((entry, i) => (
+            <Row
               key={entry.id}
-              entry={entry}
-              colors={colors}
-              styles={styles}
-              onPress={() =>
-                router.push({ pathname: '/dapp', params: { origin: entry.origin } })
-              }
+              first={i === 0}
+              left={<Picture entry={entry} />}
+              name={entry.name}
+              detail={entry.description}
+              label={`${entry.name}. ${entry.description} It opens ${entry.origin.replace('https://', '')}`}
+              onPress={() => router.push({ pathname: '/dapp', params: { origin: entry.origin } })}
+              testID={`dapp-row-${entry.id}`}
             />
           ))
         )}
-      </ScrollView>
-    </SafeAreaView>
-  );
-}
-
-function DappRow({
-  entry,
-  colors,
-  styles,
-  onPress,
-}: {
-  entry: DappEntry;
-  colors: ThemeColors;
-  styles: ReturnType<typeof createStyles>;
-  onPress: () => void;
-}) {
-  const [iconFailed, setIconFailed] = useState(false);
-
-  return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={`${entry.name}, ${entry.category}`}
-      accessibilityHint={`Opens ${entry.origin}`}
-      onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-      testID={`dapp-row-${entry.id}`}
-    >
-      {iconFailed ? (
-        <View style={styles.iconFallback}>
-          <Text style={styles.iconFallbackText}>{entry.name.slice(0, 1).toUpperCase()}</Text>
-        </View>
-      ) : (
-        <Image
-          source={{ uri: entry.icon }}
-          style={styles.icon}
-          onError={() => setIconFailed(true)}
-          accessibilityIgnoresInvertColors
-        />
-      )}
-
-      <View style={styles.rowText}>
-        <View style={styles.rowTop}>
-          <Text style={styles.rowName}>{entry.name}</Text>
-          <View style={styles.categoryPill}>
-            <Text style={styles.categoryText}>{entry.category}</Text>
-          </View>
-        </View>
-        <Text style={styles.rowDescription}>{entry.description}</Text>
-        <Text style={styles.rowOrigin} numberOfLines={1}>
-          {entry.origin}
-        </Text>
       </View>
-
-      <Text style={styles.chevron}>›</Text>
-    </Pressable>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    header: { paddingHorizontal: 20, paddingTop: 16 },
-    notice: {
-      marginHorizontal: 20,
-      marginTop: 12,
-      padding: 12,
-      borderRadius: 12,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      backgroundColor: colors.surface,
-    },
-    noticeText: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-      lineHeight: 18,
-    },
-    searchWrap: { paddingHorizontal: 20, paddingTop: 12 },
-    search: {
-      backgroundColor: colors.surfaceMd,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      borderRadius: 14,
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 15,
-    },
-    content: { padding: 20, paddingBottom: 48, gap: 10 },
-    eyebrow: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.accent,
-      fontSize: 11,
-      letterSpacing: 1,
-      marginBottom: 2,
-    },
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 14,
-      padding: 14,
-      borderRadius: 16,
-      backgroundColor: colors.surface,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    icon: {
-      width: 44,
-      height: 44,
-      borderRadius: 12,
-      backgroundColor: colors.surfaceMd,
-    },
-    iconFallback: {
-      width: 44,
-      height: 44,
-      borderRadius: 12,
-      backgroundColor: colors.surfaceMd,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    iconFallbackText: {
-      color: colors.accent,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 18,
-    },
-    rowText: { flex: 1, gap: 3 },
-    rowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    rowName: { color: colors.textStrong, fontFamily: fontFamily.bodySemiBold, fontSize: 16 },
-    categoryPill: {
-      paddingHorizontal: 8,
-      paddingVertical: 2,
-      borderRadius: 999,
-      backgroundColor: colors.surfaceMd,
-    },
-    categoryText: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 10,
-      letterSpacing: 0.5,
-      textTransform: 'uppercase',
-    },
-    rowDescription: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 18,
-    },
-    rowOrigin: { color: colors.textFaint, fontFamily: fontFamily.address, fontSize: 11 },
-    chevron: { color: colors.textFaint, fontSize: 22 },
-    empty: {
-      marginTop: 24,
-      padding: 20,
-      borderRadius: 16,
-      backgroundColor: colors.surface,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      gap: 10,
-    },
-    emptyTitle: { color: colors.textStrong, fontFamily: fontFamily.bodySemiBold, fontSize: 17 },
-    emptyMessage: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 20,
-    },
-    secondary: {
-      marginTop: 4,
-      alignItems: 'center',
-      paddingVertical: 12,
-      borderRadius: 100,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-    },
-    secondaryText: { color: colors.textPrimary, fontFamily: fontFamily.bodyMedium, fontSize: 14 },
-    pressed: { opacity: 0.7 },
-  });
+/** Its own picture, or its first letter when that does not come. */
+function Picture({ entry }: { entry: DappEntry }) {
+  const ground = useGround();
+  const [failed, setFailed] = useState(false);
+  return (
+    <View style={[styles.picture, { backgroundColor: ground.field }]} importantForAccessibility="no-hide-descendants">
+      {failed ? <Words as="name">{entry.name.slice(0, 1).toUpperCase()}</Words> : <Image source={{ uri: entry.icon }} style={styles.image} onError={() => setFailed(true)} accessibilityIgnoresInvertColors />}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { paddingHorizontal: 16 },
+  search: { marginTop: 8, marginBottom: 10 },
+  picture: { width: 40, height: 40, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  image: { width: 40, height: 40 },
+});

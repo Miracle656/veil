@@ -1,16 +1,7 @@
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
-import { useTheme } from '../hooks/useTheme';
-import type { ThemeColors } from '../lib/theme';
-import { fontFamily } from '../theme/typography';
+import { Button, Field, Note, short, Words } from './kit';
 import { BackupError, BackupTamperError } from '../lib/backup';
 import {
   pickBackupFile,
@@ -55,9 +46,6 @@ type RestoreStatus = 'idle' | 'decrypting' | 'done';
  * the sign-in path adds the V191 signer check before anything is persisted.
  */
 export function RestoreBackupPanel({ requireSignerMatch = true, onRestored, testIDPrefix = 'restore' }: Props) {
-  const { colors } = useTheme();
-  const styles = createStyles(colors);
-
   const [file, setFile] = useState<PickedBackupFile | null>(null);
   const [passphrase, setPassphrase] = useState('');
   const [status, setStatus] = useState<RestoreStatus>('idle');
@@ -110,89 +98,50 @@ export function RestoreBackupPanel({ requireSignerMatch = true, onRestored, test
   const restoredAddress =
     result && 'address' in result ? result.address : result?.metadata.address ?? null;
   const restoredSigners = result?.metadata.signers.length ?? 0;
-  const restoredFilename = result?.filename ?? null;
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.subtitle}>Import a backup file to restore your wallet on this device.</Text>
-
-      <Pressable
-        testID={`${testIDPrefix}-choose-file`}
-        style={[styles.button, styles.buttonSecondary]}
+      <Button
+        label={file ? 'Choose another file' : 'Choose the file'}
+        outline
         onPress={handlePick}
         disabled={status === 'decrypting'}
-        accessibilityRole="button"
-        accessibilityLabel="Choose backup file"
-      >
-        <Text style={styles.buttonLabel}>{file ? 'Choose a different file' : 'Choose file'}</Text>
-      </Pressable>
-
-      {file && <Text style={styles.filename}>{file.name}</Text>}
-
-      <Text style={styles.label}>Backup passphrase</Text>
-      <TextInput
-        testID={`${testIDPrefix}-passphrase`}
-        style={styles.input}
-        placeholder="The passphrase you sealed it with"
-        placeholderTextColor={colors.textFaint}
-        value={passphrase}
-        onChangeText={setPassphrase}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={status !== 'decrypting'}
+        testID={`${testIDPrefix}-choose-file`}
       />
-
-      <Pressable
-        testID={`${testIDPrefix}-submit`}
-        style={[styles.button, !canRestore && styles.buttonDisabled]}
+      {file ? (
+        <Words as="detail" muted lines={1}>
+          {file.name}
+        </Words>
+      ) : null}
+      <Field
+        label="Passphrase of the file"
+        value={passphrase}
+        onChange={setPassphrase}
+        placeholder="The passphrase of the file"
+        input={{ secureTextEntry: true, editable: status !== 'decrypting' }}
+        testID={`${testIDPrefix}-passphrase`}
+      />
+      <Button
+        label={status === 'decrypting' ? 'Opening the file' : 'Bring it back'}
+        busy={status === 'decrypting'}
+        disabled={!canRestore && status !== 'decrypting'}
         onPress={handleRestore}
-        disabled={!canRestore}
-        accessibilityRole="button"
-        accessibilityLabel="Restore wallet from backup"
-      >
-        {status === 'decrypting' ? (
-          <ActivityIndicator color="#f8fafc" />
-        ) : (
-          <Text style={styles.buttonLabel}>Restore wallet</Text>
-        )}
-      </Pressable>
-
-      {status === 'decrypting' && (
-        <Text style={styles.hint}>Checking the passphrase. This takes a few seconds.</Text>
-      )}
-
-      {status === 'done' && result && (
-        <View style={styles.card} testID={`${testIDPrefix}-success`}>
-          <Text style={styles.cardTitle}>Wallet restored</Text>
-          {restoredAddress && <Text style={styles.address}>{restoredAddress}</Text>}
-          <Text style={styles.cardBody}>
-            {restoredSigners} signer{restoredSigners === 1 ? '' : 's'} restored
-            {restoredFilename ? ` from ${restoredFilename}` : ''}.
-          </Text>
-          {requireSignerMatch ? (
-            <Text style={styles.cardBody}>This device&apos;s passkey is a signer, so you are signed in.</Text>
-          ) : (
-            <Text style={styles.cardBody}>
-              To sign transactions from this device, add its passkey as a signer on the wallet. Until
-              then you can view the wallet but not spend from it.
-            </Text>
-          )}
-        </View>
-      )}
-
-      {error && (
-        <View style={tampered ? styles.errorCard : undefined} testID={`${testIDPrefix}-error`}>
-          {tampered && <Text style={styles.errorTitle}>This backup did not verify</Text>}
-          <Text style={styles.error}>{error}</Text>
-          {tampered && (
-            <Text style={styles.cardBody}>
-              Either the passphrase is wrong or the file has been altered since it was created.
-              Nothing on this device was changed.
-            </Text>
-          )}
-        </View>
-      )}
+        testID={`${testIDPrefix}-submit`}
+      />
+      {status === 'done' && result ? (
+        <Note tone="good" testID={`${testIDPrefix}-success`}>
+          {`${restoredAddress ? `${short(restoredAddress)} is back, with ${restoredSigners} ${restoredSigners === 1 ? 'passkey' : 'passkeys'}. ` : 'The wallet is back. '}${
+            requireSignerMatch
+              ? 'The passkey of this phone is one of them, so you are signed in.'
+              : 'You can look at it here. To spend from it, add the passkey of this phone to the wallet.'
+          }`}
+        </Note>
+      ) : null}
+      {error ? (
+        <Note tone="bad" testID={`${testIDPrefix}-error`}>
+          {tampered ? `${error} Either the passphrase is wrong or the file was changed. Nothing on this phone has changed.` : error}
+        </Note>
+      ) : null}
     </View>
   );
 }
@@ -202,54 +151,6 @@ function describeError(err: unknown, fallback: string): string {
   return fallback;
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    wrap: { gap: 12 },
-    subtitle: { color: colors.textSecondary, fontFamily: fontFamily.body, fontSize: 15, marginBottom: 4 },
-    button: {
-      backgroundColor: colors.accent,
-      borderRadius: 10,
-      paddingVertical: 14,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 8,
-      minHeight: 48,
-    },
-    buttonSecondary: { backgroundColor: colors.surfaceMd, borderWidth: 1, borderColor: colors.border },
-    buttonDisabled: { opacity: 0.5 },
-    buttonLabel: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    filename: { color: colors.accentText, fontFamily: fontFamily.bodyMedium, fontSize: 13 },
-    address: { color: colors.accentText, fontFamily: fontFamily.address, fontSize: 12 },
-    label: { color: colors.textSecondary, fontFamily: fontFamily.bodySemiBold, fontSize: 13, marginTop: 8 },
-    input: {
-      backgroundColor: colors.surfaceMd,
-      borderRadius: 10,
-      padding: 14,
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 16,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    hint: { color: colors.textMuted, fontFamily: fontFamily.body, fontSize: 12 },
-    card: {
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.border,
-      padding: 16,
-      gap: 8,
-    },
-    cardTitle: { color: colors.textPrimary, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    cardBody: { color: colors.textSecondary, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-    errorCard: {
-      backgroundColor: colors.dangerSurface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.danger,
-      padding: 16,
-      gap: 8,
-    },
-    errorTitle: { color: colors.danger, fontFamily: fontFamily.bodySemiBold, fontSize: 15 },
-    error: { color: colors.danger, fontFamily: fontFamily.body, fontSize: 13, lineHeight: 19 },
-  });
+const styles = StyleSheet.create({
+  wrap: { gap: 12, marginTop: 14 },
+});

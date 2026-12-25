@@ -1,3 +1,4 @@
+import { UnconfirmedTransactionError } from '../shared/lib/txUnconfirmed';
 import { StrKey } from '@stellar/stellar-sdk';
 
 export type PayoutRow = {
@@ -59,6 +60,8 @@ export function isTxHash(value: unknown): value is string {
 export type RowOutcome =
   | { index: number; status: 'submitted'; txHash: string }
   | { index: number; status: 'failed'; error: string }
+  /** It was sent, and nobody has said whether it went through. */
+  | { index: number; status: 'unknown'; txHash: string }
   | { index: number; status: 'not_attempted' };
 
 export type RowByRowResult = {
@@ -106,7 +109,8 @@ export function batchProblems(rows: PayoutRow[]): string[] {
  *
  * - A row is `submitted` only when `sendRow` resolved to a real transaction
  *   hash; anything else is `failed`.
- * - The first failure stops the run, so the user is not prompted to sign for the
+ * - A row whose answer got lost is `unknown`, with its hash: it may still go through.
+ * - The first failure, or lost answer, stops the run, so the user is not prompted to sign for the
  *   remaining rows after something went wrong. Those rows are reported
  *   `not_attempted` and none of them was sent.
  * - A cancelled passkey prompt is not a failed row. When `isCancellation` says
@@ -144,7 +148,7 @@ export async function executeRowByRow(
         stopped = true;
         continue;
       }
-      outcomes.push({ index, status: 'failed', error: describeError(e) });
+      outcomes.push(e instanceof UnconfirmedTransactionError ? { index, status: 'unknown', txHash: e.hash } : { index, status: 'failed', error: describeError(e) });
       stopped = true;
     }
   }
@@ -171,5 +175,6 @@ export function bulkView(result: RowByRowResult, rowCount: number): BulkView {
     result.submitted.length === rowCount &&
     result.outcomes.every((o) => o.status === 'submitted' && isTxHash(o.txHash));
   if (allSubmitted) return 'done';
-  return result.submitted.length > 0 ? 'partial' : 'failed';
+  // One that may still go through is no failure: the list must not be sent as it was.
+  return result.submitted.length > 0 || result.outcomes.some(({ status }) => status === 'unknown') ? 'partial' : 'failed';
 }

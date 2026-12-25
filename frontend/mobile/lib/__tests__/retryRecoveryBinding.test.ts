@@ -8,12 +8,12 @@
  * Before 2026-11-14 the move carried XLM only and the old secret was simply
  * overwritten. A wallet holding USDC that ran this repair lost the USDC.
  */
-import { Keypair } from '@stellar/stellar-sdk';
+import { Keypair, StrKey } from '@stellar/stellar-sdk';
 
 const PRF_OUTPUT = new Uint8Array(32).fill(7);
 const DERIVED = Keypair.fromRawEd25519Seed(Buffer.from(PRF_OUTPUT));
 const OLD = Keypair.random();
-const WALLET = 'CARM3RKO7MDAHVAR7RP3AEMO2GXVHRLA5FSEZD5OE2WARCADCEKGDK62';
+const mockWallet = StrKey.encodeContract(Buffer.alloc(32, 7));
 
 const mockEvaluatePrf = jest.fn();
 const mockGetSignerSecret = jest.fn();
@@ -51,14 +51,17 @@ jest.mock('../feePayerSource', () => ({
 jest.mock('../feePayerHoldings', () => ({
   mayHoldCollectibles: (...a: unknown[]) => mockMayHold(...a),
 }));
+const mockStays = jest.fn();
+jest.mock('../../services/staysBehind', () => ({ whatStaysBehind: () => mockStays() }));
 jest.mock('../feePayerSweep', () => ({
   defaultSweepDeps: jest.fn(() => ({})),
   migrateFeePayerToPasskey: (...a: unknown[]) => mockMigrate(...a),
 }));
 jest.mock('../walletStore', () => ({
-  getWalletAddress: jest.fn(async () => WALLET),
+  getWalletAddress: jest.fn(async () => mockWallet),
   getPasskeyPublicKey: jest.fn(async () => null),
   getSignerSecret: (...a: unknown[]) => mockGetSignerSecret(...a),
+  readSignerSecret: (...a: unknown[]) => mockGetSignerSecret(...a),
   setSignerSecret: (...a: unknown[]) => mockSetSignerSecret(...a),
   retireFeePayerSecret: (...a: unknown[]) => mockRetire(...a),
   setWalletAddress: jest.fn(),
@@ -85,6 +88,7 @@ beforeEach(() => {
     return { swept: true, amount: '5.2776763', txHash: 'h', from: OLD.publicKey(), to: DERIVED.publicKey() };
   });
   mockMayHold.mockReset().mockResolvedValue(false);
+  mockStays.mockReset().mockResolvedValue(null);
   // The old account exists on the network.
   mockLoadAccount.mockReset().mockResolvedValue({});
   mockRecordSource.mockReset().mockResolvedValue(undefined);
@@ -170,4 +174,12 @@ it('changes nothing when the stored key is already the passkey-derived one', asy
   await expect(retryRecoveryBinding()).resolves.toEqual({ bound: true });
   expect(mockMigrate).not.toHaveBeenCalled();
   expect(mockRetire).not.toHaveBeenCalled();
+});
+
+it.each(['lent-out', 'open-position', 'soroswap-shares', 'deposit-addresses', 'not-read'])('changes nothing while something would stay behind (%s)', async (stays) => {
+  mockStays.mockResolvedValue(stays);
+
+  await expect(retryRecoveryBinding()).resolves.toEqual({ bound: false, issue: stays });
+  expect(mockMigrate).not.toHaveBeenCalled();
+  expect(mockSetSignerSecret).not.toHaveBeenCalled();
 });

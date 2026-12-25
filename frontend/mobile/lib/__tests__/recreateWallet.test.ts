@@ -13,7 +13,7 @@ import { Keypair, StrKey } from '@stellar/stellar-sdk';
 import { recreatePasskeyWallet } from '../passkeyWallet';
 import { evaluatePrf } from '../passkey';
 import { getNetwork } from '../network';
-import { getSignerSecret, setSignerSecret, setWalletAddress } from '../walletStore';
+import { readSignerSecret, setSignerSecret, setWalletAddress } from '../walletStore';
 
 // Prefixed `mock` so the hoisted jest.mock factory below may close over it.
 const mockLoadAccount = jest.fn();
@@ -42,7 +42,7 @@ jest.mock('../testnetWallet', () => ({ fundWithFriendbot: jest.fn(async () => fa
 jest.mock('../walletBreadcrumbs', () => ({ writeBreadcrumbs: jest.fn(async () => undefined) }));
 jest.mock('../walletStore', () => ({
   getPasskeyPublicKey: jest.fn(async () => null),
-  getSignerSecret: jest.fn(),
+  readSignerSecret: jest.fn(),
   getWalletAddress: jest.fn(async () => null),
   setPasskeyCredential: jest.fn(async () => undefined),
   setPasskeyId: jest.fn(async () => undefined),
@@ -52,7 +52,7 @@ jest.mock('../walletStore', () => ({
 
 const mockPrf = evaluatePrf as jest.MockedFunction<typeof evaluatePrf>;
 const mockNetwork = getNetwork as jest.MockedFunction<typeof getNetwork>;
-const mockSecret = getSignerSecret as jest.MockedFunction<typeof getSignerSecret>;
+const mockSecret = readSignerSecret as jest.MockedFunction<typeof readSignerSecret>;
 
 const OLD = Keypair.random();
 const NEW_ADDRESS = StrKey.encodeContract(Buffer.alloc(32, 1));

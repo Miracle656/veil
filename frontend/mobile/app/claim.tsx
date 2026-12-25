@@ -2,21 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyleSheet, View } from 'react-native';
 
-import { FlowHeader } from '../components/FlowHeader';
-import { SuccessAnimation } from '../components/SuccessAnimation';
+import { Address, Block, Button, Figure, Head, LedgerLink, Line, Note, Press, Reading, sayBriefly, Screen, Shape, TextLink, useMeasures, Words } from '../components/kit';
+import { useBack } from '../components/naira/useBack';
 import { TokenIcon } from '../components/TokenIcon';
 import { useWallet } from '../components/WalletProvider';
-import { useTheme } from '../hooks/useTheme';
 import { getAssetIssuer, verifiedAsset } from '../lib/assets';
 import {
   CLAIM_MAINNET_SPONSOR_UNAVAILABLE_MESSAGE,
@@ -56,10 +47,7 @@ import {
   validateClaimLinkNote,
 } from '../lib/sendClaimLink';
 import { requireSigner } from '../lib/signer';
-import type { ThemeColors } from '../lib/theme';
 import { hasUsableWallet } from '../lib/walletStore';
-import { fontFamily } from '../theme/typography';
-
 function firstParam(val: string | string[] | undefined): string {
   if (Array.isArray(val)) return val[0] ?? '';
   return val ?? '';
@@ -67,9 +55,8 @@ function firstParam(val: string | string[] | undefined): string {
 
 export default function ClaimScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
   const { wallet } = useWallet();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { small } = useMeasures();
 
   const params = useLocalSearchParams<{ id?: string; network?: string; note?: string }>();
   const balanceId = firstParam(params.id).trim();
@@ -127,7 +114,6 @@ export default function ClaimScreen() {
     resumed?: boolean;
   } | null>(null);
   const [retryingReserve, setRetryingReserve] = useState(false);
-  const [copiedHash, setCopiedHash] = useState(false);
 
   const resolveSecret = useCallback(async (): Promise<string | null> => {
     if (balanceId) {
@@ -693,707 +679,287 @@ export default function ClaimScreen() {
     return { verified: false, issuerName: null };
   }, [activeNetName, inspection?.assetCode, inspection?.assetIssuer]);
 
+  // Leaving puts an unfinished claim away or keeps it, so Android's back goes the same way as the arrow.
+  useBack(handleDismiss);
+
   if (claimedResult) {
-    const isReserveOnly = Boolean(claimedResult.reserveOnlyRecovery);
-    const displayHash = isReserveOnly
-      ? (claimedResult.reserveReleaseTxHash ?? '')
-      : claimedResult.txHash;
-    const headerTitle = isReserveOnly ? 'Reserve released' : 'Claimed';
-    const successTitle = isReserveOnly
-      ? 'Reserve released'
-      : claimedResult.reserveReleased
-        ? 'Funds claimed'
-        : 'Funds delivered — reserve still held';
-    const successSubtitle = isReserveOnly
-      ? 'Your funds were already delivered in the earlier transaction.'
-      : `${claimedResult.amount} ${claimedResult.assetCode} added to your Spending account`;
+    const reserveOnly = Boolean(claimedResult.reserveOnlyRecovery);
+    const hash = reserveOnly ? (claimedResult.reserveReleaseTxHash ?? '') : claimedResult.txHash;
+    const held = !claimedResult.reserveReleased;
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'bottom']} testID="claim-screen">
-        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-          <FlowHeader title={headerTitle} onBack={handleDismiss} />
-          <View style={styles.doneWrap}>
-            <SuccessAnimation title={successTitle} subtitle={successSubtitle} />
-            {!claimedResult.reserveReleased ? (
-              <View
-                style={[styles.card, styles.reserveWarningCard]}
-                testID="claim-reserve-release-warning"
-              >
-                <Text style={styles.reserveWarningTitle}>
-                  1 XLM sponsor reserve was not released yet
-                </Text>
-                <Text style={styles.reserveWarningText}>
-                  Your {claimedResult.amount} {claimedResult.assetCode} arrived in your Spending
-                  account, but the second transaction to release the temporary 1 XLM sponsor
-                  reserve failed. That 1 XLM stays held in reserve until released.
-                </Text>
-                {claimedResult.reserveReleaseError ? (
-                  <Text style={styles.errorText} testID="claim-reserve-release-error">
-                    {claimedResult.reserveReleaseError}
-                  </Text>
-                ) : null}
-                <Pressable
-                  testID="claim-retry-reserve-release"
-                  accessibilityRole="button"
-                  disabled={retryingReserve}
-                  onPress={() => void handleRetryReserveRelease()}
-                  style={({ pressed }) => [
-                    styles.cta,
-                    styles.fullWidthCta,
-                    retryingReserve && styles.disabled,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  {retryingReserve ? (
-                    <ActivityIndicator color={colors.onAccent} />
-                  ) : (
-                    <Text style={styles.ctaText}>Retry release 1 XLM reserve</Text>
-                  )}
-                </Pressable>
-              </View>
-            ) : (
-              <Text style={styles.reserveReleasedNote} testID="claim-reserve-released-ok">
-                Temporary 1 XLM sponsor reserve released back to your Spending account.
-              </Text>
-            )}
-            {displayHash ? (
-              <View style={[styles.card, styles.hashCard]}>
-                <Text style={styles.detailLabel} testID="claim-tx-hash-label">
-                  {isReserveOnly ? 'Reserve release transaction hash' : 'Transaction hash'}
-                </Text>
-                <Text style={styles.hash} selectable testID="claim-tx-hash">
-                  {displayHash}
-                </Text>
-                <Pressable
-                  testID="claim-copy-tx-hash"
-                  accessibilityRole="button"
-                  onPress={async () => {
-                    await Clipboard.setStringAsync(displayHash);
-                    setCopiedHash(true);
-                    setTimeout(() => setCopiedHash(false), 4000);
-                  }}
-                  style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.secondaryBtnText}>
-                    {copiedHash
-                      ? 'Copied hash'
-                      : isReserveOnly
-                        ? 'Copy reserve release hash'
-                        : 'Copy transaction hash'}
-                  </Text>
-                </Pressable>
-              </View>
+      <Screen
+        testID="claim-screen"
+        head={<Head title="Money by link" onBack={handleDismiss} />}
+        footOn="teal"
+        foot={
+          <View style={styles.foot}>
+            {held ? (
+              <Button label={retryingReserve ? 'Waiting for your passkey' : 'Get the 1 XLM back'} busy={retryingReserve} onPress={() => void handleRetryReserveRelease()} testID="claim-retry-reserve-release" />
             ) : null}
-            <Pressable
-              testID="claim-done-dismiss"
-              accessibilityRole="button"
-              onPress={handleDismiss}
-              style={({ pressed }) => [
-                claimedResult.reserveReleased ? styles.cta : styles.secondaryBtn,
-                styles.fullWidthCta,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text
-                style={
-                  claimedResult.reserveReleased ? styles.ctaText : styles.secondaryBtnText
-                }
-              >
-                Done
-              </Text>
-            </Pressable>
+            <Button outline={held} label="Done" onPress={handleDismiss} testID="claim-done-dismiss" />
           </View>
-        </ScrollView>
-      </SafeAreaView>
+        }
+      >
+        <Block on="teal" style={styles.block}>
+          <Words as="shout" live style={small ? styles.shoutSmall : styles.shout} testID="success-title">
+            {reserveOnly ? 'The 1 XLM is back' : held ? 'It is yours, 1 XLM still waits' : 'It is yours'}
+          </Words>
+          {reserveOnly ? null : (
+            <Figure size={small ? 84 : 120} unit={claimedResult.assetCode} testID="claim-got">{claimedResult.amount}</Figure>
+          )}
+          <Words testID="success-subtitle">
+            {reserveOnly ? 'The money itself came into your spending account earlier.' : 'It is in your spending account.'}
+          </Words>
+          {held ? (
+            <Note
+              testID="claim-reserve-release-warning"
+              below={claimedResult.reserveReleaseError ? <Words as="detail" testID="claim-reserve-release-error">{claimedResult.reserveReleaseError}</Words> : null}
+            >
+              The network kept 1 XLM aside for the link, and giving it back did not work just now. It stays kept until you get it back here.
+            </Note>
+          ) : (
+            <Words as="detail" muted testID="claim-reserve-released-ok">The 1 XLM that the network kept for the link is given back.</Words>
+          )}
+          {hash ? (
+            <View>
+              <Words as="detail" muted testID="claim-tx-hash-label">
+                {reserveOnly ? 'The transaction that gave it back' : 'The transaction'}
+              </Words>
+              <Press
+                label="Copy the transaction"
+                onPress={() => void Clipboard.setStringAsync(hash).then(() => sayBriefly('The transaction is copied.'))}
+                style={styles.hash}
+                testID="claim-copy-tx-hash"
+              >
+                <Words as="address" style={styles.hashWords} testID="claim-tx-hash">
+                  {hash}
+                </Words>
+              </Press>
+              <LedgerLink link={`https://stellar.expert/explorer/${activeNetName === 'mainnet' ? 'public' : 'testnet'}/tx/${hash}`} />
+            </View>
+          ) : null}
+        </Block>
+      </Screen>
     );
   }
 
-  const isNonClaimableState =
-    inspection &&
+  const gone =
+    inspection !== null &&
     (inspection.state === 'claimed_by_other' ||
       inspection.state === 'expired_and_reclaimed' ||
       inspection.state === 'not_found' ||
       inspection.state === 'status_unknown' ||
       inspection.state === 'network_mismatch');
+  const head = <Head title="Money by link" onBack={handleDismiss} />;
+  const leave = (label: string) => <Button outline label={label} onPress={handleDismiss} testID="claim-leave" />;
+
+  if (loading) {
+    return (
+      <Screen testID="claim-screen" head={head}>
+        <Block on="sand">
+          <Reading testID="claim-loading">
+            <Shape width="54%" height={26} />
+            <Shape width="76%" height={small ? 84 : 120} />
+            <Shape />
+            <Shape width="80%" />
+          </Reading>
+        </Block>
+      </Screen>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <Screen
+        testID="claim-screen"
+        head={head}
+        footOn="sand"
+        foot={
+          <View style={styles.foot}>
+            <Button label="Try again" onPress={() => void loadOnChainState()} testID="claim-retry-load" />
+            {leave('Leave it')}
+          </View>
+        }
+      >
+        <Block on="sand" style={styles.block}>
+          <Words as="heading">This link could not be read</Words>
+          <Words live testID="claim-load-error">{loadError}</Words>
+          <Words as="detail" muted>Nothing was taken and nothing is lost. The money stays where it is.</Words>
+        </Block>
+      </Screen>
+    );
+  }
+
+  if (pendingReserveRelease) {
+    return (
+      <Screen
+        testID="claim-screen"
+        head={head}
+        footOn="sand"
+        foot={
+          <View style={styles.foot}>
+            <Button label={retryingReserve ? 'Waiting for your passkey' : 'Get the 1 XLM back'} busy={retryingReserve} onPress={() => void handleReleasePendingReserve()} testID="claim-release-reserve" />
+            {leave('Not now')}
+          </View>
+        }
+      >
+        <Block on="sand" style={styles.block} testID="claim-reserve-release-pending-card">
+          <Words as="shout" style={small ? styles.shoutSmall : styles.shout}>1 XLM of yours still waits</Words>
+          <Words>The money of this link has arrived already. The 1 XLM that the network kept for it can come back to your spending account.</Words>
+          {pendingReserveError ? <Note tone="bad" testID="claim-pending-reserve-error">{pendingReserveError}</Note> : null}
+        </Block>
+      </Screen>
+    );
+  }
+
+  if (gone && inspection) {
+    return (
+      <Screen
+        testID="claim-screen"
+        head={head}
+        footOn="sand"
+        foot={
+          <View style={styles.foot}>
+            {inspection.state === 'network_mismatch' && linkNetwork ? (
+              <Button label={linkNetwork === 'mainnet' ? 'Go to the main network' : 'Go to the test network'} onPress={() => void handleSwitchNetwork()} testID="claim-switch-network" />
+            ) : null}
+            {inspection.state === 'status_unknown' ? <Button label="Try again" onPress={() => void loadOnChainState()} testID="claim-retry-history" /> : null}
+            {leave('Close')}
+          </View>
+        }
+      >
+        <Block on="sand" style={styles.block} testID="claim-consumed-card">
+          <Words as="heading">Nothing to claim here</Words>
+          <Words live testID="claim-consumed-message">{inspection.message}</Words>
+        </Block>
+      </Screen>
+    );
+  }
+
+  if (!inspection) return <Screen testID="claim-screen" head={head}><Block on="sand" /></Screen>;
+
+  const { verified, issuerName } = assetVerification;
+  const what = `${inspection.amount} ${verified ? '' : 'unverified '}${inspection.assetCode}`;
+  const sponsored = isClaimSponsorshipAvailable(activeNetName);
+  const doing = (action: typeof onboardingAction) => claiming && onboardingAction === action;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']} testID="claim-screen">
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-        <FlowHeader title="Claim link" onBack={handleDismiss} />
-
-        {loading ? (
-          <View style={styles.card} testID="claim-loading">
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={colors.accent} />
-              <Text style={styles.muted}>Reading claimable balance from Stellar…</Text>
-            </View>
-          </View>
-        ) : loadError ? (
-          <View style={styles.card}>
-            <Text style={styles.errorText} testID="claim-load-error">
-              {loadError}
-            </Text>
-            <Pressable
-              testID="claim-retry-load"
-              accessibilityRole="button"
-              onPress={() => void loadOnChainState()}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryBtnText}>Try again</Text>
-            </Pressable>
-            <Pressable
-              testID="claim-leave"
-              accessibilityRole="button"
-              onPress={handleDismiss}
-              style={styles.cancelBtn}
-            >
-              <Text style={styles.cancelText}>Leave without claiming</Text>
-            </Pressable>
-          </View>
-        ) : pendingReserveRelease ? (
-          <View
-            style={[styles.card, styles.reserveWarningCard]}
-            testID="claim-reserve-release-pending-card"
-          >
-            <Text style={styles.reserveWarningTitle}>
-              1 XLM sponsor reserve still held
-            </Text>
-            <Text style={styles.reserveWarningText}>
-              This link’s funds were already delivered, but the temporary 1 XLM sponsor reserve on
-              the one-time claim account is still held by your wallet. Release it to return the 1
-              XLM to your Spending account.
-            </Text>
-            {pendingReserveError ? (
-              <Text style={styles.errorText} testID="claim-pending-reserve-error">
-                {pendingReserveError}
-              </Text>
-            ) : null}
-            <Pressable
-              testID="claim-release-reserve"
-              accessibilityRole="button"
-              disabled={retryingReserve}
-              onPress={() => void handleReleasePendingReserve()}
-              style={({ pressed }) => [
-                styles.cta,
-                styles.fullWidthCta,
-                retryingReserve && styles.disabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              {retryingReserve ? (
-                <ActivityIndicator color={colors.onAccent} />
+    <Screen
+      testID="claim-screen"
+      head={head}
+      footOn="sand"
+      foot={
+        <View style={styles.foot}>
+          {claimError ? <Note tone="bad" testID="claim-submit-error">{claimError}</Note> : null}
+          {walletReady ? (
+            <Button label={claiming ? 'Claiming' : `Claim ${what}`} busy={claiming} onPress={() => void handleClaim()} testID="claim-submit" />
+          ) : prfRefused ? (
+            <>
+              {prfRefused.issue === 'unsupported' ? (
+                <Button label="Make a wallet" disabled={claiming} onPress={() => router.push('/create-wallet')} testID="claim-open-create-wallet" />
               ) : (
-                <Text style={styles.ctaText}>Release reserve</Text>
+                <Button label={doing('retry-prf') ? 'Waiting for your passkey' : 'Try that once more'} busy={doing('retry-prf')} disabled={claiming && !doing('retry-prf')} onPress={() => void handleRetryPrf()} testID="claim-retry-prf" />
               )}
-            </Pressable>
-            <Pressable
-              testID="claim-leave"
-              accessibilityRole="button"
-              onPress={handleDismiss}
-              style={({ pressed }) => [
-                styles.secondaryBtn,
-                styles.fullWidthCta,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.secondaryBtnText}>Close</Text>
-            </Pressable>
-          </View>
-        ) : isNonClaimableState && inspection ? (
-          <View style={styles.card} testID="claim-consumed-card">
-            <Text style={styles.consumedTitle} testID="claim-consumed-message">
-              {inspection.message}
-            </Text>
-            {inspection.state === 'network_mismatch' && linkNetwork ? (
-              <Pressable
-                testID="claim-switch-network"
-                accessibilityRole="button"
-                onPress={() => void handleSwitchNetwork()}
-                style={({ pressed }) => [styles.cta, pressed && styles.pressed]}
-              >
-                <Text style={styles.ctaText}>
-                  Switch to {linkNetwork === 'mainnet' ? 'Stellar Mainnet' : 'Stellar Testnet'}
-                </Text>
-              </Pressable>
-            ) : null}
-            {inspection.state === 'status_unknown' ? (
-              <Pressable
-                testID="claim-retry-history"
-                accessibilityRole="button"
-                onPress={() => void loadOnChainState()}
-                style={({ pressed }) => [styles.cta, pressed && styles.pressed]}
-              >
-                <Text style={styles.ctaText}>Try again</Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              testID="claim-leave"
-              accessibilityRole="button"
-              onPress={handleDismiss}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryBtnText}>Close</Text>
-            </Pressable>
-          </View>
-        ) : inspection ? (
-          <>
-            <View style={styles.card} testID="claim-details-card">
-              <View style={styles.assetHeaderRow}>
-                {assetVerification.verified && inspection.assetCode ? (
-                  <View testID="claim-verified-icon">
-                    <TokenIcon code={inspection.assetCode} size={36} />
-                  </View>
-                ) : null}
-                <View style={styles.assetHeaderText}>
-                  <Text
-                    style={[
-                      styles.overline,
-                      !assetVerification.verified && styles.unverifiedBadge,
-                    ]}
-                    testID="claim-asset-badge"
-                  >
-                    {assetVerification.verified
-                      ? `Verified asset · ${assetVerification.issuerName ?? 'Stellar'}`
-                      : 'Unverified asset'}
-                  </Text>
-                  <Text style={styles.amountHero} testID="claim-verified-amount">
-                    {inspection.amount} {inspection.assetCode}
-                  </Text>
-                </View>
+              <Button outline label={doing('signin') ? 'Signing in' : 'I have a wallet already'} busy={doing('signin')} disabled={claiming && !doing('signin')} onPress={() => void handleSignInAndClaim()} testID="claim-sign-in-after-prf" />
+            </>
+          ) : (
+            <>
+              {sponsored ? (
+                <Button label={doing('create') ? 'Making your wallet' : `Make a wallet and claim ${what}`} busy={doing('create')} disabled={claiming && !doing('create')} onPress={() => void handleCreateAndClaim()} testID="claim-create-and-claim" />
+              ) : null}
+              <Button outline={sponsored} label={doing('signin') ? 'Signing in' : 'I have a wallet already'} busy={doing('signin')} disabled={claiming && !doing('signin')} onPress={() => void handleSignInAndClaim()} testID="claim-sign-in-and-claim" />
+            </>
+          )}
+        </View>
+      }
+    >
+      <Block on="sand">
+        <View testID="claim-details-card">
+          <Words as="heading">Somebody left you money</Words>
+          <Figure size={small ? 84 : 120} unit={inspection.assetCode ?? ''} testID="claim-verified-amount">
+            {inspection.amount ?? ''}
+          </Figure>
+          <View style={styles.badge}>
+            {verified && inspection.assetCode ? (
+              <View testID="claim-verified-icon">
+                <TokenIcon code={inspection.assetCode} size={28} />
               </View>
-
-              {!assetVerification.verified && inspection.assetCode ? (
-                <Text style={styles.unverifiedWarning} testID="claim-unverified-warning">
-                  Anyone on Stellar can issue an asset named {inspection.assetCode}. This issuer is
-                  not in Veil’s verified registry — claiming adds a trustline (0.5 XLM reserve) to
-                  this issuer.
-                </Text>
-              ) : null}
-
-              {inspection.assetIssuer ? (
-                <Text style={styles.monoLine} testID="claim-verified-issuer">
-                  Issuer: {inspection.assetIssuer}
-                </Text>
-              ) : null}
-              {inspection.sponsor ? (
-                <View style={styles.detailBlock}>
-                  <Text style={styles.detailLabel}>From</Text>
-                  <Text style={styles.monoAddress} selectable testID="claim-verified-sender">
-                    {inspection.sponsor}
-                  </Text>
-                </View>
-              ) : null}
-              {inspection.expiryLabel ? (
-                <Text style={styles.expiryLine} testID="claim-verified-expiry">
-                  {inspection.expiryLabel}
-                </Text>
-              ) : null}
-              {safeNote ? (
-                <View style={styles.noteBox}>
-                  <Text style={styles.detailLabel}>Sender note (unverified)</Text>
-                  <Text style={styles.noteText} testID="claim-sender-note">
-                    {safeNote}
-                  </Text>
-                </View>
-              ) : null}
+            ) : null}
+            <Words as="label" style={styles.grow} testID="claim-asset-badge">
+              {verified ? `Known asset, from ${issuerName ?? 'Stellar'}` : 'Not a known asset'}
+            </Words>
+          </View>
+          {!verified && inspection.assetCode ? (
+            <Note tone="bad" style={styles.above} testID="claim-unverified-warning">
+              {`Anyone on Stellar can issue something called ${inspection.assetCode}. Veil does not know who issued this one. Taking it also keeps 0.5 XLM of yours aside.`}
+            </Note>
+          ) : null}
+          {inspection.expiryLabel ? <Line name="How long" value={inspection.expiryLabel} testID="claim-verified-expiry" /> : null}
+          {inspection.sponsor ? (
+            <View style={styles.above}>
+              <Words as="detail" muted>From</Words>
+              <Address label="From" testID="claim-verified-sender">{inspection.sponsor}</Address>
             </View>
+          ) : null}
+          {inspection.assetIssuer && !verified ? (
+            <View style={styles.above}>
+              <Words as="detail" muted>Issued by</Words>
+              <Address label="Issued by" testID="claim-verified-issuer">{inspection.assetIssuer}</Address>
+            </View>
+          ) : null}
+          {safeNote ? (
+            <View style={styles.above}>
+              <Words as="detail" muted>They wrote, and Veil cannot check it</Words>
+              <Words testID="claim-sender-note">{safeNote}</Words>
+            </View>
+          ) : null}
+        </View>
 
-            {pendingCheckpoint ? (
-              <View style={styles.noticeCard} testID="claim-resuming-banner">
-                <Text style={styles.noticeText}>
-                  Resuming your pending claim from where you left off.
-                </Text>
-              </View>
+        {pendingCheckpoint ? <Note style={styles.above} testID="claim-resuming-banner">You began with this before. It goes on where you stopped.</Note> : null}
+        {fundingRequired ? (
+          <View style={styles.above} testID="claim-funding-required">
+            <Note tone="bad">{fundingRequired.reason}</Note>
+            {fundingRequired.feePayerAddress ? (
+              <Address label="Your spending account" style={styles.above} testID="claim-fee-payer-address">{fundingRequired.feePayerAddress}</Address>
             ) : null}
-
-            <Text style={styles.privacyFootnote}>
-              Claiming uses your Spending account to cover the network fee, which links that
-              account to this claim on the public Stellar ledger.
-            </Text>
-
-            {claimError ? (
-              <Text style={styles.errorBanner} testID="claim-submit-error">
-                {claimError}
-              </Text>
-            ) : null}
-
-            {fundingRequired ? (
-              <View style={styles.card} testID="claim-funding-required">
-                <Text style={styles.errorText}>{fundingRequired.reason}</Text>
-                {fundingRequired.feePayerAddress ? (
-                  <Text style={styles.monoAddress} selectable testID="claim-fee-payer-address">
-                    {fundingRequired.feePayerAddress}
-                  </Text>
-                ) : null}
-              </View>
-            ) : null}
-
-            {walletReady ? (
-              <Pressable
-                testID="claim-submit"
-                accessibilityRole="button"
-                disabled={claiming}
-                onPress={() => void handleClaim()}
-                style={({ pressed }) => [
-                  styles.cta,
-                  claiming && styles.disabled,
-                  pressed && styles.pressed,
-                ]}
-              >
-                {claiming ? (
-                  <ActivityIndicator color={colors.onAccent} />
-                ) : (
-                  <Text style={styles.ctaText}>
-                    Claim {inspection.amount}{' '}
-                    {assetVerification.verified
-                      ? inspection.assetCode
-                      : `unverified ${inspection.assetCode}`}
-                  </Text>
-                )}
-              </Pressable>
-            ) : prfRefused ? (
-              <View style={styles.card} testID="claim-prf-refused">
-                <Text style={styles.reserveWarningTitle}>Passkey recovery check required</Text>
-                <Text style={styles.muted} testID="claim-prf-refused-reason">
-                  {prfRefused.reason}
-                </Text>
-                {prfRefused.issue === 'unsupported' ? (
-                  <Pressable
-                    testID="claim-open-create-wallet"
-                    accessibilityRole="button"
-                    disabled={claiming}
-                    onPress={() => router.push('/create-wallet')}
-                    style={({ pressed }) => [
-                      styles.cta,
-                      claiming && styles.disabled,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.ctaText}>Open Create Wallet</Text>
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    testID="claim-retry-prf"
-                    accessibilityRole="button"
-                    disabled={claiming}
-                    onPress={() => void handleRetryPrf()}
-                    style={({ pressed }) => [
-                      styles.cta,
-                      claiming && styles.disabled,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    {claiming && onboardingAction === 'retry-prf' ? (
-                      <ActivityIndicator color={colors.onAccent} />
-                    ) : (
-                      <Text style={styles.ctaText}>Try recovery check again</Text>
-                    )}
-                  </Pressable>
-                )}
-                <Pressable
-                  testID="claim-sign-in-after-prf"
-                  accessibilityRole="button"
-                  disabled={claiming}
-                  onPress={() => void handleSignInAndClaim()}
-                  style={({ pressed }) => [
-                    styles.secondaryBtn,
-                    claiming && styles.disabled,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  {claiming && onboardingAction === 'signin' ? (
-                    <ActivityIndicator color={colors.textPrimary} />
-                  ) : (
-                    <Text style={styles.secondaryBtnText}>Sign in to an existing wallet</Text>
-                  )}
-                </Pressable>
-              </View>
-            ) : (
-              <View style={styles.onboardingActions} testID="claim-no-wallet-actions">
-                <View style={styles.noticeCard} testID="claim-origin-binding-notice">
-                  <Text style={styles.noticeText}>{WALLET_CREATION_LIMITATION_MESSAGE}</Text>
-                </View>
-
-                {isClaimSponsorshipAvailable(activeNetName) ? (
-                  <>
-                    <Text style={styles.muted} testID="claim-sponsor-disclosure">
-                      Creating a wallet here activates your Spending account (up to{' '}
-                      {MAX_SPONSORED_CLAIM_XLM_PER_WALLET} XLM in refundable reserves on{' '}
-                      {activeNetName}) and claims in one flow.
-                    </Text>
-                    <Pressable
-                      testID="claim-create-and-claim"
-                      accessibilityRole="button"
-                      disabled={claiming}
-                      onPress={() => void handleCreateAndClaim()}
-                      style={({ pressed }) => [
-                        styles.cta,
-                        claiming && styles.disabled,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      {claiming && onboardingAction === 'create' ? (
-                        <ActivityIndicator color={colors.onAccent} />
-                      ) : (
-                        <Text style={styles.ctaText}>
-                          Create wallet &amp; claim {inspection.amount}{' '}
-                          {assetVerification.verified
-                            ? inspection.assetCode
-                            : `unverified ${inspection.assetCode}`}
-                        </Text>
-                      )}
-                    </Pressable>
-                  </>
-                ) : (
-                  <View style={styles.noticeCard} testID="claim-mainnet-sponsor-notice">
-                    <Text style={styles.noticeText}>
-                      {CLAIM_MAINNET_SPONSOR_UNAVAILABLE_MESSAGE}
-                    </Text>
-                  </View>
-                )}
-
-                <Pressable
-                  testID="claim-sign-in-and-claim"
-                  accessibilityRole="button"
-                  disabled={claiming}
-                  onPress={() => void handleSignInAndClaim()}
-                  style={({ pressed }) => [
-                    isClaimSponsorshipAvailable(activeNetName) ? styles.secondaryBtn : styles.cta,
-                    claiming && styles.disabled,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  {claiming && onboardingAction === 'signin' ? (
-                    <ActivityIndicator
-                      color={
-                        isClaimSponsorshipAvailable(activeNetName)
-                          ? colors.textPrimary
-                          : colors.onAccent
-                      }
-                    />
-                  ) : (
-                    <Text
-                      style={
-                        isClaimSponsorshipAvailable(activeNetName)
-                          ? styles.secondaryBtnText
-                          : styles.ctaText
-                      }
-                    >
-                      I already have a wallet — Sign in
-                    </Text>
-                  )}
-                </Pressable>
-
-                <Pressable
-                  testID="claim-go-login"
-                  accessibilityRole="button"
-                  disabled={claiming}
-                  onPress={() => router.push('/login')}
-                  style={styles.cancelBtn}
-                >
-                  <Text style={styles.cancelText}>Sign in with address or backup</Text>
-                </Pressable>
-              </View>
-            )}
-
-            <Pressable
-              testID="claim-cancel"
-              accessibilityRole="button"
-              onPress={handleDismiss}
-              style={styles.cancelBtn}
-            >
-              <Text style={styles.cancelText}>Leave without claiming</Text>
-            </Pressable>
-          </>
+          </View>
         ) : null}
-      </ScrollView>
-    </SafeAreaView>
+        {!walletReady && prfRefused ? (
+          <View style={styles.above} testID="claim-prf-refused">
+            <Words as="name">Your passkey could not be checked</Words>
+            <Words testID="claim-prf-refused-reason">{prfRefused.reason}</Words>
+          </View>
+        ) : null}
+        {!walletReady && !prfRefused ? (
+          <View style={styles.above} testID="claim-no-wallet-actions">
+            <Words as="detail" muted testID="claim-origin-binding-notice">{WALLET_CREATION_LIMITATION_MESSAGE}</Words>
+            {sponsored ? (
+              <Words as="detail" muted style={styles.above} testID="claim-sponsor-disclosure">
+                {`A new wallet gets a spending account with it. Up to ${MAX_SPONSORED_CLAIM_XLM_PER_WALLET} XLM is kept aside for that, on the ${activeNetName === 'mainnet' ? 'main' : 'test'} network.`}
+              </Words>
+            ) : (
+              <Note style={styles.above} testID="claim-mainnet-sponsor-notice">{CLAIM_MAINNET_SPONSOR_UNAVAILABLE_MESSAGE}</Note>
+            )}
+            <TextLink label="Sign in with an address or a backup" onPress={claiming ? undefined : () => router.push('/login')} testID="claim-go-login" />
+          </View>
+        ) : null}
+        <Words as="detail" muted style={styles.above}>
+          Your spending account pays the network fee, so everybody can see on Stellar that it took this.
+        </Words>
+        <TextLink label="Leave it" onPress={handleDismiss} testID="claim-cancel" />
+      </Block>
+    </Screen>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    body: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: 40, gap: 14 },
-    card: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 18,
-      gap: 10,
-    },
-    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    assetHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    assetHeaderText: { flex: 1, gap: 2 },
-    overline: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 11,
-      letterSpacing: 1.3,
-      textTransform: 'uppercase',
-    },
-    unverifiedBadge: {
-      color: colors.danger,
-    },
-    unverifiedWarning: {
-      color: colors.danger,
-      backgroundColor: colors.dangerSurface,
-      fontFamily: fontFamily.body,
-      fontSize: 12.5,
-      lineHeight: 18,
-      borderRadius: 10,
-      padding: 10,
-    },
-    amountHero: {
-      color: colors.textStrong,
-      fontFamily: fontFamily.heading,
-      fontSize: 34,
-    },
-    detailBlock: { gap: 3, marginTop: 4 },
-    detailLabel: {
-      color: colors.textFaint,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 11,
-      letterSpacing: 1.1,
-      textTransform: 'uppercase',
-    },
-    monoLine: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.address,
-      fontSize: 12,
-    },
-    monoAddress: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.address,
-      fontSize: 12.5,
-      lineHeight: 18,
-    },
-    expiryLine: {
-      color: colors.accentText,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 13,
-      marginTop: 2,
-    },
-    noteBox: {
-      borderTopWidth: 1,
-      borderTopColor: colors.border,
-      paddingTop: 10,
-      gap: 4,
-    },
-    noteText: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 14,
-      lineHeight: 20,
-    },
-    privacyFootnote: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.body,
-      fontSize: 12,
-      lineHeight: 18,
-      textAlign: 'center',
-    },
-    consumedTitle: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 15,
-      lineHeight: 22,
-    },
-    muted: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 13.5,
-      lineHeight: 20,
-    },
-    errorText: {
-      color: colors.danger,
-      fontFamily: fontFamily.body,
-      fontSize: 13.5,
-      lineHeight: 20,
-    },
-    errorBanner: {
-      color: colors.danger,
-      backgroundColor: colors.dangerSurface,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      borderRadius: 12,
-      padding: 12,
-    },
-    onboardingActions: { gap: 10, marginTop: 4 },
-    noticeCard: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 12,
-      paddingHorizontal: 14,
-      paddingVertical: 10,
-    },
-    noticeText: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 12.5,
-      lineHeight: 18,
-    },
-    cta: {
-      backgroundColor: colors.accent,
-      borderRadius: 100,
-      paddingVertical: 16,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 4,
-    },
-    ctaText: {
-      color: colors.onAccent,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 15,
-    },
-    secondaryBtn: {
-      borderWidth: 1,
-      borderColor: colors.borderStrong,
-      borderRadius: 100,
-      paddingVertical: 14,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    secondaryBtnText: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 14,
-    },
-    cancelBtn: { alignItems: 'center', paddingVertical: 10 },
-    cancelText: {
-      color: colors.textMuted,
-      fontFamily: fontFamily.bodyMedium,
-      fontSize: 13,
-    },
-    doneWrap: { alignItems: 'center', marginTop: 32, gap: 18 },
-    reserveWarningCard: {
-      alignSelf: 'stretch',
-      borderColor: colors.danger,
-      backgroundColor: colors.dangerSurface,
-      gap: 10,
-    },
-    reserveWarningTitle: {
-      color: colors.danger,
-      fontFamily: fontFamily.bodySemiBold,
-      fontSize: 15,
-    },
-    reserveWarningText: {
-      color: colors.textPrimary,
-      fontFamily: fontFamily.body,
-      fontSize: 13.5,
-      lineHeight: 20,
-    },
-    reserveReleasedNote: {
-      color: colors.textSecondary,
-      fontFamily: fontFamily.body,
-      fontSize: 13,
-      lineHeight: 19,
-      textAlign: 'center',
-    },
-    hashCard: { alignSelf: 'stretch', gap: 8 },
-    fullWidthCta: { alignSelf: 'stretch' },
-    hash: { color: colors.accent, fontFamily: fontFamily.address, fontSize: 12.5, lineHeight: 18 },
-    disabled: { opacity: 0.45 },
-    pressed: { opacity: 0.75 },
-  });
+const styles = StyleSheet.create({
+  foot: { gap: 10 },
+  block: { gap: 12 },
+  shout: { fontSize: 50, lineHeight: 55 },
+  shoutSmall: { fontSize: 38, lineHeight: 42 },
+  above: { marginTop: 12 },
+  badge: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40 },
+  grow: { flex: 1 },
+  hash: { minHeight: 48, justifyContent: 'center' },
+  hashWords: { fontSize: 15, lineHeight: 21 },
+});

@@ -173,15 +173,15 @@ export default function NFTGalleryPage() {
   return (
     <div className="wallet-shell" style={{ minHeight: '100vh', background: 'var(--near-black)' }}>
       {/* ── Header ── */}
-      <header className="wallet-nav" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem 1.5rem', borderBottom: '1px solid var(--border-dim)' }}>
+      <header className="wallet-nav" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem 1.5rem', borderBottom: '1px solid var(--line)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <button
             onClick={() => router.push('/dashboard')}
             style={{
-              background: 'var(--surface-md)',
-              border: '1px solid var(--border-dim)',
+              background: 'var(--field)',
+              border: '1px solid var(--line)',
               borderRadius: '8px',
-              color: 'var(--off-white)',
+              color: 'var(--fg)',
               padding: '0.5rem',
               cursor: 'pointer',
               display: 'flex',
@@ -198,10 +198,10 @@ export default function NFTGalleryPage() {
             </svg>
           </button>
           <div>
-            <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '1.25rem', letterSpacing: '0.08em', color: 'var(--gold)', userSelect: 'none' }}>
+            <span style={{ fontFamily: 'Anton, Impact, sans-serif', fontSize: '1.25rem', letterSpacing: '0.08em', color: 'var(--accent)', userSelect: 'none' }}>
               VEIL
             </span>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: '0.5rem', padding: '0.15rem 0.5rem', background: 'rgba(253,218,36,0.1)', border: '1px solid rgba(253,218,36,0.25)', borderRadius: '4px', fontFamily: 'Inconsolata, monospace' }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--muted)', marginLeft: '0.5rem', padding: '0.15rem 0.5rem', background: 'rgba(253,218,36,0.1)', border: '1px solid rgba(253,218,36,0.25)', borderRadius: '4px', fontFamily: 'Inconsolata, monospace' }}>
               CAP-46
             </span>
           </div>
@@ -209,7 +209,7 @@ export default function NFTGalleryPage() {
 
         {walletAddress && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <span className="address-chip" style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
+            <span className="address-chip" style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
               {truncateAddress(walletAddress)}
             </span>
           </div>
@@ -221,15 +221,15 @@ export default function NFTGalleryPage() {
         {/* Title & Banner */}
         <div style={{ marginBottom: '2rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem' }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.375rem' }}>
-              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontStyle: 'italic', fontSize: '2rem', color: 'var(--off-white)' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.25rem 0.75rem', marginBottom: '0.375rem' }}>
+              <h1 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '2rem', color: 'var(--fg)' }}>
                 NFT Gallery
               </h1>
               <span style={{ background: 'linear-gradient(135deg, var(--teal), var(--navy))', color: '#FFF', fontSize: '0.75rem', fontWeight: 600, padding: '0.2rem 0.6rem', borderRadius: '12px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                 Soroban Standard
               </span>
             </div>
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', maxWidth: '600px' }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', maxWidth: '600px' }}>
               Detecting CAP-46 smart contract non-fungible tokens in your wallet. Renders metadata, media assets, and trait attributes indexed via Wraith & Soroban RPC.
             </p>
           </div>
@@ -247,9 +247,9 @@ export default function NFTGalleryPage() {
                 fontWeight: 500,
                 padding: '0.5rem 0.875rem',
                 borderRadius: '8px',
-                background: simulateError ? 'rgba(239,68,68,0.15)' : 'var(--surface-md)',
-                border: `1px solid ${simulateError ? '#EF4444' : 'var(--border-dim)'}`,
-                color: simulateError ? '#FCA5A5' : 'var(--off-white)',
+                background: simulateError ? 'rgba(239,68,68,0.15)' : 'var(--field)',
+                border: `1px solid ${simulateError ? '#EF4444' : 'var(--line)'}`,
+                color: simulateError ? '#FCA5A5' : 'var(--fg)',
                 cursor: 'pointer',
                 transition: 'all 150ms var(--ease)',
               }}
@@ -268,9 +268,9 @@ export default function NFTGalleryPage() {
                 fontWeight: 500,
                 padding: '0.5rem 0.875rem',
                 borderRadius: '8px',
-                background: simulateEmpty ? 'rgba(253,218,36,0.15)' : 'var(--surface-md)',
-                border: `1px solid ${simulateEmpty ? 'var(--gold)' : 'var(--border-dim)'}`,
-                color: simulateEmpty ? 'var(--gold)' : 'var(--off-white)',
+                background: simulateEmpty ? 'rgba(253,218,36,0.15)' : 'var(--field)',
+                border: `1px solid ${simulateEmpty ? 'var(--accent)' : 'var(--line)'}`,
+                color: simulateEmpty ? 'var(--accent)' : 'var(--fg)',
                 cursor: 'pointer',
                 transition: 'all 150ms var(--ease)',
               }}
@@ -285,9 +285,9 @@ export default function NFTGalleryPage() {
                 fontSize: '0.8125rem',
                 padding: '0.5rem 0.75rem',
                 borderRadius: '8px',
-                background: 'var(--surface-md)',
-                border: '1px solid var(--border-dim)',
-                color: 'var(--off-white)',
+                background: 'var(--field)',
+                border: '1px solid var(--line)',
+                color: 'var(--fg)',
                 cursor: 'pointer',
               }}
               title="Refresh NFTs"
@@ -312,7 +312,7 @@ export default function NFTGalleryPage() {
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+              style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }}
             >
               <circle cx="11" cy="11" r="8" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
@@ -331,16 +331,16 @@ export default function NFTGalleryPage() {
                 paddingBottom: '0.625rem',
                 borderRadius: '10px',
                 fontSize: '0.875rem',
-                background: 'var(--surface-md)',
-                border: '1px solid var(--border-dim)',
-                color: 'var(--off-white)',
+                background: 'var(--field)',
+                border: '1px solid var(--line)',
+                color: 'var(--fg)',
                 outline: 'none',
               }}
             />
           </div>
 
           {/* Filter Pills */}
-          <div style={{ display: 'flex', gap: '0.5rem', background: 'var(--surface)', padding: '0.25rem', borderRadius: '10px', border: '1px solid var(--border-dim)' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', background: 'var(--card)', padding: '0.25rem', borderRadius: '10px', border: '1px solid var(--line)' }}>
             {(['all', 'fixtures', 'onchain'] as const).map(tab => (
               <button
                 key={tab}
@@ -350,9 +350,9 @@ export default function NFTGalleryPage() {
                   fontSize: '0.8125rem',
                   fontWeight: 500,
                   borderRadius: '8px',
-                  background: filterType === tab ? 'var(--surface-md)' : 'transparent',
-                  color: filterType === tab ? 'var(--gold)' : 'var(--text-muted)',
-                  border: filterType === tab ? '1px solid var(--border-dim)' : 'none',
+                  background: filterType === tab ? 'var(--field)' : 'transparent',
+                  color: filterType === tab ? 'var(--accent)' : 'var(--muted)',
+                  border: filterType === tab ? '1px solid var(--line)' : 'none',
                   cursor: 'pointer',
                   textTransform: 'capitalize',
                   transition: 'all 120ms var(--ease)',
@@ -371,7 +371,7 @@ export default function NFTGalleryPage() {
               <div
                 key={i}
                 className="skeleton"
-                style={{ height: '380px', borderRadius: '16px', border: '1px solid var(--border-dim)' }}
+                style={{ height: '380px', borderRadius: '16px', border: '1px solid var(--line)' }}
               />
             ))}
           </div>
@@ -412,7 +412,7 @@ export default function NFTGalleryPage() {
             <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.375rem', marginBottom: '0.5rem', color: '#FCA5A5' }}>
               {errorKind === 'unconfigured' ? 'No NFT indexer configured' : 'Unable to Fetch CAP-46 NFTs'}
             </h3>
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
               {error}
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: '1rem' }}>
@@ -449,8 +449,8 @@ export default function NFTGalleryPage() {
             style={{
               textAlign: 'center',
               padding: '4rem 2rem',
-              background: 'var(--surface)',
-              border: '1px dashed var(--border-dim)',
+              background: 'var(--card)',
+              border: '1px dashed var(--line)',
               borderRadius: '20px',
               maxWidth: '560px',
               margin: '2rem auto',
@@ -467,7 +467,7 @@ export default function NFTGalleryPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: 'var(--gold)',
+                color: 'var(--accent)',
               }}
             >
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
@@ -476,7 +476,7 @@ export default function NFTGalleryPage() {
                 <polyline points="21 15 16 10 5 21" />
               </svg>
             </div>
-            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontStyle: 'italic', fontSize: '1.375rem', marginBottom: '0.5rem', color: 'var(--off-white)' }}>
+            <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontSize: '1.375rem', marginBottom: '0.5rem', color: 'var(--fg)' }}>
               {/* An indexer that is not running has not told us the wallet is
                   empty. It has told us nothing, and the two must not share a
                   headline — this one said "No NFTs Found" to the owner of a
@@ -487,7 +487,7 @@ export default function NFTGalleryPage() {
                 ? 'This list may be out of date'
                 : 'No CAP-46 NFTs Found'}
             </h3>
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
+            <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '1.75rem', lineHeight: 1.6 }}>
               {freshness && !freshness.running
                 ? 'The indexer for this network is not running, so nothing can be listed — including tokens you do hold. Your tokens are safe: ownership lives on Stellar, and this page only reads a cache of it.'
                 : freshness
@@ -528,8 +528,8 @@ export default function NFTGalleryPage() {
                 key={nft.id}
                 onClick={() => setSelectedNFT(nft)}
                 style={{
-                  background: 'var(--surface)',
-                  border: '1px solid var(--border-dim)',
+                  background: 'var(--card)',
+                  border: '1px solid var(--line)',
                   borderRadius: '16px',
                   overflow: 'hidden',
                   cursor: 'pointer',
@@ -543,13 +543,13 @@ export default function NFTGalleryPage() {
                   e.currentTarget.style.boxShadow = '0 12px 24px -10px rgba(0,0,0,0.5)'
                 }}
                 onMouseLeave={e => {
-                  e.currentTarget.style.borderColor = 'var(--border-dim)'
+                  e.currentTarget.style.borderColor = 'var(--line)'
                   e.currentTarget.style.transform = 'none'
                   e.currentTarget.style.boxShadow = 'none'
                 }}
               >
                 {/* Image Media Box */}
-                <div style={{ position: 'relative', width: '100%', aspectRatio: '1/1', background: 'rgba(255,255,255,0.02)', overflow: 'hidden' }}>
+                <div style={{ position: 'relative', width: '100%', aspectRatio: '1/1', background: 'var(--card)', overflow: 'hidden' }}>
                   {nft.image && !failedImages[nft.id] ? (
                     <Image
                       src={nft.image}
@@ -563,7 +563,7 @@ export default function NFTGalleryPage() {
                   ) : (
                     /* Fallback Image Generator */
                     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #1f1c2c, #928dab)', padding: '1rem', textAlign: 'center' }}>
-                      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="1.5">
+                      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.5">
                         <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                       </svg>
                       <span style={{ fontSize: '0.875rem', fontWeight: 600, marginTop: '0.5rem', color: '#FFF' }}>{nft.name}</span>
@@ -572,7 +572,7 @@ export default function NFTGalleryPage() {
 
                   {/* Top Badges */}
                   <div style={{ position: 'absolute', top: '0.75rem', left: '0.75rem', display: 'flex', gap: '0.5rem' }}>
-                    <span style={{ background: 'rgba(15,15,15,0.85)', backdropFilter: 'blur(6px)', color: 'var(--gold)', fontSize: '0.75rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '6px', border: '1px solid rgba(253,218,36,0.3)' }}>
+                    <span style={{ background: 'rgba(15,15,15,0.85)', backdropFilter: 'blur(6px)', color: 'var(--accent)', fontSize: '0.75rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '6px', border: '1px solid rgba(253,218,36,0.3)' }}>
                       {formatTokenId(nft.tokenId)}
                     </span>
                   </div>
@@ -590,22 +590,22 @@ export default function NFTGalleryPage() {
                 <div style={{ padding: '1.25rem', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                   <div>
                     {nft.collectionName && (
-                      <p style={{ fontSize: '0.75rem', color: 'var(--teal)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.25rem' }}>
+                      <p style={{ fontSize: '0.8125rem', color: 'var(--up)', fontWeight: 600, marginBottom: '0.25rem' }}>
                         {nft.collectionName}
                       </p>
                     )}
-                    <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.125rem', color: 'var(--off-white)', marginBottom: '0.5rem', lineHeight: 1.3 }}>
+                    <h3 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.125rem', color: 'var(--fg)', marginBottom: '0.5rem', lineHeight: 1.3 }}>
                       {nft.name}
                     </h3>
-                    <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', marginBottom: '1rem' }}>
+                    <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', marginBottom: '1rem' }}>
                       {nft.description}
                     </p>
                   </div>
 
                   <div>
                     {/* Contract Address & Copy */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.4rem 0.6rem', background: 'var(--surface-md)', borderRadius: '6px', marginBottom: '0.75rem' }}>
-                      <span style={{ fontSize: '0.75rem', fontFamily: 'Inconsolata, monospace', color: 'var(--text-muted)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.4rem 0.6rem', background: 'var(--field)', borderRadius: '6px', marginBottom: '0.75rem' }}>
+                      <span style={{ fontSize: '0.75rem', fontFamily: 'Inconsolata, monospace', color: 'var(--muted)' }}>
                         Contract: {truncateAddress(nft.contractId, 5, 5)}
                       </span>
                       <button
@@ -613,7 +613,7 @@ export default function NFTGalleryPage() {
                           e.stopPropagation()
                           handleCopy(nft.contractId, nft.id)
                         }}
-                        style={{ background: 'none', border: 'none', color: copiedId === nft.id ? 'var(--teal)' : 'var(--text-muted)', cursor: 'pointer', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.2rem' }}
+                        style={{ background: 'none', border: 'none', color: copiedId === nft.id ? 'var(--up)' : 'var(--muted)', cursor: 'pointer', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.2rem' }}
                         title="Copy contract ID"
                       >
                         {copiedId === nft.id ? 'Copied' : 'Copy'}
@@ -623,8 +623,8 @@ export default function NFTGalleryPage() {
                     {/* Traits tags */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
                       {nft.attributes.slice(0, 3).map((attr, idx) => (
-                        <span key={idx} style={{ fontSize: '0.7rem', background: 'rgba(255,255,255,0.05)', color: 'rgba(246,247,248,0.8)', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid var(--border-dim)' }}>
-                          <strong style={{ color: 'var(--gold)' }}>{attr.trait_type}:</strong> {attr.value}
+                        <span key={idx} style={{ fontSize: '0.7rem', background: 'var(--card)', color: 'var(--fg)', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid var(--line)' }}>
+                          <strong style={{ color: 'var(--accent)' }}>{attr.trait_type}:</strong> {attr.value}
                         </span>
                       ))}
                     </div>
@@ -658,7 +658,7 @@ export default function NFTGalleryPage() {
           <div
             style={{
               background: '#141414',
-              border: '1px solid var(--border-dim)',
+              border: '1px solid var(--line)',
               borderRadius: '20px',
               maxWidth: '800px',
               width: '100%',
@@ -668,12 +668,12 @@ export default function NFTGalleryPage() {
             }}
             onClick={e => e.stopPropagation()}
           >
-            <div style={{ padding: '1.5rem 2rem', borderBottom: '1px solid var(--border-dim)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ padding: '1.5rem 2rem', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <span style={{ fontSize: '0.75rem', color: 'var(--teal)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                <span style={{ fontSize: '0.8125rem', color: 'var(--up)', fontWeight: 600 }}>
                   {selectedNFT.collectionName || 'Soroban CAP-46 NFT'}
                 </span>
-                <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--off-white)' }}>
+                <h2 style={{ fontFamily: 'Lora, Georgia, serif', fontWeight: 600, fontSize: '1.5rem', color: 'var(--fg)' }}>
                   {selectedNFT.name}
                 </h2>
               </div>
@@ -682,7 +682,7 @@ export default function NFTGalleryPage() {
                   setSelectedNFT(null)
                   setShowRawJson(false)
                 }}
-                style={{ background: 'var(--surface-md)', border: 'none', color: 'var(--off-white)', width: '32px', height: '32px', borderRadius: '50%', cursor: 'pointer', fontSize: '1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                style={{ background: 'var(--field)', border: 'none', color: 'var(--fg)', width: '32px', height: '32px', borderRadius: '50%', cursor: 'pointer', fontSize: '1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >
                 ✕
               </button>
@@ -691,7 +691,7 @@ export default function NFTGalleryPage() {
             <div style={{ padding: '2rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '2rem' }}>
               {/* Media Preview */}
               <div>
-                <div style={{ position: 'relative', width: '100%', aspectRatio: '1/1', borderRadius: '12px', overflow: 'hidden', border: '1px solid var(--border-dim)' }}>
+                <div style={{ position: 'relative', width: '100%', aspectRatio: '1/1', borderRadius: '12px', overflow: 'hidden', border: '1px solid var(--line)' }}>
                   {selectedNFT.image ? (
                     <Image
                       src={selectedNFT.image}
@@ -701,11 +701,11 @@ export default function NFTGalleryPage() {
                       style={{ objectFit: 'cover' }}
                     />
                   ) : (
-                    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', background: 'var(--surface-md)', padding: '1rem', textAlign: 'center' }}>
-                      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="1.5">
+                    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', background: 'var(--field)', padding: '1rem', textAlign: 'center' }}>
+                      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.5">
                         <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                       </svg>
-                      <span style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
+                      <span style={{ fontSize: '0.8125rem', color: 'var(--muted)' }}>
                         This token publishes no image.
                       </span>
                     </div>
@@ -716,40 +716,40 @@ export default function NFTGalleryPage() {
               {/* Metadata Details */}
               <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                 <div>
-                  <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.5rem' }}>
+                  <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--fg)', marginBottom: '0.5rem' }}>
                     Description
                   </h4>
-                  <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: '1.5rem' }}>
+                  <p style={{ fontSize: '0.875rem', color: 'var(--muted)', lineHeight: 1.6, marginBottom: '1.5rem' }}>
                     {selectedNFT.description}
                   </p>
 
-                  <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.75rem' }}>
-                    Contract Properties
+                  <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--fg)', marginBottom: '0.75rem' }}>
+                    Contract properties
                   </h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '1.5rem', background: 'var(--surface)', padding: '1rem', borderRadius: '10px', border: '1px solid var(--border-dim)' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '1.5rem', background: 'var(--card)', padding: '1rem', borderRadius: '10px', border: '1px solid var(--line)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Standard</span>
-                      <span style={{ color: 'var(--off-white)', fontWeight: 600 }}>{selectedNFT.standard}</span>
+                      <span style={{ color: 'var(--muted)' }}>Standard</span>
+                      <span style={{ color: 'var(--fg)', fontWeight: 600 }}>{selectedNFT.standard}</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Token ID</span>
-                      <span style={{ color: 'var(--off-white)', fontWeight: 600 }}>{selectedNFT.tokenId}</span>
+                      <span style={{ color: 'var(--muted)' }}>Token ID</span>
+                      <span style={{ color: 'var(--fg)', fontWeight: 600 }}>{selectedNFT.tokenId}</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Contract ID</span>
-                      <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--gold)' }}>{truncateAddress(selectedNFT.contractId, 6, 6)}</span>
+                      <span style={{ color: 'var(--muted)' }}>Contract ID</span>
+                      <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--accent)' }}>{truncateAddress(selectedNFT.contractId, 6, 6)}</span>
                     </div>
                   </div>
 
                   {/* Attributes */}
-                  <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.75rem' }}>
-                    Traits & Attributes
+                  <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--fg)', marginBottom: '0.75rem' }}>
+                    Traits and attributes
                   </h4>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem', marginBottom: '1.5rem' }}>
                     {selectedNFT.attributes.map((attr, idx) => (
-                      <div key={idx} style={{ background: 'var(--surface-md)', padding: '0.5rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-dim)' }}>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>{attr.trait_type}</div>
-                        <div style={{ fontSize: '0.8125rem', color: 'var(--off-white)', fontWeight: 600, marginTop: '0.1rem' }}>{attr.value}</div>
+                      <div key={idx} style={{ background: 'var(--field)', padding: '0.5rem 0.75rem', borderRadius: '8px', border: '1px solid var(--line)' }}>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--muted)', textTransform: 'uppercase' }}>{attr.trait_type}</div>
+                        <div style={{ fontSize: '0.8125rem', color: 'var(--fg)', fontWeight: 600, marginTop: '0.1rem' }}>{attr.value}</div>
                       </div>
                     ))}
                   </div>
@@ -759,13 +759,13 @@ export default function NFTGalleryPage() {
                 <div>
                   <button
                     onClick={() => setShowRawJson(!showRawJson)}
-                    style={{ background: 'none', border: 'none', color: 'var(--teal)', fontSize: '0.8125rem', cursor: 'pointer', padding: 0, marginBottom: '0.75rem', fontWeight: 500 }}
+                    style={{ background: 'none', border: 'none', color: 'var(--up)', fontSize: '0.8125rem', cursor: 'pointer', padding: 0, marginBottom: '0.75rem', fontWeight: 500 }}
                   >
                     {showRawJson ? '▼ Hide Raw Metadata' : '▶ View Raw JSON Metadata'}
                   </button>
 
                   {showRawJson && (
-                    <pre style={{ background: '#000', padding: '1rem', borderRadius: '8px', fontSize: '0.75rem', color: '#00FFC8', overflowX: 'auto', maxHeight: '150px', marginBottom: '1rem', border: '1px solid var(--border-dim)' }}>
+                    <pre style={{ background: '#000', padding: '1rem', borderRadius: '8px', fontSize: '0.75rem', color: '#00FFC8', overflowX: 'auto', maxHeight: '150px', marginBottom: '1rem', border: '1px solid var(--line)' }}>
                       {JSON.stringify(selectedNFT, null, 2)}
                     </pre>
                   )}

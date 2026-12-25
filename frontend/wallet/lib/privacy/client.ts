@@ -52,11 +52,13 @@ export interface RecipientRegistration {
  * The SPP SDK resolves `deposit` / `transfer` / `withdraw` to a
  * `PoolExecuteResult` (`{ status, hashes, message, ... }`), not to a hash
  * string — `String(result)` would render `[object Object]`. The hash is the
- * first entry of `hashes`, and it only exists when `status === 'ok'`.
+ * first entry of `hashes`. When it failed with some of them set, they are on
+ * the error as `hashes`: those transactions were sent.
  */
 function poolExecuteHash(result: { status: string; hashes: string[]; message?: string }): string {
   if (result.status !== 'ok' || !result.hashes.length) {
-    throw new Error(result.message || 'The private transaction was not accepted by the pool.')
+    const message = result.message || 'The private transaction was not accepted by the pool.'
+    throw Object.assign(new Error(message), { hashes: result.hashes })
   }
   return result.hashes[0]
 }

@@ -17,10 +17,10 @@ describe('verify details', () => {
   });
 
   const DETAILS = {
-    firstName: 'Ebube',
-    lastName: 'Ukpai',
-    email: 'ebube@example.com',
-    phone: '08035124471',
+    firstName: 'Ada',
+    lastName: 'Obi',
+    email: 'ada@example.com',
+    phone: '08031234567',
   };
 
   it('comes back exactly as it went in', async () => {
@@ -52,9 +52,9 @@ describe('verify details', () => {
   it('fills missing fields with empty strings, never undefined', async () => {
     // A partial blob from an older build must not put `undefined` into a
     // TextInput, which React Native treats as uncontrolled.
-    await AsyncStorage.setItem('veil_ngn_details', JSON.stringify({ firstName: 'Ebube' }));
+    await AsyncStorage.setItem('veil_ngn_details', JSON.stringify({ firstName: 'Ada' }));
     expect(await loadVerifyDetails()).toEqual({
-      firstName: 'Ebube',
+      firstName: 'Ada',
       lastName: '',
       email: '',
       phone: '',

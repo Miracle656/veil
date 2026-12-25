@@ -23,6 +23,7 @@ import { fireTransferNotification, routeForNotificationResponse } from '../lib/n
 import { rememberNotifiedEvent } from '../lib/notifiedEvents';
 import { loadNotifiedMovements, notifiedMovements, saveNotifiedMovements } from '../lib/notifiedMovements';
 import { consumePendingRoute, hasPendingRoute, setPendingRoute } from '../lib/pendingRoute';
+import { noteBusy } from '../lib/whatsNew';
 
 /**
  * Movements already accounted for. On each new snapshot, anything not in this
@@ -83,6 +84,9 @@ export function processNotificationSnapshot(records: TxRecord[], seen: Set<strin
     // Dust payments are still marked as seen so they never fire later,
     // but they must not trigger a notification.
     if (isDustRecord(tx)) continue;
+
+    // Into or out of a pool: the person did it themselves, nobody paid them.
+    if (tx.pool) continue;
 
     if (tx.type === 'received' || tx.type === 'sent') rememberNotifiedEvent(tx.id, key);
 
@@ -150,6 +154,7 @@ export function useNotifications(): void {
       if (!route) return;
       handledNotification = id;
       setPendingRoute(route);
+      noteBusy();
       if (AppState.currentState === 'active') checkSoon();
     };
 

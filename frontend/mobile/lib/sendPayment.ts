@@ -24,6 +24,7 @@ import {
   TransactionBuilder,
   nativeToScVal,
   rpc as SorobanRpc,
+  type FeeBumpTransaction,
   type Transaction,
 } from '@stellar/stellar-sdk';
 
@@ -33,6 +34,9 @@ import { horizonErrorMessage } from './horizonError';
 import { buildStellarMemo, validateMemo } from './sep7';
 import { validateMemoText, MAX_MEMO_TEXT_BYTES, MEMO_EXCEEDS_LIMIT_MESSAGE } from './memo';
 import { assertFeePayerCanCoverFee } from './feePayerCheck';
+import { submitClassic } from '../shared/lib/submitClassic';
+import { LOOK_LIMIT_MS, SEND_LIMIT_MS, SEQUENCE_USED_POLLS, UnconfirmedTransactionError, sequenceUsed, withTimeLimit } from '../shared/lib/txUnconfirmed';
+import { applyTxDeadline } from '../shared/lib/txValidity';
 
 // All endpoints follow the ACTIVE network — module-level env consts froze
 // these to testnet and sent mainnet payments at testnet Horizon.
@@ -78,8 +82,10 @@ export function isClassicAddress(address: string): boolean {
   return StrKey.isValidEd25519PublicKey(address);
 }
 
-/** Converts a decimal XLM string to an i128 stroop amount. */
+/** Converts a decimal XLM string to an i128 stroop amount. By its digits: a number in between loses the last ones of a large amount. */
 export function toStroops(amount: string): bigint {
+  const digits = /^(\d+)(?:\.(\d{1,7}))?$/.exec(amount.trim());
+  if (digits) return BigInt(digits[1]) * 10_000_000n + BigInt((digits[2] ?? '').padEnd(7, '0'));
   return BigInt(Math.round(parseFloat(amount) * STROOPS_PER_XLM));
 }
 
@@ -117,27 +123,51 @@ const TX_NOT_FOUND = 'NOT_FOUND';
 
 /**
  * Polls `getTransaction` until the network reports a terminal status: resolves
- * with the hash on success, throws on failure, and throws on timeout. The clock
- * is injectable so tests don't wait in real time.
+ * with the hash on success, throws on failure, and throws an
+ * UnconfirmedTransactionError on timeout: it may still go through. A look that
+ * failed is no answer, so it asks again. The clock is injectable so tests don't
+ * wait in real time.
  */
 export async function pollForResult(
   server: TransactionPoller,
   hash: string,
-  opts: { tries?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+  opts: { tries?: number; delayMs?: number; sleep?: (ms: number) => Promise<void>; until?: number | null } = {},
 ): Promise<string> {
   const tries = opts.tries ?? 30;
   const delayMs = opts.delayMs ?? 1_000;
   const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
 
   for (let i = 0; i < tries; i++) {
-    const result = await server.getTransaction(hash);
-    if (result.status !== TX_NOT_FOUND) {
+    const result = await withTimeLimit(server.getTransaction(hash), LOOK_LIMIT_MS).catch(() => null);
+    if (result && result.status !== TX_NOT_FOUND) {
       if (result.status !== TX_SUCCESS) throw new Error(`Transaction failed: ${result.status}`);
       return hash;
     }
     await sleep(delayMs);
   }
-  throw new Error('Transaction timed out — check status manually.');
+  throw new UnconfirmedTransactionError('Transaction timed out — check status manually.', hash, opts.until ?? null);
+}
+
+/** Told just before it is sent: from then on it may go through. Throws to stop it there. */
+export type OnSending = (sent: { hash: string; until: number | null }) => void;
+
+/**
+ * Sends a signed transaction over Soroban RPC, and waits for its end. Throws a plain
+ * Error when it is known not to have gone through, and an UnconfirmedTransactionError
+ * when nobody said.
+ */
+export async function submitSoroban(server: SorobanRpc.Server, tx: Transaction | FeeBumpTransaction, onSending?: OnSending): Promise<string> {
+  const hash = tx.hash().toString('hex');
+  const maxTime = Number(('innerTransaction' in tx ? tx.innerTransaction : tx).timeBounds?.maxTime);
+  const until = maxTime > 0 ? maxTime : null;
+  onSending?.({ hash, until });
+  const sent = await withTimeLimit(server.sendTransaction(tx), SEND_LIMIT_MS).catch(() => {
+    throw new UnconfirmedTransactionError('Transaction timed out — check status manually.', hash, until);
+  });
+  // A used sequence number can be this very transaction, taken by another node.
+  const mayBeIn = sent.status === 'ERROR' && sequenceUsed(sent);
+  if (sent.status === 'ERROR' && !mayBeIn) throw new Error(rejectionFromResult(sent.errorResult));
+  return pollForResult(server, hash, { until, ...(mayBeIn ? { tries: SEQUENCE_USED_POLLS } : {}) });
 }
 
 /**
@@ -165,6 +195,7 @@ export async function sendPayment(
    * person they were paying.
    */
   platformFee?: { amount: string; assetCode: string; assetIssuer: string | null; destination: string },
+  onSending?: OnSending,
 ): Promise<SendResult> {
   const errors = validateSend(recipient, amount, memo, memoType);
   if (errors.recipient) throw new Error(errors.recipient);
@@ -213,8 +244,7 @@ export async function sendPayment(
         destinationExists
           ? Operation.payment({ destination: to, asset: sendAsset, amount: amount.trim() })
           : Operation.createAccount({ destination: to, startingBalance: amount.trim() }),
-      )
-      .setTimeout(30);
+      );
     // Appended, never prepended: if the operations are applied in order and
     // something is short, the payment the user actually asked for is the one
     // that goes through first.
@@ -236,11 +266,11 @@ export async function sendPayment(
         builder.addMemo(stellarMemo);
       }
     }
+    await applyTxDeadline(builder, server);
     const tx = builder.build();
     signer.sign(tx);
     try {
-      const res = await server.submitTransaction(tx);
-      return { hash: res.hash };
+      return { hash: await submitClassic(server, tx, (hash) => onSending?.({ hash, until: Number(tx.timeBounds!.maxTime) })) };
     } catch (err) {
       // Surface Horizon's real result codes instead of a bare axios "400".
       // In words, not JSON. This used to throw `Payment rejected:
@@ -264,7 +294,7 @@ export async function sendPayment(
   const server = new SorobanRpc.Server(net().rpcUrl);
   const account = await server.getAccount(signer.publicKey);
   const contract = new Contract(assetSac(sendAsset));
-  const tx = new TransactionBuilder(account, {
+  const builder = new TransactionBuilder(account, {
     fee: inclusionFee(),
     networkPassphrase: net().networkPassphrase,
   })
@@ -275,9 +305,9 @@ export async function sendPayment(
         nativeToScVal(to, { type: 'address' }),
         nativeToScVal(toStroops(amount), { type: 'i128' }),
       ),
-    )
-    .setTimeout(30)
-    .build();
+    );
+  await applyTxDeadline(builder, new Horizon.Server(net().horizonUrl));
+  const tx = builder.build();
 
   const sim = await server.simulateTransaction(tx);
   if (SorobanRpc.Api.isSimulationError(sim)) {
@@ -286,10 +316,5 @@ export async function sendPayment(
   const assembled = SorobanRpc.assembleTransaction(tx, sim).build();
   signer.sign(assembled);
 
-  const sendResult = await server.sendTransaction(assembled);
-  if (sendResult.status === 'ERROR') {
-    throw new Error(rejectionFromResult(sendResult.errorResult));
-  }
-
-  return { hash: await pollForResult(server, sendResult.hash) };
+  return { hash: await submitSoroban(server, assembled, onSending) };
 }
