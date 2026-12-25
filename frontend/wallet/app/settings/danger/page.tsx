@@ -19,9 +19,9 @@ import { hasNoPasskeyHere, resetFeePayer } from '@/lib/feePayer'
 import { VeilMark } from '@/components/ui/VeilMark'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { useInvisibleWallet } from '@veil/sdk'
-import { walletLocal, walletSession, clearActiveNetworkWallet } from '@/lib/walletStorage'
+import { walletLocal, walletSession, clearActiveNetworkWallet, otherOnThisPasskey } from '@/lib/walletStorage'
 import { submitClassic } from '@/lib/submitClassic'
-import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { applyTxDeadline } from '@/lib/txValidity'
 import { loadBlendPositions } from '@/lib/blend'
 import { readVaultShares } from '@/lib/defindex'
 import { depositAddresses } from '@/lib/depositAddresses'
@@ -106,6 +106,8 @@ export default function DangerPage() {
   const [confirmAddress, setConfirmAddress] = useState('')
   /** Whether deposit addresses go with the wallet: their names are in this browser and nowhere else. */
   const [hasAddresses, setHasAddresses] = useState(false)
+  /** Whether the wallet on the other network opens with the same passkey. It stays, so the passkey has to. */
+  const [sharesPasskey, setSharesPasskey] = useState(false)
   const [understandCheckbox, setUnderstandCheckbox] = useState(false)
   const [confirmText, setConfirmText] = useState('')
 
@@ -120,6 +122,7 @@ export default function DangerPage() {
       return
     }
     setHasAddresses(depositAddresses(addr).length > 0)
+    setSharesPasskey(otherOnThisPasskey())
     setWalletAddress(addr)
     void heldApart(addr).then(setApart)
 
@@ -234,7 +237,7 @@ export default function DangerPage() {
       const sourceKeypair = Keypair.fromSecret(feePayerSecret)
       const account = await server.loadAccount(feePayerAddress)
 
-      const transaction = new TransactionBuilder(account, {
+      const builder = new TransactionBuilder(account, {
         fee: inclusionFee(),
         networkPassphrase: network.networkPassphrase,
       })
@@ -243,8 +246,8 @@ export default function DangerPage() {
             destination: destinationAddress,
           })
         )
-        .setTimeout(TX_VALID_SECONDS)
-        .build()
+      await applyTxDeadline(builder, server)
+      const transaction = builder.build()
 
       transaction.sign(sourceKeypair)
       setTxHash(await submitClassic(server, transaction))
@@ -273,6 +276,9 @@ export default function DangerPage() {
       setLoading(false)
     }
   }
+
+  /** Added where money may stay behind. A wallet that came back with its 12 words has no passkey here to keep. */
+  const needsPasskey = hasNoPasskeyHere() ? '' : ' Your passkey opens it, so do not delete that.'
 
   const handleCancel = () => {
     router.push('/settings')
@@ -392,6 +398,13 @@ export default function DangerPage() {
           <p style={{ marginBottom: '1.5rem', fontSize: '0.875rem', color: 'var(--fg)', lineHeight: 1.6 }}>
             This also removes your deposit addresses and their names from this browser. To keep them, first save the list on{' '}
             <Link href="/receive/addresses" className="veil-inline">Deposit addresses</Link>.
+          </p>
+        )}
+
+        {sharesPasskey && (
+          <p style={{ marginBottom: '1.5rem', fontSize: '0.875rem', color: 'var(--fg)', lineHeight: 1.6 }}>
+            Your {network.name === 'mainnet' ? 'test' : 'mainnet'} wallet opens with the same passkey. It stays as it is, with
+            what is in it. Keep the passkey: it is the key to that wallet.
           </p>
         )}
 
@@ -522,11 +535,11 @@ export default function DangerPage() {
               <div className="card-md" role="note" style={{ borderLeft: '3px solid rgba(220, 38, 38, 0.8)', paddingLeft: '1rem' }}>
                 <p style={{ fontSize: '0.875rem', color: 'var(--fg)', lineHeight: 1.5 }}>
                   {apart === undefined ? 'Looking for money in your wallet’s own address…' : apart === null ? (
-                    'Veil could not read whether there is money in your wallet’s own address (C…). If there is, it is not part of this and stays there.'
+                    `Veil could not read whether there is money in your wallet’s own address (C…). If there is, it is not part of this and stays there.${needsPasskey}`
                   ) : (
                     <>
                       <strong>Not part of this: {apart} in your wallet’s own address.</strong> That stays there.{' '}
-                      {onlyUsedElsewhere(setup) ?? ((setup === 'this-website' || setup === 'not-set-up') && <>Move it first, on <Link href="/dashboard" className="veil-inline">Home</Link>.</>)}
+                      {onlyUsedElsewhere(setup) ?? ((setup === 'this-website' || setup === 'not-set-up') && <>Move it first, on <Link href="/dashboard" className="veil-inline">Home</Link>.{needsPasskey}</>)}
                     </>
                   )}
                 </p>

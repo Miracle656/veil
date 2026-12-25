@@ -16,10 +16,12 @@ jest.mock('next/navigation', () => {
   return { useRouter: () => router }
 })
 jest.mock('../NetworkSwitcher', () => ({ NetworkSwitcher: () => null }))
-jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({ register: jest.fn() }) }))
+jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({ register: mockRegister }) }))
+const mockRegister = jest.fn()
 
 import CreatePage from '../../app/page'
 import { clearFeePayer } from '../../lib/feePayer'
+import { walletConfig } from '../../lib/network'
 
 let answer: () => Promise<unknown>
 const realFetch = globalThis.fetch
@@ -66,4 +68,22 @@ it('does not blame the passkey when it was not asked', async () => {
   create()
   expect((await screen.findByRole('alert')).textContent).toBe('Veil could not make the key of your spending account in this browser, so the wallet is not ready yet.')
   expect(localStorage.getItem('veil_signer_secret_mainnet')).toBeNull()
+})
+
+// Breaks: a second passkey is made next to the one that opens the other network's wallet, or the way on is not said.
+it('goes on with the passkey of the other network’s wallet when this device has it', async () => {
+  for (const key of ['key_id', 'public_key', 'address']) localStorage.removeItem(`invisible_wallet_${key}_mainnet`)
+  mockRegister.mockRejectedValueOnce(Object.assign(new Error('already registered'), { name: 'InvalidStateError' }))
+  render(<CreatePage />)
+  create()
+  expect((await screen.findByRole('alert')).textContent).toMatch(/^This device already has your Veil passkey, so it did not make another\./)
+  expect(screen.getByRole('link', { name: 'Go on with that one' }).getAttribute('href')).toBe('/lock')
+  expect(localStorage.getItem('invisible_wallet_key_id_mainnet')).toBeNull()
+})
+
+it('tells the SDK of the other network’s wallet, in its own slots', () => {
+  localStorage.setItem('invisible_wallet_key_id', 'testnet’s')
+  localStorage.setItem('invisible_wallet_key_id_mainnet', 'mainnet’s')
+  expect(walletConfig.storage?.getItem('invisible_wallet_key_id')).toBe('mainnet’s')
+  expect(walletConfig.otherWallets?.map((other) => other.getItem('invisible_wallet_key_id'))).toEqual(['testnet’s'])
 })

@@ -17,6 +17,8 @@ import { CURRENCIES, hydrateCurrency, useCurrency, type CurrencyCode } from '@/l
 import { fetchPrice } from '@/lib/fetchPrice'
 import { downloadBrandedQr } from '@/lib/downloadBrandedQr'
 import { getAssetIssuer } from '@/lib/assets'
+import { NETWORKS } from '@/lib/network'
+import { keyMayBeLostText } from '@/lib/feePayer'
 import { offeredChains } from '@/lib/cctpDeposit'
 import { depositsAreOpen } from '@/lib/depositAddresses'
 import { yieldIsOpen } from '@/lib/yield/open'
@@ -85,9 +87,13 @@ interface PaymentAsk {
  * requested without its issuer, so the QR always names it (#791). An amount
  * the user is still typing (e.g. "1.") is dropped rather than encoded.
  */
-function paymentAsk(address: string, code: string, issuer: string | undefined, amount: string | undefined): PaymentAsk {
+function paymentAsk(address: string, code: string, issuer: string | undefined, amount: string | undefined, network: 'mainnet' | 'testnet' | null): PaymentAsk {
   const isNative = code === 'XLM'
-  const asset = isNative ? {} : { assetCode: code, assetIssuer: issuer }
+  const asset = {
+    ...(isNative ? {} : { assetCode: code, assetIssuer: issuer }),
+    // A request that names no network is for mainnet, so one for test money says so.
+    ...(network === 'testnet' ? { networkPassphrase: NETWORKS.testnet.networkPassphrase } : {}),
+  }
   const said = (kept?: string) => (kept ? `${kept} ${code}` : isNative ? '' : code)
   try {
     const uri = createPaymentRequest({ destination: address, amount, ...asset }).qrValue
@@ -100,7 +106,7 @@ function paymentAsk(address: string, code: string, issuer: string | undefined, a
 }
 
 /** The block the page is for: the QR, the whole address, and Copy. */
-function SpendingAddress({ address, ask }: { address: string; ask: PaymentAsk }) {
+function SpendingAddress({ address, ask, mayBeLost }: { address: string; ask: PaymentAsk; mayBeLost: string | null }) {
   const [copied, copy] = useCopied()
   const [saving, setSaving] = useState(false)
   const qrRef = useRef<HTMLDivElement>(null)
@@ -163,6 +169,7 @@ function SpendingAddress({ address, ask }: { address: string; ask: PaymentAsk })
           <h2 id="receive-address" className="veil-h2">Spending address</h2>
           <p className="veil-small">Use this for most senders and exchanges.</p>
         </div>
+        {mayBeLost && <p className="veil-error">{mayBeLost}</p>}
         <WholeAddress value={address} />
         {ask.asks && (
           <div className="veil-recv__asks">
@@ -259,7 +266,7 @@ export default function ReceivePage() {
     isNative && picked !== null && xlmUsd != null && xlmUsd > 0 && rate > 0
       ? (picked / rate / xlmUsd).toFixed(7).replace(/\.?0+$/, '')
       : undefined
-  const ask = feePayerAddress ? paymentAsk(feePayerAddress, assetCode, issuer, typed || pickedXlm) : null
+  const ask = feePayerAddress ? paymentAsk(feePayerAddress, assetCode, issuer, typed || pickedXlm, networkName) : null
   const noPrice = isNative && picked !== null && !typed && !pickedXlm
 
   return (
@@ -277,7 +284,7 @@ export default function ReceivePage() {
               </div>
             </div>
           ) : feePayerAddress && ask ? (
-            <SpendingAddress address={feePayerAddress} ask={ask} />
+            <SpendingAddress address={feePayerAddress} ask={ask} mayBeLost={networkName === 'mainnet' ? keyMayBeLostText() : null} />
           ) : (
             <div className="veil-recv__none">
               <h2 id="receive-address" className="veil-h2">Spending address</h2>

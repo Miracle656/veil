@@ -21,10 +21,14 @@ import { Search, X } from 'lucide-react'
 import { PageHeader, Pending } from '@/components/ui/primitives'
 import { BankMark } from '@/components/BankMark'
 import { HeldInWallet } from '@/components/HeldInWallet'
+import { TxLink } from '@/components/ui/Job'
+import { onceOnNetwork } from '@/components/defi/OnNetwork'
+import { useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { NIGERIAN_BANKS, bankName } from '@/lib/nigerianBanks'
 import { POPULAR_BANKS, bankMark, highlight } from '@/lib/bankMarks'
-import { getNetwork, getUsdcIssuer } from '@/lib/network'
+import { getNetwork, getNetworkName, getUsdcIssuer } from '@/lib/network'
+import { isNairaNetwork } from '@/lib/ngn'
 import { readContractAssetBalances } from '@/lib/contractAssets'
 import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWallet'
 import { moveAssetToSpending } from '@/lib/moveToSpending'
@@ -33,6 +37,7 @@ import { passkeyErrorMessage } from '@/lib/passkeyAuth'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import {
   OfframpUnavailable,
+  activeOrder,
   createOrder,
   forgetActiveOrder,
   getOfframpRate,
@@ -77,10 +82,11 @@ function statusLabel(raw: string): string {
   if (s.includes('await') || s.includes('initiated')) return 'Waiting for your USDC'
   if (s.includes('confirm')) return 'USDC received, confirming on Stellar'
   if (s.includes('bank queue')) return 'Deposit received, sending to the bank'
-  if (s.includes('disbursed') || s.includes('completed')) return 'Naira sent to the bank account'
-  if (s.includes('expired')) return 'The deposit window closed'
-  if (s.includes('refund')) return 'Refunded to your wallet'
-  if (s.includes('failed')) return 'The bank payout failed'
+  if (s.includes('disbursed') || s.includes('completed') || s.includes('settled')) return 'Naira sent to the bank account'
+  if (s.includes('expire') || s.includes('timeout')) return 'The deposit window closed'
+  if (s.includes('refund')) return isFailure(s) ? 'Refunded to your wallet' : 'A refund is on its way to your wallet'
+  if (s.includes('cancel') || s.includes('revers')) return isFailure(s) ? 'The order was cancelled' : 'The order is being cancelled'
+  if (s.includes('failed') || s.includes('reject')) return 'The bank payout failed'
   return raw
 }
 
@@ -96,8 +102,20 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Something went wrong.'
 }
 
-export default function CashOutPage() {
+/** What it draws depends on the network, which the server cannot know. */
+export default onceOnNetwork(
+  CashOutPage,
+  <div className="wallet-shell">
+    <main className="wallet-main wallet-main--wide">
+      <PageHeader title="Cash out to bank" />
+    </main>
+  </div>,
+)
+
+function CashOutPage() {
   const router = useRouter()
+
+  const mainnetOnly = !isNairaNetwork()
 
   const [step, setStep] = useState<Step>('amount')
   const [available, setAvailable] = useState<boolean>(lastKnownAvailability())
@@ -123,6 +141,8 @@ export default function CashOutPage() {
   const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null)
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
   const [status, setStatus] = useState('initiated')
+  /** The payment for the order, once it is in a ledger. */
+  const [payHash, setPayHash] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
   const [busy, setBusy] = useState(false)
@@ -142,7 +162,7 @@ export default function CashOutPage() {
   const [balancesNonce, setBalancesNonce] = useState(0)
 
   useEffect(() => {
-    if (!contractAddress) return
+    if (!contractAddress || mainnetOnly) return
     let active = true
     const issuer = getUsdcIssuer()
     readContractAssetBalances(contractAddress, [])
@@ -154,7 +174,7 @@ export default function CashOutPage() {
       })
       .catch(() => { /* a failed read offers nothing; it never invents a balance */ })
     return () => { active = false }
-  }, [contractAddress, balancesNonce])
+  }, [contractAddress, balancesNonce, mainnetOnly])
 
   async function handleMoveFromWallet() {
     if (!walletUsdc || !contractAddress) return
@@ -199,6 +219,7 @@ export default function CashOutPage() {
   }, [router])
 
   useEffect(() => {
+    if (mainnetOnly) return
     let cancelled = false
     void isOfframpAvailable().then((ok) => {
       if (cancelled) return
@@ -212,14 +233,14 @@ export default function CashOutPage() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [mainnetOnly])
 
   // The spendable USDC on the classic account, which is the one that can send
   // to Linq's deposit address. Left null when Horizon cannot be reached: an
   // unknown balance shown as 0.00 tells the user they have nothing, which is a
   // different and much worse claim than saying we could not check.
   useEffect(() => {
-    if (!feePayer) return
+    if (!feePayer || mainnetOnly) return
     let cancelled = false
     const horizon = getNetwork().horizonUrl.replace(/\/+$/, '')
     fetch(`${horizon}/accounts/${encodeURIComponent(feePayer)}`)
@@ -236,7 +257,46 @@ export default function CashOutPage() {
     return () => {
       cancelled = true
     }
-  }, [feePayer, balancesNonce])
+  }, [feePayer, balancesNonce, mainnetOnly])
+
+  // An order that was left is opened again as it stands: it is paid on another page.
+  useEffect(() => {
+    if (!feePayer) return
+    const kept = activeOrder(feePayer)
+    if (!kept) return
+    setOrder(kept.order)
+    setStatus(kept.order.status)
+    setCreatedAt(kept.createdAt)
+    setPayHash(kept.payHash ?? null)
+    setStep('deposit')
+  }, [feePayer])
+
+  // What Send paid to the order's own address. Nothing more is offered to pay while
+  // that is in doubt, nor once it went through.
+  const paidBefore = useDepositsPaid(order?.walletAddress ?? null, getNetworkName())
+  const doubt = paidBefore.find(({ is }) => is === 'sent') ?? null
+  const landed = paidBefore.find(({ is }) => is === 'landed')?.hash ?? null
+  useEffect(() => {
+    if (!landed || !order || !feePayer || !createdAt || payHash) return
+    setPayHash(landed)
+    rememberActiveOrder({ account: feePayer, order, createdAt, payHash: landed })
+  }, [landed, order, feePayer, createdAt, payHash])
+
+  const failed = isFailure(status)
+  /** Paid by this wallet, or by another: then the status says that it came. */
+  const paid = payHash !== null || /bank queue|confirm|disbursed|settled/i.test(status)
+  const canPay = !paid && !doubt && !failed && !/refund|cancel|revers/i.test(status) && secondsLeft !== 0
+
+  function startAnother() {
+    forgetActiveOrder()
+    setOrder(null)
+    setStatus('initiated')
+    setCreatedAt(null)
+    setSecondsLeft(null)
+    setPayHash(null)
+    setVerified(null)
+    setStep('amount')
+  }
 
   const ngn = Number(amountNGN.replace(/[^0-9.]/g, ''))
   const estimatedUsdc = rate && ngn > 0 ? ngn / rate : null
@@ -307,9 +367,11 @@ export default function CashOutPage() {
       })
       setOrder(created)
       setStatus(created.status)
-      setCreatedAt(Date.now())
+      const at = Date.now()
+      setCreatedAt(at)
+      setPayHash(null)
       setIdempotencyKey(null)
-      rememberActiveOrder(created.id)
+      rememberActiveOrder({ account: feePayer, order: created, createdAt: at })
       // So activity can call this "Cashed out" instead of "Sent".
       rememberDepositAddress(created.walletAddress)
       setStep('deposit')
@@ -335,12 +397,14 @@ export default function CashOutPage() {
   }, [step, createdAt])
 
   // Poll the order until it reaches a state nothing further will change.
+  const { id: orderId, accessToken } = order ?? {}
   useEffect(() => {
-    if (step !== 'deposit' || !order) return
+    if (step !== 'deposit' || !orderId) return
     let cancelled = false
+    let id: ReturnType<typeof setInterval> | undefined
     const poll = async () => {
       try {
-        const s = await getOrderStatus(order.id)
+        const s = await getOrderStatus(orderId, accessToken)
         if (cancelled) return
         setStatus(s.status)
         // Settled figures replace the quote: the payout follows what arrived, at
@@ -350,6 +414,7 @@ export default function CashOutPage() {
           prev ? { ...prev, amountStableCoin: s.amountStableCoin, amountNGN: s.amountNGN } : prev,
         )
         if (isTerminal(s.status)) {
+          clearInterval(id)
           forgetActiveOrder()
           if (!isFailure(s.status)) setStep('done')
         }
@@ -357,13 +422,13 @@ export default function CashOutPage() {
         /* a failed poll is not a failed order; the next tick tries again */
       }
     }
+    id = setInterval(() => void poll(), 8000)
     void poll()
-    const id = setInterval(() => void poll(), 8000)
     return () => {
       cancelled = true
       clearInterval(id)
     }
-  }, [step, order])
+  }, [step, orderId, accessToken])
 
   async function copyDepositAddress() {
     if (!order) return
@@ -385,7 +450,25 @@ export default function CashOutPage() {
     return label.charAt(0).toUpperCase() + label.slice(1)
   })()
 
-  if (probed && !available) {
+  // An order that is open is still shown with its status. It is paid on mainnet.
+  if (mainnetOnly && !order) {
+    return (
+      <div className="wallet-shell">
+        <main className="wallet-main wallet-main--wide">
+          <PageHeader title="Cash out to bank" />
+          <div className="vw-panel vw-cashout-card" style={{ marginTop: 20, maxWidth: 640 }}>
+            <p className="vw-cashout-strong">Switch to mainnet to cash out</p>
+            <p className="vw-cashout-muted" style={{ marginTop: 6 }}>
+              Cash out turns real USDC into real naira, so this only works on mainnet. There is no
+              test mode. Switch network in Settings, then come back.
+            </p>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  if (probed && !available && !order) {
     return (
       <div className="wallet-shell">
         <main className="wallet-main wallet-main--wide">
@@ -696,14 +779,32 @@ export default function CashOutPage() {
               {step === 'deposit' && order && (
                 <>
                   <div className="vw-cashout-figure">
-                    <span className="vw-label">Send exactly</span>
+                    <span className="vw-label">{paid ? 'You sent' : 'Send exactly'}</span>
                     <strong className="vw-cashout-figure__big">{order.amountStableCoin} USDC</strong>
                     <span className="vw-cashout-muted">
                       to receive about ₦{order.amountNGN.toLocaleString('en-NG')}
                     </span>
                   </div>
 
-                  <div className="vw-cashout-section">
+                  {(paid || doubt) && (
+                    <div className="vw-cashout-section" role="status">
+                      <span className="vw-label">Your payment</span>
+                      <p className="vw-cashout-strong" style={{ marginTop: 6 }}>
+                        {doubt
+                          ? 'Your payment was sent, and nobody has confirmed it yet. Do not pay again: Veil keeps asking.'
+                          : 'It is paid. You can close this page. It goes on by itself.'}
+                      </p>
+                      {(doubt?.hash ?? payHash) && <p style={{ marginTop: 6 }}><TxLink hash={(doubt?.hash ?? payHash)!} /></p>}
+                    </div>
+                  )}
+
+                  {canPay && mainnetOnly && (
+                    <p className="vw-cashout-note">
+                      This order takes real USDC. Switch to mainnet in Settings to pay it.
+                    </p>
+                  )}
+
+                  {canPay && !mainnetOnly && <div className="vw-cashout-section">
                     <span className="vw-label">Deposit address</span>
                     <p className="vw-cashout-address">{order.walletAddress}</p>
                     <div className="vw-cta-row vw-cta-row--stack">
@@ -722,12 +823,12 @@ export default function CashOutPage() {
                         Pay from wallet
                       </button>
                     </div>
-                  </div>
+                  </div>}
 
                   <div className="vw-cashout-section" role="status" aria-live="polite">
                     <span className="vw-label">Status</span>
                     <p className="vw-cashout-strong" style={{ marginTop: 6 }}>{statusText}</p>
-                    {secondsLeft !== null && (
+                    {secondsLeft !== null && !paid && !doubt && !failed && (
                       <p className="vw-cashout-muted" style={{ marginTop: 2 }}>
                         {secondsLeft > 0
                           ? `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')} left to send`
@@ -736,7 +837,13 @@ export default function CashOutPage() {
                     )}
                   </div>
 
-                  {contractAddress && (
+                  {(failed || !doubt) && (
+                    <button type="button" className="vw-cta vw-cta--ghost" style={{ marginTop: 22 }} onClick={startAnother}>
+                      {!failed && paid ? 'Start another cash out' : canPay ? 'Cancel the order' : 'Start a new cash out'}
+                    </button>
+                  )}
+
+                  {contractAddress && canPay && !mainnetOnly && (
                     <p className="vw-cashout-note">
                       Send from any wallet, not only this one. The address above accepts USDC on Stellar.
                     </p>
@@ -751,9 +858,13 @@ export default function CashOutPage() {
                     <strong className="vw-cashout-figure__big">₦{order.amountNGN.toLocaleString('en-NG')}</strong>
                   </div>
                   <div className="vw-cashout-section vw-cashout-details">
-                    <DetailRow label="To" value={verified?.accountName.toUpperCase() ?? '—'} />
-                    <DetailRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : '—'} />
-                    <DetailRow label="Account" value={verified?.accountNumber ?? '—'} />
+                    {verified && (
+                      <>
+                        <DetailRow label="To" value={verified.accountName.toUpperCase()} />
+                        <DetailRow label="Bank" value={verified.bankName || bankName(verified.bankCode)} />
+                        <DetailRow label="Account" value={verified.accountNumber} />
+                      </>
+                    )}
                     <DetailRow label="You sent" value={`${order.amountStableCoin} USDC`} />
                     <DetailRow label="Rate" value={`₦${order.rate.toLocaleString('en-NG')} per USDC`} />
                   </div>
@@ -772,9 +883,9 @@ export default function CashOutPage() {
           <aside className="vw-split__side" aria-label="Summary">
             <div className="vw-panel vw-cashout-summary">
               <div className="vw-label">Summary</div>
-              <SummaryRow label="They receive" value={ngn > 0 ? `₦${ngn.toLocaleString('en-NG')}` : '—'} />
-              <SummaryRow label="You send" value={estimatedUsdc ? `${formatUsdc(estimatedUsdc)} USDC` : '—'} />
-              <SummaryRow label="Rate" value={rate ? `₦${rate.toLocaleString('en-NG')} per USDC` : '—'} />
+              <SummaryRow label="They receive" value={order ? `₦${order.amountNGN.toLocaleString('en-NG')}` : ngn > 0 ? `₦${ngn.toLocaleString('en-NG')}` : '—'} />
+              <SummaryRow label="You send" value={order ? `${order.amountStableCoin} USDC` : estimatedUsdc ? `${formatUsdc(estimatedUsdc)} USDC` : '—'} />
+              <SummaryRow label="Rate" value={(order?.rate ?? rate) ? `₦${(order?.rate ?? rate)!.toLocaleString('en-NG')} per USDC` : '—'} />
               <SummaryRow label="Bank" value={verified ? verified.bankName || bankName(verified.bankCode) : '—'} />
               <SummaryRow label="Account name" value={verified?.accountName.toUpperCase() ?? '—'} />
               <SummaryRow

@@ -76,6 +76,23 @@ describe('scrubEvent', () => {
     expect(result?.exception?.values?.[0]?.value).toContain('[address]')
   })
 
+  it('scrubs the whole event: web addresses, the trail, extras and the names of things', () => {
+    const secret = 'S' + 'D'.repeat(55)
+    const addresses = ['G' + 'A'.repeat(55), 'C' + 'B'.repeat(55), 'M' + 'C'.repeat(68), 'W' + 'E'.repeat(68)]
+    for (const address of addresses) {
+      const event = {
+        request: { url: `https://app.example/send?to=${address}` },
+        breadcrumbs: [{ category: 'fetch', data: { url: `https://horizon.example/accounts/${address}` } }],
+        extra: { [address]: { deep: [`${address} ${secret} ${'ab'.repeat(32)} 08031234567`] } },
+      }
+      const said = JSON.stringify(scrubEvent(event as any))
+      expect(said).not.toContain(address)
+      expect(said).not.toContain(secret)
+      expect(said).toContain('horizon.example/accounts/[address]')
+      expect(said).toContain('[address] [secret] [hash] [redacted]')
+    }
+  })
+
   it('returns the event unchanged when no PII present', () => {
     const event = makeEvent('TypeError: Cannot read properties of undefined')
     const result = scrubEvent(event as any)

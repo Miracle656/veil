@@ -1,6 +1,6 @@
 'use client'
 
-/** What this browser paid to one deposit address a moment ago, and what became of it (lib/depositsPaid.ts). */
+/** What this browser paid to one address a moment ago, and what became of it (lib/depositsPaid.ts). */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import type { DepositRequest } from '@/lib/depositToPay'
@@ -9,6 +9,7 @@ import { depositsPaidIn, depositsPaidText, onDepositsPaid, outcomeOf, settlePaid
 import { cameInFor, readDeposits, type CameIn } from '@/lib/muxedDeposits'
 import type { VeilNetworkName } from '@/lib/network'
 import { wait } from '@/lib/rpcAsk'
+import { whatBecame } from '@/lib/unconfirmed'
 
 /** How often a payment that nobody confirmed is looked up. */
 const LOOK_UP_EVERY_MS = 4_000
@@ -24,9 +25,11 @@ export function useDepositsPaid(address: string | null, network: VeilNetworkName
     const stop = new AbortController()
     void (async () => {
       while (!stop.signal.aborted) {
-        const outcome = await outcomeOf(network, hash, until, stop.signal)
+        // The nodes forget one after a day or more. An older one is looked up where all of them are kept.
+        const old = Date.now() / 1000 > until + 3_600
+        const outcome = old ? await whatBecame(network, hash, until) : await outcomeOf(network, hash, until, stop.signal)
         if (stop.signal.aborted) return
-        if (outcome) return settlePaid(hash, outcome === 'paid' ? 'landed' : 'gone')
+        if (outcome) return settlePaid(hash, outcome === 'paid' || outcome === 'went-through' ? 'landed' : 'gone')
         await wait(LOOK_UP_EVERY_MS, stop.signal)
       }
     })()

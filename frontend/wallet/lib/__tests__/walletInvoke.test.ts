@@ -42,6 +42,8 @@ import { WRONG_PLATFORM_ERROR_MESSAGE } from '../platformLimitation'
 
 // ── Mock only rpc.Server; keep every real SDK XDR / builder / assembler ───────
 
+// No network here: a deadline goes by this machine's clock.
+jest.mock('../networkClock', () => ({ networkClock: () => undefined }))
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 jest.mock('@stellar/stellar-sdk', (): any => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
@@ -428,7 +430,7 @@ describe('walletInvoke', () => {
       const hash = await invokeAsWallet({
         contractId: TARGET_CONTRACT_ID,
         method: 'transfer',
-        args: [nativeToScVal(100n, { type: 'i128' })],
+        args: [],
         walletAddress: WALLET_ADDRESS,
         feePayerKeypair: FEE_PAYER_KP,
         signAuthEntry,
@@ -449,6 +451,24 @@ describe('walletInvoke', () => {
       expect(Buffer.from(sigVec![1].bytes())).toEqual(Buffer.from(FAKE_WEBAUTHN_SIG.authData))
       expect(Buffer.from(sigVec![2].bytes())).toEqual(Buffer.from(FAKE_WEBAUTHN_SIG.clientDataJSON))
       expect(Buffer.from(sigVec![3].bytes())).toEqual(Buffer.from(FAKE_WEBAUTHN_SIG.signature))
+    })
+
+    it('asks the passkey for the call that is made, and for no other', async () => {
+      const asked = { contractId: TARGET_CONTRACT_ID, method: 'register', args: [nativeToScVal(1, { type: 'u32' })] }
+      const answers: [string, Parameters<typeof buildAddressAuthEntry>[0]][] = [
+        ['another function', { functionName: 'transfer' }],
+        ['the same function with other values', { functionName: 'register' }],
+      ]
+      for (const [, answer] of answers) {
+        const rpc = createMockRpc()
+        rpc.simulateTransaction
+          .mockResolvedValueOnce(buildSimError('missing function get_nonce'))
+          .mockResolvedValueOnce(buildSimSuccess({ auth: [buildAddressAuthEntry(answer)] }))
+        const signAuthEntry: AuthEntrySigner = jest.fn().mockResolvedValue(FAKE_WEBAUTHN_SIG)
+        await expect(invokeAsWallet({ ...asked, walletAddress: WALLET_ADDRESS, feePayerKeypair: FEE_PAYER_KP, signAuthEntry, rpcUrl: RPC_URL, networkPassphrase: TESTNET })).rejects.toThrow('it was not signed and nothing was sent')
+        expect(signAuthEntry).not.toHaveBeenCalled()
+        expect(rpc.sendTransaction).not.toHaveBeenCalled()
+      }
     })
 
     it('builds a 5-element signature vector with nonce last as u64 when nonce is present', async () => {

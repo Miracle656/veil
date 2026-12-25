@@ -80,7 +80,7 @@ describe('FeePayerSettingsPage interaction tests', () => {
     const cardHeading = await screen.findByText('Move this onto your passkey')
     expect(cardHeading).not.toBeNull()
 
-    const retryButton = screen.getByRole('button', { name: 'Try your passkey again' })
+    const retryButton = screen.getByRole('button', { name: /^Try your passkey again/ })
     expect(retryButton).not.toBeNull()
   })
 
@@ -92,7 +92,7 @@ describe('FeePayerSettingsPage interaction tests', () => {
     const cardHeading = await screen.findByText('Is this the wrong address?')
     expect(cardHeading).not.toBeNull()
 
-    const retryButton = screen.getByRole('button', { name: 'Try your passkey again' })
+    const retryButton = screen.getByRole('button', { name: /^Try your passkey again/ })
     expect(retryButton).not.toBeNull()
   })
 
@@ -107,7 +107,7 @@ describe('FeePayerSettingsPage interaction tests', () => {
 
     expect(screen.queryByText('Move this onto your passkey')).toBeNull()
     expect(screen.queryByText('Is this the wrong address?')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Try your passkey again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Try your passkey again/ })).toBeNull()
   })
 
   // Test 6: repair card does not show when mode is prf-hkdf
@@ -121,7 +121,7 @@ describe('FeePayerSettingsPage interaction tests', () => {
 
     expect(screen.queryByText('Move this onto your passkey')).toBeNull()
     expect(screen.queryByText('Is this the wrong address?')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Try your passkey again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Try your passkey again/ })).toBeNull()
   })
 
   // Test 7: clicking "Try your passkey again" calls retryPrfFeePayer once and disables the button while it runs
@@ -136,7 +136,7 @@ describe('FeePayerSettingsPage interaction tests', () => {
 
     render(<FeePayerSettingsPage />)
 
-    const button = await screen.findByRole('button', { name: 'Try your passkey again' })
+    const button = await screen.findByRole('button', { name: /^Try your passkey again/ })
     await user.click(button)
 
     expect(retryPrfFeePayer).toHaveBeenCalledTimes(1)
@@ -175,15 +175,16 @@ describe('FeePayerSettingsPage interaction tests', () => {
 
     render(<FeePayerSettingsPage />)
 
-    const button = await screen.findByRole('button', { name: 'Try your passkey again' })
+    const button = await screen.findByRole('button', { name: /^Try your passkey again/ })
     await user.click(button)
 
     const successMessage = await screen.findByRole('status')
     expect(successMessage).not.toBeNull()
     expect(successMessage.textContent).toBe(
-      'Done. Your fee payer is now derived from your passkey, so any device with it can rebuild this account.',
+      'Done. Your fee payer is now derived from your passkey, so any device with it can rebuild this account. '
+      + `Its address is new. Do not give ${oldKeypair.publicKey()} to anybody any more. Veil keeps its key in this browser, and Home says so if money still arrives there.`,
     )
-    expect(screen.queryByRole('button', { name: 'Try your passkey again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Try your passkey again/ })).toBeNull()
   })
 
   // Test 9: a failed retry shows retry.message
@@ -200,7 +201,7 @@ describe('FeePayerSettingsPage interaction tests', () => {
 
     render(<FeePayerSettingsPage />)
 
-    const button = await screen.findByRole('button', { name: 'Try your passkey again' })
+    const button = await screen.findByRole('button', { name: /^Try your passkey again/ })
     await user.click(button)
 
     const statusEl = await screen.findByRole('status')

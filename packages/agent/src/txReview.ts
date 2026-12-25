@@ -1,4 +1,5 @@
-import { Asset, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk'
+import { Asset, Networks, TransactionBuilder, type Transaction } from '@stellar/stellar-sdk'
+import { verifiedAsset } from './assets.js'
 
 /**
  * Server-side transaction review, sharing the exact same operation allowlist and
@@ -27,6 +28,8 @@ export interface ProposalReview {
   operations: string[]
   confirmations: ProposalConfirmation[]
   hasUnknownOperation: boolean
+  /** Coins in it that are not on Veil's own list, each with its whole issuer. */
+  unknownAssets: string[]
 }
 
 type DecodedOperation = Transaction['operations'][number]
@@ -37,6 +40,21 @@ export function shortenAddress(address: string): string {
 
 function describeAsset(asset: Asset): string {
   return asset.isNative() ? 'XLM' : asset.getCode()
+}
+
+/** The coins an operation names, to be looked up by their issuers. */
+function assetsOf(operation: DecodedOperation): Asset[] {
+  switch (operation.type) {
+    case 'payment':
+      return [operation.asset]
+    case 'pathPaymentStrictSend':
+    case 'pathPaymentStrictReceive':
+      return [operation.sendAsset, operation.destAsset]
+    case 'changeTrust':
+      return operation.line instanceof Asset ? [operation.line] : []
+    default:
+      return []
+  }
 }
 
 function describeOperation(operation: DecodedOperation): {
@@ -110,10 +128,13 @@ export function reviewProposedTransaction(
       operations: [],
       confirmations: [],
       hasUnknownOperation: true,
+      unknownAssets: [],
     }
   }
 
   const described = tx.operations.map(describeOperation)
+  const network = networkPassphrase === Networks.PUBLIC ? 'mainnet' : 'testnet'
+  const unknown = tx.operations.flatMap(assetsOf).filter((asset) => !asset.isNative() && !verifiedAsset(asset.getCode(), asset.getIssuer(), network))
   const confirmations = described
     .map((operation) => operation.confirmation)
     .filter((confirmation): confirmation is ProposalConfirmation => confirmation !== undefined)
@@ -128,6 +149,7 @@ export function reviewProposedTransaction(
       (operation, index) =>
         !operation.known || !ALLOWED_OPERATION_TYPES.has(tx.operations[index].type),
     ),
+    unknownAssets: [...new Set(unknown.map((asset) => `${asset.getCode()} from ${asset.getIssuer()}`))],
   }
 }
 
@@ -148,6 +170,9 @@ export function proposalRefusal(
   }
   if (review.hasUnknownOperation) {
     return 'This transaction contains an operation this app cannot show you, so it will not be signed. Nothing was signed.'
+  }
+  if (review.unknownAssets.length > 0) {
+    return `This transaction uses a coin that Veil does not know: ${review.unknownAssets.join(', ')}. Anybody can give a coin a known name, so it will not be signed. Nothing was signed.`
   }
   return null
 }

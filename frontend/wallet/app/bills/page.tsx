@@ -40,6 +40,10 @@ import {
   type NairaCoin,
 } from '@/lib/ngn'
 import type { PlatformFee } from '@/lib/platformFee'
+import { inclusionFee } from '@/lib/fees'
+import { getNetworkName } from '@/lib/network'
+import { ORDER_IN_DOUBT, forgetTrade, keepTrade, sentTrade, tradeOutcome } from '@/lib/unconfirmed'
+import { formatUnits } from '@/lib/yield/units'
 import { validateIdentifierBeforeConfirm } from '@/lib/billCategories'
 import { detectNetwork, MOBILE_NETWORKS } from '@/lib/nigerianNetworks'
 import {
@@ -56,6 +60,9 @@ import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
 type Step = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed'
+
+const LAST_ONE_PAID =
+  'The payment for your last top-up went through, so nothing more was paid now. See what became of it under Recent purchases, then buy again if you still want to.'
 
 const QUICK_AMOUNTS = [200, 500, 1000, 2000]
 
@@ -75,6 +82,11 @@ function BillsPage() {
 
   const [step, setStep] = useState<Step>('form')
   const [error, setError] = useState<string | null>(null)
+  // It stands above the form, which is taller than a phone.
+  const errorRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [error])
 
   const [provider, setProvider] = useState<string>('MTN')
   const [providerTouched, setProviderTouched] = useState(false)
@@ -93,7 +105,8 @@ function BillsPage() {
   const [payHash, setPayHash] = useState<string | null>(null)
   /** The payment was sent, and the network has not said whether it went through. */
   const [payUnconfirmed, setPayUnconfirmed] = useState(false)
-  const [veilFee, setVeilFee] = useState<PlatformFee | null>(null)
+  /** Undefined while it is asked for. */
+  const [veilFee, setVeilFee] = useState<PlatformFee | null | undefined>()
   // December: Veil's own fee on airtime is waived. Read after the page loads,
   // so the server and the browser never disagree about the date, and held for
   // the visit so the preview and the payment are told the same thing.
@@ -188,10 +201,11 @@ function BillsPage() {
   // Preview fee on confirm step
   useEffect(() => {
     if (step !== 'confirm' || cost <= 0 || !feePayerAddress) {
-      setVeilFee(null)
+      setVeilFee(undefined)
       return
     }
     let cancelled = false
+    setVeilFee(undefined)
     void previewBillSpendFee({
       amount: String(cost),
       coin,
@@ -237,7 +251,7 @@ function BillsPage() {
   }, [router, phone, provider])
 
   const pay = useCallback(async () => {
-    if (!customerRef || !feePayerAddress || !rate || ngn <= 0) return
+    if (!customerRef || !feePayerAddress || !rate || ngn <= 0 || veilFee === undefined) return
     const signerSecret =
       walletSession.getItem('veil_signer_secret') || walletLocal.getItem('veil_signer_secret')
     if (!signerSecret) {
@@ -254,6 +268,22 @@ function BillsPage() {
 
     try {
       const amountStableCoin = Number((ngn / rate).toFixed(7))
+
+      // One that nobody confirmed comes first: it may be this very top-up.
+      const network = getNetworkName()
+      const before = sentTrade(network, feePayerAddress, 'airtime')
+      if (before) {
+        const became = await tradeOutcome(network, before)
+        if (!became) throw new Error(ORDER_IN_DOUBT)
+        forgetTrade(network, feePayerAddress, before.hash, 'airtime')
+        if (became === 'went-through') {
+          // Said once: the person may be buying it a second time. The list of purchases is with the form.
+          refreshOrders()
+          setError(LAST_ONE_PAID)
+          setStep('form')
+          return
+        }
+      }
 
       // 1. Reserve first
       const order = await payBill({
@@ -292,15 +322,26 @@ function BillsPage() {
 
       // 2. Spend second
       setWaitingForPasskey(true)
+      let sent: string | null = null
       const hash = await sendBillPayment({
         destination: order.wallet,
         amount: amountStableCoin,
         coin,
         signerSecret,
-        noVeilFee: feeFree,
+        veilFee,
+        onSending: ({ hash, until }) => {
+          sent = hash
+          keepTrade(network, feePayerAddress, { hash, until, what: order.id }, 'airtime')
+        },
+      }).then((hash) => {
+        forgetTrade(network, feePayerAddress, hash, 'airtime')
+        return hash
       }).catch((err: unknown) => {
         // It may have been paid, so the order is followed as if it was: paying again would be a second order.
-        if (!(err instanceof UnconfirmedTransactionError)) throw err
+        if (!(err instanceof UnconfirmedTransactionError)) {
+          if (sent) forgetTrade(network, feePayerAddress, sent, 'airtime')
+          throw err
+        }
         setPayUnconfirmed(true)
         return err.hash
       })
@@ -313,6 +354,8 @@ function BillsPage() {
         order.id,
         {
           onDone: (status) => {
+            // The airtime came, so its payment is known to have gone through.
+            forgetTrade(network, feePayerAddress, hash, 'airtime')
             const token = status?.token ?? status?.prepaidToken
             if (token) setPrepaidToken(token)
             updateBillOrderStatus(order.id, 'completed', token)
@@ -348,7 +391,7 @@ function BillsPage() {
     } finally {
       endTx()
     }
-  }, [customerRef, feePayerAddress, rate, ngn, phoneDigits, provider, coin])
+  }, [customerRef, feePayerAddress, rate, ngn, phoneDigits, provider, coin, veilFee, refreshOrders])
 
   const manualCheckStatus = useCallback(async () => {
     if (!orderId || !customerRef || isRechecking || !pollerRef.current) return
@@ -426,7 +469,7 @@ function BillsPage() {
           </Card>
 
           {error && (
-            <div className="bg-[rgba(255,77,77,0.1)] border border-[rgba(255,77,77,0.35)] rounded-[18px] px-5 py-4">
+            <div ref={errorRef} role="alert" className="bg-[rgba(255,77,77,0.1)] border border-[rgba(255,77,77,0.35)] rounded-[18px] px-5 py-4">
               <p className="text-[13px] leading-relaxed text-[#FF4D4D] m-0">{error}</p>
             </div>
           )}
@@ -682,13 +725,13 @@ function BillsPage() {
                   <DetailRow label="Network" value={provider} />
                   <DetailRow label="Phone" value={phoneDigits} mono />
                   <DetailRow label="Paid from" value={`${code} balance`} />
-                  <DetailRow label="Network fee" value="Sponsored" />
+                  <DetailRow label="Network fee" value={`${formatUnits(BigInt(inclusionFee()) * (veilFee ? 2n : 1n))} XLM`} mono />
                   {feeFree ? (
                     <DetailRow label="Veil fee" value={AIRTIME_CAMPAIGN.feeRow} />
-                  ) : veilFee ? (
+                  ) : veilFee !== null ? (
                     <DetailRow
                       label="Veil fee"
-                      value={`${veilFee.amount} ${veilFee.assetCode}`}
+                      value={veilFee ? `${veilFee.amount} ${veilFee.assetCode}` : '…'}
                       mono
                     />
                   ) : null}
@@ -705,6 +748,7 @@ function BillsPage() {
               <div className="flex flex-col gap-3">
                 <PrimaryAction
                   data-testid="airtime-pay-btn"
+                  disabled={veilFee === undefined}
                   onClick={() => void pay()}
                 >
                   Pay {cost.toFixed(coin === 'xlm' ? 4 : 2)} {code}

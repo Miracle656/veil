@@ -33,6 +33,7 @@ import {
 } from '@veil/backup'
 import { walletLocal } from '@/lib/walletStorage'
 import { getNetwork } from '@/lib/network'
+import { defaultPasskeyLabel } from '../../../sdk/src/passkeyLabel'
 
 // Local crypto helpers — kept inline so the backup path stays free of the heavy
 // @stellar/stellar-sdk dependency that `@veil/utils` pulls in.
@@ -270,9 +271,9 @@ export async function enrollNewSignerPasskey(
   opts: { rpId?: string; userName?: string } = {},
 ): Promise<{ publicKey: string; credentialId: string }> {
   const rpId = opts.rpId ?? (typeof window !== 'undefined' ? window.location.hostname : 'localhost')
-  const userName = opts.userName ?? 'Veil User'
   const challenge = crypto.getRandomValues(new Uint8Array(32))
   const userId = crypto.getRandomValues(new Uint8Array(16))
+  const userName = opts.userName ?? defaultPasskeyLabel(userId)
 
   const credential = (await navigator.credentials.create({
     publicKey: {

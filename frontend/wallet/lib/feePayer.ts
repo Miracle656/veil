@@ -5,6 +5,7 @@ import { deriveFeePayerSeedFromPrf, evaluateFeePayerPrf, type PrfEvaluator } fro
 
 import { deriveFeePayerKeypair } from './deriveFeePayer'
 import { getNetwork, namespaceKey } from './network'
+import { keepOldKey } from './oldKeys'
 import { spendingKeyKindSlot, walletLocal, walletSession } from '@/lib/walletStorage'
 
 /**
@@ -129,16 +130,18 @@ export function getFeePayerMode(): FeePayerMode | null {
 
 /**
  * Whether the pinned mode only describes the other network's wallet. A random
- * key and a phrase's are always stored, so when this network has none and the
- * other has, the pin says nothing about this one: its wallet gets a key of its
- * own. On mainnet only for a wallet being made (`newHere`), or one whose address
+ * key, a legacy one and a phrase's are always stored, so when this network has none
+ * and the other has, the pin says nothing about this one: its wallet gets a key of
+ * its own. Nor does a legacy pin say anything about a wallet being made: its key
+ * comes from the passkey. On mainnet only for a wallet being made (`newHere`), or one whose address
  * is kept here without its key: another that is there may have had such a key,
  * with money on it, and another in its place would hide that it is gone.
  */
 function pinIsAboutOther(newHere: boolean): boolean {
   const mode = getFeePayerMode()
   const onTestnet = getNetwork().name === 'testnet'
-  return (onTestnet || newHere || madeByPasskey()) && (mode === 'random' || mode === 'phrase')
+  if (newHere && mode === 'legacy') return true
+  return (onTestnet || newHere || madeByPasskey()) && (mode === 'random' || mode === 'phrase' || mode === 'legacy')
     && localStorage.getItem(namespaceKey(SECRET, onTestnet ? 'mainnet' : 'testnet')) !== null
 }
 
@@ -464,8 +467,9 @@ export async function ensureFeePayer(
   }
 
   // Include the legacy candidate so existing wallets funded under the credential-ID
-  // scheme are discovered on-chain and not stranded.
-  candidates.push({ mode: 'legacy', kp: await deriveFeePayerKeypair(credentialId) })
+  // scheme are discovered on-chain and not stranded. A wallet that is being made now
+  // is not one of those, so its key is the passkey's or a random one.
+  if (!options.newHere || effectiveMode === 'legacy') candidates.push({ mode: 'legacy', kp: await deriveFeePayerKeypair(credentialId) })
 
   // If the wallet was pinned, honour that exactly — moving a funded account
   // because a probe failed would be worse than a failed probe.
@@ -637,7 +641,7 @@ export type PrfRetryResult =
       /** True when the adopted account already existed on chain: an account that was found, not made. */
       foundOnChain?: boolean
     }
-  | { ok: false; reason: 'already-prf' | 'no-passkey' | 'cancelled' | 'unsupported' | 'funded' | 'network'; message: string; detail?: string }
+  | { ok: false; reason: 'already-prf' | 'no-passkey' | 'cancelled' | 'unsupported' | 'funded' | 'network' | 'not-kept'; message: string; detail?: string }
 
 /**
  * Derive the fee payer from the passkey again, after a ceremony that did not
@@ -657,7 +661,9 @@ export type PrfRetryResult =
  * secret that can reach it — the account is not passkey-derived, which is
  * the whole problem — and the balance would be beyond reach of every future
  * install. So the move is offered only on an empty account, and refused
- * otherwise rather than done and reported.
+ * otherwise rather than done and reported. An empty one may have been given to
+ * somebody already, so its key is kept (lib/oldKeys.ts), and without that
+ * nothing changes.
  */
 export async function retryPrfFeePayer(evaluator?: PrfEvaluator): Promise<PrfRetryResult> {
   if (!hasWindow()) return { ok: false, reason: 'network', message: 'Not available here.' }
@@ -763,6 +769,10 @@ export async function retryPrfFeePayer(evaluator?: PrfEvaluator): Promise<PrfRet
   const adoptedMode: 'prf-raw' | 'prf-hkdf' = !rawExists && hkdfExists ? 'prf-hkdf' : 'prf-raw'
   const derived = adoptedMode === 'prf-hkdf' ? hkdfKey : rawKey
   const foundOnChain = rawExists || hkdfExists
+
+  if (!keepOldKey(current)) {
+    return { ok: false, reason: 'not-kept', message: 'This browser could not write down the key of the address in use now, so nothing was changed.' }
+  }
 
   cached = derived
   localStorage.setItem(MODE, adoptedMode)

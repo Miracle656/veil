@@ -5,7 +5,13 @@ export type SignedMessage = {
     version: 1;
     domain: 'VEIL_SIGNED_MESSAGE_V1';
     messageHash: string;
-    credentialId: string;
+    /**
+     * Not written any more. It is here so that a message signed by an older
+     * build still parses and still verifies.
+     *
+     * @deprecated `publicKey` is what identifies the passkey: bind to that.
+     */
+    credentialId?: string;
     signature: string;
     publicKey: string;
     authData: string;
@@ -24,8 +30,7 @@ async function domainSeparatedHash(message: Uint8Array): Promise<Uint8Array> {
 
 export async function signMessage(
     message: Uint8Array,
-    signAuthEntry: (payload: Uint8Array) => Promise<WebAuthnSignature | null>,
-    credentialId: string
+    signAuthEntry: (payload: Uint8Array) => Promise<WebAuthnSignature | null>
 ): Promise<SignedMessage> {
     const hash = await domainSeparatedHash(message);
     const sig = await signAuthEntry(hash);
@@ -34,7 +39,6 @@ export async function signMessage(
         version: 1,
         domain: 'VEIL_SIGNED_MESSAGE_V1',
         messageHash: bufferToHex(hash),
-        credentialId,
         signature: bufferToHex(sig.signature),
         publicKey: bufferToHex(sig.publicKey),
         authData: bufferToHex(sig.authData),
@@ -51,9 +55,11 @@ export async function signMessage(
  *     reuse of Soroban auth signatures for message signing and vice versa.
  *  3. Verifies the P-256 ECDSA signature over authData || SHA-256(clientDataJSON).
  *
- * @param expectedCredentialId If provided, signed.credentialId must match exactly.
- *   Without this parameter the credentialId field is informational only. Callers who
- *   need to bind a signature to a known credential MUST pass this.
+ * @param expectedCredentialId For messages signed by an older build, which
+ *   carry a `credentialId`. A message without one never matches it.
+ * @param expectedPublicKey If provided, signed.publicKey must match exactly.
+ *   Callers who need to bind a signature to a known passkey MUST pass this: it
+ *   is the key that the signature is verified against below.
  *
  * Note: A SignedMessage is valid indefinitely (no nonce or expiry). Callers requiring
  * one-time-use semantics must track consumed messageHash values themselves.
@@ -61,15 +67,19 @@ export async function signMessage(
 export async function verifyMessage(
     message: Uint8Array,
     signed: SignedMessage,
-    expectedCredentialId?: string
+    expectedCredentialId?: string,
+    expectedPublicKey?: string
 ): Promise<boolean> {
     try {
         // 1. Re-derive the domain-separated hash and compare
         const hash = await domainSeparatedHash(message);
         if (bufferToHex(hash) !== signed.messageHash) return false;
 
-        // 2. Optional credential ID check
+        // 2. Optional binding to one passkey
         if (expectedCredentialId !== undefined && signed.credentialId !== expectedCredentialId) {
+            return false;
+        }
+        if (expectedPublicKey !== undefined && signed.publicKey !== expectedPublicKey) {
             return false;
         }
 

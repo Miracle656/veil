@@ -67,6 +67,9 @@ jest.mock('@/lib/walletDeployment', () => ({
 }))
 jest.mock('@/lib/testMoney', () => ({ isEmptyTestAccount: async () => false, fillTestAccount: async () => {} }))
 jest.mock('@/lib/horizonSeen', () => ({ seenByHorizon: async () => {} }))
+let mockOld: { network: string; address: string; xlm: string }[] = []
+const mockBringOver = jest.fn(async () => 'hash')
+jest.mock('@/lib/oldMoney', () => ({ moneyAtOldAddresses: async () => mockOld, bringOver: (...asked: unknown[]) => mockBringOver(...(asked as [])) }))
 jest.mock('@/lib/sweepContractBalance', () => ({ sweepContractBalance: async () => 'hash' }))
 jest.mock('@/lib/moveToSpending', () => ({ loadSpendingAccount: async () => ({}), moveAssetToSpending: async () => 'hash' }))
 jest.mock('@veil/sdk', () => ({ ...jest.requireActual('@veil/sdk'), useInvisibleWallet: () => ({ deploy: jest.fn() }) }))
@@ -113,6 +116,7 @@ beforeEach(() => {
   mockOpen = true
   mockKey = { downgraded: false, onlyHere: false }
   mockWords = false
+  mockOld = []
   mockNetwork = 'testnet'
   mockLine.open = false
   answer = { parts: {}, complete: true }
@@ -129,6 +133,15 @@ const press = async (name: string | RegExp) => {
   fireEvent.click(screen.getByRole('button', { name }))
   await act(async () => {})
 }
+
+it('says when money came to a spending address of before, and brings it over', async () => {
+  mockOld = [{ network: 'testnet', address: 'GBEFORE', xlm: '25.0000000' }]
+  await open(Home)
+  expect(screen.getByText(/25 XLM arrived at/).textContent).toContain('GBEFORE')
+  await press('Bring it to your spending account')
+  expect(mockBringOver).toHaveBeenCalledWith(mockOld[0], 'GSPENDING')
+  expect(screen.queryByText(/XLM arrived at/)).toBeNull()
+})
 
 describe('Home of a wallet that came back with its 12 words', () => {
   beforeEach(() => {

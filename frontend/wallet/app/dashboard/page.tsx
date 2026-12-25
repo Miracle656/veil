@@ -45,6 +45,8 @@ import { movableWalletAssets, type IssuedWalletAsset } from '@/lib/moveFromWalle
 import { listed } from '@/lib/perpsMarkets'
 import { howItIsApproved, needsWordsAgain } from '@/lib/phraseSigner'
 import { MOVE_NOT_ANSWERED, loadSpendingAccount, moveAssetToSpending } from '@/lib/moveToSpending'
+import { bringOver, moneyAtOldAddresses, type OldMoney } from '@/lib/oldMoney'
+import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
 import { timeLabel } from '@/lib/timeLabel'
 import { yieldIsOpen } from '@/lib/yield/open'
 
@@ -366,6 +368,28 @@ function DashboardPageContent() {
     }
   }
 
+  // ── Money at a spending address of before (lib/oldKeys.ts) ──────────────────
+  const [oldMoney, setOldMoney] = useState<OldMoney[]>([])
+  const [bringing, setBringing] = useState<{ address: string; error?: string } | null>(null)
+  useEffect(() => {
+    if (!spending) return
+    let here = true
+    void moneyAtOldAddresses(spending).then((found) => { if (here) setOldMoney(found) })
+    return () => { here = false }
+  }, [spending])
+  const handleBringOver = async (one: OldMoney) => {
+    setBringing({ address: one.address })
+    try {
+      await seenByHorizon(await bringOver(one, spending!))
+      setBringing(null)
+      setOldMoney((all) => all.filter(({ address }) => address !== one.address))
+      await refresh()
+    } catch (err: unknown) {
+      if (isPasskeyCancellation(err)) return setBringing(null)
+      setBringing({ address: one.address, error: errorInWords(err) })
+    }
+  }
+
   // ── Move an issued asset (USDC…) from C... to the fee-payer ────────────────
   // Same passkey-authorised transfer as the XLM sweep, with one step XLM does
   // not need: a G account cannot receive an asset it has no trustline for.
@@ -435,6 +459,22 @@ function DashboardPageContent() {
             )}
           </Prompt>
         )}
+
+        {/* Money that came to a spending address this browser used before */}
+        {spending && oldMoney.map((one) => (
+          <Prompt
+            key={one.address}
+            title="Money at an earlier address of yours"
+            error={bringing?.address === one.address ? bringing.error : null}
+            action={
+              <button className="veil-btn veil-btn--sm" onClick={() => handleBringOver(one)} disabled={!!bringing && !bringing.error}>
+                {bringing?.address === one.address && !bringing.error ? <><span className="spinner" aria-hidden="true" /> Moving…</> : 'Bring it to your spending account'}
+              </button>
+            }
+          >
+            {formatTxAmount(one.xlm)} XLM arrived at <span className="veil-mono break-all">{one.address}</span>, which was your spending address before. Bring it over to use it, and do not give that address to anybody any more.
+          </Prompt>
+        ))}
 
         {/* XLM at the contract address, which nothing here can spend until it is moved */}
         {contractXlm > 0 && canMove && !sweepDismissed && (

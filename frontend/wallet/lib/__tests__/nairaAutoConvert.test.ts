@@ -5,11 +5,13 @@ Object.assign(globalThis, { TextEncoder, TextDecoder })
 import {
   AUTO_CONVERT_SLIPPAGE_BPS,
   approveAutoConvert,
+  approvedFee,
   markAutoConverted,
   minUsdcOut,
   planAutoConvert,
   shouldAutoConvert,
 } from '../nairaAutoConvert'
+import { VEIL_FEE_ACCOUNT } from '../platformFee'
 
 describe('planAutoConvert', () => {
   it('converts what was delivered, less the 2 XLM kept back', () => {
@@ -84,6 +86,17 @@ describe('the approval', () => {
     approveAutoConvert('order-2')
     expect(shouldAutoConvert('order-1')).toBe(false)
     expect(shouldAutoConvert('order-2')).toBe(true)
+  })
+
+  it('keeps the Veil fee that was shown with it, for that order only', () => {
+    const fee = { amount: '0.15', assetCode: 'XLM', assetIssuer: null, destination: VEIL_FEE_ACCOUNT }
+    approveAutoConvert('order-1', fee)
+    expect(approvedFee('order-1')).toEqual(fee)
+    expect(approvedFee('order-2')).toBeNull()
+    approveAutoConvert('order-1')
+    expect(approvedFee('order-1')).toBeNull()
+    approveAutoConvert('order-1', { ...fee, amount: '36' })
+    expect(approvedFee('order-1')).toBeNull()
   })
 
   it('reads a damaged record as no approval', () => {

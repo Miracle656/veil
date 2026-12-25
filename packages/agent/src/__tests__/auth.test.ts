@@ -94,7 +94,6 @@ async function makeKey(): Promise<TestKey> {
       version: 1,
       domain: AGENT_MESSAGE_DOMAIN,
       messageHash: hex(hash),
-      credentialId: 'test-credential',
       signature: hex(signature),
       publicKey: hex(publicKeyBytes),
       authData: hex(authData),

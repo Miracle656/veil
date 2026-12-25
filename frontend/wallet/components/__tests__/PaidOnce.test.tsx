@@ -59,12 +59,15 @@ jest.mock('@stellar/stellar-sdk', () => {
 })
 
 import BillsPage from '../../app/bills/page'
+import { USDC_TESTNET_ISSUER } from '../../lib/assets'
 import BulkPayoutPage from '../../app/bulk-payout/page'
 import PayPerUsePage from '../../app/pay-per-use/page'
 import WithdrawPage from '../../app/withdraw/page'
 import { useRouter } from 'next/navigation'
 import { keepPayout, readPayout } from '../../lib/bulkPayoutRecord'
+import { getNetworkName } from '../../lib/network'
 import { UnconfirmedTransactionError } from '../../lib/txUnconfirmed'
+import { keepTrade, sentTrade } from '../../lib/unconfirmed'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 const spending = Keypair.random()
@@ -218,6 +221,13 @@ describe('Bulk payout', () => {
     expect(sent.operations).toEqual([expect.objectContaining({ type: 'payment', destination: PAYEE, amount: '1.0000000' })])
   })
 
+  it('says who issues each coin before it is paid', async () => {
+    await list(`${PAYEE},1,XLM,,`, `${PAYEE},2,USDC,${USDC_TESTNET_ISSUER},`, `${PAYEE},3,USDC,${PAYEE},`)
+    const said = document.body.textContent!
+    expect(said).toContain('Issued by Circle')
+    expect(said).toContain(`Veil does not know this coin. Its issuer is ${PAYEE}.`)
+  })
+
   // Breaks: a new tab finds no record under the empty name, and the same list is paid again.
   it('asks for the wallet to be unlocked when this tab has none open', async () => {
     walletSession.removeItem('invisible_wallet_address')
@@ -337,7 +347,7 @@ describe('Pay per use', () => {
 })
 
 describe('Bills', () => {
-  const buy = async () => {
+  const fillIn = async () => {
     mockPayBill.mockResolvedValue({ id: 'order-0001', wallet: PAYEE })
     mockBillStatus.mockResolvedValue({ status: 'pending' })
     render(<BillsPage />)
@@ -347,6 +357,9 @@ describe('Bills', () => {
     fireEvent.click(button('xlm'))
     await act(async () => { await jest.advanceTimersByTimeAsync(10) })
     await press(/^Continue/)
+  }
+  const buy = async () => {
+    await fillIn()
     await press(/^Pay|^Confirm|^Buy|^Send/)
     await waitFor(() => expect(horizon.submitTransaction).toHaveBeenCalledTimes(1))
   }
@@ -370,5 +383,50 @@ describe('Bills', () => {
     expect(failed.textContent).toContain('Veil does not know if it left this wallet')
     expect(failed.textContent).not.toMatch(/is being returned|on its way back|Nothing for you to do/)
     expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(sentHash())
+  })
+
+  const network = getNetworkName()
+  const payments = () => horizon.submitTransaction.mock.calls.length
+  /** What the network says of the last one. */
+  const became = (status: string) => {
+    globalThis.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ result: { status } }) })) as unknown as typeof fetch
+  }
+  const before = globalThis.fetch
+  afterEach(() => { globalThis.fetch = before })
+
+  // Breaks: Veil knows that the last top-up was paid, and pays a second one without a word.
+  it('says once that the last top-up went through, in view, and makes no order then', async () => {
+    const shown: string[] = []
+    Element.prototype.scrollIntoView = function () { shown.push(this.textContent!) }
+    keepTrade(network, spending.publicKey(), { hash: 'ab'.repeat(32), until: null, what: 'order-0000' }, 'airtime')
+    became('SUCCESS')
+    await fillIn()
+    await press(/^Pay|^Confirm|^Buy|^Send/)
+    await screen.findByText(/^The payment for your last top-up went through, so nothing more was paid now\./)
+    expect(shown).toEqual([expect.stringMatching(/^The payment for your last top-up went through/)])
+    expect([mockPayBill.mock.calls.length, payments()]).toEqual([0, 0])
+    // Back where the last purchases are listed. A second one is the person's own choice.
+    expect(screen.getByTestId('airtime-phone-input')).toBeTruthy()
+    await press(/^Continue/)
+    await press(/^Pay|^Confirm|^Buy|^Send/)
+    await waitFor(() => expect(payments()).toBe(1))
+  })
+
+  it('goes on at once when the last one never went through', async () => {
+    keepTrade(network, spending.publicKey(), { hash: 'ab'.repeat(32), until: null, what: 'order-0000' }, 'airtime')
+    became('FAILED')
+    await fillIn()
+    await press(/^Pay|^Confirm|^Buy|^Send/)
+    await waitFor(() => expect(payments()).toBe(1))
+  })
+
+  // Breaks: the page says that the airtime came, and stops the next purchase to say it again.
+  it('keeps nothing of a payment once the airtime came', async () => {
+    await buy()
+    await waitFor(() => expect(sentTrade(network, spending.publicKey(), 'airtime')).not.toBeNull())
+    mockBillStatus.mockResolvedValue({ status: 'completed' })
+    await act(async () => { await jest.advanceTimersByTimeAsync(20_000) })
+    await screen.findByTestId('airtime-done-screen')
+    expect(sentTrade(network, spending.publicKey(), 'airtime')).toBeNull()
   })
 })

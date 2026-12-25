@@ -7,6 +7,7 @@
  * the page the person was going to, or Home (lib/unlockReturn.ts).
  */
 import { useState, useEffect, type ReactNode } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
 import { Stage, WholeAddress, useStepFocus } from '@/components/ui/Job'
@@ -17,7 +18,7 @@ import { getNetwork, walletConfig } from '@/lib/network'
 import { trackWalletCreated } from '@/lib/supabase'
 import { fillTestAccount } from '@/lib/testMoney'
 import { takeUnlockReturn } from '@/lib/unlockReturn'
-import { walletLocal, walletSession } from '@/lib/walletStorage'
+import { hasWalletHere, walletLocal, walletSession } from '@/lib/walletStorage'
 import { isIOSInAppBrowser, passkeyFailureMessage } from '@/lib/iosBrowser'
 // TODO(#1003): remove platform limitation warning when multi-origin contract ships
 import { WALLET_CREATION_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
@@ -37,6 +38,8 @@ export function CreateWallet({ title, lead, short }: {
   // server-rendered guess would be wrong for every other visitor.
   const [inAppBrowser, setInAppBrowser] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** The passkey of a wallet in this browser is on this device already, so it made no other. */
+  const [passkeyHere, setPasskeyHere] = useState(false)
   const [address, setAddress] = useState<string | null>(null)
   const [spending, setSpending] = useState<string | null>(null)
   const contract = useContractAddress(address)
@@ -53,6 +56,7 @@ export function CreateWallet({ title, lead, short }: {
 
   async function handleCreate() {
     setError(null)
+    setPasskeyHere(false)
     let success = false
     let signerKeypair: Keypair | null = null
     try {
@@ -113,6 +117,11 @@ export function CreateWallet({ title, lead, short }: {
       // Track wallet creation (fire-and-forget — never blocks the flow)
       trackWalletCreated(walletAddress, signerKeypair.publicKey())
     } catch (err: unknown) {
+      if ((err as { name?: string } | null)?.name === 'InvalidStateError' && hasWalletHere()) {
+        setPasskeyHere(true)
+        setStep('landing')
+        return
+      }
       // WebAuthn's own NotAllowedError text blames the user for something they
       // did not do and names no way out. Where the environment explains it —
       // an in-app webview that cannot create a passkey at all — say that
@@ -158,6 +167,12 @@ export function CreateWallet({ title, lead, short }: {
           {error && (
             <p role="alert" className="veil-error">
               {error}
+            </p>
+          )}
+          {passkeyHere && (
+            <p role="alert" className="veil-error">
+              This device already has your Veil passkey, so it did not make another. One passkey opens your wallet on
+              both networks. <Link href="/lock" className="veil-inline">Go on with that one</Link>
             </p>
           )}
           <div className="veil-open__small">

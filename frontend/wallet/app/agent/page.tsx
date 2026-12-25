@@ -184,14 +184,12 @@ async function openAgentSession(walletAddress: string): Promise<AgentSession> {
     throw new Error(challengeData?.error ?? 'Could not start agent verification.')
   }
 
-  const credentialId = walletLocal.getItem('invisible_wallet_key_id')
-  if (!credentialId) {
+  if (!walletLocal.getItem('invisible_wallet_key_id')) {
     throw new Error('No passkey found on this device. Sign in to the wallet first.')
   }
   const signed = await signMessage(
     agentLoginMessage(challengeData.challenge),
     buildSignAuthEntry(),
-    credentialId,
   )
 
   const verifyRes = await fetch('/api/agent', {
@@ -425,6 +423,23 @@ export default function AgentPage() {
   // message opens a session by signing a server challenge with the passkey,
   // and the route resolves the address from that session.
   const sessionRef = useRef<AgentSession | null>(null)
+
+  /**
+   * The server reads one network, mainnet on the live site. A wallet on the other one is
+   * told so, and is not asked for a sign-in, which that server cannot check.
+   */
+  const [readsMainnetOnly, setReadsMainnetOnly] = useState(false)
+  useEffect(() => {
+    if (network.name !== 'testnet') return
+    let left = false
+    void fetch('/api/agent')
+      .then((res) => res.json())
+      .then((served: { network?: unknown }) => {
+        if (!left) setReadsMainnetOnly(served?.network === 'mainnet')
+      })
+      .catch(() => { /* it did not say, so neither does this page */ })
+    return () => { left = true }
+  }, [])
   const ensureSession = useCallback(async (): Promise<AgentSession> => {
     const cached = sessionRef.current ?? loadAgentSession(walletAddress)
     if (cached) {
@@ -487,7 +502,7 @@ export default function AgentPage() {
     try {
       let session: AgentSession | null = null
       try {
-        session = await ensureSession()
+        if (!readsMainnetOnly) session = await ensureSession()
       } catch (err) {
         // No session on this device — a dismissed prompt, a classic (G…)
         // wallet, cleared storage, or a ceremony that could not complete.
@@ -559,7 +574,7 @@ export default function AgentPage() {
     } finally {
       setIsThinking(false)
     }
-  }, [input, isThinking, messages, feePayerAddress, ensureSession, postChat, walletAddress])
+  }, [input, isThinking, messages, feePayerAddress, ensureSession, postChat, walletAddress, readsMainnetOnly])
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -925,6 +940,12 @@ export default function AgentPage() {
           </svg>
         </button>
       </header>
+
+      {readsMainnetOnly && (
+        <p role="note" className="agent-network-note">
+          The assistant reads mainnet only for now, so it cannot see the balances of this test wallet.
+        </p>
+      )}
 
       {/* Messages area */}
       <div className="agent-messages">

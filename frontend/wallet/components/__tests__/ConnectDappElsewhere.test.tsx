@@ -21,6 +21,7 @@ jest.mock('../../lib/walletConnect', () => ({
   getWalletConnectClient: async () => ({ respondSessionRequest: mockRespond }),
   getWalletConnectSessions: () => [],
   handleSignXdrRequest: () => mockAnswer(),
+  readRequest: async () => ({ is: 'question' }),
 }))
 const mockPasskey = jest.fn(async () => undefined)
 jest.mock('../../lib/passkeyAuth', () => ({ ...jest.requireActual('../../lib/passkeyAuth'), requirePasskey: () => mockPasskey() }))
