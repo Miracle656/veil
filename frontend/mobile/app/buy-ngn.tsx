@@ -1,5 +1,5 @@
 /**
- * Buy XLM with naira.
+ * Buy XLM or USDC with naira.
  *
  * Screens a1–a6 of the design, plus the expired case (f1).
  *
@@ -69,21 +69,19 @@ import {
 } from '../lib/onramp';
 
 /**
- * Coins a user may buy with naira. XLM only, for now.
+ * Coins a user may buy with naira.
  *
- * Linq told us on 2026-10-19 that they hold liquidity to provision XLM and not
- * USDC. This is the one direction where that matters: the user transfers naira
- * from their own bank app and *Linq* delivers the crypto, so offering a coin
- * they cannot source takes real money for an order that cannot be filled.
- * wraith refuses such an order outright, so leaving the option on screen would
- * only move the failure to after the user had paid.
+ * Both are offered again now that Linq can provision USDC on the onramp.
+ * Buying is the one direction where their inventory matters: the user transfers
+ * naira from their own bank app and *Linq* delivers the crypto, so a coin they
+ * cannot source takes real money for an order that cannot be filled. wraith
+ * refuses such an order outright, so leaving the option on screen would only
+ * move the failure to after the user had paid.
  *
  * Selling and paying bills still take both — the offramp sends crypto *to*
  * Linq, and a bill is funded from the user's own balance.
- *
- * Add `'usdc'` back here when Linq can source it; nothing else needs to change.
  */
-const BUYABLE_COINS: readonly NairaCoin[] = ['xlm'];
+const BUYABLE_COINS: readonly NairaCoin[] = ['xlm', 'usdc'];
 
 type Step = 'amount' | 'confirm' | 'pay' | 'waiting' | 'done' | 'expired';
 
