@@ -72,25 +72,30 @@ async function latestLedgerOrNull(server: SorobanRpc.Server): Promise<number | n
   }
 }
 
+/** The token contracts that Veil can name on the active network, each found by its issuer. */
+export function knownTokens(): Record<string, string> {
+  const { networkPassphrase } = getNetwork()
+  const known: Record<string, string> = {
+    [Asset.native().contractId(networkPassphrase)]: 'XLM',
+  }
+  try {
+    known[new Asset('USDC', getUsdcIssuer()).contractId(networkPassphrase)] = 'USDC'
+  } catch {
+    // USDC is not set up on this network: its contract is then shown by id.
+  }
+  return known
+}
+
 function authContext(
   wallet: string,
   spending: string,
   app: ConnectApp,
   latestLedger: number | null,
 ): AuthContext {
-  const { networkPassphrase } = getNetwork()
-  const knownTokens: Record<string, string> = {
-    [Asset.native().contractId(networkPassphrase)]: 'XLM',
-  }
-  try {
-    knownTokens[new Asset('USDC', getUsdcIssuer()).contractId(networkPassphrase)] = 'USDC'
-  } catch {
-    // USDC is not set up on this network: its contract is then shown by id.
-  }
   return {
     wallet,
     spending,
-    knownTokens,
+    knownTokens: knownTokens(),
     spenders: app.spenders?.[getNetworkName()] ?? [],
     latestLedger,
   }

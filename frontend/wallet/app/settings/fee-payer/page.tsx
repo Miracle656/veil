@@ -168,6 +168,10 @@ export default function FeePayerSettingsPage() {
                   + 'Try again and complete it. While this account is still empty, the fee payer can move onto a key '
                   + 'your passkey rebuilds on any device.'}
             </p>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--fg)', lineHeight: 1.5, marginTop: '0.5rem' }}>
+              This changes your spending address. If you have given the one below to anybody, give them the new one: the old
+              one must not be used any more.
+            </p>
             <button
               type="button"
               onClick={tryAgain}
@@ -185,7 +189,7 @@ export default function FeePayerSettingsPage() {
                 padding: '0.5rem 1rem',
               }}
             >
-              {retrying ? 'Asking your passkey…' : 'Try your passkey again'}
+              {retrying ? 'Asking your passkey…' : 'Try your passkey again and change the address'}
             </button>
           </div>
         )}
@@ -205,7 +209,8 @@ export default function FeePayerSettingsPage() {
             {retry.ok
               ? retry.foundOnChain
                 ? 'Found it. Your spending account is back on the address your passkey makes, shown below.'
-                : 'Done. Your fee payer is now derived from your passkey, so any device with it can rebuild this account.'
+                : 'Done. Your fee payer is now derived from your passkey, so any device with it can rebuild this account. '
+                  + `Its address is new. Do not give ${retry.previousPublicKey} to anybody any more. Veil keeps its key in this browser, and Home says so if money still arrives there.`
               : retry.message}
           </p>
         )}

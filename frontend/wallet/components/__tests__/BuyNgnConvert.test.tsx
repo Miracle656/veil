@@ -10,7 +10,8 @@ jest.mock('next/navigation', () => {
   const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
   return { useRouter: () => router }
 })
-jest.mock('../../lib/platformFee', () => ({ fetchPlatformFee: async () => null }))
+const mockFee = jest.fn(async (): Promise<unknown> => null)
+jest.mock('../../lib/platformFee', () => ({ ...jest.requireActual('../../lib/platformFee'), fetchPlatformFee: () => mockFee() }))
 jest.mock('../../lib/feePayer', () => ({ ensureFeePayer: async () => null }))
 const mockOrder = { orderId: 'order-1', amountStableCoin: 24, expiresAt: '2999-01-01T00:00:00Z', accountNumber: '1', bankName: 'B', accountName: 'N', amountNgn: 1, fee: 0 }
 jest.mock('../../lib/ngn', () => ({
@@ -30,6 +31,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 
 import BuyWithNairaPage from '../../app/buy-ngn/page'
 import { approveAutoConvert, shouldAutoConvert } from '../../lib/nairaAutoConvert'
+import { VEIL_FEE_ACCOUNT } from '../../lib/platformFee'
 import { rememberBuyWant } from '../../lib/nairaBuy'
 import { walletSession } from '../../lib/walletStorage'
 
@@ -66,4 +68,32 @@ it('offers it again when Stellar refused it', async () => {
   await act(async () => { render(<BuyWithNairaPage />) })
   await screen.findByRole('button', { name: 'Convert to USDC' })
   expect(screen.getByRole('alert').textContent).toMatch(/slippage/)
+})
+
+it('is made once for an order, also when the page is closed while it is being sent', async () => {
+  horizon.submitTransaction.mockReturnValue(new Promise(() => {}))
+  await act(async () => { render(<BuyWithNairaPage />) })
+  await act(async () => {})
+  cleanup()
+  await act(async () => { render(<BuyWithNairaPage />) })
+  await act(async () => {})
+  expect(horizon.submitTransaction).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(horizon.submitTransaction.mock.calls[0][0].hash().toString('hex'))
+  expect(screen.queryByRole('button', { name: 'Convert to USDC' })).toBeNull()
+})
+
+it('takes the Veil fee that was approved with the order, and no other', async () => {
+  const fee = (amount: string) => ({ amount, assetCode: 'XLM', assetIssuer: null, destination: VEIL_FEE_ACCOUNT })
+  horizon.submitTransaction.mockResolvedValue({ hash: 'ab'.repeat(32) })
+  mockFee.mockResolvedValue(fee('3'))
+  const paid = async () => {
+    await act(async () => { render(<BuyWithNairaPage />) })
+    await act(async () => {})
+    cleanup()
+    return horizon.submitTransaction.mock.lastCall[0].operations.filter(({ type }: { type: string }) => type === 'payment').map(({ amount }: { amount: string }) => amount)
+  }
+  approveAutoConvert(mockOrder.orderId, fee('0.15'))
+  expect(await paid()).toEqual(['0.1500000'])
+  approveAutoConvert(mockOrder.orderId)
+  expect(await paid()).toEqual([])
 })

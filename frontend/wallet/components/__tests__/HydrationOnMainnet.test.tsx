@@ -45,6 +45,7 @@ jest.mock('../defi/PerpsShowcase', () => ({
 
 import BillsPage from '../../app/bills/page'
 import BuyWithNairaPage from '../../app/buy-ngn/page'
+import CashOutPage from '../../app/cashout/page'
 import DefiPage from '../../app/defi/page'
 import PayPerUsePage from '../../app/pay-per-use/page'
 import PerpsPage from '../../app/perps/page'
@@ -72,6 +73,7 @@ const drawnByNetwork: [string, React.ComponentType, RegExp][] = [
   ['Swap', SwapPage, /You pay/],
   ['Buy with naira', BuyWithNairaPage, /Buy with naira/],
   ['Bills', BillsPage, /Bills/],
+  ['Cash out', CashOutPage, /They receive|Cash out is not available/],
 ]
 
 /** What the boot script sets on <html> before React runs. */

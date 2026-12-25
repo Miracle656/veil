@@ -26,7 +26,7 @@ Object.defineProperty(globalThis, 'crypto', {
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 import { namespaceKey, WALLET_KEYS } from '../network'
-import { walletLocal, walletSession, clearActiveNetworkWallet } from '../walletStorage'
+import { adoptPasskeyFromOtherNetwork, otherOnThisPasskey, walletLocal, walletSession, clearActiveNetworkWallet } from '../walletStorage'
 
 const ADDRESS = 'invisible_wallet_address'
 const SECRET = 'veil_signer_secret'
@@ -99,6 +99,28 @@ describe('clearActiveNetworkWallet', () => {
       expect(localStorage.getItem(MAINNET(key))).toBe(`${key}:mainnet`)
       expect(sessionStorage.getItem(MAINNET(key))).toBe(`${key}:mainnet`)
     }
+  })
+})
+
+describe('one passkey for both networks (active network = testnet)', () => {
+  const PASSKEY = ['invisible_wallet_key_id', 'invisible_wallet_public_key', 'invisible_wallet_user_id']
+
+  it('brings all of the passkey across, and nothing else', () => {
+    for (const key of WALLET_KEYS) localStorage.setItem(MAINNET(key), `${key}:mainnet`)
+    localStorage.removeItem(MAINNET('invisible_wallet_portable_signer'))
+    expect(adoptPasskeyFromOtherNetwork()).toBe(true)
+    for (const key of WALLET_KEYS) expect(localStorage.getItem(key)).toBe(PASSKEY.includes(key) ? `${key}:mainnet` : null)
+    expect(otherOnThisPasskey()).toBe(true)
+
+    clearActiveNetworkWallet()
+    expect(otherOnThisPasskey()).toBe(false)
+    for (const key of PASSKEY) expect(localStorage.getItem(MAINNET(key))).toBe(`${key}:mainnet`)
+  })
+
+  it('does not take two wallets that came back with their words for two on one passkey', () => {
+    localStorage.setItem('invisible_wallet_key_id', 'recovery')
+    localStorage.setItem(MAINNET('invisible_wallet_key_id'), 'recovery')
+    expect(otherOnThisPasskey()).toBe(false)
   })
 })
 

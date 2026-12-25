@@ -9,7 +9,8 @@ import {
   reviewProposedTransaction,
 } from '../txReview.js'
 
-const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+/** Circle's own, on testnet. */
+const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
 
 function buildTx(
   source: string,
@@ -93,6 +94,20 @@ describe('server and client transaction review parity (#1315)', () => {
       const review = reviewProposedTransaction(xdr, Networks.TESTNET)
       expect(review.hasUnknownOperation).toBe(false)
       expect(proposalRefusal(review, owner)).toBeNull()
+    }
+  })
+
+  it('knows a coin by its issuer, and names the whole issuer of one that is not on the list', () => {
+    const named = new Asset('USDC', recipient)
+    for (const operation of [
+      Operation.payment({ destination: recipient, asset: named, amount: '1' }),
+      Operation.changeTrust({ asset: named }),
+      Operation.pathPaymentStrictSend({ sendAsset: Asset.native(), sendAmount: '900', destination: owner, destAsset: named, destMin: '400', path: [] }),
+      Operation.pathPaymentStrictReceive({ sendAsset: named, sendMax: '900', destination: owner, destAsset: usdc, destAmount: '400', path: [] }),
+    ]) {
+      const review = reviewProposedTransaction(buildTx(owner, (b) => b.addOperation(operation)), Networks.TESTNET)
+      expect(review.unknownAssets).toEqual([`USDC from ${recipient}`])
+      expect(proposalRefusal(review, owner)).toContain(`a coin that Veil does not know: USDC from ${recipient}`)
     }
   })
 

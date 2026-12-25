@@ -26,7 +26,10 @@ import {
   forgetPayout, keepPayout, payoutLines, readPayout, type PayoutRecord,
 } from '@/lib/bulkPayoutRecord'
 import { submitPayoutRows } from '@/lib/bulkPayoutSubmit'
-import { TX_VALID_SECONDS } from '@/lib/txValidity'
+import { networkClock } from '@/lib/networkClock'
+import { applyTxDeadline } from '@/lib/txValidity'
+import { verifiedAsset } from '@/lib/assets'
+import { parseUnits } from '@/lib/yield/units'
 import { assembleCall, signCall } from '@veil/testnet-fees'
 import { submitClassic } from '@/lib/submitClassic'
 import { notSent } from '@/lib/txFailed'
@@ -39,6 +42,18 @@ const Server = Horizon.Server
 type Step = 'input' | 'review' | 'signing' | 'done'
 
 const walletAddress = () => walletSession.getItem('invisible_wallet_address') ?? ''
+
+/** Who issues a coin of the list ("USDC:G…"). Anybody can give a coin a known name, so one that Veil does not know is said to be that, with its whole issuer. */
+function IssuedBy({ asset }: { asset: string }) {
+  const [code, issuer] = asset.split(':')
+  if (!issuer) return null
+  const known = verifiedAsset(code, issuer, getNetwork().name)
+  return (
+    <p style={{ fontSize: '0.75rem', color: known ? 'var(--muted)' : 'rgba(220,38,38,0.9)', overflowWrap: 'anywhere' }}>
+      {known ? `Issued by ${known.issuerName}, ${shortAddress(issuer)}` : `Veil does not know this coin. Its issuer is ${issuer}. Check it before you pay.`}
+    </p>
+  )
+}
 
 const PLACEHOLDER =
   'recipient,amount,asset,issuer,memo\nGCSWM5I2FRYFIDSVJDGLWDH4TMQZY6IVT4JDF2SCFW6PPJ56TSBH23NO,10,XLM,,\nGCSWM5I2FRYFIDSVJDGLWDH4TMQZY6IVT4JDF2SCFW6PPJ56TSBH23NO,25,USDC,GD2VUFNSFXBAVZEZIU6VRPFU2KMSU4VQKP65SCE4TR5C2MJPLJ6VEAIM,payroll'
@@ -118,7 +133,8 @@ export default function BulkPayoutPage() {
         amount: row.amount,
       }))
       if (row.memo) builder.addMemo(Memo.text(row.memo))
-      const tx = builder.setTimeout(TX_VALID_SECONDS).build()
+      await applyTxDeadline(builder, horizonServer)
+      const tx = builder.build()
       tx.sign(feePayerKp)
       return submitClassic(horizonServer, tx, sending).catch(lookItUp)
     }
@@ -129,7 +145,8 @@ export default function BulkPayoutPage() {
     const feePayerAcct = await rpcServer.getAccount(feePayerKp.publicKey())
     const sacId = asset.isNative() ? getNativeAssetContractId() : asset.contractId(network.networkPassphrase)
     const sacContract = new Contract(sacId)
-    const amountStroops = BigInt(Math.round(parseFloat(row.amount) * 10_000_000))
+    const units = parseUnits(row.amount)
+    if (units === null) throw new Error('This amount cannot be paid.')
 
     const sacBuilder = new TransactionBuilder(feePayerAcct, {
       fee: inclusionFee(),
@@ -139,9 +156,10 @@ export default function BulkPayoutPage() {
         'transfer',
         nativeToScVal(feePayerKp.publicKey(), { type: 'address' }),
         nativeToScVal(row.recipient, { type: 'address' }),
-        nativeToScVal(amountStroops, { type: 'i128' }),
+        nativeToScVal(units, { type: 'i128' }),
       ))
-    const tx = sacBuilder.setTimeout(TX_VALID_SECONDS).build()
+    await applyTxDeadline(sacBuilder, networkClock())
+    const tx = sacBuilder.build()
 
     const sim = await rpcServer.simulateTransaction(tx)
     if (SorobanRpc.Api.isSimulationError(sim)) throw notSent(sim.error)
@@ -270,9 +288,12 @@ export default function BulkPayoutPage() {
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 {Object.entries(totals).map(([key, amt]) => (
-                  <div key={key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
-                    <span style={{ color: 'var(--muted)' }}>{key.split(':')[0]}</span>
-                    <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--accent)' }}>{amt}</span>
+                  <div key={key}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
+                      <span style={{ color: 'var(--muted)' }}>{key.split(':')[0]}</span>
+                      <span style={{ fontFamily: 'Inconsolata, monospace', color: 'var(--accent)' }}>{amt}</span>
+                    </div>
+                    <IssuedBy asset={key} />
                   </div>
                 ))}
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid var(--line)' }}>

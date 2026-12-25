@@ -25,7 +25,8 @@
  * enforce-mode re-simulation to drift.
  */
 
-import { TX_VALID_SECONDS } from './txValidity'
+import { networkClock } from './networkClock'
+import { TX_VALID_SECONDS, applyTxDeadline } from './txValidity'
 import {
   Account,
   Contract,
@@ -41,6 +42,7 @@ import {
 } from '@stellar/stellar-sdk'
 import type { WebAuthnSignature } from '@veil/sdk'
 
+import { onlyWhatWasAsked } from './askedFor'
 import { inclusionFee } from './fees'
 import { assembleCall, signCall } from '@veil/testnet-fees'
 import { failedOnLedger, notSent, refused } from './txFailed'
@@ -173,7 +175,7 @@ export interface InvokeAsWalletParams {
   method: string
   /** Already-converted arguments, in order. */
   args: xdr.ScVal[]
-  /** The `C…` wallet that authorises, used only to read its nonce. */
+  /** The `C…` wallet that authorises. Nothing is signed for any other address. */
   walletAddress: string
   /** Pays the network fee and is the transaction source. */
   feePayerKeypair: Keypair
@@ -320,6 +322,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
 
   const successSim = sim as SorobanRpc.Api.SimulateTransactionSuccessResponse
   const authEntries = successSim.result?.auth
+  onlyWhatWasAsked(authEntries ?? [], tx, walletAddress)
   params.checkAuthEntries?.(authEntries ?? [])
   if (authEntries) {
     const networkIdBytes = new Uint8Array(
@@ -377,7 +380,7 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
   //    wallet's instance storage reads (signers / rp_id / origin / nonce).
   const ihfOp = tx.operations[0] as Operation.InvokeHostFunction
   const feePayerAcct2 = await rpc.getAccount(feePayerKeypair.publicKey())
-  const signedTx = new TransactionBuilder(feePayerAcct2, {
+  const builder = new TransactionBuilder(feePayerAcct2, {
     fee: inclusionFee(),
     networkPassphrase,
   })
@@ -388,8 +391,8 @@ export async function invokeAsWallet(params: InvokeAsWalletParams): Promise<stri
         source: ihfOp.source,
       }),
     )
-    .setTimeout(TX_VALID_SECONDS)
-    .build()
+  await applyTxDeadline(builder, networkClock())
+  const signedTx = builder.build()
 
   const sim2 = await rpc.simulateTransaction(signedTx)
   if (SorobanRpc.Api.isSimulationError(sim2)) {
@@ -440,13 +443,12 @@ export async function invokeAsFeePayer(params: {
   const rpc = new SorobanRpc.Server(rpcUrl)
   const source = await rpc.getAccount(feePayerKeypair.publicKey())
 
-  const tx = new TransactionBuilder(source, {
+  const builder = new TransactionBuilder(source, {
     fee: inclusionFee(),
     networkPassphrase,
-  })
-    .addOperation(new Contract(contractId).call(method, ...args))
-    .setTimeout(TX_VALID_SECONDS)
-    .build()
+  }).addOperation(new Contract(contractId).call(method, ...args))
+  await applyTxDeadline(builder, networkClock())
+  const tx = builder.build()
 
   const sim = await rpc.simulateTransaction(tx)
   if (SorobanRpc.Api.isSimulationError(sim)) {

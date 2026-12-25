@@ -50,6 +50,8 @@ import {
 } from '../vault'
 import { getNetwork } from '../network'
 import { FAILED_MESSAGE } from '../txFailed'
+// No network here: a deadline goes by this machine's clock.
+jest.mock('../networkClock', () => ({ networkClock: () => undefined }))
 
 const { Keypair, StrKey, Asset, Address, xdr, nativeToScVal, scValToNative } = sdk
 
@@ -801,16 +803,15 @@ describe('submission', () => {
     await expect(queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1', ...as(OWNER) })).rejects.toThrow(FAILED_MESSAGE)
   })
 
-  it('times out after 30 polls rather than waiting forever', async () => {
-    // Breaks: a spinner that never ends while the transaction's fate is unknown.
+  it('stops waiting when the network does not say, and gives the hash of what was sent', async () => {
     jest.useFakeTimers()
-    txOutcome = () => ({ status: sdk.rpc.Api.GetTransactionStatus.NOT_FOUND })
+    rpc.getTransaction.mockRejectedValue(new Error('offline'))
     const result = queueVaultWithdrawal({ contractId: VAULT, to: RECIPIENT, amountXlm: '1', ...as(OWNER) }).catch((e) => e)
-    for (let i = 0; i < 31; i++) await jest.advanceTimersByTimeAsync(1_000)
+    await jest.advanceTimersByTimeAsync(150_000)
     const err = await result
-    expect(err).toBeInstanceOf(Error)
-    expect(err.message).toContain('timed out')
-    expect(rpc.getTransaction).toHaveBeenCalledTimes(30)
+    expect(err.name).toBe('UnconfirmedTransactionError')
+    expect(err.message).toContain('it may still have gone through')
+    expect(err.hash).toBe(rpc.sendTransaction.mock.lastCall[0].hash().toString('hex'))
   })
 })
 

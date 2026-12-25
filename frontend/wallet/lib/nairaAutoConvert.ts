@@ -20,10 +20,11 @@ import { Asset, Horizon, Keypair, Operation, TransactionBuilder } from '@stellar
 import { inclusionFee } from './fees'
 import { XLM_KEPT_BACK } from './nairaBuy'
 import { getNetwork, getUsdcIssuer } from './network'
-import { fetchPlatformFee } from './platformFee'
+import { fetchPlatformFee, readFee, type PlatformFee } from './platformFee'
 import { spendableNativeXlm, TRUSTLINE_RESERVE_COST_XLM, type HorizonAccountLike } from './reserves'
 import { canAffordSdexSwapFee } from './sdexSwapFeeAttach'
 import { submitClassic } from './submitClassic'
+import { applyTxDeadline } from './txValidity'
 import { walletLocal, walletSession } from './walletStorage'
 
 /** 1%. Wide enough for a small order on a liquid pair, tight enough to refuse a bad fill. */
@@ -33,7 +34,7 @@ export const SWAP_FEE_HEADROOM_XLM = 0.1
 
 const APPROVED_KEY = 'veil_ngn_autoconvert'
 
-interface Approval { orderId: string; done?: string }
+interface Approval { orderId: string; done?: string; veilFee?: unknown }
 
 function readApproval(): Approval | null {
   try {
@@ -46,9 +47,15 @@ function readApproval(): Approval | null {
   }
 }
 
-/** Record that the person approved converting this order's XLM, with their passkey. */
-export function approveAutoConvert(orderId: string): void {
-  try { window.localStorage.setItem(APPROVED_KEY, JSON.stringify({ orderId })) } catch { /* private window */ }
+/** Record that the person approved converting this order's XLM, with their passkey, and the Veil fee they were shown then. */
+export function approveAutoConvert(orderId: string, veilFee: PlatformFee | null = null): void {
+  try { window.localStorage.setItem(APPROVED_KEY, JSON.stringify({ orderId, veilFee })) } catch { /* private window */ }
+}
+
+/** The Veil fee that was approved with this order, or null when there was none. */
+export function approvedFee(orderId: string): PlatformFee | null {
+  const approval = readApproval()
+  return approval?.orderId === orderId && approval.veilFee ? readFee(approval.veilFee, Number.MAX_SAFE_INTEGER) : null
 }
 
 /** True only for the order that was approved, and only until it has been converted once. */
@@ -57,7 +64,13 @@ export function shouldAutoConvert(orderId: string): boolean {
   return !!a && a.orderId === orderId && !a.done
 }
 
-/** Written before the result is shown, so a refresh cannot run the swap twice. */
+/** The hash of the swap that was made for this order, or null while there is none. */
+export function autoConvertedIn(orderId: string): string | null {
+  const a = readApproval()
+  return a?.orderId === orderId && typeof a.done === 'string' ? a.done : null
+}
+
+/** Written just before it is sent, so a refresh cannot run the swap twice. */
 export function markAutoConverted(orderId: string, hash: string): void {
   try { window.localStorage.setItem(APPROVED_KEY, JSON.stringify({ orderId, done: hash })) } catch { /* private window */ }
 }
@@ -120,6 +133,12 @@ export async function quoteBuyInUsdc(boughtXlm: number): Promise<number | null> 
   return best > 0 ? best : null
 }
 
+/** Veil's own fee for that swap, asked for before the person approves it. */
+export async function quoteConvertFee(boughtXlm: number): Promise<PlatformFee | null> {
+  const sell = planAutoConvert({ deliveredXlm: boughtXlm, spendableXlm: Number.MAX_SAFE_INTEGER, hasUsdcTrustline: true })
+  return sell ? fetchPlatformFee('XLM', Number(sell)) : null
+}
+
 export interface AutoConvertResult {
   hash: string
   soldXlm: string
@@ -145,7 +164,7 @@ const toAsset = (a: PathAsset) =>
  */
 export async function autoConvertToUsdc(
   deliveredXlm: number,
-  opts: { waitMs?: number; pollMs?: number } = {},
+  opts: { waitMs?: number; pollMs?: number; /** The fee that was approved (approvedFee). No other is taken. */ veilFee?: PlatformFee | null; /** Told just before it is sent: from here on it may go through. */ onSending?: (hash: string) => void } = {},
 ): Promise<AutoConvertResult> {
   const network = getNetwork()
   const secret = walletSession.getItem('veil_signer_secret') || walletLocal.getItem('veil_signer_secret')
@@ -196,7 +215,7 @@ export async function autoConvertToUsdc(
   const builder = new TransactionBuilder(account, {
     fee: inclusionFee(),
     networkPassphrase: network.networkPassphrase,
-  }).setTimeout(60)
+  })
   const addsTrustline = !hasTrustline
   if (addsTrustline) builder.addOperation(Operation.changeTrust({ asset: usdc }))
   builder.addOperation(
@@ -210,11 +229,11 @@ export async function autoConvertToUsdc(
     }),
   )
 
-  // The Veil fee, on exactly the Swap screen's terms: only if the account can
+  // The Veil fee that was approved, on the Swap screen's terms: only if the account can
   // carry it, and never the reason the swap fails. The operation count is
   // stated, not read from a build(): build() moves the sequence number on, and
   // building twice is what sent every swap back as tx_bad_seq.
-  const fee = await fetchPlatformFee('XLM', Number(sendAmount))
+  const fee = opts.veilFee
   if (
     fee &&
     canAffordSdexSwapFee({
@@ -229,8 +248,9 @@ export async function autoConvertToUsdc(
     builder.addOperation(Operation.payment({ destination: fee.destination, asset: Asset.native(), amount: fee.amount }))
   }
 
+  await applyTxDeadline(builder, server)
   const tx = builder.build()
   tx.sign(signer)
-  const hash = await submitClassic(server, tx)
+  const hash = await submitClassic(server, tx, opts.onSending)
   return { hash, soldXlm: sendAmount, quotedUsdc: best.destination_amount, minUsdc: destMin }
 }

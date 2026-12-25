@@ -31,7 +31,7 @@ import ReceivePage from '../../app/receive/page'
 import { MAINNET_SOURCE_CHAINS } from '../../lib/cctpChains'
 import { getAssetIssuer } from '../../lib/assets'
 import { fetchPrice } from '../../lib/fetchPrice'
-import { walletLocal, walletSession } from '../../lib/walletStorage'
+import { spendingKeyKindSlot, walletLocal, walletSession } from '../../lib/walletStorage'
 
 /** Stands in for the line in lib/yield/openToAll.ts. Closed to the public, unless a test opens it. */
 const mockLine = { open: false }
@@ -165,6 +165,8 @@ describe('on mainnet', () => {
 })
 
 describe('the address and what is asked for', () => {
+  /** A request for test money says so. One for mainnet names no network, which means mainnet. */
+  const ON_TESTNET = '&network_passphrase=Test%20SDF%20Network%20%3B%20September%202015'
   const spending = Keypair.random().publicKey()
   const copied = jest.fn(async (_text: string) => {})
   const qr = () => document.querySelector('[data-qr]')?.getAttribute('data-qr')
@@ -207,11 +209,27 @@ describe('the address and what is asked for', () => {
     const groups = Array.from(address().querySelectorAll('.veil-address > span'), (four) => four.textContent)
     expect(groups).toHaveLength(14)
     expect(groups.join('')).toBe(spending)
-    expect(qr()).toBe(`web+stellar:pay?destination=${spending}`)
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}${ON_TESTNET}`)
     expect(address().textContent).not.toContain('asks for')
     expect(screen.getByRole('button', { name: 'Share' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save QR' })).toBeTruthy()
     expect(await copy('Copy address')).toBe(spending)
+  })
+
+  it('says above the address when its key is only in this browser, with real money', async () => {
+    const random = Keypair.random()
+    for (const name of ['testnet', 'mainnet'] as const) {
+      chosenNetwork.name = name
+      walletSession.setItem('invisible_wallet_address', WALLET)
+      walletLocal.setItem('veil_signer_secret', random.secret())
+      localStorage.setItem(spendingKeyKindSlot(), `random ${random.publicKey()}`)
+      const { unmount } = render(<ReceivePage />)
+      await settle()
+      const said = address().textContent!
+      expect(said.includes('kept only in this browser')).toBe(name === 'mainnet')
+      if (name === 'mainnet') expect(said.indexOf('kept only')).toBeLessThan(said.indexOf(random.publicKey().slice(0, 4)))
+      unmount()
+    }
   })
 
   it('asks for a set asset and amount, names the issuer, and copies the request', async () => {
@@ -223,7 +241,7 @@ describe('the address and what is asked for', () => {
     expect(address().textContent).toContain('This QR asks for 25 USDC')
     expect(address().textContent).toContain(`Issued by ${issuer}`)
     expect(screen.getByText(/^The QR now asks for/).textContent).toContain('25 USDC')
-    const asked = `web+stellar:pay?destination=${spending}&amount=25&asset_code=USDC&asset_issuer=${issuer}`
+    const asked = `web+stellar:pay?destination=${spending}&amount=25&asset_code=USDC&asset_issuer=${issuer}${ON_TESTNET}`
     expect(qr()).toBe(asked)
     expect(await copy('Copy request')).toBe(asked)
   })
@@ -232,7 +250,7 @@ describe('the address and what is asked for', () => {
     await open()
     fireEvent.change(amount(), { target: { value: '-5' } })
     expect(screen.getByRole('alert').textContent).toBe('Enter a valid amount')
-    expect(qr()).toBe(`web+stellar:pay?destination=${spending}`)
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}${ON_TESTNET}`)
     expect(address().textContent).not.toContain('asks for')
   })
 
@@ -241,11 +259,11 @@ describe('the address and what is asked for', () => {
     const five = () => screen.getByRole('button', { name: '$5' })
     fireEvent.click(five())
     expect(five().getAttribute('aria-pressed')).toBe('true')
-    expect(qr()).toBe(`web+stellar:pay?destination=${spending}&amount=25`)
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}&amount=25${ON_TESTNET}`)
     expect(address().textContent).toContain('This QR asks for 25 XLM')
     fireEvent.change(amount(), { target: { value: '3' } })
     expect(five().getAttribute('aria-pressed')).toBe('false')
-    expect(qr()).toBe(`web+stellar:pay?destination=${spending}&amount=3`)
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}&amount=3${ON_TESTNET}`)
   })
 
   it('says that a picked amount is not asked for while XLM has no price', async () => {
@@ -253,7 +271,7 @@ describe('the address and what is asked for', () => {
     await open()
     fireEvent.click(screen.getByRole('button', { name: '$5' }))
     expect(screen.getByText(/^Veil has no price for XLM just now/)).toBeTruthy()
-    expect(qr()).toBe(`web+stellar:pay?destination=${spending}`)
+    expect(qr()).toBe(`web+stellar:pay?destination=${spending}${ON_TESTNET}`)
   })
 
   it('says where to get the spending address when this browser has none', async () => {

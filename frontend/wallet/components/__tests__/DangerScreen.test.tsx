@@ -166,6 +166,40 @@ it.each([
   expect(document.body.textContent).not.toMatch(/All remaining funds/)
 })
 
+// Breaks: the passkey is thrown away with the account it made, and opens something else too.
+it('says to keep the passkey when money stays that it opens, and not to somebody who has none here', async () => {
+  Object.assign(mockApart, { xlm: 25, setup: 'not-set-up' })
+  await preview()
+  expect(screen.getByRole('note').textContent).toMatch(/Move it first, on Home\. Your passkey opens it, so do not delete that\.$/)
+  cleanup()
+  walletLocal.setItem('invisible_wallet_key_id', 'recovery')
+  await preview()
+  expect(screen.getByRole('note').textContent).toMatch(/Move it first, on Home\.$/)
+})
+
+it('says before it merges that the other network’s wallet opens with the same passkey, and leaves that one', async () => {
+  chosen.name = 'testnet'
+  walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+  localStorage.setItem('invisible_wallet_user_id', 'ab')
+  localStorage.setItem('invisible_wallet_key_id_mainnet', 'QUJDRA')
+  localStorage.setItem('invisible_wallet_user_id_mainnet', 'cd')
+  await preview()
+  screen.getByText(/^Your mainnet wallet opens with the same passkey\. It stays as it is, with what is in it\. Keep the passkey/)
+  await confirm()
+  screen.getByText('Merge Successful')
+  expect(localStorage.getItem('invisible_wallet_user_id')).toBeNull()
+  expect(localStorage.getItem('invisible_wallet_key_id_mainnet')).toBe('QUJDRA')
+  expect(localStorage.getItem('invisible_wallet_user_id_mainnet')).toBe('cd')
+  cleanup()
+
+  localStorage.setItem('invisible_wallet_key_id_mainnet', 'QUJDRQ')
+  walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+  walletSession.setItem('invisible_wallet_address', 'CWALLET')
+  walletSession.setItem('veil_signer_secret', secret)
+  await preview()
+  expect(screen.queryByText(/opens with the same passkey/)).toBeNull()
+})
+
 it('says nothing of it when nothing is there, and that it is not known when it could not be read', async () => {
   await preview()
   expect(screen.queryByRole('note')).toBeNull()

@@ -279,6 +279,8 @@ export async function payTopUp(
       coin: 'usdc',
       signerSecret,
       skipPasskey: true,
+      // Nobody is shown a fee here, so none is taken.
+      veilFee: null,
     })
   } catch (err) {
     if (err instanceof UnconfirmedTransactionError) {

@@ -366,6 +366,42 @@ describe('a wallet whose next index is in use', () => {
   })
 })
 
+describe('rotateSigner()', () => {
+  beforeEach(() => {
+    mockCreate.mockResolvedValue({ credentialId: 'bmV3LWNyZWQ', publicKeyBytes: NEW_KEY, transports: [] })
+    mockAuthenticate.mockResolvedValue(assertion())
+  })
+
+  it('sends the change with the approval of the passkey here, and then keeps the new one', async () => {
+    const sent = wireServer()
+    const store = memoryStore(PRIMARY_BINDING)
+    const res = await makeWallet(store).rotateSigner(FEE_PAYER)
+    expect(res.walletAddress).toBe(WALLET)
+    expect(mockAuthenticate.mock.calls[0][0].credentialId).toBe(PRIMARY_BINDING.invisible_wallet_key_id)
+
+    const op = sent[0].operations[0] as Operation.InvokeHostFunction
+    expect(invokedFunction(sent[0])).toBe('rotate_signer')
+    expect(op.func.invokeContract().args().map((arg) => hex(scValToNative(arg)))).toEqual([hex(PRIMARY_KEY), hex(NEW_KEY)])
+    expect(op.auth).toHaveLength(1)
+    expect(op.auth![0].credentials().address().signature().vec()).toHaveLength(WEBAUTHN_SIGNATURE_VECTOR_LENGTH)
+    // What the contract reads to check the approval is known from trying the signed call.
+    expect(invokedFunction(mockServer.simulateTransaction.mock.calls.at(-1)![0])).toBe('rotate_signer')
+    expect((mockServer.simulateTransaction.mock.calls.at(-1)![0].operations[0] as Operation.InvokeHostFunction).auth).toHaveLength(1)
+
+    expect(store.data.get('invisible_wallet_public_key')).toBe(hex(NEW_KEY))
+    expect(store.data.get('invisible_wallet_key_id')).toBe('bmV3LWNyZWQ')
+    expect(store.data.get('invisible_wallet_user_id')).toBe(hex(mockCreate.mock.calls[0][0].userId))
+    expect(store.data.get('invisible_wallet_address')).toBe(WALLET)
+  })
+
+  it('keeps the passkey here when the change does not go through', async () => {
+    wireServer({ txStatus: 'FAILED' })
+    const store = memoryStore(PRIMARY_BINDING)
+    await expect(makeWallet(store).rotateSigner(FEE_PAYER)).rejects.toThrow(/FAILED/)
+    expect(primarySnapshot(store)).toEqual(PRIMARY_BINDING)
+  })
+})
+
 describe('registerAdditionalSigner({ replaces })', () => {
   const LOST = p256Key(3)
 

@@ -34,6 +34,10 @@ jest.mock('@veil/testnet-fees', () => ({
   signCall: (tx: { sign: (key: unknown) => void }, key: unknown) => (tx.sign(key), tx),
   tooDearMessage: () => null,
 }))
+// No network here: a deadline goes by this machine's clock.
+jest.mock('../networkClock', () => ({ networkClock: () => undefined }))
+// Its entries here are not real ones. lib/__tests__/walletInvoke.test.ts has those.
+jest.mock('../askedFor', () => ({ onlyWhatWasAsked: () => {} }))
 jest.mock('@stellar/stellar-sdk', (): any => {
   const actual = jest.requireActual('@stellar/stellar-sdk')
   return {

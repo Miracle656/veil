@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react'
 import { useInvisibleWallet } from '@veil/sdk'
 
+import { EverythingApproved, MoneyThatLeaves, label, mono, whatItTakes } from '@/components/WhatItDoes'
 import type { ConnectApp, ConnectResult } from '@/lib/connect'
 import { InvokeRefused, previewInvoke, runInvoke, type InvokePreview, type InvokeRequest } from '@/lib/connectInvokeRun'
 import { getNetworkName, walletConfig } from '@/lib/network'
@@ -22,14 +23,6 @@ type Stage =
   | { at: 'review'; preview: InvokePreview }
   | { at: 'sending'; preview: InvokePreview }
   | { at: 'stopped'; reason: string }
-
-const label: React.CSSProperties = { fontSize: '0.8rem', opacity: 0.6 }
-const mono: React.CSSProperties = {
-  fontFamily: 'Inconsolata, monospace',
-  fontSize: '0.8rem',
-  wordBreak: 'break-all',
-  opacity: 0.85,
-}
 
 function plain(err: unknown): string {
   if (err instanceof InvokeRefused) return err.message
@@ -101,6 +94,7 @@ export function ConnectInvoke({
   const { preview } = stage
   const sending = stage.at === 'sending'
   const needsWallet = preview.approvals.some((a) => a.signer === 'wallet')
+  const takesMoney = preview.movements.length > 0 || preview.allowances.length > 0
 
   const approve = async () => {
     setStage({ at: 'sending', preview })
@@ -169,27 +163,9 @@ export function ConnectInvoke({
         }}
       >
         <p style={{ fontWeight: 600 }}>
-          {preview.movements.length > 0 || preview.allowances.length > 0
-            ? 'Money this will take from you'
-            : 'This does not take any money from you'}
+          {whatItTakes(takesMoney, preview.approvals)}
         </p>
-        {preview.movements.map((m, i) => (
-          <div key={i}>
-            <p>
-              {m.amount !== null ? `${m.amount} ${m.code}` : `${m.raw.toString()} units of an unverified token`}
-              {' from your '}
-              {m.from === 'wallet' ? 'wallet' : 'spending account'}
-              {m.to === null ? ', destroyed (burned)' : ', sent to'}
-            </p>
-            {m.to !== null && <p style={mono}>{m.to}</p>}
-            {m.amount === null && (
-              <>
-                <p style={label}>Token contract (Veil does not recognise it, so check it yourself)</p>
-                <p style={mono}>{m.token}</p>
-              </>
-            )}
-          </div>
-        ))}
+        <MoneyThatLeaves movements={preview.movements} />
         {preview.allowances.map((a, i) => (
           <div key={`allowance-${i}`}>
             <p>
@@ -209,22 +185,7 @@ export function ConnectInvoke({
         )}
       </div>
 
-      {preview.approvals.length > 0 && (
-        <details>
-          <summary style={{ cursor: 'pointer', opacity: 0.8 }}>Everything you are approving</summary>
-          {preview.approvals.map((a, i) => (
-            <div key={i} style={{ marginTop: '0.6rem' }}>
-              <p style={label}>As your {a.signer === 'wallet' ? 'wallet' : 'spending account'}</p>
-              {a.calls.map((c, j) => (
-                <div key={j} style={{ marginLeft: `${c.depth * 0.9}rem`, marginTop: '0.35rem' }}>
-                  <p style={mono}>{c.method}({c.args.join(', ')})</p>
-                  <p style={{ ...mono, opacity: 0.55 }}>on {c.contract}</p>
-                </div>
-              ))}
-            </div>
-          ))}
-        </details>
-      )}
+      <EverythingApproved approvals={preview.approvals} open={!takesMoney} />
 
       <p style={{ opacity: 0.8 }}>
         {needsWallet

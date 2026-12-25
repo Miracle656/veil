@@ -16,6 +16,7 @@
 
 import { StrKey } from '@stellar/stellar-sdk'
 import { ASSET_REGISTRY, getRegisteredAsset, isRegisteredIssuer } from './assets'
+import { NETWORKS } from './network'
 import { parseScannedValue, Sep7Error, type PrefilledSend } from './paymentRequest'
 
 export type NetworkName = 'mainnet' | 'testnet'
@@ -96,17 +97,41 @@ export function resolveRequestedAsset(
   )
 }
 
-/** The raw `asset_code` / `asset_issuer` of a SEP-7 URI, or null if it is not one. */
-function rawAssetParams(value: string): { code?: string; issuer?: string } | null {
+/** The parameters of a SEP-7 URI, or null if it is not one. */
+function rawParams(value: string): URLSearchParams | null {
   const v = value.trim()
   if (!v.toLowerCase().startsWith('web+stellar:')) return null
   const q = v.indexOf('?')
-  if (q === -1) return null
-  const params = new URLSearchParams(v.slice(q + 1).split('#')[0])
+  return q === -1 ? null : new URLSearchParams(v.slice(q + 1).split('#')[0])
+}
+
+/** The network it names, by its passphrase. */
+const rawNetwork = (value: string): string | null => rawParams(value)?.get('network_passphrase') ?? null
+
+/** The raw `asset_code` / `asset_issuer` of a SEP-7 URI, or null if it is not one. */
+function rawAssetParams(value: string): { code?: string; issuer?: string } | null {
+  const params = rawParams(value)
+  if (!params) return null
   return {
     code: params.get('asset_code')?.trim() || undefined,
     issuer: params.get('asset_issuer')?.trim() || undefined,
   }
+}
+
+const ON = { mainnet: 'mainnet', testnet: 'the test network' }
+
+/**
+ * Why a request for the network with this passphrase, or of this name, cannot be paid
+ * on `network`, or null when it is for this one. One that names none is taken as it is.
+ */
+export function forOtherNetwork(named: string | null | undefined, network: NetworkName): string | null {
+  const said = named?.trim()
+  if (!said || said === NETWORKS[network].networkPassphrase) return null
+  const word = said.toLowerCase()
+  if ((word === 'public' ? 'mainnet' : word) === network) return null
+  const other = network === 'mainnet' ? 'testnet' : 'mainnet'
+  const meant = said === NETWORKS[other].networkPassphrase || word === other || (word === 'public' && other === 'mainnet') ? ON[other] : 'another network'
+  return `This request is for ${meant}, and your wallet is on ${ON[network]} now.`
 }
 
 export type ReadPaymentRequest =
@@ -122,6 +147,10 @@ export function readPaymentRequest(
   network: NetworkName,
   held: ReadonlyArray<{ code: string; issuer: string | null }> = [],
 ): ReadPaymentRequest {
+  // The network first: an asset is another one there.
+  const elsewhere = forOtherNetwork(rawNetwork(value), network)
+  if (elsewhere) return { ok: false, reason: elsewhere }
+
   // Check the asset before the full parse, so a link that is wrong only about
   // its asset is refused with that reason rather than the parser's terser one.
   const raw = rawAssetParams(value)

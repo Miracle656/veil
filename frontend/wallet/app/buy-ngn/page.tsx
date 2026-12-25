@@ -63,14 +63,18 @@ import {
 import {
   AutoConvertError,
   approveAutoConvert,
+  approvedFee,
+  autoConvertedIn,
   autoConvertToUsdc,
   markAutoConverted,
   quoteBuyInUsdc,
+  quoteConvertFee,
   shouldAutoConvert,
   type AutoConvertResult,
 } from '@/lib/nairaAutoConvert'
 import { horizonErrorMessage } from '@/lib/horizonError'
 import { requirePasskey } from '@/lib/passkeyAuth'
+import type { PlatformFee } from '@/lib/platformFee'
 import { UNCONFIRMED_MESSAGE, UnconfirmedTransactionError } from '@/lib/txUnconfirmed'
 
 type Step = 'amount' | 'pay' | 'done'
@@ -81,6 +85,8 @@ type Convert =
   | { state: 'done'; result: AutoConvertResult }
   | { state: 'failed'; reason: string }
   | { state: 'unconfirmed'; hash: string }
+  /** Sent when this page was open before. */
+  | { state: 'before'; hash: string }
 
 // What the person wants to hold. The naira service delivers XLM only, so
 // choosing USDC buys XLM and then offers the conversion (lib/nairaBuy.ts).
@@ -128,10 +134,18 @@ function BuyWithNairaPage() {
   // it is and falls back to the Convert button.
   useEffect(() => {
     if (step !== 'done' || !order || want !== 'usdc') return
-    if (convertStarted.current || !shouldAutoConvert(order.orderId)) return
+    if (convertStarted.current) return
+    const before = autoConvertedIn(order.orderId)
+    if (before) {
+      convertStarted.current = true
+      setConvert({ state: 'before', hash: before })
+      return
+    }
+    if (!shouldAutoConvert(order.orderId)) return
     convertStarted.current = true
     setConvert({ state: 'working' })
-    void autoConvertToUsdc(order.amountStableCoin)
+    const veilFee = approvedFee(order.orderId)
+    void autoConvertToUsdc(order.amountStableCoin, { veilFee, onSending: (hash) => markAutoConverted(order.orderId, hash) })
       .then((result) => {
         markAutoConverted(order.orderId, result.hash)
         setConvert({ state: 'done', result })
@@ -143,6 +157,8 @@ function BuyWithNairaPage() {
           setConvert({ state: 'unconfirmed', hash: err.hash })
           return
         }
+        // It did not go through, so the approval stands as it was.
+        if (autoConvertedIn(order.orderId)) approveAutoConvert(order.orderId, veilFee)
         const reason =
           err instanceof AutoConvertError
             ? err.message
@@ -260,15 +276,22 @@ function BuyWithNairaPage() {
   // the naira buys on the way. Asked a moment after they stop typing.
   const [usdcQuote, setUsdcQuote] = useState<number | null>(null)
   const [quoting, setQuoting] = useState(false)
+  /** Veil's own fee for that swap. It is on the screen before the passkey is asked for, and is the one that is taken. Undefined while it is asked for. */
+  const [veilFee, setVeilFee] = useState<PlatformFee | null | undefined>(null)
   useEffect(() => {
     setUsdcQuote(null)
+    setVeilFee(null)
     if (want !== 'usdc' || estimated === null) {
       setQuoting(false)
       return
     }
     let cancelled = false
     setQuoting(true)
+    setVeilFee(undefined)
     const timer = setTimeout(() => {
+      quoteConvertFee(estimated)
+        .then((fee) => !cancelled && setVeilFee(fee))
+        .catch(() => !cancelled && setVeilFee(null))
       quoteBuyInUsdc(estimated)
         .then((q) => !cancelled && setUsdcQuote(q))
         .catch(() => !cancelled && setUsdcQuote(null))
@@ -318,7 +341,7 @@ function BuyWithNairaPage() {
       )
       rememberOnrampOrder(created)
       rememberBuyWant(want)
-      if (approved) approveAutoConvert(created.orderId)
+      if (approved) approveAutoConvert(created.orderId, veilFee ?? null)
       setOrder(created)
       setStep('pay')
     } catch (err) {
@@ -330,7 +353,7 @@ function BuyWithNairaPage() {
     } finally {
       setBusy(false)
     }
-  }, [customerRef, deliveryAddress, amountNgn, coin, want])
+  }, [customerRef, deliveryAddress, amountNgn, coin, want, veilFee])
 
   if (mainnetOnly) {
     return (
@@ -431,6 +454,7 @@ function BuyWithNairaPage() {
                 You approve that now with your passkey. About {XLM_KEPT_BACK} XLM stays behind to
                 keep your account open and pay network fees. The USDC you end up with depends on
                 the price at that moment.
+                {veilFee && ` Veil's fee for the swap is ${veilFee.amount} ${veilFee.assetCode}.`}
               </p>
             )}
             {!deliveryAddress && (
@@ -448,7 +472,7 @@ function BuyWithNairaPage() {
             {error && <p className="text-[13px] text-[rgba(220,38,38,0.9)] mt-3">{error}</p>}
             <div className="mt-6">
               <PrimaryAction
-                disabled={busy || !(amountNgn > 0) || rate === null || !deliveryAddress}
+                disabled={busy || !(amountNgn > 0) || rate === null || !deliveryAddress || veilFee === undefined}
                 onClick={() => void createOrder()}
               >
                 {busy ? 'Creating order…' : 'Continue'}
@@ -545,6 +569,14 @@ function BuyWithNairaPage() {
                 <p className="mb-5"><TxLink hash={convert.hash} /></p>
                 <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
               </>
+            ) : want === 'usdc' && order && convert.state === 'before' ? (
+              <>
+                <p role="status" className="text-[13px] leading-relaxed text-muted mb-3">
+                  Your XLM was already sent to be swapped to USDC. The transaction says how it went.
+                </p>
+                <p className="mb-5"><TxLink hash={convert.hash} /></p>
+                <PrimaryAction onClick={() => router.push('/dashboard')}>Back to wallet</PrimaryAction>
+              </>
             ) : want === 'usdc' && order ? (
               <>
                 {convert.state === 'failed' && (
@@ -592,7 +624,7 @@ function Progress({
 }) {
   const paid = stage === 'received' || stage === 'done'
   const delivered = stage === 'done'
-  const steps: { label: string; state: 'done' | 'now' | 'todo' | 'stopped' | 'unknown' }[] = [
+  const steps: { label: string; state: 'done' | 'now' | 'todo' | 'stopped' | 'unknown' | 'sent' }[] = [
     {
       label: 'You send the naira',
       state: paid ? 'done' : stage === 'failed' || stage === 'expired' ? 'stopped' : 'now',
@@ -604,15 +636,16 @@ function Progress({
     steps.push({
       label: 'Swapped to USDC',
       state:
-        convert === 'done' ? 'done' : convert === 'working' ? 'now' : convert === 'failed' ? 'stopped' : convert === 'unconfirmed' ? 'unknown' : 'todo',
+        convert === 'done' ? 'done' : convert === 'working' ? 'now' : convert === 'failed' ? 'stopped' : convert === 'unconfirmed' ? 'unknown' : convert === 'before' ? 'sent' : 'todo',
     })
   }
-  const note = { done: ' · done', now: ' · in progress', stopped: ' · stopped', unknown: ' · not confirmed yet', todo: '' }
+  const note = { done: ' · done', now: ' · in progress', stopped: ' · stopped', unknown: ' · not confirmed yet', sent: ' · sent', todo: '' }
   const dot = {
     done: 'bg-gold',
     now: 'bg-gold animate-pulse',
     stopped: 'bg-[rgba(220,38,38,0.9)]',
     unknown: 'bg-gold',
+    sent: 'bg-gold',
     todo: 'bg-field',
   }
   return (

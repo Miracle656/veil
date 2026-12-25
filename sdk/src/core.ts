@@ -40,6 +40,7 @@ import {
     hexToUint8Array,
     computeWalletAddress,
 } from './utils';
+import { defaultPasskeyLabel } from './passkeyLabel';
 import { webAuthnProvider } from './webauthn';
 import { encodeApproveArgs } from './allowance';
 import { assertionPublicKeyCandidates } from './crypto/assertionKey';
@@ -111,6 +112,13 @@ export type WalletConfig = {
      * const config = { ..., storage: AsyncStorage };
      */
     storage?: StorageAdapter;
+    /**
+     * Where the other wallets of this device are kept, such as the one on the
+     * other network. Only read, for the passkey each opens with: register()
+     * names it to the authenticator too, which makes no new one where it
+     * already holds that one, as it opens a wallet here as well.
+     */
+    otherWallets?: readonly Pick<StorageAdapter, 'getItem'>[];
     /**
      * When true (default), transactions persisted in the offline outbox are
      * replayed automatically whenever the browser fires an `online` event.
@@ -645,7 +653,7 @@ const POLL_MAX_ATTEMPTS = 30;
 /** Storage key holding the roaming (cross-platform) credential as a portable signer. */
 const PORTABLE_SIGNER_KEY = 'invisible_wallet_portable_signer';
 
-/** Storage key holding this wallet's persisted WebAuthn user.id (hex-encoded). */
+/** Storage key holding the WebAuthn user.id of this wallet's passkey (hex-encoded). */
 const USER_ID_KEY = 'invisible_wallet_user_id';
 
 /**
@@ -773,53 +781,43 @@ function readPortableSigner(
 }
 
 /**
- * Resolve this wallet's WebAuthn user.id, generating and persisting a random
- * one on first use. Kept independent of any caller-supplied display name so
- * two different people who happen to choose the same username never collide
- * on the same authenticator.
+ * The WebAuthn user.id of a passkey that is about to be made: always a new
+ * random one. An authenticator keeps one resident passkey for each rp.id and
+ * user.id, so every passkey has its own number and stands beside those that are
+ * there. It says nothing about the wallet or the name that was given.
  */
-function resolveUserId(store: StorageAdapter): Uint8Array | Promise<Uint8Array> {
-    const mint = (): Uint8Array | Promise<Uint8Array> => {
-        const fresh = crypto.getRandomValues(new Uint8Array(16));
-        const written = store.setItem(USER_ID_KEY, bufferToHex(fresh));
-        return isThenable<void>(written) ? written.then(() => fresh) : fresh;
-    };
-    const existing = store.getItem(USER_ID_KEY);
-    if (isThenable<string | null>(existing)) {
-        return existing.then((value) => (value ? hexToUint8Array(value) : mint()));
-    }
-    return existing ? hexToUint8Array(existing) : mint();
-}
+const newUserId = (): Uint8Array => crypto.getRandomValues(new Uint8Array(16));
 
 /**
- * Credential ids already known for this wallet (its platform passkey and/or
- * portable signer), to pass as excludeCredentials on the next registration so
- * an authenticator that already holds one of them refuses the request rather
- * than silently replacing the existing resident credential.
+ * A passkey this device knows, to pass as excludeCredentials on the next
+ * registration, so that an authenticator that already holds it refuses.
  */
 type KnownCredential = { id: string; transports?: string[] };
 
-function buildKnownCredentials(
-    keyId: string | null,
-    portable: PortableSigner | null,
-): KnownCredential[] {
+/** Where a wallet keeps the passkey it opens with, and its roaming one. */
+const CREDENTIAL_KEYS = ['invisible_wallet_key_id', PORTABLE_SIGNER_KEY];
+
+function buildKnownCredentials(kept: (string | null)[]): KnownCredential[] {
     const known = new Map<string, string[] | undefined>();
-    if (keyId) known.set(keyId, undefined);
-    if (portable) known.set(portable.credentialId, portable.transports);
+    for (let i = 0; i < kept.length; i += CREDENTIAL_KEYS.length) {
+        const [keyId, portable] = kept.slice(i, i + CREDENTIAL_KEYS.length);
+        if (keyId) known.set(keyId, undefined);
+        const roaming = parsePortableSigner(portable);
+        // Of the wallets after the first, only the passkey they open with: with any
+        // other the caller could not go on, and would have no new one either.
+        if (roaming && (i === 0 || roaming.credentialId === keyId)) known.set(roaming.credentialId, roaming.transports);
+    }
     return Array.from(known, ([id, transports]) => ({ id, transports }));
 }
 
+/** The passkeys of the wallet in the first of `stores`, and those that open the others. Not a promise unless a store gave one: see isThenable. */
 function collectKnownCredentials(
-    store: StorageAdapter
+    ...stores: Pick<StorageAdapter, 'getItem'>[]
 ): KnownCredential[] | Promise<KnownCredential[]> {
-    const keyId = store.getItem('invisible_wallet_key_id');
-    const portable = readPortableSigner(store);
-    if (isThenable(keyId) || isThenable(portable)) {
-        return Promise.all([keyId, portable]).then(([k, p]) =>
-            buildKnownCredentials(k ?? null, p ?? null),
-        );
-    }
-    return buildKnownCredentials(keyId as string | null, portable as PortableSigner | null);
+    const kept: (string | null | Promise<string | null>)[] = stores.flatMap((store) => CREDENTIAL_KEYS.map((key) => store.getItem(key)));
+    return kept.some(isThenable)
+        ? Promise.all(kept).then(buildKnownCredentials)
+        : buildKnownCredentials(kept as (string | null)[]);
 }
 
 // ── Core ──────────────────────────────────────────────────────────────────────
@@ -983,22 +981,19 @@ export class InvisibleWalletCore {
         try {
             const challenge = crypto.getRandomValues(new Uint8Array(32));
             const normalizedUsername = username ? username.normalize('NFC') : undefined;
-            const name   = normalizedUsername || 'Veil User';
-            // Both of these stay synchronous on a localStorage-backed store, and
-            // are only awaited when the adapter genuinely returned a promise.
-            // An unconditional `await` here — even on an already-resolved value
-            // — is enough for Safari to drop the user activation and refuse the
-            // ceremony below. See isThenable.
-            const pendingUserId = resolveUserId(store);
-            const userId = isThenable<Uint8Array>(pendingUserId)
-                ? await pendingUserId
-                : pendingUserId;
+            const userId = newUserId();
+            const name   = normalizedUsername || defaultPasskeyLabel(userId);
 
             const resolvedRpId = this.resolveRpId();
 
-            // Guard against an authenticator silently replacing an existing
-            // resident credential for this wallet (matching rp.id + user.id).
-            const pendingKnown = collectKnownCredentials(store);
+            // An authenticator that already holds one of this device's passkeys
+            // refuses, so that nobody ends up with two by accident.
+            // This stays synchronous on a localStorage-backed store, and is only
+            // awaited when an adapter genuinely returned a promise. An
+            // unconditional `await` here — even on an already-resolved value —
+            // is enough for Safari to drop the user activation and refuse the
+            // ceremony below. See isThenable.
+            const pendingKnown = collectKnownCredentials(store, ...(this.config.otherWallets ?? []));
             const excludeCredentials = isThenable<KnownCredential[]>(pendingKnown)
                 ? await pendingKnown
                 : pendingKnown;
@@ -1039,6 +1034,7 @@ export class InvisibleWalletCore {
             await store.setItem('invisible_wallet_address',    walletAddress);
             await store.setItem('invisible_wallet_key_id',     credentialId);
             await store.setItem('invisible_wallet_public_key', publicKeyHex);
+            await store.setItem(USER_ID_KEY,                   bufferToHex(userId));
 
             if (isPortableSigner) {
                 // Persist the roaming credential under its own key so it is stored and
@@ -1759,16 +1755,15 @@ export class InvisibleWalletCore {
 
             // Exclude every credential this wallet already knows, so an
             // authenticator that holds one refuses instead of minting a duplicate.
+            // Those of the device's other wallets do not open this one, so they
+            // are not in the way of adding it here.
             const saved = await readAdditionalSigners(store);
             const excludeCredentials = [
                 ...(await collectKnownCredentials(this.store)),
                 ...saved.map((s) => ({ id: s.credentialId, transports: s.transports })),
             ];
 
-            // A FRESH user handle. The stored one belongs to the primary passkey,
-            // and a provider that already holds rp.id + user.id overwrites that
-            // credential on the authenticator — replacing the first device.
-            const userId = crypto.getRandomValues(new Uint8Array(16));
+            const userId = newUserId();
             const name = options?.username?.normalize('NFC') || 'Veil additional passkey';
 
             const created = await webAuthnProvider.create({
@@ -2023,7 +2018,6 @@ export class InvisibleWalletCore {
         username?: string,
         options?: RegisterOptions
     ): Promise<RotateSignerResult> => {
-        const { rpcUrl, networkPassphrase } = this.config;
         const store = this.store;
 
         this.setIsPending(true);
@@ -2040,11 +2034,13 @@ export class InvisibleWalletCore {
 
             // 1. Register a brand-new WebAuthn credential for the new device.
             //    Deliberately omits excludeCredentials: rotation's entire purpose
-            //    is to enrol a replacement credential for this wallet.
+            //    is to enrol a replacement credential for this wallet. It takes
+            //    the old one's place on the wallet, in step 2, and not on the
+            //    authenticator: the old one still has to approve that.
             const challenge = crypto.getRandomValues(new Uint8Array(32));
             const normalizedUsername = username ? username.normalize('NFC') : undefined;
-            const name   = normalizedUsername || 'Veil User';
-            const userId = await resolveUserId(store);
+            const userId = newUserId();
+            const name   = normalizedUsername || defaultPasskeyLabel(userId);
             const resolvedRpId = this.resolveRpId();
 
             const {
@@ -2082,54 +2078,17 @@ export class InvisibleWalletCore {
                 }
             }
 
-            // 2. Build the rotate_signer(old, new) call against the wallet contract.
-            const server = new SorobanRpc.Server(rpcUrl);
-            const walletContract = new Contract(address);
-            const sourceAccount = await server.getAccount(resolveSigner(signer).publicKey);
+            // 2. Put it in the old one's place on the wallet, which the CURRENT
+            //    passkey approves. That one is read from storage, so this must run
+            //    before the new credential is persisted below.
+            await this.submitReplaceSigner(signer, oldPublicKeyBytes, newPublicKeyBytes);
 
-            const tx = new TransactionBuilder(sourceAccount, {
-                fee: BASE_FEE,
-                networkPassphrase,
-            })
-                .addOperation(
-                    walletContract.call(
-                        'rotate_signer',
-                        nativeToScVal(oldPublicKeyBytes, { type: 'bytes' }),
-                        nativeToScVal(newPublicKeyBytes, { type: 'bytes' })
-                    )
-                )
-                .setTimeout(30)
-                .build();
-
-            const sim = await server.simulateTransaction(tx);
-            if (SorobanRpc.Api.isSimulationError(sim)) {
-                throw new Error(`Simulation failed: ${sim.error}`);
-            }
-
-            const assembled = assembleCall(tx, sim);
-
-            // 3. Authorize the rotation with the CURRENT passkey. signAuthEntry reads
-            //    the still-current credential from storage, so this must run before we
-            //    persist the new credential below.
-            await this.authorizeEntries(sim as SorobanRpc.Api.SimulateTransactionSuccessResponse, server, tx);
-
-            const submissionTx = await signForSubmission(assembled, signer, this.config);
-
-            const sendResult = await server.sendTransaction(submissionTx);
-            if (sendResult.status === 'ERROR') {
-                throw rejected(sendResult, submissionTx);
-            }
-
-            const txResult = await waitForTransaction(server, sendResult.hash);
-            if (txResult.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-                throw new Error(`Transaction failed with status: ${txResult.status}`);
-            }
-
-            // 4. Rotation confirmed on-chain — the new credential is now the active
+            // 3. Rotation confirmed on-chain — the new credential is now the active
             //    signer. Persist it; the wallet address is intentionally untouched.
             const newPublicKeyHex = bufferToHex(newPublicKeyBytes);
             await store.setItem('invisible_wallet_public_key', newPublicKeyHex);
             await store.setItem('invisible_wallet_key_id',     newCredentialId);
+            await store.setItem(USER_ID_KEY,                   bufferToHex(userId));
 
             const resolvedAttachment = authenticatorAttachment ?? options?.authenticatorAttachment;
             if (resolvedAttachment === 'cross-platform') {
@@ -2610,8 +2569,7 @@ export class InvisibleWalletCore {
                 if (!keyId) throw new Error('No passkey registered.');
                 const signed = await signMessage(
                     new TextEncoder().encode(message),
-                    this.signAuthEntry,
-                    keyId
+                    this.signAuthEntry
                 );
                 return JSON.stringify(signed);
             },

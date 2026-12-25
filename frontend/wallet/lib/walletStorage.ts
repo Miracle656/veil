@@ -91,6 +91,16 @@ export const walletSession = createNamespacedStorage('session')
  */
 export const spendingKeyKindSlot = () => `${namespaceKey('veil_signer_secret')}_mode`
 
+/** What lib/unconfirmed.ts keeps on this network. Its keys are named here again, so that this file stays without the Stellar SDK. */
+function forgetSent(): void {
+  try {
+    const ours = new RegExp(`^veil_(swap|airtime)_sent:${getNetworkName()}:`)
+    for (const key of Object.keys(localStorage)) if (ours.test(key)) localStorage.removeItem(key)
+  } catch {
+    // Blocked storage kept nothing.
+  }
+}
+
 /**
  * Remove the ACTIVE network's wallet identifiers only — the primitive behind
  * "Reset wallet". Because each key is namespaced, resetting one network cannot
@@ -103,6 +113,7 @@ export function clearActiveNetworkWallet(): void {
   forgetDeposits()
   forgetDepositsPaid()
   forgetAllUnfinished()
+  forgetSent()
   for (const key of WALLET_KEYS) {
     walletLocal.removeItem(key)
     walletSession.removeItem(key)
@@ -124,6 +135,7 @@ export function clearActiveNetworkWallet(): void {
 const PASSKEY_IDENTITY_KEYS = [
   'invisible_wallet_key_id',
   'invisible_wallet_public_key',
+  'invisible_wallet_user_id',
   'invisible_wallet_portable_signer',
 ] as const
 
@@ -153,6 +165,12 @@ const onTheOther = (key: string) =>
 /** Whether the other network has a wallet of its own in this browser. */
 export function hasWalletOnOther(): boolean {
   return onTheOther('invisible_wallet_key_id') !== null || onTheOther('invisible_wallet_address') !== null
+}
+
+/** Whether the other network's wallet in this browser opens with the passkey of this one. */
+export function otherOnThisPasskey(): boolean {
+  const keyId = walletLocal.getItem('invisible_wallet_key_id')
+  return keyId !== null && keyId !== NO_PASSKEY_ID && keyId === onTheOther('invisible_wallet_key_id')
 }
 
 /**

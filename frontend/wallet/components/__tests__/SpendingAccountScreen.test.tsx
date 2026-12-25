@@ -30,7 +30,7 @@ it('says a random key is random, whatever mode was pinned for both networks', as
   expect(container.textContent).toContain('Stored only on this device')
   expect(container.textContent).not.toMatch(/PRF \(raw\)|reproduces on a PRF-capable device/)
   // Breaks: it offers a button that answers that the passkey makes this key already.
-  expect(screen.queryByRole('button', { name: 'Try your passkey again' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Try your passkey again/ })).toBeNull()
 })
 
 it('offers the passkey for a random key that was the one pinned', async () => {
@@ -40,7 +40,7 @@ it('offers the passkey for a random key that was the one pinned', async () => {
   localStorage.setItem('veil_signer_secret', key.secret())
   render(<FeePayerSettingsPage />)
   await screen.findAllByText(key.publicKey())
-  screen.getByRole('button', { name: 'Try your passkey again' })
+  screen.getByRole('button', { name: /^Try your passkey again/ })
 })
 
 // Breaks: after the 12 words, with a random key that stayed, it offers a passkey this browser does not have.
@@ -54,5 +54,5 @@ it('does not offer the passkey to a wallet recovered from its 12 words', async (
   await screen.findAllByText(key.publicKey())
   expect(container.textContent).toContain('Stored only on this device')
   expect(container.textContent).not.toContain('Move this onto your passkey')
-  expect(screen.queryByRole('button', { name: 'Try your passkey again' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Try your passkey again/ })).toBeNull()
 })

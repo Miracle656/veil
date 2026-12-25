@@ -797,29 +797,20 @@ describe('useInvisibleWallet', () => {
       )
     })
 
-    it('registers a new credential, preserves the wallet address, and stores the new key', async () => {
+    // As for addSigner() below. The signed path, with real XDR, is covered in
+    // additionalSigners.test.ts.
+    it('refuses to submit rotate_signer when the simulation asks for no wallet authorisation, and keeps the key here', async () => {
       mockCredentialsCreate.mockResolvedValueOnce(makeMockRegistrationCredential())
 
       const { result } = renderHook(() => useInvisibleWallet(CONFIG))
       await act(async () => {}) // flush mount effect so the stored address is picked up
 
-      const signer = mockSigner('GUSER')
-
-      let rotateResult!: Awaited<ReturnType<typeof result.current.rotateSigner>>
       await act(async () => {
-        rotateResult = await result.current.rotateSigner(signer, 'new-device')
+        await expect(result.current.rotateSigner(mockSigner('GUSER'), 'new-device')).rejects.toThrow('did not ask for authorisation')
       })
-
-      // A brand-new WebAuthn credential was registered.
       expect(mockCredentialsCreate).toHaveBeenCalledTimes(1)
-      // The wallet address (and therefore balances) is unchanged.
-      expect(rotateResult.walletAddress).toBe('CEXISTING_WALLET')
       expect(result.current.address).toBe('CEXISTING_WALLET')
-      // A new 65-byte uncompressed P-256 key was produced.
-      expect(rotateResult.newPublicKeyBytes).toHaveLength(65)
-      // Storage now holds the new public key, not the old one.
-      expect(localStorage.getItem('invisible_wallet_public_key')).not.toBe('aabbcc')
-      expect(result.current.error).toBeNull()
+      expect(localStorage.getItem('invisible_wallet_public_key')).toBe('aabbcc')
     })
 
     it('throws when there is no existing public key in storage', async () => {

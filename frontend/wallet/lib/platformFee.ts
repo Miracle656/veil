@@ -1,5 +1,6 @@
 import { getNetworkName } from './network'
 import { WRAITH_DIRECT_URL, wraithBase, wraithReady } from './wraithBase'
+import { USDC_MAINNET_ISSUER } from './assets'
 /**
  * The Veil fee: what we charge, and where it goes.
  *
@@ -29,7 +30,8 @@ import { WRAITH_DIRECT_URL, wraithBase, wraithReady } from './wraithBase'
  *
  * A number compiled into a deployment can only be changed by rebuilding.
  * Waiving the fee, running a promotion or fixing a mistake is one environment
- * variable instead.
+ * variable instead, within the limits below: what Veil says it charges is in the
+ * code, so a higher fee needs a new release of the wallet.
  *
  * ## Why every failure means no fee
  *
@@ -53,30 +55,52 @@ export interface PlatformFee {
   destination: string
 }
 
-/** A classic `G…` account. A contract cannot be paid by a classic payment. */
-function isClassicAddress(value: unknown): value is string {
-  return typeof value === 'string' && /^G[A-Z2-7]{55}$/.test(value)
+/** Veil's own account, the one place a fee goes. */
+export const VEIL_FEE_ACCOUNT = 'GB3JS2AJZ3FKIGVOOPXDEYYR3XOHQA474WGCYAMNFSGX6OW5HGWCKUZW'
+
+/** The most Veil charges: half a percent of what is sent, but at least `least` and never above `most`. In smallest units (7 decimals). */
+const LIMITS = new Map<string, { issuer: string | null; least: bigint; most: bigint }>([
+  ['XLM', { issuer: null, least: 1_500_000n, most: 350_000_000n }],
+  ['USDC', { issuer: USDC_MAINNET_ISSUER, least: 200_000n, most: 50_000_000n }],
+])
+
+const unitsOf = (amount: string): bigint => {
+  const [whole, part = ''] = amount.split('.')
+  return BigInt(whole) * 10_000_000n + BigInt(part.padEnd(7, '0'))
 }
 
-function parseFee(raw: unknown, destination: string): PlatformFee | null {
+/** The most that is charged for sending `amount`, in smallest units. */
+function mostFor({ least, most }: { least: bigint; most: bigint }, amount: number | undefined): bigint {
+  const sent = amount !== undefined && Number.isFinite(amount) && amount > 0 ? BigInt(Math.round(amount * 10_000_000)) : 0n
+  const share = sent / 200n + 1n
+  return share < least ? least : share > most ? most : share
+}
+
+/**
+ * `raw` as a fee for sending that much (`sending`), or null when it is not one: another coin, more
+ * than Veil charges, or for anybody but Veil. What was written down is read this way too.
+ */
+export function readFee(raw: unknown, sending?: number): PlatformFee | null {
   if (!raw || typeof raw !== 'object') return null
   const data = raw as Record<string, unknown>
 
   const amount = typeof data['amount'] === 'string' ? data['amount'].trim() : ''
   const assetCode = typeof data['assetCode'] === 'string' ? data['assetCode'].trim() : ''
-  const issuer = data['assetIssuer']
 
   // Checked here as well as on the server. The client builds the transaction,
   // so it is the last place that can refuse to send a payment it cannot
   // describe — and it should not have to assume the server got it right.
   if (!/^\d+(\.\d{1,7})?$/.test(amount) || Number(amount) <= 0) return null
-  if (!assetCode || assetCode.length > 12) return null
+  const limits = LIMITS.get(assetCode)
+  if (!limits) return null
 
-  // XLM carries no issuer; everything else must have a real one.
-  const assetIssuer = assetCode === 'XLM' ? null : issuer
-  if (assetCode !== 'XLM' && !isClassicAddress(assetIssuer)) return null
+  // XLM carries no issuer; USDC is Circle's own and no other.
+  const { issuer } = limits
+  if ((data['assetIssuer'] ?? null) !== issuer) return null
+  if (data['destination'] !== VEIL_FEE_ACCOUNT) return null
+  if (unitsOf(amount) > mostFor(limits, sending)) return null
 
-  return { amount, assetCode, assetIssuer: assetIssuer as string | null, destination }
+  return { amount, assetCode, assetIssuer: issuer, destination: VEIL_FEE_ACCOUNT }
 }
 
 /**
@@ -96,7 +120,7 @@ function parseFee(raw: unknown, destination: string): PlatformFee | null {
  * regressive and the numbers were stark: 0.1 USDC is 10% of a 1 USDC send and
  * 0.01% of a 1,000 one, so the people being onboarded with a thousand naira
  * paid the heaviest rate. The policy — flat, percent, floor, cap — lives
- * entirely on the server, so changing it again needs no new client.
+ * on the server, so changing it within the limits above needs no new client.
  *
  * Omitting `amount` asks for the floor, which is what this did before it could
  * say what was being sent.
@@ -125,10 +149,7 @@ export async function fetchPlatformFee(assetCode: string, amount?: number): Prom
     const entry = (fees as Record<string, unknown>)[assetCode]
     if (!entry) return null
 
-    const destination = (entry as Record<string, unknown>)['destination']
-    if (!isClassicAddress(destination)) return null
-
-    const fee = parseFee(entry, destination)
+    const fee = readFee(entry, amount)
     // The asset we asked about must be the asset we were handed.
     return fee && fee.assetCode === assetCode ? fee : null
   } catch {
