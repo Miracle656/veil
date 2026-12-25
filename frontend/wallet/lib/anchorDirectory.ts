@@ -12,6 +12,8 @@ import {
   WebAuth,
 } from '@stellar/stellar-sdk'
 
+import { fetchStellarToml, StellarTomlError } from './stellarToml'
+
 // ── Verified Asset Registry (Pinning Known Assets) ────────────────────────────
 
 export interface VerifiedAsset {
@@ -382,19 +384,17 @@ export async function fetchAnchorToml(
     throw new Error('Domain cannot be empty')
   }
 
-  const url = `https://${cleanDomain}/.well-known/stellar.toml`
-  let res: Response
+  // Through the wallet's own /api/toml: the domain is user-typed, so it is
+  // not (and must not be) in connect-src (#971).
+  let text: string
   try {
-    res = await fetchFn(url, { signal: AbortSignal.timeout(10_000) })
+    text = await fetchStellarToml(cleanDomain, fetchFn, AbortSignal.timeout(10_000))
   } catch (err) {
+    if (err instanceof StellarTomlError) {
+      throw new Error(`Could not fetch stellar.toml from ${cleanDomain} (HTTP ${err.status})`)
+    }
     throw new Error(`Could not fetch stellar.toml from ${cleanDomain}: ${(err as Error).message}`)
   }
-
-  if (!res.ok) {
-    throw new Error(`Could not fetch stellar.toml from ${cleanDomain} (HTTP ${res.status})`)
-  }
-
-  const text = await res.text()
   return parseAnchorToml(text, cleanDomain)
 }
 

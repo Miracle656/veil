@@ -20,6 +20,7 @@ import {
 import { derToRawSignature, hexToUint8Array } from '@veil/utils'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 import { getNetwork } from '@/lib/network'
+import { fetchStellarToml, StellarTomlError } from '@/lib/stellarToml'
 
 // ── Anchor config ─────────────────────────────────────────────────────────────
 
@@ -40,14 +41,17 @@ export interface AnchorInfo {
 // ── TOML discovery ────────────────────────────────────────────────────────────
 
 export async function discoverAnchorInfo(anchorDomain: string): Promise<AnchorInfo> {
-  const res = await fetch(`https://${anchorDomain}/.well-known/stellar.toml`, {
-    signal: AbortSignal.timeout(10_000),
-  })
-  if (!res.ok) {
-    throw new Error(`Could not fetch stellar.toml from ${anchorDomain} (HTTP ${res.status})`)
+  // Read through the wallet's own /api/toml: the anchor's domain is not in
+  // connect-src, and must not be (#971).
+  let text: string
+  try {
+    text = await fetchStellarToml(anchorDomain, fetch, AbortSignal.timeout(10_000))
+  } catch (err) {
+    if (err instanceof StellarTomlError) {
+      throw new Error(`Could not fetch stellar.toml from ${anchorDomain} (HTTP ${err.status})`)
+    }
+    throw err
   }
-
-  const text = await res.text()
 
   const transferMatch = text.match(/TRANSFER_SERVER_SEP0024\s*=\s*"([^"]+)"/)
   if (!transferMatch) {
