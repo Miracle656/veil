@@ -108,6 +108,50 @@ describe('mapHorizonOpToEvent', () => {
     expect(event!.counterparty).toBe('Stellar DEX')
   })
 
+  it('maps path_payment_strict_receive to path_payment with source and dest fields', () => {
+    const event = mapHorizonOpToEvent(
+      makeOp({
+        paging_token: 'pt-7',
+        type: 'path_payment_strict_receive',
+        source_asset_type: 'credit_alphanum4',
+        source_asset_code: 'USDC',
+        source_amount: '5.1000000',
+        asset_type: 'native',
+        amount: '40.0000000',
+      }),
+      ACCOUNT_ID,
+    )
+    // The whole event, so the two kinds cannot drift apart.
+    expect(event).toEqual({
+      id: 'pt-7',
+      type: 'path_payment',
+      amount: '5.1000000',
+      asset: 'USDC',
+      destAmount: '40.0000000',
+      destAsset: 'XLM',
+      counterparty: 'Stellar DEX',
+      timestamp: 1704067200,
+      hash: 'abc123',
+    })
+  })
+
+  it('gives both kinds of path payment the same output', () => {
+    const fields = {
+      source_asset_type: 'native',
+      source_amount: '5.0000000',
+      asset_type: 'credit_alphanum4',
+      asset_code: 'USDC',
+      amount: '4.9000000',
+    }
+    const send = mapHorizonOpToEvent(makeOp({ type: 'path_payment_strict_send', ...fields }), ACCOUNT_ID)
+    const receive = mapHorizonOpToEvent(
+      makeOp({ type: 'path_payment_strict_receive', ...fields }),
+      ACCOUNT_ID,
+    )
+    expect(receive).not.toBeNull()
+    expect(receive).toEqual(send)
+  })
+
   it('returns null for op types that are not tracked', () => {
     expect(mapHorizonOpToEvent(makeOp({ type: 'manage_buy_offer' }), ACCOUNT_ID)).toBeNull()
     expect(mapHorizonOpToEvent(makeOp({ type: 'set_options' }), ACCOUNT_ID)).toBeNull()
@@ -188,6 +232,41 @@ describe('createActivityFeed', () => {
 
     expect(onEvent).toHaveBeenCalledTimes(1)
     expect(onEvent.mock.calls[0][0].type).toBe('payment_received')
+
+    feed.stop()
+  })
+
+  it('reports a path_payment_strict_receive operation from the stream', () => {
+    const onEvent = jest.fn()
+    const feed = createActivityFeed({
+      accountId: ACCOUNT_ID,
+      horizonUrl: 'https://horizon-testnet.stellar.org',
+      onEvent,
+    })
+
+    capturedCallbacks.onmessage!(
+      makeOp({
+        paging_token: 'pt-9',
+        type: 'path_payment_strict_receive',
+        from: 'GBBB',
+        to: ACCOUNT_ID,
+        source_asset_type: 'native',
+        source_amount: '12.3456789',
+        asset_type: 'credit_alphanum4',
+        asset_code: 'USDC',
+        amount: '1.5000000',
+      }),
+    )
+
+    expect(onEvent).toHaveBeenCalledTimes(1)
+    expect(onEvent.mock.calls[0][0]).toMatchObject({
+      id: 'pt-9',
+      type: 'path_payment',
+      amount: '12.3456789',
+      asset: 'XLM',
+      destAmount: '1.5000000',
+      destAsset: 'USDC',
+    })
 
     feed.stop()
   })
