@@ -6,6 +6,7 @@ import {
   TRUSTLINE_RESERVE_COST_XLM,
   TRUSTLINE_RESERVE_EXPLANATION,
 } from '../reserves';
+import type { HorizonAccountLike } from '../reserves';
 
 describe('Account Reserve Calculation & Explanation (Issue #824)', () => {
   it('correctly calculates reserve for an account with zero trustlines/subentries', () => {
@@ -128,5 +129,118 @@ describe('calculateSpendableAfterTrustline', () => {
     const impact = calculateSpendableAfterTrustline('not-a-number', 1);
     expect(impact.currentSpendable).toBe(0);
     expect(impact.canAfford).toBe(false);
+  });
+});
+
+describe('sponsored reserves (Issue #1675)', () => {
+  const xlm = (balance: string, extra: Record<string, string> = {}) => [
+    { asset_type: 'native', balance, ...extra },
+  ];
+
+  it('gives a sponsored account its whole balance: 1 XLM, one trustline, three sponsored entries', () => {
+    const account: HorizonAccountLike = {
+      subentry_count: 1,
+      num_sponsored: 3,
+      balances: xlm('1.0000000'),
+    };
+
+    expect(spendableNativeXlm(account)).toBe('1.0000000');
+
+    const reserve = calculateAccountReserve(account);
+    expect(reserve.totalReserve).toBe(0);
+    expect(reserve.spendable).toBe('1.0000000');
+    // The parts are unchanged: they describe the account, not who pays.
+    expect(reserve.subentries).toBe(1);
+    expect(reserve.baseAccountReserve).toBe(1.0);
+    expect(reserve.subentryReserve).toBe(0.5);
+    expect(reserve.reason).toBe(
+      '0.0 XLM locked: 1.0 XLM account base reserve + 0.5 XLM for 1 trustline/subentry, less 1.5 XLM for 3 entries whose reserve a sponsor pays. A sponsor holds that part of the reserve, so it is not taken from this balance.',
+    );
+    expect(reserve.reason).not.toContain('1.5 XLM locked');
+  });
+
+  it('lowers the spendable amount by 1 XLM when the account sponsors two entries', () => {
+    const plain: HorizonAccountLike = { subentry_count: 1, balances: xlm('10.0000000') };
+    const sponsor: HorizonAccountLike = { ...plain, num_sponsoring: 2 };
+
+    expect(spendableNativeXlm(plain)).toBe('8.5000000');
+    expect(spendableNativeXlm(sponsor)).toBe('7.5000000');
+
+    const reserve = calculateAccountReserve(sponsor);
+    expect(reserve.totalReserve).toBe(2.5);
+    expect(reserve.reason).toBe(
+      '2.5 XLM locked: 1.0 XLM account base reserve + 0.5 XLM for 1 trustline/subentry + 1.0 XLM for 2 entries this account sponsors for other accounts.',
+    );
+  });
+
+  it('handles an account that both sponsors and is sponsored', () => {
+    const account: HorizonAccountLike = {
+      subentry_count: 4,
+      num_sponsoring: 1,
+      num_sponsored: 2,
+      balances: xlm('10.0000000'),
+    };
+    // (2 + 4 + 1 - 2) * 0.5 = 2.5
+    expect(spendableNativeXlm(account)).toBe('7.5000000');
+    const reserve = calculateAccountReserve(account);
+    expect(reserve.totalReserve).toBe(2.5);
+    expect(reserve.reason).toBe(
+      '2.5 XLM locked: 1.0 XLM account base reserve + 2.0 XLM for 4 trustlines/subentries + 0.5 XLM for 1 entry this account sponsors for other accounts, less 1.0 XLM for 2 entries whose reserve a sponsor pays. A sponsor holds that part of the reserve, so it is not taken from this balance.',
+    );
+  });
+
+  it('never lets the reserve go below zero', () => {
+    const account: HorizonAccountLike = {
+      subentry_count: 0,
+      num_sponsored: 10,
+      balances: xlm('3.0000000'),
+    };
+    expect(spendableNativeXlm(account)).toBe('3.0000000');
+    expect(calculateAccountReserve(account).totalReserve).toBe(0);
+  });
+
+  it('still takes selling liabilities from a sponsored account', () => {
+    const account: HorizonAccountLike = {
+      subentry_count: 1,
+      num_sponsored: 3,
+      balances: xlm('1.0000000', { selling_liabilities: '0.2500000' }),
+    };
+    expect(spendableNativeXlm(account)).toBe('0.7500000');
+  });
+
+  it('treats missing, zero and unusable sponsorship counts as no sponsorship', () => {
+    const base: HorizonAccountLike = { subentry_count: 3, balances: xlm('10.0000000') };
+    const expected = calculateAccountReserve(base);
+    expect(expected.totalReserve).toBe(2.5);
+
+    for (const extra of [
+      { num_sponsoring: 0, num_sponsored: 0 },
+      { num_sponsoring: undefined, num_sponsored: undefined },
+      { num_sponsoring: Number.NaN, num_sponsored: -4 },
+    ]) {
+      const reserve = calculateAccountReserve({ ...base, ...extra });
+      expect(reserve).toEqual(expected);
+      expect(spendableNativeXlm({ ...base, ...extra })).toBe('7.5000000');
+    }
+    // The wording for an account without sponsorship is exactly what it was.
+    expect(expected.reason).toBe(
+      '2.5 XLM locked: 1.0 XLM account base reserve + 1.5 XLM for 3 trustlines/subentries (locked, not spent — released if removed).',
+    );
+  });
+
+  it('accepts the counts as Horizon sends them, alongside the other account fields', () => {
+    // The shape of a real Horizon account response for an account Veil sponsored.
+    const fromHorizon = {
+      id: 'GABC',
+      sequence: '123',
+      subentry_count: 1,
+      num_sponsoring: 0,
+      num_sponsored: 3,
+      balances: [
+        { asset_type: 'credit_alphanum4', asset_code: 'USDC', balance: '5.0000000' },
+        { asset_type: 'native', balance: '1.0000000', selling_liabilities: '0.0000000' },
+      ],
+    };
+    expect(spendableNativeXlm(fromHorizon)).toBe('1.0000000');
   });
 });
