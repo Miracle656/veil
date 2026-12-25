@@ -6,7 +6,7 @@
  * a `main` whose `returnTo` handling is the raw param. `inAppPath` is the
  * whole of that handling: the param arrives from navigation, which a deep
  * link controls, so whatever it accepts is where a verified person is sent
- * next. These are the shapes it has to refuse, and the five it has to allow.
+ * next. These are the shapes it has to refuse, and the six it has to allow.
  *
  * The screen module is imported for the one helper, so its rendering
  * dependencies are mocked away — the same treatment the other screen suites
@@ -52,10 +52,10 @@ jest.mock('../lib/onramp', () => ({
 }));
 
 describe('inAppPath', () => {
-  // The five rails that push `/verify`, each passing its own path as a
-  // literal. These are the only values a real sender can produce.
-  it.each(['/airtime', '/betting', '/buy-ngn', '/cabletv', '/electricity'])(
-    'accepts %s, a rail that sends people to /verify',
+  // The five rails and the names screen push `/verify`, each passing its
+  // own path as a literal. These are the only values a real sender can produce.
+  it.each(['/airtime', '/betting', '/buy-ngn', '/cabletv', '/electricity', '/names'])(
+    'accepts %s, a screen that sends people to /verify',
     (path) => {
       expect(inAppPath(path)).toBe(path);
     },
