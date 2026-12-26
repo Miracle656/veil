@@ -89,6 +89,28 @@ shared store, not in this route** — `app/activity` is a consumer, not a data
 source, and duplicating a fetch here would just double the request load
 without changing what's shown.
 
+## Deposit Addresses
+
+`app/receive/addresses` gives each customer or invoice an address of its own.
+All of them pay the same wallet, and the wallet says which one was paid.
+`app/pay/[address]` is the public page behind each pay link. Both work on
+testnet and on mainnet, and `lib/depositsOpen.ts` is the one line that decides
+that.
+
+- **On mainnet every address starts with M**: the spending account and a number.
+  The money can be used at once. The account must be on Stellar, and must have a
+  trustline for USDC or EURC to be paid in them.
+- **On testnet most start with W**, on the wallet's own contract.
+  `lib/depositKind.ts` picks the kind.
+- **The names are kept in one browser alone**, and can be saved to a file. The
+  money does not depend on them.
+- **A payer's wallet has to keep the number.** If it leaves it out, the money
+  still arrives, without a name.
+- **Veil's own Send pays a link at most 10 XLM, USDC or EURC at a time** on
+  mainnet for now.
+
+See [Deposit addresses](https://github.com/Miracle656/veil/blob/main/docs/DEPOSIT_ADDRESSES.md).
+
 ## Earn (Blend Pools)
 
 `app/earn` shows what the spending account has lent to

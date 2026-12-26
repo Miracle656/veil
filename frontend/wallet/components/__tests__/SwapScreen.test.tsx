@@ -121,3 +121,17 @@ it('can be reviewed again, at a new price, after it was refused', async () => {
   expect(amount()).toBe('10')
   expect(horizon.strictSendPaths.mock.calls.length).toBe(asked + 1)
 })
+
+it.each([
+  ['', 'Stellar’s own exchange'],
+  ['Soroswap could not be reached.', 'Stellar’s own exchange. Soroswap could not be reached.'],
+])('names Stellar’s own exchange as the route, and what is worth knowing of it: "%s"', async (reason, said) => {
+  mockQuote.mockResolvedValue({ ok: false, kind: 'unavailable', reason })
+  render(<SwapPage />)
+  await waitFor(() => expect(button(/^Review/).disabled).toBe(false), { timeout: 3_000 })
+  expect(screen.getByText(said)).toBeTruthy()
+  fireEvent.click(button(/^Review/))
+  expect(await screen.findByText('Receive (est.)')).toBeTruthy()
+  expect(screen.getByText(said)).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/SDEX|configured|build/)
+})

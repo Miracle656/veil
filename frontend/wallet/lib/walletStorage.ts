@@ -101,6 +101,13 @@ function forgetSent(): void {
   }
 }
 
+/** The orders in naira that this browser made (lib/nairaOrders.ts). They are made on mainnet only. */
+export const NAIRA_ORDERS_KEY = 'veil_naira_orders'
+/** The airtime that it bought (lib/billOrders.ts). On mainnet only too. */
+export const BILL_ORDERS_KEY = 'veil_bill_orders'
+/** The purchase that Buy with naira shows (lib/ngn.ts). Its coins go to the account that made it. */
+export const BUY_ORDER_KEY = 'veil_ngn_active_order'
+
 /**
  * Remove the ACTIVE network's wallet identifiers only — the primitive behind
  * "Reset wallet". Because each key is namespaced, resetting one network cannot
@@ -114,6 +121,7 @@ export function clearActiveNetworkWallet(): void {
   forgetDepositsPaid()
   forgetAllUnfinished()
   forgetSent()
+  if (getNetworkName() === 'mainnet') for (const key of [NAIRA_ORDERS_KEY, BILL_ORDERS_KEY, BUY_ORDER_KEY]) walletLocal.removeItem(key)
   for (const key of WALLET_KEYS) {
     walletLocal.removeItem(key)
     walletSession.removeItem(key)

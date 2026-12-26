@@ -12,23 +12,22 @@
  *    address. A reservation failure costs nothing.
  * 2. The user signs with their passkey to send crypto from the wallet. The
  *    platform fee is applied through the same spend path as other wallet flows.
- * 3. Bounded wait with visible poll errors: The screen never waits indefinitely
- *    and poll errors are retried visibly before moving to unconfirmed, never
- *    saying a purchase failed when the money already left.
+ * 3. A paid order is told as it stands (lib/nairaOrderState.ts) and asked about
+ *    until the airtime was sent or the money is back. It is there again when the
+ *    page is opened later. What nobody confirmed is not promised.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Keypair } from '@stellar/stellar-sdk'
 
 import { AccentCard, Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { Support } from '@/components/naira/Support'
 import { previewBillSpendFee, sendBillPayment } from '@/lib/billSpend'
 import { AIRTIME_CAMPAIGN, isAirtimeFeeFree } from '@/lib/festive'
 import { isPasskeyCancellation } from '@/lib/passkeyOutcome'
+import { isPurchaseOver, plainOrderStatus, purchaseStand, type PurchaseStand } from '@/lib/nairaOrderState'
 import {
-  BillPoller,
-  MAX_CONSECUTIVE_POLL_ERRORS,
-} from '@/lib/billPolling'
-import {
+  getBillStatus,
   getCustomerRef,
   getCustomerStatus,
   getOnrampRate,
@@ -42,12 +41,16 @@ import {
 import type { PlatformFee } from '@/lib/platformFee'
 import { inclusionFee } from '@/lib/fees'
 import { getNetworkName } from '@/lib/network'
-import { ORDER_IN_DOUBT, forgetTrade, keepTrade, sentTrade, tradeOutcome } from '@/lib/unconfirmed'
+import { ORDER_IN_DOUBT, forgetTrade, keepTrade, sentTrade, tradeOutcome, type SentTrade } from '@/lib/unconfirmed'
 import { formatUnits } from '@/lib/yield/units'
 import { validateIdentifierBeforeConfirm } from '@/lib/billCategories'
 import { detectNetwork, MOBILE_NETWORKS } from '@/lib/nigerianNetworks'
 import {
+  forgetBillOrder,
+  getBillOrder,
   getBillOrders,
+  isBillOrderAsked,
+  noteBillPaid,
   recheckPendingBillOrders,
   saveBillOrder,
   updateBillOrderStatus,
@@ -59,7 +62,16 @@ import { TxLink } from '@/components/ui/Job'
 import { onceOnNetwork } from '@/components/defi/OnNetwork'
 import { walletLocal, walletSession } from '@/lib/walletStorage'
 
-type Step = 'form' | 'confirm' | 'paying' | 'done' | 'failed' | 'unconfirmed'
+/** `open`: a paid order that is asked about. `over`: it is known how it ended. */
+type Step = 'form' | 'confirm' | 'paying' | 'open' | 'over'
+
+const POLL_MS = 10_000
+/** So many questions without an answer before the page says so. It goes on asking. */
+const SILENT_AFTER = 3
+/** How often a payment that nobody confirmed is looked up. */
+const LOOK_UP_EVERY_MS = 4_000
+/** An order that goes on this long is no longer opened by itself. It stays in the list. */
+const OPENED_BY_ITSELF_MS = 86_400_000
 
 const LAST_ONE_PAID =
   'The payment for your last top-up went through, so nothing more was paid now. See what became of it under Recent purchases, then buy again if you still want to.'
@@ -70,6 +82,31 @@ const NETWORKS = MOBILE_NETWORKS
 
 function naira(n: number): string {
   return `₦${n.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`
+}
+
+/** What is paid, rounded up and never down. */
+function price(amount: number, coin: string): string {
+  const digits = coin === 'xlm' ? 4 : 2
+  return `${(Math.ceil(Number((amount * 10 ** digits).toFixed(4))) / 10 ** digits).toFixed(digits)} ${coin.toUpperCase()}`
+}
+
+/** How a paid order is told: the same words as in the app. What has only begun is told as begun, and no time is promised. */
+function tell(stand: PurchaseStand, code: string): { heading: string; words: string; meanwhile: string } {
+  const activity = 'You can close this page. Activity shows how it stands, under “In naira”'
+  switch (stand) {
+    case 'returning':
+      return { heading: 'On its way back', words: `Your ${code} is being sent back.`, meanwhile: `${activity}, and the ${code} when it is back.` }
+    case 'cancelling':
+      return { heading: 'Being cancelled', words: `The order is being cancelled. Your ${code} is not back yet.`, meanwhile: `${activity}, and the ${code} when it is back.` }
+    case 'failed':
+      return { heading: 'The top-up failed', words: `Your ${code} was sent. Veil does not know yet what became of it, and keeps asking.`, meanwhile: `${activity}.` }
+    default:
+      return {
+        heading: 'On its way',
+        words: stand === 'waiting' ? `Your ${code} is sent. The airtime comes next.` : 'It is under way.',
+        meanwhile: `You can close this page. It goes on by itself, and Activity shows how it stands, under “In naira”. If it takes long, look first at that phone: the airtime may be there already. Do not pay again.`,
+      }
+  }
 }
 
 /** What it draws depends on the network, which the server cannot know. */
@@ -101,10 +138,11 @@ function BillsPage() {
   const [feePayerAddress, setFeePayerAddress] = useState<string | null>(null)
   const [mismatch, setMismatch] = useState(false)
 
-  const [orderId, setOrderId] = useState<string | null>(null)
-  const [payHash, setPayHash] = useState<string | null>(null)
-  /** The payment was sent, and the network has not said whether it went through. */
-  const [payUnconfirmed, setPayUnconfirmed] = useState(false)
+  /** The order that is paid, as this browser keeps it. */
+  const [order, setOrder] = useState<PersistedBillOrder | null>(null)
+  /** Its payment was sent, and the network has not said whether it went through. */
+  const [doubt, setDoubt] = useState<SentTrade | null>(null)
+  const [silent, setSilent] = useState(false)
   /** Undefined while it is asked for. */
   const [veilFee, setVeilFee] = useState<PlatformFee | null | undefined>()
   // December: Veil's own fee on airtime is waived. Read after the page loads,
@@ -112,18 +150,9 @@ function BillsPage() {
   // the visit so the preview and the payment are told the same thing.
   const [feeFree, setFeeFree] = useState(false)
   useEffect(() => setFeeFree(isAirtimeFeeFree()), [])
-  const [spent, setSpent] = useState<number | null>(null)
   const [waitingForPasskey, setWaitingForPasskey] = useState(false)
-  const [prepaidToken, setPrepaidToken] = useState<string | null>(null)
   const [tokenCopied, setTokenCopied] = useState(false)
   const [recentOrders, setRecentOrders] = useState<PersistedBillOrder[]>([])
-
-  // Status polling state
-  const [pollErrorCount, setPollErrorCount] = useState(0)
-  const [unconfirmedReason, setUnconfirmedReason] = useState<'error' | 'timeout' | null>(null)
-  const [isRechecking, setIsRechecking] = useState(false)
-
-  const pollerRef = useRef<BillPoller | null>(null)
 
   const refreshOrders = useCallback(() => {
     try {
@@ -224,15 +253,109 @@ function BillsPage() {
     }
   }, [step, cost, coin, feePayerAddress, feeFree])
 
-  // Stop polling on unmount
+  /** Shows an order that is paid, or may be. */
+  const show = useCallback((kept: PersistedBillOrder, inDoubt: SentTrade | null = null) => {
+    setError(null)
+    setSilent(false)
+    setTokenCopied(false)
+    setOrder(kept)
+    setDoubt(inDoubt)
+    setStep(!inDoubt && isPurchaseOver(purchaseStand(kept.status), true) ? 'over' : 'open')
+  }, [])
+
+  // One that is under way is there again when the page is opened, in the place of a blank form.
   useEffect(() => {
-    return () => {
-      if (pollerRef.current) {
-        pollerRef.current.stop()
-        pollerRef.current = null
+    if (mainnetOnly || !feePayerAddress) return
+    const sent = sentTrade(getNetworkName(), feePayerAddress, 'airtime')
+    const unsure = sent && getBillOrder(sent.what)
+    if (unsure) return show(unsure, sent)
+    const goesOn = getBillOrders().find((one) =>
+      one.category === 'airtime' && one.txHash && isBillOrderAsked(one) && purchaseStand(one.status) !== 'failed' && Date.now() - one.time < OPENED_BY_ITSELF_MS)
+    if (goesOn) show(goesOn)
+  }, [mainnetOnly, feePayerAddress, show])
+
+  // Asked until the airtime was sent or the money is back.
+  const openId = step === 'open' ? order?.orderId : undefined
+  const askedAs = order?.customerRef
+  useEffect(() => {
+    if (!openId || !askedAs) return
+    let here = true
+    let unanswered = 0
+    const ask = async () => {
+      try {
+        const { status, token, prepaidToken } = await getBillStatus(askedAs, openId)
+        if (!here) return
+        unanswered = 0
+        setSilent(false)
+        // An answer without a word says nothing: the last one stays.
+        if (!status) return
+        const kept = updateBillOrderStatus(openId, status, token ?? prepaidToken)
+        setOrder((one) => one && { ...one, status, token: kept?.token ?? token ?? prepaidToken ?? one.token })
+        refreshOrders()
+      } catch {
+        unanswered += 1
+        if (here && unanswered >= SILENT_AFTER) setSilent(true)
       }
     }
-  }, [])
+    void ask()
+    const timer = setInterval(() => void ask(), POLL_MS)
+    return () => {
+      here = false
+      clearInterval(timer)
+    }
+  }, [openId, askedAs, refreshOrders])
+
+  // It was sent, or it came back: then its payment went through as well, whatever the network has said so far.
+  const ended = step === 'open' && order !== null && isPurchaseOver(purchaseStand(order.status), true)
+  useEffect(() => {
+    if (!ended) return
+    if (doubt && feePayerAddress) forgetTrade(getNetworkName(), feePayerAddress, doubt.hash, 'airtime')
+    setDoubt(null)
+    setStep('over')
+  }, [ended, doubt, feePayerAddress])
+
+  // A payment that nobody confirmed is looked up until the network says what became of it.
+  useEffect(() => {
+    if (step !== 'open' || !doubt || !feePayerAddress) return
+    let here = true
+    let timer: ReturnType<typeof setTimeout>
+    const network = getNetworkName()
+    const look = async () => {
+      const became = await tradeOutcome(network, doubt)
+      if (!here) return
+      if (!became) {
+        timer = setTimeout(() => void look(), LOOK_UP_EVERY_MS)
+        return
+      }
+      forgetTrade(network, feePayerAddress, doubt.hash, 'airtime')
+      setDoubt(null)
+      if (became === 'went-through') {
+        noteBillPaid(doubt.what, doubt.hash)
+        setOrder((one) => one && { ...one, txHash: doubt.hash })
+      } else {
+        forgetBillOrder(doubt.what)
+        refreshOrders()
+        setOrder(null)
+        setError('Your payment did not go through, and nothing left your wallet. You can pay again.')
+        setStep('form')
+      }
+    }
+    void look()
+    return () => {
+      here = false
+      clearTimeout(timer)
+    }
+  }, [step, doubt, feePayerAddress, refreshOrders])
+
+  const buyAgain = () => {
+    setStep('form')
+    setAmountNGN('')
+    setOrder(null)
+    setDoubt(null)
+    setError(null)
+    refreshOrders()
+    void loadRate()
+  }
 
   const phoneValid = phoneDigits.length === 11 && phoneDigits.startsWith('0')
 
@@ -262,9 +385,8 @@ function BillsPage() {
     beginTx()
     setStep('paying')
     setError(null)
-    setPollErrorCount(0)
-    setUnconfirmedReason(null)
-    setPayUnconfirmed(false)
+    /** The order that is made and not paid. */
+    let unpaid: string | null = null
 
     try {
       const amountStableCoin = Number((ngn / rate).toFixed(7))
@@ -277,12 +399,14 @@ function BillsPage() {
         if (!became) throw new Error(ORDER_IN_DOUBT)
         forgetTrade(network, feePayerAddress, before.hash, 'airtime')
         if (became === 'went-through') {
+          noteBillPaid(before.what, before.hash)
           // Said once: the person may be buying it a second time. The list of purchases is with the form.
           refreshOrders()
           setError(LAST_ONE_PAID)
           setStep('form')
           return
         }
+        forgetBillOrder(before.what)
       }
 
       // 1. Reserve first
@@ -298,86 +422,58 @@ function BillsPage() {
         refundAddress: feePayerAddress,
       })
 
-      setOrderId(order.id)
-      setSpent(amountStableCoin)
-
-      // Persist bill order locally so it survives app restarts and re-queries
-      try {
-        saveBillOrder({
-          orderId: order.id,
-          customerRef,
-          category: 'airtime',
-          provider,
-          identifier: phoneDigits,
-          amount: ngn,
-          amountCrypto: amountStableCoin,
-          asset: coin,
-          status: 'pending',
-          time: Date.now(),
-        })
-        refreshOrders()
-      } catch {
-        /* storage write failure shouldn't abort spend */
+      unpaid = order.id
+      // Written down before it is paid, so that it is there again whatever happens to this page.
+      const kept: PersistedBillOrder = {
+        orderId: order.id,
+        customerRef,
+        category: 'airtime',
+        provider,
+        identifier: phoneDigits,
+        amount: ngn,
+        amountCrypto: amountStableCoin,
+        asset: coin,
+        status: order.status || 'pending',
+        time: Date.now(),
       }
+      saveBillOrder({ ...kept })
 
       // 2. Spend second
       setWaitingForPasskey(true)
-      let sent: string | null = null
-      const hash = await sendBillPayment({
-        destination: order.wallet,
-        amount: amountStableCoin,
-        coin,
-        signerSecret,
-        veilFee,
-        onSending: ({ hash, until }) => {
-          sent = hash
-          keepTrade(network, feePayerAddress, { hash, until, what: order.id }, 'airtime')
-        },
-      }).then((hash) => {
-        forgetTrade(network, feePayerAddress, hash, 'airtime')
-        return hash
-      }).catch((err: unknown) => {
-        // It may have been paid, so the order is followed as if it was: paying again would be a second order.
+      let sent: SentTrade | null = null
+      let hash: string | null = null
+      try {
+        hash = await sendBillPayment({
+          destination: order.wallet,
+          amount: amountStableCoin,
+          coin,
+          signerSecret,
+          veilFee,
+          onSending: ({ hash, until }) => {
+            sent = { hash, until, what: order.id }
+            keepTrade(network, feePayerAddress, sent, 'airtime')
+          },
+        })
+      } catch (err: unknown) {
         if (!(err instanceof UnconfirmedTransactionError)) {
-          if (sent) forgetTrade(network, feePayerAddress, sent, 'airtime')
+          if (sent) forgetTrade(network, feePayerAddress, (sent as SentTrade).hash, 'airtime')
           throw err
         }
-        setPayUnconfirmed(true)
-        return err.hash
-      })
+        // It may have been paid, so the order is followed as if it was: paying again would be a second order.
+        sent ??= { hash: err.hash, until: err.validUntil, what: order.id }
+      }
+      unpaid = null
+      if (hash) {
+        noteBillPaid(order.id, hash)
+        forgetTrade(network, feePayerAddress, hash, 'airtime')
+        show({ ...kept, txHash: hash })
+      } else show(kept, sent)
       setWaitingForPasskey(false)
-      setPayHash(hash)
-
-      // 3. Status Polling with bounded wait and visible error recovery (V276)
-      const poller = new BillPoller(
-        customerRef,
-        order.id,
-        {
-          onDone: (status) => {
-            // The airtime came, so its payment is known to have gone through.
-            forgetTrade(network, feePayerAddress, hash, 'airtime')
-            const token = status?.token ?? status?.prepaidToken
-            if (token) setPrepaidToken(token)
-            updateBillOrderStatus(order.id, 'completed', token)
-            refreshOrders()
-            setStep('done')
-          },
-          onFailed: () => {
-            updateBillOrderStatus(order.id, 'failed')
-            refreshOrders()
-            setStep('failed')
-          },
-          onUnconfirmed: (reason) => {
-            setUnconfirmedReason(reason)
-            setStep('unconfirmed')
-          },
-          onErrorCountChange: (count) => setPollErrorCount(count),
-        },
-      )
-      pollerRef.current = poller
-      poller.start()
+      refreshOrders()
     } catch (err) {
       setWaitingForPasskey(false)
+      // Nothing left the wallet, so this order is nothing that was bought.
+      if (unpaid) forgetBillOrder(unpaid)
       // Cancelling returns to the confirmation with the order intact and no
       // error banner. No crypto left the wallet.
       if (isPasskeyCancellation(err)) {
@@ -391,26 +487,7 @@ function BillsPage() {
     } finally {
       endTx()
     }
-  }, [customerRef, feePayerAddress, rate, ngn, phoneDigits, provider, coin, veilFee, refreshOrders])
-
-  const manualCheckStatus = useCallback(async () => {
-    if (!orderId || !customerRef || isRechecking || !pollerRef.current) return
-    setIsRechecking(true)
-    try {
-      const res = await pollerRef.current.manualCheck()
-      if (res === 'done') {
-        setStep('done')
-      } else if (res === 'failed') {
-        setStep('failed')
-      } else if (res === 'error') {
-        setUnconfirmedReason('error')
-      } else {
-        setUnconfirmedReason('timeout')
-      }
-    } finally {
-      setIsRechecking(false)
-    }
-  }, [orderId, customerRef, isRechecking])
+  }, [customerRef, feePayerAddress, rate, ngn, phoneDigits, provider, coin, veilFee, refreshOrders, show])
 
   if (mainnetOnly) {
     return (
@@ -442,14 +519,14 @@ function BillsPage() {
               </p>
               <p className="text-[13px] leading-relaxed text-muted mb-3">
                 Your NIN is verified against a different customer reference, so orders on this
-                one are refused. Send this reference to support and they can re-bind it.
+                one are refused. Veil&apos;s support can re-bind it.
               </p>
-              <p className="text-[12px] font-mono text-accent break-all">{customerRef ?? '—'}</p>
+              <Support reference={customerRef} />
             </Card>
           )}
 
           {/* Active Service Category */}
-          <Card>
+          {step !== 'open' && step !== 'over' && <Card>
             <SectionLabel>Pay for</SectionLabel>
             <div className="grid grid-cols-4 max-md:grid-cols-2 gap-3 mt-[18px]">
               <div
@@ -466,7 +543,7 @@ function BillsPage() {
                 </div>
               </div>
             </div>
-          </Card>
+          </Card>}
 
           {error && (
             <div ref={errorRef} role="alert" className="bg-[rgba(255,77,77,0.1)] border border-[rgba(255,77,77,0.35)] rounded-[18px] px-5 py-4">
@@ -587,7 +664,7 @@ function BillsPage() {
                   <div className="text-right">
                     <span className="text-[15px] font-semibold text-fg font-mono">
                       {rateState === 'ready' && cost > 0
-                        ? `${cost.toFixed(coin === 'xlm' ? 4 : 2)} ${code}`
+                        ? price(cost, coin)
                         : rateState === 'loading'
                           ? 'Checking…'
                           : '—'}
@@ -636,10 +713,9 @@ function BillsPage() {
                   Refresh
                 </button>
               </div>
-              <div className="flex flex-col divide-y divide-border-dim">
+              <div className="flex flex-col divide-y divide-line">
                 {recentOrders.map((ord) => {
-                  const isPending = ord.status === 'pending'
-                  const isDone = /complete|success|delivered/i.test(ord.status)
+                  const { label, tone } = plainOrderStatus(ord.status, 'bill')
                   return (
                     <div key={ord.orderId} className="py-3 flex flex-col gap-2">
                       <div className="flex justify-between items-center">
@@ -658,7 +734,7 @@ function BillsPage() {
                           </span>
                           <span className="text-[11px] font-mono text-accent ml-2">
                             {ord.amountCrypto
-                              ? `${ord.amountCrypto.toFixed(ord.asset === 'xlm' ? 4 : 2)} ${ord.asset.toUpperCase()}`
+                              ? price(ord.amountCrypto, ord.asset)
                               : ''}
                           </span>
                         </div>
@@ -667,11 +743,16 @@ function BillsPage() {
                       <div className="flex justify-between items-center text-[12px]">
                         <span
                           className={
-                            isDone ? 'text-[#00D092]' : isPending ? 'text-accent' : 'text-red-400'
+                            tone === 'done' ? 'text-[#00D092]' : tone === 'pending' ? 'text-accent' : 'text-red-400'
                           }
                         >
-                          {isDone ? 'Completed' : isPending ? 'Pending' : 'Failed'}
+                          {label}
                         </span>
+                        {ord.txHash && isBillOrderAsked(ord) && (
+                          <button type="button" className="text-accent hover:underline cursor-pointer" onClick={() => show(ord)}>
+                            See how it stands
+                          </button>
+                        )}
                         <span className="text-muted font-mono text-[11px]">
                           {new Date(ord.time).toLocaleDateString('en-NG', {
                             month: 'short',
@@ -716,12 +797,12 @@ function BillsPage() {
                   {naira(ngn)} airtime to {phoneDigits} costs
                 </p>
                 <p className="font-lora italic font-semibold text-[32px] text-fg mt-1">
-                  {cost.toFixed(coin === 'xlm' ? 4 : 2)} {code}
+                  {price(cost, coin)}
                 </p>
               </Card>
 
               <Card>
-                <div className="flex flex-col divide-y divide-border-dim">
+                <div className="flex flex-col divide-y divide-line">
                   <DetailRow label="Network" value={provider} />
                   <DetailRow label="Phone" value={phoneDigits} mono />
                   <DetailRow label="Paid from" value={`${code} balance`} />
@@ -740,8 +821,8 @@ function BillsPage() {
 
               <div className="bg-card border border-line rounded-[18px] p-4">
                 <p className="text-[13px] leading-relaxed text-muted m-0">
-                  If {provider} can&apos;t complete the top-up, the full amount comes straight
-                  back to this wallet.
+                  Nothing is paid yet. Airtime cannot be taken back from a phone, so look at the
+                  number once more.
                 </p>
               </div>
 
@@ -751,7 +832,7 @@ function BillsPage() {
                   disabled={veilFee === undefined}
                   onClick={() => void pay()}
                 >
-                  Pay {cost.toFixed(coin === 'xlm' ? 4 : 2)} {code}
+                  Pay {price(cost, coin)}
                 </PrimaryAction>
                 <button
                   type="button"
@@ -771,7 +852,7 @@ function BillsPage() {
                 <div className="w-12 h-12 rounded-full border-2 border-gold border-t-transparent animate-spin mb-2" />
                 <div>
                   <h2 className="text-[20px] font-semibold text-fg mb-2">
-                    {waitingForPasskey ? 'Confirm with your passkey' : 'Sending your top-up'}
+                    {waitingForPasskey ? 'Confirm with your passkey' : 'Making the order'}
                   </h2>
                   <p
                     data-testid="airtime-wait-text"
@@ -779,9 +860,7 @@ function BillsPage() {
                   >
                     {waitingForPasskey
                       ? 'Approve the spend using Face ID, fingerprint, or device PIN.'
-                      : pollErrorCount > 0
-                        ? `Checking status failed — retrying (${pollErrorCount}/${MAX_CONSECUTIVE_POLL_ERRORS})…`
-                        : `${provider} is vending ${naira(ngn)} to ${phoneDigits}.`}
+                      : 'Nothing is paid yet.'}
                   </p>
                 </div>
 
@@ -795,7 +874,7 @@ function BillsPage() {
                   <div className="text-right">
                     <div className="text-[12px] font-medium text-muted">You spend</div>
                     <div className="text-[14px] font-mono font-semibold text-accent mt-0.5">
-                      {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code}
+                      {price(cost, coin)}
                     </div>
                   </div>
                 </div>
@@ -803,233 +882,9 @@ function BillsPage() {
             </Card>
           )}
 
-          {/* ── b4 · done ─────────────────────────────────────────────────── */}
-          {step === 'done' && (
-            <div data-testid="airtime-done-screen" className="flex flex-col gap-5">
-              <Card>
-                <div className="flex items-center gap-3 mb-2">
-                  <div className="w-8 h-8 rounded-full bg-[rgba(0,208,146,0.15)] text-[#00D092] flex items-center justify-center font-bold">
-                    ✓
-                  </div>
-                  <h2 className="text-[22px] font-semibold text-fg">Airtime sent</h2>
-                </div>
-                <p className="text-[14px] leading-relaxed text-muted">
-                  {naira(ngn)} is on {phoneDigits}. It usually shows on the phone within a minute.
-                </p>
-              </Card>
-
-              <Card>
-                <div className="flex flex-col divide-y divide-border-dim">
-                  <DetailRow label="Network" value={provider} />
-                  <DetailRow label="Recipient" value={phoneDigits} mono />
-                  <DetailRow
-                    label="You spent"
-                    value={`${(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} ${code}`}
-                    mono
-                  />
-                  {orderId && (
-                    <DetailRow
-                      label="Reference"
-                      value={orderId.slice(0, 8).toUpperCase()}
-                      mono
-                    />
-                  )}
-                </div>
-              </Card>
-
-              {prepaidToken && (
-                <Card data-testid="success-prepaid-token-card">
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <div className="text-[12px] font-medium text-muted">
-                        Prepaid token
-                      </div>
-                      <div className="text-[18px] font-mono font-bold text-accent tracking-wide mt-1 select-all">
-                        {prepaidToken}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(prepaidToken)
-                        setTokenCopied(true)
-                        setTimeout(() => setTokenCopied(false), 2500)
-                      }}
-                      className="px-3 py-1.5 rounded-[10px] bg-card hover:bg-field text-[12px] text-fg hover:text-white border border-line transition-colors cursor-pointer"
-                    >
-                      {tokenCopied ? 'Copied' : 'Copy Token'}
-                    </button>
-                  </div>
-                </Card>
-              )}
-
-              <div className="flex flex-col gap-3">
-                <PrimaryAction
-                  onClick={() => {
-                    setStep('form')
-                    setAmountNGN('')
-                    setOrderId(null)
-                    setPayHash(null)
-                    setSpent(null)
-                    setPrepaidToken(null)
-                    setTokenCopied(false)
-                    refreshOrders()
-                    void loadRate()
-                  }}
-                >
-                  Buy again
-                </PrimaryAction>
-                <button
-                  type="button"
-                  onClick={() => router.push('/dashboard')}
-                  className="w-full text-center text-[13px] text-muted hover:text-fg py-2 transition-colors"
-                >
-                  Back to dashboard
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* ── b5 · failed, refunding ────────────────────────────────────── */}
-          {step === 'failed' && (
-            <div data-testid="airtime-failed-screen" className="flex flex-col gap-5">
-              <Card className="border-[rgba(255,77,77,0.35)]">
-                <h2 className="text-[22px] font-semibold text-[#FF4D4D] mb-2">Payment failed</h2>
-                {payUnconfirmed ? (
-                  <p className="text-[14px] leading-relaxed text-muted">
-                    No airtime was added to {phoneDigits}. The network did not confirm your payment of{' '}
-                    {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code}, so Veil does not know if it left this wallet.{' '}
-                    {payHash && <TxLink hash={payHash} />}
-                  </p>
-                ) : (
-                  <p className="text-[14px] leading-relaxed text-muted">
-                    Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} is being returned
-                    to this wallet. No airtime was added to {phoneDigits}.
-                  </p>
-                )}
-              </Card>
-
-              <Card>
-                <div className="flex flex-col divide-y divide-border-dim">
-                  <DetailRow label={`${provider} didn't complete the top-up`} value="—" />
-                  {!payUnconfirmed && <DetailRow label="Refund on its way back" value="Usually a few minutes" />}
-                  {orderId && (
-                    <DetailRow
-                      label="Reference"
-                      value={orderId.slice(0, 8).toUpperCase()}
-                      mono
-                    />
-                  )}
-                </div>
-              </Card>
-
-              <p className="text-[13px] text-muted leading-relaxed">
-                {payUnconfirmed
-                  ? 'If the payment did leave, the money comes back to this wallet and will show in your activity. If it did not, there is nothing to return. Look at the payment before you buy again.'
-                  : 'Nothing for you to do. It returns to this wallet and will show in your activity.'}
-              </p>
-
-              <div className="flex flex-col gap-3">
-                <PrimaryAction
-                  onClick={() => {
-                    setStep('form')
-                    setOrderId(null)
-                    setPayHash(null)
-                    setError(null)
-                    void loadRate()
-                  }}
-                >
-                  Try again
-                </PrimaryAction>
-                <button
-                  type="button"
-                  onClick={() => router.push('/dashboard')}
-                  className="w-full text-center text-[13px] text-muted hover:text-fg py-2 transition-colors"
-                >
-                  Back to dashboard
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* ── b6 · unconfirmed (bounded wait ended or consecutive poll errors) */}
-          {step === 'unconfirmed' && (
-            <div data-testid="airtime-unconfirmed-screen" className="flex flex-col gap-5">
-              <Card>
-                <h2 className="text-[22px] font-semibold text-fg mb-2">
-                  {unconfirmedReason === 'error'
-                    ? "Couldn't confirm status"
-                    : 'Delivery taking longer than usual'}
-                </h2>
-                <p className="text-[14px] leading-relaxed text-muted">
-                  {unconfirmedReason === 'error'
-                    ? `Checking status failed after ${MAX_CONSECUTIVE_POLL_ERRORS} attempts. The network service could not be reached, but your top-up may already have arrived.`
-                    : `Confirmation from ${provider} is taking longer than usual. Your top-up may already have arrived.`}
-                </p>
-              </Card>
-
-              <Card>
-                <div className="flex flex-col divide-y divide-border-dim">
-                  <DetailRow label="Network" value={provider} />
-                  <DetailRow label="Recipient" value={phoneDigits} mono />
-                  <DetailRow
-                    label="Payment"
-                    value={`${(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} ${code} sent`}
-                    mono
-                  />
-                  {orderId && (
-                    <DetailRow
-                      label="Reference"
-                      value={orderId.slice(0, 8).toUpperCase()}
-                      mono
-                    />
-                  )}
-                </div>
-              </Card>
-
-              <div className="bg-card border border-line rounded-[18px] p-5">
-                <div className="text-[14px] font-semibold text-fg mb-3">
-                  What is known
-                </div>
-                <div className="flex flex-col gap-2 text-[13px] text-muted leading-relaxed">
-                  {payUnconfirmed ? (
-                    <div>
-                      • Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} was sent, but the network has not confirmed it.
-                      Look at the payment before you buy again.{' '}
-                      {payHash && <TxLink hash={payHash} />}
-                    </div>
-                  ) : (
-                    <div>• Your {(spent ?? cost).toFixed(coin === 'xlm' ? 4 : 2)} {code} left this wallet.</div>
-                  )}
-                  <div>• The {naira(ngn)} airtime may already have arrived on {phoneDigits}.</div>
-                  <div>• Check the recipient&apos;s phone balance (dial your network&apos;s balance code) or ask them directly.</div>
-                  <div>
-                    • If the airtime has not arrived, contact support with reference{' '}
-                    <span className="font-mono text-accent">
-                      {orderId ? orderId.slice(0, 8).toUpperCase() : 'above'}
-                    </span>.
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-3">
-                <PrimaryAction
-                  data-testid="airtime-check-again-btn"
-                  disabled={isRechecking}
-                  onClick={() => void manualCheckStatus()}
-                >
-                  {isRechecking ? 'Checking status…' : 'Check status again'}
-                </PrimaryAction>
-                <button
-                  type="button"
-                  data-testid="airtime-done-btn"
-                  onClick={() => router.push('/dashboard')}
-                  className="w-full text-center text-[13px] text-muted hover:text-fg py-2 transition-colors"
-                >
-                  Back to dashboard
-                </button>
-              </div>
-            </div>
+          {/* ── b4 · a paid order, as it stands ───────────────────────────── */}
+          {(step === 'open' || step === 'over') && order && (
+            <PaidOrder order={order} over={step === 'over'} doubt={doubt} silent={silent} tokenCopied={tokenCopied} onCopied={setTokenCopied} onAgain={buyAgain} onLeave={() => router.push('/dashboard')} />
           )}
         </div>
 
@@ -1041,17 +896,13 @@ function BillsPage() {
               Pay Nigerian bills straight from your crypto.
             </p>
             <p className="text-[13px] text-muted leading-[1.75] mt-3">
-              Airtime is vended instantly through licensed Nigerian rails. Your payment is converted
-              at the locked rate and delivered to the recipient phone within minutes.
+              You pay with your crypto at the rate that is shown, and the airtime goes to the phone
+              number you type. Veil tells you how the order stands until it is over.
             </p>
             <div className="flex flex-col gap-2 mt-4 pt-4 border-t border-[rgba(253,218,36,0.15)] text-[12px] text-muted">
               <div className="flex items-center gap-2">
                 <span className="text-accent font-bold">✓</span>
                 <span>All major networks: MTN, Airtel, Glo, 9mobile</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-accent font-bold">✓</span>
-                <span>Automatic refund to this wallet if a vend cannot complete</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-accent font-bold">✓</span>
@@ -1074,6 +925,91 @@ function BillsPage() {
   )
 }
 
+/** One order that is paid, or may be: how it stands, and what is known of it. */
+function PaidOrder({ order, over, doubt, silent, tokenCopied, onCopied, onAgain, onLeave }: {
+  order: PersistedBillOrder
+  over: boolean
+  doubt: SentTrade | null
+  silent: boolean
+  tokenCopied: boolean
+  onCopied: (copied: boolean) => void
+  onAgain: () => void
+  onLeave: () => void
+}) {
+  const code = order.asset.toUpperCase()
+  const stand = purchaseStand(order.status)
+  const told = over
+    ? stand === 'done'
+      ? { heading: 'The airtime is sent', words: `It is on ${order.identifier} now, or in a moment.`, meanwhile: null }
+      : { heading: 'It came back', words: `No airtime came. Your ${code} was sent back to your spending account.`, meanwhile: null }
+    : doubt
+      ? {
+          heading: stand === 'failed' ? 'The top-up failed' : 'Not known yet',
+          words: stand === 'failed'
+            ? 'Your payment was sent, and nobody has confirmed it yet, so Veil does not know if it left this wallet. It keeps asking.'
+            : 'Your payment was sent, and nobody has confirmed it yet. Do not pay again: Veil keeps asking, and goes on by itself.',
+          meanwhile: 'You can close this page. Veil asks again when you come back to it.',
+        }
+      : tell(stand, code)
+  const hash = order.txHash ?? doubt?.hash
+  return (
+    <div data-testid={over ? 'airtime-over' : 'airtime-open'} className="flex flex-col gap-5">
+      <Card>
+        <div role="status">
+          <h2 className="text-[22px] font-semibold text-fg mb-2">{told.heading}</h2>
+          <p className="text-[14px] leading-relaxed text-muted">{told.words}</p>
+          {silent && !over && (
+            <p className="text-[13px] leading-relaxed text-muted mt-2">Veil cannot ask how it stands just now. It keeps trying.</p>
+          )}
+        </div>
+        {told.meanwhile && <p className="text-[13px] leading-relaxed text-muted mt-3">{told.meanwhile}</p>}
+      </Card>
+
+      <Card>
+        <div className="flex flex-col divide-y divide-line">
+          <DetailRow label="Airtime" value={naira(order.amount)} />
+          <DetailRow label="To" value={order.identifier} mono />
+          <DetailRow label="Network" value={order.provider} />
+          {order.amountCrypto ? <DetailRow label={doubt ? 'The payment' : 'You paid'} value={price(order.amountCrypto, order.asset)} mono /> : null}
+          <DetailRow label="Reference" value={order.orderId} mono />
+        </div>
+        {hash && <p className="mt-3"><TxLink hash={hash} /></p>}
+      </Card>
+
+      {order.token && (
+        <Card>
+          <div className="flex justify-between items-center gap-4">
+            <div>
+              <div className="text-[12px] font-medium text-muted">Prepaid token</div>
+              <div className="text-[18px] font-mono font-bold text-accent tracking-wide mt-1 select-all">{order.token}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(order.token!)
+                onCopied(true)
+                setTimeout(() => onCopied(false), 2500)
+              }}
+              className="px-3 py-1.5 rounded-[10px] bg-card hover:bg-field text-[12px] text-fg hover:text-white border border-line transition-colors cursor-pointer"
+            >
+              {tokenCopied ? 'Copied' : 'Copy Token'}
+            </button>
+          </div>
+        </Card>
+      )}
+
+      <div className="flex flex-col gap-3">
+        <PrimaryAction onClick={onLeave}>Back to dashboard</PrimaryAction>
+        {!doubt && (
+          <button type="button" onClick={onAgain} className="w-full text-center text-[13px] text-muted hover:text-fg py-2 transition-colors">
+            Buy again
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function DetailRow({
   label,
   value,
@@ -1084,9 +1020,9 @@ function DetailRow({
   mono?: boolean
 }) {
   return (
-    <div className="flex justify-between items-center py-3">
-      <span className="text-[13px] text-muted">{label}</span>
-      <span className={`text-[14px] text-fg ${mono ? 'font-mono' : ''}`}>{value}</span>
+    <div className="flex justify-between items-center gap-4 py-3">
+      <span className="text-[13px] text-muted shrink-0">{label}</span>
+      <span className={`text-[14px] text-fg text-right break-all ${mono ? 'font-mono' : ''}`}>{value}</span>
     </div>
   )
 }

@@ -26,6 +26,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 
 import { Card, PageHeader, PrimaryAction, SectionLabel } from '@/components/ui/primitives'
+import { Support } from '@/components/naira/Support'
 import { ninFailureFor, isNinSpent, type NinFailure } from '@/lib/ninFailure'
 import {
   NairaTimeout,
@@ -288,12 +289,10 @@ export default function VerifyPage() {
               likely one from an earlier wallet — and a NIN can only ever verify one.
               Retrying here cannot reach it.
             </p>
-            <p className="text-[12px] font-mono text-accent break-all mb-3">
-              Reference: {customerRef ?? '—'}
-            </p>
-            <p className="text-[13px] leading-relaxed text-muted">
-              Send that reference to support. Once they have re-bound it, come back and this
-              screen will finish without asking for your NIN again.
+            <Support reference={customerRef} />
+            <p className="text-[13px] leading-relaxed text-muted mt-3">
+              Once support has re-bound it, come back and this screen will finish without
+              asking for your NIN again.
             </p>
           </Card>
         )}

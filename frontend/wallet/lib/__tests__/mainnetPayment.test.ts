@@ -9,10 +9,10 @@ Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: tr
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
 // The kind on a wallet's contract is closed on mainnet behind one line, which is open here to keep it tested.
-const mockKind = { open: true }
+const mockKind = { open: true, deposits: true }
 jest.mock('../depositsOpen', () => {
   const real = jest.requireActual('../depositsOpen')
-  return { ...real, get CONTRACT_ADDRESSES_ON_MAINNET() { return mockKind.open } }
+  return { ...real, get DEPOSITS_ON_MAINNET() { return mockKind.deposits }, get CONTRACT_ADDRESSES_ON_MAINNET() { return mockKind.open } }
 })
 
 import { Account, Address, Asset, Keypair, Memo, Networks, Operation, StrKey, Transaction, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from '@stellar/stellar-sdk'
@@ -21,7 +21,6 @@ import { encodeMuxedContract } from '@veil/muxed-contract'
 import { depositAssets } from '../depositAddresses'
 import { DEPOSIT_NETWORKS } from '../depositNetworks'
 import { CANNOT_PAY } from '../depositPayee'
-import { readDepositsTry, stopDepositsTry } from '../depositsOpen'
 import { forgetDepositsPaid, inDoubt, rememberPaid, settlePaid } from '../depositsPaid'
 import { CONTRACT_KIND_CLOSED, DEPOSITS_CLOSED } from '../depositToPay'
 import { checkBytes, payDepositAddress, plainPayment, signPayment, type DepositPayment } from '../muxedPayment'
@@ -43,7 +42,6 @@ beforeEach(() => {
   net = mainnetAsItIs()
   NETWORKS.mainnet.rpcUrl = MAINNET_RPC
   localStorage.clear()
-  readDepositsTry('?try=mainnet')
   onSending.mockReset()
   global.fetch = (async (url: string, { body }: { body: string }) => {
     const answer = mainnetAnswer(net, url, body, WALLET)
@@ -144,10 +142,9 @@ describe('a payment on mainnet', () => {
 })
 
 describe('who can pay there at all', () => {
-  // Breaks: real money can be sent from a browser that never asked to try this.
-  it('is a browser in the trial, and nothing is even asked in any other', async () => {
-    stopDepositsTry()
-    await refuses({}, DEPOSITS_CLOSED)
+  it('is nobody while deposit addresses are closed there, and then nothing is even asked', async () => {
+    mockKind.deposits = false
+    try { await refuses({}, DEPOSITS_CLOSED) } finally { mockKind.deposits = true }
     expect(net.asked).toEqual([])
   })
 
@@ -161,7 +158,7 @@ describe('who can pay there at all', () => {
     const real = NETWORKS.mainnet.networkPassphrase
     NETWORKS.mainnet.networkPassphrase = Networks.TESTNET
     try {
-      await refuses({}, DEPOSITS_CLOSED)
+      await refuses({}, /another network than this payment is for. Nothing was paid/)
     } finally {
       NETWORKS.mainnet.networkPassphrase = real
     }

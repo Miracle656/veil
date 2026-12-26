@@ -392,8 +392,8 @@ export function forgetActiveOrder(): void {
 }
 
 /**
- * Deposit addresses this browser has paid, so activity can label those payments
- * "Cashed out" rather than "Sent" — otherwise a cash-out reads as if the user
+ * Deposit addresses this browser has paid, so Activity can label those payments
+ * "Sent to cash out" rather than "Sent" — otherwise a cash-out reads as if the user
  * paid a stranger.
  *
  * Addresses only, capped at 50. No amounts, no order ids, nothing that says who
@@ -421,22 +421,4 @@ export function knownDepositAddresses(): string[] {
   } catch {
     return []
   }
-}
-
-/** How an order ends without a payout. */
-const FAILED_ENDINGS = ['failed', 'timeout']
-/** So do these, but not while a word beside them says that it goes on: "refund_pending" is no refund yet. */
-const UNWOUND_ENDINGS = ['expire', 'refund', 'cancel', 'revers', 'reject']
-const STILL_MOVING = ['pending', 'processing', 'awaiting', 'queued', 'progress', 'requested']
-
-/** Statuses from which nothing further will happen. */
-export function isTerminal(status: string): boolean {
-  const s = status.toLowerCase()
-  return s.includes('settled') || s.includes('disbursed') || s.includes('completed') || isFailure(s)
-}
-
-export function isFailure(status: string): boolean {
-  const s = status.toLowerCase()
-  const says = (words: string[]) => words.some((word) => s.includes(word))
-  return says(FAILED_ENDINGS) || (says(UNWOUND_ENDINGS) && !says(STILL_MOVING))
 }

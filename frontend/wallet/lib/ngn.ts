@@ -29,7 +29,8 @@
  * customer to Linq.
  */
 
-import { walletLocal } from './walletStorage'
+import { BUY_ORDER_KEY, walletLocal } from './walletStorage'
+import { cashOutStand } from './nairaOrderState'
 import { getNetworkName } from './network'
 import { WRAITH_DIRECT_URL, wraithBase, wraithReady } from './wraithBase'
 
@@ -493,8 +494,6 @@ export function createOnrampOrder(params: {
   return call<OnrampOrder>('/ngn/onramp/orders', { method: 'POST', body: params })
 }
 
-const ACTIVE_ORDER_KEY = 'veil_ngn_active_order'
-
 /**
  * The order this browser is in the middle of.
  *
@@ -511,24 +510,28 @@ const ACTIVE_ORDER_KEY = 'veil_ngn_active_order'
  */
 export function rememberOnrampOrder(order: OnrampOrder): void {
   try {
-    walletLocal.setItem(ACTIVE_ORDER_KEY, JSON.stringify(order))
+    walletLocal.setItem(BUY_ORDER_KEY, JSON.stringify(order))
   } catch {
     // A full or blocked store must not fail an order that already exists.
   }
 }
 
+/** How long an order whose time is over is still shown, and asked about: a bank transfer can come late. */
+const SHOWN_AFTER_ITS_TIME_MS = 86_400_000
+
 /**
- * The stored order, or null when there is none, it is unreadable, or its window
- * has closed. An expired order is cleared on the way out: showing a dead one is
- * how someone pays an account that has stopped accepting it.
+ * The stored order, or null when there is none or it cannot be read. One whose time is
+ * over stays for a day, and one that moves until it is known how it ended. The page shows
+ * its account only while it can be paid.
  */
 export function loadOnrampOrder(): OnrampOrder | null {
-  const raw = walletLocal.getItem(ACTIVE_ORDER_KEY)
+  const raw = walletLocal.getItem(BUY_ORDER_KEY)
   if (!raw) return null
   try {
     const order = JSON.parse(raw) as OnrampOrder
     if (!order?.orderId || !order?.expiresAt) return null
-    if (secondsUntil(order.expiresAt) <= 0) {
+    const underWay = ['moving', 'bank', 'returning', 'cancelling'].includes(cashOutStand(order.status))
+    if (!underWay && !(Date.now() < new Date(order.expiresAt).getTime() + SHOWN_AFTER_ITS_TIME_MS)) {
       forgetOnrampOrder()
       return null
     }
@@ -539,7 +542,7 @@ export function loadOnrampOrder(): OnrampOrder | null {
 }
 
 export function forgetOnrampOrder(): void {
-  walletLocal.removeItem(ACTIVE_ORDER_KEY)
+  walletLocal.removeItem(BUY_ORDER_KEY)
 }
 
 export interface OnrampStatus {
@@ -728,24 +731,6 @@ export async function isBillCategoryAvailable(category: BillCategory): Promise<b
   } catch {
     return false
   }
-}
-
-export type BillTerminalOutcome = 'done' | 'failed' | 'pending'
-
-/**
- * Classifies a bill order status into terminal or in-flight states.
- *
- * The provider confirms the real success status is literally `completed`.
- * We also recognize `complete`, `success`, and `delivered`.
- * Failure statuses: `failed`, `refunded`, `reversed`, `cancelled`.
- * All other / unrecognized statuses default to `pending` so requerying
- * can settle them rather than assuming a false failure.
- */
-export function classifyBillStatus(status: string): BillTerminalOutcome {
-  const s = status.trim().toLowerCase()
-  if (/complete|success|delivered/.test(s)) return 'done'
-  if (/fail|refund|revers|cancel/.test(s)) return 'failed'
-  return 'pending'
 }
 
 /** Whether the rails are open at all. USDC on purpose — the XLM rate additionally

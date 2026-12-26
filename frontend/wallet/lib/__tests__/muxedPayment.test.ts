@@ -13,7 +13,7 @@ import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositAssets } from '../depositAddresses'
 import { depositsPaidIn, depositsPaidText, forgetDepositsPaid, inDoubt } from '../depositsPaid'
-import { DEPOSITS_CLOSED } from '../depositToPay'
+import { CONTRACT_KIND_CLOSED } from '../depositToPay'
 import { payDepositAddress, type DepositPayment } from '../muxedPayment'
 import { NETWORKS } from '../network'
 import { UnconfirmedTransactionError } from '../txUnconfirmed'
@@ -138,14 +138,14 @@ describe('a payment to a deposit address', () => {
 
   // Breaks: real money goes out to an address that nobody has tried with it.
   it('is never made on mainnet, and nothing is even asked', async () => {
-    await expect(pay({ network: 'mainnet' })).rejects.toThrow(DEPOSITS_CLOSED)
+    await expect(pay({ network: 'mainnet' })).rejects.toThrow(CONTRACT_KIND_CLOSED)
     expect(net.asked).toEqual([])
     expect(onSending).not.toHaveBeenCalled()
   })
 
   it('is not made when the RPC turns out to be another network’s', async () => {
     net.passphrase = Networks.PUBLIC
-    await expect(pay()).rejects.toThrow(DEPOSITS_CLOSED)
+    await expect(pay()).rejects.toThrow(/another network than this payment is for. Nothing was paid/)
     expect(net.asked).not.toContain('simulateTransaction')
   })
 

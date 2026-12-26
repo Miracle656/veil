@@ -54,7 +54,7 @@ It is intended for security reviewers, auditors, and operators evaluating Veil f
 | T-2 | Attacker tampers with `clientDataJSON` or `authData` in transit | WebAuthn pipeline | Both fields are included in the ECDSA message hash (`SHA256(authData ‖ SHA256(clientDataJSON))`); tampering invalidates the signature | ✅ Implemented |
 | T-3 | SDK is tampered in a supply-chain attack | npm package | `package-lock.json` pins exact versions; Dependabot keeps dependencies updated; GitGuardian scans for secret leaks | ⚠️ No sub-resource integrity yet |
 | T-4 | Wraith indexer serves tampered transfer history | Horizon data | UI uses Horizon as a secondary source; discrepancies can be surfaced; full Horizon verification is planned | ⚠️ Partial |
-| T-5 | Passkey registration overwrites an existing resident key without `excludeCredentials` | `sdk/src/core.ts` | Registration populates `excludeCredentials` via `collectKnownCredentials(store)` to prevent authenticators from overwriting existing resident keys for the same RP ID (#627) | ✅ Implemented |
+| T-5 | Passkey registration overwrites an existing resident key without `excludeCredentials` | `sdk/src/core.ts` | Every new passkey gets a random `user.id` of its own, so it stands beside those that are there. Registration also names the passkeys that open the device's wallets in `excludeCredentials` (#627) | ✅ Implemented |
 | T-6 | Accidental destruction of mainnet wallet during testnet "Reset wallet" | `clearActiveNetworkWallet` | Reset operation explicitly removes only the keys corresponding to the active network slot (`clearActiveNetworkWallet()`), preserving the other network's state (#628) | ✅ Implemented |
 
 ### Repudiation

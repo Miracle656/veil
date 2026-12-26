@@ -91,17 +91,12 @@ it('offers Base Sepolia on testnet, without asking Veil', async () => {
   expect(requests.mock.calls.map(([url]) => url).filter((url) => url.includes('/api/cctp'))).toEqual([])
 })
 
-it('leads to deposit addresses on testnet, and not on mainnet, where they are closed', async () => {
-  const row = () => screen.queryByRole('link', { name: /^Deposit addresses/ })
+it.each(['testnet', 'mainnet'] as const)('leads to deposit addresses on %s', async (network) => {
+  chosenNetwork.name = network
   veil(reply({}, 404))
-  const { unmount } = render(<ReceivePage />)
-  expect(row()?.getAttribute('href')).toBe('/receive/addresses')
-  await settle()
-  unmount()
-  chosenNetwork.name = 'mainnet'
   render(<ReceivePage />)
   await settle()
-  expect(row()).toBeNull()
+  expect(screen.getByRole('link', { name: /^Deposit addresses/ }).getAttribute('href')).toBe('/receive/addresses')
 })
 
 describe('on mainnet', () => {

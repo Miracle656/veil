@@ -23,7 +23,7 @@
 import { Horizon } from '@stellar/stellar-sdk'
 
 import { drawFromAllowance, readAssistantAllowance, unitsToUsdc, USDC_UNITS } from './assistantAllowance'
-import { saveBillOrder } from './billOrders'
+import { forgetBillOrder, noteBillPaid, saveBillOrder } from './billOrders'
 import { sendBillPayment } from './billSpend'
 import { errorInWords, loadPayingAccount } from './horizonError'
 import { seenByHorizon } from './horizonSeen'
@@ -257,7 +257,7 @@ export async function payTopUp(
       amount: plan.amountNgn,
       amountCrypto: amountUsdc,
       asset: 'usdc',
-      status: 'pending',
+      status: order.status || 'pending',
       time: Date.now(),
     })
   } catch {
@@ -265,7 +265,11 @@ export async function payTopUp(
   }
 
   // The step the wallet contract limits.
-  const drawHash = await drawFromAllowance(wallet, units, onDrawing)
+  const drawHash = await drawFromAllowance(wallet, units, onDrawing).catch((err: unknown) => {
+    // Whatever became of the draw, the order was not paid.
+    forgetBillOrder(order.id)
+    throw err
+  })
   // The payment is built from what Horizon says the account has and has sent, and the draw changed both.
   await seenByHorizon(drawHash)
 
@@ -282,6 +286,7 @@ export async function payTopUp(
       // Nobody is shown a fee here, so none is taken.
       veilFee: null,
     })
+    noteBillPaid(order.id, payHash)
   } catch (err) {
     if (err instanceof UnconfirmedTransactionError) {
       throw new UnconfirmedTransactionError(
@@ -290,6 +295,7 @@ export async function payTopUp(
         err.validUntil,
       )
     }
+    forgetBillOrder(order.id)
     const why = err instanceof Error ? err.message : String(err)
     throw new Error(
       `${unitsToUsdc(units)} USDC was taken from the allowance into your spending account, but paying for the airtime failed, so the USDC is still there. (${why})`,

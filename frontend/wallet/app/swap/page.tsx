@@ -156,8 +156,9 @@ function SwapPage() {
 
   // Classic SDEX fallback
   const [path, setPath] = useState<Asset[]>([])
-  /** Why the quote came from the classic DEX rather than Soroswap, when it did. */
+  /** What is worth knowing when the quote came from Stellar's own exchange rather than Soroswap. */
   const [venueNote, setVenueNote] = useState<string | null>(null)
+  const ownExchange = `Stellar’s own exchange${venueNote ? `. ${venueNote}` : ''}`
   /** Guards against a slow quote for an earlier pair landing after the pair changed. */
   const quoteSeq = useRef(0)
 
@@ -912,9 +913,8 @@ function SwapPage() {
                   />
                   <Row
                     label="Venue"
-                    value={rate ? (usingSoroswap && quote ? quote.protocols.join(' · ') : 'SDEX') : '—'}
+                    value={rate ? (usingSoroswap && quote ? quote.protocols.join(' · ') : ownExchange) : '—'}
                   />
-                  {rate && venueNote && <Row label="Why SDEX" value={venueNote} />}
                   <Row
                     label="Price impact"
                     value={
@@ -966,7 +966,7 @@ function SwapPage() {
                     <Row label="Route" value={reviewed.quote.protocols.join(' · ')} />
                   </>
                 )}
-                {!reviewed.quote && <Row label="Route" value={venueNote ? `SDEX — ${venueNote}` : 'SDEX'} />}
+                {!reviewed.quote && <Row label="Route" value={ownExchange} />}
                 <Row label="Network fee" value={networkFee(!!reviewed.quote, steps(reviewed.first, !!reviewed.veilFee))} />
                 {reviewed.veilFee !== null && (
                   <Row label="Veil fee" value={reviewed.veilFee ? `${reviewed.veilFee.amount} ${reviewed.veilFee.assetCode}` : '…'} />

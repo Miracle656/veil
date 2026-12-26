@@ -22,6 +22,8 @@ jest.mock('../../lib/network', () => {
   const chosen: { name: 'testnet' | 'mainnet' } = { name: 'testnet' }
   return { ...real, chosen, getNetwork: () => real.NETWORKS[chosen.name], getNetworkName: () => chosen.name }
 })
+const mockOpen = { onMainnet: true }
+jest.mock('../../lib/depositsOpen', () => ({ CONTRACT_ADDRESSES_ON_MAINNET: false, get DEPOSITS_ON_MAINNET() { return mockOpen.onMainnet } }))
 const mockSetup = { is: 'this-website' }
 jest.mock('../../lib/walletDeployment', () => ({ ...jest.requireActual('../../lib/walletDeployment'), getWalletSetup: async () => mockSetup.is }))
 jest.mock('../../hooks/useInactivityLock', () => ({ useInactivityLock: () => {} }))
@@ -33,7 +35,7 @@ jest.mock('qrcode.react', () => ({
 import DepositAddressesPage from '../../app/receive/addresses/page'
 import { depositAddresses, depositListFile, makeDepositAddress, readPayLink, takeOffDepositAddress, type NewAddress } from '../../lib/depositAddresses'
 import { forgetDeposits } from '../../lib/depositsKept'
-import { walletSession } from '../../lib/walletStorage'
+import { walletLocal, walletSession } from '../../lib/walletStorage'
 import { paymentEvent, rpcAnswer, type Payment, type PaymentEvent } from '../../lib/__tests__/fixtures/depositEvents'
 
 const chosenNetwork = (jest.requireMock('../../lib/network') as { chosen: { name: 'testnet' | 'mainnet' } }).chosen
@@ -56,6 +58,7 @@ beforeEach(() => {
   hidden = false
   Object.defineProperty(document, 'hidden', { get: () => hidden, configurable: true })
   chosenNetwork.name = 'testnet'
+  mockOpen.onMainnet = true
   forgetDeposits()
   localStorage.clear()
   sessionStorage.clear()
@@ -614,13 +617,35 @@ describe('who may use it', () => {
     expect(router.replace).toHaveBeenCalledWith('/lock')
   })
 
-  it('works on the test network only for now, and says so on mainnet', async () => {
+  // Breaks: somebody who only wants to read what this is must make a wallet for real money first.
+  it('says on mainnet what it is to a visitor with no wallet, and offers a wallet or test money', async () => {
     chosenNetwork.name = 'mainnet'
+    sessionStorage.clear()
     await open()
     expect(text()).toContain(LEAD)
+    const make = screen.getByRole('link', { name: 'Make a wallet' })
+    expect(make.getAttribute('href')).toBe('/lock')
+    expect(expectTheExample().compareDocumentPosition(make)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(text()).toContain('it is for real money')
+    expect(screen.getByRole('button', { name: 'Try it with test money' })).toBeTruthy()
+    expect(screen.queryByRole('form')).toBeNull()
+    expect(router.replace).not.toHaveBeenCalled()
+  })
+
+  it('sends a locked wallet to the lock screen on mainnet too', async () => {
+    chosenNetwork.name = 'mainnet'
+    sessionStorage.clear()
+    walletLocal.setItem('invisible_wallet_key_id', 'QUJDRA')
+    await open()
+    expect(router.replace).toHaveBeenCalledWith('/lock')
+  })
+
+  it('offers the test network alone where mainnet is closed', async () => {
+    mockOpen.onMainnet = false
+    chosenNetwork.name = 'mainnet'
+    await open()
     expect(text()).toContain('It works on the test network for now')
-    const tryIt = screen.getByRole('button', { name: 'Try it with test money' })
-    expect(expectTheExample().compareDocumentPosition(tryIt)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByRole('button', { name: 'Try it with test money' })).toBeTruthy()
     expect(screen.queryByRole('form')).toBeNull()
     expect(router.replace).not.toHaveBeenCalled()
   })

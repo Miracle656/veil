@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react'
 
 import { depositListFile, readDepositListFile, type ChangedList } from '@/lib/depositAddresses'
+import { keyMayBeLostText } from '@/lib/feePayer'
 
 const count = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
 
@@ -45,8 +46,11 @@ export function KeepList({ wallet, any, onChanged }: {
       <h2 id="deposit-keep" className="veil-h3">{any ? 'Keep your list' : 'Have a saved list?'}</h2>
       <p className="veil-small">
         {any
-          ? 'The names are in this browser and nowhere else. Save them to a file in case you lose this device or clear your browser.'
-          : 'Read the file you saved, and its addresses are back on this page.'}
+          ? `The names are in this browser and nowhere else. If you clear it or lose this device, the names are gone${
+              // With a key that is in this browser alone, the money would go too, and the page says that of the key.
+              keyMayBeLostText() ? '' : ', but never the money'
+            }. Save them to a file to keep them.`
+          : 'Veil keeps the names only in the browser where you made them, and the money does not depend on them. Read the file you saved, and the names are back on this page.'}
       </p>
       <div className="veil-depo-side__go">
         {any && <button type="button" className="veil-chip" onClick={() => saveAs(depositListFile(wallet))}>Save to a file</button>}

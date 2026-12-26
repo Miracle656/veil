@@ -1,4 +1,4 @@
-/** The trial of deposit addresses on mainnet: who has it, and what cannot give it to them. */
+/** Where deposit addresses work: with test money and with real money, for everybody, and what one line closes. */
 import { TextDecoder, TextEncoder } from 'util'
 Object.assign(globalThis, { TextEncoder, TextDecoder })
 
@@ -7,66 +7,30 @@ import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import { depositsAreOpen, readPayLink } from '../depositAddresses'
 import { DEPOSIT_NETWORKS } from '../depositNetworks'
-import { DEPOSITS_ON_MAINNET, depositsTriedHere, onDepositsTry, readDepositsTry, stopDepositsTry } from '../depositsOpen'
+import { CONTRACT_ADDRESSES_ON_MAINNET, DEPOSITS_ON_MAINNET } from '../depositsOpen'
 import { readDeposit, readHandOver } from '../depositToPay'
 import { freeForCall } from '../fees'
+import { encodeSpendingAddress } from '../spendingAddress'
 
 const W = encodeMuxedContract(StrKey.encodeContract(Buffer.alloc(32, 7)), 104n)
+const M = encodeSpendingAddress(StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 9)), 104n)
 
-beforeEach(() => localStorage.clear())
-afterEach(() => jest.restoreAllMocks())
-
-it('is closed to the public on mainnet, and open on the test network', () => {
-  expect(DEPOSITS_ON_MAINNET).toBe(false)
-  expect(depositsAreOpen('mainnet')).toBe(false)
-  expect(depositsAreOpen('testnet')).toBe(true)
+it('is open on both networks, on mainnet for addresses on the spending account alone', () => {
+  expect(DEPOSITS_ON_MAINNET).toBe(true)
+  expect(CONTRACT_ADDRESSES_ON_MAINNET).toBe(false)
+  expect([depositsAreOpen('mainnet'), depositsAreOpen('testnet')]).toEqual([true, true])
+  expect(depositsAreOpen('mainnet', false)).toBe(false)
+  expect(depositsAreOpen('testnet', false)).toBe(true)
 })
 
-it('begins for a browser that asks, and ends when it says so', () => {
-  expect(readDepositsTry('?try=mainnet')).toBe(true)
-  expect(depositsAreOpen('mainnet')).toBe(true)
-  // Another visit without it changes nothing.
-  expect(readDepositsTry('')).toBe(false)
-  expect(depositsAreOpen('mainnet')).toBe(true)
-  expect(readDepositsTry('?try=off')).toBe(true)
-  expect(depositsAreOpen('mainnet')).toBe(false)
-  readDepositsTry('?try=mainnet')
-  stopDepositsTry()
-  expect(depositsAreOpen('mainnet')).toBe(false)
-})
-
-it.each(['?try=testnet', '?try=', '?try=MAINNET', '?try=1', '?mainnet', '?try=off&try=mainnet', '?try=mainnet&try=mainnet'])('does not begin with %s', (search) => {
-  expect(readDepositsTry(search)).toBe(false)
-  expect(depositsTriedHere()).toBe(false)
-})
-
-// Breaks: whoever opens somebody's pay link is in the trial too, and is shown an address for real money.
-it('is not given to anybody by a pay link, whatever is in it', () => {
-  for (const query of ['n=mainnet&try=mainnet', 'try=mainnet&n=mainnet&asset=XLM&amount=5']) {
-    expect(readPayLink(W, query)).toMatchObject({ ok: false, reason: expect.stringMatching(/Do not pay it/) })
-    expect(readDeposit(`https://app.useveilapp.xyz/pay/${W}?${query}`, 'mainnet')).toMatchObject({ ok: false })
-    expect(readHandOver(new URLSearchParams(`to=${W}&${query}`), 'mainnet')).toMatchObject({ ok: false })
+it('reads a mainnet link of an M address wherever it is opened, and none of a W address', () => {
+  const query = 'n=mainnet&asset=XLM&amount=5'
+  for (const [address, ok] of [[M, true], [W, false]] as const) {
+    expect(readPayLink(address, query).ok).toBe(ok)
+    expect(readDeposit(`https://app.useveilapp.xyz/pay/${address}?${query}`, 'mainnet')).toMatchObject({ ok })
+    expect(readHandOver(new URLSearchParams(`to=${address}&${query}`), 'mainnet')).toMatchObject({ ok })
   }
-  expect(depositsTriedHere()).toBe(false)
-})
-
-it('stays closed where the browser stores nothing', () => {
-  jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
-  jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
-  expect(() => readDepositsTry('?try=mainnet')).not.toThrow()
-  expect(depositsAreOpen('mainnet')).toBe(false)
-})
-
-it('is told to the pages that are open, also when it changes in another tab', () => {
-  const changed = jest.fn()
-  const stop = onDepositsTry(changed)
-  readDepositsTry('?try=mainnet')
-  expect(changed).toHaveBeenCalledTimes(1)
-  window.dispatchEvent(new StorageEvent('storage', { key: 'veil_deposits_try' }))
-  expect(changed).toHaveBeenCalledTimes(2)
-  stop()
-  stopDepositsTry()
-  expect(changed).toHaveBeenCalledTimes(2)
+  expect(readPayLink(W, query)).toMatchObject({ reason: expect.stringMatching(/Do not pay it\. Ask for a new link/) })
 })
 
 // Send had these on testnet before mainnet had numbers of its own.
