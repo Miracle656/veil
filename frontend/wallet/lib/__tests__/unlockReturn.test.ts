@@ -25,13 +25,14 @@ describe('the pages it goes back to', () => {
   // Breaks: a page is added that locks, and unlocking there leads Home again.
   it('are all those that lock, and only pages that exist', () => {
     expect(pages.length).toBeGreaterThan(40)
-    const locks = pages.filter(([, source]) => /'\/lock'|useInactivityLock\(/.test(source)).map(([route]) => route)
-    const back = pages.map(([route]) => route).filter((route) => isReturnable(route.replace('[code]', 'USDC').replace('[feature]', 'perps')))
+    // The page of a money link sends to /lock only when its button is pressed.
+    const locks = pages.filter(([route, source]) => /'\/lock'|useInactivityLock\(/.test(source) || /^\/(claim|mt?)(\/|$)/.test(route)).map(([route]) => route)
+    const back = pages.map(([route]) => route).filter((route) => isReturnable(route.replace('[code]', 'USDC').replace('[feature]', 'perps').replace('claim/[id]', `claim/${'ab'.repeat(36)}`)))
     // Creating a wallet is no page to come back to, and components/ConnectResume.tsx brings another app's request back.
     expect(back.sort()).toEqual(locks.filter((route) => route !== '/' && route !== '/connect').sort())
   })
 
-  it.each(['/yield?try=mainnet', '/receive/other-chain', `/send?to=${PAYEE}&amount=5&memo=a+b`, '/token/USDC?issuer=GABC', '/settings/passkeys'])('%s', (page) => {
+  it.each(['/yield?try=mainnet', '/receive/other-chain', `/send?to=${PAYEE}&amount=5&memo=a+b`, '/token/USDC?issuer=GABC', '/settings/passkeys', '/m', '/mt', '/m?a=1', `/claim/${'ab'.repeat(36)}?network=testnet`])('%s', (page) => {
     expect(isReturnable(page)).toBe(true)
   })
 
@@ -40,6 +41,8 @@ describe('the pages it goes back to', () => {
     'send', '', '/', '/?a=1', '/lock', '/lock?a=1', '/offline', '/recover', '/connect?app=santa', '/api/rpc/mainnet', '/api',
     '/no-such-page', '/send/more', '/send/', '/SEND', '/%73end', '/token', '/token/', '/token/a/b', '/token/..', '/token/%2e%2e', '/send/../api', '/./send',
     ' /send', '/send\n', '/send?a=1\n', '/send#there', '/send?a=1#there', '/constructor', '/__proto__',
+    // Never with the key of a money link in it.
+    '/m#code', '/mt#code.note', `/claim/${'ab'.repeat(36)}#s=key`, '/claim', '/claim/abc', '/claim/', '/m/a',
   ])('never %j', (page) => {
     expect(isReturnable(page)).toBe(false)
   })

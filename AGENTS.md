@@ -33,6 +33,16 @@ before you assess or change any of that work.
   M is one classic payment (`lib/spendingPayment.ts`), with the same check, and what came in
   is read from Horizon (`lib/accountDeposits.ts`).
   `lib/depositsPaid.ts` keeps one from being paid twice while it is not confirmed.
+- `frontend/wallet/app/m` (real money) and `app/mt` (test money): the page of a money link,
+  for somebody who may have no wallet. A link is `/m#<code>`, and `/m#<code>.<note>` with a
+  note. The code is 25 letters and digits: 16 secret bytes, and 2 that show whether it was cut,
+  changed or belongs to the other network. `lib/linkCode.ts` makes and reads it, and says how
+  the key of the link's own account is made of it. That form is fixed: links that are out
+  there must open. `lib/moneyLink.ts` makes the transactions. The app copies both, so they ask
+  nothing and keep nothing, and `linkCode.ts` imports nothing. `lib/claimMoney.ts` reads and
+  takes, `lib/claimLink.ts` holds the link until it is used. `app/claim/[id]` is for links of
+  the older kind. `components/claim/preview.ts` is what a chat shows. Never put a code, a key,
+  or the address of the page into a request, a log, an error or localStorage.
 - `frontend/wallet/lib/defiTour.ts`: the words of the DeFi tour, which starts
   the first time somebody switches to DeFi, and from "Show me around". Its stops
   point at `data-tour` attributes: keep them when you change those screens. A

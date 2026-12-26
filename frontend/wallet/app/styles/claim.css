@@ -1,0 +1,12 @@
+/* A money link's page (app/m). It is set like a pay link's (pay-address.css),
+   and has the few things of its own here. */
+.veil-claim__note { display: block; margin-bottom: 10px; color: var(--fg); overflow-wrap: anywhere; }
+.veil-claim .veil-form__go > p { justify-self: start; }
+/* The title of a link with nothing in it is a sentence in two lines. */
+.veil-claim .veil-open .veil-shout { font-size: clamp(1.75rem, min(11.5vw, 15svh), 7rem); }
+/* On a phone too, the money stands on a line of its own and as large as it fits. */
+.veil-claim .veil-job > [data-area='side'] { gap: 20px; }
+@container (max-width: 859px) {
+  .veil-claim .veil-job .veil-shout { font-size: clamp(1.375rem, calc(100cqi / (var(--chars) * 0.47 + 0.95)), 4.75rem); }
+  .veil-claim .veil-job .veil-shout > span { display: block; }
+}

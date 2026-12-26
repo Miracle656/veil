@@ -126,7 +126,7 @@ const withPWA = require("next-pwa")({
   // makes, 4 MB of the mobile data this wallet is mostly used over. Everything
   // else is kept when a page has used it (pwa-caching.js).
   additionalManifestEntries: [offlinePage],
-  chunks: ["main-app", "app/layout", "app/offline/page"],
+  chunks: ["main-app", "app/layout", "app/not-found", "app/offline/page"],
   // Fonts for other alphabets: a page asks for them only when it meets one.
   buildExcludes: [/media\/[^/]*-s\.woff2$/],
   manifestTransforms: [

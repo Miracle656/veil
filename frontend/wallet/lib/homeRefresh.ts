@@ -23,6 +23,7 @@ import { standingOn, updateAllDeposits } from './muxedDeposits'
 import { getNetwork, getNetworkName, type VeilNetworkName } from './network'
 import { calculateAccountReserve, type HorizonAccountLike } from './reserves'
 import { within } from './timeLimit'
+import { withClosed } from './closedAccounts'
 import { HISTORY_MAX_ROWS, HISTORY_PAGE_SIZE, mapOperations, mergeHistory, type HorizonOperation } from './walletHistory'
 import { wraithBase, wraithReady } from './wraithBase'
 import { placesOn } from './yield/places'
@@ -193,7 +194,7 @@ async function readHorizonHistory(wallet: string, spending: string | null): Prom
   if (!spending) return null
   try {
     const page = await horizon().operations().forAccount(spending).limit(HISTORY_PAGE_SIZE).order('desc').call()
-    return mapOperations(page.records as unknown as HorizonOperation[], [spending, wallet])
+    return mapOperations(await withClosed(getNetworkName(), spending, page.records as unknown as HorizonOperation[]), [spending, wallet])
   } catch (err) {
     return isHorizonNotFound(err) ? [] : null
   }

@@ -9,16 +9,14 @@
 import { useState, useEffect, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Keypair } from '@stellar/stellar-sdk'
 import { Stage, WholeAddress, useStepFocus } from '@/components/ui/Job'
 import { useInvisibleWallet } from '@veil/sdk'
 import { useContractAddress } from '@/hooks/useContractAddress'
-import { ensureFeePayer, getFeePayerMode } from '@/lib/feePayer'
+import { WalletNotReady, makeWallet } from '@/lib/makeWallet'
 import { getNetwork, walletConfig } from '@/lib/network'
-import { trackWalletCreated } from '@/lib/supabase'
 import { fillTestAccount } from '@/lib/testMoney'
 import { takeUnlockReturn } from '@/lib/unlockReturn'
-import { hasWalletHere, walletLocal, walletSession } from '@/lib/walletStorage'
+import { hasWalletHere } from '@/lib/walletStorage'
 import { isIOSInAppBrowser, passkeyFailureMessage } from '@/lib/iosBrowser'
 // TODO(#1003): remove platform limitation warning when multi-origin contract ships
 import { WALLET_CREATION_LIMITATION_MESSAGE } from '@/lib/platformLimitation'
@@ -58,64 +56,23 @@ export function CreateWallet({ title, lead, short }: {
     setError(null)
     setPasskeyHere(false)
     let success = false
-    let signerKeypair: Keypair | null = null
     try {
-      const hasStoredPasskey =
-        !!walletLocal.getItem('invisible_wallet_key_id')
-        && !!walletLocal.getItem('invisible_wallet_public_key')
-
-      if (!hasStoredPasskey) {
-        setStep('registering')
-        const result = await wallet.register()
-        if (!result) throw new Error('Registration returned no result')
-      }
-
-      setStep('deploying')
-      // Derive fee-payer deterministically from the passkey credential ID.
-      // On cache clear the same passkey → same credential ID → same keypair.
-      const credentialId = walletLocal.getItem('invisible_wallet_key_id')
-      if (!credentialId) throw new Error('Passkey credential not found after registration')
-      // Establish the fee-payer for this new wallet. Fresh wallets use the
-      // passkey-bound PRF derivation (ADR 0003); authenticators without PRF fall
-      // back to the legacy credential-ID derivation. ensureFeePayer persists the
-      // seed per mode — PRF → sessionStorage only, legacy → localStorage.
-      const established = await ensureFeePayer(undefined, { newHere: !hasStoredPasskey })
-      if (!established) {
-        // Asked and dismissed, when its passkey makes the key. Otherwise the passkey was not what was missing.
-        throw new Error(getFeePayerMode()?.startsWith('prf')
-          ? 'Your passkey was not used, so the wallet is not ready yet. Tap Create wallet again and approve it.'
-          : 'Veil could not make the key of your spending account in this browser, so the wallet is not ready yet.')
-      }
-      signerKeypair = established
-      const signerSecret = signerKeypair.secret()
-
-      // The public key is not secret — keep it in localStorage for display and
-      // funding retries regardless of derivation mode.
-      walletLocal.setItem('veil_signer_public_key', signerKeypair.publicKey())
+      const made = await makeWallet(() => wallet.register(), {
+        onPasskey: () => setStep('registering'),
+        onSetUp: () => setStep('deploying'),
+      })
 
       // Testnet only: give the spending account some XLM so the wallet is
       // usable straight away. Best-effort, and never for longer than its own
       // limit: the page that opens next asks again (hooks/useTestMoney.ts).
-      await fillTestAccount(signerKeypair.publicKey())
+      await fillTestAccount(made.spending.publicKey())
 
-      // No deploy here. The wallet address is a pure function of the factory,
-      // the network and the passkey's public key — `register` already computed
-      // and stored it — so it is known before the contract is there. On mainnet
-      // this screen shows it once the contract is, and the spending address until then.
-      // Deploying at creation put a brand new mainnet user in front of "fund
-      // this signer account" before they had a wallet at all. The contract is
-      // deployed on first use instead (lib/walletDeployment.ts), as on mobile.
-      const walletAddress = walletLocal.getItem('invisible_wallet_address')
-      if (!walletAddress) throw new Error('Could not work out your wallet address. Try again.')
-
-      walletSession.setItem('invisible_wallet_address', walletAddress)
-      setAddress(walletAddress)
-      setSpending(signerKeypair.publicKey())
+      // On mainnet this screen shows the wallet's address once its contract is
+      // there, and the spending address until then.
+      setAddress(made.address)
+      setSpending(made.spending.publicKey())
       setStep('done')
       success = true
-
-      // Track wallet creation (fire-and-forget — never blocks the flow)
-      trackWalletCreated(walletAddress, signerKeypair.publicKey())
     } catch (err: unknown) {
       if ((err as { name?: string } | null)?.name === 'InvalidStateError' && hasWalletHere()) {
         setPasskeyHere(true)
@@ -126,7 +83,13 @@ export function CreateWallet({ title, lead, short }: {
       // did not do and names no way out. Where the environment explains it —
       // an in-app webview that cannot create a passkey at all — say that
       // instead; otherwise show what actually went wrong.
-      setError(passkeyFailureMessage(err) ?? (err instanceof Error ? err.message : String(err)))
+      setError(
+        err instanceof WalletNotReady
+          ? err.why === 'passkey'
+            ? 'Your passkey was not used, so the wallet is not ready yet. Tap Create wallet again and approve it.'
+            : 'Veil could not make the key of your spending account in this browser, so the wallet is not ready yet.'
+          : passkeyFailureMessage(err) ?? (err instanceof Error ? err.message : String(err)),
+      )
       setStep('landing')
     }
 

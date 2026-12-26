@@ -6,6 +6,10 @@ const STORAGE_KEY = 'veil_sentry_opt_in'
 // have a number in them and are longer. Secret keys start with S.
 const STELLAR_ADDRESS_RE = /[GCMW][A-Z2-7]{55,}/g
 const STELLAR_SECRET_RE = /S[A-Z2-7]{55}/g
+// What stands after the # of a money link: its code or key, and a note from one person to
+// another. By the page it is on, by the length of a code, or by the older kind's s=.
+const LINK_PAGE_RE = /(\/mt?\/?(?:\?[^\s#"'<>]*)?)(?:#|%23)[^\s"'<>]+/g
+const LINK_RE = /(?:#|%23)(?:[1-9A-HJ-NP-Za-km-z]{25}|[^\s#"'<>]*\bs(?:=|%3D))[^\s"'<>]*/gi
 // A transaction's hash leads to its accounts as surely as an address does.
 const HASH_RE = /\b[0-9a-f]{64,72}\b/gi
 // Amounts followed by a known asset code.
@@ -27,6 +31,8 @@ type SentryEvent = Parameters<NonNullable<Parameters<typeof Sentry.init>[0]['bef
 
 function scrubString(value: string): string {
   return value
+    .replace(LINK_PAGE_RE, '$1#[link]')
+    .replace(LINK_RE, '#[link]')
     .replace(STELLAR_ADDRESS_RE, '[address]')
     .replace(STELLAR_SECRET_RE, '[secret]')
     .replace(HASH_RE, '[hash]')
