@@ -34,9 +34,9 @@ export type ClaimLink =
 
 const MAX_NOTE = 80
 
-/** Characters that show nothing and can make a line read as another one. */
+/** Characters that show nothing. They are left out of a note. */
 const UNSEEN = /[\p{Cc}\u061C\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/gu
-/** Web addresses and markup, which have no place in a note on Veil's own page. The app refuses the same when a link is made. */
+/** A note is plain words: no web address and no markup. The app has the same rule when a link is made. */
 const NOT_IN_A_NOTE = [
   /\b(?:https?|ftp|mailto|tel|javascript|data|vbscript|file|veil|web\+stellar)\s*:|\/\/\S/i,
   /\bwww\.[a-z0-9-]/i,

@@ -63,7 +63,7 @@ describe('what a link says', () => {
     expect(readClaimLink(SITE + path)).toEqual({ ok: false, why: 'changed' })
   })
 
-  // Breaks: whoever makes a link puts a web address or an instruction with markup on Veil's own page.
+  // A note is plain words, without a web address and without markup.
   it.each(['Go to example.com', 'see https://a.b', 'www.veil', '<b>hi</b>', 'x'.repeat(81), 'veil:send', '10.0.0.1', '[a](b)'])('shows no note such as %j', (note) => {
     expect(readClaimLink(linkUrl(CODE, 'mainnet', note))).toMatchObject({ ok: true, note: '' })
   })
