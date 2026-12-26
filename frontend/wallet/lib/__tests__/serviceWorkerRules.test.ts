@@ -80,6 +80,12 @@ describe("the service worker's rules", () => {
     expect(ruleFor('/api/rates', 'navigate')).toBeUndefined()
   })
 
+  // Breaks: the key of a money link stays in the browser's cache, as part of the address of a page that was kept.
+  it('keep nothing of the page of a money link', () => {
+    for (const link of ['/m#code', '/mt#code.note', '/m', '/mt/', '/m?a=1#code', `/claim/${'ab'.repeat(36)}?network=mainnet#s=key`]) expect(ruleFor(link, 'navigate')).toBeUndefined()
+    for (const other of ['/claims', '/me', '/mtx']) expect(ruleFor(other, 'navigate')).toBeDefined()
+  })
+
   it('keep the pages for when there is no connection, and only for then', () => {
     const rule = ruleFor('/dashboard', 'navigate')
     expect(rule).toMatchObject({ handler: 'NetworkFirst', options: { cacheName: 'pages' } })

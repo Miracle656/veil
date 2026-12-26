@@ -22,8 +22,10 @@ module.exports = [
   {
     // The pages themselves, for when there is no connection. They hold no
     // balance: the page reads those itself. With a connection the server answers.
+    // Never the page of a money link: what is kept can hold its whole address,
+    // and the key to the money stands in that.
     urlPattern: ({ request, sameOrigin, url }) =>
-      sameOrigin && request.mode === "navigate" && !url.pathname.startsWith("/api/"),
+      sameOrigin && request.mode === "navigate" && !/^\/(?:api\/|(?:claim|mt?)(?:\/|$))/.test(url.pathname),
     handler: "NetworkFirst",
     options: { cacheName: "pages", expiration: { maxEntries: 32 } },
   },

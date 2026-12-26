@@ -12,7 +12,8 @@ import { depositRows, withDeposits } from '@/lib/depositActivity'
 import { asDepositAsset } from '@/lib/depositToPay'
 import { onlyUsedElsewhere } from '@/lib/depositKind'
 import { readContractAssetBalances, readContractXlm } from '@/lib/contractAssets'
-import { getNetwork } from '@/lib/network'
+import { withClosed } from '@/lib/closedAccounts'
+import { getNetwork, getNetworkName } from '@/lib/network'
 import { Amount, PendingRows, Row, TokenIcon } from '@/components/ui/primitives'
 import { shortIssuer } from '@/components/AssetMenu'
 import { getRegisteredAsset } from '@/lib/assets'
@@ -38,7 +39,7 @@ interface Movement {
 
 type HorizonOp = {
   id: string; type: string
-  from?: string; to?: string; to_muxed?: string; funder?: string
+  from?: string; to?: string; to_muxed?: string; funder?: string; account?: string; into?: string
   amount?: string; starting_balance?: string
   asset_type?: string; asset_code?: string; asset_issuer?: string
   source_amount?: string; source_asset_type?: string; source_asset_code?: string; source_asset_issuer?: string
@@ -145,7 +146,7 @@ export default function TokenPage() {
 
       const payments = await horizonServer.payments().forAccount(signerPublicKey).limit(HISTORY_LIMIT).order('desc').call()
       const moves: Movement[] = []
-      for (const p of payments.records as HorizonOp[]) {
+      for (const p of await withClosed(getNetworkName(), signerPublicKey, payments.records as unknown as HorizonOp[])) {
         if (p.type === 'create_account') {
           if (!isNative) continue
           const amount = p.starting_balance ?? '0'
@@ -153,6 +154,13 @@ export default function TokenPage() {
             tx: { id: p.id, type: 'received', amount, asset: 'XLM', counterparty: p.funder ?? 'Friendbot', timestamp: when(p.created_at), hash: p.transaction_hash },
             dir: 'in',
             amount,
+          })
+        } else if (p.type === 'account_merge') {
+          if (!isNative || p.into !== signerPublicKey || !p.amount) continue
+          moves.push({
+            tx: { id: p.id, type: 'received', amount: p.amount, asset: 'XLM', counterparty: p.account ?? '', timestamp: when(p.created_at), hash: p.transaction_hash },
+            dir: 'in',
+            amount: p.amount,
           })
         } else if (p.type === 'payment') {
           if (!isThis(p.asset_type, p.asset_code, p.asset_issuer)) continue

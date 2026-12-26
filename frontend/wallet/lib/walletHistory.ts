@@ -53,6 +53,8 @@ export interface HorizonOperation {
   funder?: string
   account?: string
   starting_balance?: string
+  // account_merge: `account` was closed into this one, with `amount` (lib/closedAccounts.ts)
+  into?: string
   // invoke_host_function
   asset_balance_changes?: BalanceChange[]
 }
@@ -139,6 +141,8 @@ function invocationToRecord(changes: BalanceChange[], mine: Set<string>, base: B
 export function mapOperations(operations: HorizonOperation[], mine: Iterable<string>): TxRecord[] {
   const ours = new Set([...mine].filter(Boolean))
   const rows: TxRecord[] = []
+  /** What was left in the accounts that were closed into this one, by the transaction and the account. */
+  const closed = new Map<string, string>()
 
   for (const op of operations) {
     const base: Base = { id: op.id, timestamp: seconds(op.created_at), hash: op.transaction_hash }
@@ -167,6 +171,10 @@ export function mapOperations(operations: HorizonOperation[], mine: Iterable<str
         asset: 'XLM',
         counterparty: (sent ? op.account : op.funder) ?? 'unknown',
       })
+    } else if (op.type === 'account_merge') {
+      if (!op.amount || !op.into || !ours.has(op.into) || !op.account || ours.has(op.account)) continue
+      closed.set(`${op.transaction_hash} ${op.account}`, op.amount)
+      rows.push({ ...base, type: 'received', amount: op.amount, asset: 'XLM', counterparty: op.account })
     } else if (op.type.startsWith('path_payment')) {
       rows.push({
         ...base,
@@ -179,7 +187,22 @@ export function mapOperations(operations: HorizonOperation[], mine: Iterable<str
       })
     }
   }
-  return rows
+  return closed.size ? inOneRow(rows, closed) : rows
+}
+
+const units = (amount: string) => BigInt(Math.round(Number(amount) * 1e7))
+
+/** An account that closes into this one may have paid it XLM in the same transaction, as a money link does: that is one sum. */
+function inOneRow(rows: TxRecord[], closed: Map<string, string>): TxRecord[] {
+  const shown = new Map<string, TxRecord>()
+  return rows.filter((row) => {
+    const key = `${row.hash} ${row.counterparty}`
+    if (row.type !== 'received' || row.asset !== 'XLM' || !closed.has(key)) return true
+    const first = shown.get(key)
+    if (!first) shown.set(key, row)
+    else first.amount = (Number(units(first.amount) + units(row.amount)) / 1e7).toFixed(7)
+    return !first
+  })
 }
 
 /** The most rows the first load keeps. */
