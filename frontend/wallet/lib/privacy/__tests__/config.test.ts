@@ -139,8 +139,11 @@ describe('per-network SPP config', () => {
       expect(StrKey.isValidContract(pool.tokenContractId)).toBe(true)
       expect(pool.policyFlags.length).toBeGreaterThan(0)
       expect(pool.deploymentLedger).toBeGreaterThan(0)
-      expect(pool.assetKind).toBe('native')
+      expect(['native', 'classic', 'soroban']).toContain(pool.assetKind)
     }
+
+    // At least one native XLM pool is pinned for the default privacy flows.
+    expect(pools.some((pool) => pool.assetKind === 'native')).toBe(true)
 
     // A duplicated id would silently halve the pools on offer.
     expect(new Set(pools.map((pool) => pool.id)).size).toBe(pools.length)
