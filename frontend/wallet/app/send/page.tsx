@@ -35,6 +35,7 @@ import { ContactPicker } from '@/components/ContactPicker'
 import { QrScanner } from '@/components/QrScanner'
 import { useInactivityLock } from '@/hooks/useInactivityLock'
 import { ONE_IN_DOUBT, inDoubt, rememberPaid, settlePaid } from '@/lib/depositsPaid'
+import { noteCashOutPaid } from '@/lib/nairaOrders'
 import { forOtherNetwork, readPaymentRequest, resolveRequestedAsset } from '@/lib/requestedAsset'
 // #704: SEP-7 URIs may declare the memo kind; it is parsed alongside the
 // memo so the submit path builds the right Stellar Memo instead of assuming
@@ -555,6 +556,12 @@ function SendPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [already])
 
+  // One that was in doubt and went through is written to its cash-out as well.
+  useEffect(() => {
+    const landed = paidBefore.find(({ is }) => is === 'landed')
+    if (landed) noteCashOutPaid(landed.address, landed.hash)
+  }, [paidBefore])
+
   // The one that was in doubt is found, or can no longer go through.
   useEffect(() => {
     if (step !== 'unconfirmed' || !txHash) return
@@ -907,7 +914,7 @@ function SendPage() {
         const payment = { network: on, address, amount: units, key: feePayerKp, known, onSending: sending }
         let hash: string
         if (behindAddress(address)?.kind === 'account') {
-          // A pay link is Veil's own, and the trial of those can end in another tab.
+          // A pay link is Veil's own, and is paid where those are open.
           if (reviewed.asked && !depositsAreOpen(on)) throw new Error(`${DEPOSITS_CLOSED} Nothing was paid.`)
           hash = await paySpendingAddress({ ...payment, asset, veilFee: veilFee ?? null })
         } else {
@@ -957,6 +964,7 @@ function SendPage() {
         tx.sign(feePayerKp)
         const hash = await submitClassic(horizonServer, tx, (hash) => keeping(hash, tx))
         settlePaid(hash, 'landed')
+        noteCashOutPaid(destination, hash)
         setTxHash(hash)
         // TODO(#1003): remove platform limitation call when multi-origin contract ships
         markFirstSpendCompleted(walletSession.getItem('invisible_wallet_address') || walletLocal.getItem('invisible_wallet_address'))

@@ -10,26 +10,27 @@
  * - amountCrypto: crypto / stablecoin amount spent
  * - asset: coin used ('usdc', 'xlm')
  * - orderId: Linq order ID
- * - status: 'pending', 'completed', 'failed', etc.
+ * - status: the last word of the service, as it came
  * - time: Unix timestamp in ms
  * - token: prepaid token where one was returned (especially for electricity)
  * - customerRef: Linq customer reference (needed to re-query /ngn/bills/:orderId)
  * - provider: e.g. 'MTN', 'IKEDC'
+ * - txHash: the payment that left this wallet for it
  *
  * ## Privacy
  * No personal identity data. A meter number is a customer identifier; a NIN
  * must never appear here at all.
  */
 
-import { walletLocal } from './walletStorage'
+import { BILL_ORDERS_KEY, walletLocal } from './walletStorage'
+import { isPurchaseOver, purchaseOutcome, purchaseStand } from './nairaOrderState'
 import {
-  classifyBillStatus,
   getBillStatus,
   type BillCategory,
   type BillStatus,
 } from './ngn'
 
-export const BILL_ORDERS_KEY = 'veil_bill_orders'
+export { BILL_ORDERS_KEY }
 export const MAX_BILL_ORDERS = 50
 
 export interface PersistedBillOrder {
@@ -44,6 +45,7 @@ export interface PersistedBillOrder {
   status: string
   time: number
   token?: string
+  txHash?: string
 }
 
 export type BillOrderInput = {
@@ -59,6 +61,7 @@ export type BillOrderInput = {
   time?: number
   token?: string
   prepaidToken?: string
+  txHash?: string
   [key: string]: unknown
 }
 
@@ -83,13 +86,19 @@ export function sanitizeBillOrder(raw: BillOrderInput): PersistedBillOrder {
   if (typeof tokenVal === 'string' && tokenVal.trim()) {
     clean.token = tokenVal.trim()
   }
+  if (typeof raw.txHash === 'string' && raw.txHash.trim()) clean.txHash = raw.txHash.trim()
 
   return clean
 }
 
-export function isTerminalStatus(status: string): boolean {
-  const outcome = classifyBillStatus(status)
-  return outcome === 'done' || outcome === 'failed'
+/** How long Veil asks about a paid order whose last word is that it failed. */
+const FAILED_ASKED_FOR_MS = 14 * 86_400_000
+
+/** Whether the service is still asked about it. One that failed is, while the money that went into it is not back. */
+export function isBillOrderAsked(order: PersistedBillOrder, now = Date.now()): boolean {
+  if (!order.txHash) return purchaseOutcome(order.status) === 'pending'
+  const stand = purchaseStand(order.status)
+  return !isPurchaseOver(stand, true) && (stand !== 'failed' || now - order.time < FAILED_ASKED_FOR_MS)
 }
 
 export function getBillOrders(): PersistedBillOrder[] {
@@ -139,13 +148,24 @@ export function updateBillOrderStatus(
   const current = existing[index]
   const updatedOrder: PersistedBillOrder = {
     ...current,
-    status,
+    // An empty answer says nothing: the last word stays.
+    ...(status ? { status } : {}),
     ...(token ? { token } : {}),
   }
 
   existing[index] = updatedOrder
   walletLocal.setItem(BILL_ORDERS_KEY, JSON.stringify(existing))
   return updatedOrder
+}
+
+/** The payment for it left this wallet. */
+export function noteBillPaid(orderId: string, txHash: string): void {
+  walletLocal.setItem(BILL_ORDERS_KEY, JSON.stringify(getBillOrders().map((one) => (one.orderId === orderId ? { ...one, txHash } : one))))
+}
+
+/** Nothing was paid for it, so it is nothing that was bought. */
+export function forgetBillOrder(orderId: string): void {
+  walletLocal.setItem(BILL_ORDERS_KEY, JSON.stringify(getBillOrders().filter((one) => one.orderId !== orderId)))
 }
 
 export function getBillOrder(orderId: string): PersistedBillOrder | null {
@@ -165,41 +185,15 @@ export async function recheckPendingBillOrders(
   options?: RecheckOptions,
 ): Promise<PersistedBillOrder[]> {
   const fetchStatus = options?.getStatusFn ?? getBillStatus
-  const orders = getBillOrders()
-  const pendingOrders = orders.filter((o) => !isTerminalStatus(o.status))
-
-  if (pendingOrders.length === 0) {
-    return orders
-  }
-
-  let hasUpdates = false
-  const updatedOrders = [...orders]
-
-  for (const order of pendingOrders) {
+  for (const order of getBillOrders().filter((one) => isBillOrderAsked(one))) {
     try {
-      const statusRes = await fetchStatus(order.customerRef, order.orderId)
-      const newStatus = statusRes.status
-      const newToken = statusRes.token ?? statusRes.prepaidToken ?? order.token
-
-      if (newStatus !== order.status || (newToken && newToken !== order.token)) {
-        const idx = updatedOrders.findIndex((o) => o.orderId === order.orderId)
-        if (idx >= 0) {
-          updatedOrders[idx] = {
-            ...updatedOrders[idx],
-            status: newStatus,
-            ...(newToken ? { token: newToken } : {}),
-          }
-          hasUpdates = true
-        }
-      }
+      const { status, token, prepaidToken } = await fetchStatus(order.customerRef, order.orderId)
+      // Written one by one, each on what is stored by then: another order may have been made meanwhile.
+      updateBillOrderStatus(order.orderId, status, token ?? prepaidToken)
     } catch (err) {
       console.warn(`[billOrders] re-check failed for order ${order.orderId}:`, err)
     }
   }
 
-  if (hasUpdates) {
-    walletLocal.setItem(BILL_ORDERS_KEY, JSON.stringify(updatedOrders))
-  }
-
-  return updatedOrders
+  return getBillOrders()
 }

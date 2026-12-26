@@ -142,7 +142,7 @@ the code these testnet contracts run. Veil adds no contract.
 - One line opens and closes putting in and moving (`MAINNET_OPEN_TO_ALL` in
   `lib/yield/openToAll.ts`), in every page loaded after a change to it is
   published. A page that is already open keeps the line it was loaded with until
-  it is loaded again, and a browser that used `?try=mainnet` can put money in
+  it is loaded again, and a browser that asked to try it can put money in
   whatever the line says. Taking money out never depends on it.
 - With one place to put money, the mainnet screen compares nothing. It says what
   the pool pays now, and what can happen to the money, above the button. Money in

@@ -47,7 +47,8 @@ export interface SwapParams {
  * The outcome of asking the router. `unavailable` (no API key, or the router
  * unreachable) is the only case in which a caller may try the classic DEX for
  * the SAME pair; `mismatch` is never retried elsewhere — the router answered
- * about a different asset, and that is not a quote for this one.
+ * about a different asset, and that is not a quote for this one. `reason` is for
+ * the person, and empty when there is nothing they need to know.
  */
 export type SoroswapQuoteResult =
   | { ok: true; quote: SwapQuote }
@@ -58,7 +59,7 @@ export async function getSoroswapQuote(params: SwapParams): Promise<SoroswapQuot
   const client = getSoroswapClient()
   if (!client) {
     console.warn('[soroswap] NEXT_PUBLIC_SOROSWAP_API_KEY is missing; using SDEX fallback')
-    return { ok: false, kind: 'unavailable', reason: 'Soroswap is not configured in this build.' }
+    return { ok: false, kind: 'unavailable', reason: '' }
   }
 
   let result: QuoteResponse

@@ -226,14 +226,17 @@ describe('the active order survives a refresh', () => {
     })
   })
 
-  // Restoring a dead order is how someone pays an account that has stopped
-  // accepting it — worse than losing the order entirely.
-  it('refuses an order whose window has closed, and clears it', () => {
+  // A bank transfer can come late, so the order is still asked about. The page shows its account no more.
+  it('stays for a day after its time, and longer while it moves', () => {
     const { rememberOnrampOrder, loadOnrampOrder } = loadModule()
-
-    rememberOnrampOrder({ ...order, expiresAt: new Date(Date.now() - 1000).toISOString() })
-
-    expect(loadOnrampOrder()).toBeNull()
+    const over = (ms: number, status: string) => {
+      rememberOnrampOrder({ ...order, status, expiresAt: new Date(Date.now() - ms).toISOString() })
+      return loadOnrampOrder()?.orderId ?? null
+    }
+    expect(over(1_000, 'initiated')).toBe('ofr_123')
+    expect(over(86_500_000, 'refund_pending')).toBe('ofr_123')
+    expect(over(86_500_000, 'processing')).toBe('ofr_123')
+    expect(over(86_500_000, 'initiated')).toBeNull()
     expect(localStorage.getItem('veil_ngn_active_order')).toBeNull()
   })
 
@@ -314,51 +317,6 @@ describe('getBillStatus', () => {
     const req = lastRequest()
     expect(req.url).toBe(`${WRAITH}/ngn/bills/ord_airtime_456?customerRef=veil_4sjjjzwamdoe`)
     expect(req.init.headers).toMatchObject({ 'x-network': 'mainnet' })
-  })
-})
-
-describe('classifyBillStatus', () => {
-  it('drives real provider status value "completed" to done state', () => {
-    const { classifyBillStatus } = loadModule()
-    expect(classifyBillStatus('completed')).toBe('done')
-  })
-
-  it('handles status with varying casing or whitespace', () => {
-    const { classifyBillStatus } = loadModule()
-    expect(classifyBillStatus('Completed')).toBe('done')
-    expect(classifyBillStatus('  completed  ')).toBe('done')
-    expect(classifyBillStatus('COMPLETED')).toBe('done')
-  })
-
-  it('recognizes delivered, complete, and success variants as done', () => {
-    const { classifyBillStatus } = loadModule()
-    expect(classifyBillStatus('complete')).toBe('done')
-    expect(classifyBillStatus('completed-api')).toBe('done')
-    expect(classifyBillStatus('delivered')).toBe('done')
-    expect(classifyBillStatus('success')).toBe('done')
-  })
-
-  it.each(['failed', 'refunded', 'reversed', 'cancelled', 'FAILED', 'refund'])(
-    'classifies %s as terminal failure',
-    (status) => {
-      const { classifyBillStatus } = loadModule()
-      expect(classifyBillStatus(status)).toBe('failed')
-    },
-  )
-
-  it.each(['pending', 'processing', 'queued', 'initiated', 'on-hold'])(
-    'keeps %s as pending so caller continues to poll',
-    (status) => {
-      const { classifyBillStatus } = loadModule()
-      expect(classifyBillStatus(status)).toBe('pending')
-    },
-  )
-
-  it('defaults unknown/unrecognized statuses to pending to avoid false failures', () => {
-    const { classifyBillStatus } = loadModule()
-    expect(classifyBillStatus('awaiting_carrier')).toBe('pending')
-    expect(classifyBillStatus('transmitting')).toBe('pending')
-    expect(classifyBillStatus('unknown_code')).toBe('pending')
   })
 })
 

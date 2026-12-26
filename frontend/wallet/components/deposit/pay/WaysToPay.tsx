@@ -73,6 +73,8 @@ function PayWithVeil({ request, missing, known, late, unsure, busy, doubt }: Omi
     return () => window.removeEventListener('pageshow', again)
   }, [])
   const { mostAtOnce } = DEPOSIT_NETWORKS[request.network]
+  /** What is still to come is more than Veil pays at a time. */
+  const large = mostAtOnce !== null && request.asset !== null && (missing ?? request.amount ?? 0n) > BigInt(mostAtOnce) * 10_000_000n
   const partly = request.amount !== null && missing !== null && missing > 0n && missing < request.amount
   const send = sendPath(partly ? { ...request, rest: missing } : request)
   return (
@@ -90,7 +92,8 @@ function PayWithVeil({ request, missing, known, late, unsure, busy, doubt }: Omi
       )}
       {mostAtOnce !== null && (
         <p className="veil-small">
-          This is new with real money, so Veil pays at most {mostAtOnce} XLM, {mostAtOnce} USDC or {mostAtOnce} EURC at a time. A new wallet is empty: it needs
+          This is new with real money, so Veil pays at most {mostAtOnce} XLM, {mostAtOnce} USDC or {mostAtOnce} EURC at a time.
+          {large && ' This one is for more, so with Veil you pay it in parts.'} A new wallet is empty: it needs
           money first, and a little XLM for the fee.
         </p>
       )}
@@ -216,6 +219,12 @@ export function WaysToPay({ done, ...ways }: Ways) {
             <CopyButton value={address}>Copy address</CopyButton>
           </div>
         </div>
+        {request.kind === 'account' && (
+          <p className="veil-small">
+            Before you send, check that your wallet still shows the address that starts with M. If it shows only one that starts with G, it left out the number that
+            says who paid. The money would arrive, but this page could not see it. If that happened, do not pay again: show your transaction to the person who asked you.
+          </p>
+        )}
         <p className="veil-small"><strong>{NETWORK_WORDS[network].careful}</strong></p>
       </section>
       <section className="veil-point">

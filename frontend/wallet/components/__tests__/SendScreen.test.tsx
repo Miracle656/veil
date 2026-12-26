@@ -33,6 +33,9 @@ jest.mock('@stellar/stellar-sdk', () => {
   }
 })
 
+const mockNote = jest.fn()
+jest.mock('../../lib/nairaOrders', () => ({ noteCashOutPaid: (...paid: unknown[]) => mockNote(...paid) }))
+
 import SendPage from '../../app/send/page'
 import { USDC_TESTNET_ISSUER } from '../../lib/assets'
 import { forgetHome, homeOf, updateHome } from '../../lib/homeSnapshot'
@@ -49,6 +52,7 @@ const usdc = { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer:
 const xlm = { asset_type: 'native', balance: '50.0000000', selling_liabilities: '0', buying_liabilities: '0' }
 
 beforeEach(() => {
+  mockNote.mockClear()
   localStorage.clear()
   sessionStorage.clear()
   window.history.replaceState(null, '', '/send')
@@ -175,6 +179,8 @@ describe('Send', () => {
     await heading('Sent')
     expect(paid()).toEqual([[12.5, 'USDC', SHOP], [0.0625, 'USDC', VEIL]])
     expect(askFee).toHaveBeenCalledTimes(1)
+    // A cash-out that this address belongs to knows its payment.
+    expect(mockNote).toHaveBeenCalledWith(SHOP, 'ab'.repeat(32))
   })
 
   it('says nothing of a fee when there is none', async () => {
@@ -302,7 +308,9 @@ describe('a payment filled in from a link', () => {
     await screen.findByText(/^You sent 5 USDC to this address a moment ago, and it is not confirmed yet/)
     expect(button('Confirm & sign').disabled).toBe(true)
 
+    expect(mockNote).not.toHaveBeenCalled()
     act(() => settlePaid(hash, 'landed'))
+    expect(mockNote).toHaveBeenCalledWith(SHOP, hash)
     await waitFor(() => expect(button('Confirm & sign').disabled).toBe(false))
     fireEvent.click(button('Confirm & sign'))
     await heading('Sent')

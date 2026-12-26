@@ -1,10 +1,9 @@
 /**
  * Deposit addresses on the wallet's contract (W…) with real money. On mainnet that
  * kind is closed behind one line, CONTRACT_ADDRESSES_ON_MAINNET, which is open here:
- * what is made there now is tested in DepositsOnSpending.test.tsx. In a browser that is in the trial: the
- * owner's page, the pay page and Send. The real code from the screen to the bytes,
- * behind a stand-in for mainnet's RPC. In any other browser they stay as they were:
- * SendDeposit, DepositAddressesScreen and PayLinkScreen test that.
+ * what is made there now is tested in DepositsOnSpending.test.tsx. The owner's page,
+ * the pay page and Send: the real code from the screen to the bytes, behind a
+ * stand-in for mainnet's RPC.
  */
 import * as React from 'react'
 import { webcrypto } from 'crypto'
@@ -52,7 +51,6 @@ import DepositAddressesPage from '../../app/receive/addresses/page'
 import SendPage from '../../app/send/page'
 import { depositAddresses, depositAssets, makeDepositAddress } from '../../lib/depositAddresses'
 import { CANNOT_PAY } from '../../lib/depositPayee'
-import { depositsTriedHere, readDepositsTry, stopDepositsTry } from '../../lib/depositsOpen'
 import { rememberPaid, settlePaid } from '../../lib/depositsPaid'
 import { issuerOf } from '../../lib/depositToPay'
 import { NETWORKS } from '../../lib/network'
@@ -90,7 +88,6 @@ beforeEach(() => {
   mockSwitch.mockClear()
   localStorage.clear()
   sessionStorage.clear()
-  readDepositsTry('?try=mainnet')
   window.history.replaceState(null, '', '/')
   global.fetch = (async (url: string, { body, signal }: { body: string; signal: AbortSignal }) => {
     // Breaks: a page about real money asks the test network, or the other way round.
@@ -117,20 +114,7 @@ const heading = (name: string) => screen.findByRole('heading', { name }, { timeo
 const noAddress = () => expect(document.body.innerHTML).not.toMatch(/W[A-Z2-7]{68}|W[A-Z2-7]{3}…|stellar contract/)
 
 describe('the owner’s page', () => {
-  const open = async (query = '') => {
-    window.history.replaceState(null, '', `/receive/addresses${query}`)
-    await act(async () => { render(<DepositAddressesPage />) })
-  }
-
-  it('begins the trial from its address, and takes that out of it', async () => {
-    stopDepositsTry()
-    await open('?try=mainnet')
-    await heading('Make your first address')
-    expect(depositsTriedHere()).toBe(true)
-    expect(window.location.search).toBe('')
-    // The way in is named nowhere on the page.
-    expect(document.body.innerHTML).not.toContain('try=')
-  })
+  const open = () => act(async () => { render(<DepositAddressesPage />) })
 
   // Breaks: real money is called a test, or somebody begins with a large amount.
   it('says that the money is real, that this is new, and what moving it on takes', async () => {
@@ -140,8 +124,9 @@ describe('the owner’s page', () => {
     expect(text()).toContain('Real money')
     expect(text()).toContain('New, so begin with a small amount')
     expect(text()).toContain('with your passkey and a little XLM in your spending account, usually less than 0.05 XLM.')
-    expect(text()).toContain('A trial, in this browser only')
     expect(text()).toContain('Open this page at least once a week, and leave it open until it shows its last look.')
+    // Only the way to try it without any says so.
+    screen.getByRole('region', { name: 'See it work first' }).remove()
     expect(text()).not.toMatch(/test network|test money|no value|audited|guaranteed/i)
     expect(text()).not.toContain('Your spending account has less than')
   })
@@ -153,17 +138,15 @@ describe('the owner’s page', () => {
       expect(await screen.findByText(/Your spending account has less than 0\.2 XLM to spend\. .*you need your passkey and a little XLM there/)).toBeTruthy()
     })
 
-  it('makes an address, whose pay link says mainnet and nothing of the trial', async () => {
+  it('makes an address, whose pay link says mainnet', async () => {
     await open()
     await heading('Make your first address')
     await type(/Who or what/, 'Kemi')
     await press('Make address')
     const [made] = depositAddresses(OWN)
-    expect(text()).toContain('For mainnet only. While this is a trial, the pay link opens only in a browser that is in the trial too.')
-    expect(text()).not.toContain('so send the pay link')
+    expect(text()).toContain('For mainnet only. Few wallets can pay an address like this yet, so send the pay link: it says how.')
     const link = screen.getByRole('link', { name: 'Pay page' }).getAttribute('href')!
     expect(link).toContain(`/pay/${made.address}?n=mainnet`)
-    expect(link).not.toContain('try')
     // On the list of this network alone.
     mockOn.name = 'testnet'
     expect(depositAddresses(OWN)).toEqual([])
@@ -206,34 +189,6 @@ describe('the owner’s page', () => {
       await later(20)
       expect(depositAddresses(OWN)).toMatchObject([{ name: 'Kemi', fromLedger: 100 }])
     })
-  })
-
-  // Breaks: the owner makes an address on testnet, and thinks that they try real money.
-  it('says on the test network that the trial is on, and leads to mainnet', async () => {
-    mockOn.name = 'testnet'
-    await open('?try=mainnet')
-    expect(text()).toContain('The trial with real money is on, but your wallet is on the test network.')
-    await press('Go to mainnet')
-    expect(mockSwitch.mock.calls).toEqual([['mainnet', '/receive/addresses']])
-    cleanup()
-    stopDepositsTry()
-    await open()
-    expect(text()).not.toMatch(/trial|mainnet/i)
-  })
-
-  it('ends the trial at a press, and then is as everybody else has it', async () => {
-    await open()
-    await heading('Make your first address')
-    await press('Stop the trial')
-    expect(depositsTriedHere()).toBe(false)
-    expect(text()).toContain('It works on the test network for now')
-    expect(text()).not.toMatch(/Real money|trying this out/)
-    cleanup()
-    await open('?try=mainnet')
-    await heading('Make your first address')
-    cleanup()
-    await open('?try=off')
-    expect(text()).toContain('It works on the test network for now')
   })
 
   // Breaks: every open page asks a key that everybody shares ten times a minute.
@@ -322,14 +277,6 @@ describe('the pay page of a mainnet link', () => {
     await press('Try again')
     await heading('Waiting for the payment')
   }, 10_000)
-
-  it('goes when the trial ends in another tab', async () => {
-    await open()
-    await heading('Waiting for the payment')
-    act(() => stopDepositsTry())
-    expect(text()).toContain('this link is for mainnet. Do not pay it.')
-    noAddress()
-  })
 })
 
 describe('Send', () => {

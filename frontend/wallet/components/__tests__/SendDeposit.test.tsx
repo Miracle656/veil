@@ -37,7 +37,7 @@ import { encodeMuxedContract } from '@veil/muxed-contract'
 
 import SendPage from '../../app/send/page'
 import { depositAssets, makeDepositAddress } from '../../lib/depositAddresses'
-import { DEPOSITS_CLOSED, issuerOf, readHandOver } from '../../lib/depositToPay'
+import { issuerOf, readHandOver } from '../../lib/depositToPay'
 import { depositsPaidIn, depositsPaidText, rememberPaid } from '../../lib/depositsPaid'
 import { writePending } from '../../lib/connectWindow'
 import { CONNECT_APPS } from '../../lib/connect'
@@ -355,7 +355,7 @@ describe('on mainnet', () => {
       await type(amount(), '5')
       await type(to(), W)
     }
-    expect(text()).toContain(DEPOSITS_CLOSED)
+    expect(text()).toMatch(/A deposit address that starts with W works on the test network only.*Ask for a new link/)
     expect(button(/^Review/).disabled).toBe(true)
     await act(async () => { fireEvent.submit(to().closest('form')!) })
     expect(screen.queryByRole('heading', { name: 'Check it, then sign' })).toBeNull()

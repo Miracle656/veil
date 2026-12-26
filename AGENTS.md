@@ -20,8 +20,9 @@ before you assess or change any of that work.
   `app/yield` is built for both networks and closed to the public on mainnet
   for now (`docs/YIELD_ROUTER.md`). `app/earn` follows it there.
   `app/receive/addresses` (deposit addresses, W… on the wallet's contract and M… on its
-  spending account) and the public pay page they link to, `app/pay/[address]`, are built
-  for both networks and closed to the public on mainnet: `lib/depositsOpen.ts` decides (`docs/DEPOSIT_ADDRESSES.md`). What differs by
+  spending account) and the public pay page they link to, `app/pay/[address]`, are open
+  to everybody, with test money and with real money, on mainnet with M… alone:
+  `lib/depositsOpen.ts` decides (`docs/DEPOSIT_ADDRESSES.md`). What differs by
   network is in `lib/depositNetworks.ts` alone. Which kind a new address is, is decided in
   `lib/depositKind.ts` alone: never make a W address for a wallet that this website cannot
   move money out of, and never change the kind of one on a list. Never give a W address, or a

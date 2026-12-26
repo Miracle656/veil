@@ -9,6 +9,7 @@ import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 
 import type { SpendingAccount } from '@/hooks/useSpendingAccount'
+import { hasNoPasskeyHere } from '@/lib/feePayer'
 import type { VeilNetworkName } from '@/lib/network'
 import { fillTestAccount } from '@/lib/testMoney'
 
@@ -24,7 +25,7 @@ function Note({ title, children }: { title: string; children: ReactNode }) {
 /** Null when the account is ready for an address, and the form can be shown. */
 export function spendingNotReady(spending: SpendingAccount, network: VeilNetworkName): ReactNode {
   if (spending.address === undefined) return <p role="status" className="veil-text">Looking for your spending account…</p>
-  if (!spending.address || !spending.hasKey) return <NoKey spending={spending} />
+  if (!spending.address || !spending.hasKey) return hasNoPasskeyHere() ? <NoWords /> : <NoKey spending={spending} />
   if (spending.takes === 'reading') return <p role="status" className="veil-text">Checking your spending account on Stellar…</p>
   if (spending.takes === 'unknown') {
     return (
@@ -35,6 +36,16 @@ export function spendingNotReady(spending: SpendingAccount, network: VeilNetwork
     )
   }
   return spending.takes.open ? null : <NotOpen spending={spending} network={network} />
+}
+
+/** A wallet that came back with its 12 words has no passkey to ask for. */
+function NoWords() {
+  return (
+    <Note title="Open your spending account first">
+      <p>The money lands in your spending account, and this browser does not have its key right now. Your 12 words bring it back.</p>
+      <Link href="/recover" className="veil-btn veil-btn--sm">Type my 12 words</Link>
+    </Note>
+  )
 }
 
 function NoKey({ spending }: { spending: SpendingAccount }) {
@@ -63,8 +74,14 @@ function NotOpen({ spending, network }: { spending: SpendingAccount; network: Ve
   if (network === 'mainnet') {
     return (
       <Note title="Your spending account is not open yet">
-        <p>Money that comes in here lands in your spending account, and Stellar opens that with its first XLM. Send it about 2 XLM, then come back here.</p>
-        <Link href="/receive" className="veil-btn veil-btn--sm">Show my spending address</Link>
+        <p>
+          Money that comes in here lands in your spending account, and Stellar opens that with its first XLM. Send it about 2 XLM. Up to
+          1.5 of that is locked there once you add USDC: still yours, but you cannot spend it.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/receive" className="veil-btn veil-btn--sm">Show my spending address</Link>
+          <button type="button" className="veil-btn veil-btn--sm veil-btn--line" onClick={spending.again}>Look again</button>
+        </div>
       </Note>
     )
   }

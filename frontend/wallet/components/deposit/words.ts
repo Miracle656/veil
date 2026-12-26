@@ -35,7 +35,7 @@ export const isPaid = <A extends AskedFor>(asked: A, { state }: CameIn): asked i
 
 /** What an address asks its payer for. An account takes what it was told to hold, and nothing else. */
 export function asksFor({ asset, amount, kind }: AskedFor & { kind?: AddressKind }): string {
-  if (!asset) return kind === 'account' ? 'Any amount of XLM, or of another asset it can hold' : 'Any amount, in any asset'
+  if (!asset) return kind === 'account' ? 'Any amount of XLM, or of USDC or EURC if it can hold them' : 'Any amount, in any asset'
   return amount === null ? `Any amount of ${asset}` : `Asks for ${money(amount, asset)}`
 }
 

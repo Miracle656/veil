@@ -25,7 +25,8 @@ jest.mock('../../lib/contractAssets', () => ({ readContractAssetBalances: async 
 import CashOutPage from '../../app/cashout/page'
 import { depositsPaidIn, depositsPaidText, rememberPaid, settlePaid } from '../../lib/depositsPaid'
 import { getNetworkName } from '../../lib/network'
-import { activeOrder, isFailure, isTerminal, rememberActiveOrder } from '../../lib/offramp'
+import { keepNairaOrder, nairaOrders } from '../../lib/nairaOrders'
+import { activeOrder, rememberActiveOrder } from '../../lib/offramp'
 import { walletSession } from '../../lib/walletStorage'
 
 const me = Keypair.random()
@@ -95,16 +96,109 @@ it('can be paid again when the network says that its payment never went through'
 it('ends with what became of it, and a new one can be started', async () => {
   says('settled')
   await open()
-  expect(text()).toContain('Paid out')
+  expect(text()).toContain('It is paid out')
+  expect(text()).toContain('The naira are in the account.')
   expect(activeOrder(me.publicKey())).toBeNull()
 
   rememberActiveOrder({ account: me.publicKey(), order, createdAt: Date.now() })
   says('refunded (failed)')
   await open()
-  expect(text()).toContain('Refunded to your wallet')
+  expect(text()).toContain('It came back')
+  expect(text()).toContain('Your USDC was sent back to your spending account.')
   expect(pay()).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Start a new cash out' }))
   expect(screen.getByLabelText('Amount in naira')).toBeTruthy()
+})
+
+describe('what is said about the money', () => {
+  it('remembers that the USDC came in, also when the service names it no more', async () => {
+    says('processing: in bank queue')
+    await open()
+    says('failed')
+    await open()
+    expect(text()).toContain('Your USDC was sent. Veil does not know yet what became of it, and keeps asking.')
+    expect(nairaOrders(me.publicKey())).toMatchObject([{ arrived: true, status: 'failed' }])
+    expect(activeOrder(me.publicKey())).not.toBeNull()
+  })
+
+  const offersToPay = () => pay() !== null || screen.queryByRole('button', { name: /Copy/ }) !== null || text().includes(address) || text().includes('Send exactly')
+
+  it.each(['disbursed', 'completed', 'Settled in treasury'])('"%s" says that the bank was told to pay, not that it is paid out, and is asked about on', async (word) => {
+    says(word)
+    await open()
+    expect(text()).toContain('The bank was told to pay. Veil does not know yet that the naira are in the account.')
+    expect(text()).not.toMatch(/paid out|naira are in the account\.$|Naira sent/i)
+    expect(offersToPay()).toBe(false)
+    expect(activeOrder(me.publicKey())?.order.id).toBe('order-1')
+  })
+
+  it.each([
+    ['refund_pending', 'Your USDC is being sent back.'],
+    ['awaiting_refund', 'Your USDC is being sent back.'],
+    ['cancel_requested', 'The order is being cancelled. Do not pay it any more.'],
+    ['processing: in bank queue', 'Your USDC is there. The naira go to the bank now.'],
+    ['a word nobody knows', 'Veil does not understand how this order stands, so it offers no payment.'],
+  ])('"%s" is told as begun, or not at all, and no payment is offered', async (word, said) => {
+    says(word)
+    await open()
+    expect(text()).toContain(said)
+    expect(text()).not.toMatch(/It came back|was sent back|Refunded|was cancelled|paid out/)
+    expect(offersToPay()).toBe(false)
+    expect(activeOrder(me.publicKey())).not.toBeNull()
+  })
+
+  it('offers no payment after the ten minutes, promises no refund, and goes on asking', async () => {
+    rememberActiveOrder({ account: me.publicKey(), order, createdAt: Date.now() - 601_000 })
+    await open()
+    expect(text()).toContain('The ten minutes are over')
+    expect(text()).toContain('Do not send USDC to its address any more.')
+    expect(text()).not.toMatch(/refund/i)
+    expect(offersToPay()).toBe(false)
+    expect(activeOrder(me.publicKey())).not.toBeNull()
+  })
+
+  it('a paid order that failed is not over until it is known where the USDC went', async () => {
+    rememberActiveOrder({ account: me.publicKey(), order, createdAt: Date.now() - 60_000, payHash: HASH })
+    says('failed: account not found')
+    await open()
+    expect(text()).toContain('The payout failed')
+    expect(text()).toContain('Veil does not know yet what became of it, and keeps asking.')
+    expect(activeOrder(me.publicKey())?.payHash).toBe(HASH)
+    expect(offersToPay()).toBe(false)
+  })
+
+  it('knows the payment that Send wrote to the order, also when Send has let go of it', async () => {
+    keepNairaOrder({ kind: 'cashout', account: me.publicKey(), orderId: 'order-1', time: Date.now() - 60_000, until: Date.now() + 540_000, address, txHash: HASH })
+    says('failed: account not found')
+    await open()
+    expect(text()).toContain('Veil does not know yet what became of it, and keeps asking.')
+    expect(text()).not.toContain('from another wallet')
+    expect(screen.getByRole('link', { name: /ledger/ }).getAttribute('href')).toContain(HASH)
+    expect(activeOrder(me.publicKey())).not.toBeNull()
+  })
+
+  it('one that came to an end unpaid says that no naira were paid, and promises nothing', async () => {
+    says('expired (timeout)')
+    await open()
+    expect(text()).toContain('No USDC came in time, so no naira were paid.')
+    expect(text()).not.toMatch(/refund|sent back/i)
+    expect(offersToPay()).toBe(false)
+  })
+
+  it('offers no payment until the service has said how an earlier order stands', async () => {
+    mockStatus.mockReturnValue(new Promise(() => {}))
+    await open()
+    expect(text()).toContain('Asking how it stands')
+    expect(offersToPay()).toBe(false)
+    expect(screen.queryByLabelText('Amount in naira')).toBeNull()
+  })
+
+  it('takes the clock of one that was made at an earlier try from the service', async () => {
+    rememberActiveOrder({ account: me.publicKey(), order: { ...order, replayed: true }, createdAt: Date.now() })
+    mockStatus.mockResolvedValue({ id: 'order-1', status: 'initiated', amountStableCoin: 20, amountNGN: 30_000, createdAt: new Date(Date.now() - 480_000).toISOString() })
+    await open()
+    expect(text()).toMatch(/[12]:\d\d left to send/)
+  })
 })
 
 it('a paid one goes on by itself, and another can be started meanwhile', async () => {
@@ -115,6 +209,13 @@ it('a paid one goes on by itself, and another can be started meanwhile', async (
   fireEvent.click(screen.getByRole('button', { name: 'Start another cash out' }))
   expect(screen.getByLabelText('Amount in naira')).toBeTruthy()
   expect(activeOrder(me.publicKey())).toBeNull()
+  // The first one stays in sight, and is asked about, also when the page is opened again.
+  expect(nairaOrders(me.publicKey())).toMatchObject([{ orderId: 'order-1', txHash: HASH, readToken: 'read-1' }])
+  says('disbursed')
+  await open()
+  expect(text()).toContain('Under way')
+  expect(text()).toContain('Sent to the bank')
+  expect(mockStatus).toHaveBeenLastCalledWith('order-1', 'read-1')
 })
 
 it('is opened for the account that made it, and for no other', async () => {
@@ -145,11 +246,4 @@ describe('on the test network', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the order' }))
     expect(text()).toContain('Switch to mainnet to cash out')
   })
-})
-
-it('knows every word an order ends with', () => {
-  for (const status of ['settled', 'disbursed']) expect([isTerminal(status), isFailure(status)]).toEqual([true, false])
-  for (const status of ['expired (timeout)', 'refunded (failed)', 'cancelled', 'reversed', 'rejected', 'failed: account not found']) expect([isTerminal(status), isFailure(status)]).toEqual([true, true])
-  // One of these beside it means that it has not ended yet.
-  for (const status of ['initiated', 'awaiting_deposit', 'bank queue', 'refund_pending', 'cancel_requested', 'refund processing']) expect([isTerminal(status), isFailure(status)]).toEqual([false, false])
 })

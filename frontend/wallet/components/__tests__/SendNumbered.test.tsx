@@ -41,7 +41,6 @@ import { settlePaid } from '../../lib/depositsPaid'
 import { issuerOf } from '../../lib/depositToPay'
 import { fetchPlatformFee } from '../../lib/platformFee'
 import { encodeSpendingAddress } from '../../lib/spendingAddress'
-import { readDepositsTry } from '../../lib/depositsOpen'
 import { walletLocal, walletSession } from '../../lib/walletStorage'
 
 const spending = Keypair.random()
@@ -397,13 +396,9 @@ describe('a pay link of one', () => {
     expect(screen.getByRole('link', { name: /See it on the pay page/ }).getAttribute('href')).toContain(`/pay/${M}?n=testnet`)
   })
 
-  it('is refused on mainnet to everybody, and in the trial takes at most 10 at a time, while the bare address takes any amount', async () => {
+  it('takes at most 10 at a time on mainnet, while the bare address takes any amount', async () => {
     mockOn.name = 'mainnet'
     await openSend()
-    await type(to(), link('mainnet', 'asset=XLM&amount=5'))
-    expect(to().value).toBe('')
-    expect(text()).toContain('Deposit addresses work on the test network for now')
-    readDepositsTry('?try=mainnet')
     await type(to(), link('mainnet', 'asset=XLM&amount=11'))
     expect(to().value).toBe(M)
     await waitFor(() => expect(text()).toContain('Veil pays at most 10 at a time.'))

@@ -21,7 +21,7 @@ import {
   type DepositAsset,
   type RefusedField,
 } from '@/lib/depositAddresses'
-import { DEPOSIT_NETWORKS } from '@/lib/depositNetworks'
+import { DEPOSIT_NETWORKS, tooMuchAtOnce } from '@/lib/depositNetworks'
 import { kindOfNew } from '@/lib/depositKind'
 import { keyMayBeLostText, peekFeePayerKeypair } from '@/lib/feePayer'
 import { latestLedger } from '@/lib/muxedDeposits'
@@ -138,6 +138,10 @@ export function NewAddress({ wallet, network, spending, first, onMade, onCancel,
   const now = spending && takesNow(spending.can, network)
   /** Real money may come to this account for years, on an address that is out of the person's hands. */
   const mayBeLost = spending && DEPOSIT_NETWORKS[network].realMoney ? keyMayBeLostText() : null
+  const { mostAtOnce } = DEPOSIT_NETWORKS[network]
+  const typed = asset ? readAmount(amount.trim()) : null
+  /** Veil's own Send pays so much at a time (lib/depositNetworks.ts), so a payer with Veil needs more than one payment. */
+  const large = asset !== null && typed !== null && tooMuchAtOnce(network, asset, typed) !== null
   const missing = now && (asset ? now.not.includes(asset) : now.not.length > 0)
 
   return (
@@ -185,6 +189,11 @@ export function NewAddress({ wallet, network, spending, first, onMade, onCancel,
           </div>
         )}
       </div>
+      {large && (
+        <p className="veil-small" role="status">
+          For now Veil’s own Send pays at most {mostAtOnce} {asset} at a time, so somebody with a Veil wallet pays this in parts. Other wallets can pay it at once.
+        </p>
+      )}
       {missing && (
         <p className="veil-small" role="status">
           {asset ? (

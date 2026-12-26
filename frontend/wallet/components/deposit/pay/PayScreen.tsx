@@ -16,7 +16,6 @@ import { Shout, type ShoutThing } from '@/components/defi/Shout'
 import { Front } from '@/components/ui/Front'
 import { Job, Stage } from '@/components/ui/Job'
 import { useDepositPayee } from '@/hooks/useDepositPayee'
-import { useDepositsOpen } from '@/hooks/useDepositsOpen'
 import { useDepositsPaid } from '@/hooks/useDepositsPaid'
 import { readPayLink, type PayRequest } from '@/lib/depositAddresses'
 import { CANNOT_PAY } from '@/lib/depositPayee'
@@ -41,30 +40,12 @@ function Page({ network, lines, children }: { network?: string; lines: readonly 
 }
 
 export function PayScreen({ address, query }: { address: string; query: string }) {
-  const forMainnet = useMemo(() => new URLSearchParams(query).get('n') === 'mainnet', [query])
-  const open = useDepositsOpen(forMainnet ? 'mainnet' : 'testnet')
-  // `open` is part of what the link comes to: it can change in another tab.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const link = useMemo(() => readPayLink(address, query), [address, query, open])
-  // Whether mainnet is open is for the browser to say. Until it has, this says neither that there is something to pay nor that there is not.
-  if (open === null) {
-    return (
-      <Page lines={OPENING}>
-        <div className="veil-open" data-short>
-          <Shout lines={OPENING} />
-          <p className="veil-lead">Opening it… Do not pay anything yet.</p>
-          {/* Without scripts this is all there will be, and what the server says of the link is then the answer. The browser leaves alone what is in it. */}
-          <noscript>{!link.ok && <p className="veil-small">{link.reason}</p>}</noscript>
-        </div>
-      </Page>
-    )
-  }
+  const link = useMemo(() => readPayLink(address, query), [address, query])
   // Another link is another page: nothing that came in for one is shown on the next.
   if (link.ok) return <PayIfReady key={`${address}?${query}`} request={link} />
   return <Nothing reason={link.reason} />
 }
 
-const OPENING = ['A payment', 'request']
 const NOTHING = ['Nothing to', 'pay here']
 
 function Nothing({ reason }: { reason: string }) {
