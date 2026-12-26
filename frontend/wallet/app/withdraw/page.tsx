@@ -417,15 +417,16 @@ export default function WithdrawPage() {
             </div>
 
             {error && (
-              <p style={{ color: 'var(--up)', fontSize: '0.8125rem', marginBottom: '1rem' }}>{error}</p>
+              <p role="alert" style={{ color: 'var(--up)', fontSize: '0.8125rem', marginBottom: '1rem' }}>{error}</p>
             )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                <label htmlFor="withdraw-asset" style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                   Asset
                 </label>
                 <select
+                  id="withdraw-asset"
                   value={selectedAsset ? `${selectedAsset.code}|${selectedAsset.issuer ?? ''}` : ''}
                   onChange={e => {
                     const [code, issuer] = e.target.value.split('|')
@@ -443,10 +444,11 @@ export default function WithdrawPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                <label htmlFor="withdraw-amount" style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                   Amount{selectedAsset ? ` (${selectedAsset.code})` : ''}
                 </label>
                 <input
+                  id="withdraw-amount"
                   className="input-field"
                   type="number"
                   placeholder="0.00"
@@ -459,10 +461,11 @@ export default function WithdrawPage() {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
+                <label htmlFor="withdraw-anchor" style={{ fontSize: '0.8125rem', color: 'var(--muted)', display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>
                   Anchor
                 </label>
                 <input
+                  id="withdraw-anchor"
                   className="input-field mono"
                   type="text"
                   placeholder="testanchor.stellar.org"
@@ -638,7 +641,7 @@ export default function WithdrawPage() {
               Something went wrong
             </h2>
             {error && (
-              <p style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '2rem', lineHeight: 1.5 }}>
+              <p role="alert" style={{ fontSize: '0.875rem', color: 'var(--muted)', marginBottom: '2rem', lineHeight: 1.5 }}>
                 {error}
               </p>
             )}
