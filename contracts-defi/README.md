@@ -217,12 +217,17 @@ the Registry's governance, so this one carries the prefix.
 ### Build, test, deploy
 
 ```
-cargo test -p veil-price-guard              # 36 tests
+cargo test -p veil-price-guard              # 38 tests
 node --test scripts/check-sources.test.mjs  # the source check keeps the guard's rules
 scripts/build.sh                            # prints target/wasm32v1-none/release/veil_price_guard.wasm
 node scripts/check-sources.mjs testnet      # what the guard would answer now from the live sources
 scripts/deploy.sh <identity> testnet        # deploys with scripts/testnet-feeds.json
 ```
+
+Two of the 38 tests replay a saved mainnet ledger offline: the guard in this
+checkout reads the real oracles and must answer as the deployed one does. After
+a mainnet deployment, change `DEPLOYED` in `price-guard/src/test/mainnet.rs` and
+run `cargo test -p veil-price-guard refresh_fixture -- --ignored`.
 
 `deploy.sh` deploys only a build whose hash is the one in
 `expected-hashes.json`, and only when every asset is Accepted from the live
